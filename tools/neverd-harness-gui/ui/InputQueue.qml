@@ -42,7 +42,7 @@ Rectangle {
 
     component QueueTool: ActionButton {
         implicitHeight: Theme.navigationHeight
-        clipGlyph: true
+        clipGlyph: Theme.clipsGlyph(this, rows)
     }
 
     ColumnLayout {
@@ -254,7 +254,7 @@ Rectangle {
                     background: Rectangle {
                         radius: Theme.controlRadius
                         color: Theme.raised
-                        border.color: body.activeFocus ? Theme.quietFocus : Theme.inputLine
+                        border.color: Theme.fieldEdge(body.activeFocus, body.hovered)
                     }
                     onTextChanged: editor.failed = false
                     Keys.onPressed: event => {

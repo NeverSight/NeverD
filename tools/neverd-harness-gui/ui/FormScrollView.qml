@@ -10,20 +10,8 @@ ScrollPane {
     rightPadding: Theme.dialogPadding
     contentWidth: availableWidth
     implicitHeight: contentHeight
-    // Software-rendered vector glyphs can escape the viewport clip.
-    // A detached popup must not retain its window through the layer.
-    layer.enabled: visible && contentHeight > availableHeight && GraphicsInfo.api === GraphicsInfo.Software
-    // An opaque high-contrast thumb can cause the software layer to
-    // replace the dialog fill with transparent pixels. Paint the same
-    // surface inside the layer, clipping off its top and bottom strokes.
-    background: Surface {
-        visible: form.layer.enabled
-        glass: true
-        radius: 0
-        color: Theme.background
-        y: -border.width
-        height: form.height + 2 * border.width
-    }
+    // Clip the form directly. A software layer over the whole viewport
+    // can shift the painted controls away from their hit boxes at high DPI.
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     bar.objectName: "formScrollBar"
     bar.width: Theme.spaceMedium

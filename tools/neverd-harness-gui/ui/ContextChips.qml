@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -51,9 +52,11 @@ Flickable {
             id: entries
             model: chips.references
             delegate: Rectangle {
-                id: chip
+                id: referenceRow
                 required property var modelData
                 required property int index
+                readonly property bool clipped: Theme.clipsGlyph(referenceRow, chips)
+                                                 || (!chips.removable && Theme.clipsGlyph(chips, chips.transcript))
                 readonly property bool excerpt: modelData.kind === "selection"
                 readonly property bool anchored: excerpt && !!modelData.passage && !!chips.transcript
                 readonly property string caption: excerpt && modelData.text.trim()
@@ -65,49 +68,49 @@ Flickable {
                 border.color: Theme.highContrast ? Theme.borderStrong : Theme.softLine
                 ActionButton {
                     id: preview
-                    objectName: (chips.removable ? "reference:" : "quotedPassage:") + chip.index
+                    objectName: (chips.removable ? "reference:" : "quotedPassage:") + referenceRow.index
                     anchors.left: parent.left
                     anchors.right: remove.left
                     height: parent.height
-                    glyph: chip.excerpt ? "quote" : chip.modelData.kind === "file" ? "file" : "link"
-                    clipGlyph: true
+                    glyph: referenceRow.excerpt ? "quote" : referenceRow.modelData.kind === "file" ? "file" : "link"
+                    clipGlyph: referenceRow.clipped
                     font.pointSize: Theme.smallPointSize
-                    text: chip.caption
+                    text: referenceRow.caption
                     rightPadding: chips.removable ? Theme.spaceTiny : Theme.spaceSmall
-                    hint: chip.anchored ? qsTr("Go to source · Right-click to preview") : qsTr("View the reference to be sent")
+                    hint: referenceRow.anchored ? qsTr("Go to source · Right-click to preview") : qsTr("View the reference to be sent")
                     Accessible.description: text
-                    onActiveFocusChanged: if (activeFocus) chips.reveal(chip)
+                    onActiveFocusChanged: if (activeFocus) chips.reveal(referenceRow)
                     onClicked: {
-                        if (!chip.anchored || !chips.transcript.goToPassage(chip.modelData))
-                            chips.previewReference(chip.modelData, chip.anchored)
+                        if (!referenceRow.anchored || !chips.transcript.goToPassage(referenceRow.modelData))
+                            chips.previewReference(referenceRow.modelData, referenceRow.anchored)
                     }
                     TapHandler {
-                        enabled: chip.anchored
+                        enabled: referenceRow.anchored
                         acceptedButtons: Qt.RightButton
-                        onTapped: chips.previewReference(chip.modelData)
+                        onTapped: chips.previewReference(referenceRow.modelData)
                     }
                     Keys.onPressed: event => {
-                        if (chip.anchored && (event.key === Qt.Key_Menu ||
+                        if (referenceRow.anchored && (event.key === Qt.Key_Menu ||
                                 (event.key === Qt.Key_F10 && event.modifiers === Qt.ShiftModifier))) {
-                            chips.previewReference(chip.modelData)
+                            chips.previewReference(referenceRow.modelData)
                             event.accepted = true
                         }
                     }
                 }
                 ActionButton {
                     id: remove
-                    objectName: "removeReference:" + chip.index
+                    objectName: "removeReference:" + referenceRow.index
                     anchors.right: parent.right
                     anchors.rightMargin: 2
                     visible: chips.removable
                     width: visible ? height : 0
                     height: parent.height
                     glyph: "close_small"
-                    clipGlyph: true
+                    clipGlyph: referenceRow.clipped
                     hint: qsTr("Remove reference")
-                    Accessible.description: chip.caption
-                    onActiveFocusChanged: if (activeFocus) chips.reveal(chip)
-                    onClicked: chips.removeRequested(chip.index)
+                    Accessible.description: referenceRow.caption
+                    onActiveFocusChanged: if (activeFocus) chips.reveal(referenceRow)
+                    onClicked: chips.removeRequested(referenceRow.index)
                 }
             }
         }

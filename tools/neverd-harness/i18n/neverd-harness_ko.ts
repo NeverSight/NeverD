@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>모두 저장</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>상대 경로 복사</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>닫은 파일 다시 열기</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>저장된 다른 파일 닫기</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Older commits</source>
         <translation>이전 커밋</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>파일 기록</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>이 경로에 커밋이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>비교 기준으로 설정</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>비교 기준 해제</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>비교 기준: %1 · 다른 버전을 선택하세요</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>스페이스바: 비교 기준 설정 · Enter: 변경 내용 보기</translation>
     </message>
 </context>
 <context>

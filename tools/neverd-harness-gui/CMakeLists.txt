@@ -64,14 +64,14 @@ qt_add_qml_module(neverd-harness-gui
   VERSION 1.0
   NO_GENERATE_QTCONF
   QML_FILES ui/Main.qml ui/Theme.qml ui/ActionButton.qml ui/Icon.qml ui/Codicons.js ui/Surface.qml
-    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
+    ui/AppearanceSettings.qml ui/WorkspaceSettings.qml ui/ToolCenter.qml ui/Field.qml ui/ProjectSidebar.qml ui/Conversation.qml ui/ChatComposer.qml ui/ComposerSurface.qml ui/DraftButton.qml ui/PromptHistory.qml ui/ReplyPicker.qml ui/ToolAccessButton.qml ui/CommandMenu.qml ui/ComposerFocusArea.qml ui/SidePanel.qml ui/SidebarTabs.qml
     ui/VerticalWheel.qml ui/WheelScroll.qml ui/ScrollPane.qml ui/ScrollList.qml ui/PickerList.qml ui/SearchPicker.qml ui/ConversationPicker.qml ui/RenameConversation.qml ui/AdvisorDialog.qml ui/BackupOverview.qml ui/BackupKeys.qml
     ui/CaptionButton.qml ui/WindowControl.qml ui/ChoiceField.qml ui/ReasoningChoice.qml ui/ModelSettings.qml ui/ModelPicker.qml ui/ContextWindowField.qml
     ui/MarkdownView.qml ui/FilePreview.qml ui/SourceBar.qml ui/ContextMeter.qml ui/CostReport.qml ui/CompactSelection.qml ui/OutputRateLabel.qml ui/RunBudgetLabel.qml ui/TurnUsageLabel.qml ui/Backdrop.qml
     ui/ChatTranscript.qml ui/SelectionActions.qml ui/ChatFindBar.qml ui/SideChatView.qml ui/GoalStrip.qml ui/GoalEditor.qml ui/FunctionModesEditor.qml ui/InputQueue.qml ui/ObjectApprovalCard.qml ui/ExecutionView.qml ui/EvidenceView.qml ui/ContextPicker.qml ui/ContextChips.qml ui/ReviewView.qml ui/ResearchView.qml ui/MemoryView.qml ui/CheckField.qml
     ui/ThemedMenu.qml ui/ThemedMenuItem.qml ui/ThemedSeparator.qml ui/ThemedScrollBar.qml ui/FormScrollView.qml ui/ThemedToolTip.qml
-    ui/CodeEditor.qml ui/ProjectTree.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/EditorWorkspace.qml
-    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
+    ui/CodeEditor.qml ui/ProjectTree.qml ui/PaneGrip.qml ui/ProjectFilePicker.qml ui/SourceLocation.js ui/GitPanel.qml ui/GitHistoryDialog.qml ui/GitRemoteDialog.qml ui/GitSplitView.qml ui/EditorWorkspace.qml
+    ui/PathDialog.qml ui/FolderTrail.qml ui/SheetHeading.qml ui/SheetBar.qml ui/FormLabel.qml ui/ShortcutGuide.qml ui/PaneHint.qml ui/QueryField.qml
     ui/ModalDim.qml ui/SidebarRow.qml ui/WindowDrag.qml ui/EditMenu.qml)
 
 # Keep attribution alongside the path data, including standalone packages.
@@ -172,6 +172,9 @@ if(BUILD_TESTING)
   add_test(NAME NeverDHarness.Appearance COMMAND NeverDHarnessAppearanceTests)
   set_tests_properties(NeverDHarness.Appearance PROPERTIES
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+  add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests modelFormKeepsToolsVisible)
+  set_tests_properties(NeverDHarness.ScaledForm PROPERTIES LABELS "NeverDHarness"
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=2")
   qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp ${harness_document_sources})
   target_compile_features(NeverDHarnessMarkdownTests PRIVATE cxx_std_20)
   target_include_directories(NeverDHarnessMarkdownTests PRIVATE

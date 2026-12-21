@@ -13,15 +13,23 @@ Dialog {
     width: Math.min(560, parent.width - 48)
     height: Math.min(implicitHeight, parent.height - 48)
     modal: true
+    focus: true
     horizontalPadding: 0
     topPadding: Theme.spaceSmall
     bottomPadding: Theme.dialogPadding
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: SheetHeading { glyph: "link"; ink: Theme.resultInk; text: qsTr("Add analysis context") }
+    header: SheetBar {
+        glyph: "link"
+        ink: Theme.resultInk
+        text: qsTr("Add analysis context")
+        closeName: "closeContextPicker"
+        onDismissed: picker.close()
+    }
     onOpened: {
         form.scrollToStart()
-        if (objects.count) address.forceActiveFocus()
+        if (objects.count) address.forceActiveFocus(Qt.ShortcutFocusReason)
+        else addObject.forceActiveFocus(Qt.ShortcutFocusReason)
     }
     contentItem: FormScrollView {
         id: form
@@ -38,6 +46,7 @@ Dialog {
                 Layout.fillWidth: true
             }
             ActionButton {
+                id: addObject
                 objectName: "addContextObject"
                 visible: !objects.count
                 glyph: "file_load"
@@ -57,6 +66,7 @@ Dialog {
             }
             Field {
                 id: address
+                Accessible.name: placeholderText
                 visible: objects.visible
                 Layout.fillWidth: true
                 placeholderText: qsTr("Function name or address (leave empty for the whole object)")
@@ -91,16 +101,6 @@ Dialog {
                 onClicked: { picker.backend.attachPreview(picker.side); picker.close() }
             }
             Label { textFormat: Text.PlainText; text: qsTr("You can also select text in the conversation or in pseudocode, then right-click to attach it as a reference or start a side chat."); color: Theme.quiet; wrapMode: Text.Wrap; Layout.fillWidth: true; font.pointSize: Theme.smallPointSize }
-        }
-    }
-    footer: RowLayout {
-        Item { Layout.fillWidth: true }
-        ActionButton {
-            text: qsTr("Close")
-            compactFace: true
-            Layout.rightMargin: Theme.dialogPadding
-            Layout.bottomMargin: Theme.dialogPadding - Theme.spaceTiny
-            onClicked: picker.close()
         }
     }
 }

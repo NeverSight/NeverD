@@ -20,6 +20,8 @@ FocusScope {
     readonly property bool diff: !!revision
     readonly property bool showHunks: diff && revision.hunkCount > 0
     property string diffTitle
+    readonly property string revisionLabel: !revision?.diffCommit ? ""
+        : (revision.diffBase ? revision.diffBase.slice(0, 8) + " → " : "") + revision.diffCommit.slice(0, 8)
     property bool sideBySide: false
     // Leave each side at least 24 columns plus its line-number gutter.
     readonly property bool splitAvailable: showHunks && width >= Math.max(500, 128 + metrics.advanceWidth("0") * 48)
@@ -63,7 +65,9 @@ FocusScope {
         sideBySide = false
         diffTitle = name
         editor.text = content
-        reset()
+        // Open read-only history on the first hunk, not the patch preamble.
+        // Keep staging an explicit choice for index and worktree reviews.
+        reset(revision.diffCommit && revision.hunkCount ? revision.nextHunk(0, false) : 1)
         if (keepSplit && splitAvailable) setSplit(true)
     }
     function setSplit(enabled) {
@@ -80,6 +84,18 @@ FocusScope {
         // Move the caret before accepting keys. Only the layout needs
         // another frame: a queued jump could undo the user's first F7.
         if (first !== 1) jump(first)
+        Qt.callLater(reveal)
+    }
+    // A closed file leaves a location, not an undo stack, selection or
+    // copy of its contents. Reopen always reads the project file afresh.
+    function location() {
+        return { path: buffer.path, line, column, wrapped, left: scroller.contentX, top: scroller.contentY }
+    }
+    function restore(point) {
+        wrapped = point.wrapped
+        editor.cursorPosition = buffer.restorePosition(point.line, point.column)
+        scroller.contentX = point.left
+        scroller.contentY = point.top
         Qt.callLater(reveal)
     }
     function focusEditor() {
@@ -752,7 +768,8 @@ FocusScope {
                 id: noteText
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: page.note || (page.diff ? page.title : buffer.encoding)
+                text: page.note || (page.revisionLabel ? page.revisionLabel + "  ·  " + page.title
+                                    : page.diff ? page.title : buffer.encoding)
                 textFormat: Text.PlainText
                 color: page.note ? Theme.attention : Theme.secondary
                 font.pointSize: Theme.smallPointSize

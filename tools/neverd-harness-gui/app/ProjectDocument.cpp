@@ -119,6 +119,7 @@ QString ProjectDocument::encoding() const {
   return QString(Bom ? "UTF-8 BOM" : "UTF-8") +
          (CrLf ? "  ·  CRLF" : "  ·  LF");
 }
+bool ProjectDocument::newFile() const { return NewFile; }
 bool ProjectDocument::modified() const {
   return NewFile || (Document && Document->isModified());
 }
@@ -316,6 +317,18 @@ int ProjectDocument::lineStart(int number) const {
 
 int ProjectDocument::lineAt(int position) const {
   return Document ? Document->findBlock(position).blockNumber() + 1 : 0;
+}
+
+int ProjectDocument::restorePosition(int line, int column) const {
+  if (!Document)
+    return 0;
+  const auto block = Document->findBlockByNumber(
+      std::clamp(line, 1, Document->blockCount()) - 1);
+  const int offset = std::clamp(column, 1, block.length()) - 1;
+  const auto *layout = block.layout();
+  return block.position() + (layout->isValidCursorPosition(offset)
+                                 ? offset
+                                 : layout->previousCursorPosition(offset));
 }
 
 QVariantList ProjectDocument::visibleLines(int first, int last) const {

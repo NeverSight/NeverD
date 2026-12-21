@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>全部保存</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>复制相对路径</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>重新打开已关闭的文件</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>关闭其他已保存的文件</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Older commits</source>
         <translation>较早的提交</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>文件历史</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>此路径下没有提交记录。</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>设为比较起点</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>取消比较起点</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>以 %1 为起点，选择另一个版本进行比较</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>空格键设为比较起点 · 回车查看差异</translation>
     </message>
 </context>
 <context>

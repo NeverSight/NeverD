@@ -33,6 +33,7 @@ class ProjectDocument : public QObject {
   Q_PROPERTY(QString language READ language NOTIFY opened)
   Q_PROPERTY(QString encoding READ encoding NOTIFY opened)
   Q_PROPERTY(QString indentation READ indentation NOTIFY opened)
+  Q_PROPERTY(bool newFile READ newFile NOTIFY modifiedChanged)
   Q_PROPERTY(bool modified READ modified NOTIFY modifiedChanged)
   Q_PROPERTY(bool conflict READ conflict NOTIFY problemChanged)
   Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
@@ -44,6 +45,7 @@ public:
   QString language() const;
   QString encoding() const;
   QString indentation() const;
+  bool newFile() const;
   bool modified() const;
   bool conflict() const;
   QString problem() const;
@@ -59,6 +61,8 @@ public:
   Q_INVOKABLE void alignReviewRows(ProjectDocument *other);
   Q_INVOKABLE int lineStart(int number) const;
   Q_INVOKABLE int lineAt(int position) const;
+  /// A reopened file may now have fewer lines or a different grapheme here.
+  Q_INVOKABLE int restorePosition(int line, int column) const;
   Q_INVOKABLE QVariantList visibleLines(int first, int last) const;
   /// Follow the original selection through replacement and undo, independently
   /// of the moving cursor used to display each match.

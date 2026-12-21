@@ -28,10 +28,14 @@ class ProjectGit : public QObject {
   Q_PROPERTY(int ahead READ ahead NOTIFY statusChanged)
   Q_PROPERTY(int behind READ behind NOTIFY statusChanged)
   Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
+  Q_PROPERTY(QString historyPath READ historyPath NOTIFY historyChanged)
+  Q_PROPERTY(
+      QString comparisonBase READ comparisonBase NOTIFY comparisonBaseChanged)
   Q_PROPERTY(int historyPage READ historyPage NOTIFY statusChanged)
   Q_PROPERTY(bool moreHistory READ moreHistory NOTIFY statusChanged)
   Q_PROPERTY(QString selectedCommit READ selectedCommit NOTIFY statusChanged)
   Q_PROPERTY(QVariantList commitFiles READ commitFiles NOTIFY statusChanged)
+  Q_PROPERTY(QString diffBase READ diffBase NOTIFY statusChanged)
   Q_PROPERTY(QString diffCommit READ diffCommit NOTIFY statusChanged)
   Q_PROPERTY(QStringList remotes READ remotes NOTIFY statusChanged)
   Q_PROPERTY(QVariantMap target READ target NOTIFY statusChanged)
@@ -58,6 +62,9 @@ public:
   int ahead() const;
   int behind() const;
   QVariantList history() const;
+  QString historyPath() const;
+  QString comparisonBase() const;
+  QString diffBase() const;
   int historyPage() const;
   bool moreHistory() const;
   QString selectedCommit() const;
@@ -99,7 +106,10 @@ public:
   Q_INVOKABLE void trust(const QString &directory);
   Q_INVOKABLE void refresh();
   Q_INVOKABLE void initialize(const QString &branch);
-  Q_INVOKABLE void logPage(int page);
+  /// An empty path lists the branch. A literal file path opens a read-only
+  /// timeline. Only a commit on the current page can be pinned or opened.
+  Q_INVOKABLE void logPage(int page, const QString &path = {});
+  Q_INVOKABLE void pinRevision(const QString &id);
   Q_INVOKABLE void inspectCommit(const QString &id);
   Q_INVOKABLE void showCommitFile(const QString &path);
   /// Read local configuration only. Neither trust nor review contacts a remote.
@@ -115,6 +125,7 @@ signals:
   void busyChanged();
   void statusChanged();
   void historyChanged();
+  void comparisonBaseChanged();
   void committed();
   void pushed();
   void fetched();
@@ -124,6 +135,7 @@ private:
   struct Request;
   void run(Request request);
 
+  bool onHistoryPage(const QString &id) const;
   void indexDiff();
   QByteArray selectedPatch(int hunk) const;
 
@@ -139,6 +151,9 @@ private:
   int Ahead = 0;
   int Behind = 0;
   QVariantList History;
+  QString HistoryPath;
+  QString ComparisonBase;
+  QString DiffBase;
   int HistoryPage = 0;
   bool MoreHistory = false;
   QString SelectedCommit;

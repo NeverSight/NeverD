@@ -2074,6 +2074,12 @@ the workbench.
   selection, a font or theme change, and literal markup. Switching between
   code languages must not move the reader. Switching between rendered
   Markdown and raw source changes the coordinate system; clear old hits.
+- For a single-purpose sheet, use a title close target with the same
+  inset hover as the host caption. Avoid a second footer just for Close.
+  Keep real choices (Cancel, Save, Discard) grouped at the trailing edge.
+  Check the first editable field, not just the focus of the dialog. Test
+  Enter between fields and Escape back to the draft. Enter must not
+  create a project while the user is still entering the folder.
 - Reuse the path-and-line picker for reading and editing. Prefer a
   literal path over a colon suffix. Jump to source lines, not wrapped
   rows or rendered Markdown offsets. Preview a jump without losing the
@@ -2105,6 +2111,17 @@ the workbench.
   A lone file sits flush with the canvas. For several tabs, inset one
   neutral face around the active label and close action, like sidebar
   tabs. Keep both targets separate. No raised tab or coloured top rule.
+- Make right-click and the menu key act on the indicated tab, not
+  necessarily the active one. Middle-click uses the ordinary close guard.
+  Offer Reopen even after the last tab closes. Remember locations within
+  one workspace only; do not cache closed text, discarded new files or
+  historical patches. Reread through the usual file checks and clamp
+  the old column to a grapheme boundary. Leave the selection empty.
+  Use the same scene-coordinate grip in the editor and main window.
+  Double-click resets only the active pane. Check Files, Git and Files
+  again at a smaller host size, in both layout directions. Narrow the
+  rail at large type: keep room for filenames and let Git actions flow
+  below the branch rather than squeezing out its name.
 - Group Find and Replace on the same leading and trailing edges. Show
   whole-word and selection scope as options, not modes of the entire
   editor. Check several options together next to Replace. Reuse the
@@ -2134,6 +2151,23 @@ the workbench.
   unchanged row stays aligned after a font change and a hunk jump. Close
   the split while a scroll update is pending. Git is separate from
   investigation proposals and AI permissions.
+- Let a trusted tree show the existing status snapshot. Keep staged and
+  working markers independently actionable on the same path. Do not
+  run Git per visible row or while someone just browses a project. Keep
+  the filename target separate from both markers. Verify the glyphs
+  against Harness's own Codicons role list, not the workbench registry.
+- Distinguish a branch log from the literal history of a file. Filter
+  before paging. A comparison goes from the pinned commit to the chosen
+  one; never label an arbitrary base as the parent. Test Space on the
+  focused delegate (which might otherwise activate it), Enter, copy ID,
+  an off-page base, a path containing brackets and returning from the
+  diff. Keep keyboard focus distinct from the comparison anchor. Use
+  short IDs for display only. Revalidate against a changed HEAD. Check
+  an untracked file, a single revision and a last page with one row.
+  Offer comparison only when there is a second revision somewhere in
+  the history. Start a historical patch at the first hunk rather than
+  at a “0 of N” preamble; do not preselect a block for staging in
+  working or index diffs. Align Latin subjects to the leading icon in RTL.
 - Opening Git, initializing a new repository, committing locally and
   publishing a branch are separate choices. Keep them out of model tools.
   Show the local branch and actual destination before sending. A remote
@@ -2229,8 +2263,12 @@ the workbench.
   overflow, without shifting either column. Drag the thumb, then move
   keyboard focus beyond both viewport edges. Check the field itself,
   not just its focus flag; actions must remain fixed outside the clip.
-  Disable software clipping layers when the form is hidden. After Escape,
-  verify the reusable form has released its window and can reopen.
+  Do not cache the scrolling form in a software layer. At 125–200% the
+  controls can paint above their hit targets, leaving a blank or transparent
+  strip. Clip only boundary glyphs in `Icon`. Compare the color inside
+  the focused field with its mapped window pixel after scrolling
+  (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
+  form releases its window and can reopen.
 - Open model settings at the top with advanced controls expanded and
   limit help folded. Use a disclosure and a quiet rule, not a selected
   button face. Align the two column pairs; wrap translated labels above
@@ -2309,7 +2347,10 @@ the workbench.
   In a software-rendered model, goal or advisor form, check that a
   scrolled viewport stays opaque between controls and matches the dialog
   on both contrast themes. Check alpha as well as color: a transparent
-  hole can pass for a black background in an image viewer.
+  hole can pass for a black background in an image viewer. Check the
+  header and footer for stray arrows. At 2× verify that queue, reference
+  and budget buttons still show their glyphs; never layer every button
+  in a scrolling list. Check nested references against both viewports.
   Stop animation on thumb drag, focus reveal or content resize.
   Accumulate fractional steps toward the
   pending destination, reverse from the visible position and clamp to
@@ -2642,11 +2683,19 @@ dense tool window; a window that holds a conversation takes these instead
   fields. Check the actual four-theme roles in the settings sample and a
   conversation with both sidebars open. A small blue admixture over every
   surface looks like a different theme. Keep the bubble, table header,
-  idle fields, inline code background and current row neutral. Use the
-  workbench `Focus` role for active inputs and a neutral hover edge. The
-  sheet title uses emphasis ink, `FormLabel` names the field at UI size,
-  and smaller secondary text explains it. Do not assign the preview
-  sample both the UI point size and its own explicit pixel size.
+  idle fields, inline code background and current row neutral. The sheet
+  title uses emphasis ink, `FormLabel` names the field at UI size, and
+  smaller secondary text explains it. Do not assign the preview sample
+  both the UI point size and its own explicit pixel size.
+- Keep `Focus` available to navigation and selection. A saturated ring
+  around an entire 736 px prompt competes with the text. Use the same
+  `ComposerSurface` for the main and side drafts. Lift the focused fill
+  slightly; use a quiet neutral edge for a click and the stronger form
+  edge for Tab, Backtab or shortcut focus. Keep the caret and selected
+  text independent. In both contrast themes retain the input paper and
+  use a two-pixel ink edge on the active draft without changing layout.
+  Check `/`, transferring focus between both chats, the project name,
+  the model picker and an inline edit. Form focus wins over hover.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
   marks activity, amber file ink identifies a draft and teal list ink
   marks a result or copy confirmation. A thin focus edge identifies the
@@ -2677,7 +2726,10 @@ dense tool window; a window that holds a conversation takes these instead
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
 - Paint one quiet selection behind a side tab and its close button, but
   keep separate hit targets. Measure the full strip **without** the overflow
-  button. When it no longer fits, keep the active tab and offer all open
+  button. Use the actual buttons’ implicit widths, not a separate font
+  measurement. Change the interface size while a short label (e.g. Chat)
+  is visible: it must not elide with room to spare. When the strip no
+  longer fits, keep the active tab and offer all open
   pages by name. Match short labels without printing a second copy beside
   the full title; keep the number for named documents that need it.
   Keep the active tab's × even for one tab. A separate outward chevron

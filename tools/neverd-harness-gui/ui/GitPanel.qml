@@ -11,7 +11,24 @@ ColumnLayout {
     required property string root
     required property var objects
     required property var dirtyPaths
+    property string activeFile
     readonly property alias git: repo
+    readonly property bool canBrowse: hasTree && !!repo.head && !repo.busy
+    // Index the existing trusted status snapshot once. Expanding folders
+    // and scrolling through visible names must not start more Git processes.
+    readonly property var treeStatus: {
+        if (!hasTree) return null
+        const prefix = root.endsWith("/") ? root : root + "/"
+        const rows = new Map()
+        for (const entry of repo.staged)
+            if (entry.available) rows.set(prefix + entry.path, { path: entry.path, staged: true })
+        for (const entry of repo.changes) {
+            if (!entry.available) continue
+            const key = prefix + entry.path
+            rows.set(key, { path: entry.path, staged: rows.has(key), status: entry.status })
+        }
+        return rows
+    }
     readonly property bool confirming: review.visible || historyDialog.visible || remoteDialog.visible
     readonly property bool hasTree: trusted && !!repo.branch
     property bool trusted: false
@@ -39,6 +56,9 @@ ColumnLayout {
     signal changed()
     spacing: Theme.spaceSmall
 
+    function history(path = "", resume = false) {
+        if (canBrowse) historyDialog.begin(path || activeFile, !!path, resume)
+    }
     function refresh() {
         if (trusted && !repo.busy) repo.refresh()
     }
@@ -95,54 +115,69 @@ ColumnLayout {
             }
         }
     }
-    RowLayout {
+    // Never shrink the branch to an invisible label just to fit four
+    // actions. Give the commands a second row when the rail is narrow.
+    GridLayout {
         visible: panel.trusted
         Layout.fillWidth: true
-        spacing: Theme.spaceTiny
-        Icon { name: repo.canInitialize ? "repo" : "git"; color: Theme.activityInk }
-        Label {
+        columns: panel.width >= gitActions.implicitWidth + Theme.baseMetrics.height * 5 ? 2 : 1
+        columnSpacing: Theme.spaceTiny
+        rowSpacing: 0
+        RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            horizontalAlignment: Text.AlignLeft
-            text: repo.busy ? qsTranslate("PathDialog", "Loading…") : repo.branch || "Git"
-            textFormat: Text.PlainText
-            font.weight: Font.Medium
-            elide: Text.ElideMiddle
-            color: Theme.text
-            HoverHandler { id: branchHover }
-            ThemedToolTip { visible: branchHover.hovered && parent.truncated; text: parent.text }
+            spacing: Theme.spaceTiny
+            Icon { name: repo.canInitialize ? "repo" : "git"; color: Theme.activityInk }
+            Label {
+                id: branchName
+                objectName: "gitBranchName"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                horizontalAlignment: Text.AlignLeft
+                text: repo.busy ? qsTranslate("PathDialog", "Loading…") : repo.branch || "Git"
+                textFormat: Text.PlainText
+                font.weight: Font.Medium
+                elide: Text.ElideMiddle
+                color: Theme.text
+                HoverHandler { id: branchHover }
+                ThemedToolTip { visible: branchHover.hovered && branchName.truncated; text: branchName.text }
+            }
         }
-        ActionButton {
-            objectName: "gitHistory"
-            visible: panel.hasTree
-            glyph: "clock"
-            hint: qsTranslate("GitHistoryDialog", "Commit history")
-            enabled: !repo.busy && !!repo.head
-            onClicked: historyDialog.begin()
-        }
-        ActionButton {
-            objectName: "gitRemote"
-            visible: panel.hasTree
-            glyph: "repo_push"
-            hint: qsTr("Fetch or push…")
-            enabled: !repo.busy
-            onClicked: remoteDialog.begin()
-        }
-        ActionButton {
-            id: filterButton
-            visible: panel.hasTree
-            objectName: "gitFilterButton"
-            glyph: "filter"
-            hint: qsTr("Filter by path")
-            checked: panel.filtering
-            onClicked: panel.filtering ? panel.closeFilter() : panel.showFilter()
-        }
-        ActionButton {
-            objectName: "refreshGit"
-            glyph: "refresh"
-            hint: qsTranslate("PathDialog", "Refresh")
-            enabled: !repo.busy
-            onClicked: panel.refresh()
+        RowLayout {
+            id: gitActions
+            spacing: Theme.spaceTiny
+            ActionButton {
+                objectName: "gitHistory"
+                visible: panel.hasTree
+                glyph: "clock"
+                hint: qsTranslate("GitHistoryDialog", "Commit history")
+                enabled: panel.canBrowse
+                onClicked: panel.history()
+            }
+            ActionButton {
+                objectName: "gitRemote"
+                visible: panel.hasTree
+                glyph: "repo_push"
+                hint: qsTr("Fetch or push…")
+                enabled: !repo.busy
+                onClicked: remoteDialog.begin()
+            }
+            ActionButton {
+                id: filterButton
+                visible: panel.hasTree
+                objectName: "gitFilterButton"
+                glyph: "filter"
+                hint: qsTr("Filter by path")
+                checked: panel.filtering
+                onClicked: panel.filtering ? panel.closeFilter() : panel.showFilter()
+            }
+            ActionButton {
+                objectName: "refreshGit"
+                glyph: "refresh"
+                hint: qsTranslate("PathDialog", "Refresh")
+                enabled: !repo.busy
+                onClicked: panel.refresh()
+            }
         }
     }
     ColumnLayout {

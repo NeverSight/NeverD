@@ -554,7 +554,9 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
 | Replace | **Ctrl+H** adds replacement controls. To limit edits, select text and enable **Find in selection** (**Alt+L**, **⌘⌥L** on macOS). The range follows edits until you turn it off or close Find. Replace all is one undo step. |
 | Save or leave | **Ctrl+S** saves a file. **Ctrl+Shift+S** saves modified tabs. **Ctrl+W** closes the current tab. Back returns to chat. Unsaved changes require a choice. |
-| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. |
+| Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
+| Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
+| Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
 
 The editor reads local project text up to 2 MiB, separately from the
 256 KiB preview. It preserves a UTF-8 BOM, consistent LF or CRLF endings
@@ -576,6 +578,12 @@ choose an initial branch (default `main`) and **Initialize repository**.
 This creates the local Git metadata without staging, committing or
 publishing anything. A subfolder of a repository cannot initialize another
 one here. Configure your Git name and email before the first commit.
+
+After you open Git, **Files** shows a check mark for staged changes and
+a letter or `?` for saved working changes or untracked files. Click a mark
+to see that side’s diff. Both can appear beside the same filename.
+Clicking the name still opens the file. Refresh the tree to see changes
+made outside the editor.
 
 Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
 focus) to narrow both lists. **Enter** opens the first available match;
@@ -615,7 +623,19 @@ branch’s commits, newest first, in pages of 40. Pick a commit to see
 changed files or copy its full ID. Select a file to read its patch, even
 if it has since been deleted. In either list, use Up and Down to browse
 and Enter to open the highlighted item. A merge is compared with its
-first parent. Historical patches have no edit or stage action.
+first parent. Historical patches have no edit or stage action. In either
+commit list, **Ctrl+C** (**⌘C** on macOS) copies the focused revision’s
+full ID without opening it.
+
+**File history.** After opening Git, right-click a file tab and select
+**File history**, or switch from **Commit history** with the file open.
+Only commits affecting this exact path are listed, not its former names.
+Click a revision for its patch. With two or more revisions, choose a
+starting point with the pin icon or **Space**, then click a second
+revision or press **Enter**. The pinned one stays on the left even if
+it is newer. You can page with the pin in place. **File history** on
+the diff takes you back to the list; **Esc** returns to the editor.
+No checkout or change to staged, saved or unsaved text is involved.
 
 **Publish and update a branch.** Choose **Fetch or push…**. Select a remote
 or use **Add remote** to save the address of an existing repository. Adding
@@ -5099,7 +5119,10 @@ and relocation, independent per-project object IDs, export/import provenance,
 deduplication, mismatched-file and conflicting-record refusal, and malformed
 project admission. Native window captures verify QML startup and rendering.
 `NeverDHarness.Appearance` exercises the export menu and both chat composers
-against the CLI. `NeverDHarness.Interactions` checks transcript contents,
+against the CLI. `NeverDHarness.ScaledForm` repeats the model settings test
+with the software renderer at 2×, checking that the field reached by keyboard
+focus is painted at its actual position after scrolling.
+`NeverDHarness.Interactions` checks transcript contents,
 running and archived conversations, and typed paths that already exist.
 `NeverDHarness.WindowFrame` checks the absence of a native caption while retaining
 the OS resize style, edge/corner hit tests (including maximized edges), and actual
