@@ -6294,12 +6294,12 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   Has("word", "word(void *rdi)\n{\n"
               "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
   // Where the register is read after the slot it was stored in changed,
-  // the two stay apart: the register is the pointer, the slot is given
-  // the number arithmetic made of it, and the byte is read through what
-  // the slot then holds.
-  Has("moved", "moved(uint8_t *rdi)\n{\n    uint64_t local_10;\n"
-               "    local_10 = rdi;\n    local_10 = (uint64_t)rdi + 1;\n"
-               "    return *(uint8_t *)local_10;\n}");
+  // the two stay apart: the register is the pointer, the slot, which only
+  // bytes are read through, a pointer to bytes too, is given the register
+  // moved, and the byte is read through what the slot then holds.
+  Has("moved", "moved(uint8_t *rdi)\n{\n    uint8_t *local_10;\n"
+               "    local_10 = rdi;\n    local_10 = rdi + 1;\n"
+               "    return *local_10;\n}");
   // A register the text only moves, by a number, is the pointer still,
   // and is moved as one.
   Has("walks", "walks(uint8_t *rdi)\n{\n    while (*rdi != 0) {\n"
@@ -6785,6 +6785,105 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   Has("undc", "undc(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
   Has("unlc", "unlc(uint32_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
   Has("unwc", "unwc(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
+}
+
+// A slot of the function's own frame that only bytes are read through,
+// or that a routine of the C library takes as a string, holds a pointer to
+// bytes, as a parameter does: the slot is declared one, and what is read
+// through it is read as through a pointer. What the text names as the slot
+// says so: a read of it, and a value stored in it, which code compiled
+// without optimization reads back at once.
+//
+//   walk:    push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp);
+//            movq $0, -16(%rbp); 1: mov -16(%rbp), %rax;
+//            movzbl (%rax), %eax; test %al, %al; je 2f; addq $1, -16(%rbp);
+//            jmp 1b; 2: pop %rbp; ret
+//   stored:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; call get;
+//            mov %rax, -8(%rbp); mov -8(%rbp), %rax; movzbl 1(%rax), %eax;
+//            leave; ret
+//   passed:  as stored, then mov -8(%rbp), %rax; mov %rax, %rdi;
+//            call *strlen; leave; ret
+//   indexed: as stored, then mov -8(%rbp), %rax; lea table(%rip), %rdx;
+//            movzbl (%rdx,%rax), %eax; leave; ret
+//   wide:    as stored, then mov -8(%rbp), %rax; mov 8(%rax), %rax;
+//            leave; ret
+//   get:     mov $0, %eax; ret
+TEST(FastDecompile, ASlotOnlyBytesAreReadThroughHoldsAPointerToBytes) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8, 0x48, 0xc7, 0x45, 0xf0,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x45, 0xf0, 0x0f, 0xb6, 0x00, 0x84,
+      0xc0, 0x74, 0x07, 0x48, 0x83, 0x45, 0xf0, 0x01, 0xeb, 0xee, 0x5d, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0xe8, 0x83, 0x00, 0x00,
+      0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x0f, 0xb6, 0x40,
+      0x01, 0xc9, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x83, 0xec, 0x10, 0xe8, 0x63, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45,
+      0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x89, 0xc7, 0xff, 0x15, 0x92, 0x1f,
+      0x00, 0x00, 0xc9, 0xc3, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0xe8, 0x43, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xf8, 0x48, 0x8d, 0x15, 0x44, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x04, 0x02,
+      0xc9, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0xe8, 0x13, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xf8, 0x48, 0x8b, 0x40, 0x08, 0xc9, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  static constexpr uint8_t Slots[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "strlen", 0x403000);
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "walk"},
+                                                       {0x401030, "stored"},
+                                                       {0x401050, "passed"},
+                                                       {0x401070, "indexed"},
+                                                       {0x4010a0, "wide"},
+                                                       {0x4010c0, "get"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Read a byte at a time and moved a byte at a time.
+  Has("walk", "    uint8_t *local_18;\n    local_18 = 0;\n");
+  Has("walk", "        uint8_t v1 = *local_18;\n");
+  Has("walk", "        local_18 = local_18 + 1;\n");
+  // A value stored in the slot and read back at once is the slot's.
+  Has("stored", "    uint8_t *local_10;\n    local_10 = get();\n"
+                "    return local_10[1];\n");
+  // Passed where strlen takes its string.
+  Has("passed", "    uint8_t *local_10;\n    local_10 = get();\n"
+                "    return strlen(local_10);\n");
+  // Added to an address of the image, it is an index; read wider than a
+  // byte, it is no pointer to bytes.
+  Has("indexed", "    uint64_t local_10;\n");
+  Has("wide", "    uint64_t local_10;\n");
+  // So where the image lies low, and the table's address is a number a
+  // field of a record could lie at: it is the image's.
+  BinaryImage Lying;
+  Lying.Format = BinaryFormat::ELF;
+  Lying.Arch = Arch::X64;
+  Lying.Bits = Bitness::Bits64;
+  Lying.Base = 0x1000;
+  Lying.Entry = 0x2000;
+  fasttest::mapBytes(Lying, ".text", 0x2000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Low =
+      fasttest::decompile(Lying, {{0x2070, "indexed"}, {0x20c0, "get"}});
+  EXPECT_NE(functionText(Low, "indexed").find("    uint64_t local_10;\n"),
+            std::string::npos)
+      << Low;
 }
 
 // A parameter the function passes on whole to a routine of the C library is

@@ -18263,7 +18263,16 @@ says of neither that it is the pointer, and a function of the image is not
 taken for a routine of the library at its name: it says of a parameter
 passed on to it what its own body does with it. A register the text
 assigns stays a number: only a parameter kept in a frame slot is assigned
-as the pointer it is.
+as the pointer it is. So is a slot of the function's own frame, as wide as
+an address and given a value the text writes, a pointer to bytes where
+only bytes are read through what the text names as the slot, a read of it
+or a value stored in it, at it, a number of bytes from it or a number of
+elements from it, or where a routine takes it as a string: the slot is
+declared `uint8_t *local_18;` and read and moved as the parameter's is.
+Added to an address of the image, or to a number too far for a record's
+field, it is an index and stays a number. The text checker
+(`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
+slot's type.
 
 What an address of the image is counted from is an index into what lies
 there, and a number whatever is read through it: an address the code names

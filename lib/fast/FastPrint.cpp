@@ -298,7 +298,7 @@ bool FunctionPrinter::wholeStore(const Statement &S, uint32_t Index) const {
   const auto Use = SlotBytes.find(Values.stackOffset(S.A));
   return Use != SlotBytes.end() && Use->second.Bytes == S.Size &&
          !Use->second.Inside && !Use->second.Array && !Use->second.Overlaps &&
-         !Use->second.Pointer;
+         !(Use->second.Pointer && Use->second.Home);
 }
 
 bool FunctionPrinter::takesFrameAddress() {
@@ -644,7 +644,8 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
   }
   // A byte through a variable the text declares a pointer to bytes: what
   // it points to, or an element counted from there.
-  if (Space == 0 && Size == 1 && !Float && !BytePointers.empty()) {
+  if (Space == 0 && Size == 1 && !Float &&
+      (!BytePointers.empty() || SlotPointers)) {
     if (pointerVariable(Address)) {
       Out->push_back('*');
       value(Address, PrecUnary);
@@ -905,8 +906,14 @@ bool FunctionPrinter::readsUpdated(Value V) const {
 }
 
 bool FunctionPrinter::pointerVariable(Value V) const {
-  if (BytePointers.empty())
+  if (BytePointers.empty() && !SlotPointers)
     return false;
+  // A value the text reads as the slot it was just stored in is that
+  // slot's variable.
+  if (const uint32_t Name = TempOf[V]; Name >= HeldBase) {
+    const auto Slot = SlotBytes.find(Held[Name - HeldBase].Offset);
+    return Slot != SlotBytes.end() && Slot->second.Pointer;
+  }
   // What the value is says so for most at once; only one that is such a
   // variable is asked whether the text gave it a name of its own.
   const ValueNode &N = Values.node(V);
@@ -6373,7 +6380,7 @@ const LoopTest *FunctionPrinter::testAtTop(uint32_t Head,
 }
 
 void FunctionPrinter::findBytePointers(uint32_t Listed) {
-  if (Graph->Entry == NoBlock || !Listed)
+  if (Graph->Entry == NoBlock)
     return;
   // The parameters as wide as an address, each with the slot the function
   // keeps it in and what was seen of it.
@@ -6404,8 +6411,32 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
       }
     Candidates.push_back(W);
   }
+  // And the slots of the function's own frame as wide as an address that
+  // the text gives values: every read and write of one of that width, none
+  // of another slot reaching into it, and one store at least that is no
+  // register the function saves for its caller.
+  const size_t Parameters = Candidates.size();
+  for (const uint32_t I : SlotStores) {
+    if (Saves[I])
+      continue;
+    const int64_t Offset = Values.stackOffset(Body->Statements[I].A);
+    const auto Use = SlotBytes.find(Offset);
+    if (Offset < 0 && Use != SlotBytes.end() && !Use->second.Home &&
+        !Use->second.Inside && !Use->second.Array && !Use->second.Overlaps &&
+        Use->second.Bytes == Registers.AddressBytes &&
+        llvm::none_of(
+            llvm::ArrayRef(Candidates).drop_front(Parameters),
+            [&](const Wide &W) { return W.Home == Offset; }))
+      Candidates.push_back({ParameterReads::NoCell, Offset, true, 0});
+  }
   if (Candidates.empty())
     return;
+  ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
+  // The slots are looked at apart: what the text names as one is a read of
+  // it or a value stored in it, which nothing else is.
+  ParameterReader.slots(
+      llvm::MutableArrayRef(Candidates).drop_front(Parameters), Dereferences,
+      SlotStores, Saves);
   // An address as wide as the integers C computes with says nothing of
   // what holds it: such code keeps the addresses of devices in integers.
   // Only a wider one that memory is read at is taken for a pointer to a
@@ -6416,16 +6447,24 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   // destination it is passed on to does with it: a routine of the C
   // library that takes a string there, by its own declaration, or a
   // function of the image, by its body.
-  ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
-  ParameterReader.pointers(Candidates, Dereferences, Reads, ReadsMemory, Saves,
-                           Records);
+  ParameterReader.pointers(
+      llvm::MutableArrayRef(Candidates).take_front(Parameters), Dereferences,
+      Reads, ReadsMemory, Saves, Records);
   // A register the text assigns another value stays a number; one it only
   // moves, by other values added or taken, is the pointer it was, and a
   // parameter kept in a slot is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
     return ParameterReader.reassigns(Cell);
   };
-  for (const Wide &W : Candidates) {
+  for (const Wide &W : llvm::ArrayRef(Candidates).drop_front(Parameters)) {
+    // A slot only bytes are read through, or that a routine takes as a
+    // string, holds a pointer to bytes, as a parameter's slot does.
+    if (!(W.Seen & (Indexed | Other)) && (W.Seen & (Byte | String))) {
+      SlotBytes.find(W.Home)->second.Pointer = true;
+      SlotPointers = true;
+    }
+  }
+  for (const Wide &W : llvm::ArrayRef(Candidates).take_front(Parameters)) {
     // An index is a number whatever else is read through it.
     if (W.Seen & Indexed)
       continue;
@@ -6548,6 +6587,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   BytePointers.clear();
   RecordPointers.clear();
   PointerRegisters.clear();
+  SlotPointers = false;
   Held.clear();
   FrameAsked = FrameUnasked;
   FrameComputed = 0;
@@ -6612,15 +6652,19 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     }
   }
   NamedTransfers.clear();
+  SlotStores.clear();
   for (const Statement &S : B.Statements)
     if (S.Kind == StatementKind::Store) {
       FrameComputed |= Reads[S.B];
       if (S.Space != 0)
         continue;
-      if (Slot(S.A, S.Size))
+      if (Slot(S.A, S.Size)) {
         FrameStores[&S - B.Statements.data()] = FrameStore;
-      else
+        if (S.Size == Registers.AddressBytes)
+          SlotStores.push_back(static_cast<uint32_t>(&S - B.Statements.data()));
+      } else {
         Dereferences.emplace_back(S.A, S.Size);
+      }
     } else if (ParameterReads::isNamedTransfer(S) &&
                S.Block < G.Blocks.size() &&
                G.Blocks[S.Block].OrderIndex != NoBlock) {
@@ -7039,11 +7083,15 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Declarations.append("];\n");
       continue;
     }
-    if (Bytes == 10 && SlotBytes.find(Offset)->second.Bytes == 10)
+    const SlotUse &Use = SlotBytes.find(Offset)->second;
+    if (Bytes == 10 && Use.Bytes == 10)
       Declarations.append(floatTypeName(10));
+    else if (Use.Pointer)
+      Declarations.append("uint8_t *");
     else
       type(Bytes);
-    Declarations.push_back(' ');
+    if (!Use.Pointer)
+      Declarations.push_back(' ');
     slot(Offset);
     Declarations.append(";\n");
   }

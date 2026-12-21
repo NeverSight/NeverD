@@ -123,6 +123,9 @@ public:
 
   /// A variable that may be a pointer: an integer argument register as
   /// wide as an address, or the frame slot the function keeps one in.
+  /// The cell of a candidate that is a frame slot of the function's own
+  /// and no parameter's.
+  static constexpr uint32_t NoCell = UINT32_MAX;
   struct Candidate {
     uint32_t Cell;
     int64_t Home;
@@ -143,6 +146,21 @@ public:
                 llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
                 llvm::ArrayRef<uint8_t> ValueBits, uint8_t MemoryBit,
                 llvm::ArrayRef<uint8_t> LeftOut, bool Records);
+
+  /// Adds to each of \p Slots, slots of the function's own frame as wide
+  /// as an address, what is read through the values the text names as the
+  /// slot: each read of it, and each value one of \p Stores, statements
+  /// that store a value as wide as an address in a slot of the frame,
+  /// stores in it, but those \p LeftOut has. Memory reached at one of those, a
+  /// number of bytes or a variable number of elements from it, is what the slot
+  /// points to, one added to an address of the image is an index, and so
+  /// is what a destination it is passed to does with it, as the facts know.
+  /// \p Accesses is each address read or written outside the frame with
+  /// the bytes accessed there.
+  void slots(llvm::MutableArrayRef<Candidate> Slots,
+             llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+             llvm::ArrayRef<uint32_t> Stores,
+             llvm::ArrayRef<uint8_t> LeftOut) const;
 
   /// Each address the function reads or writes memory at outside its
   /// frame, with the bytes accessed there: those made from a register one

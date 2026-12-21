@@ -452,6 +452,12 @@ private:
   /// slot it keeps one in: what the text assigns them it assigns as the
   /// pointer they are.
   llvm::SmallVector<uint32_t, 8> PointerRegisters;
+  /// Whether a slot of the function's own holds a pointer to bytes
+  /// (SlotUse::Pointer), as a parameter's slot may.
+  bool SlotPointers = false;
+  /// The statements that store a value as wide as an address in a slot of
+  /// the frame.
+  std::vector<uint32_t> SlotStores;
   /// What the function reads and writes through an address that is no
   /// frame slot's: each address with the bytes of the access.
   std::vector<std::pair<Value, uint8_t>> Dereferences;
