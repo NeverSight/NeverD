@@ -6288,6 +6288,7 @@ private slots:
     QCOMPARE(runtime.progress().at(1).toMap()["modelOutputAtMs"], 0LL);
     QVERIFY(!runtime.progress().last().toMap().contains("modelOutputAtMs"));
     QCOMPARE(runtime.progress().last().toMap()["state"], "queued");
+    QCOMPARE(runtime.progress().last().toMap()["taskName"], "check-two");
     const auto input = [&](int n) {
       return QJsonDocument(server.Requests[n]["input"].toArray()).toJson();
     };

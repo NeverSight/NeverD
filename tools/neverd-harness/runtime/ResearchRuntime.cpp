@@ -2102,6 +2102,7 @@ QVariantList ResearchRuntime::progress() const {
           {"label", !pending.Name.isEmpty() ? pending.Name
                     : pending.Object        ? pending.Object->Name
                                             : tr("Subtask")},
+          {"taskName", pending.Name},
           {"runId", RunId},
           {"objectId", pending.Object ? pending.Object->Id : QString{}},
           {"depth", pending.Depth},

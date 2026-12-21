@@ -6276,6 +6276,54 @@ private slots:
     QVERIFY(!list->property("followTail").toBool());
   }
 
+  void expandedDelegationsTrackTheLiveQueue() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ExecutionView.qml");
+    component.setData(
+        R"(
+import QtQuick
+ExecutionView {
+    width: 420; columnWidth: width
+    property bool admitted: false
+    property int reads: 0
+    active: true; runId: "live"
+    usage: ({run: {id: runId, revision: 1}})
+    progress: [{runId, depth: 1, label: "check", taskName: "check", state: admitted ? "running" : "queued"},
+               {runId: "old", depth: 1, label: "check", taskName: "check", state: "running"}]
+    backend: QtObject {
+        property string toolAccess: "full"
+        function execution(id) {
+            reads++
+            return [{id:"a", tool:"followup_subagent", name:"followup_subagent",
+                     arguments:{task_name:"check"}, state:"running"}]
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("QueueTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickItem *>(root.get());
+    QCOMPARE(view->property("reads").toInt(), 0);
+    view->setProperty("expanded", true);
+    const auto text = [view](const char *id) {
+      const auto *item = visibleItem(view, id);
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(text("executionRow:a"), "Subtask · check");
+    QTRY_COMPARE(text("executionState:a"), "Queued");
+    view->setProperty("detailId", "a");
+    QVERIFY(!visibleItem(view, "followupSubagent:a"));
+    view->setProperty("admitted", true);
+    QTRY_COMPARE(text("executionState:a"), "Running");
+    QCOMPARE(view->property("reads").toInt(), 1);
+  }
+
   void toolTipFollowsContrastWithoutAWindowFrame() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

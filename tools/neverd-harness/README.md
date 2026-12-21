@@ -3191,8 +3191,10 @@ Silence does not imply a timeout or trigger a retry.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
-For a batch it shows one pending worker and the number finished. Expand to
-inspect all workers. In a successful named delegation's details, **Follow up
+For a batch it shows one pending worker, the number finished and how many
+are queued. Expand to inspect all workers. Named calls waiting for a slot
+are marked **Queued** in the execution log, too.
+In a successful named delegation's details, **Follow up
 in draft** inserts its address into this chat's composer. Add the assignment
 and review it before sending. The button does not send a message or run a tool.
 Click a finished reply's failure count to inspect just those calls. When

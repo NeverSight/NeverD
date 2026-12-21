@@ -42,6 +42,15 @@ ColumnLayout {
         ? progress.filter(entry => entry.runId === trace.runId && entry.depth > 0) : []
     readonly property var pending: childrenInRun.filter(entry => !entry.state || entry.state === "running" || entry.state === "queued")
     readonly property int queuedCount: pending.filter(entry => entry.state === "queued").length
+    // An open call may still be waiting for a slot. Match only reservations
+    // in this run; a request by itself is not a saved follow-up address.
+    readonly property var pendingByName: {
+        if (!expanded || !pending.length) return null
+        const workers = new Map()
+        for (const child of pending)
+            if (child.taskName) workers.set(child.taskName, child)
+        return workers
+    }
     // A batch should not grow the transcript by a row for each fast call.
     readonly property var analysts: expanded ? childrenInRun : pending.slice(0, 1)
     spacing: 6
@@ -329,6 +338,10 @@ ColumnLayout {
                 readonly property var modelData: trace.shownRows[index] || ({})
                 readonly property bool detail: !!trace.detailId && trace.detailId === modelData.id
                 readonly property bool advisor: modelData.name === "ask_advisor"
+                readonly property var worker: modelData.state === "running"
+                    && (modelData.tool === "spawn_subagent" || modelData.tool === "followup_subagent")
+                    ? trace.pendingByName?.get(modelData.arguments?.task_name) : null
+                readonly property string taskName: modelData.taskName || worker?.taskName || ""
                 Layout.fillWidth: true; spacing: Theme.spaceTiny
                 RowLayout {
                     Layout.fillWidth: true
@@ -341,7 +354,7 @@ ColumnLayout {
                         clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                         glyph: row.detail ? "chevron_down" : "chevron_right"
                         readonly property string command: row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
-                            : row.modelData.taskName ? qsTranslate("neverd::harness::ResearchRuntime", "Subtask") + " · " + row.modelData.taskName
+                            : row.taskName ? qsTranslate("neverd::harness::ResearchRuntime", "Subtask") + " · " + row.taskName
                             : row.modelData.name || row.modelData.tool || ""
                         readonly property string fullName: [row.modelData.label, command, row.modelData.address]
                                                               .filter(Boolean).join(" · ")
@@ -359,10 +372,12 @@ ColumnLayout {
                         onClicked: trace.backend.openEvidence(row.modelData.evidenceId)
                     }
                     Label {
+                        objectName: "executionState:" + row.modelData.id
                         textFormat: Text.PlainText
                         Layout.maximumWidth: trace.columnWidth * 0.38
                         elide: Text.ElideRight
-                        readonly property string stateText: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "")
+                        readonly property string stateText: row.worker?.state === "queued" ? qsTr("Queued")
+                            : ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "")
                         readonly property string duration: row.modelData.elapsedMs
                             ? qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : ""
                         readonly property string fullLabel: duration ? stateText + " · " + duration : stateText
