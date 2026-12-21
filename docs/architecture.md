@@ -19357,6 +19357,13 @@ of the slot. The width of `pgprot_t` is a separate question: the linked
 `__supported_pte_mask` distinguishes the PAE pair returned by
 `static_protections` from a single-word result.
 
+Check the register prefix even when the only pushed word is a constant.
+For example, `shmem_get_folio` takes its index in EDX, a writable folio
+slot in ECX and the mode on the stack. Losing that address can make a
+later null check constant and remove a reachable static key at O2.
+For pushes on cold paths after an epilogue, include the deepest proved
+entry-relative ESP store in the frame. Do not extend it through a pivot.
+
 For fixed i386 kernel callbacks with three register lanes and a pushed
 tail, preserve the entire
 EAX, EDX, ECX prefix, including words inherited from an earlier block.

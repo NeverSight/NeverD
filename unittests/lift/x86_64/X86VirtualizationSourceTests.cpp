@@ -5700,6 +5700,32 @@ TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ShmemKeepsTheFolioOutputBeforeTheMode) {
+  // EAX and EDX arrive from the caller. Pass the address of the cleared
+  // word in ECX, push the mode, then read the word back after the call.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x55, 0x89, 0xe5, 0x6a, 0,    0x8d, 0x4d, 0xfc, 0x6a,
+                  1,    0xe8, 6,    0,    0,    0,    0x5a, 0x8b, 0x45,
+                  0xfc, 0xc9, 0xc3, 0x89, 0x11, 0x31, 0xc0, 0xc3});
+  I.Symbols.front().Size = 21;
+  I.addSymbol("shmem_get_folio", Entry + 21, 5, true).Origin =
+      NameOrigin::Stated;
+  for (va_t Other : {InvalidVA, Entry + 21})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Args = F.CallInfos.front().Args;
+          ASSERT_EQ(Args.size(), 4u) << C.str();
+          EXPECT_FALSE(Args[2].isConst()) << C.str();
+          ASSERT_TRUE(Args[3].isConst());
+          EXPECT_EQ(Args[3].ConstVal, 1u);
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_TRUE(C.contains("shmem_get_folio(")) << C.str();
+        },
+        Other);
+}
+
 TEST(X86LinuxKernelSource, I386PathFlagSurvivesSelectionOfTheWrapper) {
   // The wrapper consumes DL before clearing EDX. It forwards the flag
   // on the stack, but its own callers must still pass it in EDX.

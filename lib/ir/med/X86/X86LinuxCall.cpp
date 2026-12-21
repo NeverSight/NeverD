@@ -967,8 +967,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // __alloc_pages takes nodemask on the stack, even when a non-NUMA
     // build ignores preferred_nid in ECX. ACPICA's walkers likewise take
     // three register arguments and a stacked flag or context.
+    // mm/shmem.c: shmem_get_folio(inode, index, &folio, sgp). The stacked
+    // mode must not displace the live index or the ECX output address.
     if (Name == "__alloc_pages" || Name == "acpi_ns_build_normalized_path" ||
-        Name == "acpi_walk_resources") {
+        Name == "acpi_walk_resources" || Name == "shmem_get_folio") {
       auto Call = fourRegparmWords();
       Call.BindDefinition = true;
       return Call;
