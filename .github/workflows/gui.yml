@@ -108,9 +108,10 @@ jobs:
             test -x "$msvc/link.exe"
             export PATH="$msvc:$PATH"
           fi
+          qt_root="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}"
           cmake -S tools/neverd-gui -B build-gui -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/Qt/6.12.0/${{ matrix.qt_dir }}" \
+            -DCMAKE_PREFIX_PATH="$qt_root" \
             -DNEVERD_ENGINE_LIBRARY="$GITHUB_WORKSPACE/build-fixture/bin/${{ matrix.library }}" \
             -DNEVERD_ENGINE_IMPLIB="$GITHUB_WORKSPACE/build-fixture/bin/neverd_fixture.lib" \
             -DNEVERD_GUI_CI_DIAGNOSTICS=${{ runner.os != 'Linux' && 'ON' || 'OFF' }} \
@@ -118,6 +119,13 @@ jobs:
             -DNEVERD_WORKER_REAL_ENGINE_TESTS=OFF
           python scripts/build.py build-gui --parallel 3
           cp "build-fixture/bin/${{ matrix.library }}" build-gui/bin/
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Registration tests deliberately hide installed clients by replacing PATH.
+            # Keep the CLI runnable and GUI plugin discovery on the same Qt kit.
+            cp "$qt_root"/bin/Qt6{Core,Concurrent,Network}.dll build-gui/bin/
+            printf '[Paths]\nPrefix=%s\n' "$(cygpath -m "$qt_root")" > build-gui/bin/qt.conf
+            PATH="" build-gui/bin/neverd-harness.exe --help > /dev/null
+          fi
       - name: Verify native appearance and window gestures before controller regressions
         if: runner.os != 'Linux'
         shell: bash

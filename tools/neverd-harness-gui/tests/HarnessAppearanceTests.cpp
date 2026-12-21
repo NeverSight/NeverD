@@ -92,7 +92,8 @@ class HarnessAppearanceTests : public QObject {
         if (key.startsWith("GIT_", Qt::CaseInsensitive))
           env.remove(key);
       env.insert("GIT_CONFIG_NOSYSTEM", "1");
-      env.insert("GIT_CONFIG_GLOBAL", QProcess::nullDevice());
+      // Git for Windows rejects Qt's null device as a configuration path.
+      env.insert("GIT_CONFIG_GLOBAL", root.absoluteFilePath("gitconfig"));
       command.setProcessEnvironment(env);
       command.start("git", arguments);
       if (!command.waitForFinished() ||
