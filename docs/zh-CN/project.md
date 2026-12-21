@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 借助 AI 的逆向工程如今已能把客户端防护还原得足够完整，足以公开发布可复现的破解方法，让维护这些客户端的一方更难防御。为保护客户端安全生态，请勿使用 NeverD 公开任何用于破解、禁用或破坏客户端防护的方法、代码或技术文章。
 
-在安全相关工作中，请仅将 NeverD 用于恶意软件分析。请勿用它入侵系统、中断或破坏服务、窃取数据或凭据，或以其他方式危害网络安全。使用者须遵守适用法律，并自行承担滥用的后果；作者与贡献者不承担这些后果。
+在安全相关工作中，请仅将 NeverD 用于分析恶意软件或 Claude Code。请勿用它入侵系统、中断或破坏服务、窃取数据或凭据，或以其他方式危害网络安全。使用者须遵守适用法律，并自行承担滥用的后果；作者与贡献者不承担这些后果。
 
 NeverD 依据 [GNU AGPL 第 3 版](../../LICENSE)发布。本声明不改变该许可证，包括其中的免责声明和责任限制。
 

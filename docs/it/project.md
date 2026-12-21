@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7633131a56f849a653496e26dfca16eaaa9f89fcc6bc41cdafb85f3a6017ef91 -->
+<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
 
 <div align="center">
 
@@ -32,7 +32,7 @@ PE · ELF · Mach-O · EVM · Solana SBF &nbsp;|&nbsp; x86-64 · i386 · AArch64
 
 L’ingegneria inversa assistita dall’IA è ormai in grado di ricostruire le protezioni di un software client con una fedeltà sufficiente a pubblicare un aggiramento riproducibile, e questo rende più difficile la difesa di chi mantiene quei client. Per tutelare l’ecosistema della sicurezza dei software client, non usare NeverD per pubblicare metodi, codice o analisi che aggirano, disattivano o distruggono le protezioni di un software client.
 
-Nelle attività legate alla sicurezza, usa NeverD solo per l’analisi di malware. Non usarlo per accedere abusivamente a un sistema, interrompere o distruggere un servizio, rubare dati o credenziali, né per compromettere in altro modo la sicurezza delle reti. Devi rispettare le leggi applicabili e sei responsabile delle conseguenze di un uso improprio; gli autori e i collaboratori non ne rispondono.
+Nelle attività legate alla sicurezza, usa NeverD solo per l’analisi di malware o di Claude Code. Non usarlo per accedere abusivamente a un sistema, interrompere o distruggere un servizio, rubare dati o credenziali, né per compromettere in altro modo la sicurezza delle reti. Devi rispettare le leggi applicabili e sei responsabile delle conseguenze di un uso improprio; gli autori e i collaboratori non ne rispondono.
 
 NeverD è distribuito con licenza [GNU AGPL versione 3](../../LICENSE). Questo avviso non modifica tale licenza, incluse l’esclusione di garanzia e la limitazione di responsabilità.
 
