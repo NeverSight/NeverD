@@ -22,6 +22,7 @@ NEVERD_LOAD_ROW(Binary, "binary", "Binary file")
 NEVERD_LOAD_ROW(DyldCache, "dyld-cache", "Apple arm64e dyld shared cache")
 NEVERD_LOAD_ROW(NE, "ne", "Segmented executable for {0} (NE)")
 NEVERD_LOAD_ROW(XBE, "xbe", "Original Xbox executable{0} (XBE)")
+NEVERD_LOAD_ROW(PSX, "psx", "PlayStation executable (PS-X EXE){0}")
 #undef NEVERD_LOAD_ROW
 #endif
 

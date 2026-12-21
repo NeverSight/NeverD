@@ -15,6 +15,8 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/PSX/PSXExecutable.h"
+#include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/support/FilePath.h"
@@ -187,6 +189,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   std::unique_ptr<Loader> TheLoader;
   if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<XBELoader>();
+  else if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<PSXLoader>();
   else
     TheLoader =
         RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));

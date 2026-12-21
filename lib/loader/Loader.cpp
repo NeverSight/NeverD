@@ -25,6 +25,8 @@
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/PSX/PSXExecutable.h"
+#include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
@@ -245,6 +247,29 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                           llvm::toString(Module.takeError()))
                 .str();
       Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               psx::hasPSXHeader(Bytes)) {
+      // Its header names its format, which holds code of one processor;
+      // the text after its fields says which region it is for.
+      LoadCandidate Row;
+      Row.Row = LoadRow::PSX;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::MIPS32EL;
+      Row.Bits = 32;
+      Row.First = true;
+      llvm::Expected<psx::Executable> Exe = psx::readPSX(Bytes);
+      Row.Loadable = static_cast<bool>(Exe);
+      Row.Description = llvm::formatv(getLoadRowText(LoadRow::PSX).data(),
+                                      Exe && !Exe->Marker.empty()
+                                          ? (": " + Exe->Marker).c_str()
+                                          : "")
+                            .str();
+      if (!Exe)
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Exe.takeError()))
+                .str();
+      Rows.push_back(std::move(Row));
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -334,6 +359,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
     // A header LLVM's readers do not know names an XBE image.
     if (xbe::hasXBEHeader(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<XBELoader>();
+    if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<PSXLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
       return Boot;
     if (Fmt == BinaryFormat::Unknown &&

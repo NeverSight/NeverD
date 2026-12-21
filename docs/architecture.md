@@ -24842,6 +24842,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | ELF | `lib/loader/ELF` | `lib/backend/codegen/ELF` |
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 | XBE (original Xbox) | `lib/loader/XBE` | none |
+| PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each
@@ -24855,6 +24856,18 @@ the table a table of ordinals that a zero ends, and refuses an image that no
 key, or more than one, reads so. The image's code is 32-bit x86 under the
 Windows conventions (`ConventionFormat` COFF), and `identify` names the title
 its certificate gives.
+
+A PS-X EXE, the executable of the original PlayStation, loads as the console
+loads it (`PSXLoader`): the program's bytes from past the 0x800-byte header
+at the address the header names, in memory the code may write, the region the
+system fills with zeros, and the entry and starting global pointer the header
+gives (`MIPSImageMetadata::EntryGP`). The processor is the R3000A, so the
+image is little-endian MIPS I under the o32 conventions (`HistoricalISA` 1),
+and its instructions are lifted with the marks of their place in the
+processor's timing. `psx::readPSX` refuses an executable whose program the
+file does not hold, whose entry is no instruction of the program, or whose
+zero-filled region lies over the program; `identify` names the region text
+the header carries.
 
 Architecture lifters live in `lib/lift/X86`, `lib/lift/AArch64`, and
 `lib/lift/ARM`. The corresponding public lifter/register declarations live in

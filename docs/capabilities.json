@@ -15667,6 +15667,87 @@
       }
     },
     {
+      "id": "analysis.psx-executable",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "PlayStation executables (PS-X EXE): the program loaded at the address the header names, the region the system fills with zeros, the entry, the global pointer the program starts with and the region text the header carries",
+        "The program's little-endian MIPS I code under the o32 conventions, read with the historical MIPS I profile"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "MIPS I code is lifted with the marks of its place in the processor's timing, which model its hazards: the fast route writes them, and the default route refuses such code rather than lower them.",
+        "The BIOS routines a program reaches through the dispatchers at 0xA0, 0xB0 and 0xC0 are not named, and the GTE's coprocessor-2 instructions are not lifted.",
+        "An executable whose program the file does not hold, whose entry lies outside the program or whose zero-filled region lies over it does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXExecutableTests.cpp",
+          "filter": "PSXExecutable.ReadsTheHeader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXExecutableTests.cpp",
+          "filter": "PSXExecutable.RefusesWhatTheFileDoesNotHold",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXExecutableTests.cpp",
+          "filter": "PSXLoader.MapsTheProgramAndTheZeroFill",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXExecutableTests.cpp",
+          "filter": "PSXLoader.TheFastRouteReadsTheProgram",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXExecutableTests.cpp",
+          "filter": "PSXLoader.IdentifyNamesTheRegionAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.cil-source-recovery",
       "kind": "analysis",
       "status": "experimental",

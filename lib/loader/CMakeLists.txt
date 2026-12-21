@@ -61,6 +61,8 @@ add_neverd_component_library(NeverDLoader
   CIL/CILSignature.cpp
   NE/NECode.cpp
   NE/NEModule.cpp
+  PSX/PSXExecutable.cpp
+  PSX/PSXLoader.cpp
   XBE/XBELoader.cpp
   XBE/XBEModule.cpp
   Wasm/WasmCode.cpp
