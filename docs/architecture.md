@@ -14482,7 +14482,10 @@ which an instruction loads as a literal or a table of such words holds,
 names a start where the target follows the end of other code, a literal
 pool or padding. The words after an indexed load of the PC
 (`ldr.w pc, [rN, rM, lsl #2]`) are that jump's table and name places inside
-a function. A lone word names nothing.
+a function. A lone word names nothing. The fast route reads such a table,
+and a constant a function jumps to through a register, less the low bits a
+jump through a register clears (`RegisterModel::JumpClears`): ARM's mark of
+Thumb code names the code at the address one below it.
 
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
@@ -18426,7 +18429,14 @@ with an `else` it does not reorder, so the text has the arms in the
 source's order: `if (a >= b) { ... } else { ... }`. A taken way the code
 keeps elsewhere, as one a compiler moved out of line, stays the `if` and is
 written first, and so does one that never comes back, which reads as the
-source's early way out. The text leaves a function's stack
+source's early way out. One case goes the other way round. A function that
+returns nothing may end with a choice between returning at once and one
+more statement: `if (c) statement;` and `if (!c) return; statement;`
+compile to the same code where nothing marks the return, and the first is
+what a source usually has for a single statement. The statement is written
+under the `if` and nothing for the way that only returns; two statements
+or more stay after a `return;`, and so does a return the code wrote as a
+jump of its own. The text leaves a function's stack
 protector out and says so in a note: the guard stored in a frame slot where
 the function starts, the comparisons of that slot with the guard, and the
 calls that report an overwritten guard. It does so only when nothing else

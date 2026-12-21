@@ -1680,6 +1680,10 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
         return;
       }
 
+      // A jump through a register clears the low bits the machine keeps
+      // for itself in an address of code, as ARM's mark of Thumb code.
+      if (Shape.Entries == JumpTableShape::Entry::Address)
+        *Target &= ~Registers.JumpClears;
       if (!Image.isCodeRange(*Target, 1) && excluded(Selector, I, S.Block))
         continue;
       Jump.Targets.push_back({*Target, static_cast<uint32_t>(I)});
