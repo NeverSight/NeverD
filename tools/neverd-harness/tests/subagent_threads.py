@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatReplay import Handler, Workspace, chat, protocol_reply, response_item, tool_reply
+from ChatReplay import SUMMARY, Handler, Workspace, chat, protocol_reply, response_item, tool_reply
 
 
 def tools(request):
@@ -122,6 +123,10 @@ def check(cli, root, server):
         side = server.requests[-1]
         assert "error" in result(side, "absent") and not result(side, "empty")["task_names"]
         workspace.ask("Create an isolated thread.", side=True)
+        assert any(
+            r.get("taskName") == "batch_check" and r["state"] == "succeeded"
+            for r in workspace.side["progress"]
+        )
         assert [m["content"] for m in server.requests[-2]["messages"] if m["role"] != "system"] == [
             named["task"]
         ]
@@ -136,7 +141,7 @@ def check(cli, root, server):
             ),
             chat("Rejected."),
             tool_reply(("recheck", follow, again)),
-            chat("Checked."),
+            chat("Checked." + " Details." * 1200),
             chat("Done."),
         ]
         workspace.ask("Check invalid delegations.")
@@ -144,9 +149,12 @@ def check(cli, root, server):
             "error" in result(server.requests[-1], k)
             for k in ("duplicate", "invalid", "mode", "anonymous")
         )
-        workspace.ask("Recheck the original.")
+        row = workspace.ask("Recheck the original.")
         child = str(server.requests[-2]["messages"])
         assert "Verified 017." in child and "Side result." not in child
+        trace = workspace.invoke("execution", row["runId"])
+        saved = next(r for r in trace if r["name"] == follow)
+        assert saved["taskName"] == "batch_check" and saved["result"]["truncated"]
 
         # Swapping two otherwise valid files must not cross the chat boundary.
         state = workspace.book / ".nd-harness"
@@ -169,12 +177,59 @@ def check(cli, root, server):
         workspace.close()
 
 
+def check_interrupted_report(cli, root, server):
+    # Drop the process after a child has received a durable write receipt,
+    # but before it has replied to the parent. Resume the child, not the write.
+    start = dict(task="Write a report once.", task_name="record", brief="Verify contract 77.")
+    resume = dict(task="Verify the report already written.", task_name="record")
+    server.requests, server.times = [], []
+    server.plan = [
+        chat("BLUE-KITE. " * 800, native=True),
+        chat(SUMMARY),
+        tool_reply(("worker", "spawn_subagent", start)),
+        tool_reply(("report", "write_report", dict(title="Review", content="Checked-77."))),
+        "hold_text",
+        tool_reply(("continue", "followup_subagent", resume)),
+        chat("Confirmed."),
+        chat("Finished."),
+    ]
+    workspace = Workspace(cli, server, root)
+    try:
+        workspace.create(dict(model="fixture"))
+        workspace.ask("Keep the project code.")
+        workspace.compact(True)
+        workspace.submit("Create a record.")
+        deadline = time.monotonic() + 10
+        while len(server.requests) <= server.plan.index("hold_text"):
+            assert time.monotonic() < deadline, "No request after the report"
+            time.sleep(0.01)
+        (report,) = (workspace.book / "reports").glob("*.md")
+        receipt = result(server.requests[-1], "report")
+        assert receipt["path"] == "reports/" + report.name
+        workspace.reopen(crash=True)
+        row = workspace.ask("Check the previous result.")
+        assert row["text"] == "Finished." and len(server.requests) == len(server.plan)
+        resumed = server.requests[-2]
+        assert result(resumed, "report") == receipt
+        for child in (server.requests[3], resumed):
+            history = str(child["messages"])
+            assert history.count(start["brief"]) == 1
+            assert "Keep BLUE-KITE" in history and "BLUE-KITE. " * 100 not in history
+            assert "fixture-private" not in history
+        assert list((workspace.book / "reports").glob("*.md")) == [report]
+        assert report.read_text(encoding="utf-8").count("Checked-77.") == 1
+    finally:
+        workspace.close()
+
+
 def check_fork_format(cli, root, server, protocol):
     # A provider's private blocks never become user-channel history. The
     # ordinary read just before delegation in the same batch is settled data.
     calls = [
         ("read", "read_project_file", dict(path="fixture.txt")),
         ("delegate", "spawn_subagent", dict(task_name="review", task="Review the batch")),
+        ("later", "read_project_file", dict(path="second.txt")),
+        ("next", "spawn_subagent", dict(task_name="follow", task="Review the second file")),
     ]
     if protocol == "messages":
         previous = dict(
@@ -210,7 +265,8 @@ def check_fork_format(cli, root, server, protocol):
     server.plan = [
         previous,
         delegate,
-        protocol_reply(protocol, "Checked."),
+        protocol_reply(protocol, "First worker output."),
+        protocol_reply(protocol, "Second worker output."),
         protocol_reply(protocol, "Done."),
     ]
     workspace = Workspace(cli, server, root)
@@ -223,6 +279,7 @@ def check_fork_format(cli, root, server, protocol):
             )
         )
         (workspace.book / "fixture.txt").write_text("fixture-224", encoding="utf-8")
+        (workspace.book / "second.txt").write_text("fixture-810", encoding="utf-8")
         workspace.ask("Keep ID-421.")
         workspace.ask("Review with the latest data.")
         assert len(server.requests) == len(server.plan)
@@ -232,6 +289,15 @@ def check_fork_format(cli, root, server, protocol):
         assert all(fact in str(items) for fact in ("ID-421", "Public criterion", "fixture-224"))
         assert "private-" not in str(items)
         assert items[-1]["content"] == "Review the batch"
+        assert "fixture-810" not in str(items)
+        # A read between two delegations changes the fork boundary, not
+        # the other worker's history. Neither assignment includes the sibling.
+        child = server.requests[3]
+        items = child.get("input", child.get("messages"))
+        assert all(fact in str(items) for fact in ("fixture-224", "fixture-810"))
+        assert "First worker output." not in str(items)
+        assert "Review the batch" not in str(items)
+        assert items[-1]["content"] == "Review the second file"
     finally:
         workspace.close()
 
@@ -244,6 +310,7 @@ if __name__ == "__main__":
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             check(sys.argv[1], Path(directory) / "chat", server)
+            check_interrupted_report(sys.argv[1], Path(directory) / "report", server)
             for protocol in ("messages", "responses"):
                 check_fork_format(sys.argv[1], Path(directory) / protocol, server, protocol)
         finally:
