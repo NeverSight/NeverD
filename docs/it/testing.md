@@ -2291,6 +2291,11 @@ barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la 
 trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
 verificare il passaggio con il motore reale su Windows e Linux.
 
+Su Linux, `run_x11_desktop.py` attende il segnale `--startup` di Openbox e
+verifica che il gestore controlli lo schermo X11 prima di avviare entrambi i
+test nativi. Openbox può identificarsi prima di essere pronto a gestire la
+prima finestra.
+
 Nella prima prova di aggancio, attendere che la finestra principale sia
 visibile prima di staccare il pannello. Il limite di 30 secondi vale per
 entrambe le finestre insieme.
@@ -2306,6 +2311,11 @@ può invalidare una pagina letta in precedenza. Nel selettore di cartelle,
 attendere che il nuovo percorso sia visualizzato prima di fare clic sulla
 cartella superiore. Verificare sia la pressione del pulsante sia la
 destinazione.
+
+In `ChatReplayWorkspace`, attendere che il server di prova riceva la nuova
+richiesta prima di leggere `retry.json`. Tenere la risposta in sospeso fino
+all’arresto simulato. In Windows un file aperto in lettura può impedire la
+sostituzione del record del tentativo pianificato.
 
 Per i 913 casi di chat offline eseguire sia `ChatDiagnostics` (chat
 principale e test comuni) sia `ChatSideDiagnostics` (chat laterale).

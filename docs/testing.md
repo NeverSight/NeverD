@@ -7489,6 +7489,10 @@ track even when maximized; resize by dragging an exposed part of the
 same edge. The separate `handoff_only` run uses the real engine on
 Windows and Linux.
 
+On Linux the docking and Quick Start tests use `run_x11_desktop.py`. Wait
+for the Openbox `--startup` signal as well as X11 ownership. The manager
+can publish its identity before it handles the first window.
+
 In the first docking check, wait for the workbench to be exposed before
 detaching the pane. Both windows share the same 30-second deadline.
 
@@ -7501,6 +7505,10 @@ For edits that must return the displayed page immediately, wait for
 `indexReady()` before the first read. Finishing the index can invalidate
 an earlier page. In the folder picker, render the new breadcrumb before
 clicking its parent and verify both the press and the destination.
+
+In `ChatReplayWorkspace`, let the test server receive the retry before reading
+`retry.json`, then hold the response until the simulated crash. On Windows an
+open reader can prevent replacement of the scheduled receipt.
 
 For the 913 offline chat cases run both `ChatDiagnostics` (main chat and
 shared panels) and `ChatSideDiagnostics` (side chat). Each covers all three
@@ -7908,12 +7916,9 @@ in both themes with a window manager and `xdotool` for native X11 input (Xvfb
 alone has no window stacking list):
 
 ```sh
-xvfb-run -a -s '-screen 0 1920x1080x24' sh -c '
-  openbox >/tmp/neverd-test-openbox.log 2>&1 &
-  manager=$!
-  trap "kill $manager 2>/dev/null || true" EXIT
-  QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests
-'
+xvfb-run -a -s '-screen 0 1920x1080x24' \
+  python tools/neverd-gui/tests/run_x11_desktop.py \
+  build-gui/window-manager.txt build-gui/bin/neverd-gui-docking-tests
 python tools/neverd-gui/tests/run_wayland_docking.py \
   build-gui/bin/neverd-gui-docking-tests
 python tools/neverd-gui/tests/run_wayland_docking.py --scale 1.5 \

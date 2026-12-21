@@ -2296,6 +2296,11 @@ maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambia
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
 transferencia con el motor real en Windows y Linux.
 
+En Linux, `run_x11_desktop.py` espera la señal `--startup` de Openbox y
+comprueba que el gestor controle la pantalla X11 antes de iniciar ambas
+pruebas nativas. El gestor puede anunciar su identidad antes de poder mostrar
+la primera ventana.
+
 En la primera prueba de acoplamiento, espera a que se muestre la ventana
 principal antes de separar el panel. Las dos ventanas comparten un único
 plazo de 30 segundos.
@@ -2310,6 +2315,11 @@ Si una edición debe devolver de inmediato la página visible, espera a
 la página anterior puede quedar invalidada. En el selector de carpetas,
 espera a que se dibuje la nueva ruta antes de pulsar la carpeta superior.
 Comprueba tanto la pulsación como el destino.
+
+En `ChatReplayWorkspace`, espera a que el servidor de prueba reciba el
+reintento antes de leer `retry.json` y retén la respuesta hasta simular el
+cierre inesperado. En Windows, una lectura en curso puede impedir que se
+sustituya el registro del reintento programado.
 
 Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
 principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos

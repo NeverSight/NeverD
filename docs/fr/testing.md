@@ -2310,6 +2310,11 @@ sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du m�
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
 Windows et Linux.
 
+Sous Linux, `run_x11_desktop.py` attend le signal `--startup` d’Openbox et
+vérifie que le gestionnaire contrôle l’écran X11 avant de lancer les deux
+tests natifs. Openbox peut annoncer son identité avant de pouvoir afficher la
+première fenêtre.
+
 Au premier test d’ancrage, attendre l’affichage de la fenêtre principale
 avant de détacher le panneau. Les deux fenêtres se partagent un seul
 délai de 30 secondes.
@@ -2324,6 +2329,11 @@ attendre `indexReady()` avant la première lecture. La fin de l’indexation
 peut invalider une page lue plus tôt. Dans le sélecteur de dossiers,
 attendre le rendu du nouveau chemin avant de cliquer sur le dossier
 parent. Vérifier l’appui sur le bouton et la destination.
+
+Dans `ChatReplayWorkspace`, attendre que le serveur de test reçoive la
+nouvelle requête avant de lire `retry.json`. Garder la réponse en attente
+jusqu’à la panne simulée. Sous Windows, un fichier ouvert en lecture peut
+empêcher le remplacement de la tentative planifiée.
 
 Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
 (discussion principale et tests communs) et `ChatSideDiagnostics`

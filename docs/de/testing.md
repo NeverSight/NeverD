@@ -2311,6 +2311,11 @@ Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
 unter Windows und Linux.
 
+Unter Linux startet `run_x11_desktop.py` beide nativen Tests erst nach dem
+`--startup`-Signal von Openbox und der Prüfung, wer den X11-Bildschirm
+verwaltet. Openbox kann seine Kennung schon veröffentlichen, bevor es das
+erste Fenster verwalten kann.
+
 Beim ersten Andocktest warten, bis das Hauptfenster sichtbar ist, und
 erst dann den Bereich abdocken. Für beide Fenster zusammen gelten 30 Sekunden.
 
@@ -2324,6 +2329,11 @@ ersten Lesen auf `indexReady()` warten. Der Abschluss der Indizierung
 kann eine zuvor gelesene Seite ungültig machen. In der Ordnerauswahl
 erst nach dem Zeichnen des neuen Pfads auf den übergeordneten Ordner
 klicken. Prüfen, ob der Klick ankam und der richtige Ordner geöffnet wurde.
+
+In `ChatReplayWorkspace` die Datei `retry.json` erst lesen, wenn der
+Testserver die Wiederholungsanfrage erhalten hat. Die Antwort bis zum
+simulierten Absturz zurückhalten. Unter Windows kann ein offener Lesezugriff
+das Ersetzen des geplanten Eintrags verhindern.
 
 Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
 Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
