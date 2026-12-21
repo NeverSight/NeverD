@@ -6599,10 +6599,14 @@ constexpr uint8_t BoundSlotCode[] = {
 //   emptythen: test %edi, %edi; jne 1f; call g; jmp 2f; 1: jmp 2f; 2: ret
 //   emptyelse: test %edi, %edi; jne 3f; jmp 4f; 3: call g; 4: call g; ret
 //   g:         ret
+//   passthen:  test %edi, %edi; jne 5f; call g; jmp 6f; 5: jmp 6f;
+//              6: call g; ret
 constexpr uint8_t PassingArmCode[] = {
     0x85, 0xff, 0x75, 0x07, 0xe8, 0x16, 0x00, 0x00, 0x00, 0xeb, 0x02,
     0xeb, 0x00, 0xc3, 0x85, 0xff, 0x75, 0x02, 0xeb, 0x05, 0xe8, 0x06,
-    0x00, 0x00, 0x00, 0xe8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0xc3,
+    0x00, 0x00, 0x00, 0xe8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0xc3, 0x85,
+    0xff, 0x75, 0x07, 0xe8, 0xf6, 0xff, 0xff, 0xff, 0xeb, 0x02, 0xeb,
+    0x00, 0xe8, 0xed, 0xff, 0xff, 0xff, 0xc3,
 };
 
 std::string decompilePassingArms() {
@@ -6615,17 +6619,19 @@ std::string decompilePassingArms() {
   fasttest::mapBytes(Image, ".text", 0x401000,
                      SegmentFlags::Readable | SegmentFlags::Executable,
                      std::begin(PassingArmCode), std::end(PassingArmCode));
-  return fasttest::decompile(
-      Image,
-      {{0x401000, "emptythen"}, {0x40100e, "emptyelse"}, {0x40101f, "g"}});
+  return fasttest::decompile(Image, {{0x401000, "emptythen"},
+                                     {0x40100e, "emptyelse"},
+                                     {0x40101f, "g"},
+                                     {0x401020, "passthen"}});
 }
 
 TEST(FastDecompile, WritesNoArmThatOnlyPassesBlocksWritingNothing) {
   const std::string Text = decompilePassingArms();
-  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("4 functions, 0 left out"), std::string::npos) << Text;
   // The way taken is no arm: the choice says when the other is.
-  const std::string Then = functionText(Text, "emptythen");
-  EXPECT_NE(Then.find("if (rdi == 0) {\n        g();"), std::string::npos)
+  const std::string Then = functionText(Text, "passthen");
+  EXPECT_NE(Then.find("if (rdi == 0) {\n        g();\n    }\n    g();"),
+            std::string::npos)
       << Text;
   // The way run into is no arm either: no else is written.
   const std::string Else = functionText(Text, "emptyelse");
@@ -6638,6 +6644,82 @@ TEST(FastDecompile, WritesNoArmThatOnlyPassesBlocksWritingNothing) {
     // And no block passed is written again elsewhere.
     EXPECT_EQ(Function->find("L_"), std::string::npos) << Text;
   }
+}
+
+// Code compiled without optimization keeps a `return;` of the source as a
+// block of its own that does nothing before the function's end.
+TEST(FastDecompile, ABlockThatOnlyLeadsATestToTheEndIsAWrittenReturn) {
+  static constexpr uint8_t Code[] = {
+      0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x75, 0x07, 0xe8, 0xe7, 0xff, 0xff,
+      0xff, 0xeb, 0x01, 0x90, 0xc3, 0x0f, 0x1f, 0x00, 0x85, 0xff, 0x75, 0x05,
+      0xe8, 0xd7, 0xff, 0xff, 0xff, 0x90, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x85, 0xff, 0x75, 0x0b, 0x85, 0xf6, 0x75, 0x07, 0xe8, 0xc3, 0xff, 0xff,
+      0xff, 0xeb, 0x01, 0x90, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x02,
+      0xeb, 0x05, 0xe8, 0xa5, 0xff, 0xff, 0xff, 0xc3, 0x0f, 0x1f, 0x40, 0x00,
+      0x85, 0xff, 0x75, 0x02, 0x90, 0xc3, 0xe8, 0x95, 0xff, 0xff, 0xff, 0xeb,
+      0xf8, 0x0f, 0x1f, 0x00, 0x53, 0x85, 0xf6, 0x74, 0x17, 0x31, 0xdb, 0x83,
+      0xfb, 0x03, 0x74, 0x0f, 0xe8, 0x7f, 0xff, 0xff, 0xff, 0x83, 0xc3, 0x01,
+      0x83, 0xfb, 0x08, 0x75, 0xee, 0xeb, 0x01, 0x90, 0x5b, 0xc3, 0x66, 0x90,
+      0xb8, 0x01, 0x00, 0x00, 0x00, 0x85, 0xff, 0x75, 0x07, 0xb8, 0x02, 0x00,
+      0x00, 0x00, 0xeb, 0x01, 0x90, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xff, 0x74, 0x05,
+      0xe8, 0x47, 0xff, 0xff, 0xff, 0x90, 0xeb, 0x00, 0xc3, 0x0f, 0x1f, 0x00,
+      0x85, 0xff, 0x75, 0x07, 0xe8, 0x37, 0xff, 0xff, 0xff, 0xeb, 0x05, 0xb9,
+      0x05, 0x00, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xf6, 0x74, 0x0c,
+      0x85, 0xff, 0x74, 0x05, 0xe8, 0x13, 0xff, 0xff, 0xff, 0x90, 0xeb, 0x00,
+      0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "g"},
+                                                       {0x401010, "early"},
+                                                       {0x401020, "wrap"},
+                                                       {0x401030, "both"},
+                                                       {0x401050, "jumps"},
+                                                       {0x401060, "fallen"},
+                                                       {0x401070, "looped"},
+                                                       {0x401090, "value"},
+                                                       {0x4010b0, "joined"},
+                                                       {0x4010c0, "dead"},
+                                                       {0x4010e0, "inarm"}});
+  const auto Has = [&](const char *Name, const char *Line) {
+    return functionText(Text, Name).find(Line) != std::string::npos;
+  };
+  // The test jumps to a block that does nothing before the end: the
+  // source returned there, and what follows is not inside the `if`.
+  EXPECT_TRUE(Has("early", "    if (rdi != 0) {\n        return;\n    }\n"
+                           "    g();\n}"))
+      << Text;
+  EXPECT_TRUE(Has("both", "    if (rdi != 0 || rsi != 0) {\n"
+                          "        return;\n    }\n    g();\n}"))
+      << Text;
+  // So where the block the test runs on into jumps to the end itself.
+  EXPECT_TRUE(Has("jumps", "    if (rdi != 0) {\n        return;\n    }\n"
+                           "    g();\n}"))
+      << Text;
+  // A test that jumps to the end itself wrote no return: the `if` holds
+  // what the function ends with.
+  EXPECT_TRUE(Has("wrap", "    if (rdi == 0) {\n        g();\n    }\n}"))
+      << Text;
+  // Nor did one that only runs on into a block that runs on into the end.
+  EXPECT_TRUE(Has("fallen", "    if (rdi != 0) {\n        g();\n    }\n}"))
+      << Text;
+  // Nor is a block the code before it runs into a return of one way.
+  EXPECT_TRUE(Has("joined", "    if (rdi != 0) {\n        g();\n    }\n}"))
+      << Text;
+  // The way out of a loop the function ends with is as much a `break;`.
+  EXPECT_TRUE(Has("looped", "if ((uint32_t)rbx == 3) break;")) << Text;
+  EXPECT_FALSE(Has("looped", "return")) << Text;
+  // A block that gives a register a value does something, read or not.
+  EXPECT_TRUE(Has("dead", "    if (rdi == 0) {\n        g();\n    }\n}"))
+      << Text;
+  // And a block the code before it runs into, inside another `if`, is
+  // where that code and the test before it join.
+  EXPECT_TRUE(Has("inarm", "    if (rsi != 0) {\n        if (rdi != 0) {\n"
+                           "            g();\n        }\n    }\n}"))
+      << Text;
+  EXPECT_FALSE(Has("inarm", "return")) << Text;
 }
 
 // A register save whose slot an atomic operation touches, and one whose

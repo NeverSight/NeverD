@@ -3330,6 +3330,30 @@ bool FunctionPrinter::onlyReturns(uint32_t Id) const {
          Statements.front().Kind == StatementKind::Return;
 }
 
+bool FunctionPrinter::writtenReturn(uint32_t Id) const {
+  // Inside a loop or a `switch` the same code is a `break;` out of what
+  // the function ends with.
+  if (!Around.empty() || Id == NoBlock || Forward[Id] == NoBlock ||
+      Body->Blocks[Id].StatementCount != 0 ||
+      !Body->outs(Body->Blocks[Id]).empty() || !onlyReturns(Forward[Id]))
+    return false;
+  const Statement &Return = Body->statements(Body->Blocks[Forward[Id]]).front();
+  if (Flow->returnsInteger(Return) || Flow->returnsFloat(Return))
+    return false;
+  // Every way to it is one way of a test, and a jump: either the test
+  // jumps to it, or it jumps on itself. A block a test only runs on into,
+  // and that runs on into the function's end, is no statement at all: the
+  // end of an `if` that the function ends with. Nor is the test in a loop:
+  // the way out of a loop the function ends with is as much a `break;`.
+  const bool Jumps = Graph->Blocks[Id].Taken != NoBlock;
+  return llvm::all_of(Graph->preds(Graph->Blocks[Id]), [&](uint32_t From) {
+    const Block &Asks = Graph->Blocks[From];
+    return Asks.CaseCount == 0 && Asks.Taken != NoBlock &&
+           Asks.Next != NoBlock && Asks.Taken != Asks.Next &&
+           (Jumps || Asks.Taken == Id) && Structure->Loop[From] == NoBlock;
+  });
+}
+
 bool FunctionPrinter::unwrittenResult(uint32_t From, uint32_t To) const {
   const uint32_t Cell = Registers.IntegerResult;
   if (!Registers.DedicatedIntegerResult || Flow->writtenBefore(From, Cell))
@@ -3772,7 +3796,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
         return !unwrittenResult(From, To);
       if (Forward[To] == NoBlock || Emitted[To] || Structure->Placed[To] ||
           Structure->OnlyFrom[To] != From || Structure->HeadsLoop[To] ||
-          !Structure->after(To).empty())
+          !Structure->after(To).empty() || writtenReturn(To))
         return false;
     }
     return false;
@@ -3980,6 +4004,8 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   // that does not return, or it is the `return;` of a function that returns
   // nothing. What the jump skips to follows the `if`.
   const auto EndsThere = [&](uint32_t To) {
+    if (writtenReturn(To))
+      return true;
     const Block &B = Graph->Blocks[To];
     if (B.Taken != NoBlock || B.Next != NoBlock || B.CaseCount != 0 ||
         Structure->HeadsLoop[To])
@@ -4143,7 +4169,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
     // the paths to a shared return join: that return is written once,
     // there. A return of what each path set for it stays each path's own.
     if (Tail != NoBlock && Onward == Next && !returnsWhatEachPathSet(Tail) &&
-        !unwrittenResult(X, Onward))
+        !unwrittenResult(X, Onward) && !writtenReturn(X))
       Tail = NoBlock;
     // Likewise where it runs on to where the loop's `break` goes: the
     // return after the loop is written once, and this way to it is the

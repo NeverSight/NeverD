@@ -479,6 +479,14 @@ private:
   void findProtector();
   /// Whether \p Block does nothing but return.
   bool onlyReturns(uint32_t Block) const;
+  /// Whether \p Block is a `return;` the source wrote, as code compiled
+  /// without optimization keeps one: a block of its own that does nothing,
+  /// no statement and no register given a value, and leads into the block
+  /// that only returns, and returns nothing. Every way to it is one way of
+  /// a test and a jump, the test's to it or its own onward, and the walk
+  /// is inside no loop or `switch`. The way to it is written `return;` in
+  /// the `if` rather than as the end of what the `if` holds.
+  bool writtenReturn(uint32_t Block) const;
   /// The block that only returns which \p Block is, or leads to through
   /// blocks that write nothing; NoBlock when there is none.
   uint32_t returnAt(uint32_t Block) const;
