@@ -15,7 +15,7 @@ ToolButton {
     readonly property bool reached: threshold > 0 && !usage.sessionTotals?.unavailable
         && Number(usage.sessionTotals?.input || 0) + Number(usage.sessionTotals?.output || 0) >= threshold
     readonly property string warning: qsTr("Reported usage reached %1 tokens.").arg(number(threshold))
-    onReceiptKeyChanged: costReport.close()
+    onReceiptKeyChanged: { costReport.close(); review.close() }
     onReachedChanged: {
         ring.requestPaint()
         if (reached) budgetAlert.show(warning, 6000)
@@ -36,6 +36,7 @@ ToolButton {
     }
     signal branchRequested(string id)
     signal sourceRequested(string id)
+    signal quoteRequested(string text)
     property bool compact: false
     property bool pinned: false
     readonly property bool known: usage.tokens !== undefined
@@ -250,6 +251,22 @@ ToolButton {
         id: review
         property var snapshot: ({})
         property var selected: null
+        function quote() {
+            if (!selected?.branchable) return
+            const owner = meter.sideContext ? meter.sessionBackend?.sideChat : meter.sessionBackend
+            const messages = owner?.messages || []
+            const original = messages.find(m => m.id === selected.id)
+                || (meter.sideContext && owner?.inheritedMessages?.find(m => m.id === selected.id))
+            if (!original?.text || original.role !== selected.role || owner.running) return
+            // A single user-editable block quote; never replay context,
+            // attachments, tool records, or a leading slash command.
+            const text = "> " + original.text.replace(/\n/g, "\n> ")
+            close()
+            meter.quoteRequested(text)
+        }
+        function ranges(items) {
+            return items.map(r => "#" + r.first + (r.first === r.last ? "" : "–" + r.last)).join(", ")
+        }
         readonly property var diagnostics: {
             const rows = {}
             for (const d of snapshot.recoveries || []) {
@@ -328,8 +345,27 @@ ToolButton {
                         if (origin?.kind)
                             lines.push(qsTr("Parent: %1 · Message: %2").arg(origin.sessionId || "/").arg(origin.messageId || "—"))
                         if (ranges.length)
-                            lines.push(qsTr("Retained sources: %1").arg(ranges.map(r =>
-                                "#" + r.first + (r.first === r.last ? "" : "–" + r.last)).join(", ")))
+                            lines.push(qsTr("Retained sources: %1").arg(review.ranges(ranges)))
+                        const next = review.snapshot.projection
+                        if (next?.tokens !== undefined) {
+                            const warning = next.mayCompact ? " · " + qsTr("May be shortened") : ""
+                            lines.push(qsTr("Next input estimate: %1 tokens").arg(meter.number(next.tokens)) + warning)
+                        }
+                        const attempts = review.snapshot.contextAttempts || []
+                        for (let i = 0; i < attempts.length; ++i) {
+                            const post = attempts[i]
+                            const sources = [review.ranges(post.ranges)]
+                            if (post.summary) sources.push(qsTr("Summary"))
+                            if (post.unlinked) sources.push(qsTr("Source unknown"))
+                            lines.push(qsTr("Sent for #%1 · Attempt %2: %3").arg(review.snapshot.lastAnswer)
+                                .arg(i + 1).arg(sources.filter(Boolean).join(" + ")))
+                            for (const cut of post.omissions) {
+                                const reason = cut.reason === "capacity" ? qsTr("Context limit")
+                                    : cut.reason === "continuation" ? qsTr("Continuation") : qsTr("Partial request")
+                                lines.push("#" + cut.number + " · " + reason + (cut.omittedCharacters
+                                    ? " · " + qsTr("%1 characters omitted").arg(meter.number(cut.omittedCharacters)) : ""))
+                            }
+                        }
                         return lines.join("\n")
                     }
                 }
@@ -343,7 +379,7 @@ ToolButton {
                     highlighted: enabled && review.selected?.id === modelData.id
                     readonly property string kind: ({
                         edit: qsTr("Active edit"), request: qsTr("Earlier request"),
-                        full: qsTr("Retained text"), excerpt: qsTr("Partial request"),
+                        full: qsTr("Saved text"), excerpt: qsTr("Partial request"),
                         range: qsTr("In summary range"), unknown: qsTr("Source unknown")
                     })[modelData.kind] || qsTr("Transcript only")
                     readonly property string author: !modelData.role ? "" : modelData.role === "user"
@@ -387,9 +423,9 @@ ToolButton {
             }
             GridLayout {
                 Layout.alignment: Qt.AlignRight
-                columns: closeReview.implicitWidth + branch.implicitWidth
-                    + (locate.visible ? locate.implicitWidth + columnSpacing : 0)
-                    + columnSpacing <= review.availableWidth ? 3 : 1
+                readonly property real actionWidth: Math.max(closeReview.implicitWidth, branch.implicitWidth,
+                    locate.implicitWidth, quote.implicitWidth)
+                columns: actionWidth * 2 + columnSpacing <= review.availableWidth ? 2 : 1
                 ActionButton {
                     id: closeReview
                     Layout.alignment: Qt.AlignRight
@@ -407,6 +443,14 @@ ToolButton {
                         review.close()
                         meter.sourceRequested(messageId)
                     }
+                }
+                ActionButton {
+                    id: quote
+                    objectName: "quoteContextSource"
+                    Layout.alignment: Qt.AlignRight
+                    visible: !!review.selected?.branchable
+                    text: qsTr("Quote in draft")
+                    onClicked: review.quote()
                 }
                 ActionButton {
                     id: branch

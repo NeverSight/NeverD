@@ -609,6 +609,7 @@ Surface {
                             sessionBackend: conversation.backend
                             compact: conversation.width < 660
                             onBranchRequested: id => messageList.previewBranch(id)
+                            onQuoteRequested: text => composer.insertPrompt(text)
                             onSourceRequested: id => messageList.jumpToPrompt(id)
                         }
                         ActionButton {

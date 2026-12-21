@@ -660,6 +660,10 @@ bool ProviderCodec::event(const QByteArray &data,
     const auto d = choice["delta"].toObject();
     const auto stop = choice["finish_reason"].toString();
     const auto calls = d["tool_calls"].toArray();
+    // Keep an ambiguous terminal envelope from authorizing a replay.
+    // A well-formed finish frame can have an empty delta.
+    AmbiguousChat |= !choice["delta"].isObject() || d.contains("annotations") ||
+                     d.contains("error") || choice.contains("message");
     const bool nonText = !textChatMessage(d) || choice.contains("error") ||
                          choice.contains("refusal");
     const auto text = d["content"].toString();
@@ -971,6 +975,13 @@ ModelTurn ProviderCodec::decode(const QJsonObject &object) {
     result.Output = {message};
     blocks = message["tool_calls"].toArray();
     result.TextOnly &= textChatMessage(message);
+    if (result.Interrupted == ModelTurn::Interruption::Resources)
+      result.TextOnly &=
+          !AmbiguousChat && message["role"] == "assistant" &&
+          (content.isString() || content.isNull()) &&
+          !message.contains("annotations") && !message.contains("error") &&
+          !choice.contains("error") && !choice.contains("refusal") &&
+          !choice.contains("delta");
   }
   // Keep known terminal codes, not arbitrary provider strings. For
   // Responses the incomplete status alone doesn't identify the cause.

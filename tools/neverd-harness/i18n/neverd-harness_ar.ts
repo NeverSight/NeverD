@@ -1131,6 +1131,38 @@
         <translation>الجلسة الأصلية: %1 · الرسالة: %2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>النص المحفوظ</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>الإدخال التالي المقدّر: %1 رمز</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>قد يُختصر</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>أُرسل للرد رقم %1 · المحاولة %2: %3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>ملخص</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>متابعة</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>عدد الأحرف المحذوفة: %1</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>اقتباس في المسودة</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>المصادر المحتفظ بها: %1</translation>
     </message>

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect recovery metadata after a completed request or process restart."""
 
+from concurrent.futures import ProcessPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -1246,8 +1247,8 @@ def gap_intent(p, side, mode):
             assert turns[-2] == ("assistant", expected)
 
 
-def receipts():
-    for p in replay.PROTOCOLS:
+def receipts(protocols):
+    for p in protocols:
         for side in (False, True):
             for kind in (
                 ("branch", "rewind", "repair") if side else ("fork", "branch", "rewind", "repair")
@@ -1302,18 +1303,34 @@ def receipts():
                 inspect_retry(p, side, crash)
 
 
-if __name__ == "__main__":
-    assert __debug__
-    replay.args = SimpleNamespace(cli=sys.argv[1])
+def exercise(cli, protocols):
+    replay.args = SimpleNamespace(cli=cli)
     replay.passed = set()
     with replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler) as replay.server:
         threading.Thread(target=replay.server.serve_forever, daemon=True).start()
         try:
-            panel_receipts(holdout.REGRESSION)
-            panel_receipts(holdout.FRESH)
-            for outcome in ("correct", "keep"):
-                checkpoint(outcome)
-            receipts()
+            if protocols:
+                receipts(protocols)
+            else:
+                panel_receipts(holdout.REGRESSION)
+                panel_receipts(holdout.FRESH)
+                for outcome in ("correct", "keep"):
+                    checkpoint(outcome)
         finally:
             replay.server.shutdown()
-    print("Passed", len(replay.passed), "workspace diagnostics and 50 panel checks")
+    return replay.passed
+
+
+if __name__ == "__main__":
+    assert __debug__
+    # Workspace fixtures own a loopback server and mutable module state.
+    # Isolate each transport in a process; run the shared panels just once.
+    passed = set()
+    with ProcessPoolExecutor(max_workers=len(replay.PROTOCOLS)) as pool:
+        jobs = [pool.submit(exercise, sys.argv[1], [p]) for p in replay.PROTOCOLS]
+        jobs.append(pool.submit(exercise, sys.argv[1], []))
+        for job in jobs:
+            cases = job.result()
+            assert passed.isdisjoint(cases)
+            passed.update(cases)
+    print("Passed", len(passed), "workspace diagnostics and 50 panel checks")

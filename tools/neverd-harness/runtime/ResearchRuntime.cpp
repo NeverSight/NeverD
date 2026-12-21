@@ -1769,6 +1769,16 @@ void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
     conversation["queuePaused"] = true;
   }
 }
+QJsonObject ResearchRuntime::turnUsage(const QJsonArray &messages) const {
+  auto usage = TurnUsage;
+  if (Root) {
+    const auto attempts = Root->contextAttempts(messages);
+    if (!attempts.isEmpty())
+      usage["contextAttempts"] = attempts;
+  }
+  return usage;
+}
+
 QVariantMap ResearchRuntime::contextUsage() const {
   if (!Root || !Budget)
     return {};

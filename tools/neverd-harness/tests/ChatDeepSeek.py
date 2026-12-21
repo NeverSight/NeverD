@@ -11,6 +11,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatArena as arena  # noqa: E402
+import ChatContextChecks as checks  # noqa: E402
 import ChatHoldout as holdout  # noqa: E402
 import ChatLive as live  # noqa: E402
 import ChatReplay as replay  # noqa: E402
@@ -745,6 +746,10 @@ def run(args, model, server=None, output=None):
     cli = args.cli.resolve()
     if server:
         replay.args, replay.server, replay.passed = args, server, set()
+        checks.resources()
+        checks.history()
+        checks.native(cli, server)
+        checks.cold()
         excerpts()
         empty_retries()
         reduction()

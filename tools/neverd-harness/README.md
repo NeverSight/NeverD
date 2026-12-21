@@ -2869,6 +2869,26 @@ not be linked reliably. The edit indicator marks a version replaced in
 the transcript; a transcript-only edit does not rewrite a summary.
 Harness never infers that two similar requests supersede each other.
 
+Saved text, the next estimate and a previous send are different. The
+`projection` estimate adds the public draft and any previously omitted
+middle to the saved baseline. It is not a promise about the final prompt:
+the tool catalog, Auto, a checkpoint or the output reserve can change it.
+If the profile does not match, no projection is shown.
+
+`lastAnswer` and `contextAttempts` identify the latest recorded plain answer
+and its POSTs, in order. Each attempt lists inclusive public transcript
+ranges **at send time**, including the current question. An excerpt is
+marked separately. Local middle cuts and replies dropped for continuation
+show the reason and UTF-16 length omitted. An older partial request can
+lack a length. A summary is indicated separately; an unlinked source is
+unknown, not proof of omission. Attempts exclude judges and summary calls.
+They describe client sends, not provider receipt, billing or recall.
+Only positions and statistics are added to the reply, not another transcript.
+
+Select **Quote in draft** to append the current public text once as a block
+quote to the same conversation. Review it before sending. It does not
+restore old attachments, elevate instructions or issue a model request.
+
 The same review shows a copy's parent and source message, the retained
 message ranges, and recorded recovery details on the affected rows:
 
@@ -3458,9 +3478,17 @@ what you need. Text that had not reached autosave cannot be recovered.
 This does not resume cancelled work, replay operations or reconstruct
 private reasoning.
 
-DeepSeek's `aborted` and `insufficient_system_resource` stops leave an
-interrupted reply with a service-specific explanation. They do not trigger
-an output-limit retry. In [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/),
+DeepSeek Chat Completions distinguishes [resource exhaustion from an
+aborted reply](https://api-docs.deepseek.com/api/create-chat-completion/).
+An explicit `insufficient_system_resource` on the opening, tool-free POST
+with no public output can spend **one** of the existing transport retries.
+An earlier transient failure still counts. Reasoning-only spend stays on
+the first request; `model_retry` marks `providerStop` and `mayBeBilled`.
+Missing usage stays unknown. If the allowance is exhausted or the resource
+stop repeats, the unsent question can be edited. Visible text (including
+whitespace), calls, refusals, filters, `aborted`, cancellation and an
+incomplete stream do not authorize this retry. Reopening does not resend.
+These are not output-limit retries. In [DeepSeek thinking mode](https://api-docs.deepseek.com/guides/thinking_mode/),
 requests advertising tools require native reasoning fields on earlier
 assistant messages. A joined or unfinished reply is public text only.
 When that history lacks the required fields, the next ordinary chat request
@@ -4511,7 +4539,31 @@ python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --live morph -
 # Offline: replay the evidence checks against one recorded campaign.
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities --samples morph.jsonl
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
+python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
+
+Cold calibration is offline. Text trials record a hash of the full body
+after effort selection, its byte estimate and the current soft trigger.
+No comparison request is sent. Group by source, build, route, protocol,
+configured ID, reported revision and public text shape. Positive bias means
+overestimation. An early cut needs one matching full-body control whose
+reported answer input was below the smaller trigger. A missing or duplicate
+control is not evidence. Judge and summary input are not answer input.
+The overflow rate uses explicit input rejections and known terminal
+outcomes. Unversioned overflows are counted separately. Signed cache loss
+is full minus projected **reported** hit tokens on complete pairs, not text
+overlap or a claim of causality. Missing measurements are null. These
+diagnostics do not raise limits, change policy or qualify a route.
+
+`NeverDHarness.ChatDeepSeek` exercises Flash/Pro identifiers across three
+wire protocols on loopback. It checks empty answers, terminal events,
+cache receipts, truncation, reopen, paired projection and summary recovery.
+A loopback success is not a native API result. `--capabilities` keeps
+unmeasured routes unknown. A verified `revisionGroup` groups matching
+reported revisions within a service without combining alias scores.
+Compare [model metadata](https://api-docs.deepseek.com/api/list-models/)
+and [effective effort](https://api-docs.deepseek.com/guides/thinking_mode/)
+on that service only. Do not infer native capability from a Morph profile.
 
 The fixed-request `ChatLive.py` campaigns disable extra effort checks.
 For a separate **billable** comparison on the selected Morph profile, run

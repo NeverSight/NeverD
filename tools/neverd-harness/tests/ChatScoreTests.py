@@ -249,6 +249,11 @@ class Scores(unittest.TestCase):
             rows = campaign(spec)
             (measured,) = [s for s in quality.capabilities(rows) if s["evidence"] == "verified"]
             self.assertEqual(measured["scope"], "text-only")
+            self.assertEqual(
+                measured["revisionGroup"],
+                spec["service"] + ":" + rows[0]["posts"][0]["reportedModelHash"],
+            )
+            self.assertIsNone(spec["revisionGroup"])
             self.assertEqual(measured["workspaceEvidence"], "unknown")
             for key in ("service", "protocol", "model", "endpoint"):
                 self.assertEqual(measured[key], spec[key])

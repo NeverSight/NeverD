@@ -249,7 +249,8 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       }
     }
   }
-  QVariantList entries, sources, ranges, recoveries;
+  QVariantList entries, sources, ranges, recoveries, attempts;
+  qsizetype lastAnswer = 0;
   qsizetype lastKept = 0;
   QString lastKind;
   QString branch, latest, reason;
@@ -294,6 +295,10 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       detail["summaryRetired"] = true;
     if (!user && !entry["inherited"].toBool()) {
       const auto usage = entry["turnUsage"].toObject();
+      if (!usage["contextAttempts"].toArray().isEmpty()) {
+        attempts = usage["contextAttempts"].toArray().toVariantList();
+        lastAnswer = i + 1;
+      }
       const auto state = entry["retryState"].toString();
       const bool interrupted = state == "paused" || state == "unknown";
       const auto data =
@@ -362,7 +367,29 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     if (!active && selectable)
       branch = id;
   }
+  // A draft is not a POST. Estimate its incremental public text only,
+  // without selecting tools, running Auto or sending a preview request.
+  QVariantMap projection;
+  const auto usage = context["usage"].toObject();
+  const auto saved = usage["tokens"].toInteger(-1);
+  if (saved >= 0 && saved <= Profile.ContextTokens &&
+      context["profile"] == Profile.identity()) {
+    const auto text = chat ? chat->draft() : draft();
+    const auto delta =
+        text.isEmpty()
+            ? 0
+            : ContextUsage::estimate(
+                  {{"input",
+                    QJsonArray{ProviderCodec::message("user", text)}}}) -
+                  model_limits::kContextEnvelopeTokens;
+    const auto next = saved + usage["projectionSaving"].toInt() + delta;
+    projection["tokens"] = next;
+    projection["mayCompact"] = next >= Profile.compactionThreshold();
+  }
   return {{"entries", entries},
+          {"projection", projection},
+          {"lastAnswer", lastAnswer},
+          {"contextAttempts", attempts},
           {"session", session},
           {"revision", QString::fromLatin1(revision.toHex())},
           {"focusLimit", model_limits::kCompactFocusCharacters},

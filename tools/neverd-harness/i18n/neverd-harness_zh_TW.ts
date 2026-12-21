@@ -1131,6 +1131,38 @@
         <translation>父對話：%1 · 訊息：%2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>已儲存的文字</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>預估下次輸入：%1 個權杖</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>可能會裁剪</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>第 %1 則回覆 · 第 %2 次實際傳送：%3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>摘要</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>續寫</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>已省略 %1 個字元</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>引用至草稿</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>保留的來源：%1</translation>
     </message>

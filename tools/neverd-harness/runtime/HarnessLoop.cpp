@@ -944,8 +944,26 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     }
     if (chatReply && turn.TextOnly &&
         turn.Interrupted != ModelTurn::Interruption::None) {
-      // An explicit provider interruption is neither a length stop nor a
-      // request to repeat the reply. Keep only the visible draft.
+      // An explicit resource stop confirms non-delivery only for an
+      // untouched, tool-free opening. A reasoning-only attempt can still
+      // be billed. Keep its settlement and share the transport allowance.
+      if (turn.Interrupted == ModelTurn::Interruption::Resources &&
+          firstChatReply && !shortAnswer && !turn.Rejected &&
+          !turn.UsageIncomplete && turn.Text.isEmpty() &&
+          StreamedText.isEmpty() && VisibleTools.isEmpty() && Calls.isEmpty() &&
+          Current.size() == 1) {
+        if (!Budget->LimitReached && TransientRetries < transientRetryLimit() &&
+            !RecoveryDetail.contains("resourceRetry")) {
+          RecoveryDetail["resourceRetry"] = true;
+          AllowTextContinuation = true;
+          scheduleRetry(turn);
+        } else {
+          StopReason = "no_answer";
+          rejectInput(tr("No visible answer. You can resend your question."));
+        }
+        return;
+      }
+      // Never restart a visible draft or an aborted provider turn.
       if (turn.Text.startsWith(StreamedText) &&
           turn.Text.size() > StreamedText.size())
         appendText(turn.Text.mid(StreamedText.size()));
@@ -1790,6 +1808,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   qsizetype first = groups.size();
   while (first && groups.at(first - 1).toObject()["plainChat"].toBool())
     --first;
+  FirstSent = PairedFrom = first;
   const auto suffix = appendRequestTimeline(summary, groups, first);
   auto build = [&](qsizetype pairedFrom) {
     QJsonArray messages = summary;
@@ -1859,9 +1878,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     // its measured usage exhausted the window.
     if (tokens <= allowance && recent != full) {
       estimate = tokens;
+      PairedFrom = pairedFrom;
       return recent;
     }
   }
+  PairedFrom = groups.size();
   return minimal;
 }
 bool HarnessLoop::ambiguousJoin(QStringView reply, qsizetype skip) const {
@@ -3483,6 +3504,10 @@ void HarnessLoop::scheduleRetry(const ModelTurn &turn) {
     event["offset"] = CompactOffset;
   else
     event["error"] = turn.Error;
+  if (turn.Interrupted == ModelTurn::Interruption::Resources) {
+    event["providerStop"] = turn.ProviderStop;
+    event["mayBeBilled"] = true;
+  }
   waitForRetry(event, delay, attempt, turn.RetryAfterSeconds * 1000);
 }
 void HarnessLoop::waitForRetry(QJsonObject event, int delay, int attempt,
@@ -3606,6 +3631,7 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
     // A continuation reconstructs public text from answer, not items.
     // Both views must describe the same projection. Never persist this copy.
     group["answer"] = cut.Excerpt;
+    group["localOmission"] = cut.Omitted;
     groups[cut.Index] = group;
     sources.append(QJsonObject{{"runId", group["runId"].toString()},
                                {"messageId", group["messageId"].toString()},
@@ -3629,6 +3655,7 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
               {"afterEstimate", after},
               {"afterTokens", measured.Tokens}}))
     return true;
+  ProjectionSaving = before - after;
   ProjectedGroups = groups;
   History = input;
   sendTurn(turn, instructions, History, {}, request);
@@ -3647,8 +3674,10 @@ void HarnessLoop::next() {
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
   // One answer, including transport retries and further length stops,
   // owns the projection. A new step or overflow checkpoint replans it.
-  if (ContinuationPrefix.isEmpty() && !shortAnswer)
+  if (ContinuationPrefix.isEmpty() && !shortAnswer) {
+    ProjectionSaving = 0;
     ProjectedGroups = {};
+  }
   auto turn = profileForTurn();
   ReviewTokens = 0;
   const auto &requestProfile = turn.Request;
@@ -3697,6 +3726,7 @@ void HarnessLoop::next() {
   }
   QString error;
   const bool omitTools = TextOnlyTrial ||
+                         RecoveryDetail.contains("resourceRetry") ||
                          (AllowTextContinuation && Usage.TextOnlyHistory) ||
                          (CalculationTrial && !turn.VerifyCalculation &&
                           !AnswerEffort.contains("verifyCalculation"));
@@ -3864,6 +3894,86 @@ void HarnessLoop::next() {
   sendTurn(turn, instructions, History, VisibleTools, request);
 }
 
+QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
+  if (Posted.isEmpty())
+    return {};
+  // A branch has message IDs, an original chat has run IDs. Match these
+  // before the transcript is published, never by searching for similar text.
+  QHash<QString, qsizetype> positions;
+  for (qsizetype i = 0; i < messages.size(); ++i) {
+    const auto entry = messages.at(i).toObject();
+    positions.insert(entry["id"].toString(), i + 1);
+    if (entry["role"] == "assistant" && !entry["runId"].toString().isEmpty())
+      positions.insert(entry["runId"].toString(), i + 1);
+  }
+  positions.remove(QString{});
+  QJsonArray attempts;
+  for (const auto &post : Posted) {
+    QJsonArray ranges, omissions;
+    bool unlinked = false;
+    auto include = [&](qsizetype n) {
+      if (n <= 0) {
+        unlinked = true;
+        return;
+      }
+      if (!ranges.isEmpty() &&
+          ranges.last().toObject()["last"].toInteger() == n - 1) {
+        auto range = ranges.last().toObject();
+        range["last"] = n;
+        ranges.replace(ranges.size() - 1, range);
+      } else
+        ranges.append(QJsonObject{{"first", n}, {"last", n}});
+    };
+    for (auto i = post.First; i < post.Groups.size(); ++i) {
+      const auto group = post.Groups.at(i).toObject();
+      const auto key = group["runId"].toString(group["messageId"].toString());
+      const auto n = positions.value(key);
+      if (!n || !group["plainChat"].toBool()) {
+        unlinked = true;
+        continue;
+      }
+      const bool answer = messages.at(n - 1).toObject()["role"] == "assistant";
+      const auto question = answer ? n - 1 : n;
+      if (!question || messages.at(question - 1).toObject()["role"] != "user") {
+        unlinked = true;
+        continue;
+      }
+      include(question);
+      if (group["excerpt"].toBool())
+        omissions.append(
+            QJsonObject{{"number", question}, {"reason", "excerpt"}});
+      if (group["requestOnly"].toBool())
+        continue;
+      if (!answer) {
+        unlinked = true;
+        continue;
+      }
+      const bool dropped = i < post.PairedFrom;
+      if (!dropped)
+        include(n);
+      const auto omitted =
+          dropped ? messages.at(n - 1).toObject()["text"].toString().size()
+                  : group["localOmission"].toInteger();
+      if (omitted)
+        omissions.append(
+            QJsonObject{{"number", n},
+                        {"omittedCharacters", omitted},
+                        {"reason", dropped ? "continuation" : "capacity"}});
+    }
+    const auto current = positions.value(TranscriptRunId) - 1;
+    include(current > 0 && messages.at(current - 1).toObject()["role"] == "user"
+                ? current
+                : 0);
+    attempts.append(QJsonObject{{"ranges", ranges},
+                                {"omissions", omissions},
+                                {"estimatedInput", post.Estimate},
+                                {"summary", post.Summary},
+                                {"followup", post.Followup},
+                                {"unlinked", unlinked}});
+  }
+  return attempts;
+}
+
 QString HarnessLoop::requestPhase() const {
   if (JudgingEffort)
     return "judge";
@@ -3911,14 +4021,35 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
         AllowTextContinuation && !RequestedShorterReply && tools.isEmpty()
             ? stateHash(request)
             : QString{};
-  if (!audit({{"kind", "model_request"},
-              {"estimatedInput", RequestEstimate},
-              {"effort", receipt},
-              {"profile", Profile.toJson()},
-              {"phase", RecoveringOverflow             ? "after_input_overflow"
-                        : ContinuationPrefix.isEmpty() ? "analysis"
-                                                       : "continue_text"},
-              {"request", request}}))
+  QJsonObject event{{"kind", "model_request"},
+                    {"estimatedInput", RequestEstimate},
+                    {"effort", receipt},
+                    {"profile", Profile.toJson()},
+                    {"phase", RecoveringOverflow ? "after_input_overflow"
+                              : ContinuationPrefix.isEmpty() ? "analysis"
+                                                             : "continue_text"},
+                    {"request", request}};
+  // Synthetic text studies only. Pair an excerpt with a full-window
+  // control only when their original, final-effort bodies match exactly.
+  // Never issue a shadow POST or use judge/summary spend as answer input.
+  if (TextOnlyTrial && Profile.deepSeekFamily() && !AnswerRequested &&
+      !Usage.Measured && !Usage.PrefixInput && tools.isEmpty() &&
+      AllowTextContinuation && !CompactRequests) {
+    const bool reduced = !ProjectedGroups.isEmpty();
+    const auto full =
+        reduced
+            ? ProviderCodec::request(
+                  requestProfile, instructions,
+                  withInvestigation(history(Checkpoint, PastGroups, Current)),
+                  {})
+            : request;
+    event["coldContext"] =
+        QJsonObject{{"fullHash", stateHash(full)},
+                    {"fullEstimate", ContextUsage::estimate(full)},
+                    {"trigger", Profile.compactionThreshold()},
+                    {"reduced", reduced}};
+  }
+  if (!audit(event))
     return;
   Activity = tr("Thinking · step %1").arg(Steps);
   emit changed();
@@ -3933,6 +4064,19 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   AnswerRequested = true;
   Client.startRequest(requestProfile, Key, request);
   if (Client.running()) {
+    if (PlainChat && !CompactOnly && Current.size() == 1 &&
+        (AllowTextContinuation || RecoveringOverflow ||
+         !ContinuationPrefix.isEmpty())) {
+      // This is after Network->post, not the estimate, Auto judge or a
+      // summary. Only continuationInput can drop an additional prefix.
+      const bool followup =
+          !ContinuationPrefix.isEmpty() || RequestedShorterReply;
+      Posted.append(
+          {ProjectedGroups.isEmpty() ? PastGroups : ProjectedGroups,
+           followup ? FirstSent : 0, followup ? PairedFrom : 0, RequestEstimate,
+           !Checkpoint.isEmpty() && (!followup || !CheckpointPreview.isEmpty()),
+           followup});
+    }
     // Keep the opening and latest choices, not an unbounded per-step log.
     // Each individual decision is already in the corresponding audit event.
     const auto first = AnswerEffort.value("first").toObject(AnswerEffort);
@@ -4873,6 +5017,11 @@ QJsonObject HarnessLoop::contextSnapshot(const QString &answer,
     groups.append(group);
   }
   auto usage = Usage.toJson(Profile);
+  // The provider measured the excerpt. The next ordinary turn starts
+  // from the original. This preview delta must not affect billing, the
+  // measured baseline, or admission (which sizes the full request).
+  if (ProjectionSaving > 0 && PublicReply && !items.isEmpty())
+    usage["projectionSaving"] = ProjectionSaving;
   // Only carry the hint across an appended public reply. Never arm it on
   // a cancelled, rejected or uncommitted preflight.
   if (PublicReply && !items.isEmpty() && !Cancelling &&

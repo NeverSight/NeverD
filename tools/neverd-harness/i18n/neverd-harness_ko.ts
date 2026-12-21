@@ -1131,6 +1131,38 @@
         <translation>상위 세션: %1 · 메시지: %2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>저장된 텍스트</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>다음 입력 예상치: 토큰 %1개</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>일부 생략 가능</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>답변 #%1 · %2번째 전송: %3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>요약</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>이어서 작성</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>%1자 생략</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>초안에 인용</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>보존된 출처: %1</translation>
     </message>

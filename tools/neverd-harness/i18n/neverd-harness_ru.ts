@@ -1131,6 +1131,38 @@
         <translation>Родительский сеанс: %1 · Сообщение: %2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>Сохранённый текст</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>Оценка следующего ввода: %1 токенов</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>Возможно сокращение</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>Отправлено для №%1 · Попытка %2: %3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Сводка</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>Продолжение</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>Пропущено символов: %1</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>Цитировать в черновике</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>Сохранённые источники: %1</translation>
     </message>

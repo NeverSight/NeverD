@@ -18,6 +18,7 @@ import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatCalibration as calibration  # noqa: E402
 import ChatCompaction as quality  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import ChatScore as score  # noqa: E402
@@ -122,7 +123,11 @@ def capabilities(samples=()):
                 and s.get("protocol") == protocol
             ]
             gate = release_gate(observed, model, service) if observed else None
+            # Only the reported revision can group aliases. Do not count
+            # configured IDs as independent models or share their gates.
+            revision = gate["reportedModelHashes"][0] if gate and gate["passed"] else None
             yield dict(
+                revisionGroup=f"{service}:{revision}" if revision else None,
                 service=service,
                 contract=CONTRACT,
                 evidence="verified" if gate and gate["passed"] else "unknown",
@@ -394,6 +399,10 @@ def posts(events, model, prices, protocol=None, *, workspace=False):
                     receipt=False,
                 )
             )
+            if event.get("coldContext") and not tools:
+                result[-1].update(
+                    coldContext=event["coldContext"], textShape=calibration.text_shape(body)
+                )
         if kind == "source_boundary_retry":
             # Bind the runtime decision to the rejected POST. A completed
             # response alone is never proof that a retry was warranted.
@@ -408,6 +417,8 @@ def posts(events, model, prices, protocol=None, *, workspace=False):
         post = result[-1]
         check((post["kind"] == "summary") == (kind == "context_summary_response"))
         post["providerStop"] = event.get("providerStop")
+        if event.get("contextExceeded"):
+            post["contextExceeded"] = True
         post["reportedModelChanged"] = event.get("reportedModelChanged", False)
         reported = event.get("reportedModelHash")
         if reported:
@@ -1348,6 +1359,11 @@ def main():
     action.add_argument("--self-test", action="store_true")
     action.add_argument("--live", choices=("morph", "deepseek"))
     action.add_argument("--capabilities", action="store_true")
+    action.add_argument(
+        "--calibration",
+        action="store_true",
+        help="review matched cold input receipts offline; never send requests",
+    )
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument(
@@ -1361,6 +1377,12 @@ def main():
     args = parser.parse_args()
     if args.workspace_recovery and (not args.live or args.report):
         parser.error("--workspace-recovery requires --live and --samples, without --report")
+    if args.calibration:
+        if not args.samples:
+            parser.error("--calibration needs --samples")
+        rows = [json.loads(line) for line in args.samples.read_bytes().splitlines()]
+        print(json.dumps(calibration.report(rows), indent=2))
+        return 0
     if args.capabilities:
         rows = (
             [json.loads(line) for line in args.samples.read_bytes().splitlines()]

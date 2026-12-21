@@ -1131,6 +1131,38 @@
         <translation>Parent : %1 · Message : %2</translation>
     </message>
     <message>
+        <source>Saved text</source>
+        <translation>Texte enregistré</translation>
+    </message>
+    <message>
+        <source>Next input estimate: %1 tokens</source>
+        <translation>Entrée suivante estimée : %1 jetons</translation>
+    </message>
+    <message>
+        <source>May be shortened</source>
+        <translation>Peut être raccourcie</translation>
+    </message>
+    <message>
+        <source>Sent for #%1 · Attempt %2: %3</source>
+        <translation>Envoi pour nº %1 · Essai %2 : %3</translation>
+    </message>
+    <message>
+        <source>Summary</source>
+        <translation>Résumé</translation>
+    </message>
+    <message>
+        <source>Continuation</source>
+        <translation>Suite</translation>
+    </message>
+    <message>
+        <source>%1 characters omitted</source>
+        <translation>%1 caractères omis</translation>
+    </message>
+    <message>
+        <source>Quote in draft</source>
+        <translation>Citer dans le brouillon</translation>
+    </message>
+    <message>
         <source>Retained sources: %1</source>
         <translation>Sources conservées : %1</translation>
     </message>
