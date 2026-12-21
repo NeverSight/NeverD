@@ -2114,6 +2114,18 @@ void recoverCallAbi(
   for (auto &Blk : Func.Blocks) {
     for (size_t OI = 0; OI < Blk.Ops.size(); ++OI) {
       auto &Op = Blk.Ops[OI];
+      // A cold path laid out after the epilogue can push arguments below
+      // every named local. The stores survive call binding, so both source
+      // backends need storage down to the actual entry-relative ESP, not
+      // just the lowest named slot. Never size a frame from a relative
+      // call-argument offset or a replacement stack.
+      if (KernelRegparm && Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
+          Op.Inputs[0].Kind == MedVar::Reg &&
+          Op.Inputs[0].RegOff == TRI.StackPointer && Op.Inputs[0].Size == 4 &&
+          Op.Inputs[1].Size == 4)
+        if (auto Off = StackDeltas.query(Op.Inputs[0]);
+            Off && *Off < -Func.FrameSize && *Off >= -limits::kMaxFrameSize)
+          Func.FrameSize = -*Off;
       if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
         continue;
 
@@ -2364,23 +2376,23 @@ void recoverCallAbi(
         // in that order carries enough information for a fixed pointer.
         if (KernelRegparm && CI.IsIndirect && Op.Output.Size == 4 &&
             !Op.SourceCallHint && !CI.Args.empty() &&
-            llvm::all_of(llvm::enumerate(Op.IntegerCallSignature->Parameters),
-                         [&](const auto &Item) {
-                           const auto &P = Item.value();
-                           const auto Index = Item.index();
-                           const auto &Regs =
-                               Convention->AlternateRegisterOrder;
-                           if (P.Bytes != 4)
-                             return false;
-                           if (Index < Regs.size())
-                             return P.Kind ==
-                                        SourceABICarrierKind::IntegerRegister &&
-                                    P.Register == Regs[Index];
-                           return P.Kind == SourceABICarrierKind::Stack &&
-                                  P.StackOffset == Layout.EntryStackBase +
-                                                       (Index - Regs.size()) *
-                                                           Layout.SlotBytes;
-                         }))
+            (i386LinuxWordRegparm(Img, Op, CI.Args.size()) ||
+             llvm::all_of(
+                 llvm::enumerate(Op.IntegerCallSignature->Parameters),
+                 [&](const auto &Item) {
+                   const auto &P = Item.value();
+                   const auto Index = Item.index();
+                   const auto &Regs = Convention->AlternateRegisterOrder;
+                   if (P.Bytes != 4)
+                     return false;
+                   if (Index < Regs.size())
+                     return P.Kind == SourceABICarrierKind::IntegerRegister &&
+                            P.Register == Regs[Index];
+                   return P.Kind == SourceABICarrierKind::Stack &&
+                          P.StackOffset ==
+                              Layout.EntryStackBase +
+                                  (Index - Regs.size()) * Layout.SlotBytes;
+                 })))
           CI.SourceCalleeType = NdType::makeFunc(
               NdType::makeInt(4, false),
               std::vector<TypeRef>(CI.Args.size(), NdType::makeInt(4, false)));

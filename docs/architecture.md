@@ -19348,7 +19348,17 @@ In `__inet_hash_connect`, both the port offset and the following callback
 are stacked. Check the recompiled caller against the original ABI without
 a register-to-stack adapter.
 
-For fixed i386 kernel callbacks with a pushed tail, preserve the entire
+The i386 PAT helpers also take two 64-bit range bounds. Preserve the
+stacked end address **and** any following arguments (e.g. the uniformity
+pointer passed to `mtrr_type_lookup`). Apply the shorter register prefix
+to the call through `x86_platform.is_untracked_pat_range` as well. Derive
+the slot from a unique linked initializer, but call the current value
+of the slot. The width of `pgprot_t` is a separate question: the linked
+`__supported_pte_mask` distinguishes the PAE pair returned by
+`static_protections` from a single-word result.
+
+For fixed i386 kernel callbacks with three register lanes and a pushed
+tail, preserve the entire
 EAX, EDX, ECX prefix, including words inherited from an earlier block.
 Require the linked interface, a non-argument dispatch register, the
 corresponding setup and exactly the required pushes. Emit a fixed

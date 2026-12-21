@@ -153,6 +153,12 @@ struct X86LinuxCalls {
   // identity of the method selected at runtime.
   va_t ApicPointer = InvalidVA;
   llvm::DenseMap<uint32_t, X86LinuxCall> ApicMethods;
+  // x86_platform.is_untracked_pat_range has two u64 inputs on i386.
+  struct PlatformMethod {
+    va_t Slot;
+    va_t Initializer;
+  };
+  std::optional<PlatformMethod> PatRange;
 
   /// The target stays indirect. A proven path from a typed parameter or
   /// a linked operations table supplies the register signature.
@@ -183,7 +189,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image);
 /// is a status word, independent of the width of the incoming accumulator.
 bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch);
 
-/// Register prefix for a direct, fixed i386 Linux call projected as words.
+/// Register prefix for a fixed i386 Linux call projected as words.
 /// Only needed when the stack starts before the third register is used.
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
                                             const MedOp &Op, size_t Count);

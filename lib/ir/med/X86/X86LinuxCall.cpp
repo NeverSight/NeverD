@@ -674,7 +674,7 @@ std::optional<X86LinuxCall> atomic64Call(llvm::StringRef Name, bool &Pair) {
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S,
                                                   bool WidePhysical,
-                                                  bool &Pair) {
+                                                  bool WidePte, bool &Pair) {
   const auto Target = S.Addr;
   const llvm::StringRef Name(S.Name);
   if (auto ABI = hweightCall(Image, S))
@@ -695,6 +695,17 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       Call.Arguments.Parameters = {{SourceABICarrierKind::Stack, 0, 4, 4},
                                    {SourceABICarrierKind::Stack, 0, 8, 4}};
+      return Call;
+    }
+    // arch/x86/mm/pat/set_memory.c: PAE pgprot_t occupies EDX:EAX on
+    // entry and return, start is in ECX, and four scalar words follow.
+    if (WidePte && Name == "static_protections") {
+      Pair = true;
+      auto Call = sixRegparmWords();
+      Call.Arguments.Parameters.push_back(
+          {SourceABICarrierKind::Stack, 0, 16, 4});
+      Call.BindDefinition = true;
+      Call.I386FirstArgumentPair = true;
       return Call;
     }
     // lib/bitmap.c: start is forwarded in ECX on the first iteration;
@@ -928,20 +939,24 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     // On regparm(3), a second 64-bit integer cannot fit in the one
     // remaining register. Both words are stacked, not ECX then one slot.
-    // calc_pmtimer_ref consumes three pairs but returns unsigned long.
-    // num_to_str and __inet_hash_connect take two words, a pair and
-    // a stacked word (field width or check_established, respectively).
-    const bool StackedPairAndWord =
-        Name == "num_to_str" || Name == "__inet_hash_connect";
-    if (Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64" ||
-        Name == "calc_pmtimer_ref" || StackedPairAndWord) {
-      const int Words = Name == "calc_pmtimer_ref" ? 4
-                        : StackedPairAndWord       ? 3
-                                                   : 2;
-      Pair = Name != "calc_pmtimer_ref" && !StackedPairAndWord;
+    // PAT's range is always u64 start, u64 end, regardless of the
+    // width of phys_addr_t. Keep the trailing mode and output pointers.
+    // Only the arithmetic helpers also return a pair.
+    const int Words =
+        llvm::StringSwitch<int>(Name)
+            .Cases({"ktime_add_safe", "to_ratio", "div64_u64", "is_ISA_range",
+                    "memtype_free", "memtype_erase"},
+                   2)
+            .Cases({"num_to_str", "__inet_hash_connect", "mtrr_type_lookup"}, 3)
+            .Cases({"calc_pmtimer_ref", "memtype_reserve"}, 4)
+            .Default(0);
+    if (Words) {
+      Pair =
+          Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64";
       auto Call = registers({RAX, RDX}, RAX, Volatile);
       Call.BindDefinition = true;
-      Call.I386FirstArgumentPair = !StackedPairAndWord;
+      Call.I386FirstArgumentPair =
+          Name != "num_to_str" && Name != "__inet_hash_connect";
       for (int I = 1; I <= Words; ++I)
         Call.Arguments.Parameters.push_back(
             {SourceABICarrierKind::Stack, 0, I * 4, 4});
@@ -1756,7 +1771,8 @@ std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
                                             const MedOp &Op, size_t Count) {
   if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
       Op.SourceCallHint || !Op.CalleeStackArgs || Op.CalleeRegisterArgs >= 3 ||
-      !Op.NumInputs || !Op.Inputs[0].isConst())
+      !Op.NumInputs ||
+      (Op.Opcode != NdOp::INDIR_CALL && !Op.Inputs[0].isConst()))
     return std::nullopt;
   const auto &Params = Op.IntegerCallSignature->Parameters;
   using Kind = SourceABICarrierKind;
@@ -3230,13 +3246,24 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   }
   // linux/initrd.h declares phys_initrd_start as phys_addr_t. Its
   // linked storage distinguishes 64-bit physical addresses on i386.
-  const bool WidePhysical = llvm::any_of(Image.Symbols, [](const Symbol &S) {
-    return !S.IsFunc && !S.IsSection && S.Origin == NameOrigin::Stated &&
-           S.Name == "phys_initrd_start" && S.Size == 8;
-  });
+  // The linked pteval_t mask independently proves the size of pgprot_t.
+  // An untouched early exit in static_protections returns both input words
+  // only on PAE, even when no caller was selected to consume EDX.
+  bool WidePhysical = false, WidePte = false;
+  for (const auto &S : Image.Symbols) {
+    if (S.Size != 8 || S.IsFunc || S.IsSection ||
+        S.Origin != NameOrigin::Stated)
+      continue;
+    WidePhysical |= S.Name == "phys_initrd_start";
+    WidePte |= S.Name == "__supported_pte_mask" && !S.IsBoundaryGuess;
+    if (WidePhysical && WidePte)
+      break;
+  }
   I386TracePoints Trace;
   ParavirtIndex PV;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
+  const Symbol *Platform = nullptr;
+  va_t Range = InvalidVA;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
@@ -3250,6 +3277,8 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
         Apic = &S;
       else if (S.Name == "apic_default")
         Default = &S;
+      else if (S.Name == "x86_platform")
+        Platform = &S;
       // asm/mshyperv.h: control, input and output addresses are pairs.
       // clocksource.read is the first field and takes the source itself.
       if (S.Size == 4 && S.Name == "hv_hypercall_pg" &&
@@ -3271,8 +3300,10 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     }
     if (S.Name == "native_apic_icr_read")
       Read = &S;
+    else if (S.Name == "is_ISA_range")
+      Range = S.Addr;
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
-    auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, Pair);
+    auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, WidePte, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||
         Image.functionHasBytePatch(S.Addr) ||
         !Selected.try_emplace(S.Addr, &S).second)
@@ -3300,12 +3331,34 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   PV.publish(Image, *Calls);
   if (Apic && Default && !Image.IsRelocatable)
     indexApic(Image, *Apic, *Default, Read, *Calls);
+  // arch/x86/kernel/x86_init.c initializes this method to is_ISA_range.
+  // Derive the slot from the image, not the configured record layout.
+  if (Platform && Range != InvalidVA && Calls->Direct.contains(Range) &&
+      !Image.IsRelocatable && Platform->Size && Platform->Size % 4 == 0 &&
+      Platform->Size <= UINT32_MAX && Image.isDataAddress(Platform->Addr) &&
+      !Image.hasBytePatchIn(Platform->Addr, Platform->Size) &&
+      Image.findSymbolAt(Platform->Addr) == Platform)
+    if (const auto *Data = Image.readVA(Platform->Addr, Platform->Size))
+      for (uint32_t I = 0; I < Platform->Size; I += 4) {
+        if (llvm::support::endian::read32le(Data + I) != Range)
+          continue;
+        if (Calls->PatRange) {
+          Calls->PatRange.reset();
+          break;
+        }
+        Calls->PatRange =
+            X86LinuxCalls::PlatformMethod{Platform->Addr + I, Range};
+      }
   return Calls;
 }
 
 const FixedIntegerCallArguments *
 X86LinuxCalls::forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
                                       va_t Slot) const {
+  // The initial target establishes the calling convention. Never turn
+  // a dispatch through the writable platform table into a direct call.
+  if (PatRange && Slot == PatRange->Slot)
+    return &Direct.find(PatRange->Initializer)->second.Arguments;
   const auto It = Direct.find(Wrapper);
   if (It == Direct.end() || helperName(Image, Wrapper) != "acpi_register_gsi")
     return nullptr;
