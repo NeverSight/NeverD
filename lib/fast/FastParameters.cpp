@@ -479,11 +479,23 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
         return &W;
     return nullptr;
   };
+  const auto Image = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Constant &&
+           (N.Aux != ValueGraph::NotAddress ||
+            (this->Image.containsVA(Values.constantBits(V)) &&
+             !this->Image.containsVA(0)));
+  };
+  // A value stored in the slot is read as it wherever it is read, for it is
+  // the same address there: but a number is no address, and the same
+  // number counted or passed elsewhere says nothing of the slot.
   llvm::SmallVector<std::pair<Value, Candidate *>, 8> StoredIn;
   for (const uint32_t I : Stores)
-    if (!(I < LeftOut.size() && LeftOut[I]))
-      if (Candidate *W = Home(Values.stackOffset(Body->Statements[I].A)))
-        StoredIn.emplace_back(Body->Statements[I].B, W);
+    if (const Statement &S = Body->Statements[I];
+        !(I < LeftOut.size() && LeftOut[I]) &&
+        (!Values.isConstant(S.B) || Image(S.B)))
+      if (Candidate *W = Home(Values.stackOffset(S.A)))
+        StoredIn.emplace_back(S.B, W);
   // The slot whose variable the text names \p V as: a read of the slot,
   // or a value stored in it.
   const auto SlotOf = [&](Value V) -> Candidate * {
@@ -497,13 +509,6 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
       if (Stored == V)
         return W;
     return nullptr;
-  };
-  const auto Image = [&](Value V) {
-    const ValueNode &N = Values.node(V);
-    return N.Kind == ValueKind::Constant &&
-           (N.Aux != ValueGraph::NotAddress ||
-            (this->Image.containsVA(Values.constantBits(V)) &&
-             !this->Image.containsVA(0)));
   };
   // Memory read or written at a slot's variable, a number of bytes from it,
   // or a variable number of elements from it, is what it points to; added
@@ -530,6 +535,17 @@ void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
           continue;
         }
         W->Seen |= Based;
+      } else if (const ValueNode &Index = Values.node(Beside);
+                 !Values.isConstant(Beside) &&
+                 !(Index.Kind == ValueKind::Operation &&
+                   (Index.Opcode == NdOp::INT_SEXT ||
+                    Index.Opcode == NdOp::INT_ZEXT ||
+                    Index.Opcode == NdOp::INT_MULT ||
+                    Index.Opcode == NdOp::INT_LEFT))) {
+        // Added to another value as wide as an address, either may be the
+        // address the other indexes; added to a narrower number widened,
+        // or to one scaled, the slot's variable is the address.
+        continue;
       }
     } else if (W) {
       W->Seen |= Based;

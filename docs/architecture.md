@@ -18276,7 +18276,13 @@ or a value stored in it, at it, a number of bytes from it or a number of
 elements from it, or where a routine takes it as a string: the slot is
 declared `uint8_t *local_18;` and read and moved as the parameter's is.
 Added to an address of the image, or to a number too far for a record's
-field, it is an index and stays a number. The text checker
+field, it is an index and stays a number; added to another value as wide
+as an address, either may be the index, and the sum says nothing of the
+slot, while added to a narrower number widened, or to one scaled, the slot
+is the address. A value stored in the slot is read as it wherever it is
+read, unless it is a plain number: the same number counted or passed
+elsewhere is no address, while an address of the image is the same address
+there. The text checker
 (`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
 slot's type.
 
