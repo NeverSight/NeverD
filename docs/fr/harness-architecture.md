@@ -18,6 +18,8 @@
 
 Le [paquet de bureau](../../tools/neverd-gui/PACKAGING.md) peut être distribué sans Harness. Les deux clients graphiques lancent `neverd-harness serve --stdio` dans des modes de session différents. Utiliser le même exécutable n’implique pas de partager une conversation, un verrou d’écriture ou une autorisation.
 
+Dans la version autonome de Harness, l’[accès complet](../../tools/neverd-harness/README.md#host-access) est activé par défaut. Le modèle peut consulter des URL et exécuter des commandes avec votre compte système, même hors du projet, sans demander de confirmation à chaque appel. La sortie peut être transmise au fournisseur du modèle. La discussion de l’atelier, les sous-tâches et la passerelle MCP n’héritent pas de ces outils.
+
 Chaque client restaure sa propre conversation. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) rassemble tous les fragments d’une mise à jour volumineuse avant de l’afficher. Le plugin ne reçoit que les champs destinés à l’affichage. Le protocole privé du bureau n’est pas MCP. La passerelle et `neverd-mcp` partagent la [négociation de version](../../tools/common/transport/McpProtocol.h), mais ni les outils ni les autorisations.
 
 **Effort de raisonnement automatique.** En mode automatique, commencez la demande par `ultrathink` pour demander le niveau confirmé le plus élevé pour ce tour. Une citation n’est pas une consigne. Sinon, Harness évalue localement la tâche, le contexte et les résultats des outils. Plusieurs contraintes peuvent justifier un effort élevé sans requête supplémentaire, alors qu’une longue traduction peut demander peu d’effort.

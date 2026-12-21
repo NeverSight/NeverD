@@ -5008,8 +5008,8 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Accesso completo</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Usa gli strumenti autorizzati. Restano valide le approvazioni.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>Per impostazione predefinita, il modello può eseguire comandi, modificare file esterni al progetto e usare la rete senza conferma. Riceve i risultati.</translation>
     </message>
     <message>
         <source>Read only</source>

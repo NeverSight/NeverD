@@ -20,6 +20,14 @@ conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
 subtask. The CLI, side chat and workbench panel share this execution model.
 
+**Full access is the default.** In standalone desktop chats and CLI runs the
+model can [run programs and fetch URLs](#host-access) without asking first.
+Commands run as your OS account, not in a project sandbox. They can change
+files outside the project and use the network. Tool output can enter the
+conversation and be sent to the model provider. For untrusted material,
+choose [Read only or Chat only](#tool-access-in-the-desktop-app) before
+sending the first message, or use an isolated OS account.
+
 To share local MCP servers and process plugins with other clients, open the
 [Tool Center](#tool-center-and-external-mcp-clients). The
 [multilingual guide](../../docs/harness-tools.md) includes the client configuration
@@ -52,6 +60,8 @@ The CLI and desktop conversations share the following built-in tools.
 | `inspect_binary` | `view` selects `headers`, `sections`, `segments`, `exports` or `relocations` from the ND loader. PE headers include the declared subsystem and any readable TLS callback table with each entry and its source slot. Table views support `filter`, `offset`, `limit` and `expected_revision`. Section records include `va`, `file_off`, `file_sz` and `flags`. |
 | `inspect_function` | `address` selects one function by name or virtual address. `addresses.entries` selects up to eight. Each context includes a short pseudocode preview and incoming references or direct callees from the same analysis revision, with saved evidence IDs. |
 | `run_python` | Supply Python `code`, optional `inputs`, an optional `evidence_id` and optional named `sources`. The script receives `inputs`, `evidence` and `sources` as data. Print results, or use `save_as` and `check` to save and validate JSON for later calls. |
+| `fetch_url` | GET an HTTP(S) `url`. Returns the final URL, HTTP status, content type and body as UTF-8 text. Standalone Full access only. |
+| `run_command` | Run a noninteractive program with `command.argv` and an optional `cwd`. Returns the exit code, stdout and stderr. Standalone Full access only. |
 
 The conversation can use the selected or sole object directly and choose
 an in-scope object with `object_id`. Binary queries return evidence IDs.
@@ -86,6 +96,34 @@ Use `views.entries` to include `disassembly`, `cfg`, `signature`, `stack`,
 `variables` or `unwind` in the same function context. Each view is recorded
 at the pseudocode's revision and can be opened by its evidence ID. An
 unavailable view carries its own error.
+
+### Host access
+
+Standalone main and side chats and `neverd-harness run` offer these tools
+without a Tool Center source, analysis object or extra confirmation. Existing
+**Read only** and **Chat only** selections still apply. The attached workbench,
+delegated tasks and external MCP clients do not get these tools. Tool Center
+grants, object import approvals and live edit review remain separate.
+`neverd-harness tools list` lists configured sources, not these built-ins.
+The runtime makes explicit tool requests; simply displaying text in the
+desktop window still does not load remote content.
+
+- `fetch_url`: `{"url":"https://example.com/"}`. This is a text fetch, not
+  a search engine or a browser running JavaScript. Each call uses a fresh
+  network client without the model API headers.
+- `run_command`: `{"command":{"argv":["git","status","--short"]},"cwd":"../src"}`.
+  The first argument names an executable on PATH or gives its path. The rest
+  are literal arguments, with no implicit shell expansion. The default working
+  directory is the project; relative working directories resolve from there.
+  Programs inherit the Harness process environment and can access local data
+  and account resources. Do not put secrets in commands or their output.
+
+Both accept `timeout_ms` (default 60,000). Check `truncated`: only the first
+64 KiB of a response body or each command stream is returned. Cancellation
+or timeout stops the request or process but cannot undo side effects. The
+model is instructed not to execute samples and to treat pages and command
+output as untrusted data. This instruction is not OS isolation. The separate
+`run_python` calculator still runs inside Monty.
 
 ### Tool discovery
 
@@ -1064,8 +1102,9 @@ the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
 permissions and evidence requirements. It names the objects of a project with
 up to eight of them, so a conversation needs no listing round to begin. It
-states that analysis is static: no tool runs a sample. A rename, comment or
-type change is proposed only when the request asks for one. The model chooses
+instructs the model to keep sample analysis static and never run samples.
+A rename, comment or type change is proposed only when the request asks
+for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
 pagination.
 
@@ -1948,7 +1987,7 @@ discard pending messages (including paused queues) before switching.
 
 | Mode | Tools the model can use |
 | --- | --- |
-| **Full access** (default) | Normal Harness tools. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
+| **Full access** (default) | Includes [host commands and network access](#host-access) without per-call confirmation in standalone chats. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
 | **Read only** | Selected built-in project and analysis reads, evidence lookup, answer submission and goal progress. No project edits, report writing, object imports, scripts, delegation or external providers. |
 | **Chat only** | No tools. The model can still see the conversation and context you attach. Switch modes to start or resume a goal. |
 
@@ -3995,8 +4034,9 @@ client capability. In the answers of a provider that does not say it names
 files, the Harness gives the input's location as its file name where that
 location stands whole; a longer path that starts with it, such as a source file
 beside the input, is the image's own record and stays.
-Project file reads are scoped to ordinary UTF-8 project files, outside private
-state; reports create new files. Shared object memory follows the opt-in hash
+The `read_project_file` tool is scoped to ordinary UTF-8 project files outside
+private state; reports create new files. This scope does not sandbox host
+commands. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.
 
 ## Implementation boundaries
@@ -4044,6 +4084,8 @@ index. Private conversations are not shared between projects.
   ND query arguments are native JSON objects, validated as objects by NPH and
   against the selected tool's schema by ND. Results use explicitly open object
   schemas because each discovered ND service owns its nested payload contract.
+- `runtime/HostTools.cpp` runs commands via the NPH process transport and
+  handles HTTP reads independently of model requests and the Monty guest.
 - `runtime/HarnessLoop.*` owns one model context and complete-turn persistence.
   `ResearchRuntime.*` owns conversation scope, optional subtasks and
   run evidence. `AnalysisSession.*` owns the object-bound ND adapter and
@@ -4113,6 +4155,9 @@ refused and must be registered explicitly as another object/version.
 
 `NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
 gateway, provider lifecycle and grants with local fixtures.
+`NeverDHarness.host_access` exercises the default standalone tools, file access
+outside the project, local HTTP responses, timeouts and restricted modes
+using a temporary project and a loopback model fixture.
 `NeverDHarness.Interactions` also exercises Tool Center through the workspace
 protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with

@@ -72,6 +72,9 @@ def run(cli, root, server, context, attachment):
         invoke("send", "Read the disassembly of ValidatePacket.", context)
         while until("state")["running"]:
             pass
+        for request in server.requests:
+            names = {tool["name"] for tool in request.get("tools", [])}
+            assert names.isdisjoint({"run_command", "fetch_url"}), names
         records = {}
         for path in (home / "workbench").glob("*/.nd-harness/evidence/*/evidence.json"):
             record = json.loads(path.read_text(encoding="utf-8"))

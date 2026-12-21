@@ -5008,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>وصول كامل</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>استخدام الأدوات المصرح بها مع الإبقاء على متطلبات الموافقة.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>يمكن للنموذج افتراضيًا تشغيل الأوامر وتعديل الملفات خارج المشروع واستخدام الشبكة دون طلب الإذن. تُرسل النتائج إلى النموذج.</translation>
     </message>
     <message>
         <source>Read only</source>

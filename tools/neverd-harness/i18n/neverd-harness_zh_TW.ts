@@ -5008,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>完整權限</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>可使用已授權的工具，仍依原設定審核。</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>預設允許模型以你的身分執行命令、讀寫專案外的檔案及連線至網路，不需逐次確認。執行結果會傳送給模型。</translation>
     </message>
     <message>
         <source>Read only</source>

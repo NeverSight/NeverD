@@ -188,7 +188,11 @@ int serve(const QString &home) {
 
 void configureOptions(QCommandLineParser &parser) {
   parser.setApplicationDescription(
-      HarnessServer::tr("NeverD Harness headless runtime"));
+      HarnessServer::tr("NeverD Harness headless runtime") + '\n' +
+      QCoreApplication::translate(
+          "ToolAccessButton", "By default, the model can run commands, change "
+                              "files outside the project and use the network "
+                              "without asking. It receives the output."));
   parser.addHelpOption();
   parser.addVersionOption();
   parser.addPositionalArgument(
