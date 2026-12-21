@@ -18407,7 +18407,12 @@ then read itself: it was written for that read, as the operand of a
 comparison or the value of a store is, and a function that means to return
 a value writes it last. Measured against source on whole program sets, a
 function whose every way out leaves such values returns nothing far more
-often than it hands one of them back. What the check of a stack
+often than it hands one of them back. Where one way out leaves the register
+so, what a callee that returns a value left there on another way out is no
+result of the function either: a function that returns a value puts one
+there on every way out, and against the declarations of whole program sets
+such a function returns nothing far more often than not. What the check of
+a stack
 protector computes there, the difference between the guard kept in the
 frame and the guard, is neither: a compiler makes that check in the result
 register only where the function has nothing to hand back in it, and keeps
