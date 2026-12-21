@@ -301,6 +301,9 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
         if (policy["verifyCalculation"] != true)
           return result;
         const bool forecast = policy.contains("calculationGains");
+        if (policy.contains("crossCalculation") &&
+            (!forecast || policy["crossCalculation"] != true))
+          return result;
         if (forecast && policy["guardCalculation"] != true)
           return result;
         if (policy.contains("guardCalculation") &&
@@ -328,6 +331,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
                 return turn;
             }
             result.CalculationForecast = gains[result.CalculationClass].toInt();
+            result.CrossCalculation = policy["crossCalculation"] == true;
           }
         }
         result.VerifyCalculation = true;

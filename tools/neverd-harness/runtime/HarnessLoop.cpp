@@ -2151,6 +2151,24 @@ bool HarnessLoop::preferDirectFileReply() const {
 }
 
 QString HarnessLoop::requestInstructions() const {
+  if (Calculation == CalculationPhase::Direct)
+    return CalculationSystem +
+           "Use one verify_calculation call. Count valid cases directly, "
+           "enforcing every constraint. Print only the count. No private "
+           "reasoning.";
+  if (Calculation == CalculationPhase::Complement)
+    return CalculationSystem +
+           "Use one verify_calculation call. Solve by complement: choose a "
+           "finite strict superset of candidates and count those violating "
+           "any rule once each. Do not count valid cases first. Print only "
+           "two space-separated integers: population and rejected (>0). "
+           "No private reasoning.";
+  if (Calculation == CalculationPhase::Reconcile)
+    return CalculationSystem +
+           "Review both methods against the original constraints. The first "
+           "count should equal population minus rejected from the second. "
+           "Agreement alone is not proof. Resolve any error independently. "
+           "Return only the requested answer, not private reasoning.";
   if (Calculation == CalculationPhase::Compute)
     return CalculationSystem +
            "Use one verify_calculation call. Encode all constraints in one "
@@ -2414,6 +2432,14 @@ void HarnessLoop::describeDecompilationRepresentations() {
   }
 }
 void HarnessLoop::finishText(const QString &text) {
+  if (Calculation == CalculationPhase::Complement) {
+    // A tool-free guess is not a second method. The final turn still
+    // needs the first receipt, withheld from this blind request.
+    CalculationValue.clear();
+    Calculation = CalculationPhase::Reconcile;
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+    return;
+  }
   if (Calculation != CalculationPhase::Off) {
     const bool match =
         !CalculationValue.isEmpty() && text.trimmed() == CalculationValue;
@@ -3770,10 +3796,12 @@ void HarnessLoop::next() {
   const bool omitTools = TextOnlyTrial ||
                          RecoveryDetail.contains("resourceRetry") ||
                          Calculation == CalculationPhase::Review ||
+                         Calculation == CalculationPhase::Reconcile ||
                          Calculation == CalculationPhase::Final ||
                          (AllowTextContinuation && Usage.TextOnlyHistory) ||
                          (CalculationTrial && !turn.VerifyCalculation &&
                           Calculation != CalculationPhase::Repair &&
+                          Calculation != CalculationPhase::Complement &&
                           (!AnswerEffort.contains("verifyCalculation") ||
                            AnswerEffort.contains("calculationPhase")));
   VisibleTools = omitTools ? QJsonArray{}
@@ -3800,11 +3828,14 @@ void HarnessLoop::next() {
     VisibleTools = {};
   describeResearchTools();
   describeDecompilationRepresentations();
-  History = withInvestigation(history(Checkpoint, PastGroups, Current));
+  History = Calculation == CalculationPhase::Complement
+                ? CalculationOpening
+                : withInvestigation(history(Checkpoint, PastGroups, Current));
   if (turn.ExpectedOutputSavings)
     CompactCalculation = true;
   if (turn.GuardCalculation && !VisibleTools.isEmpty())
-    Calculation = CalculationPhase::Compute;
+    Calculation = turn.CrossCalculation ? CalculationPhase::Direct
+                                        : CalculationPhase::Compute;
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (!System.isEmpty() && VisibleTools.isEmpty())
     ReviewTokens = turn.ReviewTokens;
@@ -3832,6 +3863,8 @@ void HarnessLoop::next() {
                                        VisibleTools);
     }
   }
+  if (Calculation == CalculationPhase::Direct)
+    CalculationOpening = History;
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
@@ -4039,6 +4072,12 @@ QString HarnessLoop::requestPhase() const {
 void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
                            const QJsonArray &input, const QJsonArray &tools,
                            const QJsonObject &estimate) {
+  // Even on recovery, never disclose an earlier method to the blind pass.
+  if (Calculation == CalculationPhase::Complement &&
+      (input != CalculationOpening || tools.isEmpty())) {
+    rejectInput();
+    return;
+  }
   // Below the threshold (or on a checkpoint backoff), never wait.
   if (PreviewPending)
     emit previewUnused();
@@ -4059,10 +4098,13 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["verifyCalculation"] = true;
   if (Calculation != CalculationPhase::Off) {
     receipt["calculationPhase"] =
-        Calculation == CalculationPhase::Compute  ? "compute"
-        : Calculation == CalculationPhase::Review ? "review"
-        : Calculation == CalculationPhase::Repair ? "repair"
-                                                  : "final";
+        Calculation == CalculationPhase::Direct       ? "direct"
+        : Calculation == CalculationPhase::Complement ? "complement"
+        : Calculation == CalculationPhase::Reconcile  ? "reconcile"
+        : Calculation == CalculationPhase::Compute    ? "compute"
+        : Calculation == CalculationPhase::Review     ? "review"
+        : Calculation == CalculationPhase::Repair     ? "repair"
+                                                      : "final";
   }
   if (turn.CalculationCost) {
     receipt["calculationCost"] = turn.CalculationCost;
@@ -5521,23 +5563,44 @@ void HarnessLoop::invokeNext() {
     }
     LastBatch = batch;
     if (Calculation == CalculationPhase::Compute ||
-        Calculation == CalculationPhase::Repair) {
-      CalculationValue.clear();
+        Calculation == CalculationPhase::Repair ||
+        Calculation == CalculationPhase::Direct ||
+        Calculation == CalculationPhase::Complement) {
+      QString value;
       if (batch == ToolBatch::Single && Calls.size() == 1 &&
           Calls.first().Name == "verify_calculation" &&
-          Results.first()["repeated"].toBool()) {
+          Results.first()["repeated"].toBool())
+        value = Results.first()["stdout"].toString().trimmed();
+      if (Calculation == CalculationPhase::Complement) {
+        // A stable second print of the direct count proves nothing.
+        // Require a nontrivial partition; never trust the tool to do
+        // the comparison or silently wrap on subtraction.
+        static const QRegularExpression pair(R"(^([0-9]+) ([0-9]+)$)");
+        const auto parts = pair.match(value);
+        bool populationOk = false, rejectedOk = false;
+        const auto population =
+            parts.capturedView(1).toULongLong(&populationOk);
+        const auto rejected = parts.capturedView(2).toULongLong(&rejectedOk);
+        if (!populationOk || !rejectedOk || !rejected ||
+            rejected > population ||
+            CalculationValue != QString::number(population - rejected))
+          CalculationValue.clear();
+        Calculation = CalculationPhase::Reconcile;
+      } else {
         // The cost prior applies to counts only. Chatter, subtotals and
         // multiple values cannot establish a single answer to check.
-        const auto value = Results.first()["stdout"].toString().trimmed();
+        CalculationValue.clear();
         if (std::all_of(value.cbegin(), value.cend(),
                         [](QChar c) { return c >= u'0' && c <= u'9'; }))
           CalculationValue = value;
+        if (Calculation == CalculationPhase::Direct)
+          Calculation = CalculationPhase::Complement;
+        else if (Calculation == CalculationPhase::Repair)
+          Calculation = CalculationPhase::Final;
+        else
+          Calculation = CalculationValue.isEmpty() ? CalculationPhase::Repair
+                                                   : CalculationPhase::Review;
       }
-      if (Calculation == CalculationPhase::Repair)
-        Calculation = CalculationPhase::Final;
-      else
-        Calculation = CalculationValue.isEmpty() ? CalculationPhase::Repair
-                                                 : CalculationPhase::Review;
     }
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
     const bool checkpoint = !Candidate.Receipt.isEmpty() &&
@@ -5756,6 +5819,7 @@ bool HarnessLoop::applySteering() {
       Calculation = CalculationPhase::Off;
       CalculationValue.clear();
       CalculationCode.clear();
+      CalculationOpening = {};
       CompactCalculation = false;
     }
     LastBatch = ToolBatch::None;

@@ -5294,6 +5294,82 @@ agreed with a repeatable wrong calculation. Overall P90 rose 32.08% in
 round three and tokens rose 4.68% in round four. The quality and
 consistency requirements were not met.
 
+### Blind calculation cross-check
+
+Add `--cross-check-calculation` to the [forecast
+study](#forecasting-verification-gains) to compare hybrid Auto with two
+ways of counting. This is a **billable experiment**, off in both the CLI
+and GUI. Supply the original guarded study, **not** the forecast results
+or the new evaluation file. The earlier forecast still decides which
+counts qualify. It does not estimate the extra cost of the second method.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --calculation-history guarded.jsonl --cross-check-calculation \
+  --paired-rounds 4 --samples cross.jsonl
+```
+
+For each admitted count, the same model stays on `high`:
+
+1. **Direct:** write a program to count valid candidates.
+2. **Complement:** start from the original input without the first
+   program, output or conversation handle. Independently choose a finite
+   strict superset and print two unsigned integers: its size and the
+   number of candidates violating at least one rule, counted once each.
+   The runtime checks the bounds and performs the subtraction itself.
+3. **Reconcile:** show the available evidence to the model with no tools.
+   Keep its answer even on disagreement. Never replace it with a tool
+   result or spend another call to break a tie.
+
+The existing calculator runs each distinct program twice in fresh Monty
+instances. Repetition checks stability, not correctness. `crossComplete`
+counts pairs of usable results; `crossAgree` counts equal results after
+subtraction. A strict pass also requires the displayed answer to agree
+and to match the separately prepared reference. The model can still
+misread the same constraint twice. The experiment checks separation and
+the numerical relationship, not semantic independence of arbitrary code.
+
+The entire evaluation suite is new: 22 standalone questions and ten
+file-reading turns, including two follow-ups. None supplies calibration
+data. Each side goes first twice per case. Four rounds give 128 pairs,
+**256 user turns**, not 256 provider requests. Include all measured
+requests, including the blind pass and final review. Compare displayed
+and strict accuracy separately; file tasks still require ordered reads.
+Missing accounting excludes the pair and blocks promotion. Check P90
+and total input plus output tokens overall, on direct-high turns, on
+admitted turns and in each round. No study changes the user's settings.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across all
+256 attempts the baseline returned 120/128 correct answers and the
+experiment 119/128. Time to completion or failure at P90 was 17.375 s
+and 11.434 s respectively. Three baseline turns made two answer requests
+instead of one. Two experimental turns ended without an answer. They
+count as failures, not retries or free requests. The first such failure
+was recorded from the driver's exception; the driver now saves standalone
+no-answer failures before stopping. The study continued from the next
+unattempted turn each time, without changing the policy or tasks.
+
+Exclude both sides of those five pairs from strict and token comparisons.
+The following are matched totals, not a full bill:
+
+| 123 complete pairs | Hybrid Auto | Cross-check |
+| --- | ---: | ---: |
+| Correct answers | 118 | 116 |
+| Strict passes | 117 | 110 |
+| End-to-end P90 | 11.503 s | 10.650 s |
+| Input + output tokens | 253,276 | 272,253 |
+
+Overall matched P90 fell 7.42%, but tokens rose 7.49% and increased in
+every round. In the **27 complete pairs selected for verification**, the
+experiment answered 27 correctly versus 26 for the baseline. Only 24
+produced two usable results, all in agreement. The other three answers
+were correct but lacked the required evidence. P90 rose from 23.650 s to
+24.634 s in this subset. The 54 extra model requests and changed opening
+added 34,572 input tokens, exceeding the 15,309 output tokens saved.
+The 96 untreated pairs also varied; not every difference in the overall
+score can be attributed to the cross-check.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
