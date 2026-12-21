@@ -3319,7 +3319,10 @@ fits the remaining output windows (one character per token as an upper
 bound). A goal with a cumulative token budget cannot use this operation.
 The selector is generated for this request. Only a **complete, text-only,
 untruncated reply containing exactly that selector** authorizes the
-range. Harness then appends the selected source text, without generating
+range. If the preceding request cites a pair of adjacent fields, Harness
+withholds the whole-line shortcut and asks for the literal remainder.
+A reference is not permission to add, remove or merge fields. When the
+model does select an eligible range, Harness appends it without generating
 digits, calling tools or reading any other turn. The audit records
 `source_span_selected` and the character count. Usage counts the actual
 model request and reply. An ordinary stop, a partial selector, extra text
@@ -3330,7 +3333,9 @@ event. Harness checks for jumps, repeated cursors, extra separators and
 text beyond the end of the row. A matching prefix of the remaining row
 may advance on another length stop; a short terminal answer is not proof
 of completion. Explicit edits at the cut and changes in spacing are not
-silently rewritten into copies. A disputed change needs a marked
+silently rewritten into copies. Dropping multiple spaces from an otherwise
+identical digit stream also counts as a dispute: an intentional bulk
+edit can still be confirmed. A disputed change needs a marked
 confirmation within the existing follow-up budget. Neither a different
 gap nor a clipped reply confirms it. If verification fails, the earlier
 draft remains available. This checks source alignment, not whether a

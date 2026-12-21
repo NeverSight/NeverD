@@ -127,6 +127,28 @@ bool disputedSourceTail(QStringView draft, QStringView next, QStringView suffix,
          suffix[next.size()] == u' ' && suffix.endsWith(next);
 }
 
+// A reference to two adjacent fields makes a whole-line shortcut
+// ambiguous. It identifies a location, not what to do there: require the
+// model to spell out the suffix. Never infer an edit from the references.
+bool citesFieldPair(QStringView preamble, QStringView line) {
+  static const QRegularExpression number(QStringLiteral("[0-9]+"));
+  auto fields = number.globalMatchView(preamble);
+  if (!fields.hasNext())
+    return false;
+  const auto left = fields.next().capturedView();
+  if (!fields.hasNext())
+    return false;
+  const auto right = fields.next().capturedView();
+  if (fields.hasNext())
+    return false;
+  const auto pair = left.toString() + u' ' + right;
+  const auto at = line.indexOf(pair);
+  if (at < 0 || (at && line[at - 1] != u' '))
+    return false;
+  const auto end = at + pair.size();
+  return end == line.size() || line[end] == u' ';
+}
+
 // A provider stop is not proof that the remaining fields were delivered.
 // Only a length stop may advance by a proper prefix. Check this before
 // publishing even one chunk: the same reply can run past the source end.
@@ -134,6 +156,11 @@ bool conflictsWithLine(QStringView draft, QStringView next, QStringView suffix,
                        bool literal, bool limited) {
   constexpr auto size = model_limits::kContinuationTailCharacters;
   const auto tail = draft.right(size);
+  // Matching every digit isn't enough to publish a collapsed row. A
+  // deliberate bulk edit can still be confirmed by a second marked reply.
+  if (literal && !limited && next.count(u' ') > suffix.count(u' ') + 1 &&
+      next.toString().remove(u' ') == suffix.toString().remove(u' '))
+    return true;
   if (next.startsWith(u' ') && !suffix.startsWith(u' ')) {
     next = next.sliced(1);
     // An explicit edit can join the first field to the draft. Require
@@ -1427,10 +1454,17 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (remaining > qint64(windows) * profile.chatOutputLimit() ||
           Budget->TokenLimit)
         return;
-      SourceMarker = boundaryMarker(kVerbatimPrefix);
       const auto last = trimmed.sliced(trimmed.lastIndexOf(u' ') + 1);
       if (last.size() <= size)
         resume += QStringLiteral("Last field already written: %1. ").arg(last);
+      if (citesFieldPair(source.first(at), line)) {
+        resume += "The request references two adjacent fields. Write the "
+                  "literal remainder from the cut. Apply only the requested "
+                  "changes at their specified locations. Preserve every "
+                  "other space, including those AFTER a change. ";
+        return;
+      }
+      SourceMarker = boundaryMarker(kVerbatimPrefix);
       resume += "Choose one operation from the original request. "
                 "For ONE unchanged copy of the final input line, reply "
                 "ONLY with " +

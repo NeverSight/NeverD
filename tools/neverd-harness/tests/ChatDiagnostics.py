@@ -884,6 +884,11 @@ def decimal_join(p, side, mode):
 
 
 SOURCE_JOINS = (
+    "cited",
+    "cited_copy",
+    "flatten",
+    "flatten_confirmed",
+    "flatten_changed",
     "short",
     "short_digit",
     "copy_damaged",
@@ -914,7 +919,9 @@ def source_join(p, side, mode):
     def fields(a, b):
         return " ".join(map(str, range(a, b + 1)))
 
-    digit = mode in ("echo", "same_digit", "inline", "short_digit", "copy_damaged")
+    cited = mode in ("cited", "cited_copy")
+    flatten = mode.startswith("flatten")
+    digit = cited or mode in ("echo", "same_digit", "inline", "short_digit", "copy_damaged")
     head = fields(501, 512) if digit else fields(501, 564) + " "
     rest = " " + fields(513, 579) if digit else fields(565, 579)
     prompt = "Reproduis la ligne :\n" + head + rest
@@ -927,6 +934,14 @@ def source_join(p, side, mode):
     if mode == "oversize":
         rest = fields(565, 690)
         prompt = "Copy:\n" + head + rest
+    if cited or flatten:
+        # References identify a location, not the operation. Ask for
+        # literal text even if the user wants these fields unchanged.
+        prompt = "568 ↔ 569\n" + head + rest
+        if mode != "cited_copy":
+            rest = rest.replace("568 569", "568569")
+        if mode == "flatten_confirmed":
+            rest = rest.replace(" ", "")
     if mode == "edit":
         prompt = "568 と 569 の間の空白だけを削除してください：\n" + head + rest
         rest = rest.replace("568 569", "568569")
@@ -935,8 +950,10 @@ def source_join(p, side, mode):
         rest = "0 99 9 9 056 8 7 94 24 20 11 30"
         prompt = "انقل السطر كما هو:\n" + head + rest
 
-    broken = mode in ("changed", "unverified", "stale", "mixed", "limited")
+    broken = mode in ("changed", "unverified", "stale", "mixed", "limited", "flatten_changed")
     retry = broken or mode in (
+        "flatten",
+        "flatten_confirmed",
         "short",
         "short_digit",
         "copy_damaged",
@@ -965,6 +982,13 @@ def source_join(p, side, mode):
                 return split_reply(p, rest)
             join = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
             assert rest[-16:] not in cue
+            if cited and receipt:
+                # This selector would deliver the whole unedited line.
+                return split_reply(p, receipt[0])
+            if flatten and i == first:
+                return split_reply(p, join + rest.replace(" ", ""))
+            if mode == "flatten_changed":
+                return split_reply(p, join + rest.replace(" ", "", 3))
             if i == first and mode in (
                 "short",
                 "short_digit",
