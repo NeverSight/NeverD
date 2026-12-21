@@ -4941,10 +4941,29 @@ instructions, schema and opening input in compact JSON, not wire traffic
 or tokens. `followupInput` is measured input after the initial calculation
 request, already included in total tokens. Never add it twice.
 
-**Decision: keep hybrid Auto.** The loopback comparison confirms a
-smaller repeated prefix with identical calls and outputs. That is not
-evidence of better live accuracy, P90 or total tokens. A complete paired
-live comparison of the compact policy is still required.
+**Decision for `morph-dsv41flash-1214`: keep hybrid Auto.** All 256 turns
+were attempted over four rounds. One baseline reply failed the request-count
+check. It was not retried. Both sides of that pair were excluded; the totals
+below are for 127 complete pairs, not the entire bill.
+
+Compared with hybrid Auto, correct displayed answers rose from 124 to 126,
+but strict passes fell from 124 to 120. Both arms passed all 40 file turns.
+End-to-end P90 fell from 11.048 s to 7.564 s. Total tokens fell only 0.18%
+and increased in two rounds.
+
+On the 39 matched turns that offered verification, all 39 displayed
+answers were correct but only 33 matched the last calculation returned to
+the model. Extra input exceeded the forecast on every selected pair.
+The trial saved 44,802 output tokens but added 45,410 input tokens,
+including 37,532 after the opening requests. The 34 single-call
+turns saved 10,152 tokens in total; five multi-call turns cost 10,760 more.
+That split is retrospective, not a way to select questions in advance.
+
+If a standalone calculation-study reply fails the request-count check,
+the runner now records `unverified_request_shape`, request counts and
+the visible-answer check before stopping. The strict score and token
+totals remain unknown. Do not count this as a success, a free turn or a
+reason to resample.
 
 ### Comparing DeepSeek pre-compaction policies
 

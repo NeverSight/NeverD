@@ -325,10 +325,9 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         events, c.model, None, "responses", workspace=c.workspace or calculate
     )
     totals = c.context()["sessionTotals"]
+    standalone = keep_incomplete and not c.workspace and len(task.turns) == 1
     if (
-        keep_incomplete
-        and not c.workspace
-        and len(task.turns) == 1
+        standalone
         and row["status"] != "succeeded"
         and len(requests) == 1
         and not steps
@@ -364,9 +363,33 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         == judge.get("requests", 0)
         <= int(mode == "auto" or mode in TRIAL_MODES)
     )
-    live.check(
+    valid_request_count = (
         len(posts) == len(steps) > 0 and (c.workspace or calculate or len(posts) == 1)
     )
+    if not valid_request_count:
+        # A retry can leave a visible answer but no comparable measurement.
+        # Preserve the attempt before stopping. Never price a partial request
+        # sequence or report its answer as a verified score.
+        live.check(standalone)
+        digest = live.answer_digest(row["text"])
+        return dict(
+            case=task.name,
+            task=task.name,
+            mode=mode,
+            cap=cap,
+            workspace=False,
+            correct=None,
+            answerCorrect=digest == live.answer_digest(turn.answer),
+            answerDigest=digest,
+            requests=len(posts) + len(requests),
+            requestKinds=Counter(p["kind"] for p in posts),
+            judgeRequests=len(requests),
+            steps=steps,
+            usageIssue="unverified_request_shape",
+            elapsedMs=elapsed,
+            input=None,
+            output=None,
+        )
     live.check(steps[-1]["level"] == decision["level"])
     for post, step in zip(posts, steps):
         level = post["requestedEffort"]
@@ -385,7 +408,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         if unpriced:
             # A standalone assessment can fail while its answer succeeds.
             # Retain this attempt, but never price it or reuse its session.
-            live.check(keep_incomplete and not c.workspace and len(task.turns) == 1)
+            live.check(standalone)
         if not unpriced or ratings[0].get("reportedModelHash"):
             live.check(
                 ratings[0].get("reportedModelHash") == posts[0]["reportedModelHash"]
@@ -804,6 +827,11 @@ def trial_report(rows, rounds, savings=None):
             live.check(not row["workspace"] and row["case"] == row["task"])
             live.check(
                 row.get("usageIssue") == "judge_receipt_estimated_or_incomplete"
+                or (
+                    row.get("usageIssue") == "unverified_request_shape"
+                    and row["correct"] is None
+                    and row["input"] is row["output"] is None
+                )
                 or (
                     row.get("usageIssue") == "no_answer_after_judge"
                     and row["correct"] is False
@@ -1339,6 +1367,16 @@ def self_test(cli):
                 level="medium",
             )
             check_trial_guards(cli, model, server, policy["route"])
+            # A successful retry is still not the single paid text request
+            # promised by the control. Keep diagnostics, not a score.
+            server.requests, server.times = [], []
+            server.plan = [replay.BUSY, replay.protocol_reply("responses", "42")]
+            task = Task("retry", (Turn("Derive the product of 6 and 7.", "42"),))
+            (retry,) = trial(cli, model, task, "baseline", server, keep_incomplete=True)
+            assert retry["usageIssue"] == "unverified_request_shape"
+            assert retry["requests"] == len(server.requests) == 2
+            assert retry["requestKinds"] == {"answer": 2} and retry["answerCorrect"]
+            assert retry["correct"] is retry["input"] is retry["output"] is None
             # Missing judge usage must not become zero tokens or trigger
             # a second attempt. Other study modes retain the strict check.
             for keep in (True, False):
@@ -1810,9 +1848,15 @@ def main():
                     model=model["model"],
                     route=endpoint,
                 )
-                if row.get("usageIssue") == "no_answer_after_judge":
+                issue = row.get("usageIssue")
+                if issue in ("no_answer_after_judge", "unverified_request_shape"):
                     print(json.dumps(row), file=output, flush=True)
-                    sys.exit("Assessment failed without an answer; saved attempt, stopping")
+                    problem = (
+                        "Assessment failed without an answer"
+                        if issue == "no_answer_after_judge"
+                        else "Unexpected request count"
+                    )
+                    sys.exit(f"{problem}; saved attempt, stopping")
                 check_budget(row, policy)
                 # Identity hashes are available on isolated trials, not file turns.
                 if not row["workspace"]:

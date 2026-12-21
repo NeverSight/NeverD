@@ -50,7 +50,7 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Selective calculation verification (off by default).** The billable [`--selective-verification`](../tools/neverd-harness/README.md#selective-calculation-verification) study offers the calculator only for a first `high` counting question with linked constraints in an isolated project. Estimated output savings must exceed the cost of resending context and any extra opening input. This decision needs no model call. The shorter instructions omit unavailable workbench actions, not the question, code or results. Compare the same selected questions in both arms. Fewer repeated bytes alone do not prove lower token use or faster answers.
 
-**Status:** loopback checks confirm smaller repeated context, not a live quality, P90 or token improvement. Hybrid Auto remains the default.
+**Decision: keep hybrid Auto.** Four rounds on `morph-dsv41flash-1214` yielded 127 complete pairs. One baseline turn failed the request-count check; the pair was excluded without retrying. Compared with hybrid Auto, correct displayed answers rose from 124 to 126, but strict passes fell from 124 to 120. P90 latency fell 31.54% and total tokens fell only 0.18%. On the 39 selected turns, 33 trial answers matched the last calculation returned to the model. The trial failed the quality gate.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
