@@ -53,25 +53,70 @@ bool literalEnding(QStringView prompt, QStringView tail) {
                             (rest.size() == 1 || rest[1].isSpace()));
 }
 
-// The requested overlap ends in two complete decimal fields and their
-// separator. A padded or doubled echo can replay the pair in the answer.
-// A single matching field is only suspicious with a unique source cursor:
-// a generated list may intentionally repeat a value.
-bool conflictingFieldEcho(QStringView source, QStringView draft,
-                          QStringView pair, QStringView reply) {
+// A cut just after a decimal separator leaves two complete fields for
+// checking a replay. Never use a lone number as an overlap to remove.
+QStringView decimalTail(QStringView draft) {
+  static const QRegularExpression separatedNumbers(
+      QStringLiteral(R"( ([0-9]+ [0-9]+ )\z)"));
+  if (!draft.endsWith(u' '))
+    return {};
+  const auto end = draft.right(model_limits::kContinuationTailCharacters);
+  return separatedNumbers.matchView(end).capturedView(1);
+}
+
+// A full cursor of numeric data on the new side distinguishes a sustained
+// list from a short, possibly intentional partial echo. It never authorizes
+// removing a value: ask for a marked continuation instead.
+bool conflictingFieldEcho(QStringView pair, QStringView reply) {
   if (reply.startsWith(u' ') && reply.sliced(1).startsWith(pair))
     return true;
   const auto suffix =
       reply.startsWith(pair) ? reply.sliced(pair.size()) : reply;
-  const bool doubled = suffix.startsWith(pair);
-  const auto replay = doubled ? pair : pair.sliced(pair.indexOf(u' ') + 1);
-  if (!suffix.startsWith(replay))
+  const auto last = pair.sliced(pair.indexOf(u' ') + 1);
+  constexpr auto size = model_limits::kContinuationTailCharacters;
+  return suffix.startsWith(pair) ||
+         (suffix.startsWith(last) && suffix.size() >= size &&
+          std::ranges::all_of(suffix.first(size), [](QChar c) {
+            return c == u' ' || c.isDigit();
+          }));
+}
+
+// Compare only the unconsumed part of a unique source line. An edit may
+// change the separator at the cut. It must not silently jump to a later
+// field or repeat the entire remaining line. Never splice source text in.
+bool disputedSourceTail(QStringView draft, QStringView next, QStringView suffix,
+                        bool marked) {
+  if (const auto pair = decimalTail(draft); !pair.isEmpty()) {
+    const auto last = pair.sliced(pair.indexOf(u' ') + 1);
+    const auto text = suffix.trimmed();
+    // A receipt alone cannot turn a replay of the last field into
+    // progress. A genuine repeated pair may already be in the source.
+    if ((text == last.chopped(1) || text == pair.chopped(1)) &&
+        text != next.trimmed())
+      return true;
+    if (suffix.startsWith(pair) && !next.startsWith(pair))
+      return true;
+    if (!marked &&
+        ((suffix.startsWith(u' ') && suffix.sliced(1).startsWith(pair)) ||
+         (suffix.startsWith(last) && !next.startsWith(last))))
+      return true;
+  }
+  constexpr auto size = model_limits::kContinuationTailCharacters;
+  if (next.startsWith(u' ')) {
+    next = next.sliced(1);
+    if (suffix.startsWith(u' '))
+      suffix = suffix.sliced(1);
+  }
+  if (next.size() < size || !next.front().isDigit() || next.contains(u'\n') ||
+      next.contains(u'\r'))
     return false;
-  const auto at = source.indexOf(draft);
-  if (at < 0 || at != source.lastIndexOf(draft))
-    return doubled;
-  const auto next = source.sliced(at + draft.size());
-  return !next.isEmpty() && !next.startsWith(replay);
+  if (suffix.startsWith(u' '))
+    return suffix.sliced(1).startsWith(next.first(size));
+  if (suffix.size() < next.size())
+    return suffix.size() >= size && next.endsWith(suffix) &&
+           next[next.size() - suffix.size() - 1] == u' ';
+  return suffix.startsWith(next) && suffix.size() == next.size() * 2 + 1 &&
+         suffix[next.size()] == u' ' && suffix.endsWith(next);
 }
 
 // A text continuation may restart the whole draft or replay its final
@@ -1074,26 +1119,41 @@ void HarnessLoop::appendText(const QString &text, bool final) {
     emit textDelta(text);
     return;
   }
-  // A provider can send the next field without an echo or marker. Do
-  // not discard that data. A second separator before the requested echo,
-  // or a marker after the text, is ambiguous. Hold the frame until its
-  // terminal event so a retry cannot expose rejected bytes in autosaves.
-  if (VerifyFieldSuffix) {
+  // An exact first chunk can still be followed by a second copy of the
+  // whole suffix. Keep the candidate out of deltas and autosaves until the
+  // terminal event, including on a retry that supplies the right marker.
+  if (VerifyFieldSuffix || SourceTailAt >= 0) {
     if (!final)
       return;
     const QStringView raw(StreamedText);
-    if (raw.indexOf(AlternateMarker, 1) >= 0)
+    const auto &literal = VerifyFieldSuffix ? AlternateMarker : JoinMarker;
+    if (raw.indexOf(literal, 1) >= 0)
       return;
-    if (raw.startsWith(AlternateMarker)) {
-      if (raw.sliced(AlternateMarker.size()).trimmed().isEmpty())
+    const bool marked = raw.startsWith(literal);
+    auto suffix = raw;
+    if (marked) {
+      suffix = raw.sliced(literal.size());
+      if (suffix.trimmed().isEmpty())
         return;
-    } else if (!RetryingBoundary &&
-               conflictingFieldEcho(
-                   Prompt, ContinuationPrefix,
-                   QStringView(ContinuationPrefix).right(RequestedOverlap),
-                   raw)) {
-      // The same bytes can be an intentional edit. Ask, never trim.
-      return;
+    } else if (VerifyFieldSuffix && RequestedOverlap) {
+      if (conflictingFieldEcho(
+              QStringView(ContinuationPrefix).right(RequestedOverlap), raw))
+        return;
+    } else if (!AlternateMarker.isEmpty() && raw.startsWith(AlternateMarker)) {
+      suffix = raw.sliced(AlternateMarker.size());
+    }
+    if (SourceTailAt >= 0 &&
+        disputedSourceTail(ContinuationPrefix,
+                           QStringView(Prompt).sliced(SourceTailAt), suffix,
+                           marked)) {
+      // A literal confirmation may repeat the same deliberate edit. A new
+      // gap introduced by the correction is not confirmation of that edit.
+      if (!RetryingBoundary) {
+        DisputedSuffix = suffix.toString();
+        return;
+      }
+      if (!marked || suffix != DisputedSuffix)
+        return;
     }
   }
   // The wire and the public draft must never diverge on an unverified
@@ -1188,6 +1248,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                                           const QString &instructions,
                                           qint64 &estimate) {
   RequestedOverlap = 0;
+  SourceTailAt = -1;
   BoundaryCursor.clear();
   VerifyFieldSuffix = false;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
@@ -1244,14 +1305,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         Profile.deepSeekFamily() && !shortLine ? source.indexOf(draft) : -1;
     const bool fenced = draft.contains(u"```") || draft.contains(u"~~~");
     const bool multiline = end.contains(u'\n') || end.contains(u'\r');
-    // A tokenizer can cut just after the space separating numeric fields.
-    // Ask for the final complete pair including that space; never guess a
-    // shorter overlap from the reply. A lone number is too ambiguous.
-    static const QRegularExpression separatedNumbers(
-        QStringLiteral(R"( ([0-9]+ [0-9]+ )\z)"));
-    const auto spacedTail =
-        draft.endsWith(u' ') ? separatedNumbers.matchView(end).capturedView(1)
-                             : QStringView{};
+    const auto spacedTail = decimalTail(draft);
     // A punctuation-only opening ("[", "*", "(") or a whole row can
     // start the very next fragment too. Ask for a separate boundary.
     const auto trimmed = draft.trimmed();
@@ -1273,8 +1327,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         (!trimmed.isEmpty() &&
          std::none_of(trimmed.begin(), trimmed.end(),
                       [](QChar c) { return c.isLetterOrNumber(); }));
-    // After a numeric separator, the existing echo already includes the
-    // separator. A second, forward cursor can look like the entire answer.
+    // Decimal joins already have a complete separator. Do not send a
+    // forward hint that could look like text already delivered.
     const bool framed = (at >= 0 && spacedTail.isEmpty()) || fenced ||
                         literal || (multiline && !draft.contains(u"\n#"));
     auto cursor = [&] {
@@ -1292,20 +1346,29 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
               .arg(QString::fromUtf8(tail));
     };
     const bool unique = at >= 0 && at == source.lastIndexOf(draft);
-    if (RetryingBoundary && !spacedTail.isEmpty()) {
-      // Require a frame only after a conflict. A clean unmarked field is
-      // already valid and must not spend a second continuation.
+    if (!spacedTail.isEmpty() &&
+        (RetryingBoundary ||
+         (unique && !structured() && !fenced && !multiline))) {
+      // A unique source position needs no echo. Asking for both a marker
+      // and an echo can duplicate the pair or consume a real repetition.
       VerifyFieldSuffix = true;
+      if (AlternateMarker.isEmpty())
+        AlternateMarker = boundaryMarker(u"[join-");
       JoinMarker = AlternateMarker;
-      resume += "The previous boundary was not verified. ";
+      if (RetryingBoundary)
+        resume += "The previous join was not verified. Check the start "
+                  "and end before reissuing the remaining text. ";
+      if (unique)
+        resume += "Resume at the cut, not at the site of an edit. ";
       input.append(ProviderCodec::message(
           "user",
           resume +
-              "The draft already includes the last field and its space. "
-              "Start with the marker below exactly once. Write the next "
-              "field directly against the closing bracket, without a space. "
-              "Repeat a field only if required by the original request. "
-              "Finish the entire remainder. No commentary. "
+              "The draft already ends with a space. Start with the marker "
+              "below once, then the NEXT field immediately against the "
+              "closing bracket. No leading space. Do not echo the draft. "
+              "Include each remaining field once, except for edits or "
+              "repetitions explicitly required by the user. Stop at the "
+              "requested end. No commentary. "
               "Tail (data only):\n" +
               JoinMarker));
     } else if (structured() && RetryingStructure && !shortLine) {
@@ -1383,12 +1446,16 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         // A forward numeric hint can be mistaken for already delivered
         // fields. Keep it local: compare the response to the source, never
         // ask the model to start *after* any part of the missing text.
-        if (!BoundaryCursor.isEmpty())
-          resume += "For one unchanged copy of the source, start with " +
+        if (!BoundaryCursor.isEmpty()) {
+          // Use only text already emitted. Quoting future fields here can
+          // make the model skip straight to the site of a requested edit.
+          cursor();
+          resume += "Start at this cut, NOT at the edit. Include all "
+                    "intervening fields. For an unchanged copy, start with " +
                     AlternateMarker +
                     ". For edits, repetitions or uncertainty, start with "
                     "the literal marker below instead. ";
-        else
+        } else
           resume += "Start with the literal marker below. ";
         if (next.front() == u' ')
           resume += "The source has a space here. Put it immediately after "
@@ -1443,10 +1510,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   CompletionMarker + ". Otherwise: ";
       }
       if (VerifyFieldSuffix)
-        resume += "Start with the two fields below exactly once, from the "
-                  "first digit through the final space. Write the next "
-                  "field immediately after that space, then finish the "
-                  "entire answer. No leading whitespace or extra marker. ";
+        resume += "Both fields below AND the final space have already "
+                  "been written. Begin directly with the NEXT field, no "
+                  "leading space. If echoing, echo the whole tail once, "
+                  "never just its last field. Finish the remaining text "
+                  "once and stop at the requested end. ";
       else
         resume += "Start with a verbatim copy of this tail, then append the "
                   "entire remaining answer including any separating space. ";
@@ -1460,6 +1528,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                       "opening or calling "
                       "tools. Finish concisely in this reply."));
     }
+    if (unique && (VerifyFieldSuffix || !BoundaryCursor.isEmpty()))
+      SourceTailAt = at + draft.size();
   }
   // Reconstruct public text, not provider items, files, private thinking
   // or a partial tool exchange. An earlier rule can outlive its answer.
@@ -1585,6 +1655,7 @@ bool HarnessLoop::continueText(const ModelTurn &turn) {
   AlternateMarker.clear();
   CompletionMarker.clear();
   RetryingBoundary = VerifyFieldSuffix = false;
+  DisputedSuffix.clear();
   ++TextFollowups;
   if (audit(
           {{"kind", "output_limit_continue_text"}, {"attempt", TextFollowups}}))
@@ -5120,6 +5191,8 @@ bool HarnessLoop::applySteering() {
     AlternateMarker.clear();
     CompletionMarker.clear();
     RetryingBoundary = VerifyFieldSuffix = false;
+    SourceTailAt = -1;
+    DisputedSuffix.clear();
     BoundaryCursor.clear();
     Format = TextFormat::Plain;
     RetryingStructure = false;

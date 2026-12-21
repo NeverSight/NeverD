@@ -276,7 +276,8 @@ private:
   qsizetype MatchingLength = 0, RequestedOverlap = 0;
   QString JoinMarker, AlternateMarker;
   QString CompletionMarker;
-  QString BoundaryCursor;
+  QString BoundaryCursor, DisputedSuffix;
+  qsizetype SourceTailAt = -1;
   bool RetryingBoundary = false, VerifyFieldSuffix = false;
   enum class TextFormat { Plain, Json, Csv };
   TextFormat Format = TextFormat::Plain;

@@ -745,6 +745,144 @@ def source_field(p, side, mode):
             )
 
 
+DECIMAL_JOINS = (
+    "generated",
+    "generated_echo",
+    "generated_repeat",
+    "separator",
+    "separator_echo",
+    "twice",
+    "marked_twice",
+    "last_only",
+    "marked_last_only",
+    "marked_pair_edit",
+    "confirmed_pair",
+    "pair_in_source",
+    "space_in_source",
+    "repeat_in_source",
+    "skip",
+    "intentional_skip",
+    "bare_edit",
+    "changed_retry",
+    "unconfirmed",
+)
+
+
+def decimal_join(p, side, mode):
+    # The same bytes can represent a model replay or an intentional edit.
+    # Only a marked response to the disputed boundary can confirm the latter.
+    generated = mode.startswith("generated")
+    edit = mode in ("skip", "intentional_skip", "bare_edit", "changed_retry")
+    clean = mode in ("space_in_source", "repeat_in_source", "pair_in_source")
+    failed = mode in ("unconfirmed", "changed_retry")
+    cap = 512 if generated else 128
+
+    def fields(first, last):
+        return " ".join(map(str, range(first, last + 1)))
+
+    if generated:
+        prompt = "Écris les nombres de 1 à 300, puis END."
+        head, rest = fields(1, 256) + " ", fields(257, 300) + " END"
+        bad = ("255 256 " if mode == "generated_echo" else "") + "256 " + rest
+    elif edit:
+        head = fields(501, 529)
+        prompt = "Do not copy unchanged. Remove only the space between 565 and 566:\n" + fields(
+            501, 579
+        )
+        rest = " " + fields(530, 565) + fields(566, 579)
+        bad = " " + fields(566, 579)
+        if mode == "intentional_skip":
+            prompt = "Omit the middle block:\n" + fields(501, 579)
+    elif mode in ("marked_pair_edit", "confirmed_pair", "pair_in_source"):
+        head = fields(501, 531) + " "
+        rest = fields(532, 565) + fields(566, 579)
+        bad = "530 531 " + rest
+        prompt = "只删除指定的一个空格，其他不变：\n" + fields(501, 579)
+        if clean:
+            rest = bad
+            prompt = "Copy exactly:\n" + head + rest
+        elif mode == "confirmed_pair":
+            prompt = "Repeat the last two fields here and make the edit:\n" + fields(501, 579)
+    else:
+        head, rest = fields(501, 564) + " ", fields(565, 579)
+        if mode in ("last_only", "marked_last_only"):
+            bad = "564"
+        elif mode in ("twice", "marked_twice", "repeat_in_source"):
+            bad = rest + " " + rest
+        else:
+            bad = ("563 564 " if mode == "separator_echo" else "") + " " + rest
+        if clean:
+            rest = bad
+        prompt = "請完全照著原文，保留空格：\n" + head + rest
+    if mode in ("generated_repeat", "intentional_skip", "confirmed_pair"):
+        rest = bad
+    expected = head + rest
+    markers = []
+
+    class Replies(list):
+        def __getitem__(self, i):
+            if i not in (2, 3) or (i == 3 and clean):
+                return super().__getitem__(i)
+            cue = continuation_cue()
+            marker = re.search(r"\[join-[0-9a-f]{8}\]", cue)[0]
+            markers.append(marker)
+            assert marker == markers[0]
+            if edit:
+                assert fields(530, 535) not in cue
+                if i == 3:
+                    assert "529" in cue
+            if i == 2:
+                if mode in ("bare_edit", "changed_retry"):
+                    return split_reply(p, rest.lstrip())
+                framed = edit or mode in (
+                    "marked_twice",
+                    "marked_last_only",
+                    "marked_pair_edit",
+                    "confirmed_pair",
+                )
+                return split_reply(p, (marker if framed else "") + bad)
+            if mode == "unconfirmed":
+                return split_reply(p, bad)
+            return split_reply(p, marker + (bad if mode == "changed_retry" else rest))
+
+    # A blank first window already spends one follow-up. Even a disputed
+    # response has to fit the two remaining calls, including confirmation.
+    plan = Replies([replay.length_stop(p, ""), replay.length_stop(p, head), None])
+    if not clean:
+        plan.append(None)
+    if not failed:
+        plan.append(replay.protocol_reply(p, "OK"))
+    with replay.case(
+        f"decimal_join_{p}_{side}_{mode}",
+        plan,
+        protocol=p,
+        model=replay.chat_model(p),
+        outputTokens=cap,
+    ) as c:
+        if side:
+            assert c.invoke("createSideChat")
+        status = "interrupted" if failed else "succeeded"
+        row = c.ask(prompt, side, status)
+        assert len(c.requests) == (3 if clean else 4), (mode, row["text"][-80:])
+        assert all(w.get("max_output_tokens", w.get("max_tokens")) == cap for w in c.requests)
+        assert not any(w.get("tools") for w in c.requests[1:])
+        assert sum(e["kind"] == "source_boundary_retry" for e in c.events()) == int(not clean)
+        c.reopen()
+        saved = (c.side_rows if side else c.rows)[-1]
+        assert saved["status"] == status and saved["text"] == row["text"]
+        assert markers[0] not in c.export(side)
+        if failed:
+            assert row["text"].startswith(head.rstrip()) and rest[-24:] not in row["text"]
+        else:
+            assert row["text"] == expected and expected in c.export(side)
+            assert c.ask("Next.", side)["text"] == "OK"
+            wire = c.requests[-1]
+            assert replay.public_turns(wire.get("input", wire.get("messages")))[-2] == (
+                "assistant",
+                expected,
+            )
+
+
 def receipts():
     for p in replay.PROTOCOLS:
         for side in (False, True):
@@ -774,6 +912,8 @@ def receipts():
                 source_field(p, side, mode)
             for mode in FIELD_CONFLICTS:
                 source_field(p, side, mode)
+            for mode in DECIMAL_JOINS:
+                decimal_join(p, side, mode)
             for mode in COPY_CASES:
                 copy_space(p, side, mode)
             for mode in ("id", "number", "word", "history"):

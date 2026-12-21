@@ -3288,12 +3288,25 @@ budget instead of showing the echo as a completed answer. An ordinary
 unmarked next field is still valid. Before displaying the suffix, Harness
 checks for a padded or doubled echo of the full pair, or a late or repeated
 marker. These need a marked retry even for a generated list with no source
-cursor. A single repeated field is ambiguous in such a list. Harness asks
-for confirmation of that field only if the draft matches a unique source
-position and the field conflicts with the source, even after a valid echo.
-A repetition present in the source or confirmed by a literal marker is
-preserved. Harness never deletes a number to resolve the conflict. A second
-unconfirmed response leaves the earlier draft available.
+cursor. A single repeated field also needs confirmation if it conflicts
+with a unique source position, or if a generated list continues with a
+full 24-character cursor of digits and spaces starting with that field.
+A shorter partial echo alone is not enough to remove a number. A repetition
+present in the source or confirmed by a literal marker is preserved.
+
+For a unique numeric join, the model sees its own draft rather than
+a preview of the next fields. After a separator Harness asks for a framed
+suffix only, not a second copy of the preceding fields. A replay of the
+last field alone does not prove progress. An actual source repetition is
+kept. Harness holds the candidate until the reply ends and compares it
+locally with the remaining source line. It checks for an
+extra space before the next cursor, two copies of the whole remainder, or
+a jump to a later field that skips straight to a matching final segment.
+It asks for the missing part again within the same follow-up budget.
+An intentional change of this kind can be confirmed by returning the same
+suffix with the literal marker. A new gap introduced on retry does not
+confirm the first reply. If verification fails, the earlier draft remains
+available. Harness does not generate missing numbers or trim disputed text.
 Fenced code never uses answer text as the anchor. A lone
 opening sign or a repeated short row may also use an independent marker.
 
@@ -4068,7 +4081,8 @@ choice checks, 31 repair-chain and live-snapshot cases, 84 per-input
 access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatStudies` adds 28 dialogue trials, nine preview-policy trials,
 16 history controls and 12 summary-segment checks.
-`ChatDiagnostics` adds 425 recovery and join replays, 40 frozen dialogue
+`ChatDiagnostics` adds 539 recovery and join replays (including 114 decimal
+continuation and intentional-edit controls), 40 frozen dialogue
 trials and ten evaluator controls. `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
