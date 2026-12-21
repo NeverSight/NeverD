@@ -18391,7 +18391,13 @@ and keeps the body that holds the name:
 result only its block's test reads, once and among constants, with no later
 block handed what the call left, is written in the test: `if (f(a) == 0)`.
 The test may read memory through that result, which it can only do after
-the call: `if (*__errno_location() != 2)`.
+the call: `if (*__errno_location() != 2)`. So is a call whose integer result
+the return its block ends with gives back, read once, where nothing comes
+between: `return f(a) + 1;`. Besides the result the return may read numbers
+and what the function holds in registers, and memory only through the
+result: memory read beside it may be what the call changed, and C leaves
+the order of the two reads open. A call the text writes a note of, as of
+the stack it leaves, keeps its own line in either case.
 Such a block joins the tests before it as one that only tests does, so the
 call runs only where they send control on: `a != 0 && f(b) != 0`. Its
 arguments are read where the call is written, after the registers the

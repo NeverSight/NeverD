@@ -4749,12 +4749,13 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
   EXPECT_EQ(Open->Instructions.back().first, 0x40107eu);
   EXPECT_EQ(Open->Lines.back().second, Open->Instructions.back().first);
   EXPECT_EQ(Open->Lines.back().first, Open->Instructions.back().second);
-  // Refining either's arguments prints outer again. Only the final call
-  // and return, and one placement per instruction, survive.
+  // Refining either's arguments prints outer again. Only the final return,
+  // with the call written in it, and one placement per instruction,
+  // survive.
   const auto Rewritten = llvm::find_if(
       Output.Functions, [](const auto &F) { return F.Entry == Outer; });
   ASSERT_NE(Rewritten, Output.Functions.end());
-  EXPECT_EQ(Rewritten->Lines.size(), 2u);
+  EXPECT_EQ(Rewritten->Lines.size(), 1u);
   EXPECT_EQ(Rewritten->Instructions.size(), 4u);
 }
 
@@ -7486,7 +7487,8 @@ TEST(FastDecompile, ALoopThatOnlyTestsIsAWhileWithNoBody) {
 
 // A call whose result only its block's test reads, once and among
 // constants, is written in the test, alone or joined to the test before
-// it: `if (f(a))`, `if (a && f(b))`.
+// it: `if (f(a))`, `if (a && f(b))`. One whose result the return the block
+// ends with gives back is written in the return: `return f(a) + 1;`.
 TEST(FastDecompile, ACallOnlyItsTestReadsIsWrittenInTheTest) {
   const std::string Text = decompileCallTest();
   const std::string Probe = functionText(Text, "probe");
@@ -7497,9 +7499,54 @@ TEST(FastDecompile, ACallOnlyItsTestReadsIsWrittenInTheTest) {
   EXPECT_NE(Both.find("if (rdi != 0 && (uint32_t)helper(rsi) != 0) {"),
             std::string::npos)
       << Both;
-  // A result a later instruction reads keeps its statement and its name.
+  // So is one the return the block ends with reads, once.
   const std::string Reads = functionText(Text, "reads");
-  EXPECT_NE(Reads.find(" = helper("), std::string::npos) << Reads;
+  EXPECT_NE(Reads.find("    return (uint32_t)helper(rdi) + 1;\n"),
+            std::string::npos)
+      << Reads;
+  EXPECT_EQ(Reads.find(" = helper("), std::string::npos) << Reads;
+}
+
+// The call the return a block ends with gives back is written in the
+// return where nothing else of the block comes between: what the return
+// gives reads the result once, and besides it numbers, registers, and
+// memory only through the result. Memory read elsewhere may be what the
+// call changed, and C does not say which of the two is read first.
+//
+//   callee:  mov %edi, %eax; ret
+//   r_load:  push %rbx; call callee; mov (%rax), %eax; pop %rbx; ret
+//   r_glob:  push %rbx; call callee; add gl(%rip), %eax; pop %rbx; ret
+//   r_twice: push %rbx; call callee; imul %eax, %eax; pop %rbx; ret
+//   r_arg:   push %rbx; mov %esi, %ebx; call callee; add %ebx, %eax;
+//            pop %rbx; ret
+//   gl:      .long 5
+TEST(FastDecompile, TheCallAReturnGivesBackIsWrittenInTheReturn) {
+  static constexpr uint8_t Code[] = {
+      0x89, 0xf8, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0xe8, 0xea, 0xff, 0xff, 0xff, 0x8b, 0x00,
+      0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x53, 0xe8, 0xda, 0xff,
+      0xff, 0xff, 0x03, 0x05, 0x24, 0x00, 0x00, 0x00, 0x5b, 0xc3, 0x66, 0x90,
+      0x53, 0xe8, 0xca, 0xff, 0xff, 0xff, 0x0f, 0xaf, 0xc0, 0x5b, 0xc3, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x53, 0x89, 0xf3, 0xe8, 0xb8, 0xff, 0xff, 0xff,
+      0x01, 0xd8, 0x5b, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x05, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code, {{0x401000, "callee"},
+                                                {0x401010, "r_load"},
+                                                {0x401020, "r_glob"},
+                                                {0x401030, "r_twice"},
+                                                {0x401040, "r_arg"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Memory read through the result is read after the call.
+  Has("r_load", "    return *(uint32_t *)callee(rdi);\n}");
+  // A register the function kept its argument in is read at no time.
+  Has("r_arg", "    return (uint32_t)callee(rdi) + rsi;\n}");
+  // Memory read beside the result, and a result read twice, keep the
+  // call's own line.
+  Has("r_glob", "    uint64_t v1 = callee(rdi);\n");
+  Has("r_twice", "    uint64_t v1 = callee(rdi);\n");
 }
 
 // One whose result a caller reads, in a later block or around a loop, or

@@ -3031,12 +3031,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // The test the block ends with is written in the line that opens its
   // loop: nothing of it is computed here.
   const bool TestAtTop = testAtTopOf(Id) || GuardsLeftOut[Id] != 0;
-  // The call the block's test is written with, if any.
+  // The call the block's test is written with, if any, or the one its
+  // return gives back.
   const uint32_t TestCall = !TestAtTop && !Statements.empty() &&
                                     !Chosen.Tests.empty() &&
                                     Chosen.Tests.front().Block == Id
                                 ? callInTest(Id)
-                                : NoStatement;
+                                : callInReturn(Id);
   // Mark what the block's text refers to, and under which memory order.
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
@@ -3067,12 +3068,13 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     reference(Selected.Holds, Body->Blocks[Selected.HoldsIn].OrderOut);
     reference(Selected.Fails, Body->Blocks[Selected.FailsIn].OrderOut);
   }
-  // A call one of them reads is written in it too, with its arguments.
+  // A call one of them reads is written in it too, with its arguments, as
+  // is the one the return gives back.
   CallsInTests.clear();
+  if (TestCall != NoStatement)
+    CallsInTests.push_back(TestCall);
   if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
-    if (TestCall != NoStatement)
-      CallsInTests.push_back(TestCall);
     for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests)) {
       reference(Test.V,
                 Body->statements(Body->Blocks[Test.Block]).back().Order);
@@ -3958,6 +3960,70 @@ const Statement *FunctionPrinter::testOf(uint32_t Id) const {
   return &Statements.back();
 }
 
+uint32_t FunctionPrinter::callInReturn(uint32_t Id) const {
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  if (Statements.size() < 2 ||
+      Statements.back().Kind != StatementKind::Return ||
+      !Flow->returnsInteger(Statements.back()))
+    return NoStatement;
+  const auto Index =
+      static_cast<uint32_t>(B.FirstStatement + Statements.size() - 2);
+  const Statement &Call = Statements[Statements.size() - 2];
+  // A call the text says something of keeps its line.
+  if (Call.Kind != StatementKind::Call || Call.NeverReturns ||
+      Call.PrintedCleanup != Statement::Cleanup::Known || Saves[Index] ||
+      Registers.IntegerResult == UINT32_MAX ||
+      Call.Size > Registers.cellBytes(Registers.IntegerResult))
+    return NoStatement;
+  // The value returned reads the call's integer result once, and besides
+  // it only numbers and what the function holds in registers: no memory,
+  // which the call may have changed, unless through the result itself.
+  unsigned Count = 0, Seen = 0;
+  llvm::SmallVector<Value, 8> Pending{Body->operands(Statements.back())[0]};
+  while (!Pending.empty()) {
+    const Value V = Pending.pop_back_val();
+    const ValueNode &N = Values.node(V);
+    if (++Seen > limits::kMaxCallTestNodes)
+      return NoStatement;
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Stack:
+    case ValueKind::Entry:
+      break;
+    case ValueKind::Result:
+      if (N.A != Index || N.B != 0)
+        return NoStatement;
+      ++Count;
+      break;
+    case ValueKind::Operation:
+      Pending.push_back(N.A);
+      if (N.B != NoValue)
+        Pending.push_back(N.B);
+      if (N.C != NoValue)
+        Pending.push_back(N.C);
+      break;
+    case ValueKind::Load: {
+      // What is read through the result is read after the call.
+      const ValueNode &At = Values.node(N.A);
+      const bool Through =
+          (At.Kind == ValueKind::Result && At.A == Index && At.B == 0) ||
+          (At.Kind == ValueKind::Operation && At.Opcode == NdOp::INT_ADD &&
+           At.B != NoValue && Values.isConstant(At.B) &&
+           Values.node(At.A).Kind == ValueKind::Result &&
+           Values.node(At.A).A == Index && Values.node(At.A).B == 0);
+      if (!Through)
+        return NoStatement;
+      Pending.push_back(N.A);
+      break;
+    }
+    default:
+      return NoStatement;
+    }
+  }
+  return Count == 1 ? Index : NoStatement;
+}
+
 uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
   const BlockBody &B = Body->Blocks[Id];
   const llvm::ArrayRef<Statement> Statements = Body->statements(B);
@@ -3966,7 +4032,9 @@ uint32_t FunctionPrinter::callInTest(uint32_t Id) const {
   const Statement &Call = Statements[Statements.size() - 2];
   const auto Index =
       static_cast<uint32_t>(B.FirstStatement + Statements.size() - 2);
+  // A call the text says something of keeps its line.
   if (Call.Kind != StatementKind::Call || Call.NeverReturns ||
+      Call.PrintedCleanup != Statement::Cleanup::Known ||
       Registers.IntegerResult == UINT32_MAX ||
       Call.Size > Registers.cellBytes(Registers.IntegerResult))
     return NoStatement;
