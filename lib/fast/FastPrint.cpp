@@ -2752,9 +2752,14 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
   }
 
+  // The test the block ends with is written in the line that opens its
+  // loop: nothing of it is computed here.
+  const bool TestAtTop = testAtTopOf(Id) || GuardsLeftOut[Id] != 0;
   // Mark what the block's text refers to, and under which memory order.
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
+    if (TestAtTop && I + 1 == Statements.size())
+      break;
     if (!Saves[B.FirstStatement + I])
       Flow->forEachUse(
           *Body, S, [&](Value V) { reference(V, sameOrder(S.Order)); },
@@ -2775,7 +2780,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   }
   // A call one of them reads is written in it too, with its arguments.
   CallsInTests.clear();
-  if (!Statements.empty() && !Chosen.Tests.empty() &&
+  if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
     if (const uint32_t Call = callInTest(Id); Call != NoStatement)
       CallsInTests.push_back(Call);
@@ -2849,7 +2854,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   size_t NextUsedResult = 0, NextStale = 0;
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
-    if (Saves[B.FirstStatement + I])
+    if (Saves[B.FirstStatement + I] ||
+        (TestAtTop && I + 1 == Statements.size()))
       continue;
     Flow->forEachUse(*Body, S, [&](Value V) { prepare(V); }, /*Written=*/true);
     if (S.ChangesMemory && !Flow->storesUnread(B.FirstStatement + I))
@@ -2893,7 +2899,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // What the transfer reads: a branch's condition, a table's index, or a
   // computed destination.
   const Value EndReads =
-      !End ? NoValue
+      !End || TestAtTop ? NoValue
       : End->Kind == StatementKind::ComputedJump && End->Jump == JumpKind::Table
           ? End->B
           : End->A;
@@ -3466,6 +3472,10 @@ const Statement *FunctionPrinter::onlyTests(uint32_t Id, uint32_t From) const {
       Structure->HeadsLoop[Id] || !Structure->after(Id).empty() ||
       Survivor[Id] != NoBlock)
     return nullptr;
+  // A test the opening line of a loop stands for is no part of the test
+  // before it: it goes unwritten.
+  if (GuardsLeftOut[Id])
+    return nullptr;
   const Block &G = Graph->Blocks[Id];
   // A test that decides whether its loop goes round again is the loop's
   // own condition, as the `while` of a `do` is, not a part of the test
@@ -3708,6 +3718,10 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   const Choice Whole = Chosen;
   for (const JoinedTest &Test : llvm::drop_begin(Whole.Tests))
     Emitted[Test.Block] = 1;
+  // A test written as a choice of two values is written: no loop's
+  // opening line stands for it.
+  if (Dry && Selected.Cell != UINT32_MAX && GuardsLeftOut[X])
+    refuseTop(GuardsLeftOut[X] - 1);
   // One of two values for one register, both ways going on to what is
   // written next: `r = c ? a : b;`.
   if (Selected.Cell != UINT32_MAX) {
@@ -3809,6 +3823,40 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
       Out->append("}\n");
     }
   };
+  // The test that decides whether a loop is entered, where it is the loop's
+  // own and the line that opens the loop carries it: the way to the loop is
+  // written as what follows, and nothing for the test or the other way.
+  if (const uint32_t Left = GuardsLeftOut[X]) {
+    const LoopTest &Top = LoopTests[Left - 1];
+    const uint32_t To = Top.Enters != NoBlock ? Top.Enters : Top.Head;
+    const bool Taken = Whole.Taken == To;
+    const Arm In = Taken ? Then : Else;
+    if (Dry && !(Whole.Tests.size() == 1 && (Taken || Whole.Else == To) &&
+                 (In == Arm::Inline || In == Arm::Falls))) {
+      refuseTop(Left - 1);
+    } else {
+      Done();
+      GuardsStood[X] = 1;
+      if (!Dry)
+        mark(End.Address);
+      // What the way past the loop passes before it joins the way out of
+      // the loop, or returns, is written nowhere where nothing else leads
+      // to it.
+      for (uint32_t Id = Taken ? Whole.Else : Whole.Taken, From = X;
+           Id != NoBlock && Id != Next && Id != Top.Joins &&
+           Structure->OnlyFrom[Id] == From && !Structure->Placed[Id] &&
+           (Forward[Id] != NoBlock || onlyReturns(Id) ||
+            Top.Joins != NoBlock);) {
+        Emitted[Id] = 1;
+        const Block &Passed = Graph->Blocks[Id];
+        From = Id;
+        Id = Forward[Id] != NoBlock    ? Forward[Id]
+             : Passed.Taken != NoBlock ? Passed.Taken
+                                       : Passed.Next;
+      }
+      return arm(In, X, To, Next);
+    }
+  }
   // A loop that holds nothing but the tests of one condition waits until
   // the condition fails: `while (a && b);`. One way leaves as the loop's
   // `break` does and the other goes round again, and nothing was written
@@ -3816,7 +3864,7 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
   // time round: the line that opened the loop is this line instead.
   if (!Dry && !Around.empty() && Around.back().IsLoop &&
       Around.back().Head == X && Next == X && !Around.back().Waits &&
-      Out->size() == Around.back().LineEnd &&
+      !TestsAtTop[X] && Out->size() == Around.back().LineEnd &&
       ((Then == Arm::Falls && Else == Arm::Break) ||
        (Then == Arm::Break && Else == Arm::Falls))) {
     const bool Repeats = Then == Arm::Falls;
@@ -3842,6 +3890,36 @@ bool FunctionPrinter::branch(uint32_t X, const Statement &End, uint32_t Next) {
     Loop.BreakUsed = true;
     Loop.Waits = true;
     return true;
+  }
+  // The test a loop's text ends with, one way going round and the other
+  // leaving the loop, is the loop's own where it holds whenever the loop
+  // is entered: the line that opens the loop carries it, and nothing is
+  // written for it here. Leaving the loop is then running off its end,
+  // which is what a `break` does: where the way out is written as
+  // anything else, the loop first has to lead on to where this test
+  // leaves it for, and so with a test before the loop that has to go.
+  if (!Around.empty() && Around.back().IsLoop && Next == Around.back().Head &&
+      Whole.Tests.size() == 1 && (Then == Arm::Falls) != (Else == Arm::Falls)) {
+    Enclosing &Loop = Around.back();
+    const bool Repeats = Then == Arm::Falls;
+    const bool Breaks = (Repeats ? Else : Then) == Arm::Break;
+    if (Dry)
+      if (const LoopTest *Top = loopTest(Loop.Head); Top && Top->Latch == X) {
+        const auto Index = static_cast<uint32_t>(Top - LoopTests.begin());
+        if (TopState[Index] == TopUndecided && Breaks)
+          TopState[Index] = TopApplied;
+        if (TopState[Index] == TopApplied && Breaks)
+          TestsAtTop[Loop.Head] = Index + 1;
+        else if (TopState[Index] != TopRefused)
+          TopsWanted.push_back(Index);
+      }
+    if (TestsAtTop[Loop.Head]) {
+      Done();
+      passTo(Arm::Break, Repeats ? Whole.ElseFrom : Whole.TakenFrom,
+             Repeats ? Whole.Else : Whole.Taken);
+      Loop.BreakUsed = true;
+      return true;
+    }
   }
   // The branch each way leaves from: this block's, or a joined test's.
   const auto EndOf = [&](uint32_t From) {
@@ -4310,8 +4388,19 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
   if (!Structure->HeadsLoop[X])
     return sequence(X, Next);
   // A loop: its blocks, then the blocks it leads out to. Leaving it
-  // reaches the first of those, or whatever follows the loop.
-  const llvm::ArrayRef<uint32_t> Exits = Structure->exits(X);
+  // reaches the first of those, or whatever follows the loop; or, where
+  // the loop's opening line carries its test, the block that test leaves
+  // the loop for, which then comes first of them.
+  llvm::ArrayRef<uint32_t> Exits = Structure->exits(X);
+  const uint32_t Leads = ExitOf[X];
+  llvm::SmallVector<uint32_t, 8> Reordered;
+  if (Leads != NoBlock && llvm::is_contained(Exits, Leads)) {
+    Reordered.push_back(Leads);
+    llvm::copy_if(Exits, std::back_inserter(Reordered),
+                  [&](uint32_t Id) { return Id != Leads; });
+    Exits = Reordered;
+  }
+  const uint32_t First = firstWritten(Exits, 0, Next);
   if (!Dry) {
     if (NeedsLabel[X]) {
       // A jump to the loop's head from outside it lands before the loop.
@@ -4320,11 +4409,25 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
       NeedsLabel[X] = 2;
     }
   }
-  Around.push_back({true, X, firstWritten(Exits, 0, Next), false});
+  Around.push_back({true, X, Leads != NoBlock ? Leads : First, false});
   if (!Dry) {
     Around.back().LineBegin = Out->size();
-    indent();
-    Out->append("while (1) {\n");
+    if (const uint32_t Test = TestsAtTop[X]) {
+      // The test the loop's last block ends with, which holds whenever
+      // the loop is entered: the loop's own, as the source had it.
+      const LoopTest &Top = LoopTests[Test - 1];
+      mark(Body->statements(Body->Blocks[Top.Latch]).back().Address);
+      indent();
+      Out->append("while (");
+      const bool Was = UseAssigned;
+      UseAssigned = false;
+      condition(Top.Test, Top.Fails, PrecLowest);
+      UseAssigned = Was;
+      Out->append(") {\n");
+    } else {
+      indent();
+      Out->append("while (1) {\n");
+    }
     Around.back().LineEnd = Out->size();
   }
   ++Level;
@@ -4336,6 +4439,23 @@ bool FunctionPrinter::tree(uint32_t X, uint32_t Next) {
   if (!Dry && !Waits) {
     indent();
     Out->append("}\n");
+  }
+  // Where leaving the loop leads is not what is written next, nor comes
+  // to it through blocks that write nothing: the way there is written.
+  if (Leads != NoBlock && Leads != First && Falls) {
+    const uint32_t From = loopTest(X)->Latch;
+    uint32_t Lands = Leads;
+    for (unsigned Step = 0; Lands != First && Forward[Lands] != NoBlock &&
+                            Step < limits::kMaxPassedBlocks;
+         ++Step)
+      Lands = Forward[Lands];
+    if (Lands != First)
+      Falls = arm(armOf(From, Leads, First), From, Leads, First);
+    else
+      for (uint32_t Id = Leads, Before = From; Id != First;
+           Before = Id, Id = Forward[Id])
+        if (Structure->OnlyFrom[Id] == Before && !Structure->Placed[Id])
+          Emitted[Id] = 1;
   }
   for (size_t I = 0; I < Exits.size(); ++I) {
     const uint32_t Id = Exits[I];
@@ -5565,6 +5685,153 @@ void FunctionPrinter::findParameterHomes(uint32_t Listed) {
   }
 }
 
+void FunctionPrinter::refuseTop(uint32_t Index) {
+  const LoopTest &Top = LoopTests[Index];
+  TopState[Index] = TopRefused;
+  ExitOf[Top.Head] = NoBlock;
+  if (Top.Guard != NoBlock && GuardsLeftOut[Top.Guard] == Index + 1)
+    GuardsLeftOut[Top.Guard] = 0;
+  TopsRefused = true;
+}
+
+bool FunctionPrinter::leavesOutGuard(const LoopTest &Top,
+                                     uint32_t Other) const {
+  if (Other == NoBlock)
+    return false;
+  // The block between the test and the loop only gives registers values,
+  // none computed from memory the test may have kept it from.
+  bool Seen = false;
+  if (Top.Enters != NoBlock) {
+    const BlockBody &B = Body->Blocks[Top.Enters];
+    for (uint32_t I = B.FirstStatement;
+         I != B.FirstStatement + B.StatementCount; ++I)
+      if (!Saves[I])
+        return false;
+    for (const CellValue &Out : Body->outs(B)) {
+      if (!Flow->liveOut(Top.Enters, Out.Cell))
+        continue;
+      if (!readsNothingGuarded(Out.V))
+        return false;
+      Seen |= Flow->liveIn(Other, Out.Cell);
+    }
+  }
+  const Block &Latch = Graph->Blocks[Top.Latch];
+  const uint32_t Exit = Top.Fails ? Latch.Taken : Latch.Next;
+  // The way past the loop and the way out of it each only return, and
+  // return one value.
+  if (Top.OneReturn)
+    return onlyReturns(Other) && onlyReturns(Exit);
+  // Or they join, with the registers read from there on holding the same
+  // either way.
+  if (Top.Joins != NoBlock)
+    return true;
+  // Or the way past the loop comes, through blocks that write nothing, to
+  // where leaving the loop leads, and reads nothing the block between
+  // gave a value.
+  const auto Lands = [&](uint32_t Id) {
+    for (unsigned Step = 0;
+         Step < limits::kMaxPassedBlocks && Forward[Id] != NoBlock; ++Step)
+      Id = Forward[Id];
+    return Id;
+  };
+  return !Seen && Lands(Other) == Lands(Exit);
+}
+
+bool FunctionPrinter::readsNothingGuarded(Value Root) const {
+  llvm::SmallVector<Value, 8> Work{Root};
+  for (unsigned Seen = 0; !Work.empty(); ++Seen) {
+    if (Seen == limits::kMaxLoopTestNodes)
+      return false;
+    const ValueNode &N = Values.node(Work.pop_back_val());
+    switch (N.Kind) {
+    case ValueKind::Constant:
+    case ValueKind::Entry:
+      break;
+    case ValueKind::Load:
+      // A slot of the frame or a place in the image is there to read
+      // whatever a test decided.
+      if (!Values.isStack(N.A) && !Values.isConstant(N.A))
+        return false;
+      break;
+    case ValueKind::Operation:
+      switch (N.Opcode) {
+      case NdOp::INT_DIV:
+      case NdOp::INT_SDIV:
+      case NdOp::INT_REM:
+      case NdOp::INT_SREM:
+        return false;
+      default:
+        break;
+      }
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      if (N.C != NoValue)
+        Work.push_back(N.C);
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
+bool FunctionPrinter::testAtTopOf(uint32_t Latch) const {
+  const uint32_t Head = Structure->Loop[Latch];
+  return Head != NoBlock && TestsAtTop[Head] != 0 &&
+         LoopTests[TestsAtTop[Head] - 1].Latch == Latch;
+}
+
+const LoopTest *FunctionPrinter::loopTest(uint32_t Head) const {
+  const auto Known = llvm::find_if(
+      LoopTests, [&](const LoopTest &T) { return T.Head == Head; });
+  return Known == LoopTests.end() ? nullptr : &*Known;
+}
+
+const LoopTest *FunctionPrinter::testAtTop(uint32_t Head,
+                                           uint32_t Latch) const {
+  const LoopTest *Known = loopTest(Head);
+  if (!Known || Known->Latch != Latch)
+    return nullptr;
+  // The registers the test names are read from where the head starts on,
+  // so every block that leads to the head gives each a value. The text
+  // reads one as a whole number, no wider than its heading declares it.
+  const auto Reads = [&](const ValueNode &N, unsigned Bytes) {
+    return !(N.A < CellFloat.size() && CellFloat[N.A]) &&
+           !(N.A < ParameterBytes.size() && ParameterBytes[N.A] &&
+             Bytes > ParameterBytes[N.A]);
+  };
+  llvm::SmallVector<Value, 16> Work{Known->Test};
+  while (!Work.empty()) {
+    const ValueNode &N = Values.node(Work.pop_back_val());
+    switch (N.Kind) {
+    case ValueKind::Constant:
+      break;
+    case ValueKind::Entry:
+      if (!Reads(N, N.Size))
+        return nullptr;
+      break;
+    case ValueKind::Operation:
+      if (const ValueNode &Whole = Values.node(N.A);
+          N.Opcode == NdOp::SUBBYTES && Whole.Kind == ValueKind::Entry &&
+          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
+        if (!Reads(Whole, N.Size))
+          return nullptr;
+        break;
+      }
+      Work.push_back(N.A);
+      if (N.B != NoValue)
+        Work.push_back(N.B);
+      if (N.C != NoValue)
+        Work.push_back(N.C);
+      break;
+    default:
+      return nullptr;
+    }
+  }
+  return Known;
+}
+
 void FunctionPrinter::findBytePointers(uint32_t Listed) {
   if (Graph->Entry == NoBlock || !Listed)
     return;
@@ -6030,9 +6297,36 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // they are jumped to: those are not written, which may leave others
   // unreached. Then for real.
   Dead.assign(G.Blocks.size(), 0);
+  GuardsLeftOut.assign(G.Blocks.size(), 0);
+  ExitOf.assign(G.Blocks.size(), NoBlock);
+  TopState.assign(LoopTests.size(), TopUndecided);
+  // What no walk changes is settled first: a test the text cannot read
+  // where the head starts opens no loop, nor one whose test before the
+  // loop has to stay. The other tests before loops go unwritten from the
+  // first walk on.
+  for (uint32_t Index = 0; Index < LoopTests.size(); ++Index) {
+    const LoopTest &Top = LoopTests[Index];
+    if (!testAtTop(Top.Head, Top.Latch)) {
+      TopState[Index] = TopRefused;
+    } else if (Top.Guard != NoBlock) {
+      const Block &Asks = G.Blocks[Top.Guard];
+      const uint32_t To = Top.Enters != NoBlock ? Top.Enters : Top.Head;
+      if (!GuardsLeftOut[Top.Guard] &&
+          leavesOutGuard(Top, Asks.Taken == To ? Asks.Next : Asks.Taken)) {
+        TopState[Index] = TopApplied;
+        GuardsLeftOut[Top.Guard] = Index + 1;
+      } else {
+        TopState[Index] = TopRefused;
+      }
+    }
+  }
   Dry = true;
   for (unsigned Round = 0;; ++Round) {
     NeedsLabel.assign(G.Blocks.size(), 0);
+    TestsAtTop.assign(G.Blocks.size(), 0);
+    GuardsStood.assign(G.Blocks.size(), 0);
+    TopsWanted.clear();
+    TopsRefused = false;
     walk();
     bool Changed = false;
     for (uint32_t Id : G.Order)
@@ -6040,7 +6334,34 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         Dead[Id] = 1;
         Changed = true;
       }
-    if (!Changed || Round == limits::kMaxUnreachedRounds)
+    // A loop made ready whose way out is not written as a `break` leads on
+    // to where its test leaves it from the next walk on, while rounds
+    // remain. One made ready that does not open with its test otherwise,
+    // or whose test before it was written after all, is made as it was,
+    // for good: the walk that follows is the text's.
+    const bool Last = Round >= limits::kMaxUnreachedRounds;
+    for (uint32_t Index = 0; Index < LoopTests.size(); ++Index) {
+      const LoopTest &Top = LoopTests[Index];
+      if (TopState[Index] == TopRefused)
+        continue;
+      const bool Stood = Top.Guard == NoBlock || GuardsStood[Top.Guard];
+      if (TestsAtTop[Top.Head] == Index + 1 && Stood)
+        continue;
+      if (Stood && !Last && ExitOf[Top.Head] == NoBlock &&
+          llvm::is_contained(TopsWanted, Index)) {
+        const Block &Latch = G.Blocks[Top.Latch];
+        TopState[Index] = TopApplied;
+        ExitOf[Top.Head] = Top.Fails ? Latch.Taken : Latch.Next;
+        Changed = true;
+      } else if (TopState[Index] == TopApplied) {
+        refuseTop(Index);
+      }
+    }
+    // What nothing reached while a loop was made ready may be reached
+    // again.
+    if (TopsRefused)
+      std::fill(Dead.begin(), Dead.end(), 0);
+    if (!TopsRefused && (!Changed || Last))
       break;
   }
   Dry = false;

@@ -22,6 +22,7 @@
 #include "FastGraph.h"
 #include "FastImageBytes.h"
 #include "FastJumps.h"
+#include "FastLoopTests.h"
 #include "FastPrint.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
@@ -547,6 +548,9 @@ private:
   /// next.
   mutable std::vector<uint32_t> PairSeen;
   FunctionPrinter Printer;
+  /// The loops of the function being printed whose opening line may carry
+  /// their test.
+  std::vector<fast::LoopTest> LoopTests;
   /// Scratch for the current page, reused by the next function.
   std::vector<std::pair<size_t, va_t>> Marks;
   std::vector<std::pair<va_t, uint32_t>> ByAddress;
@@ -2467,6 +2471,13 @@ void printAssemblyLeaf(const ExploredFunction &Function,
 void Worker::print(llvm::StringRef Name, std::string &Text,
                    FastFunctionText *Page, FastViewPages::ShortMap *Map) {
   Structure.build(Graph);
+  // The tests the lines that open loops may carry are new values: made
+  // before the printer sizes what it keeps by value. Where instructions
+  // were passed over, what leads to a loop's head is not all known.
+  LoopTests.clear();
+  if (Function.Gaps.empty())
+    fast::findLoopTests(Graph, Body, Structure, Flow, Values, LoopTests);
+  Printer.setLoopTests(LoopTests);
   if (Page)
     Marks.clear();
   Printer.setLineMarks(Page ? &Marks : nullptr);

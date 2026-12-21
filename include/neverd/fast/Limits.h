@@ -254,6 +254,13 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
 
+/// Values of the test a loop's last block ends with that are said again
+/// over what the loop's head is entered with, for the line that opens the
+/// loop to carry the test; and values of what a block before the loop
+/// leaves in a register, or tests, that are looked through for what they
+/// read. A test of more stays where the code has it.
+inline constexpr unsigned kMaxLoopTestNodes = 24;
+
 /// Values looked at in the condition of the branch into a block for the
 /// tests it says hold there: negations, the parts of conjunctions and
 /// disjunctions, and the tests. Compilers test a value's range with two

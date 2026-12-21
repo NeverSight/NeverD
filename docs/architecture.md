@@ -18259,6 +18259,42 @@ guard is stored in the first block, or in the first block after blocks that
 only store and test, which every later block then comes after: the saves of
 a variable argument list come before it.
 
+A compiler that knows a loop runs at least once moves the loop's test from
+its head to its end, and where it does not know, it tests once before the
+loop and again at the end. The text opens such a loop with the test again,
+`while (i != n) {`, where the test can be said of what the head starts
+with and is known of every way into the loop (`findLoopTests`). One edge
+leads back to the head, from a block that ends with a test of whole
+numbers in registers, one way to the head and the other out of the loop.
+The test is said over the registers as that block leaves them, which is
+how the head finds them: a register the block left alone, one it moved by
+a number (the test is then of the register moved back, and an equality
+with a number is with that number moved), and a value it left in a
+register, read from memory or computed, which is that register. It names
+only registers read from where the head starts on, since those are the
+ones every block that leads to the head gives a value; a register a call
+of the block took holds nothing to ask about, and a parameter declared at
+its low bytes is no name for a wider value. Then either the test sends the
+loop round as each block that enters it leaves the registers, as numbers
+or as one value against itself moved by a number, or one test decides
+whether the loop is entered and it is the loop's own as the registers
+stand there, the same two values compared either way round. That test and
+the way past the loop then go unwritten, where passing the loop by and
+going round it no times come to the same: the way past it leads, through
+blocks that write nothing, to where the loop's test leaves it; or both only
+return, and return one value; or both come through blocks that only give
+registers values to one block where every register read from there on
+holds the same. The one block between that test and the loop may only give
+registers values, none read through a pointer or divided, since the test
+no longer keeps it from running. A loop that opens with its test leads on
+to where the test leaves it: that block is written after the loop, first of
+the blocks the loop leads out to, and another way out of the loop is a
+`return` or a jump of its own. The walks without text settle this, since
+what a loop leads on to decides how every way out of it is written: a loop
+asks, is made ready, and is made as it was for good where its opening line
+does not come to carry the test. A function with instructions passed over
+keeps its loops as they are.
+
 A function that takes a variable argument list keeps the argument registers
 its named parameters do not use where `va_arg` finds them. Its heading says
 `...` for that, and the stores are left out where nothing reads their slots
