@@ -2311,6 +2311,9 @@ Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
 unter Windows und Linux.
 
+Beim ersten Andocktest warten, bis das Hauptfenster sichtbar ist, und
+erst dann den Bereich abdocken. Für beide Fenster zusammen gelten 30 Sekunden.
+
 Starten Sie das Test-Gateway mit den registrierten Argumenten, einschließlich
 der ursprünglichen Pfadtrenner. `NeverDGuiUnits` wiederholt die Meldung über
 die abgeschlossene Erkennung, während der Besitzer eine gespeicherte Seite

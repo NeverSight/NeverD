@@ -2296,6 +2296,10 @@ maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambia
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
 transferencia con el motor real en Windows y Linux.
 
+En la primera prueba de acoplamiento, espera a que se muestre la ventana
+principal antes de separar el panel. Las dos ventanas comparten un único
+plazo de 30 segundos.
+
 Inicia la pasarela de prueba con los argumentos registrados, sin cambiar
 los separadores de ruta. `NeverDGuiUnits` repite el aviso de fin de la
 detección mientras el proceso propietario lee una página guardada. El aviso

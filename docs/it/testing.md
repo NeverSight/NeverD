@@ -2291,6 +2291,10 @@ barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la 
 trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
 verificare il passaggio con il motore reale su Windows e Linux.
 
+Nella prima prova di aggancio, attendere che la finestra principale sia
+visibile prima di staccare il pannello. Il limite di 30 secondi vale per
+entrambe le finestre insieme.
+
 Avvia il gateway di prova con gli argomenti registrati, senza modificare i
 separatori del percorso. `NeverDGuiUnits` ripete la notifica di fine rilevamento
 mentre il processo proprietario legge una pagina salvata. La sola notifica

@@ -7489,6 +7489,9 @@ track even when maximized; resize by dragging an exposed part of the
 same edge. The separate `handoff_only` run uses the real engine on
 Windows and Linux.
 
+In the first docking check, wait for the workbench to be exposed before
+detaching the pane. Both windows share the same 30-second deadline.
+
 Launch the test gateway with the registered arguments, including the
 original path separators. `NeverDGuiUnits` repeats the discovery-complete
 notification while the owner is reading a stored page. That notification

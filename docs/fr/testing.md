@@ -2310,6 +2310,10 @@ sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du m�
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
 Windows et Linux.
 
+Au premier test d’ancrage, attendre l’affichage de la fenêtre principale
+avant de détacher le panneau. Les deux fenêtres se partagent un seul
+délai de 30 secondes.
+
 Lancez la passerelle de test avec les arguments enregistrés, sans modifier
 les séparateurs de chemin. `NeverDGuiUnits` répète la notification de fin de
 détection pendant que le processus propriétaire lit une page enregistrée.
