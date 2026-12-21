@@ -799,15 +799,15 @@ template <typename ShownT> ShownT usual(const ShownT &L, const ShownT &R) {
 
 } // namespace
 
-FunctionPrinter::Shown
-FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
-                            Value R, unsigned Parent, unsigned Size,
-                            NdOp Opcode, uint64_t Literal, bool Address) {
+FunctionPrinter::Shown FunctionPrinter::arithmetic(
+    const char *Operator, unsigned Prec, Value L, Value R, unsigned Parent,
+    unsigned Size, NdOp Opcode, uint64_t Literal, bool Address, Value Bare) {
   const bool Wrapped = Prec < Parent;
   if (Wrapped)
     Out->push_back('(');
   const size_t AtL = Out->size();
-  Shown TL = numberOperand(L, Prec);
+  Shown TL =
+      Bare != NoValue && L == Bare ? value(L, Prec) : numberOperand(L, Prec);
   const size_t EndL = Out->size();
   Out->push_back(' ');
   Out->append(Operator);
@@ -815,7 +815,8 @@ FunctionPrinter::arithmetic(const char *Operator, unsigned Prec, Value L,
   const size_t AtR = Out->size();
   Shown TR;
   if (R != NoValue) {
-    TR = numberOperand(R, Prec + 1);
+    TR = Bare != NoValue && R == Bare ? value(R, Prec + 1)
+                                      : numberOperand(R, Prec + 1);
   } else if (Address) {
     address(Literal, /*Whole=*/false);
     TR = typed(Registers.AddressBytes, PrecUnary);
@@ -917,8 +918,17 @@ bool FunctionPrinter::pointerVariable(Value V) const {
   return Slot != SlotBytes.end() && Slot->second.Pointer;
 }
 
+bool FunctionPrinter::recordPointer(Value V) const {
+  if (RecordPointers.empty() || TempOf[V] != 0 ||
+      (UseAssigned && Assigned.count(V)))
+    return false;
+  const ValueNode &N = Values.node(V);
+  return N.Kind == ValueKind::Entry &&
+         llvm::is_contained(RecordPointers, N.A) && !padValue(N);
+}
+
 bool FunctionPrinter::pointerText(Value V) const {
-  if (pointerVariable(V))
+  if (pointerVariable(V) || recordPointer(V))
     return true;
   return Values.isStack(V) && TempOf[V] == 0 &&
          !(UseAssigned && Assigned.count(V)) &&
@@ -1252,6 +1262,14 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
   };
   switch (N.Opcode) {
   case NdOp::INT_ADD: {
+    // A pointer to a record that an address moves by a number of bytes is
+    // written as itself there: the sum is cast to a pointer to what is
+    // read, and a pointer to nothing moves by bytes as the machine's
+    // address does. Everywhere else arithmetic reads it as a number.
+    const Value Bare = !InAddress                                ? NoValue
+                       : recordPointer(N.A) && !pointerText(N.B) ? N.A
+                       : recordPointer(N.B) && !pointerText(N.A) ? N.B
+                                                                 : NoValue;
     // Adding a constant with its top bit set reads as a subtraction.
     if (const std::optional<uint64_t> K = Values.asConstant(N.B);
         K && Values.node(N.B).Aux != ValueGraph::IsAddress && N.Size <= 8 &&
@@ -1262,12 +1280,13 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
       const bool Address = Values.node(N.B).Aux == ValueGraph::NegatedAddress &&
                            N.Size == Registers.AddressBytes;
       if (Signed < 0 || Address)
-        return arithmetic("-", PrecAdditive, N.A, NoValue, Parent, N.Size,
-                          NdOp::INT_SUB,
-                          uint64_t(0) - static_cast<uint64_t>(Signed), Address);
+        return arithmetic(
+            "-", PrecAdditive, N.A, NoValue, Parent, N.Size, NdOp::INT_SUB,
+            uint64_t(0) - static_cast<uint64_t>(Signed), Address, Bare);
     }
     const auto [L, R] = Ordered();
-    return arithmetic("+", PrecAdditive, L, R, Parent, N.Size, N.Opcode);
+    return arithmetic("+", PrecAdditive, L, R, Parent, N.Size, N.Opcode, 0,
+                      /*Address=*/false, Bare);
   }
   case NdOp::INT_SUB:
     return arithmetic("-", PrecAdditive, N.A, N.B, Parent, N.Size, N.Opcode);
@@ -6320,7 +6339,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     return;
   // The parameters as wide as an address, each with the slot the function
   // keeps it in and what was seen of it.
-  enum : uint8_t { Byte = 1, Other = 2, String = 4 };
+  enum : uint8_t { Byte = 1, Other = 2, String = 4, Based = 8, Indexed = 16 };
   struct Wide {
     uint32_t Cell;
     int64_t Home;
@@ -6382,6 +6401,11 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     }
     return nullptr;
   };
+  // An address as wide as the integers C computes with says nothing of
+  // what holds it: such code keeps the addresses of devices in integers.
+  // Only a wider one that memory is read at is taken for a pointer to a
+  // record.
+  const bool Records = Registers.AddressBytes > 4;
   // Every access through an address counted from one such variable says
   // what it points to: a byte, or something else. An address that is the
   // sum of two of them, or of more terms than are looked at, says of each
@@ -6392,6 +6416,10 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     llvm::SmallVector<Wide *, 2> Found;
     llvm::SmallVector<Value, 8> Terms{Address};
     unsigned Looked = 0;
+    // Whether everything the address adds to them is a number of bytes,
+    // and whether it adds them to an address of the image: what such an
+    // address is counted from is an index into what lies there.
+    bool Offsets = true, Indexes = false;
     for (; !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
       const Value V = Terms.pop_back_val();
       if (Wide *W = Variable(V)) {
@@ -6403,19 +6431,38 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
           N.B != NoValue) {
         Terms.push_back(N.A);
         Terms.push_back(N.B);
+      } else if (N.Kind != ValueKind::Constant) {
+        Offsets = false;
+      } else if (N.Aux != ValueGraph::NotAddress ||
+                 (Image.containsVA(Values.constantBits(V)) &&
+                  !Image.containsVA(0))) {
+        // An address the code names as one, or a number that can only be
+        // one: where the image lies at no low address, no offset into a
+        // record reaches it.
+        Indexes = true;
       }
     }
-    const bool Plain = Terms.empty() && Found.size() == 1;
+    const bool Plain = Terms.empty() && Found.size() == 1 && !Indexes;
     for (Wide *W : Found) {
+      if (Indexes)
+        W->Seen |= Indexed;
+      // Memory at the variable itself, or a number of bytes from it, is
+      // what it points to: it is the address, and nothing it is counted
+      // from.
+      if (Plain && Offsets)
+        W->Seen |= Based;
       if (Plain && Bytes == 1) {
         W->Seen |= Byte;
         continue;
       }
-      // Nothing more is asked of one that is no pointer to bytes: later
+      // Nothing more is asked of one that is no pointer to bytes once
+      // nothing more can be told of it: an index is a number whatever
+      // else is read through it, and so is one kept in a slot, or one of
+      // code whose addresses say nothing of what holds them. Later
       // addresses are not looked into for it.
-      if (W->Seen & Other)
-        continue;
       W->Seen |= Other;
+      if (Records && !W->Kept && !(W->Seen & Indexed))
+        continue;
       if (const unsigned Index = Flow->indexOf(W->Cell); Index < 64)
         InRegisters &= ~(uint64_t(1) << Index);
       if (W->Kept)
@@ -6424,14 +6471,22 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
         });
     }
   }
-  if (llvm::all_of(Candidates,
-                   [](const Wide &W) { return (W.Seen & Other) != 0; }))
+  // What is left to tell is a pointer to bytes of those that were seen to
+  // read nothing else, and a pointer to a record of those memory is read
+  // at.
+  const bool MayBeBytes =
+      llvm::any_of(Candidates, [](const Wide &W) { return !(W.Seen & Other); });
+  const auto IsRecord = [&](const Wide &W) {
+    return Records && !W.Kept &&
+           (W.Seen & (Other | Based | Indexed)) == (Other | Based);
+  };
+  if (!MayBeBytes && llvm::none_of(Candidates, IsRecord))
     return;
   // A routine of the C library that takes a string in the register one of
   // them is in at its call says so too: the routine's own declaration
   // puts the string there. The routine is an import: a function of the
   // image is not taken at its name.
-  if (!Registers.ArgumentsOnStack)
+  if (MayBeBytes && !Registers.ArgumentsOnStack)
     for (uint32_t Id : Graph->Order) {
       // A block whose statements read none of their registers passes none
       // of those.
@@ -6488,8 +6543,15 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     return false;
   };
   for (const Wide &W : Candidates) {
-    if (!(W.Seen & (Byte | String)) || (W.Seen & Other) ||
-        (!W.Kept && Assigns(W.Cell)))
+    if (W.Seen & Other) {
+      // Memory read or written at the register itself, or a number of
+      // bytes from it, and not only by the byte: it points to a record of
+      // which nothing else is known.
+      if (IsRecord(W) && !Assigns(W.Cell))
+        RecordPointers.push_back(W.Cell);
+      continue;
+    }
+    if (!(W.Seen & (Byte | String)) || (!W.Kept && Assigns(W.Cell)))
       continue;
     BytePointers.push_back(W.Cell);
     if (W.Kept)
@@ -6589,6 +6651,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   BitTemps.clear();
   Homes.clear();
   BytePointers.clear();
+  RecordPointers.clear();
   Held.clear();
   FrameAsked = FrameUnasked;
   FrameComputed = 0;
@@ -6894,11 +6957,16 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append(floatTypeName(CellFloat[Cell]));
     else if (llvm::is_contained(BytePointers, Cell))
       Text.append("uint8_t");
+    else if (llvm::is_contained(RecordPointers, Cell))
+      Text.append("void");
     else
       type(Cell < ParameterBytes.size() && ParameterBytes[Cell]
                ? ParameterBytes[Cell]
                : Registers.cellBytes(Cell));
-    Text.append(llvm::is_contained(BytePointers, Cell) ? " *" : " ");
+    Text.append(llvm::is_contained(BytePointers, Cell) ||
+                        llvm::is_contained(RecordPointers, Cell)
+                    ? " *"
+                    : " ");
     cellName(Cell);
     // The slot's name says where the function keeps the parameter; the
     // register it arrives in follows.

@@ -18192,6 +18192,22 @@ taken for a routine of the library at its name. A register the text
 assigns stays a number: only a parameter kept in a frame slot is assigned
 as the pointer it is.
 
+What an address of the image is counted from is an index into what lies
+there, and a number whatever is read through it: an address the code names
+as one, or a number that can only be one because the image lies at no low
+address a record's offset could reach.
+
+A register parameter that memory is read or written at, itself or a number
+of bytes from it, and not only by the byte, points to a record of which
+nothing else is known. The heading declares it `void *`. An address counted
+from it is written with the parameter as it is, `*(uint32_t *)(p + 8)`,
+since the sum is cast to a pointer to what is read and a pointer to nothing
+moves by bytes as the machine's address does; everywhere else arithmetic
+reads it as a number, `(uint64_t)p`. This holds only where an address is
+wider than four bytes. Code whose addresses are as wide as the integers C
+computes with keeps the addresses of devices in integers, and nothing in a
+function tells such an integer from a pointer.
+
 The address of a frame slot, where arithmetic takes
 it, is written as a number as wide as an address, `(uint64_t)&local_20 +
 x`: C would move a pointer to a slot wider than a byte by whole slots, takes

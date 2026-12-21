@@ -2762,7 +2762,7 @@ TEST(FastDecompile, AFunctionReachingItsStackWordsPassesNoneOn) {
   const BinaryImage Image = sysvCaller(Code, "puts");
   const std::string Out = fasttest::decompile(
       Image, {{0x401000, "reads"}, {0x401010, "escapes"}, {0x401020, "calls"}});
-  EXPECT_NE(Out.find("escapes(uint64_t rdi)\n"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("escapes(void *rdi)\n"), std::string::npos) << Out;
   const std::string Calls = fasttest::functionText(Out, "calls");
   EXPECT_NE(Calls.find("escapes(5)"), std::string::npos) << Out;
 }
@@ -4915,7 +4915,7 @@ TEST(FastDecompile, WhatAProtectorCheckLeavesIsNoResult) {
       Image,
       {{0x401000, "checked"}, {0x401040, "valued"}, {0x401080, "entry"}});
   const std::string Checked = functionText(Whole, "checked");
-  EXPECT_NE(Checked.find("void checked(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Checked.find("void checked(void *rdi)\n"), std::string::npos)
       << Checked;
   EXPECT_NE(Checked.find("*(uint32_t *)rdi = 1;"), std::string::npos)
       << Checked;
@@ -4925,7 +4925,7 @@ TEST(FastDecompile, WhatAProtectorCheckLeavesIsNoResult) {
             std::string::npos)
       << Checked;
   const std::string Valued = functionText(Whole, "valued");
-  EXPECT_NE(Valued.find("uint32_t valued(uint64_t rdi)\n"), std::string::npos)
+  EXPECT_NE(Valued.find("uint32_t valued(void *rdi)\n"), std::string::npos)
       << Valued;
   EXPECT_NE(Valued.find("return 7;"), std::string::npos) << Valued;
 }
@@ -5377,7 +5377,7 @@ TEST(FastDecompile, AHeadingOpensWithTheTypeItsReturnsGive) {
       << Text;
   EXPECT_NE(Text.find("\nuint64_t wide(uint64_t rdi)\n{\n"), std::string::npos)
       << Text;
-  EXPECT_NE(Text.find("\ndouble real(uint64_t rdi)\n{\n"), std::string::npos)
+  EXPECT_NE(Text.find("\ndouble real(void *rdi)\n{\n"), std::string::npos)
       << Text;
   EXPECT_NE(Text.find("\nuint64_t jumps(uint64_t rdi)\n{\n"), std::string::npos)
       << Text;
@@ -5482,7 +5482,7 @@ TEST(FastDecompile, ANarrowParameterIsNoNameForAWiderValueItIsAssigned) {
                           0x74, 0x03, 0x89, 0xf8, 0xc3, 0x31, 0xc0, 0xc3};
   const std::string Text = decompileCode(Code, {{0x401000, "f"}});
   const std::string F = functionText(Text, "f");
-  EXPECT_NE(F.find("f(uint32_t rdi, uint64_t rsi, uint64_t rdx, uint64_t rcx)"),
+  EXPECT_NE(F.find("f(uint32_t rdi, uint64_t rsi, void *rdx, uint64_t rcx)"),
             std::string::npos)
       << Text;
   EXPECT_NE(F.find("    *(uint32_t *)rdx = rdi;\n    rdi = rsi + 8;\n"
@@ -5848,7 +5848,7 @@ TEST(FastDecompile,
                              "        *(uint64_t *)rdx = rdi;\n    }\n"
                              "    else {\n"
                              "        *(uint64_t *)rdx = rsi;\n    }\n"
-                             "    return rdx;\n"))
+                             "    return (uint64_t)rdx;\n"))
       << Text;
   // Or to where the function ends: the taken way then follows the `if`.
   EXPECT_TRUE(Has("tails", "    if (rdi >= rsi) {\n        return 1;\n    }\n"
@@ -5861,7 +5861,7 @@ TEST(FastDecompile,
                           "        *(uint64_t *)rdx = rsi;\n    }\n"
                           "    else {\n"
                           "        *(uint64_t *)rdx = rdi;\n    }\n"
-                          "    return rdx;\n"))
+                          "    return (uint64_t)rdx;\n"))
         << Text;
   // Nor is one that the block before belongs to another test's way.
   EXPECT_TRUE(Has("other", "        if (rdi < rsi) {\n"
@@ -6177,8 +6177,8 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   // The sum of two parameters says of neither that it is the pointer.
   Has("at", "at(uint64_t rdi, uint64_t rsi)\n{\n"
             "    return *(uint8_t *)(rdi + rsi);\n}");
-  // Read four bytes wide as well: no pointer to bytes.
-  Has("word", "word(uint64_t rdi)\n{\n"
+  // Read four bytes wide as well: no pointer to bytes, but to a record.
+  Has("word", "word(void *rdi)\n{\n"
               "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
   // Where the register is read after the slot it was stored in changed,
   // the two stay apart: the register is the pointer, the slot is given
@@ -6199,6 +6199,92 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   Has("back", "        local_10 = local_10 - 1;\n");
   // A function of the image is not the library's routine of that name.
   Has("own", "own(uint64_t rdi)\n{\n    return puts(rdi); // jumps there");
+}
+
+// A parameter as wide as an address that memory is read or written at,
+// itself or a number of bytes from it, and not only by the byte, points to
+// a record of which nothing else is known: the heading declares it a
+// pointer to nothing told, and an address counted from it is written with
+// it as it is.
+//
+//   field:  mov 8(%rdi), %rax; ret
+//   mixed:  movzbl (%rdi), %eax; add 4(%rdi), %eax; ret
+//   entry:  movzbl table(%rdi), %eax; ret
+//   wide:   mov table(%rdi), %eax; add 4(%rdi), %eax; ret
+//   next:   mov 8(%rdi), %rdi; test %rdi, %rdi; jne next; ret
+//   sum:    mov (%rdi), %rax; add %rdi, %rax; ret
+//   masked: mov %rdi, %rax; and $-16, %rax; mov 8(%rax), %rax;
+//           add (%rdi), %rax; ret
+//   both:   mov (%rdi,%rsi), %rax; ret
+//   passes: mov 0x10(%rdi), %esi; jmp field
+//   taken:  mov %rsi, 8(%rdi); mov %rdi, (%rsi); lea 0x18(%rdi), %rax; ret
+//   picked: lea table(%rip), %rax; movzbl (%rax,%rdi), %eax; ret
+TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
+  static constexpr uint8_t Code[] = {
+      0x48, 0x8b, 0x47, 0x08, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x07, 0x03, 0x47, 0x04, 0xc3, 0x66,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0xb0,
+      0x10, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x8b, 0x87, 0xb0, 0x10, 0x40, 0x00, 0x03, 0x47, 0x04, 0xc3, 0x66, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x7f, 0x08, 0x48, 0x85, 0xff, 0x75,
+      0xf7, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x07, 0x48,
+      0x01, 0xf8, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x89, 0xf8, 0x48, 0x83, 0xe0, 0xf0, 0x48, 0x8b, 0x40, 0x08, 0x48,
+      0x03, 0x07, 0xc3, 0x90, 0x48, 0x8b, 0x04, 0x37, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x77, 0x10, 0xe9,
+      0x78, 0xff, 0xff, 0xff, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x89, 0x77, 0x08, 0x48, 0x89, 0x3e, 0x48, 0x8d, 0x47, 0x18, 0xc3,
+      0x0f, 0x1f, 0x40, 0x00, 0x48, 0x8d, 0x05, 0x09, 0x00, 0x00, 0x00, 0x0f,
+      0xb6, 0x04, 0x38, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code, {{0x401000, "field"},
+                                                {0x401010, "mixed"},
+                                                {0x401020, "entry"},
+                                                {0x401030, "wide"},
+                                                {0x401040, "next"},
+                                                {0x401050, "sum"},
+                                                {0x401060, "masked"},
+                                                {0x401070, "both"},
+                                                {0x401080, "passes"},
+                                                {0x401090, "taken"},
+                                                {0x4010a0, "picked"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("field", "field(void *rdi)\n{\n    return *(uint64_t *)(rdi + 8);\n}");
+  Has("mixed", "mixed(void *rdi)\n{\n"
+               "    return *(uint8_t *)rdi + *(uint32_t *)(rdi + 4);\n}");
+  // What an address of the image is counted from is an index into what
+  // lies there, whether the code names the address as one or adds a number
+  // that can only be one: a number, whatever else is read through it.
+  Has("entry", "entry(uint64_t rdi)\n{\n"
+               "    return *(uint8_t *)(rdi + 0x4010b0);\n}");
+  Has("picked", "picked(uint64_t rdi)\n{\n"
+                "    return *(uint8_t *)(rdi + &g_4010b0);\n}");
+  Has("wide", "wide(uint64_t rdi)\n{\n    return *(uint32_t *)(rdi + 0x4010b0) "
+              "+ *(uint32_t *)(rdi + 4);\n}");
+  // A register the text assigns stays a number.
+  Has("next", "next(uint64_t rdi)\n");
+  Has("next", "        rdi = v1;\n");
+  // Arithmetic reads the pointer as the number the machine adds, and so
+  // does an address made with more than sums.
+  Has("sum", "sum(void *rdi)\n{\n"
+             "    return *(uint64_t *)rdi + (uint64_t)rdi;\n}");
+  Has("masked",
+      "    return *(uint64_t *)(((uint64_t)rdi & 0xfffffffffffffff0) + 8) + "
+      "*(uint64_t *)rdi;\n");
+  // The sum of two parameters says of neither that it is the pointer.
+  Has("both", "both(uint64_t rdi, uint64_t rsi)\n{\n"
+              "    return *(uint64_t *)(rdi + rsi);\n}");
+  // Passed on and stored as it is; moved by a number outside an address,
+  // it is a number.
+  Has("passes", "passes(void *rdi)\n{\n    return field(rdi); // jumps there");
+  Has("taken",
+      "taken(void *rdi, void *rsi)\n{\n"
+      "    *(uint64_t *)(rdi + 8) = rsi;\n    *(uint64_t *)rsi = rdi;\n"
+      "    return (uint64_t)rdi + 0x18;\n}");
 }
 
 // A register the text assigns is a variable of the function: it is
@@ -8705,7 +8791,7 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
   for (const char *Heading :
        {"int_double(uint32_t rcx, double xmm1_0)\n",
         "double_int(uint32_t rdx, double xmm0_0)\n",
-        "forwards(uint64_t rcx, uint64_t r8, uint64_t r9, uint64_t xmm1_0)\n"})
+        "forwards(uint64_t rcx, uint64_t r8, void *r9, uint64_t xmm1_0)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
@@ -8734,7 +8820,7 @@ TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
     EXPECT_NE(Text.find("nd_fixture_351(uint64_t rcx, uint64_t xmm1_0)\n"),
               std::string::npos)
         << Text;
-    EXPECT_NE(Text.find("nd_fixture_352(uint64_t rcx, uint64_t xmm1_0)\n"),
+    EXPECT_NE(Text.find("nd_fixture_352(void *rcx, uint64_t xmm1_0)\n"),
               std::string::npos)
         << Text;
     EXPECT_NE(Text.find("nd_fixture_353(rcx, xmm1_0)"), std::string::npos)
@@ -8764,7 +8850,7 @@ TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
   for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
                               "uint64_t r9, uint64_t xmm1_0)\n",
                               "nd_fixture_358(uint64_t rcx, uint64_t r8, "
-                              "uint64_t r9, uint64_t xmm1_0)\n"})
+                              "void *r9, uint64_t xmm1_0)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
 }
 
@@ -8811,8 +8897,7 @@ TEST(FastDecompile, AWindowsPrototypeOutranksWhatTheBodyReads) {
                                   {Image.Base + 0x1020, "captures"},
                                   {Image.Base + 0x1030, "sets_event"}});
   const std::string Capture = functionText(Text, "RtlCaptureContext");
-  EXPECT_NE(Capture.find("RtlCaptureContext(uint64_t rcx)\n"),
-            std::string::npos)
+  EXPECT_NE(Capture.find("RtlCaptureContext(void *rcx)\n"), std::string::npos)
       << Capture;
   const std::string Captures = functionText(Text, "captures");
   EXPECT_NE(Captures.find("captures(uint64_t rcx)\n"), std::string::npos)

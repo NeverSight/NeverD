@@ -295,9 +295,12 @@ private:
   /// \p V as an operand of arithmetic, at \p Prec: such a pointer as a
   /// number as wide as an address.
   Shown numberOperand(Value V, unsigned Prec);
+  /// \p Bare, where it is one of the operands, is a pointer the sum moves
+  /// by a number of bytes and is written as itself, not as a number.
   Shown arithmetic(const char *Operator, unsigned Prec, Value L, Value R,
                    unsigned Parent, unsigned Size, NdOp Opcode,
-                   uint64_t Literal = 0, bool Address = false);
+                   uint64_t Literal = 0, bool Address = false,
+                   Value Bare = NoValue);
   /// What C makes of a variable declared with the type of \p Size bytes.
   Shown typed(unsigned Size, unsigned Prec) const;
   /// Floating values: by value, the bytes of the floating format its text
@@ -419,6 +422,11 @@ private:
   /// bytes: every access through one is of one byte, or the function
   /// passes it where a routine of the C library takes a string.
   llvm::SmallVector<uint32_t, 8> BytePointers;
+  /// The integer argument registers the heading declares pointers to
+  /// nothing told, `void *`: the function reads or writes memory at one
+  /// itself or a number of bytes from it, and not only by the byte, so it
+  /// is the address of a record of which nothing else is known.
+  llvm::SmallVector<uint32_t, 8> RecordPointers;
   /// What the function reads and writes through an address that is no
   /// frame slot's: each address with the bytes of the access.
   std::vector<std::pair<Value, uint8_t>> Dereferences;
@@ -430,6 +438,9 @@ private:
   /// Whether the text of \p V is the name of a variable the text declares
   /// a pointer to bytes.
   bool pointerVariable(Value V) const;
+  /// Whether the text of \p V is the name of a parameter the text declares
+  /// a pointer to a record of which nothing is known.
+  bool recordPointer(Value V) const;
   /// Writes \p V as what such a variable is given: a pointer, cast to one
   /// where its text is a number.
   void pointerValue(Value V);
