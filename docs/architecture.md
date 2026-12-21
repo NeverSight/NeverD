@@ -14482,7 +14482,10 @@ which an instruction loads as a literal or a table of such words holds,
 names a start where the target follows the end of other code, a literal
 pool or padding. The words after an indexed load of the PC
 (`ldr.w pc, [rN, rM, lsl #2]`) are that jump's table and name places inside
-a function. A lone word names nothing.
+a function. A lone word names nothing. The fast route reads such a table,
+and a constant a function jumps to through a register, less the low bits a
+jump through a register clears (`RegisterModel::JumpClears`): ARM's mark of
+Thumb code names the code at the address one below it.
 
 When recovering AAPCS32 arguments, an unread NZCV result of a Thumb frame
 adjustment does not expose the stack address. A byte saved from an incoming
