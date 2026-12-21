@@ -109,10 +109,13 @@ void parseFunctionStarts(const uint8_t *BasePtr, size_t FileSize,
                          const FunctionStartsInfo &Info, uint64_t TextVMAddr,
                          BinaryImage &Img);
 
-/// The slice of \p Universal NeverD loads: the host architecture's, else the
-/// first that reads as a Mach-O file; none when no slice reads.
+/// The slice of \p Universal NeverD loads: the one of the architecture \p Arch
+/// names where it names one, as the slice's header names it (`arm64`,
+/// `x86_64`); otherwise the host architecture's, else the first that reads as
+/// a Mach-O file. None when no such slice reads.
 std::optional<size_t>
-chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal);
+chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal,
+                     llvm::StringRef Arch = {});
 
 /// Open a thin or universal Mach-O executable and return the buffer plus a
 /// MachOObjectFile for the slice chooseUniversalSlice picks (cf. llvm-objdump
@@ -120,10 +123,12 @@ chooseUniversalSlice(const llvm::object::MachOUniversalBinary &Universal);
 llvm::Expected<std::pair<std::unique_ptr<llvm::MemoryBuffer>,
                          std::unique_ptr<llvm::object::MachOObjectFile>>>
 openMachOFile(const std::filesystem::path &Path);
-/// Same slice-selection and parsing rules as openMachOFile. The caller owns
-/// Buffer for the complete lifetime of the returned object.
+/// Same slice-selection and parsing rules as openMachOFile, with the slice
+/// of the architecture \p Arch names where it names one: a file that is not
+/// universal, or has no such slice, is refused then. The caller owns Buffer
+/// for the complete lifetime of the returned object.
 llvm::Expected<std::unique_ptr<llvm::object::MachOObjectFile>>
-openMachOBuffer(llvm::MemoryBufferRef Buffer);
+openMachOBuffer(llvm::MemoryBufferRef Buffer, llvm::StringRef Arch = {});
 
 /// Resolve the image entry from LC_MAIN, LC_UNIXTHREAD, or LC_THREAD.  LC_MAIN
 /// names the ordinary main function; thread-state entries are recorded as

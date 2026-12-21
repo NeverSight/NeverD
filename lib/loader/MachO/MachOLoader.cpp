@@ -168,7 +168,9 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
     std::shared_ptr<const macho_loader::DyldSharedCache> Cache,
     size_t ImageIndex) {
   Progress.report("parse", 0, 1, "Mach-O tables");
-  auto OpenOr = macho_loader::openMachOBuffer(Buffer);
+  // A slice is read from a universal file, never from a shared cache.
+  auto OpenOr =
+      macho_loader::openMachOBuffer(Buffer, Cache ? "" : UniversalSlice);
   if (!OpenOr)
     return OpenOr.takeError();
 

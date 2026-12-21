@@ -3255,7 +3255,13 @@ and the root load-options file remembers the selection. Namespace locks
 canonicalize the real cache input before appending the install-name namespace.
 An existing session and its reanalysis preserve their selected image when
 another session changes that root file. Cache provenance does
-not make a packed projection a runnable standalone dylib.
+not make a packed projection a runnable standalone dylib. A universal
+Mach-O file is read as the slice of the host's architecture, else the first
+that reads, unless the load options name one by the architecture its header
+gives (`macho_slice: "arm64"`; the CLI's `--macho-slice arm64`): that slice
+and no other is read, a file without it is refused with the slices it has,
+and so is any file that is no universal Mach-O file. The root load-options
+file remembers the choice as it does a cache image's.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.
