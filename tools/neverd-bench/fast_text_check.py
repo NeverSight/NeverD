@@ -889,15 +889,33 @@ def transform(f, names, imports, machine, import_slots, takes,
                   lambda m: "((word_t)(uintptr_t)%s)" % strings[int(m.group(1))],
                   body)
 
+    # A parameter the heading declares narrower than its register is a
+    # variable of that width: the function reads the low bytes of what it
+    # is passed, and what the text assigns it is cut to them.
+    narrow = {}
+    for param in f.params.split(","):
+        words = param.strip().rsplit(" ", 1)
+        if len(words) == 2 and words[1] in argregs:
+            wide = WIDE.match(words[0])
+            if wide and int(wide.group(1)) < machine.bits:
+                narrow[words[1]] = words[0]
+
+    def incoming(reg):
+        if reg in floating:
+            return reg + "_bits_"
+        return reg + "_passed_" if reg in narrow else reg
+
     # An integer argument register the heading gives a floating type is
     # passed as its bits.
     head = ["uint64_t def_%x(%s)" % (
-        f.addr, ", ".join(["word_t " + (r + "_bits_" if r in floating else r)
-                           for r in argregs] +
+        f.addr, ", ".join(["word_t " + incoming(r) for r in argregs] +
                           (["const word_t *stack_"] if machine.stack
                            else []) +
                           (["const uint64_t *float_"] if machine.floats
                            else []))), "{"]
+    for name, kind in sorted(narrow.items()):
+        if name not in floating:
+            head.append("    %s %s = (%s)%s_passed_;" % (kind, name, kind, name))
     for name, kind in sorted(floating.items()):
         if name in argregs:
             value = "%s_of_(%s_bits_)" % (kind, name)
