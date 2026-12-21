@@ -37,7 +37,7 @@ ColumnLayout {
                 objectName: "inspect_" + modelData.id
                 quiet: true
                 text: modelData.title
-                checked: view.record.representation === modelData.id || (!view.record.representation && view.record.tool === ({c: "read_decompilation", disasm: "read_disassembly", xrefs: "list_xrefs", cfg: "read_cfg"})[modelData.id])
+                checked: view.record.representation === modelData.id
                 enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue && query.text.trim().length > 0
                 onClicked: view.backend.inspectObject(objects.currentValue, query.text, modelData.id)
             }
@@ -55,7 +55,12 @@ ColumnLayout {
         spacing: 6
         visible: !!view.record.id; Layout.fillWidth: true
         ActionButton { quiet: true; glyph: "plus"; text: qsTr("Attach as reference"); onClicked: view.backend.attachEvidence(view.record.id) }
-        ActionButton { objectName: "openEvidenceInGui"; quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
+        ActionButton { objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
+    }
+    Label {
+        visible: !!view.record.workbenchHint && !view.record.issue; Layout.fillWidth: true
+        text: view.record.workbenchHint || ""
+        textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
     }
     Label {
         visible: !!view.record.workbenches; Layout.fillWidth: true
@@ -72,7 +77,7 @@ ColumnLayout {
         }
     }
     RowLayout {
-        visible: !!view.record.location; Layout.fillWidth: true
+        visible: !!view.record.hasWorkbenchLocation; Layout.fillWidth: true
         Field { id: rename; objectName: "proposedName"; property string evidenceId: ""; Layout.fillWidth: true; placeholderText: qsTr("New function name") }
         ActionButton {
             objectName: "proposeRename"

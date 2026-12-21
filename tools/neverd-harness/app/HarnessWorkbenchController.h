@@ -1,4 +1,5 @@
-//===- HarnessWorkbenchController.h - Workbench conversations ----*- C++ -*-===//
+//===- HarnessWorkbenchController.h - Workbench conversations ----*- C++
+//-*-===//
 //
 // NeverD Decompiler
 //
@@ -9,18 +10,30 @@
 
 #include "project/ProjectStore.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QString>
+#include <QVariantList>
+#include <optional>
+
 namespace neverd::harness {
 
+/// Read-only until HarnessController opens the conversation with the
+/// ordinary project lock. A preview never owns a live worker attachment.
 struct WorkbenchConversation {
+  static std::optional<WorkbenchConversation> open(const QString &dataDirectory,
+                                                   const QJsonObject &binding,
+                                                   QString &error);
+  QVariantList execution(const QString &runId, QString &error) const;
+  QString evidenceIssue(const QString &id) const;
+
   QString Directory, Name;
   FingerprintResult Input;
+  QJsonArray Messages;
+
+private:
+  std::optional<Project> Snapshot;
 };
-
-std::optional<WorkbenchConversation>
-resolveWorkbenchConversation(const QString &dataDirectory,
-                             const QJsonObject &binding, QString &error);
-
-bool recoverWorkbenchInputs(QJsonObject &conversation, QString &error);
 
 } // namespace neverd::harness
 

@@ -10,6 +10,7 @@
 #include "StdioMcpClient.h"
 
 #include "common/transport/Json.h"
+#include "common/transport/McpProtocol.h"
 #include "models/ModelProfile.h"
 
 #include <QCoreApplication>
@@ -77,7 +78,7 @@ void StdioMcpClient::start(const QString &executable,
 
 void StdioMcpClient::initialize(const QJsonObject &capabilities) {
   request("initialize",
-          {{"protocolVersion", "2025-06-18"},
+          {{"protocolVersion", mcp::kPreviousVersion},
            {"capabilities", capabilities},
            {"clientInfo",
             QJsonObject{{"name", "neverd-harness"}, {"version", "0.1"}}}},
@@ -85,7 +86,8 @@ void StdioMcpClient::initialize(const QJsonObject &capabilities) {
             if (result.contains("error"))
               return fail(result["error"].toString());
             const auto version = result.value("protocolVersion");
-            if (version != "2025-06-18" && version != "2025-11-25")
+            if (version != mcp::kPreviousVersion &&
+                version != mcp::kCurrentVersion)
               return fail(Text::tr("Unsupported MCP protocol version."));
             if (!send({{"jsonrpc", "2.0"},
                        {"method", "notifications/initialized"}}))

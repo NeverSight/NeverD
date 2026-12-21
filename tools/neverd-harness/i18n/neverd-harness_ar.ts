@@ -5715,6 +5715,10 @@ Notes, scripts and reports appear here.</source>
         <translation>الدليل المحفوظ غير صالح.</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>لا يتطابق طول النص المحفوظ مع سجل الدليل. هذا النص للرجوع إليه فقط.</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>ينتمي الدليل إلى كائن تحليل أو إصدار آخر.</translation>
     </message>

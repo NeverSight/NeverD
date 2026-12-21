@@ -167,6 +167,8 @@ private slots:
       QVERIFY(!source.isEmpty());
       QCOMPARE(source == previous, !previous.isEmpty() && previousPath == path);
       QCOMPARE(evidence.contains("location"), path.isEmpty());
+      QCOMPARE(evidence["representation"].toString(), "cfg");
+      QCOMPARE(evidence["hasWorkbenchLocation"].toBool(), path.isEmpty());
       previous = source;
       previousPath = path;
     }
@@ -210,6 +212,8 @@ private slots:
                              30000);
     QVERIFY2(error.isEmpty(), qPrintable(error));
     const auto saved = client.evidence();
+    QVERIFY(saved["hasWorkbenchLocation"].toBool());
+    QCOMPARE(saved["representation"].toString(), "disasm");
     const auto id = saved["id"].toString();
     const auto rva = addressValue(saved["location"].toMap()["rva"].toString());
     QVERIFY(rva);
@@ -309,26 +313,47 @@ private slots:
     const auto descriptor =
         project + "/.nd-harness/evidence/" + id + "/evidence.json";
     const auto record = QJsonDocument::fromJson(bytes(descriptor)).object();
-    for (auto invalid : {"revision", "rva", "state"}) {
+    const auto changes = client.changes().size();
+    for (const QString invalid :
+         {"revision", "rva", "state", "view", "address", "complete",
+          "successful", "analysisProject"}) {
       auto stale = record;
       auto location = stale["location"].toObject();
-      if (QString(invalid) == "revision")
-        stale["revision"] = "";
+      if (invalid == "revision" || invalid == "analysisProject")
+        stale[invalid] = "";
+      else if (invalid == "complete" || invalid == "successful")
+        stale[invalid] = false;
+      else if (invalid == "address")
+        stale["address"] = "neverd://result/42";
       else
         location.remove(invalid);
       stale["location"] = location;
-      stale["address"] = "neverd://result/42";
+      // A stored hint must not decide what this session can do.
+      stale["hasWorkbenchLocation"] = true;
       QFile out(descriptor);
       QVERIFY(out.open(QIODevice::WriteOnly));
       out.write(QJsonDocument(stale).toJson());
       out.close();
       error.clear();
       QVERIFY(client.openEvidence(id));
+      QVERIFY2(!client.evidence()["hasWorkbenchLocation"].toBool(),
+               qPrintable(invalid));
+      client.proposeRename(id, "HistoricalName");
+      QTRY_VERIFY(!error.isEmpty());
+      QVERIFY(!client.evidenceBusy());
+      QCOMPARE(client.changes().size(), changes);
+      error.clear();
       client.openEvidenceInGui(id);
       QTRY_VERIFY(!error.isEmpty());
       QVERIFY(!client.evidence().contains("workbenches"));
       QVERIFY(opened.isEmpty());
     }
+    // A cached inspector row cannot stand in for a missing citation.
+    QVERIFY(QFile::remove(descriptor));
+    error.clear();
+    client.openEvidenceInGui(id);
+    QTRY_VERIFY(!error.isEmpty());
+    QVERIFY(opened.isEmpty());
     QVERIFY(client.prepareClose());
   }
 
@@ -513,9 +538,15 @@ private slots:
     const auto savedRecord = bytes(descriptor.fileName());
     auto staleRecord = QJsonDocument::fromJson(savedRecord).object();
     staleRecord["revision"] = "different";
+    QVERIFY(showPanel("EvidenceView.qml"));
+    QTRY_VERIFY(control(panel.rootObject(), "openEvidenceInGui"));
     QVERIFY(descriptor.open(QIODevice::WriteOnly));
     QVERIFY(descriptor.write(QJsonDocument(staleRecord).toJson()) > 0);
     descriptor.close();
+    QVERIFY(workspace->openEvidence(id));
+    QTRY_VERIFY(!control(panel.rootObject(), "openEvidenceInGui"));
+    QVERIFY(!control(panel.rootObject(), "proposeRename"));
+    QVERIFY(!workspace->evidence()["workbenchHint"].toString().isEmpty());
     error.clear();
     QVERIFY(workspace->reviewInGui(proposal));
     QTRY_VERIFY(!error.isEmpty() || approval());
@@ -524,6 +555,8 @@ private slots:
     QVERIFY(descriptor.open(QIODevice::WriteOnly));
     QCOMPARE(descriptor.write(savedRecord), savedRecord.size());
     descriptor.close();
+    QVERIFY(workspace->openEvidence(id));
+    QTRY_VERIFY(control(panel.rootObject(), "proposeRename"));
 
     // A duplicate name is a definitive worker refusal, not a missing
     // receipt. The analyst must be able to dismiss it without a write.

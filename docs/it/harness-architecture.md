@@ -6,7 +6,7 @@
 
 > [Guida in inglese](../harness-architecture.md)
 
-**Proposta, senza modifiche alle impostazioni predefinite.** Mantenere un’unica distribuzione desktop con due punti di accesso. Inizia un’indagine in Harness quando la domanda riguarda più file o sessioni. Apri direttamente l’ambiente di lavoro se conosci già il punto da esaminare o vuoi modificare un progetto. Per lavorare in autonomia in una delle due finestre non dovrebbe essere necessario tenere aperta l’altra.
+**Architettura implementata. Il punto di accesso predefinito non cambia.** Un unico pacchetto desktop offre due punti di accesso indipendenti. Avvia l’indagine in Harness se riguarda più file o sessioni. Apri direttamente l’ambiente di lavoro per esaminare una posizione nota o modificare un progetto. Ogni finestra funziona anche da sola.
 
 ## Componenti disponibili oggi
 
@@ -17,6 +17,8 @@
 | `neverd`, `neverd-worker` e `libneverd` | Fornire l’analisi da riga di comando, le sessioni dei worker e la semantica del codice binario. | Di norma Harness legge i dati tramite un worker per oggetto. Il plugin dell’ambiente di lavoro consulta la sessione attiva tramite un ponte locale. Non è il modello a definire la semantica delle istruzioni. |
 
 Il [pacchetto desktop](../../tools/neverd-gui/PACKAGING.md) può essere distribuito senza Harness. Entrambi i client grafici avviano `neverd-harness serve --stdio` con modalità di sessione diverse. Usare lo stesso eseguibile non significa condividere una conversazione, un blocco di scrittura o un’autorizzazione.
+
+Ogni client ripristina la propria chat. [HarnessProcess](../../tools/neverd-harness/client/HarnessProcess.cpp) ricompone tutti i frammenti degli aggiornamenti voluminosi prima di mostrarli. Il plugin riceve solo i campi della chat destinati alla visualizzazione. Il protocollo privato del desktop non è MCP. Il gateway e `neverd-mcp` condividono la [negoziazione della versione](../../tools/common/transport/McpProtocol.h), non gli strumenti o le autorizzazioni.
 
 **Sforzo di ragionamento automatico.** In modalità automatica, inizia la richiesta con `ultrathink` per richiedere il livello confermato più alto per quel turno. Una citazione non è un comando. Altrimenti Harness valuta localmente il compito, il contesto e i risultati degli strumenti. Più vincoli possono giustificare uno sforzo elevato senza richieste aggiuntive, mentre una traduzione lunga può richiederne poco.
 
@@ -50,6 +52,8 @@ I client esterni usano `neverd-harness gateway --stdio` senza dover tenere apert
 
 L’ispettore delle evidenze usa il worker o il fornitore MCP selezionato dalla lettura successiva. Una lettura in corso mantiene la propria origine. Nella chat del plugin un indirizzo nella domanda non basta per la navigazione. Serve una lettura completa e riuscita con un indirizzo risolto dallo stesso worker ancora collegato. Il banco di lavoro ricontrolla progetto, sessione e revisione. Le evidenze precedenti restano consultabili. Un disassemblato vuoto non fornisce una destinazione. Si può comunque passare a una funzione priva di riferimenti incrociati se il worker ne conferma l’indirizzo nella stessa revisione.
 
+Harness verifica che le pagine dell’istantanea siano consecutive fino alla fine dichiarata. In caso di salti o di fine anticipata conserva solo la parte iniziale verificata, contrassegnandola come parziale. L’ispettore consente di aprire l’ambiente di lavoro e proporre una rinomina solo per una [posizione salvata e verificata](../../tools/neverd-harness/runtime/WorkbenchLink.cpp). Il runtime rilegge le evidenze a ogni azione. Per un progetto aperto, l’utente approva la modifica nell’ambiente di lavoro corrispondente, che la esegue.
+
 Anche senza il plugin di chat, il banco di lavoro indica in `get_info` le operazioni `handoff` supportate. Prima di registrare l’intenzione di scrivere, Harness verifica che siano supportate l’operazione e la consultazione della ricevuta. Se l’apertura offline restituisce `project_locked` prima della scrittura, la proposta di rinomina resta `pending` per la revisione nel banco di lavoro. Se si perde la risposta a una scrittura nella sessione attiva, consultare la ricevuta senza ripetere la scrittura.
 
 ## Passaggio tra finestre senza modello
@@ -64,6 +68,6 @@ Per esempio, il fatto che una funzione accetti solo i valori 1 e 2 per un byte n
 
 Prova il percorso di andata e ritorno con un file di input rinominato, una build diversa, due progetti con byte identici, una modifica intervenuta nel frattempo e una risposta persa. Verifica che una modifica rifiutata lasci intatto il progetto, che una modifica accettata possa essere annullata se si trova ancora in cima alla cronologia e che un client del gateway non ottenga accesso all’indagine.
 
-Confronta l’analisi nel solo ambiente di lavoro, l’assistente integrato, un agente esterno che usa lo stesso motore e l’area di lavoro di Harness collegata all’ambiente di lavoro. Misura il tempo necessario per ottenere una risposta corretta e verificata in modo indipendente, il numero di modifiche errate accettate, il tempo necessario per riprendere il lavoro il giorno dopo e il costo del modello. Presenta separatamente i risultati delle attività su una sola funzione e di quelle che riguardano più oggetti. Cambia il punto di accesso predefinito solo se i risultati lo giustificano. La proposta non richiede un nuovo motore, un demone globale, un secondo processo di scrittura per il progetto o un programma di installazione separato.
+Confronta l’analisi nel solo ambiente di lavoro, l’assistente integrato, un agente esterno che usa lo stesso motore e l’area di lavoro di Harness collegata all’ambiente di lavoro. Misura il tempo necessario per ottenere una risposta corretta e verificata in modo indipendente, il numero di modifiche errate accettate, il tempo necessario per riprendere il lavoro il giorno dopo e il costo del modello. Presenta separatamente i risultati delle attività su una sola funzione e di quelle che riguardano più oggetti. Cambia il punto di accesso predefinito solo se i risultati lo giustificano. L’architettura non richiede un nuovo motore, un demone globale, un secondo processo di scrittura per il progetto o un programma di installazione separato.
 
 Copia il [modulo CSV vuoto](../../tools/neverd-harness/tests/fixtures/handoff-study-template.csv) per ogni partecipante e assegna a ciascuno un numero di blocco anonimo distinto. Usa [HandoffStudy.py](../../tools/neverd-harness/tests/HandoffStudy.py) per riepilogare i dati. Le misure mancanti sono indicate con `NA`. Non sono inclusi risultati di prove con utenti.

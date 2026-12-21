@@ -6,10 +6,19 @@
 //===----------------------------------------------------------------------===//
 #include "HarnessController.h"
 #include "runtime/EvidenceCapture.h"
+#include "runtime/WorkbenchLink.h"
 
+#include <QHash>
 #include <QUuid>
 
 namespace neverd::harness {
+namespace {
+const QHash<QString, QString> kInspectionTools{{"c", "read_decompilation"},
+                                               {"disasm", "read_disassembly"},
+                                               {"xrefs", "list_xrefs"},
+                                               {"cfg", "read_cfg"}};
+} // namespace
+
 bool HarnessController::openEvidence(const QString &id, qint64 offset) {
   const auto *project = findProject(ActiveId);
   if (!project)
@@ -21,6 +30,13 @@ bool HarnessController::openEvidence(const QString &id, qint64 offset) {
     return false;
   }
   Workbenches = {};
+  // These are presentation hints only. Each action re-reads the saved
+  // record and verifies it again against the selected destination.
+  value.remove("workbenches");
+  value["representation"] = kInspectionTools.key(value["tool"].toString());
+  const bool verified = workbench::verifiedLocation(value);
+  value["hasWorkbenchLocation"] = verified;
+  value["workbenchHint"] = verified ? QString{} : historicalEvidence();
   Evidence = value;
   emit evidenceChanged();
   emit evidenceOpened(id, value["objectName"].toString() + " · " +
@@ -35,11 +51,7 @@ void HarnessController::inspectObject(const QString &objectId,
   if (!object || WritingProjects.contains(ActiveId) ||
       InspectionJobs.contains(ActiveId))
     return;
-  const QHash<QString, QString> tools{{"c", "read_decompilation"},
-                                      {"disasm", "read_disassembly"},
-                                      {"xrefs", "list_xrefs"},
-                                      {"cfg", "read_cfg"}};
-  if (!tools.contains(representation) || query.trimmed().isEmpty()) {
+  if (!kInspectionTools.contains(representation) || query.trimmed().isEmpty()) {
     emit operationError(
         tr("Choose an analysis object and enter a function name or address."));
     return;
@@ -76,7 +88,7 @@ void HarnessController::inspectObject(const QString &objectId,
       openEvidence(result["evidence_id"].toString());
   };
   const auto run = [owner, target, engine, query, representation,
-                    tool = tools[representation],
+                    tool = kInspectionTools[representation],
                     finish](const QJsonObject &ready) {
     if (ready.contains("error")) {
       finish(ready);

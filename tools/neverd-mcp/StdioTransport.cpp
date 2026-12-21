@@ -13,6 +13,7 @@
 
 #include "ResourceLimits.h"
 #include "Server.h"
+#include "common/transport/McpProtocol.h"
 
 #include <atomic>
 #include <chrono>
@@ -83,7 +84,9 @@ struct Channel {
       emit(failure(nullptr, -32700, "Invalid JSON"));
       return;
     }
-    if (Request.is_object() &&
+    if (mcp::isResponse(Request))
+      return;
+    if (member(Request, "jsonrpc") == "2.0" && !Request.contains("id") &&
         member(Request, "method") == "notifications/cancelled") {
       const auto &ID = member(member(Request, "params"), "requestId");
       if (ID.is_string() || ID.is_number_integer()) {

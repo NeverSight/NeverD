@@ -59,11 +59,6 @@ bool validId(const QJsonValue &value) {
          QUuid(text).toString(QUuid::WithoutBraces) == text;
 }
 
-bool validHash(const QJsonValue &value) {
-  static const QRegularExpression pattern("^[a-f0-9]{64}$");
-  return value.isString() && pattern.match(value.toString()).hasMatch();
-}
-
 QJsonObject memoryDocument(const AnalysisObject &object,
                            const QJsonArray &records) {
   return {{"version", kStorageVersion},
@@ -73,6 +68,12 @@ QJsonObject memoryDocument(const AnalysisObject &object,
           {"records", records}};
 }
 } // namespace
+
+bool ProjectStore::validHash(const QJsonValue &value) {
+  static const QRegularExpression pattern(
+      QRegularExpression::anchoredPattern("[a-f0-9]{64}"));
+  return value.isString() && pattern.match(value.toString()).hasMatch();
+}
 
 QString ProjectStore::stateDirectory(const QString &directory) {
   const QDir root(directory);
@@ -220,14 +221,13 @@ bool restoreParts(const QString &path, QJsonObject &value, QString &error) {
   };
   if (segments.isEmpty() || !value.value("messages").isArray())
     return invalid();
-  static const QRegularExpression hash("^[0-9a-f]{64}$");
   const auto router = QFileInfo(path).dir();
   qint64 remaining = kMaxTranscriptBytes - QFileInfo(path).size();
   QJsonArray messages;
   for (const auto &segment : segments) {
-    const auto id = segment.toString();
-    if (!hash.match(id).hasMatch())
+    if (!ProjectStore::validHash(segment))
       return invalid();
+    const auto id = segment.toString();
     const auto file = router.filePath(partName(id));
     const QFileInfo info(file);
     remaining -= info.size();

@@ -1,4 +1,5 @@
-//===- HarnessWorkbenchController.cpp - Bind an existing GUI session --------===//
+//===- HarnessWorkbenchController.cpp - Bind an existing GUI session
+//--------===//
 //
 // NeverD Decompiler
 //
@@ -8,7 +9,10 @@
 
 #include "HarnessController.h"
 #include "project/ConversationInput.h"
+#include "project/EvidenceStore.h"
+#include "runtime/ExecutionTrace.h"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -16,9 +20,28 @@
 #include <utility>
 
 namespace neverd::harness {
+namespace {
+bool recoverWorkbenchInputs(QJsonObject &conversation, QString &error) {
+  // Inputs left by an interrupted workbench run stay in the transcript.
+  // They do not become part of the next request.
+  auto messages = conversation["messages"].toArray();
+  for (const auto &entry : conversation["pendingInputs"].toArray()) {
+    const auto input = ConversationInput::fromJson(entry.toObject(), error);
+    if (!input)
+      return false;
+    messages.append(input->message("interrupted"));
+  }
+  conversation["messages"] = messages;
+  conversation["pendingInputs"] = QJsonArray{};
+  conversation["context"] = QJsonArray{};
+  conversation["queuePaused"] = false;
+  return true;
+}
+} // namespace
+
 std::optional<WorkbenchConversation>
-resolveWorkbenchConversation(const QString &dataDirectory,
-                             const QJsonObject &binding, QString &error) {
+WorkbenchConversation::open(const QString &dataDirectory,
+                            const QJsonObject &binding, QString &error) {
   const auto inputPath = binding.value("input_path").toString();
   const auto database = binding.value("project_path").toString();
   if (!binding.value("loaded").toBool() || inputPath.isEmpty() ||
@@ -39,26 +62,49 @@ resolveWorkbenchConversation(const QString &dataDirectory,
                                    input.Sha256.toLatin1(),
                                QCryptographicHash::Sha256)
           .toHex();
-  return WorkbenchConversation{
-      QDir(dataDirectory).filePath("workbench/" + QString::fromLatin1(key)),
-      identity.fileName(), std::move(input)};
+  WorkbenchConversation chat;
+  chat.Directory =
+      QDir(dataDirectory).filePath("workbench/" + QString::fromLatin1(key));
+  chat.Name = identity.fileName();
+  chat.Input = std::move(input);
+  const QDir directory(ProjectStore::stateDirectory(chat.Directory));
+  if (!QFileInfo::exists(directory.filePath("project.json")))
+    return chat;
+  chat.Snapshot = ProjectStore::open(chat.Directory, error);
+  QJsonObject conversation;
+  if (!chat.Snapshot ||
+      !ProjectStore::readConversation(*chat.Snapshot, conversation, error) ||
+      !recoverWorkbenchInputs(conversation, error))
+    return std::nullopt;
+  chat.Messages = conversation.value("messages").toArray();
+  for (qsizetype i = 0; i < chat.Messages.size(); ++i) {
+    auto message = chat.Messages.at(i).toObject();
+    if (message.value("status") == "running") {
+      message["status"] = "snapshot";
+      chat.Messages[i] = message;
+    }
+  }
+  return chat;
 }
 
-bool recoverWorkbenchInputs(QJsonObject &conversation, QString &error) {
-  // Inputs left by an interrupted workbench run stay in the transcript.
-  // They do not become part of the next request.
-  auto messages = conversation["messages"].toArray();
-  for (const auto &entry : conversation["pendingInputs"].toArray()) {
-    const auto input = ConversationInput::fromJson(entry.toObject(), error);
-    if (!input)
-      return false;
-    messages.append(input->message("interrupted"));
+QVariantList WorkbenchConversation::execution(const QString &runId,
+                                              QString &error) const {
+  return Snapshot ? ExecutionTrace::read(*Snapshot, runId, error)
+                  : QVariantList{};
+}
+
+QString WorkbenchConversation::evidenceIssue(const QString &id) const {
+  if (Snapshot) {
+    QJsonObject record;
+    QString error;
+    if (!EvidenceStore::read(*Snapshot, id, record, error))
+      return error;
+    if (record["address"].toString().isEmpty())
+      return QCoreApplication::translate(
+          "neverd::harness::HarnessWorkbench",
+          "This evidence does not have a code address.");
   }
-  conversation["messages"] = messages;
-  conversation["pendingInputs"] = QJsonArray{};
-  conversation["context"] = QJsonArray{};
-  conversation["queuePaused"] = false;
-  return true;
+  return HarnessController::historicalEvidence();
 }
 
 bool HarnessController::initializeWorkbench(

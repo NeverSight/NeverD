@@ -64,7 +64,7 @@ set(NEVERD_HARNESS_SOURCES
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
-  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
+  runtime/AnswerSchema.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The settings preview and CLI must use the same offline model budgets.
@@ -104,7 +104,7 @@ if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
-  bridge/HarnessWorkspace.cpp bridge/Stdio.cpp gateway/Gateway.cpp)
+  bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs
@@ -317,5 +317,8 @@ if(BUILD_TESTING)
     # The hosted macOS runner reached row 334 of 439 at 180 s. This is
     # the whole QtTest process, not a deadline for an individual request.
     set_property(TEST NeverDHarness.Models PROPERTY TIMEOUT 360)
+    # The same runner completed 85 of 89 interactions in 60 s. Allow
+    # the whole suite to finish without relaxing any operation deadline.
+    set_property(TEST NeverDHarness.Interactions PROPERTY TIMEOUT 120)
   endif()
 endif()

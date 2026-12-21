@@ -5715,6 +5715,10 @@ Notes, scripts and reports appear here.</source>
         <translation>已儲存的證據無效。</translation>
     </message>
     <message>
+        <source>The saved text length does not match the evidence record. This text is for reference only.</source>
+        <translation>儲存的文字長度與證據記錄不符。這段文字僅供參考。</translation>
+    </message>
+    <message>
         <source>Evidence belongs to a different analysis object/version.</source>
         <translation>證據屬於其他分析物件或版本。</translation>
     </message>

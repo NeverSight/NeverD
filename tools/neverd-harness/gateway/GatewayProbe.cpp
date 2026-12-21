@@ -14,8 +14,8 @@
 #include "ClientListing.h"
 #include "Config.h"
 #include "ToolCommands.h"
-#include "client/HarnessProtocol.h"
 #include "models/ModelProfile.h"
+#include "platform/JsonFrame.h"
 
 #include "neverd/plugin/Config.h"
 
