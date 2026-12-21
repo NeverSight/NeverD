@@ -81,6 +81,8 @@ namespace neverd {
 bool CFGBuilder::isKnownFunctionEntry(va_t Addr) const {
   if (CurrentImg && !CurrentImg->isFunctionEntryCandidateAt(Addr))
     return false;
+  if (X87EntryReads)
+    X87EntryReads->Pages |= EntryReads::bit(Addr);
   if (KnownFuncEntries && KnownFuncEntries->count(Addr) != 0)
     return true;
   return CurrentImg && CurrentImg->hasKnownFunctionEntryAt(Addr);
@@ -192,6 +194,10 @@ va_t CFGBuilder::nextKnownFunctionEntry(va_t After) const {
       Probe = Next;
     }
   }
+  // Even an unsuccessful upper_bound depends on the rest of the address
+  // space. An earlier image-owned start already bounds the answer.
+  if (X87EntryReads)
+    X87EntryReads->include(After, Best);
   return Best;
 }
 
@@ -2427,6 +2433,10 @@ bool CFGBuilder::prepareCandidateFiniteProofScratch(
       PhysicalTargets.size() > limits::kMaxJumpTableEntries)
     return false;
 
+  // This private decode charges the exact inventory size, not its lookup
+  // height, and may consult further boundaries in the scratch builder.
+  if (X87EntryReads)
+    X87EntryReads->include(0, InvalidVA);
   const BinaryImage &Img = *CurrentImg;
   const std::optional<size_t> OwnerWork =
       candidateFiniteProofOwnerLookupWork(Img, knownFunctionEntryCount());

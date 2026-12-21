@@ -1404,6 +1404,28 @@ private:
   /// Standalone x86 callee graph used only for its x87 projection. Unlike
   /// other raw builds, this one never publishes the integer frame.
   bool X87ProjectionOnly = false;
+  // Only Pipeline knows that one extra boundary separates these two
+  // immutable entry sets. The symbol facts outlive all builders in the run.
+  friend class Pipeline;
+  const X87CallGraphCache *X87SymbolGraphs = nullptr;
+  va_t ExtraX87Entry = InvalidVA;
+  // A conservative record of entry lookups across all passes of one PE32
+  // graph. A bit covers a 4 KiB page, wrapping every 64 pages. Collisions
+  // only force a rebuild. A successor search covers the whole interval.
+  struct EntryReads {
+    uint64_t Pages = 0;
+    static constexpr va_t page(va_t Address) { return Address >> 12; }
+    static constexpr uint64_t bit(va_t Address) {
+      return uint64_t{1} << (page(Address) % 64);
+    }
+    void include(va_t Begin, va_t End) {
+      const va_t Span = page(End) - page(Begin);
+      Pages |= Span >= 63 ? UINT64_MAX
+                          : std::rotl((uint64_t{2} << Span) - 1,
+                                      static_cast<int>(page(Begin) % 64));
+    }
+  };
+  EntryReads *X87EntryReads = nullptr;
   bool SkipCalleeRegisterProofs = false;
   /// Facts live for one build of the unchanged image. Nested proof builders
   /// cannot assume facts about the CFG currently being constructed.

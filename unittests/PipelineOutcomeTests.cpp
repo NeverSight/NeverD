@@ -111,8 +111,9 @@ public:
              PipelineAnalysisCache *Cache = nullptr,
              std::optional<size_t> JumpTableEvidenceBudget = std::nullopt,
              bool LiftMode = false, size_t *RebuiltFunctions = nullptr,
-             DebugContext *Debug = nullptr) {
+             DebugContext *Debug = nullptr, size_t *X87Builds = nullptr) {
     PipelineOptions Options;
+    Options.X87GraphBuildsForTesting = X87Builds;
     Options.AnalysisCache = Cache;
     Options.JumpTableEvidenceBudgetForTesting = JumpTableEvidenceBudget;
     Options.LiftMode = LiftMode;
@@ -398,6 +399,47 @@ void expectSameSelection(const PipelineResult &Kept,
   EXPECT_EQ(Kept.CallVariadicFrom, Cold.CallVariadicFrom);
   EXPECT_EQ(Kept.CallDispatchThunks, Cold.CallDispatchThunks);
   EXPECT_EQ(Kept.CallFloatReturns, Cold.CallFloatReturns);
+}
+
+TEST(PipelineOutcome, ReusesOnlyUnaffectedX87GraphsAtAnExtraPE32Entry) {
+  BinaryImage Image = selectionCacheImage(/*Floating=*/true);
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::COFF;
+  // An unnamed wrapper on another page calls the same forwarding chain.
+  Segment &Text = Image.Segments.front();
+  Text.Size = Text.FileSz = 0x4000;
+  Text.Data.resize(Text.Size, 0xcc);
+  const uint8_t Wrapper[] = {0xe8, 0xfb, 0xcf, 0xff, 0xff, 0xc3};
+  std::copy(std::begin(Wrapper), std::end(Wrapper), Text.Data.begin() + 0x3800);
+  // Five and six entries have the same ordered lookup height.
+  Image.Symbols.push_back(Symbol::makeFunc(0x2100, 1));
+
+  auto Run = [&](PipelineAnalysisCache &Cache, std::vector<va_t> Entries) {
+    size_t Builds = 0;
+    PipelineResult Warm, Cold;
+    PipelineTestPeer::buildLowIR(Image, Warm, Entries, &Cache, std::nullopt,
+                                 false, nullptr, nullptr, &Builds);
+    PipelineTestPeer::buildLowIR(Image, Cold, Entries);
+    expectSameSelection(Warm, Cold);
+    EXPECT_EQ(Warm.LowFuncs.size(), Entries.size());
+    return Builds;
+  };
+  PipelineAnalysisCache Cache;
+  EXPECT_GT(Run(Cache, {0x1000}), 0u);
+  // Only the unnamed wrapper needs its own raw graph.
+  EXPECT_EQ(Run(Cache, {0x4800}), 1u);
+  // A new boundary at the forwarding call's return or inside the leaf must
+  // still force a fresh lift. Compare against a separate cold pipeline.
+  EXPECT_GT(Run(Cache, {0x1000, 0x1805}), 0u);
+  EXPECT_GT(Run(Cache, {0x1000, 0x2002}), 0u);
+  // Even a distant entry may change proof budgets at a power of two.
+  Cache.reset();
+  Image.Symbols.pop_back();
+  EXPECT_GT(Run(Cache, {0x1000}), 0u);
+  EXPECT_GT(Run(Cache, {0x4800}), 1u);
+  Cache.reset();
+  EXPECT_GT(Run(Cache, {0x4800}), 1u);
 }
 
 TEST(PipelineOutcome, AnalysisCachePreservesFloatingAndIntegerCallChains) {

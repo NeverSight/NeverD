@@ -338,6 +338,8 @@ struct X87CallGraph {
   size_t Cost = 0;
   bool Complete = false;
   bool UsesContext = false;
+  // All bits set excludes reuse when a selection adds a new boundary.
+  uint64_t EntryPages = UINT64_MAX;
   ProjectionRejection Rejection = ProjectionRejection::None;
   /// For IncompleteLift, every no-return answer its build read.  The build
   /// is a function of the image, the cache context and those answers, so
@@ -423,7 +425,7 @@ class X87CallGraphCache {
   /// The contexts one build's memo keeps (X87ContextMatches); past them it
   /// starts again, which only compares once more.
   static constexpr size_t MaxContextMatches = 16;
-  std::mutex Mutex;
+  mutable std::mutex Mutex;
   uint64_t LastContextId = 0;
   std::optional<Context> Inputs;
   std::list<Entry> Graphs;
@@ -794,17 +796,21 @@ private:
             (Frozen->size() == Live->size() &&
              std::equal(Frozen->begin(), Frozen->end(), Live->begin())));
   }
-  /// Whether \p C and \p B agree on everything but the sets \p B borrows.
-  static bool scalarsMatch(const Context &C, const CFGBuilder &B) {
+  static bool sameInputsExceptCalleesAndSets(const Context &C,
+                                             const CFGBuilder &B) {
     return C.Image == B.CurrentImg && C.Architecture == B.CurrentImg->Arch &&
            C.Mode == B.CurrentImg->Mode && C.Bits == B.CurrentImg->Bits &&
            C.Format == B.CurrentImg->Format &&
            C.ABI == B.CurrentImg->abiFormat() &&
            C.NoReturnTargets == B.NoReturnTargets &&
-           C.NoReturnCallees == B.NoReturnCallees &&
            C.NoReturnDepth == B.NoReturnCalleeDepth + 1 &&
            C.RelocationRoots == B.AbsoluteRelocationRoots &&
            C.CodeOwners == B.ExecutableCodeOwners;
+  }
+  /// Whether \p C and \p B agree on everything but the sets \p B borrows.
+  static bool scalarsMatch(const Context &C, const CFGBuilder &B) {
+    return C.NoReturnCallees == B.NoReturnCallees &&
+           sameInputsExceptCalleesAndSets(C, B);
   }
   /// Whether \p C froze the sets \p B borrows.
   static bool setsMatch(const Context &C, const CFGBuilder &B) {
@@ -932,6 +938,27 @@ private:
             Borrowed ? ImmutableEntries : nullptr,
             ++LastContextId};
   }
+  // A selection can read a projection, never the symbol run's contract,
+  // proof state or allowance. Only the pipeline's own no-return index may
+  // differ, and a portable graph read no answer from it.
+  std::shared_ptr<const X87CallGraph> forExtraEntry(const CFGBuilder &B,
+                                                    va_t Address) const {
+    std::lock_guard<std::mutex> Lock(Mutex);
+    if (!Inputs || !Inputs->EntriesSource || Inputs->ProtectedSlots ||
+        Inputs->UnsafeBranches || B.ProtectedJumpTableRelocationSlots ||
+        B.UnsafeJumpTableBranches ||
+        Inputs->NoReturnCallees != NonReentrantProver ||
+        !sameInputsExceptCalleesAndSets(*Inputs, B))
+      return {};
+    const auto It = GraphIndex.find(Address);
+    if (It == GraphIndex.end())
+      return {};
+    const auto &G = It->second->Value;
+    return G->EntryPages & CFGBuilder::EntryReads::bit(B.ExtraX87Entry)
+               ? nullptr
+               : G;
+  }
+
   Request acquire(const CFGBuilder &B, va_t Address,
                   X87ContextMatches *Memo = nullptr) {
     std::unique_lock<std::mutex> Lock(Mutex);
@@ -1510,6 +1537,12 @@ class X87CallEffectIndex {
         RegistrationCallees ? nullptr : Settings.SharedX87CallGraphs;
     std::shared_ptr<X87CallGraphCache::PendingGraph> Flight;
     if (HasCodeOwner && SharedGraphs) {
+      if (Settings.X87SymbolGraphs && SharedGraphs->borrowsEntries(Settings) &&
+          Settings.NoReturnCallees == SharedGraphs->NonReentrantProver) {
+        if (auto Value =
+                Settings.X87SymbolGraphs->forExtraEntry(Settings, Entry))
+          return *Graphs.emplace(Entry, std::move(Value)).first->second;
+      }
       auto Request = SharedGraphs->acquire(Settings, Entry, &ContextMatches);
       // A refusal whose answers no longer hold is built again; the build
       // replaces it.  Replay runs outside the cache's lock.
@@ -1584,11 +1617,23 @@ class X87CallEffectIndex {
       Builder.setNoReturnCalleeProver(&*Recorder,
                                       Settings.NoReturnCalleeDepth + 1);
     }
+    CFGBuilder::EntryReads Reads;
+    if (Builder.X87ProjectionOnly && SharedGraphs &&
+        !Settings.X87SymbolGraphs && Image.isCOFF() && !Image.IsRelocatable &&
+        Image.Bits == Bitness::Bits32 && SharedGraphs->borrowsEntries(Settings))
+      Builder.X87EntryReads = &Reads;
     LowFunc F = Builder.build(Image, Dec, Entry);
     const llvm::scope_exit Retain([&] {
       if (RetainBody)
         SharedGraphs->retainSummary(Settings, Entry, F, Witness);
     });
+    // mayNeverReturn screens only the image. A full no-return proof can
+    // itself read other boundaries, so don't carry such a graph across.
+    // A projection exclusion on a complete lift has the same dependencies
+    // as a successful projection. An incomplete lift is never transferred.
+    const bool Independent =
+        Builder.X87EntryReads && AnswersComplete && Answers.empty();
+    const uint64_t EntryPages = Independent ? Reads.Pages : UINT64_MAX;
     auto RejectProjection =
         [&](Graph::ProjectionRejection Reason) -> const Graph & {
       // These exclusions are immutable facts of a completely lifted CFG, not
@@ -1599,6 +1644,7 @@ class X87CallEffectIndex {
       // charging Cost.
       G = Graph{};
       G.Rejection = Reason;
+      G.EntryPages = EntryPages;
       if (SharedGraphs)
         It->second =
             SharedGraphs->publish(Settings, Entry, Built, &ContextMatches);
@@ -1625,6 +1671,7 @@ class X87CallEffectIndex {
     if (const auto Rejection = project(Image, Builder, F, G))
       return RejectProjection(*Rejection);
     G.Complete = true;
+    G.EntryPages = EntryPages;
     if (SharedGraphs)
       It->second =
           SharedGraphs->publish(Settings, Entry, Built, &ContextMatches);

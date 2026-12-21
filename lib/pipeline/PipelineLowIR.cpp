@@ -79,6 +79,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -6796,7 +6797,24 @@ void Pipeline::buildLowIR(
   const bool DeferX87Fixup = Img.Arch == Arch::X64 && X87Graphs;
   std::vector<std::optional<CFGBuilder::DeferredX87Build>> Deferred(
       DeferX87Fixup ? Total : 0);
+  // An unnamed selection normally adds just itself. For non-object PE32
+  // the raw projection only uses the ordered lookup height for table work;
+  // a private proof charging the exact count excludes its graph. The max
+  // with unchanged image inventories preserves equality of these heights.
+  const auto LookupHeight = [](size_t N) {
+    return N > 1 ? std::bit_width(N - 1) : 0;
+  };
+  const bool BorrowSymbolGraphs =
+      Added.size() == 1 && Img.Arch == Arch::X86 && Img.isCOFF() &&
+      !Img.IsRelocatable && Img.Bits == Bitness::Bits32 && Cache.Facts &&
+      Cache.Facts->Inputs == Facts.Inputs &&
+      Cache.Facts->BuiltFrom == Inventory &&
+      LookupHeight(SymbolStarts.size()) == LookupHeight(FuncEntries.size());
   const auto configure = [&](CFGBuilder &LocalCFG) {
+    if (BorrowSymbolGraphs) {
+      LocalCFG.X87SymbolGraphs = Cache.Facts->Graphs.get();
+      LocalCFG.ExtraX87Entry = Added.front();
+    }
     LocalCFG.setAnalysisRecoveryEnabled(Opts.allowsAnalysisRecovery());
     LocalCFG.setKnownFuncEntries(&FuncEntries);
     LocalCFG.setNoReturnTargetIndex(&NoReturnTargets);
