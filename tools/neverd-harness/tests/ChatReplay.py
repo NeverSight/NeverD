@@ -270,6 +270,7 @@ class Workspace:
             env.pop("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", None)
             env.pop("NEVERD_HARNESS_EFFORT_BUDGET", None)
             env.pop("NEVERD_HARNESS_HIGH_BUDGET", None)
+            env.pop("NEVERD_HARNESS_CHAT_COMPUTE_ONLY", None)
             if self.policy_test:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test

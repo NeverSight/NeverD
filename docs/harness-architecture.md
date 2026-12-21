@@ -44,6 +44,10 @@ Four paired rounds on `morph-dsv41flash-1214` scored 20/20 on both sides for the
 
 Four rounds on `morph-dsv41flash-1214` gave 7/8 in both arms on the previously slow tasks, but one correct answer was lost and a different one gained. P90 (the maximum at this sample size) rose from 17.730 to 37.861 s and total tokens from 18,584 to 24,669. The trial failed; ordinary Auto is unchanged.
 
+**Native effort and calculation checks (off by default).** The billable [`--budget-trials`](../tools/neverd-harness/README.md#native-effort-and-calculation-trials) study compares hybrid Auto with two separate alternatives on complex opening questions. One requests `reasoning.effort=low` instead of `high` without reducing the answer limit. This is a level, not a token ceiling. The other keeps `high` and offers only `verify_calculation` in an isolated project. Two fresh Monty runs must agree, the model must receive the result and the displayed answer must match both that result and an independent reference. Compare correctness before P90 and total tokens, including all tool follow-ups. Neither trial changes ordinary chats or file permissions.
+
+Three rounds yielded 82 complete triples out of 84. Two baseline assessments lacked measured usage or an answer. All three arms displayed the right answer on all 39 affected questions. Native `low` increased P90 there. Verification reduced P90 but used more tokens and matched only 38 answers. Neither alternative passed.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

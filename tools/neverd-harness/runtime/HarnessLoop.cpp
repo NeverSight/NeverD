@@ -817,7 +817,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       response["emptyReply"] = true;
     if (turn.ReportedModelChanged)
       response["reportedModelChanged"] = true;
-    if (TextOnlyTrial && !turn.ReportedModel.isEmpty())
+    if ((TextOnlyTrial || CalculationTrial) && !turn.ReportedModel.isEmpty())
       response["reportedModelHash"] = QString::fromLatin1(
           QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
                                    QCryptographicHash::Sha256)
@@ -1998,7 +1998,14 @@ QString HarnessLoop::requestInstructions() const {
           "applying each once. Undo only the amount reversed. Check the last "
           "difference against the signed change before replying.";
   }
-  if (ReadResultEvidence && !System.isEmpty()) {
+  if (CalculationTrial && !VisibleTools.isEmpty()) {
+    instructions +=
+        "\nFor a checkable calculation, use verify_calculation to compute "
+        "the result directly instead of estimating it first. Encode every "
+        "constraint. Print only the requested value. Check the method and "
+        "the output before replying directly in the requested format. "
+        "Repeatability alone does not prove the method correct.";
+  } else if (ReadResultEvidence && !System.isEmpty()) {
     if (!canSubmitResult() || RecoveringOverflow ||
         !ContinuationPrefix.isEmpty())
       instructions +=
@@ -3053,7 +3060,7 @@ void HarnessLoop::startTurn() {
   }
   // An interrupted approval can delay this step. Discover providers only
   // after sealing its outcome, using the workspace's current grants.
-  Tools.prepareHub(TextOnlyTrial ||
+  Tools.prepareHub(TextOnlyTrial || CalculationTrial ||
                            (AllowTextContinuation && Usage.TextOnlyHistory)
                        ? QString{}
                        : ToolHome,
@@ -3528,10 +3535,13 @@ void HarnessLoop::next() {
     return;
   }
   QString error;
-  VisibleTools =
-      TextOnlyTrial || (AllowTextContinuation && Usage.TextOnlyHistory)
-          ? QJsonArray{}
-          : Tools.resolve(Steps + 1, error, Steps == 0 ? Prompt : QString{});
+  const bool omitTools = TextOnlyTrial ||
+                         (AllowTextContinuation && Usage.TextOnlyHistory) ||
+                         (CalculationTrial && !turn.VerifyCalculation &&
+                          !AnswerEffort.contains("verifyCalculation"));
+  VisibleTools = omitTools ? QJsonArray{}
+                           : Tools.resolve(Steps + 1, error,
+                                           Steps == 0 ? Prompt : QString{});
   if (!error.isEmpty()) {
     complete({}, error);
     return;
@@ -3703,6 +3713,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   const auto request = ProviderCodec::request(requestProfile, instructions,
                                               input, tools, &level);
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (CalculationTrial && !tools.isEmpty())
+    receipt["verifyCalculation"] = true;
   if (ReviewTokens)
     receipt["reviewTokens"] = ReviewTokens;
   if (!EffortJudgeModel.isEmpty() &&

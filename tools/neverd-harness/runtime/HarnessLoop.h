@@ -112,6 +112,8 @@ public:
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
+  // An isolated study catalog, not permission to run a script in chat.
+  bool CalculationTrial = false;
   bool CompactOnly = false;
   QString requestPhase() const;
   QJsonObject CompactSelection;
@@ -179,6 +181,7 @@ private:
     QString Reason, Preferred;
     bool NeedsJudge = false;
     int ReviewTokens = 0;
+    bool VerifyCalculation = false;
   };
   TurnProfile profileForTurn() const;
   bool startEffortJudge(TurnProfile &turn);

@@ -46,6 +46,10 @@ In vier gepaarten Durchläufen mit `morph-dsv41flash-1214` erreichten beide Vari
 
 In vier Runden mit `morph-dsv41flash-1214` erzielten beide Varianten bei den zuvor langsamen Aufgaben 7/8. Eine richtige Antwort wurde jedoch falsch und eine andere richtig. Die P90-Latenz (bei acht Werten das Maximum) stieg von 17,730 auf 37,861 s, der Verbrauch von 18.584 auf 24.669 Token. Der Versuch bestand die Prüfung nicht. Auto bleibt unverändert.
 
+**Native Denkstufe und Rechenprüfung (standardmäßig aus).** Die kostenpflichtige Studie [`--budget-trials`](../../tools/neverd-harness/README.md#native-effort-and-calculation-trials) vergleicht zwei Varianten getrennt mit dem hybriden Auto-Modus bei komplexen Einstiegsfragen. Die erste fordert `reasoning.effort=low` statt `high` an, ohne das Antwortlimit zu senken. Die Stufe ist keine feste Obergrenze für Denk-Tokens. Die zweite behält `high` bei und bietet in einem isolierten Projekt nur `verify_calculation` an. Zwei neue Monty-Instanzen müssen dasselbe Ergebnis liefern und das Modell muss es erhalten. Die angezeigte Antwort muss sowohl dem Ergebnis als auch einer unabhängigen Referenz entsprechen. Prüfen Sie zuerst die Richtigkeit, dann P90 und die gesamte Tokenzahl einschließlich aller Folgeanfragen nach Werkzeugaufrufen. Normale Chats und Dateirechte bleiben unverändert.
+
+In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenzlauf fehlten einmal verlässliche Verbrauchsdaten zur Einstufung und einmal die Antwort. Bei allen 39 betroffenen Fragen zeigten alle drei Varianten die richtige Antwort. Die native Stufe `low` erhöhte dort den P90. Die Rechenprüfung senkte ihn, verbrauchte aber mehr Tokens, und nur 38 Ergebnisse stimmten mit der Antwort überein. Keine Variante bestand die Prüfung.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
