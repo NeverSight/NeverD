@@ -420,6 +420,7 @@ ListView {
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
                     || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
                     || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
+                    || old.turnUsage?.delivery !== items[i].turnUsage?.delivery
                     || old.turnUsage?.recovery !== items[i].turnUsage?.recovery
                     || old.turnUsage?.savedCharacters !== items[i].turnUsage?.savedCharacters)
                 messageModel.setProperty(i, "entry", items[i])
@@ -738,7 +739,11 @@ ListView {
         readonly property string interruptionText: entry.contextSkipped
             ? qsTr("Interrupted. This draft was not added to the model context. Copy any text you want to reuse.")
             : qsTr("Interrupted. This turn will not resume automatically.")
-        readonly property string statusText: ({running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
+        readonly property string delivery: !fromUser && !entry.edited && entry.status === "succeeded"
+            ? entry.turnUsage?.delivery || "" : ""
+        readonly property string deliveryText: delivery === "verified" ? qsTr("Output constraints verified")
+            : delivery === "unverified" ? qsTr("Generated · not verified") : ""
+        readonly property string statusText: ({succeeded: deliveryText, running: execution.visible ? "" : qsTr("Analyzing…"), partial: qsTr("Partially completed"), failed: qsTr("Not completed"), cancelled: qsTr("Stopped"), interrupted: interruptionText, save_pending: qsTr("Save pending. Reopen the project to recover this reply without resending."), snapshot: qsTr("Partial reply captured when the side chat was created"), pending: qsTr("Will be added to the task when the current call finishes")}[entry.status] || (entry.inputKind === "steer" ? qsTr("Added to the current task") : ""))
         width: messageList.width
         // Rich text can finish measuring before the nested layouts do.
         // Don't let the view pack several long replies into one screen and

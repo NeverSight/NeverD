@@ -789,6 +789,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>Ограничения вывода проверены</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>Создано · не проверено</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Действия с сообщением</translation>
     </message>
@@ -1002,6 +1010,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>Ответ пропущен · проверьте оригинал</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>Сохранённый текст</translation>
@@ -3740,6 +3752,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>Ответ не отвечает заданным ограничениям вывода.</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>Модель попыталась дважды сообщить о ходе работы за один раунд. Сохранён первый отчёт.</translation>
     </message>
@@ -4632,6 +4648,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>Недопустимое описание вывода. Проверьте формат и ограничения.</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>Анализ проекта</translation>

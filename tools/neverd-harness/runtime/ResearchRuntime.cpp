@@ -172,6 +172,15 @@ bool ResearchRuntime::recoverChat(const Project &project,
       !reply.value("inherited").toBool() && !user["inherited"].toBool() &&
       user["context"].toArray().isEmpty() && tail["prompt"] == user["text"] &&
       !tail["answer"].toString().trimmed().isEmpty()) {
+    // Revalidate a declared answer before repairing a stale transcript.
+    // An old status, edited value or model assertion cannot certify it.
+    const auto delivery = ChatDelivery::parse(user["text"].toString());
+    if (!delivery ||
+        (delivery->active() && !delivery->accepts(tail["answer"].toString())))
+      return skip();
+    auto usage = reply["turnUsage"].toObject();
+    usage["delivery"] = delivery->active() ? "verified" : "unverified";
+    reply["turnUsage"] = usage;
     reply["text"] = tail["answer"];
     reply["status"] = "succeeded";
     messages.replace(messages.size() - 1, reply);
@@ -592,6 +601,13 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     error = tr("Compaction requires an idle text conversation.");
     return false;
   }
+  const auto delivery = plainChat && !options.CompactOnly
+                            ? ChatDelivery::parse(prompt)
+                            : std::optional<ChatDelivery>(ChatDelivery{});
+  if (!delivery) {
+    error = tr("Invalid output declaration. Check the format and constraints.");
+    return false;
+  }
   auto effective = profile;
   if (plainChat)
     effective.OutputTokens = profile.chatOutputLimit();
@@ -702,6 +718,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ModesRequested = false;
   Root = node(nullptr, 0, tr("Project analysis"), prompt);
   Root->TranscriptRunId = RunId;
+  Root->Delivery = *delivery;
   Root->ProjectDirectory = project.Directory;
   Root->OutputSchema = std::move(options.OutputSchema);
   Root->CompactOnly = options.CompactOnly;
@@ -772,6 +789,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     if (totals.Reasoning && !totals.ReasoningIncomplete)
       TurnUsage["reasoningTokens"] = totals.Reasoning;
     if (PlainTurn) {
+      if (!Root->DeliveryStatus.isEmpty() &&
+          (Root->DeliveryStatus == "mismatch" ||
+           (!cancelled && error.isEmpty() && resultStatus() == "succeeded")))
+        TurnUsage["delivery"] = Root->DeliveryStatus;
       if (!Root->RecoveryDetail.isEmpty())
         TurnUsage["recoveryDetail"] = Root->RecoveryDetail;
       if (!compactOnly() && (cancelled || !error.isEmpty()))

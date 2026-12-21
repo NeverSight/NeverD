@@ -789,6 +789,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>出力条件を検証済み</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>生成済み・未検証</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>メッセージの操作</translation>
     </message>
@@ -1002,6 +1010,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>返信を省略しました・原文を確認してください</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>保持された原文</translation>
@@ -3740,6 +3752,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>返信が指定された出力条件を満たしていません。</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>同じラウンドで進捗が再報告されたため、最初の報告を残して停止しました。</translation>
     </message>
@@ -4632,6 +4648,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>出力宣言が無効です。形式と条件を確認してください。</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>プロジェクトの解析</translation>

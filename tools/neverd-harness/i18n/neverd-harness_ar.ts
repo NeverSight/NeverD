@@ -789,6 +789,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>تم التحقق من قيود الإخراج</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>تم التوليد · لم يتم التحقق</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>إجراءات الرسالة</translation>
     </message>
@@ -1002,6 +1010,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>حُذف الرد من السياق · راجع الأصل</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>النص المحفوظ</translation>
@@ -3740,6 +3752,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>الرد لا يستوفي قيود الإخراج المحددة.</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>حاول النموذج الإبلاغ عن التقدم مرتين في جولة واحدة. تم الاحتفاظ بالتقرير الأول.</translation>
     </message>
@@ -4632,6 +4648,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>تعريف الإخراج غير صالح. راجع التنسيق والقيود.</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>تحليل المشروع</translation>

@@ -417,6 +417,22 @@ private slots:
     QTRY_VERIFY(usageText().isEmpty());
     QVERIFY(toggle->isVisible());
 
+    answer["status"] = "succeeded";
+    for (const auto &key : {QString("verified"), QString("unverified")}) {
+      auto usage = answer["turnUsage"].toMap();
+      usage["delivery"] = key;
+      answer["turnUsage"] = usage;
+      root->setProperty("messages", QVariantList{question, answer});
+      QTRY_VERIFY(visibleItem(list, "messageStatus"));
+      QTRY_COMPARE(
+          visibleItem(list, "messageStatus")->property("text").toString(),
+          key == "verified" ? QString("Output constraints verified")
+                            : QString("Generated · not verified"));
+    }
+    answer["edited"] = true;
+    root->setProperty("messages", QVariantList{question, answer});
+    QTRY_VERIFY(!visibleItem(list, "messageStatus"));
+
     // Interruptions can have both usage and a long, translated notice.
     list->setWidth(260);
     list->setProperty("allowQuote", true);

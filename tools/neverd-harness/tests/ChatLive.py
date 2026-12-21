@@ -635,7 +635,15 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 "current",
                 "both",
             )
-            retained = [g for g in context["groups"] if g.get("requestOnly")]
+            # Automatic retention can now save a complete pair instead of
+            # just its request. Keep the same request-only ablation: take
+            # only saved history, never the primary turn or a model answer.
+            retained = []
+            for g in context["groups"]:
+                if g.get("requestOnly"):
+                    retained.append(g)
+                elif (g["prompt"], g["answer"]) in history:
+                    retained.append(dict(g, requestOnly=True, answer="", items=g["items"][:1]))
             valid = (
                 row["status"] == "succeeded"
                 and row["text"].strip() == MARK
@@ -651,6 +659,8 @@ def trial(cli, version, model, service, name, server=None, prices=None):
                 # fixture only, leaving the requests retained by the application.
                 c.close()
                 context["groups"] = retained
+                # Rebuild the canonical historical wrappers on open.
+                context["profile"] = "synthetic"
                 context["checkpoint"] = replay.SUMMARY.replace("Keep BLUE-KITE", "Park notes")
                 context["usage"]["measured"] = False
                 context["usage"].pop("checkpointPreview", None)

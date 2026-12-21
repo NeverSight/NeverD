@@ -789,6 +789,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>已通過輸出限制檢查</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>已產生 · 未驗證</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>訊息操作</translation>
     </message>
@@ -1002,6 +1010,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>已略過回覆 · 請檢視原文</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>保留原文</translation>
@@ -3740,6 +3752,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>回覆不符合宣告的輸出限制。</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>模型在同一輪重複回報，已停止並保留首次報告。</translation>
     </message>
@@ -4632,6 +4648,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>輸出宣告無效。請檢查格式和限制。</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>專案分析</translation>

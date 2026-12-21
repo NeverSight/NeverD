@@ -18,6 +18,7 @@
 #include "runtime/AnswerSchema.h"
 #include "runtime/ArmFunctionModes.h"
 #include "runtime/BuiltinTools.h"
+#include "runtime/ChatDelivery.h"
 #include "runtime/EvidenceReview.h"
 #include "runtime/HarnessLoop.h"
 #include "runtime/LiteralCheck.h"
@@ -9783,6 +9784,55 @@ private slots:
     QVERIFY(p.deepSeekFamily() && !p.officialDeepSeek());
     QCOMPARE(p.validate(error), effort != "off");
   }
+  void declaredChatDelivery() {
+    const auto parse = [](const QString &json) {
+      return ChatDelivery::parse("```neverd-output\n" + json +
+                                 "\n```\nGive the result.");
+    };
+    auto plain = ChatDelivery::parse(u"An example: ```neverd-output");
+    QVERIFY(plain && !plain->active());
+    QVERIFY(!ChatDelivery::parse(u"```neverd-output\n{}"));
+    for (
+        auto bad :
+        {R"({})", R"({"format":"json"})",
+         R"({"format":"csv","columns":2,"columns":1})",
+         R"({"format":"csv","columns":1,"column":1,"range":{"from":1,"to":2}})",
+         R"({"format":"json","schema":{"type":"invalid"}})",
+         R"({"format":"csv","columns":1,"unknown":true})",
+         R"({"format":"fields","separator":"","range":{"from":1,"to":2}})",
+         R"({"format":"json","range":{"from":1,"to":2,"omit":[0]}})",
+         R"({"format":"json","range":{"from":1,"to":2,"omit":[2,2]}})",
+         R"({"format":"json","range":{"from":1,"to":2,"omit":[1,2]}})",
+         R"({"format":"json","range":{"from":1,"to":2147483648}})"})
+      QVERIFY2(!parse(bad), bad);
+    auto json = parse(
+        R"({"format":"json","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}})");
+    QVERIFY(json && json->active());
+    QVERIFY(json->accepts(R"({"id":7})"));
+    QVERIFY(!json->accepts(R"({"id":3,"id":4})"));
+    QVERIFY(!json->accepts(R"({"id":"7"})"));
+    QVERIFY(!json->accepts(R"({"id":7}[])"));
+    auto desc = parse(
+        R"({"format":"fields","separator":" | ","range":{"from":3,"to":-2,"omit":[2,0,-2]},"ending":"✓"})");
+    QVERIFY(desc && desc->accepts("3 | 1 | -1 | ✓"));
+    QVERIFY(!desc->accepts("3 | 1 | -1"));
+    QVERIFY(!desc->accepts("3 | 1|-1 | ✓"));
+    auto csv = parse(
+        R"({"format":"csv","columns":2,"column":1,"range":{"from":0,"to":1}})");
+    QVERIFY(csv && csv->accepts("\"a,\"\"b\",0\r\n\"a\nb\",1\r\n"));
+    QVERIFY(!csv->accepts("a,0\nb,0"));
+    QVERIFY(!csv->accepts("a,0\n\"b\"c,1"));
+    QVERIFY(!csv->accepts("a,0\n\"b,1"));
+    auto numbers = parse(R"({"format":"json","range":{"from":1,"to":3}})");
+    QVERIFY(numbers && numbers->accepts("[1,2,3]"));
+    for (auto text :
+         {"[3,2,1]", "[1,1,3]", "[1,2,3,4]", "[1,2.0,3]", "[1,true,3]"})
+      QVERIFY(!numbers->accepts(text));
+    auto large = parse(
+        R"({"format":"json","range":{"from":-2147483648,"to":2147483647}})");
+    QVERIFY(large && !large->accepts("[-2147483648]"));
+  }
+
   void textCutoffEffort_data() {
     QTest::addColumn<QString>("url");
     QTest::addColumn<QString>("model");
