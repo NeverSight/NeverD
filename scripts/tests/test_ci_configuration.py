@@ -648,6 +648,15 @@ find() { return 0; }
             with self.subTest(report=report):
                 self.assertLess(gui.index(f"build-gui/ci-diagnostics/{report},txt"), contracts)
 
+    def test_x11_gestures_share_the_private_desktop_launcher(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        for name in ("Verify native docking drags", "Verify native Quick Start lifecycle"):
+            with self.subTest(name=name):
+                step = self.workflow_step_containing(gui, name)
+                # Neither first window may race a separately started Openbox.
+                self.assertIn("xvfb-run -a", step)
+                self.assertIn("python tools/neverd-gui/tests/run_x11_desktop.py", step)
+
     def test_harness_chat_uses_three_native_runners_without_live_profiles(self):
         gui = WORKFLOW.with_name("gui.yml").read_text()
         self.assertIn("uses: ./.github/workflows/harness-chat.yml", gui)

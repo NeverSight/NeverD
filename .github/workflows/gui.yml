@@ -190,14 +190,11 @@ jobs:
           mkdir -p build-gui/ci-diagnostics
           set +e
           if [ '${{ runner.os }}' = Linux ]; then
-            xvfb-run -a -s '-screen 0 1920x1080x24' sh -c '
-              openbox > build-gui/ci-diagnostics/window-manager.txt 2>&1 &
-              manager=$!
-              trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
-              QT_QPA_PLATFORM=xcb build-gui/bin/neverd-gui-docking-tests \
-                -o build-gui/ci-diagnostics/native-docking.txt,txt
-            '
+            xvfb-run -a -s '-screen 0 1920x1080x24' \
+              python tools/neverd-gui/tests/run_x11_desktop.py \
+              build-gui/ci-diagnostics/window-manager.txt \
+              build-gui/bin/neverd-gui-docking-tests \
+              -o build-gui/ci-diagnostics/native-docking.txt,txt
           else
             NEVERD_SHORTCUT_CAPTURES=build-gui/ci-diagnostics/docking \
               build-gui/bin/neverd-gui-docking-tests \
@@ -300,13 +297,9 @@ jobs:
             -o build-gui/ci-diagnostics/native-quick-start.xml,xml)
           set +e
           if [ '${{ runner.os }}' = Linux ]; then
-            xvfb-run -a -s '-screen 0 1920x1080x24' bash -c '
-              openbox > build-gui/ci-diagnostics/quick-start-window-manager.txt 2>&1 &
-              manager=$!
-              trap "kill $manager 2>/dev/null || true" EXIT
-              python tools/neverd-gui/tests/wait_x11_window_manager.py "$manager" || exit $?
-              QT_QPA_PLATFORM=xcb "$@"
-            ' bash "${command[@]}"
+            xvfb-run -a -s '-screen 0 1920x1080x24' \
+              python tools/neverd-gui/tests/run_x11_desktop.py \
+              build-gui/ci-diagnostics/quick-start-window-manager.txt "${command[@]}"
           else
             "${command[@]}"
           fi
