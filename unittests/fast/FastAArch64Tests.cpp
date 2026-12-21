@@ -555,7 +555,7 @@ TEST(FastAArch64, LeavesTheSignedAndSavedLinkRegisterOut) {
   EXPECT_NE(Text.find("// Pointer signing is left out"), std::string::npos)
       << Text;
   const std::string Function = functionText(Text, "keeps");
-  EXPECT_NE(Function.find("keeps(uint64_t x0, uint64_t x1)"), std::string::npos)
+  EXPECT_NE(Function.find("keeps(uint32_t x0, uint64_t x1)"), std::string::npos)
       << Function;
   EXPECT_NE(Function.find("add_one(x0)"), std::string::npos) << Function;
   EXPECT_NE(Function.find("+ x1;"), std::string::npos) << Function;

@@ -260,6 +260,39 @@ std::vector<Disagreement> disagreements() {
         if (libc::isCStringParameter(Name, I) && !isPointer(Params[I].K))
           Note("string-param", "param " + std::to_string(I));
       }
+      // The letters the fast route reads what the machine passes for each
+      // parameter by answer for the GNU library on an LP64 target.
+      if (Variant == libc::LibCVariant::GNU &&
+          headerLibraryModel(Library) == DataModel::LP64)
+        if (const std::string_view Shapes =
+                libc::libcParameterShapes(Name, Variant);
+            !Shapes.empty()) {
+          if (Shapes.size() != Params.size())
+            Note("shapes-count",
+                 std::string(Shapes) + " vs " + std::to_string(Params.size()));
+          for (unsigned I = 0; I < Params.size() && I < Shapes.size(); ++I) {
+            const char Letter = Shapes[I];
+            const Shape &Is = Params[I];
+            const uint64_t Bytes = Letter == 'b'   ? 1
+                                   : Letter == 'h' ? 2
+                                   : Letter == 'i' ? 4
+                                   : Letter == 'l' ? 8
+                                                   : 0;
+            const bool Agrees =
+                Letter == '?' ||
+                (Bytes != 0 && Is.K == Kind::Integer && Is.Bytes == Bytes) ||
+                ((Letter == 's' || Letter == 'v' || Letter == 'p') &&
+                 Is.K == Kind::Pointer) ||
+                (Letter == 'c' && Is.K == Kind::FunctionPointer) ||
+                (Letter == 'F' && Is.K == Kind::Float &&
+                 (Is.Bytes == 4 || Is.Bytes == 8));
+            if (!Agrees)
+              Note("shapes", std::string(Shapes) + " at " + std::to_string(I) +
+                                 ": kind " +
+                                 std::to_string(static_cast<int>(Is.K)) +
+                                 " of " + std::to_string(Is.Bytes));
+          }
+        }
       if (Function.Variadic)
         if (const unsigned Fixed = libc::varArgFixedCount(Name, Variant);
             Fixed && Fixed != Params.size())

@@ -19,6 +19,7 @@ from ChatEffortTasks import (  # noqa: E402
     CROSS_TASKS,
     HIGH_TASKS,
     HISTORY_TASKS,
+    LOCAL_TASKS,
     PAIRED_TASKS,
     SELECTIVE_TASKS,
     TASKS,
@@ -240,10 +241,24 @@ def compare_methods(outputs, digest, evidence):
     return agree and live.answer_digest(value) == digest
 
 
+def stable_output(result):
+    if (
+        result.get("repeated") is True
+        and result.get("exit_code") == 0
+        and not result.get("error")
+        and not result.get("isError")
+        and not result.get("error_code")
+        and not result.get("cancelled")
+    ):
+        return result.get("stdout", "").strip()
+    return ""
+
+
 def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
-    # Only a successful, replayed result that reached the model BEFORE
-    # its answer can support the grade. A repeatable wrong formula still
-    # fails the separate visible-answer oracle. Never export code or stdout.
+    # A review needs both receipts on the wire. In the single-generation
+    # trial the model commits its answer BEFORE either program runs.
+    # Check both locally; never export code, answers or stdout.
+    local = cross == "local"
     pending, sent, seen = set(), {}, set()
     repeated = 0
     matched = False
@@ -252,6 +267,7 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
     phases, checks = [], []
     outputs = {"direct": [], "complement": []}
     blocked = 0
+    offered = False
     for event in events:
         kind = event["kind"]
         if kind == "model_request":
@@ -259,11 +275,12 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
             tools = request.get("tools", [])
             phase = event["effort"].get("calculationPhase")
             phases.append(phase)
-            offered = not guarded or phase in ("compute", "repair", "direct", "complement")
+            offered = not guarded or phase in ("compute", "repair", "direct", "complement", "local_pair")
             live.check(bool(event["effort"].get("verifyCalculation")) == offered)
             if offered:
                 live.check([t["name"] for t in tools] == ["verify_calculation"])
-                live.check(set(tools[0]["parameters"]["properties"]) == {"code"})
+                schema = {"code", "complement", "answer"} if local else {"code"}
+                live.check(set(tools[0]["parameters"]["properties"]) == schema)
             else:
                 live.check(not tools)
             # Count only the unchanged opening context, not new calls,
@@ -298,10 +315,11 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
                     live.check(json.loads(item["output"]) == sent.pop(item["call_id"]))
             live.check(not sent)
         elif kind == "tool_request":
-            live.check(
-                not guarded or phases[-1] in ("compute", "repair", "direct", "complement")
-            )
+            live.check(offered)
             live.check(event["tool"] == "verify_calculation")
+            if local:
+                args = event["arguments"]
+                live.check(not seen and live.answer_digest(args["answer"]) == digest)
             key = event["callId"]
             live.check(key and key not in seen)
             seen.add(key)
@@ -310,17 +328,17 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
             key = event["callId"]
             live.check(event["tool"] == "verify_calculation" and key in pending)
             pending.remove(key)
-            result = sent[key] = event["result"]
+            result = event["result"]
             blocked += result.get("blocked") is True
-            ok = (
-                result.get("repeated") is True
-                and result.get("exit_code") == 0
-                and not result.get("error")
-                and not result.get("isError")
-                and not result.get("error_code")
-                and not result.get("cancelled")
-                and bool(result.get("stdout", "").strip())
-            )
+            if local:
+                for method in outputs:
+                    outputs[method].append(stable_output(result.get(method, {})))
+                repeated += all(values[0] for values in outputs.values())
+                if repeated:
+                    live.check(args["code"].strip() != args["complement"].strip())
+                continue
+            sent[key] = result
+            ok = bool(stable_output(result))
             repeated += ok
             if cross:
                 outputs[phases[-1]].append(result["stdout"].strip() if ok else "")
@@ -334,7 +352,10 @@ def verify_calculation(events, digest, evidence, *, guarded=False, cross=False):
     live.check(not pending and not sent and len(seen) == evidence["otherTools"])
     if guarded:
         if cross:
-            live.check(phases in (["direct"], ["direct", "complement", "reconcile"]))
+            if local:
+                live.check(phases == ["local_pair"] and not replay_bytes)
+            else:
+                live.check(phases in (["direct"], ["direct", "complement", "reconcile"]))
             matched = compare_methods(outputs, digest, evidence)
         else:
             live.check(phases[0] == "compute")
@@ -525,7 +546,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         verify_calculation(
             events, digest, evidence,
             guarded=c.effort_budget.get("guardCalculation", False),
-            cross=c.effort_budget.get("crossCalculation", False),
+            cross="local" if c.effort_budget.get("localCalculation")
+            else c.effort_budget.get("crossCalculation", False),
         )
         evidence["followupInput"] = sum(p["input"] for p in posts[1:])
     # Export no provider bodies, tool text, paths, call IDs or project data.
@@ -775,6 +797,8 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
         if cross:
             live.check(gains is not None)
             choice["crossCalculation"] = True
+            if cross == "local":
+                choice["localCalculation"] = True
     else:
         live.check(mode in ("native", "verify"))
         choice = (
@@ -801,7 +825,9 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         try:
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
-                if cross:
+                if cross == "local":
+                    check_local(cli, model, server, route)
+                elif cross:
                     check_cross(cli, model, server, route)
                 if history is not None:
                     return fit_calculation(cli, model, server, route, savings, *history)
@@ -995,6 +1021,58 @@ def check_cross(cli, model, server, route):
     live.check("fixture-private-review-error" not in json.dumps(failed))
 
 
+def check_local(cli, model, server, route):
+    policy = trial_policy(
+        model, route, "auto", CAP - 1, guarded=True,
+        gains=dict(count=CAP - 1, arithmetic=CAP - 1), cross="local",
+    )
+    task = Task("probe-local", (Turn("How many integers n satisfy 2 < n < 8?", "5"),))
+    for direct, other, answer, complete, agrees, verified in (
+        ("x=5;print(x)", "print(7,2)", "5", True, True, True),
+        ("print(4)", "print(7,2)", "5", True, False, False),
+        ("print(4)", "print(7,3)", "4", True, True, True),
+        ("print(5)", "print(7,2)", "4", True, True, False),
+        ("print(5)", "print(5)", "5", False, False, False),
+        ("print(5)", "print(5,0)", "5", False, False, False),
+        ("x=5;print(x)", "print(x+2,2)", "5", False, False, False),
+        ("print(1//0)", "print(7,2)", "5", False, False, False),
+    ):
+        server.requests, server.times = [], []
+        server.plan = [mock_call(
+            "pair", "verify_calculation", code=direct, complement=other, answer=answer
+        )]
+        (row,) = trial(cli, model, task, "auto", server, policy=policy)
+        live.check(row["requests"] == len(server.requests) == row["calculations"] == 1)
+        live.check(not row["followupInput"] and not row["replayBytes"])
+        live.check(row["crossComplete"] == complete and row["crossAgree"] == agrees)
+        live.check(row["calculationBlocked"] == int(direct == other))
+        live.check(row["verified"] == verified and row["answerCorrect"] == (answer == "5"))
+        live.check(row["correct"] == (verified and answer == "5"))
+
+    server.requests, server.times = [], []
+    server.plan = [replay.protocol_reply("responses", "5")]
+    (guess,) = trial(cli, model, task, "auto", server, policy=policy)
+    live.check(guess["answerCorrect"] and not guess["correct"])
+    live.check(guess["requests"] == 1 and not guess["calculations"])
+
+    # A provider failure, a malformed answer or extra calls cannot buy a
+    # second generation. In particular, never fall back to program stdout.
+    call = mock_call("bad", "verify_calculation", code="print(5)", complement="print(7,2)")
+    malformed = mock_call(
+        "nondecimal", "verify_calculation", code="print(5)", complement="print(7,2)", answer="7-2"
+    )
+    valid = mock_call(
+        "ok", "verify_calculation", code="print(5)", complement="print(7,2)", answer="5"
+    )
+    batch = dict(valid, output=valid["output"] + call["output"])
+    for reply in (call, malformed, batch, replay.BUSY):
+        server.requests, server.times = [], []
+        server.plan = [reply]
+        (failed,) = trial(cli, model, task, "auto", server, policy=policy, keep_incomplete=True)
+        live.check(failed["usageIssue"] == "no_answer_after_request")
+        live.check(failed["requests"] == len(server.requests) == 1 and not failed["correct"])
+
+
 def fit_calculation(cli, model, server, route, savings, path, identity):
     """Reclassify the old, ungated guard experiment on loopback before billing."""
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
@@ -1058,9 +1136,17 @@ def fit_calculation(cli, model, server, route, savings, path, identity):
     return gains
 
 
+def trial_tasks(selective, cross):
+    if cross == "local":
+        return LOCAL_TASKS
+    if cross:
+        return CROSS_TASKS
+    return SELECTIVE_TASKS if selective else TRIAL_TASKS
+
+
 def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross=False):
     selective = savings is not None
-    tasks = CROSS_TASKS if cross else SELECTIVE_TASKS if selective else TRIAL_TASKS
+    tasks = trial_tasks(selective, cross)
     modes = ("baseline", "auto") if selective else TRIAL_MODES
     plan = paired_schedule(rounds, tasks) if selective else trial_schedule(rounds)
     expected = [
@@ -1167,9 +1253,15 @@ def trial_report(rows, rounds, savings=None, *, guarded=False, gains=None, cross
             live.check(row["correct"] == (row["answerCorrect"] and row["verified"]))
             if affected and verify:
                 if cross:
-                    live.check(guarded and opening.get("calculationPhase") == "direct")
+                    local = cross == "local"
+                    phase = "local_pair" if local else "direct"
+                    live.check(guarded and opening.get("calculationPhase") == phase)
+                    if local:
+                        live.check(row["requests"] == 1 and row["calculations"] <= 1)
+                        live.check(not row["followupInput"] and not row["replayBytes"])
                     live.check(not row["verified"] or row["crossAgree"])
-                    live.check(not row["crossAgree"] or row["crossComplete"] and row["repeated"] == 2)
+                    live.check(not row["crossAgree"] or row["crossComplete"])
+                    live.check(not row["crossComplete"] or row["repeated"] == (1 if local else 2))
                 else:
                     live.check((opening.get("calculationPhase") == "compute") == guarded)
                 live.check(
@@ -1303,6 +1395,11 @@ def check_trial_guards(cli, model, server, route):
         ) == "high"
     assert run("verify", text=count, calculationGains={}, **selective) == "high"
     assert run("verify", text=count, crossCalculation=True, guardCalculation=True, **selective) == "high"
+    for bad in (dict(localCalculation=True), dict(crossCalculation=True, localCalculation="yes")):
+        assert run(
+            "verify", text=count, guardCalculation=True,
+            calculationGains=dict(count=800, arithmetic=800), **selective, **bad,
+        ) == "high"
     assert run(
         "verify", text=count, crossCalculation="yes", guardCalculation=True,
         calculationGains=dict(count=800, arithmetic=800), **selective,
@@ -1688,13 +1785,17 @@ def self_test(cli):
     check_calculation_gains()
     trial_preflight(cli)
     trial_preflight(cli, savings=CAP - 1)
-    trial_preflight(cli, savings=CAP - 1, guarded=True, cross=True)
-    assert sum(len(t.turns) for t in CROSS_TASKS) == 32
-    assert len({t.name for t in CROSS_TASKS}) == len(CROSS_TASKS)
-    assert {t.name for t in CROSS_TASKS}.isdisjoint(t.name for t in SELECTIVE_TASKS)
-    assert {u.prompt for t in CROSS_TASKS for u in t.turns}.isdisjoint(
-        u.prompt for t in SELECTIVE_TASKS for u in t.turns
-    )
+    previous = SELECTIVE_TASKS
+    for method in ("blind", "local"):
+        trial_preflight(cli, savings=CAP - 1, guarded=True, cross=method)
+        fresh = trial_tasks(True, method)
+        assert sum(len(t.turns) for t in fresh) == 32
+        assert len({t.name for t in fresh}) == len(fresh)
+        assert {t.name for t in fresh}.isdisjoint(t.name for t in previous)
+        assert {u.prompt for t in fresh for u in t.turns}.isdisjoint(
+            u.prompt for t in previous for u in t.turns
+        )
+        previous += fresh
     assert Counter((t.name, m, s) for t, m, s, _ in trial_schedule(3)) == Counter(
         (t.name, m, s) for t in TRIAL_TASKS for m in TRIAL_MODES for s in range(3)
     )
@@ -2119,10 +2220,20 @@ def main():
         type=Path,
         help="with --guard-calculation: forecast gains from a prior ungated guarded JSONL",
     )
-    parser.add_argument(
+    methods = parser.add_mutually_exclusive_group()
+    methods.add_argument(
         "--cross-check-calculation",
-        action="store_true",
+        dest="cross",
+        action="store_const",
+        const="blind",
         help="with --calculation-history: compare blind direct and complement counts on fresh tasks",
+    )
+    methods.add_argument(
+        "--local-cross-check",
+        dest="cross",
+        action="store_const",
+        const="local",
+        help="with --calculation-history: generate both programs and an answer in one request",
     )
     args = parser.parse_args()
     if not __debug__:
@@ -2136,9 +2247,10 @@ def main():
         parser.error("--guard-calculation requires --selective-verification")
     if args.calculation_history and not args.guard_calculation:
         parser.error("--calculation-history requires --guard-calculation")
-    cross = args.cross_check_calculation
+    cross = args.cross
     if cross and not args.calculation_history:
-        parser.error("--cross-check-calculation requires --calculation-history")
+        flag = "--local-cross-check" if cross == "local" else "--cross-check-calculation"
+        parser.error(f"{flag} requires --calculation-history")
     calculator = args.budget_trials or savings is not None
     if savings is not None and not (
         args.live
@@ -2211,7 +2323,7 @@ def main():
             )
         except (ValueError, OSError, KeyError, TypeError, IndexError) as exc:
             parser.error(f"Offline check failed: {exc}; check the CLI, calculator and effort support")
-        tasks = CROSS_TASKS if cross else TRIAL_TASKS if args.budget_trials else SELECTIVE_TASKS
+        tasks = trial_tasks(savings is not None, cross)
         plan = (
             trial_schedule(args.paired_rounds)
             if args.budget_trials

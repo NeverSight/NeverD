@@ -249,6 +249,12 @@ QString excerpt(const QString &text, qsizetype limit) {
 }
 } // namespace
 
+bool HarnessLoop::localCalculationTrial() const {
+  return scopedBudget(Profile,
+                      "NEVERD_HARNESS_CHAT_COMPUTE_ONLY")["localCalculation"] ==
+         true;
+}
+
 HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   TurnProfile turn{Profile, {}, {}};
   if (TextFollowups || RequestedShorterReply) {
@@ -304,6 +310,10 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
         if (policy.contains("crossCalculation") &&
             (!forecast || policy["crossCalculation"] != true))
           return result;
+        if (policy.contains("localCalculation") &&
+            (policy["crossCalculation"] != true ||
+             policy["localCalculation"] != true))
+          return result;
         if (forecast && policy["guardCalculation"] != true)
           return result;
         if (policy.contains("guardCalculation") &&
@@ -332,6 +342,7 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             }
             result.CalculationForecast = gains[result.CalculationClass].toInt();
             result.CrossCalculation = policy["crossCalculation"] == true;
+            result.LocalCalculation = policy["localCalculation"] == true;
           }
         }
         result.VerifyCalculation = true;

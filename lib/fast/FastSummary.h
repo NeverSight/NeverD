@@ -101,10 +101,71 @@ inline void setStackArgumentBytes(ArgumentShape &Shape, unsigned K,
   Shape.StackWidths |= uint64_t(Code) << (2 * K);
 }
 
+/// What a function does with the integer argument register at one
+/// position, as far as a caller that passes a value there can tell: its own
+/// body read together with what the functions it passes the register on to
+/// do with it. A caller's own parameter that it only passes on is read as
+/// the callee reads it.
+struct ParameterFact {
+  /// How memory is reached through the register: a bit for each way seen.
+  enum : uint8_t {
+    /// A byte is read or written at an address counted from it and from
+    /// nothing else.
+    ReadsByte = 1,
+    /// Memory is reached through it in a way a plain pointer to bytes is
+    /// not used: more than a byte wide, or at an address that adds another
+    /// argument to it.
+    ReadsOther = 2,
+    /// An imported routine of the C library takes it as a string.
+    IsString = 4,
+    /// Memory is reached at it itself or a number of bytes from it.
+    IsBase = 8,
+    /// It is added to an address of the image: an index into what lies
+    /// there.
+    IsIndex = 16,
+    /// An imported routine of the C library takes it as a pointer to
+    /// anything, as `free` and `memcpy` do.
+    IsPointer = 32,
+  };
+  /// The low bytes of the register that are read, where no more are: 1 for
+  /// one, 2 for two and 3 for four; zero for the whole register, and where
+  /// nothing is known.
+  uint8_t Low : 2;
+  uint8_t Uses : 6;
+  constexpr ParameterFact() : Low(0), Uses(0) {}
+  constexpr ParameterFact(unsigned Bytes, unsigned Uses)
+      : Low(static_cast<uint8_t>(Bytes == 4   ? 3
+                                 : Bytes <= 2 ? Bytes
+                                              : 0)),
+        Uses(static_cast<uint8_t>(Uses)) {}
+  /// 1, 2 or 4, or zero for the whole register.
+  constexpr unsigned bytes() const { return Low == 3 ? 4 : Low; }
+  bool operator==(const ParameterFact &Other) const {
+    return Low == Other.Low && Uses == Other.Uses;
+  }
+};
+
+/// The integer argument positions a function's ParameterFacts cover.
+inline constexpr unsigned kParameterFacts = 8;
+using ParameterFacts = std::array<ParameterFact, kParameterFacts>;
+
+/// A whole integer argument register a function passes on, at a call or a
+/// jump to a destination whose facts are still to come, as it was passed
+/// it: the destination, whether it is a slot, the position the function was
+/// passed the register at and the position it passes it on at.
+struct ParameterPass {
+  va_t Target;
+  bool ThroughSlot;
+  uint8_t From;
+  uint8_t To;
+};
+
 struct CalleeFacts {
   /// The arguments it takes, when ArgumentsKnown: a stub of an import
   /// nothing is known of has facts without them.
   ArgumentShape Arguments;
+  /// What it does with each integer argument register it takes.
+  ParameterFacts Parameters{};
   bool ArgumentsKnown = true;
   /// Whether Arguments.ResultAddress was read from the callee's own body.
   /// Where it was not, a caller that sets the register for the call and
