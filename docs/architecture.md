@@ -18185,6 +18185,30 @@ x`: C would move a pointer to a slot wider than a byte by whole slots, takes
 no bits of a pointer, and a pointer of a 64-bit host does not wrap where a
 32-bit machine's address does.
 
+What a frame slot was just given is read as the slot. Code compiled without
+optimization stores each value in its variable's slot and reads it from
+there, and the text follows it: after `local_c = rdi + 5;` the block reads
+`local_c` wherever it uses that value, until a store overlaps the slot or
+the block ends. The value is stored whole in a slot the text declares as
+one variable of that width, and is a call's result, a read of memory or a
+computed value; a register's own name reads better than a copy's, so a
+register is read as a slot only where it is a parameter the function keeps
+in one. A call, or a store through a pointer, changes no variable of a
+function that makes no value of an address of its frame. In one that
+computes with such an address, stores it, passes it or keeps it in a
+register from block to block, either ends what every slot held. A call
+whose result the next statement stores whole in such a slot, and that
+nothing reads but from the slot, is the assignment the source wrote,
+`local_c = g(local_1c);`, with no name in between. It is not where the
+code read something between the call and the store that the store may
+change, and uses it after both: the slot itself, or where an address of
+the frame is a value, anything read through a pointer. The text names such
+a read after the assignment, which would then have changed it. A call
+written in the block's test is written after the rest of the block, so
+where it may change a slot its own arguments are read as the values they
+are. `fast::limits::kMaxHeldSlots` bounds the slots of one block read this
+way at one time.
+
 A block that only returns is written again wherever a jump would go to it,
 with the returned value itself where the jumping block computes it, and a
 block nothing then reaches is not written. A block that runs straight on to

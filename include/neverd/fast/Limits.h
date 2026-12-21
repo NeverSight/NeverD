@@ -254,6 +254,10 @@ inline constexpr unsigned kMaxCallTestNodes = 16;
 /// is counted from. An address of more says nothing of any.
 inline constexpr unsigned kMaxAddressTerms = 8;
 
+/// Frame slots of one block whose just stored values the text reads as the
+/// slots at one time. A value stored past that many is read as itself.
+inline constexpr unsigned kMaxHeldSlots = 64;
+
 /// Values of the test a loop's last block ends with that are said again
 /// over what the loop's head is entered with, for the line that opens the
 /// loop to carry the test; and values of what a block before the loop
