@@ -12,6 +12,7 @@
 #include "FastFlow.h"
 
 #include "neverd/fast/Limits.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -146,6 +147,35 @@ ArgumentShape FunctionFlow::arguments(const Statement &S) const {
         Shape.Skipped |= uint8_t(1) << I;
   sharedArgumentPositions(Registers, Shape);
   return Shape;
+}
+
+bool FunctionFlow::moved(Value V, uint32_t Cell, uint32_t Id,
+                         uint64_t Bit) const {
+  // As many terms of the sum as of one an address is.
+  for (unsigned Looked = 0; Looked != limits::kMaxAddressTerms; ++Looked) {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Entry)
+      return N.A == Cell && N.B == Id;
+    if (N.Kind != ValueKind::Operation || N.B == NoValue ||
+        (N.Opcode != NdOp::INT_ADD && N.Opcode != NdOp::INT_SUB))
+      return false;
+    // The one side that reads the cell is where it is a term; taken from
+    // something, or on both sides, it is none.
+    const bool InA = (Leaves[N.A] & Bit) != 0;
+    const bool InB = (Leaves[N.B] & Bit) != 0;
+    if (InA == InB || (InB && N.Opcode == NdOp::INT_SUB))
+      return false;
+    // Added to an address of the image it was an index into what lies
+    // there, and the sum is that address.
+    if (const Value Other = InA ? N.B : N.A;
+        Values.isConstant(Other) &&
+        (Values.node(Other).Aux != ValueGraph::NotAddress ||
+         (Image && Image->containsVA(Values.constantBits(Other)) &&
+          !Image->containsVA(0))))
+      return false;
+    V = InA ? N.A : N.B;
+  }
+  return false;
 }
 
 uint16_t FunctionFlow::listed(const Statement &S) const {
@@ -1380,6 +1410,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // the cells it reads.
   const size_t Nodes = Values.size();
   Leaves.assign(Nodes, 0);
+  LoadLeaves = 0;
   for (Value V = 1; V < Nodes; ++V) {
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
@@ -1398,6 +1429,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
       break;
     case ValueKind::Load:
       Leaves[V] = Leaves[N.A];
+      LoadLeaves |= Leaves[N.A];
       break;
     case ValueKind::Operation:
       Leaves[V] = Leaves[N.A] | Leaves[N.B] | Leaves[N.C];
@@ -1422,12 +1454,20 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // the same order, before projecting call clobbers onto the full set.
   const size_t Blocks = Graph.Blocks.size();
   Writes.assign(Blocks, 0);
+  Rebinds.assign(Blocks, 0);
+  Reassigns.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order) {
-    uint64_t Written = 0;
+    uint64_t Written = 0, Moved = 0;
     for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
-      if (const unsigned Index = track(Out.Cell); Index < 64)
-        Written |= uint64_t(1) << Index;
+      if (const unsigned Index = track(Out.Cell); Index < 64) {
+        const uint64_t Bit = uint64_t(1) << Index;
+        Written |= Bit;
+        // Few are made from what the cell itself held.
+        if ((Leaves[Out.V] & Bit) && moved(Out.V, Out.Cell, Id, Bit))
+          Moved |= Bit;
+      }
     Writes[Id] = Written;
+    Rebinds[Id] = Reassigns[Id] = Written & ~Moved;
   }
 
   // By block: the tracked cells that hold, where it ends, what a call left.
@@ -1448,6 +1488,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   Last.assign(Blocks, 0);
   for (uint32_t Id : Graph.Order) {
     CallWrites[Id] = LeftByCalls(Body.Blocks[Id]);
+    Rebinds[Id] |= CallWrites[Id];
     bool Followed = false;
     Graph.forEachSuccessor(Graph.Blocks[Id],
                            [&](uint32_t) { Followed = true; });
@@ -1458,6 +1499,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   }
   WrittenOut.assign(Blocks, 0);
   WrittenIn.assign(Blocks, 0);
+  KeptIn.assign(Blocks, 0);
+  KeptOut.assign(Blocks, 0);
   // Written on some path: forward, to a fixed point. A call writes the
   // cells its convention returns results in. While the facts of later
   // functions are to come, also the cells a path may have written or lost
@@ -1507,11 +1550,12 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   propagate</*Forward=*/true>(Graph, [&](uint32_t Id) {
     const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
     const bool Root = Id == Graph.Entry || Preds.empty();
-    uint64_t In = 0, Lost = 0;
+    uint64_t In = 0, Lost = 0, Kept = 0;
     bool Integer = false, Float = !Root;
     uint16_t Set = Root ? 0 : 0xffff, Untouched = Set;
     for (uint32_t Pred : Preds) {
       In |= WrittenOut[Pred];
+      Kept |= KeptOut[Pred];
       if (Later)
         Lost |= ChangedOut[Pred];
       Integer |= IntegerUnread[Pred] != 0;
@@ -1522,6 +1566,11 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     WrittenIn[Id] = In;
     SetIn[Id] = Set;
     UnreadIn[Id] = Untouched;
+    // What the block the function starts with leaves is what the others
+    // are asked about: it leaves every cell as that.
+    const uint64_t Stays =
+        Id == Graph.Entry ? ~uint64_t(0) : Kept & ~Rebinds[Id];
+    KeptIn[Id] = Kept;
 
     // Only the outputs can affect a successor.
     const BlockBody &B = Body.Blocks[Id];
@@ -1533,8 +1582,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
         (Untouched & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
     bool Changed = Out != WrittenOut[Id] || IntResult != IntegerUnread[Id] ||
                    FloatResult != FloatUnread[Id] || Assigned != SetOut[Id] ||
-                   Fresh != UnreadOut[Id];
+                   Fresh != UnreadOut[Id] || Stays != KeptOut[Id];
     WrittenOut[Id] = Out;
+    KeptOut[Id] = Stays;
     IntegerUnread[Id] = IntResult;
     FloatUnread[Id] = FloatResult;
     SetOut[Id] = Assigned;

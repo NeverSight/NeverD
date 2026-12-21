@@ -352,10 +352,42 @@ def transfer_tasks():
     )
 
 
+def blind_tasks(draw):
+    # A new draw changes the actual payloads, not just the trial identifiers.
+    # Never distribute the organizer's plan or answer keys with a public roster.
+    scripts = (
+        ("en", "Gate A: {a}. Gate B: {b}. Reply OK only.", "A changes to {c}. Give only the codes for B then A, joined by /."),
+        ("zh", "甲门编号为 {a}，乙门为 {b}。只回复 OK。", "甲门改成 {c}。按乙、甲顺序只写两个编号，中间用半角 / 分隔。"),
+        ("zh-TW", "甲門代碼是 {a}，乙門是 {b}。只回覆 OK。", "甲門改為 {c}。依乙、甲順序只寫兩個代碼，中間用半形 / 分隔。"),
+        ("de", "Tor A: {a}. Tor B: {b}. Antworte nur OK.", "A wird zu {c}. Gib nur die Codes für B und dann A mit / dazwischen aus."),
+        ("es", "Puerta A: {a}. Puerta B: {b}. Responde solo OK.", "A cambia a {c}. Da solo los códigos de B y luego A separados por /."),
+        ("fr", "Porte A : {a}. Porte B : {b}. Répondez seulement OK.", "A devient {c}. Donnez uniquement les codes de B puis A séparés par /."),
+        ("it", "Porta A: {a}. Porta B: {b}. Rispondi solo OK.", "A diventa {c}. Scrivi solo i codici di B e poi A separati da /."),
+        ("ja", "門Aは {a}、門Bは {b}。OK とだけ答えてください。", "Aは {c} に変更。B、Aの順でコードだけを半角 / で区切ってください。"),
+        ("ko", "A 출입구: {a}. B 출입구: {b}. OK로만 답하세요.", "A가 {c}로 바뀝니다. B와 A의 코드를 이 순서로 / 로 구분해 코드만 쓰세요."),
+        ("ru", "Ворота A: {a}. Ворота B: {b}. Ответьте только OK.", "Код A изменён на {c}. Напишите только коды B и A в таком порядке через /."),
+        ("ar", "رمز البوابة A هو {a} ورمز B هو {b}. أجب فقط بـ OK.", "تغيّر رمز A إلى {c}. اكتب فقط رمز B ثم رمز A وافصل بينهما بـ /."),
+    )
+    for lang, opening, followup in scripts:
+        a, b, c = (digest([draw, lang, i])[:8].upper() for i in range(3))
+        if len({a, b, c}) != 3:
+            raise ValueError("ambiguous draw")
+        steps = [("ask", opening.format(a=a, b=b), "OK"),
+                 ("reopen", followup.format(c=c), f"{b}/{c}")]
+        (task,) = render({f"gates-{lang}": steps})
+        yield dict(task, language=lang)
+
+
 REGRESSION = "dialogue-holdout-v3"
 FRESH = "dialogue-holdout-v4"
 TRANSFER = "dialogue-holdout-v5"
+BLIND = score.BLIND_SUITE
 PANELS = {
+    BLIND: (
+        lambda: blind_tasks("template"),
+        "dialogue-v6/f32b36",
+        "62ecff43341972fd6131279013e4b2550fcffeab248c91655bc2d5fad0b39be5",
+    ),
     TRANSFER: (
         transfer_tasks,
         "dialogue-v5/aa74f2",

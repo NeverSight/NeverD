@@ -251,7 +251,13 @@ private:
   /// whose result no later block is handed. It is written where the test
   /// reads it. NoStatement for a block with no such call.
   uint32_t callInTest(uint32_t Block) const;
-  /// The calls written in the tests of the block being written.
+  /// The call of \p Block whose integer result the return the block ends
+  /// with gives back, read once among constants and registers: the
+  /// statement right before the return. It is written in the return, as
+  /// `return f(x);`. NoStatement for a block with no such call.
+  uint32_t callInReturn(uint32_t Block) const;
+  /// The calls written in the tests of the block being written, and in
+  /// the return it ends with.
   llvm::SmallVector<uint32_t, 4> CallsInTests;
   /// Writes the first \p Count tests of \p Whole as one condition, or its
   /// negation.
@@ -442,6 +448,16 @@ private:
   /// itself or a number of bytes from it, and not only by the byte, so it
   /// is the address of a record of which nothing else is known.
   llvm::SmallVector<uint32_t, 8> RecordPointers;
+  /// Of those, the registers the heading itself declares a pointer, not a
+  /// slot it keeps one in: what the text assigns them it assigns as the
+  /// pointer they are.
+  llvm::SmallVector<uint32_t, 8> PointerRegisters;
+  /// Whether a slot of the function's own holds a pointer to bytes
+  /// (SlotUse::Pointer), as a parameter's slot may.
+  bool SlotPointers = false;
+  /// The statements that store a value as wide as an address in a slot of
+  /// the frame.
+  std::vector<uint32_t> SlotStores;
   /// What the function reads and writes through an address that is no
   /// frame slot's: each address with the bytes of the access.
   std::vector<std::pair<Value, uint8_t>> Dereferences;

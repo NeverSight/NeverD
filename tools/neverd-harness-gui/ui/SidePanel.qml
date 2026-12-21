@@ -129,7 +129,7 @@ Surface {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceSmall
-            Icon { name: "folder"; color: Theme.draftInk }
+            Icon { name: "folder"; color: Theme.folderInk }
             Label {
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
@@ -243,12 +243,13 @@ Surface {
                     hint: pathCopied.running ? qsTranslate("ChatTranscript", "Copied")
                                              : qsTranslate("ChatTranscript", "Copy") + " · " + panel.directory
                     enabled: !!panel.directory
-                    onClicked: { projectTree.tools.copyText(panel.directory); pathCopied.restart() }
+                    MarkdownDocument { id: pathClipboard }
+                    onClicked: { pathClipboard.copyText(panel.directory); pathCopied.restart() }
                     Timer { id: pathCopied; interval: 1500 }
                 }
                 ActionButton {
                     glyph: "open"
-                    glyphColor: Theme.draftInk
+                    glyphColor: Theme.folderInk
                     hint: qsTr("Open folder")
                     enabled: !!panel.directory
                     onClicked: panel.backend.showProjectFolder()

@@ -3,7 +3,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-Dialog {
+SheetDialog {
     id: dialog
     required property var backend
     property var protocols: ["responses", "messages", "chat-completions"]
@@ -37,7 +37,6 @@ Dialog {
                                            && Number(outputSize.text) < Number(contextSize.text)
     readonly property bool contextReady: !followLimit.checked || verifiedLimit || (usingDefaults && !checkingLimit)
     modal: true
-    anchors.centerIn: parent
     Overlay.modal: ModalDim {}
     width: Math.min(Math.max(640, Theme.baseMetrics.height * 28), parent.width - 48)
     height: Math.min(implicitHeight, parent.height - 48)
@@ -45,7 +44,11 @@ Dialog {
     bottomPadding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: SheetHeading { glyph: "options"; text: qsTr("Model and analysis settings") }
+    header: SheetHeading {
+        objectName: "modelSettingsHeading"
+        glyph: "options"
+        text: qsTr("Model and analysis settings")
+    }
     function values() {
         return {protocol: selectedProtocol, url: endpoint.text.trim(), model: modelName.text.trim(),
             contextTokens: Number(contextSize.text), followModelContext: followLimit.checked,

@@ -39,7 +39,12 @@ def fixture(server, name, prepare, expected, started, release, warmups):
     # controls ordering without relying on the speed of a CI host.
     class Replies(list):
         def __getitem__(self, index):
-            if prepare and index == warmups and name in ("correction", "cancel"):
+            # The optional routing POST has its own cap and ledger. Don't
+            # advance the response/summary script when it appears.
+            if server.requests[index].get("max_output_tokens", 0) == 128:
+                self.insert(index, live.replay.protocol_reply("responses", "medium"))
+                return super().__getitem__(index)
+            if prepare and super().__getitem__(index) is self.preview and name in ("correction", "cancel"):
                 started.set()
                 release.wait(10)
             return super().__getitem__(index)
@@ -57,12 +62,14 @@ def fixture(server, name, prepare, expected, started, release, warmups):
         live.replay.protocol_reply("responses", text, tokens=8500 if i < warmups else 112)
         for i, text in enumerate(replies)
     )
+    server.plan.preview = list.__getitem__(server.plan, warmups) if prepare else None
     server.requests, server.times = [], []
 
 
 def trial(cli, pin, model, server, prices, name, delay, policy):
-    live.check(policy in studies.JOIN_POLICIES)
-    prepare = policy != "foreground"
+    live.check(policy in (*studies.JOIN_POLICIES, *studies.POLICY_GRID))
+    routing, _, summary_policy = policy.rpartition("/")
+    prepare = summary_policy != "foreground"
     started, release = threading.Event(), threading.Event()
     wanted = REVISION if name == "correction" else live.MARK
     prompt = live.STORY * (145 if name in FIXTURES else 48)
@@ -80,16 +87,22 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
         fixture(server, name, prepare, wanted, started, release, len(warmups))
 
     budget = pin["matched"]
-    with live.project(cli, model, "morph", budget["output"], server, join=policy == "bounded") as c:
+    with live.project(
+        cli, model, "morph", budget["output"], server, join=policy == "bounded",
+        effort_judge=(routing == "auto") if routing else None,
+    ) as c:
         live.check(score.effort_policy(c.state["modelSettings"]) == budget["effort"])
         posts, history = [], []
+        retries = 0
         for question in warmups:
             warm, _, _, events = live.ask(c, question)
             live.check(warm["status"] == "succeeded")
             history.extend([question, warm["text"]])
+            posts.extend(live.judge_posts(events, prices))
             posts.extend(live.posts(events, c.model, prices, "responses"))
+            retries += sum(e["kind"] == "model_retry" for e in events)
         live.check(c.usage["canPrepare"] and not c.usage.get("compactions"))
-        live.check(len(posts) == len(warmups))
+        live.check(sum(p["kind"] == "answer" for p in posts) == len(warmups))
         idle = time.monotonic()
         try:
             if prepare:
@@ -125,7 +138,9 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
         finally:
             release.set()
 
+        posts.extend(live.judge_posts(log, prices))
         posts.extend(live.posts(log, c.state["modelSettings"]["model"], prices, "responses"))
+        retries += sum(e["kind"] == "model_retry" for e in log)
         phases = row.get("turnUsage", {}).get("phases", {})
         reused = bool(phases.get("prepared"))
         totals = c.usage.get("previewTotals", {})
@@ -144,7 +159,9 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
         )
         exact = row["status"] == "succeeded" and row["text"].strip() == wanted
         budget_ok = all(
-            p["cap"] == budget["output"] and p.get("output", 0) <= p["cap"]
+            (0 < p["cap"] <= min(128, budget["output"])
+             if p["kind"] == "judge" else p["cap"] == budget["output"])
+            and p.get("output", 0) <= p["cap"]
             for p in posts
             if p["fingerprint"] != "background"
         )
@@ -213,6 +230,7 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
             previewUsed=totals.get("used", 0),
             cancelled=totals.get("cancelled", 0),
             pending=totals.get("pending", 0),
+            retries=retries,
             unknown=totals.get("unknown", 0),
             elapsedMs=elapsed,
             firstTextMs=first,
@@ -228,13 +246,19 @@ def trial(cli, pin, model, server, prices, name, delay, policy):
 
 def run(args, model, server=None, output=None):
     policies = studies.JOIN_POLICIES if args.include_bounded else studies.AUTOMATIC_POLICIES
+    if args.policy_grid:
+        policies = studies.POLICY_GRID
+        if server:
+            model = dict(model, capabilities=dict(effort=dict(supported_levels=["low", "medium", "high"])))
     cli = args.cli.resolve()
     pin = arena.profile(cli, model)
-    cases = {**CASES, **FIXTURES} if server else CASES
+    cases = {**CASES, **FIXTURES} if server and not args.policy_grid else CASES
     trials = [
         (name, policy)
         for i, name in enumerate(cases)
-        for policy in (policies[::-1] if i % 2 else policies)
+        for policy in (
+            policies[i:] + policies[:i] if args.policy_grid else policies[::-1] if i % 2 else policies
+        )
     ]
     rows = []
     for name, policy in trials:
@@ -249,9 +273,13 @@ def run(args, model, server=None, output=None):
     result = studies.policy_report(rows, policies, trials)
     result["compactionQuality"] = quality.report(r["compactionQuality"] for r in rows)
     if server:
-        assert result["qualified"] and result["arms"]["prepare"]["tokensPerQualified"] is None
+        prepared = "local/prepare" if args.policy_grid else "prepare"
+        assert result["qualified"] and result["arms"][prepared]["tokensPerQualified"] is None
         for arm in result["arms"].values():
             assert sum(v["trials"] for v in arm["cacheBands"].values()) == len(cases)
+        if args.policy_grid:
+            assert result["routingObserved"]
+            assert not studies.policy_report(rows[::-1], policies, trials)["paired"]
         if args.include_bounded:
             bounded = result["arms"]["bounded"]
             assert bounded["cancelled"] >= 1 and bounded["unused"] >= bounded["cancelled"]

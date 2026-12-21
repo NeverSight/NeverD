@@ -202,6 +202,8 @@ HARNESS_ACTION(bool, sendRequest, (const QString &objectId), (objectId))
 HARNESS_ACTION(bool, compactSession, (bool side), (side))
 HARNESS_ACTION(bool, compactSelected, (bool side, const QVariantMap &selection),
                (side, selection))
+HARNESS_ACTION(bool, setContextProtection,
+               (bool side, const QVariantMap &selection), (side, selection))
 HARNESS_ACTION(QVariantMap, usageReport, (bool side, const QVariantMap &tariff),
                (side, tariff))
 HARNESS_ACTION(bool, manageCompaction,

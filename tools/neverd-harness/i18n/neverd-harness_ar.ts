@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>معاينة التغيير</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>إدراج سطر أعلاه</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>إدراج سطر أدناه</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>حذف السطر</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>إضافة الأسطر المحددة إلى الفهرس</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>إزالة الأسطر المحددة من الفهرس</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>يشمل الاستبدال كلاً من السطر القديم والسطر الجديد.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>لم يتم تحديد أي تغييرات</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>اكتمل الدفع إلى المستودع البعيد.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>الوصف (اختياري)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>لا توجد رسائل سابقة لضغطها.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>تعذر التحقق من العدد، فلم يُرجع النظام أي قيمة عددية.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>لم يُرجع النموذج ردًا نصيًا.</translation>
     </message>
@@ -4454,6 +4490,10 @@ Notes, scripts and reports appear here.</source>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>استخدم عنوان HTTPS أو SSH أو مسارًا محليًا واحدًا دون كلمة مرور أو رمز وصول أو معلمات استعلام.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>ضمّن في التحديد التغيير في فاصل السطر الأخير.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -4968,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>وصول كامل</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>استخدام الأدوات المصرح بها مع الإبقاء على متطلبات الموافقة.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>يمكن للنموذج افتراضيًا تشغيل الأوامر وتعديل الملفات خارج المشروع واستخدام الشبكة دون طلب الإذن. تُرسل النتائج إلى النموذج.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -5762,8 +5802,8 @@ Notes, scripts and reports appear here.</source>
         <translation>نقل السطر</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>تجهيز المقطع أو إلغاء تجهيزه</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>إضافة التحديد أو الكتلة إلى الفهرس أو الإزالة منه</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>معاينة التغيير السابق</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>تحرير الأسطر</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>محمي</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>إلغاء الحماية</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>حماية التحديد في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>حماية الرسالة في هذه المحادثة</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>محور الملخص (اختياري)</translation>

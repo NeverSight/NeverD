@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Anteprima della modifica</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Inserisci riga sopra</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Inserisci riga sotto</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Elimina riga</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Aggiungi le righe selezionate all’indice</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Rimuovi le righe selezionate dall’indice</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>La sostituzione include sia la riga originale sia quella nuova.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Nessuna modifica selezionata</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Invio al remoto completato.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Descrizione (facoltativa)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Nessun messaggio precedente da compattare.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Impossibile verificare il conteggio. Non è stato restituito alcun numero.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Il modello non ha restituito una risposta testuale.</translation>
     </message>
@@ -4454,6 +4490,10 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Usa un solo indirizzo HTTPS, SSH o locale senza password, token o parametri di query.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Seleziona anche la modifica al ritorno a capo finale.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -4968,8 +5008,8 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Accesso completo</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Usa gli strumenti autorizzati. Restano valide le approvazioni.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>Per impostazione predefinita, il modello può eseguire comandi, modificare file esterni al progetto e usare la rete senza conferma. Riceve i risultati.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -5762,8 +5802,8 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Sposta riga</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Aggiungi o rimuovi blocco dall’indice</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Aggiungi o rimuovi dall’indice la selezione o il blocco</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Anteprima della modifica precedente</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Modifica delle righe</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Qui compaiono note, script e rapporti.</translation>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>Protetto</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Rimuovi protezione</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Proteggi selezione in questa chat</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Proteggi messaggio in questa chat</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>Priorità del riepilogo (facoltativa)</translation>

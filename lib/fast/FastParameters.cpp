@@ -29,7 +29,8 @@ ParameterReads::ParameterReads(const BinaryImage &Image,
       PositionOf[Cell] = static_cast<uint8_t>(P + 1);
 }
 
-bool ParameterReads::isArgument(Value V, unsigned &Position) const {
+bool ParameterReads::isArgument(Value V, unsigned &Position,
+                                bool Variable) const {
   const ValueNode &N = Values.node(V);
   if (N.Kind != ValueKind::Entry || N.A >= PositionOf.size() ||
       !PositionOf[N.A])
@@ -40,7 +41,86 @@ bool ParameterReads::isArgument(Value V, unsigned &Position) const {
       Graph->Blocks[N.B].PredCount == 0 && Registers.sharedAtLandingPads(N.A))
     return false;
   Position = PositionOf[N.A] - 1u;
-  return true;
+  // The block the function starts with runs first with what it was
+  // passed, whatever it is entered with again.
+  return Variable || N.B == Graph->Entry || arrives(N.A, N.B, /*Copy=*/false);
+}
+
+void ParameterReads::findCopies() {
+  Copies.clear();
+  const uint32_t Start = Graph->Entry;
+  if (Start == NoBlock)
+    return;
+  for (const CellValue &Left : Body->outs(Body->Blocks[Start])) {
+    const ValueNode &Held = Values.node(Left.V);
+    // Another register, of the ones no call gives a result in or takes an
+    // argument in.
+    if (Held.Kind != ValueKind::Entry || Held.B != Start ||
+        Held.A == Left.Cell || Held.A >= PositionOf.size() ||
+        !PositionOf[Held.A] || Left.Cell >= PositionOf.size() ||
+        PositionOf[Left.Cell] || Left.Cell == Registers.IntegerResult ||
+        Left.Cell == Registers.IntegerResultHigh ||
+        Left.Cell == Registers.FloatResult ||
+        Registers.cellBytes(Left.Cell) != Registers.cellBytes(Held.A))
+      continue;
+    Copies.emplace_back(Left.Cell, Held.A);
+  }
+}
+
+bool ParameterReads::isCopy(Value V, unsigned &Position) const {
+  if (Copies.empty())
+    return false;
+  // What the block the function starts with is entered with there is the
+  // copy only where a path leads back to that block.
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Entry)
+    return false;
+  for (const auto &[Cell, Of] : Copies)
+    if (Cell == N.A) {
+      Position = PositionOf[Of] - 1u;
+      return arrives(Cell, N.B, /*Copy=*/true);
+    }
+  return false;
+}
+
+bool ParameterReads::assigns(uint32_t Cell) const {
+  const uint32_t Results[3] = {Registers.IntegerResult,
+                               Registers.IntegerResultHigh,
+                               Registers.FloatResult};
+  for (uint32_t Id : Graph->Order) {
+    if (!Flow->liveOut(Id, Cell))
+      continue;
+    const BlockBody &B = Body->Blocks[Id];
+    for (unsigned K = 0; K < 3; ++K)
+      if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
+        return true;
+    for (const CellValue &Left : Body->outs(B))
+      if (Left.Cell == Cell)
+        if (const ValueNode &Held = Values.node(Left.V);
+            Held.Kind != ValueKind::Entry || Held.A != Cell || Held.B != Id)
+          return true;
+  }
+  return false;
+}
+
+bool ParameterReads::reassigns(uint32_t Cell) const {
+  const unsigned Index = Flow->indexOf(Cell);
+  if (Index >= 64)
+    return assigns(Cell);
+  const uint32_t Results[3] = {Registers.IntegerResult,
+                               Registers.IntegerResultHigh,
+                               Registers.FloatResult};
+  for (uint32_t Id : Graph->Order) {
+    if (!Flow->liveOut(Id, Cell))
+      continue;
+    if ((Flow->reassigns(Id) >> Index) & 1)
+      return true;
+    const BlockBody &B = Body->Blocks[Id];
+    for (unsigned K = 0; K < 3; ++K)
+      if (Results[K] == Cell && B.ResultOf[K] != NoStatement)
+        return true;
+  }
+  return false;
 }
 
 void ParameterReads::widths(
@@ -92,7 +172,14 @@ void ParameterReads::widths(
   // no facts, and of those the ones nothing reads where the function
   // starts.
   uint8_t Passed = 0, Unread = 0;
-  if (Flow->facts())
+  // With the facts settled, a register the function passes on is one it
+  // is entered with a value in: where it is entered with none, no transfer
+  // is looked at.
+  const bool MayPass =
+      Passes || llvm::any_of(Registers.IntegerArguments, [&](uint32_t Cell) {
+        return Flow->liveIn(Graph->Entry, Cell);
+      });
+  if (Flow->facts() && MayPass)
     for (uint32_t I : Transfers) {
       const Statement &S = Body->Statements[I];
       const llvm::ArrayRef<Value> Operands = Body->operands(S);
@@ -102,8 +189,17 @@ void ParameterReads::widths(
       for (unsigned K = 0;
            K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
         unsigned From = 0;
-        if (!isArgument(Operands[K], From))
+        if (!isArgument(Operands[K], From, /*Variable=*/true)) {
+          // An argument kept in another register and passed on from there
+          // was read whole to be kept; where it is passed on to still says
+          // what it is.
+          if (Passes && isCopy(Operands[K], From) && From < kParameterFacts &&
+              !destination(S))
+            Passes->push_back({S.Target, S.ThroughSlot,
+                               static_cast<uint8_t>(From),
+                               static_cast<uint8_t>(K)});
           continue;
+        }
         if (!Asked) {
           Asked = true;
           if ((Callee = destination(S)))
@@ -124,9 +220,10 @@ void ParameterReads::widths(
           // Passed on whole to a destination still to come, whatever it
           // turns out to take; whether anything else reads the register
           // is still to be seen.
-          Passes->push_back({S.Target, S.ThroughSlot,
-                             static_cast<uint8_t>(From),
-                             static_cast<uint8_t>(K)});
+          unsigned Same = 0;
+          Passes->push_back(
+              {S.Target, S.ThroughSlot, static_cast<uint8_t>(From),
+               static_cast<uint8_t>(K), isArgument(Operands[K], Same)});
           if ((Passed >> From) & 1)
             continue;
           Passed |= static_cast<uint8_t>(1u << From);
@@ -210,7 +307,7 @@ void ParameterReads::widths(
           if (const CalleeFacts *Callee = destination(S)) {
             // The destination reads of a register passed on whole what
             // its facts say.
-            Flow->forEachUse(
+            Flow->forEachPassed(
                 *Body, S,
                 [&](Value X, unsigned Position) {
                   if (Position < Integers && Position < kParameterFacts) {
@@ -228,19 +325,24 @@ void ParameterReads::widths(
                   Read(X);
                 },
                 /*Written=*/Settled);
+            Flow->forEachUnplaced(*Body, S, Read);
             continue;
           }
           if (S.A == NoValue && !Settled) {
             // What it passes on whole to a destination still to come is
-            // no read here: it was listed above, and the destination will say
-            // what is read of it.
-            Flow->forEachUse(*Body, S, [&](Value X, unsigned Position) {
-              unsigned From = 0;
-              if (Position < Integers && Position < kParameterFacts &&
-                  isArgument(X, From))
-                return;
-              Read(X);
-            });
+            // no read here: it was listed above, and the destination will
+            // say what is read of it.
+            Flow->forEachPassed(
+                *Body, S,
+                [&](Value X, unsigned Position) {
+                  unsigned From = 0;
+                  if (Position < Integers && Position < kParameterFacts &&
+                      isArgument(X, From, /*Variable=*/true))
+                    return;
+                  Read(X);
+                },
+                /*Written=*/false);
+            Flow->forEachUnplaced(*Body, S, Read);
             continue;
           }
         }
@@ -313,16 +415,157 @@ void ParameterReads::widths(
   OnlyPasses();
 }
 
+uint64_t ParameterReads::places(const Candidate &W, bool &Unplaced) const {
+  uint64_t Mask = 0;
+  const auto Place = [&](uint32_t Cell) {
+    const unsigned Index = Flow->indexOf(Cell);
+    Unplaced |= Index >= 64;
+    if (Index < 64)
+      Mask |= uint64_t(1) << Index;
+  };
+  // A slot of the function's own is in no register.
+  if (W.Cell == NoCell)
+    return Mask;
+  Place(W.Cell);
+  for (const auto &[Cell, Of] : Copies)
+    if (Of == W.Cell)
+      Place(Cell);
+  return Mask;
+}
+
 void ParameterReads::accesses(
+    llvm::ArrayRef<Candidate> Candidates,
     std::vector<std::pair<Value, uint8_t>> &Out) const {
   Out.clear();
+  uint64_t Mask = 0;
+  bool Unplaced = false;
+  for (const Candidate &W : Candidates)
+    Mask |= places(W, Unplaced);
+  if (Unplaced)
+    Mask = ~uint64_t(0);
+  // The stores first: they are few, and where no read is made from one of
+  // the registers either, the values are not walked.
+  for (const Statement &S : Body->Statements)
+    if (S.Kind == StatementKind::Store && S.Space == 0 &&
+        (Flow->leaves(S.A) & Mask) && !Values.isStack(S.A))
+      Out.emplace_back(S.A, S.Size);
+  if (!(Flow->loadLeaves() & Mask))
+    return;
   for (Value V = 1; V < Values.size(); ++V)
     if (const ValueNode &N = Values.node(V);
-        N.Kind == ValueKind::Load && N.Aux == 0 && !Values.isStack(N.A))
+        N.Kind == ValueKind::Load && N.Aux == 0 && (Flow->leaves(N.A) & Mask) &&
+        !Values.isStack(N.A))
       Out.emplace_back(N.A, N.Size);
-  for (const Statement &S : Body->Statements)
-    if (S.Kind == StatementKind::Store && S.Space == 0 && !Values.isStack(S.A))
-      Out.emplace_back(S.A, S.Size);
+}
+
+void ParameterReads::slots(llvm::MutableArrayRef<Candidate> Slots,
+                           llvm::ArrayRef<std::pair<Value, uint8_t>> Accesses,
+                           llvm::ArrayRef<uint32_t> Stores,
+                           llvm::ArrayRef<uint8_t> LeftOut) const {
+  if (Slots.empty())
+    return;
+  enum : uint8_t {
+    Byte = ParameterFact::ReadsByte,
+    Other = ParameterFact::ReadsOther,
+    Based = ParameterFact::IsBase,
+    Indexed = ParameterFact::IsIndex,
+  };
+  // The values stored whole in a slot, which the text reads as the slot
+  // where they are read after the store. Slots and stores are few: a list
+  // is looked through faster than a table.
+  const auto Home = [&](int64_t Offset) -> Candidate * {
+    for (Candidate &W : Slots)
+      if (W.Home == Offset)
+        return &W;
+    return nullptr;
+  };
+  llvm::SmallVector<std::pair<Value, Candidate *>, 8> StoredIn;
+  for (const uint32_t I : Stores)
+    if (!(I < LeftOut.size() && LeftOut[I]))
+      if (Candidate *W = Home(Values.stackOffset(Body->Statements[I].A)))
+        StoredIn.emplace_back(Body->Statements[I].B, W);
+  // The slot whose variable the text names \p V as: a read of the slot,
+  // or a value stored in it.
+  const auto SlotOf = [&](Value V) -> Candidate * {
+    const ValueNode &N = Values.node(V);
+    if (N.Kind == ValueKind::Load)
+      return N.Aux == 0 && N.Size == Registers.AddressBytes &&
+                     Values.isStack(N.A)
+                 ? Home(Values.stackOffset(N.A))
+                 : nullptr;
+    for (const auto &[Stored, W] : StoredIn)
+      if (Stored == V)
+        return W;
+    return nullptr;
+  };
+  const auto Image = [&](Value V) {
+    const ValueNode &N = Values.node(V);
+    return N.Kind == ValueKind::Constant &&
+           (N.Aux != ValueGraph::NotAddress ||
+            (this->Image.containsVA(Values.constantBits(V)) &&
+             !this->Image.containsVA(0)));
+  };
+  // Memory read or written at a slot's variable, a number of bytes from it,
+  // or a variable number of elements from it, is what it points to; added
+  // to an address of the image it is an index into what lies there.
+  for (const auto &[Address, Size] : Accesses) {
+    Candidate *W = SlotOf(Address);
+    if (const ValueNode &Sum = Values.node(Address);
+        !W && Sum.Kind == ValueKind::Operation && Sum.Opcode == NdOp::INT_ADD &&
+        Sum.B != NoValue) {
+      Candidate *Left = SlotOf(Sum.A), *Right = SlotOf(Sum.B);
+      if ((Left != nullptr) == (Right != nullptr))
+        continue;
+      W = Left ? Left : Right;
+      const Value Beside = Left ? Sum.B : Sum.A;
+      if (Image(Beside)) {
+        W->Seen |= Indexed;
+        continue;
+      }
+      if (Values.isConstant(Beside) && Values.node(Beside).Size <= 8) {
+        const int64_t Number = Values.signedConstant(Beside);
+        if (Number >= int64_t(limits::kMaxRecordOffset) ||
+            Number <= -int64_t(limits::kMaxRecordOffset)) {
+          W->Seen |= Indexed;
+          continue;
+        }
+        W->Seen |= Based;
+      }
+    } else if (W) {
+      W->Seen |= Based;
+    }
+    if (W)
+      W->Seen |= Size == 1 ? Byte : Other;
+  }
+  // What each destination a slot's variable is passed to does with it, as
+  // the facts know it.
+  if (!Flow->facts() || Registers.ArgumentsOnStack)
+    return;
+  const unsigned Integers = Registers.IntegerArguments.size();
+  for (uint32_t I : Transfers) {
+    if (I < LeftOut.size() && LeftOut[I])
+      continue;
+    const Statement &S = Body->Statements[I];
+    const llvm::ArrayRef<Value> Operands = Body->operands(S);
+    const CalleeFacts *Callee = nullptr;
+    bool Asked = false;
+    uint16_t Listed = 0;
+    for (unsigned K = 0;
+         K < Integers && K < kParameterFacts && K < Operands.size(); ++K) {
+      Candidate *W = SlotOf(Operands[K]);
+      if (!W)
+        continue;
+      if (!Asked) {
+        Asked = true;
+        if ((Callee = destination(S)))
+          Listed = Settled ? Flow->listed(S) : Flow->passed(S);
+      }
+      if (!Callee)
+        break;
+      if ((Listed >> K) & 1)
+        W->Seen |= Callee->Parameters[K].Uses;
+    }
+  }
 }
 
 void ParameterReads::pointers(
@@ -344,12 +587,12 @@ void ParameterReads::pointers(
   // memory while one is kept in a slot.
   uint64_t InRegisters = 0;
   bool InSlots = false, Unplaced = false;
+  // The registers one that is still looked at may be read in: its own,
+  // and those the function keeps it in.
+  const auto Places = [&](const Candidate &W) { return places(W, Unplaced); };
   for (const Candidate &W : Candidates) {
-    const unsigned Index = Flow->indexOf(W.Cell);
     InSlots |= W.Kept;
-    Unplaced |= Index >= 64;
-    if (Index < 64)
-      InRegisters |= uint64_t(1) << Index;
+    InRegisters |= Places(W);
   }
   const auto MayName = [&](Value V) {
     return Unplaced || (Flow->leaves(V) & InRegisters) != 0 ||
@@ -360,9 +603,9 @@ void ParameterReads::pointers(
   const auto Variable = [&](Value V) -> Candidate * {
     const ValueNode &N = Values.node(V);
     if (N.Kind == ValueKind::Entry) {
-      if (unsigned Position = 0; isArgument(V, Position))
+      if (unsigned Position = 0; isArgument(V, Position) || isCopy(V, Position))
         for (Candidate &W : Candidates)
-          if (W.Cell == N.A)
+          if (W.Cell == Registers.IntegerArguments[Position])
             return &W;
     } else if (N.Kind == ValueKind::Load && N.Aux == 0 &&
                N.Size == Registers.AddressBytes && Values.isStack(N.A)) {
@@ -380,12 +623,76 @@ void ParameterReads::pointers(
   const auto Settle = [&](Candidate &W) {
     if (!(W.Seen & Other) || (Records && !W.Kept && !(W.Seen & Indexed)))
       return;
-    if (const unsigned Index = Flow->indexOf(W.Cell); Index < 64)
-      InRegisters &= ~(uint64_t(1) << Index);
+    InRegisters &= ~Places(W);
     if (W.Kept)
       InSlots = llvm::any_of(Candidates, [](const Candidate &Each) {
         return Each.Kept && !(Each.Seen & Other);
       });
+  };
+  // The values memory is reached at by themselves, or a number of bytes
+  // from them, found the first time one is asked for: what a variable is
+  // added to in an address. A register that holds one value through the
+  // function is such a value in every block where it is in one.
+  bool BasesKnown = false;
+  uint64_t BaseCells = 0;
+  // A register holds one value through the function where at most one of
+  // the blocks that lead on to another leaves a value of its own in it:
+  // what the last block of a path does to it, as restoring it for the
+  // caller, no block sees.
+  uint64_t OnceAsked = 0, Once = 0;
+  const auto WrittenOnce = [&](unsigned Index) {
+    const uint64_t Bit = uint64_t(1) << Index;
+    if (!(OnceAsked & Bit)) {
+      OnceAsked |= Bit;
+      unsigned Writers = 0;
+      for (uint32_t Id : Graph->Order) {
+        const Block &G = Graph->Blocks[Id];
+        if ((Flow->rebinds(Id) & Bit) &&
+            (G.Taken != NoBlock || G.Next != NoBlock || G.CaseCount != 0) &&
+            ++Writers == 2)
+          break;
+      }
+      if (Writers < 2)
+        Once |= Bit;
+    }
+    return (Once & Bit) != 0;
+  };
+  const auto IsAddress = [&](Value Asked) {
+    if (!BasesKnown) {
+      BasesKnown = true;
+      IsBase.assign(Values.size(), 0);
+      const auto Reaches = [&](Value Address) {
+        const ValueNode *N = &Values.node(Address);
+        if (N->Kind == ValueKind::Operation && N->Opcode == NdOp::INT_ADD &&
+            N->B != NoValue && Values.isConstant(N->B) &&
+            Values.node(N->B).Aux == ValueGraph::NotAddress) {
+          Address = N->A;
+          N = &Values.node(Address);
+        }
+        if (N->Kind == ValueKind::Constant || N->Kind == ValueKind::Stack)
+          return;
+        IsBase[Address] = 1;
+        if (N->Kind == ValueKind::Entry)
+          if (const unsigned Index = Flow->indexOf(N->A); Index < 64)
+            BaseCells |= uint64_t(1) << Index;
+      };
+      // Every access says so, of whatever variable: the list given has
+      // those of the candidates only where it was made for them.
+      for (Value V = 1; V < Values.size(); ++V)
+        if (const ValueNode &N = Values.node(V);
+            N.Kind == ValueKind::Load && N.Aux == 0)
+          Reaches(N.A);
+      for (const Statement &S : Body->Statements)
+        if (S.Kind == StatementKind::Store && S.Space == 0)
+          Reaches(S.A);
+    }
+    if (IsBase[Asked])
+      return true;
+    const ValueNode &N = Values.node(Asked);
+    if (N.Kind != ValueKind::Entry)
+      return false;
+    const unsigned Index = Flow->indexOf(N.A);
+    return Index < 64 && ((BaseCells >> Index) & 1) && WrittenOnce(Index);
   };
   // Every access through an address counted from one such variable says
   // what it points to: a byte, or something else. An address that is the
@@ -401,6 +708,8 @@ void ParameterReads::pointers(
     // and whether it adds them to an address of the image: what such an
     // address is counted from is an index into what lies there.
     bool Offsets = true, Indexes = false;
+    // The one other term that is no number, where there is just one.
+    Value Beside = NoValue;
     for (; !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
       const Value V = Terms.pop_back_val();
       if (Candidate *W = Variable(V)) {
@@ -413,16 +722,26 @@ void ParameterReads::pointers(
         Terms.push_back(N.A);
         Terms.push_back(N.B);
       } else if (N.Kind != ValueKind::Constant) {
+        Beside = Offsets ? V : NoValue;
         Offsets = false;
-      } else if (N.Aux != ValueGraph::NotAddress ||
+      } else if (const int64_t Number =
+                     N.Size <= 8 ? Values.signedConstant(V) : 0;
+                 N.Aux != ValueGraph::NotAddress ||
                  (Image.containsVA(Values.constantBits(V)) &&
-                  !Image.containsVA(0))) {
+                  !Image.containsVA(0)) ||
+                 Number >= int64_t(limits::kMaxRecordOffset) ||
+                 Number <= -int64_t(limits::kMaxRecordOffset)) {
         // An address the code names as one, or a number that can only be
         // one: where the image lies at no low address, no offset into a
-        // record reaches it.
+        // record reaches it, and none reaches as far as a device's.
         Indexes = true;
       }
     }
+    // Added to a value that memory is reached at by itself, the variable
+    // is the index and that value the address.
+    if (Beside != NoValue && Terms.empty() && Found.size() == 1 && !Indexes &&
+        IsAddress(Beside))
+      Indexes = true;
     const bool Plain = Terms.empty() && Found.size() == 1 && !Indexes;
     for (Candidate *W : Found) {
       if (Indexes)

@@ -9,6 +9,7 @@
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
 #include "ContextUsage.h"
+#include "CountCertificate.h"
 #include "EvidenceReview.h"
 #include "NphTools.h"
 #include "models/ModelClient.h"
@@ -80,6 +81,7 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,
                                    bool excerpt = false);
   static QJsonObject publicHistory(const ModelProfile &profile,
@@ -114,8 +116,11 @@ public:
   bool AllowTextContinuation = false;
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
-  bool localCalculationTrial() const;
+  enum class CalculationForm { Single, LocalPair, Certified };
+  CalculationForm calculationForm() const;
   QString CalculationSystem;
+  // Optional alternate role for plain turns with no advertised tools.
+  QString ConversationSystem;
   bool CompactOnly = false;
   QString requestPhase() const;
   QJsonObject CompactSelection;
@@ -188,6 +193,7 @@ private:
     bool GuardCalculation = false;
     bool CrossCalculation = false;
     bool LocalCalculation = false;
+    std::optional<CountCertificate> CountProof;
     int ExpectedOutputSavings = 0;
     QString CalculationClass;
     std::optional<int> CalculationForecast;
@@ -198,7 +204,7 @@ private:
   void finishEffortJudge(const ModelTurn &turn);
   void next();
   bool tryLocalReduction(const TurnProfile &turn, const QString &instructions,
-                         qint64 before);
+                         qint64 before, const QJsonObject &full);
   void appendText(const QString &text, const ModelTurn *final = nullptr);
   QString visibleDraft() const;
   void finishChatTimeout(bool unfinishedText);
@@ -292,6 +298,8 @@ private:
   // Only the opening request is visible to the second solver. Keep both
   // complete exchanges in Current for the final review and audit trail.
   QJsonArray CalculationOpening;
+  // Only the trusted interpretation of this turn's original request.
+  std::optional<CountCertificate> CountProof;
   QString CalculationValue, CalculationCode;
   // The verdict is scoped to this user turn, including transport retries.
   bool JudgingEffort = false;
@@ -315,6 +323,8 @@ private:
   struct {
     qsizetype Space = -1;
     QString Omit, Keep;
+    // Exact common text produced before an unresolved, referenced gap.
+    QString Pending;
   } Edit;
   bool DecimalLine = false, CheckFieldSpacing = false;
   qsizetype SourceTailAt = -1;

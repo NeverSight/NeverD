@@ -2105,6 +2105,29 @@ the workbench.
   name, not accept or write.
   A macOS `.app` is selectable as a unit in the workbench picker only;
   keep ordinary directory traversal in the other pickers.
+- On titled forms, use SheetDialog. Position against the overlay, not the
+  moving item. Dragging anywhere on the heading, including the glyph,
+  should move the sheet, not its owner. Keep Close, field selection and
+  the scroll bar out of the drag region. Clamp the whole form when the host
+  shrinks, preserve the chosen position on restore and recenter on a title
+  double-click or a fresh open. Test both directions and a large font.
+- Keep folder actions, directory rows and picker headings on the same
+  folder ink. Use the navigation color for an expanded branch, not for
+  every sibling. Use the text ink in high contrast, retaining distinct
+  open/closed shapes. Don't recolor draft markers, alerts or Git status.
+- Use the bundled Seti file icons in Harness. Pass the original path to
+  `Theme.fileGlyph`, not an elided title, a path with a line number or
+  a label with a dirty marker. Match names before compound suffixes
+  (`README.md`, `sample.spec.ts`), then language and the default file.
+  Do not read a file or create a document just to choose its icon.
+  Keep Codicons for folders, commands, diffs and Git status. Update the
+  Seti assets through `scripts/import_harness_seti.py`, including the
+  source revision and notices when upgrading.
+- Tint the file shape, never the name or selection. Check C++ blue,
+  Python jade, Markdown violet and JSON sand side by side on both papers.
+  Hover and selection must not wash out the ink. Use row text on both
+  high-contrast selections. Check a mixed-case extension, an unknown file,
+  a path with a line number, and a long right-to-left row.
 - Open manual editing explicitly, not on a preview click. Preserve the
   chat draft, distinguish dirty tabs from the active one, and keep the
   same syntax palette without putting formatting in undo history.
@@ -2141,6 +2164,9 @@ the workbench.
   diff side and the exact staged list before committing. Test a file in
   both lists, refresh after external re-staging, and confirm no automatic
   push. Test moving and duplicating a reverse selection as one undo each.
+  Keep line editing scoped to editable text, not Find, an input method
+  or a dialog. Test an indented insertion without splitting the line and
+  one undo after deleting a reverse selection at the end of the file.
   Stage and unstage the second hunk after a line-count change in the first,
   then inspect the index and working file separately. Never show saved
   gutter marks on unsaved text or treat a staged line as a working line.
@@ -2157,7 +2183,15 @@ the workbench.
   spacers are not file lines. Retain the raw patch row on each side and
   stage only from the reviewed patch. Test two unequal runs, CRLF, a
   missing final newline, a combining mark and navigation from a header.
-  An inline mark should not obscure syntax or change copied text.
+  Tint the changed characters without underlining or obscuring syntax.
+  A nonempty selection replaces the block action. Mark both halves of a
+  replacement and count them once, even if only one side was selected.
+  Select only context or headers and press the shortcut: no index change.
+  Recheck the reviewed patch before writing. Inspect raw bytes after both
+  directions, including an addition after a missing final newline.
+  Keep a commit subject and optional body editable alongside the complete
+  staged list. Cancel, reopen and commit: the description must survive
+  review, but must not leak into the next commit or another project.
   Include one taller fallback font on just one side. Check the last
   unchanged row stays aligned after a font change and a hunk jump. Close
   the split while a scroll update is pending. Git is separate from

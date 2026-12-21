@@ -125,8 +125,8 @@ Surface {
                 objectName: "previewLanguage"
                 readonly property string modeName: previewBody.modeName(previewBody.sourceLanguage)
                 hint: qsTr("Select language mode: %1").arg(modeName)
-                glyph: "code"
-                glyphColor: Theme.activityInk
+                glyph: Theme.fileGlyph(conversation.backend.previewTitle, previewBody.sourceLanguage)
+                glyphColor: Theme.fileInk(glyph)
                 text: Theme.baseMetrics.advanceWidth(modeName) + Theme.iconSize + 24 < fileHeading.width / 3
                       && fileHeading.width >= 480 ? modeName : ""
                 font.pointSize: Theme.smallPointSize

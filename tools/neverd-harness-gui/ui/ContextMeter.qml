@@ -247,7 +247,7 @@ ToolButton {
             }
         }
     }
-    Dialog {
+    SheetDialog {
         id: review
         property var snapshot: ({})
         property var selected: null
@@ -292,7 +292,7 @@ ToolButton {
         }
         readonly property string branchId: selected ? (selected.branchable ? selected.id : "") : (snapshot.branchId || "")
         parent: Overlay.overlay
-        anchors.centerIn: parent
+        moveHandle: reviewTitle
         width: Math.min(490, parent ? parent.width - 32 : 490)
         modal: true
         focus: true
@@ -310,6 +310,7 @@ ToolButton {
                 color: Theme.secondary
             }
             SheetHeading {
+                id: reviewTitle
                 glyph: "link"
                 padding: 0
                 Layout.fillWidth: true
@@ -386,6 +387,7 @@ ToolButton {
                         ? qsTranslate("ChatTranscript", "You") : qsTranslate("TurnUsageLabel", "Answer")
                     readonly property string recovery: review.diagnostics[modelData.number] || ""
                     text: ["#" + modelData.number, author, kind,
+                           modelData.protectedText ? qsTranslate("CompactSelection", "Protected") : "",
                            modelData.edited ? qsTr("Replaces previous version") : ""].filter(Boolean).join(" · ")
                         + (recovery ? "\n" + recovery : "")
                         + "\n" + modelData.excerpt

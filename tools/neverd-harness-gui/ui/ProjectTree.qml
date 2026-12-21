@@ -14,8 +14,6 @@ ScrollList {
     property var status: null
     property bool busy: false
     signal diffRequested(string path, bool staged)
-    // Classify listed names only; detect contents when explicitly opened.
-    readonly property MarkdownDocument tools: MarkdownDocument {}
     Layout.fillWidth: true
     Layout.fillHeight: true
     clip: true
@@ -39,11 +37,10 @@ ScrollList {
         objectName: "fileRow:" + modelData.name
         implicitHeight: Theme.navigationHeight
         readonly property int indent: Theme.spaceSmall + modelData.depth * 14
-        readonly property string kind: modelData.directory ? "" : fileList.tools.fileLanguage(modelData.name, "")
         text: modelData.name
         checked: !modelData.directory && fileList.currentPath === modelData.path
         glyph: modelData.directory ? (modelData.expanded ? "open" : "folder")
-             : Theme.fileGlyph(kind)
+             : Theme.fileGlyph(modelData.name)
         elideMode: Text.ElideMiddle
         glyphColor: Theme.fileInk(glyph)
         clipGlyph: Theme.clipsGlyph(fileRow, fileList)

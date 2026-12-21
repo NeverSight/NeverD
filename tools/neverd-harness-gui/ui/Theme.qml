@@ -1,5 +1,6 @@
 pragma Singleton
 import QtQuick
+import "Seti.js" as Seti
 
 // The look of NeverD Harness. Its colors are the workbench's: every color here
 // names a role of ChromeColors.def (Visual Studio Code Dark+ and Light+ and
@@ -86,16 +87,45 @@ QtObject {
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconFile")
     readonly property color resultInk: chrome("IconList")
+    // Keep folders distinct from pending drafts, warnings and modified files.
+    // Only the open branch takes the full navigation color.
+    readonly property color folderInk: highContrast ? text : Qt.tint(text, tint(activityInk, 0.25))
 
-    // Use the same file vocabulary in the tree, picker, tabs and Git.
-    function fileGlyph(language) {
-        if (language === "markdown") return "outline"
-        return !language || language === "plain" || language === "generic" ? "file" : "code"
+    // Match only the basename, never headings, truncated labels or a parent
+    // folder's extension. A full filename wins over the longest suffix.
+    function fileGlyph(path, language) {
+        const name = (path || "").split(/[\\/]/).pop().toLowerCase()
+        const exact = Seti.names["." + name]
+        if (exact) return exact
+        if (/^(dockerfile|containerfile)\./.test(name)) return Seti.languages[".dockerfile"]
+        if (/^compose(\..+)?\.ya?ml$|docker.*compose.*\.ya?ml$/.test(name))
+            return Seti.languages[".dockercompose"]
+        if (name.startsWith(".env.")) return Seti.languages[".dotenv"]
+        for (let i = name.indexOf("."); i >= 0; i = name.indexOf(".", i + 1)) {
+            const icon = Seti.suffixes[name.slice(i)]
+            if (icon) return icon
+        }
+        return Seti.languages["." + (language || "")] || Seti.fallback
     }
+    // Keep color in the glyph. Derive ink from the current workbench, once
+    // per theme, so a selected file doesn't lose its identity on a gray row.
+    readonly property var filePalette: ({
+        blue: chrome("RowIconNavigation"),
+        cyan: chrome("RowIconLibrary"),
+        jade: Qt.tint(chrome("RowIconList"), tint(resultInk, 0.55)),
+        green: chrome("RowIconEdit"),
+        violet: Qt.tint(chrome("LinkVisited"), tint(chrome("RowIconNavigation"), 0.4)),
+        sand: Qt.tint(chrome("RowIconTransform"), tint(secondary, 0.22)),
+        copper: chrome("RowIconSearch"),
+        rose: Qt.tint(chrome("IconAnalysis"), tint(chrome("LinkVisited"), 0.4)),
+        muted: secondary
+    })
     function fileInk(glyph) {
-        if (glyph === "folder" || glyph === "open") return draftInk
-        if (glyph === "outline") return resultInk
-        return glyph === "file" ? secondary : activityInk
+        if (glyph === "folder") return folderInk
+        if (glyph === "open") return highContrast ? folderInk : activityInk
+        if (highContrast) return text
+        const icon = glyph.startsWith("_") ? Seti.icons[glyph] : null
+        return icon ? filePalette[icon[1]] : activityInk
     }
     // Mix paper and ink rather than stacking tinted workbench selection
     // colors. The same steps recede on white and come forward on graphite.
@@ -176,6 +206,9 @@ QtObject {
     readonly property color findText: highContrast ? selectionText : appearance.themeColor("ListingHighlightText", mode)
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
+    function diffPaper(ink, picked) {
+        return tint(ink, picked ? 0.16 : light ? 0.075 : 0.085)
+    }
     readonly property color inputBorder: inputLine
     readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.29 : 0.21)
     // High contrast outlines what the other themes fill.

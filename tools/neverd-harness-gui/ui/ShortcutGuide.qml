@@ -6,12 +6,11 @@ import NeverD.Harness
 
 // Read-only, unlike command search. Searching for a binding must never
 // execute it or substitute the search text for the active draft.
-Dialog {
+SheetDialog {
     id: guide
     required property var backend
     property bool editorMode: false
     parent: Overlay.overlay
-    anchors.centerIn: parent
     modal: true
     focus: true
     width: Math.min(Math.max(520, Theme.baseMetrics.height * 25), parent.width - 48)
@@ -48,6 +47,17 @@ Dialog {
                 keys: alternate ? keys + " / " + backend.shortcutText(alternate) : keys}
     }
     readonly property string editor: qsTranslate("EditorWorkspace", "Code editor")
+    readonly property string lines: qsTr("Line editing")
+    function groupIcon(group) {
+        if (group === editor) return "code"
+        if (group === lines) return "edit"
+        if (group === "Git") return "git"
+        if (group === files) return "folder"
+        if (group === composer) return "keyboard"
+        if (group === reading) return "outline"
+        if (group === main) return "comment"
+        return "options"
+    }
     readonly property var bindings: editorMode ? [
         binding(editor, qsTranslate("Main", "Search listed files"), "Ctrl+P"),
         binding(editor, qsTranslate("EditorWorkspace", "Open file"), "Ctrl+O"),
@@ -65,17 +75,20 @@ Dialog {
         binding(editor, qsTranslate("SourceBar", "Go to line"), "Ctrl+L", physical + "G"),
         binding(editor, qsTranslate("SourceBar", "Copy file location"), "Ctrl+Shift+C"),
         binding(editor, qsTranslate("SourceBar", "Word wrap"), "Alt+Z"),
-        binding(editor, qsTr("Move line"), "Alt+Up", "Alt+Down"),
-        binding(editor, qsTr("Duplicate line"), "Shift+Alt+Up", "Shift+Alt+Down"),
+        binding(lines, qsTranslate("CodeEditor", "Insert line above"), "Ctrl+Shift+Return"),
+        binding(lines, qsTranslate("CodeEditor", "Insert line below"), "Ctrl+Return"),
+        binding(lines, qsTranslate("CodeEditor", "Delete line"), "Ctrl+Shift+K"),
+        binding(lines, qsTr("Move line"), "Alt+Up", "Alt+Down"),
+        binding(lines, qsTr("Duplicate line"), "Shift+Alt+Up", "Shift+Alt+Down"),
         binding(workspace, qsTr("Toggle sidebar"), "Ctrl+B"),
         binding(workspace, qsTranslate("SidePanel", "Files"), "Ctrl+Shift+E"),
         binding(workspace, qsTranslate("EditorWorkspace", "Source control"), "Ctrl+Shift+G"),
+        binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/"),
         binding("Git", qsTr("Preview next change"), "Alt+F5"),
         binding("Git", qsTr("Preview previous change"), "Shift+Alt+F5"),
         binding("Git", qsTranslate("CodeEditor", "Next change"), "F7"),
         binding("Git", qsTranslate("CodeEditor", "Previous change"), "Shift+F7"),
-        binding("Git", qsTr("Stage or unstage block"), "Ctrl+Return"),
-        binding(workspace, qsTr("Keyboard shortcuts"), "Ctrl+/")
+        binding("Git", qsTr("Stage or unstage selection or block"), "Ctrl+Return")
     ] : [
         binding(composer, qsTranslate("ChatComposer", "Search commands"), "Ctrl+Shift+P"),
         binding(composer, qsTranslate("PromptHistory", "Search prompts in this chat"), "Ctrl+R"),
@@ -113,7 +126,16 @@ Dialog {
     readonly property var matches: {
         const needle = query.text.trim().toLowerCase()
         if (!needle) return bindings
-        const chord = needle.replace(/\s/g, "")
+        // Match both the physical keycap and Qt's portable Return spelling.
+        let chord = needle.replace(/\s/g, "").replace("enter", "return").replace("↩", "↵")
+        if (Qt.platform.os === "osx")
+            chord = chord.replace(/^(?:cmd|command)\+/, "ctrl+")
+        // Keep both meanings of the same chord, but not longer chords:
+        // ⌘↵ also occurs inside ⇧⌘↵ and Ctrl+S is a prefix of Ctrl+Shift.
+        const exact = bindings.filter(row => row.sequence.toLowerCase() === chord
+            || row.alternate.toLowerCase() === chord
+            || row.keys.toLowerCase().split(" / ").includes(chord))
+        if (exact.length) return exact
         return bindings.filter(row => row.label.toLowerCase().includes(needle)
             || row.group.toLowerCase().includes(needle)
             || row.sequence.toLowerCase().includes(chord)
@@ -173,8 +195,15 @@ Dialog {
                     width: row.width
                     spacing: Theme.spaceSmall
                     visible: row.index === 0 || rows.model[row.index - 1]?.group !== row.modelData.group
+                    Icon {
+                        Layout.topMargin: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
+                        Layout.bottomMargin: Theme.spaceTiny
+                        name: guide.groupIcon(row.modelData.group)
+                        color: Theme.secondary
+                    }
                     Label {
-                        Layout.maximumWidth: row.width
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
                         bottomPadding: Theme.spaceTiny
                         text: row.modelData.group
@@ -183,12 +212,6 @@ Dialog {
                         font.pointSize: Theme.smallPointSize
                         font.weight: Font.DemiBold
                         color: Theme.secondary
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.topMargin: row.index > 0 ? Theme.spaceMedium - Theme.spaceTiny : Theme.spaceTiny
-                        implicitHeight: 1
-                        color: Theme.softLine
                     }
                 }
                 RowLayout {
@@ -209,6 +232,7 @@ Dialog {
                         text: row.modelData.keys
                         font.pointSize: Theme.smallPointSize
                         color: Theme.text
+                        Layout.minimumWidth: Theme.navigationHeight
                         Layout.maximumWidth: row.width * 0.58
                         wrapMode: Text.Wrap
                         horizontalAlignment: Text.AlignHCenter
@@ -217,7 +241,8 @@ Dialog {
                         padding: 2
                         background: Rectangle {
                             radius: Theme.checkRadius
-                            color: Theme.content
+                            color: Theme.highContrast ? Theme.content : Theme.hover
+                            border.width: Theme.highContrast ? 1 : 0
                             border.color: Theme.softLine
                         }
                     }

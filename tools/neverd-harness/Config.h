@@ -13,6 +13,12 @@
 #include <QtGlobal>
 
 namespace neverd::harness {
+// Synchronous, study-only enumeration of explicitly bounded integer tuples.
+inline constexpr int kCountQueryCharacters = 1024;
+inline constexpr int kCountMagnitude = 1'000'000;
+inline constexpr int kCountPopulation = 65'536;
+inline constexpr int kCountTermVisits = 1'000'000;
+
 // Tool names are shared by the model adapters and the stdio gateway.
 inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kToolNameDigestCharacters = 12;
@@ -77,6 +83,8 @@ inline constexpr int kStringFilterGroupSize = 8;
 inline constexpr int kMaxStringFilterTerms = 4 * kStringFilterGroupSize;
 inline constexpr int kProjectSearchPage = 80;
 inline constexpr int kProjectSearchExcerpt = 320;
+// Keep a prefix of each command stream or HTTP body in the model transcript.
+inline constexpr qsizetype kHostResultBytes = 64 * 1024;
 // Brute-force checks that ran into a 10 s limit in recorded analysis runs
 // finished in 11 to 37 s when replayed; a few never finish.
 inline constexpr int kScriptSeconds = 60;

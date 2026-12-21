@@ -16,6 +16,8 @@
 
 The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both graphical clients start `neverd-harness serve --stdio` with different session modes. Sharing an executable does not share a conversation, writer lock or authorization.
 
+In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
+
 Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
 
 **Automatic reasoning effort.** In Auto, start a chat prompt with `ultrathink` or “Think carefully” to request the highest confirmed level for this turn. A quoted phrase is not a command. Otherwise Harness checks the task, linked context and tool results locally. Multiple constraints can justify high effort without an extra request; even a long translation can use low.
@@ -67,6 +69,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 **Local cross-check in one request (off by default).** Use [`--local-cross-check`](../tools/neverd-harness/README.md#single-request-local-cross-check) instead of the blind check. On selected turns the same model submits a direct counting program, a separate program that counts exclusions, and its final answer together. Each program runs twice in fresh local interpreters. The runtime checks both results against the declared answer without asking the model again. Neither result replaces the answer. A shared generation can still repeat a mistake, so the 32 new turns use independent reference answers and never enter calibration.
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers fell from 119/128 to 105/128. In 122 complete pairs, P90 rose 15.75% and tokens rose 5.89%. The 32 selected experimental turns each used one model request. Five returned no usable answer. On ten more, the two counts agreed but the model had committed a different, incorrect answer.
+
+**Certified counts (off by default).** [`--certified-count`](../tools/neverd-harness/README.md#certified-count-delivery) accepts only fully specified, bounded integer counts in a small English or Chinese notation. Otherwise hybrid Auto handles the request unchanged. The model supplies two programs in one request, not the answer. The runtime enumerates the original domain independently. It returns its own integer only if both programs repeat reliably and confirm the full population, exclusions and solution count. A missing check is not a pass; there is no second model request.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Across 256 attempts, correct answers rose from 98/128 to 108/128. Six pairs lacked comparable usage. On the 122 complete pairs, P90 fell 59.56% and tokens fell 19.28%. The experiment delivered 27 correct counts in 32 selected turns. Five returned no number, including one where the baseline was correct. The quality and accounting checks did not pass. The comparison used hybrid Auto at `f9a982c5bb`, before the later tool-free prompt change.
 
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 

@@ -249,10 +249,12 @@ QString excerpt(const QString &text, qsizetype limit) {
 }
 } // namespace
 
-bool HarnessLoop::localCalculationTrial() const {
-  return scopedBudget(Profile,
-                      "NEVERD_HARNESS_CHAT_COMPUTE_ONLY")["localCalculation"] ==
-         true;
+HarnessLoop::CalculationForm HarnessLoop::calculationForm() const {
+  const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_CHAT_COMPUTE_ONLY");
+  if (policy["localCalculation"] != true)
+    return CalculationForm::Single;
+  return policy["certifiedCount"] == true ? CalculationForm::Certified
+                                          : CalculationForm::LocalPair;
 }
 
 HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
@@ -314,6 +316,10 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             (policy["crossCalculation"] != true ||
              policy["localCalculation"] != true))
           return result;
+        if (policy.contains("certifiedCount") &&
+            (policy["localCalculation"] != true ||
+             policy["certifiedCount"] != true))
+          return result;
         if (forecast && policy["guardCalculation"] != true)
           return result;
         if (policy.contains("guardCalculation") &&
@@ -343,6 +349,13 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
             result.CalculationForecast = gains[result.CalculationClass].toInt();
             result.CrossCalculation = policy["crossCalculation"] == true;
             result.LocalCalculation = policy["localCalculation"] == true;
+            if (policy["certifiedCount"] == true) {
+              // Decide from the complete original prompt before the model
+              // sees any tool. A partial parse must not change its request.
+              result.CountProof = certifyCount(prompt);
+              if (!result.CountProof)
+                return turn;
+            }
           }
         }
         result.VerifyCalculation = true;

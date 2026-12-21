@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Änderung anzeigen</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Zeile darüber einfügen</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Zeile darunter einfügen</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Zeile löschen</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Auswahl bereitstellen</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Auswahl zurücknehmen</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>Bei Ersetzungen werden alte und neue Zeile gemeinsam übernommen.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Keine Änderungen ausgewählt</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>An Remote gepusht.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Beschreibung (optional)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Keine früheren Nachrichten zum Komprimieren vorhanden.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Die Anzahl konnte nicht überprüft werden. Es wurde keine Zahl zurückgegeben.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Das Modell hat keine Textantwort geliefert.</translation>
     </message>
@@ -4454,6 +4490,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Eine HTTPS-, SSH- oder lokale Adresse ohne Passwort, Token oder Abfrage verwenden.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Wählen Sie auch die Änderung am letzten Zeilenumbruch aus.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -4968,8 +5008,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Vollzugriff</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Zugelassene Tools nutzen. Freigaben gelten weiterhin.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>Standardmäßig darf das Modell ohne Rückfrage Befehle ausführen, Dateien außerhalb des Projekts ändern und das Netzwerk nutzen. Es erhält die Ausgabe.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -5762,8 +5802,8 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Zeile verschieben</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Block vormerken oder zurücknehmen</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Auswahl oder Block bereitstellen oder zurücknehmen</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Preview previous change</source>
         <translation>Vorherige Änderung anzeigen</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Zeilen bearbeiten</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>Geschützt</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Schutz aufheben</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Auswahl in diesem Chat schützen</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Nachricht in diesem Chat schützen</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>Schwerpunkt der Zusammenfassung (optional)</translation>

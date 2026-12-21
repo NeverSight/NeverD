@@ -4034,6 +4034,80 @@ TEST(FastDecompile, KeepsValueIdentitiesAcrossIndexGrowth) {
   EXPECT_EQ(Values.watched().size(), 1u);
 }
 
+// What a block can be entered with in a cell as the block the function
+// starts with left it: a block that gives the cell another value ends that,
+// one that moves it by a number does not, and a loop with two ways in takes
+// another trip where its order visits a block before one that leads back
+// to it.
+//
+//   0x1000 E: jcc B    0x1004 A: (op)    0x1008 X: jcc Z    0x100c Y: jcc X
+//   0x1010 W: ret      0x1014 Z: ret     0x1018 B: jmp Y
+TEST(FastDecompile, FindsWhatTheFirstBlockLeftAroundALoopWithTwoWaysIn) {
+  fast::ExploredFunction Function;
+  Function.Entry = 0x1000;
+  const std::pair<fast::Transfer, uint64_t> Shape[] = {
+      {fast::Transfer::ConditionalJump, 0x1018},
+      {fast::Transfer::None, 0},
+      {fast::Transfer::ConditionalJump, 0x1014},
+      {fast::Transfer::ConditionalJump, 0x1008},
+      {fast::Transfer::Return, 0},
+      {fast::Transfer::Return, 0},
+      {fast::Transfer::Jump, 0x100c}};
+  for (const auto &[Leaves, Target] : Shape) {
+    auto &I = Function.Instructions.emplace_back();
+    I.Address = Function.Entry + 4 * (Function.Instructions.size() - 1);
+    I.Size = 4;
+    I.Leaves = Leaves;
+    I.Target = Target;
+  }
+  fast::FunctionGraph Graph;
+  Graph.build(Function, {});
+  ASSERT_EQ(Graph.Blocks.size(), 7u);
+  EXPECT_FALSE(Graph.Topological);
+  const auto At = [&](unsigned Instruction) {
+    for (uint32_t Id = 0; Id < Graph.Blocks.size(); ++Id)
+      if (Graph.Blocks[Id].First == Instruction)
+        return Id;
+    return fast::NoBlock;
+  };
+  const uint32_t A = At(1), X = At(2), Y = At(3), W = At(4), Z = At(5),
+                 B = At(6);
+  ASSERT_NE(B, fast::NoBlock);
+  // The way into the loop member the order visits first gives the cell
+  // another value, and the other way in moves it: only a second trip
+  // round the loop finds the first member, and the block only it leads
+  // to, entered with what the first block left.
+  const bool XFirst = Graph.Blocks[X].OrderIndex < Graph.Blocks[Y].OrderIndex;
+  const uint32_t Gives = XFirst ? A : B, Moves = XFirst ? B : A,
+                 After = XFirst ? Z : W;
+
+  fast::RegisterModel Registers;
+  Registers.CellCount = 2;
+  fast::ValueGraph Values;
+  fast::FunctionBody Body;
+  Body.Blocks.resize(Graph.Blocks.size());
+  Body.Outs.push_back({0, Values.entry(1, Gives, 8)});
+  Body.Blocks[Gives].FirstOut = 0;
+  Body.Blocks[Gives].OutCount = 1;
+  Body.Outs.push_back(
+      {0, Values.operation(NdOp::INT_ADD, 8, Values.entry(0, Moves, 8),
+                           Values.constant(8, 8))});
+  Body.Blocks[Moves].FirstOut = 1;
+  Body.Blocks[Moves].OutCount = 1;
+
+  fast::FunctionFlow Flow(Registers, Values);
+  Flow.analyze(Graph, Body, nullptr);
+  const unsigned Bit = Flow.indexOf(0);
+  ASSERT_LT(Bit, 64u);
+  EXPECT_TRUE((Flow.rebinds(Gives) >> Bit) & 1);
+  EXPECT_FALSE((Flow.rebinds(Moves) >> Bit) & 1);
+  for (const uint32_t Id : {X, Y, Z, W})
+    EXPECT_TRUE((Flow.keptIn(Id) >> Bit) & 1) << "block " << Id;
+  EXPECT_TRUE((Flow.keptIn(After) >> Bit) & 1);
+  // Nothing leads to the block the function starts with.
+  EXPECT_FALSE((Flow.keptIn(Graph.Entry) >> Bit) & 1);
+}
+
 // Each trip reads cell 2 and passes the incoming 0 and 1 on in 1 and 2.
 // The back edge makes both writes reach the entry. Liveness needs two
 // more trips to reach cell 0, then one more to see it live on exit.
@@ -4675,12 +4749,13 @@ TEST(FastDecompile, GivesEachTextApartWithTheInstructionsOfItsLines) {
   EXPECT_EQ(Open->Instructions.back().first, 0x40107eu);
   EXPECT_EQ(Open->Lines.back().second, Open->Instructions.back().first);
   EXPECT_EQ(Open->Lines.back().first, Open->Instructions.back().second);
-  // Refining either's arguments prints outer again. Only the final call
-  // and return, and one placement per instruction, survive.
+  // Refining either's arguments prints outer again. Only the final return,
+  // with the call written in it, and one placement per instruction,
+  // survive.
   const auto Rewritten = llvm::find_if(
       Output.Functions, [](const auto &F) { return F.Entry == Outer; });
   ASSERT_NE(Rewritten, Output.Functions.end());
-  EXPECT_EQ(Rewritten->Lines.size(), 2u);
+  EXPECT_EQ(Rewritten->Lines.size(), 1u);
   EXPECT_EQ(Rewritten->Instructions.size(), 4u);
 }
 
@@ -5961,7 +6036,7 @@ TEST(FastDecompile, ALoopWhoseHeadOnlyTestsOpensWithTheTest) {
       << Text;
   // Tests joined into one condition open the loop together, and so does a
   // test of what a call gives.
-  EXPECT_TRUE(Has("both", "    while (rsi > rdi && *(uint8_t *)rdi != 0) {\n"
+  EXPECT_TRUE(Has("both", "    while (rsi > rdi && *rdi != 0) {\n"
                           "        rdi = rdi + 1;\n    }\n"))
       << Text;
   EXPECT_TRUE(Has("called", "    while ((uint32_t)g(rbx) != 0) {\n"
@@ -6219,16 +6294,16 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   Has("word", "word(void *rdi)\n{\n"
               "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
   // Where the register is read after the slot it was stored in changed,
-  // the two stay apart: the register is the pointer, the slot is given
-  // the number arithmetic made of it, and the byte is read through what
-  // the slot then holds.
-  Has("moved", "moved(uint8_t *rdi)\n{\n    uint64_t local_10;\n"
-               "    local_10 = rdi;\n    local_10 = (uint64_t)rdi + 1;\n"
-               "    return *(uint8_t *)local_10;\n}");
-  // A register the text assigns stays a number.
-  Has("walks", "walks(uint64_t rdi)\n");
-  Has("walks", "while (*(uint8_t *)rdi != 0) {");
-  Has("walks", "rdi = rdi + 1;");
+  // the two stay apart: the register is the pointer, the slot, which only
+  // bytes are read through, a pointer to bytes too, is given the register
+  // moved, and the byte is read through what the slot then holds.
+  Has("moved", "moved(uint8_t *rdi)\n{\n    uint8_t *local_10;\n"
+               "    local_10 = rdi;\n    local_10 = rdi + 1;\n"
+               "    return *local_10;\n}");
+  // A register the text only moves, by a number, is the pointer still,
+  // and is moved as one.
+  Has("walks", "walks(uint8_t *rdi)\n{\n    while (*rdi != 0) {\n"
+               "        rdi = rdi + 1;\n    }\n");
   // A pointer kept in a slot is moved as one, and given back as a number.
   Has("walk", "walk(uint8_t *local_10 /* rdi */)\n{\n"
               "    while (*local_10 != 0) {\n"
@@ -6258,13 +6333,28 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
 //   taken:  mov %rsi, 8(%rdi); mov %rdi, (%rsi); lea 0x18(%rdi), %rax; ret
 //   picked: lea table(%rip), %rax; movzbl (%rax,%rdi), %eax; ret
 //   wider:  mov 4(%rdi), %eax; add table(%rdi), %eax; ret
+//   fills:  mov (%rsi), %rax; mov 8(%rax), %ecx; movb $0, (%rax,%rdi);
+//           mov %ecx, %eax; ret
+//   bcl:    push %rbx; mov table(%rip), %rbx; test %esi, %esi; je 1f;
+//           movzbl (%rbx), %eax; pop %rbx; ret;
+//           1: movzbl (%rbx,%rdi), %eax; pop %rbx; ret
+//   bcm:    push %rbx; mov table(%rip), %rbx; test %esi, %esi; je 1f;
+//           movzbl (%rbx), %eax; mov %rdx, %rbx;
+//           1: movzbl (%rbx,%rdi), %eax; pop %rbx; ret
+//   bs:     mov table(%rip), %r8; mov table+8(%rip), %rcx;
+//           movzbl (%r8), %eax; movzbl (%rcx), %edx; add %rcx, %r8;
+//           add %edx, %eax; movzbl (%r8,%rdi), %edx; add %edx, %eax; ret
+//   eb:     movzbl (%rbx), %eax; push %rbx; mov %rdi, %rbx;
+//           test %esi, %esi; je 1f; add $1, %eax; 1: pop %rbx; ret
+//   far:    movb $1, 0x40000000(%rdi); ret
+//   near:   movzbl 0x8000(%rdi), %eax; ret
 TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
   static constexpr uint8_t Code[] = {
       0x48, 0x8b, 0x47, 0x08, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x07, 0x03, 0x47, 0x04, 0xc3, 0x66,
-      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0xc0,
-      0x10, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x8b, 0x87, 0xc0, 0x10, 0x40, 0x00, 0x03, 0x47, 0x04, 0xc3, 0x66, 0x0f,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0x70,
+      0x11, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x8b, 0x87, 0x70, 0x11, 0x40, 0x00, 0x03, 0x47, 0x04, 0xc3, 0x66, 0x0f,
       0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x7f, 0x08, 0x48, 0x85, 0xff, 0x75,
       0xf7, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x8b, 0x07, 0x48,
       0x01, 0xf8, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -6273,11 +6363,25 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
       0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x77, 0x10, 0xe9,
       0x78, 0xff, 0xff, 0xff, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
       0x48, 0x89, 0x77, 0x08, 0x48, 0x89, 0x3e, 0x48, 0x8d, 0x47, 0x18, 0xc3,
-      0x0f, 0x1f, 0x40, 0x00, 0x48, 0x8d, 0x05, 0x19, 0x00, 0x00, 0x00, 0x0f,
+      0x0f, 0x1f, 0x40, 0x00, 0x48, 0x8d, 0x05, 0xc9, 0x00, 0x00, 0x00, 0x0f,
       0xb6, 0x04, 0x38, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x8b, 0x47, 0x04, 0x03,
-      0x87, 0xc0, 0x10, 0x40, 0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00};
+      0x87, 0x70, 0x11, 0x40, 0x00, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x48, 0x8b, 0x06, 0x8b, 0x48, 0x08, 0xc6, 0x04, 0x38, 0x00, 0x89, 0xc8,
+      0xc3, 0x0f, 0x1f, 0x00, 0x53, 0x48, 0x8b, 0x1d, 0x98, 0x00, 0x00, 0x00,
+      0x85, 0xf6, 0x74, 0x05, 0x0f, 0xb6, 0x03, 0x5b, 0xc3, 0x0f, 0xb6, 0x04,
+      0x3b, 0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x8b, 0x1d, 0x78, 0x00, 0x00, 0x00, 0x85, 0xf6, 0x74, 0x06,
+      0x0f, 0xb6, 0x03, 0x48, 0x89, 0xd3, 0x0f, 0xb6, 0x04, 0x3b, 0x5b, 0xc3,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4c, 0x8b, 0x05, 0x59,
+      0x00, 0x00, 0x00, 0x48, 0x8b, 0x0d, 0x5a, 0x00, 0x00, 0x00, 0x41, 0x0f,
+      0xb6, 0x00, 0x0f, 0xb6, 0x11, 0x49, 0x01, 0xc8, 0x01, 0xd0, 0x41, 0x0f,
+      0xb6, 0x14, 0x38, 0x01, 0xd0, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x03, 0x53,
+      0x48, 0x89, 0xfb, 0x85, 0xf6, 0x74, 0x03, 0x83, 0xc0, 0x01, 0x5b, 0xc3,
+      0xc6, 0x87, 0x00, 0x00, 0x00, 0x40, 0x01, 0xc3, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x87, 0x00, 0x80, 0x00, 0x00, 0xc3,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   const std::string Text = decompileCode(Code, {{0x401000, "field"},
                                                 {0x401010, "mixed"},
                                                 {0x401020, "entry"},
@@ -6289,7 +6393,14 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
                                                 {0x401080, "passes"},
                                                 {0x401090, "taken"},
                                                 {0x4010a0, "picked"},
-                                                {0x4010b0, "wider"}});
+                                                {0x4010b0, "wider"},
+                                                {0x4010c0, "fills"},
+                                                {0x4010d0, "bcl"},
+                                                {0x4010f0, "bcm"},
+                                                {0x401110, "bs"},
+                                                {0x401140, "eb"},
+                                                {0x401150, "far"},
+                                                {0x401160, "near"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -6302,13 +6413,35 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
   // lies there, whether the code names the address as one or adds a number
   // that can only be one: a number, whatever else is read through it.
   Has("entry", "entry(uint64_t rdi)\n{\n"
-               "    return *(uint8_t *)(rdi + 0x4010c0);\n}");
+               "    return *(uint8_t *)(rdi + 0x401170);\n}");
   Has("picked", "picked(uint64_t rdi)\n{\n"
-                "    return *(uint8_t *)(rdi + &g_4010c0);\n}");
-  Has("wide", "wide(uint64_t rdi)\n{\n    return *(uint32_t *)(rdi + 0x4010c0) "
+                "    return *(uint8_t *)(rdi + &g_401170);\n}");
+  Has("wide", "wide(uint64_t rdi)\n{\n    return *(uint32_t *)(rdi + 0x401170) "
               "+ *(uint32_t *)(rdi + 4);\n}");
   // Whichever of the two the function reads first.
   Has("wider", "wider(uint64_t rdi)\n");
+  // Added to a value that memory is reached at by itself, the parameter is
+  // the index and that value the address.
+  Has("fills", "fills(uint64_t rdi, void *rsi)\n");
+  Has("fills", "    *(uint8_t *)(v1 + rdi) = 0;\n");
+  // So is a register in another block than the one memory is reached at
+  // it in, where the function gives it one value: the blocks that end a
+  // path, and restore it for the caller, give no other block another.
+  Has("bcl", "bcl(uint64_t rdi, uint32_t rsi)\n");
+  Has("bcl", "        return *(uint8_t *)(rbx + rdi);\n");
+  // A register the function gives a value in two places may hold either
+  // where it is added to: it says nothing, and the parameter is taken for
+  // the address as with any other value.
+  Has("bcm", "bcm(uint8_t *rdi, uint32_t rsi, uint64_t rdx)\n");
+  // Nor do two other values, of which only one could be the address.
+  Has("bs", "bs(uint8_t *rdi)\n");
+  // What the register a parameter is kept in held before the block the
+  // function starts with put the parameter there is not the parameter.
+  Has("eb", "eb(uint64_t rdi, uint32_t rsi)\n");
+  // A number too far for a field of a record is the address, as of a
+  // device's registers, and the parameter an index from it.
+  Has("far", "far(uint64_t rdi)\n");
+  Has("near", "near(uint8_t *rdi)\n");
   // A register the text assigns stays a number.
   Has("next", "next(uint64_t rdi)\n");
   Has("next", "        rdi = v1;\n");
@@ -6361,6 +6494,62 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
 //   none:    mov $1, %eax; ret
 //   lowp:    mov %edi, (%rsi); jmp none
 //   lowc:    jmp lowp
+//   kept:    push %rbx; mov %rdi, %rbx; test %esi, %esi; je 1f; call stays;
+//            1: movzbl (%rbx), %eax; pop %rbx; ret
+//   keptp:   push %rbx; mov %rdi, %rbx; test %esi, %esi; je 1f; call stays;
+//            1: mov %rbx, %rdi; pop %rbx; jmp bytes
+//   kc:      jmp kept
+//   lost:    push %rbx; mov %rdi, %rbx; test %esi, %esi; je 1f;
+//            mov %rdx, %rbx; 1: movzbl (%rbx), %eax; pop %rbx; ret
+//   reb:     test %esi, %esi; je 1f; mov %rdx, %rdi;
+//            1: movzbl (%rdi), %eax; ret
+//   rebc:    jmp reb
+//   unc:     test %edx, %edx; je 1f; mov %rcx, %rdi; 1: jmp low
+//   uncc:    jmp unc
+//   uncb:    test %edx, %edx; je 1f; mov %rcx, %rdi; 1: jmp bytes
+//   uncbc:   jmp uncb
+//   walk2:   push %rbx; mov %rdi, %rbx; 1: movzbl (%rbx), %eax;
+//            add $1, %rbx; test %al, %al; jne 1b; mov %rbx, %rax;
+//            pop %rbx; ret
+//   mv:      add %rsi, %rdi; 1: movzbl (%rdi), %eax; add $1, %rdi;
+//            test %al, %al; jne 1b; mov %rdi, %rax; ret
+//   mvc:     jmp mv
+//   ix:      lea tbl(%rdi), %rdi; 1: movzbl (%rdi), %eax; add $1, %rdi;
+//            test %al, %al; jne 1b; mov %rdi, %rax; ret
+//   ixc:     jmp ix
+//   dom:     test %esi, %esi; je 2f; mov %rdx, %rdi; test %ecx, %ecx;
+//            je 2f; movzbl (%rdi), %eax; ret; 2: mov %rdi, %rax; ret
+//   domc:    jmp dom
+//   lostd:   push %rbx; mov %rdi, %rbx; test %esi, %esi; je 2f;
+//            mov %rdx, %rbx; test %ecx, %ecx; je 2f; movzbl (%rbx), %eax;
+//            pop %rbx; ret; 2: mov %rbx, %rax; pop %rbx; ret
+//   und:     test %edx, %edx; je 2f; mov %rcx, %rdi; test %esi, %esi;
+//            je 2f; jmp bytes; 2: ret
+//   undc:    jmp und
+//   unl:     test %edx, %edx; je 2f; mov %rcx, %rdi; test %esi, %esi;
+//            je 3f; jmp low; 2: mov %edi, %eax; ret; 3: ret
+//   unlc:    jmp unl
+//   unw:     as unl, with jmp wide
+//   unwc:    jmp unw
+//   sb:      mov %rdi, %rax; mov %rsi, %rdi; sub %rax, %rdi;
+//            1: movzbl (%rdi), %eax; add $1, %rdi; test %al, %al; jne 1b;
+//            mov %rdi, %rax; ret
+//   sbc:     jmp sb
+//   kp:      push %rbx; mov %rsi, %rbx; call still; test %ebx, %ebx;
+//            je 1f; movzbl (%rdi), %eax; pop %rbx; ret;
+//            1: xor %eax, %eax; pop %rbx; ret
+//   kl:      as kp, with call clob
+//   still:   ret
+//   clob:    xor %edi, %edi; ret
+//   kpc:     jmp keptp
+//   ent:     mov %rdi, %rax; mov %rdx, %rdi; test %esi, %esi; je 1f;
+//            movzbl (%rdi), %ecx; add %rcx, %rax; 1: ret
+//   entc:    jmp ent
+//   kw:      push %rbx; mov %rsi, %rbx; add %rdi, %rbx; call clob;
+//            test %ebx, %ebx; je 1f; movzbl (%rdi), %eax; pop %rbx; ret;
+//            1: xor %eax, %eax; pop %rbx; ret
+//   kwc:     jmp kw
+//   tbl:     .quad 0, 0
 TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
   static constexpr uint8_t Code[] = {
       0x89, 0xf8, 0x83, 0xc0, 0x01, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
@@ -6393,7 +6582,76 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
       0xff, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
       0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x89, 0x3e, 0xeb, 0xec, 0x90, 0x66, 0x66, 0x2e,
-      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xee};
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x89, 0xfb, 0x85, 0xf6, 0x74, 0x05, 0xe8, 0x73, 0xff, 0xff,
+      0xff, 0x0f, 0xb6, 0x03, 0x5b, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0x85, 0xf6, 0x74, 0x05, 0xe8, 0x53, 0xff, 0xff, 0xff, 0x48, 0x89, 0xdf,
+      0x5b, 0xe9, 0xda, 0xfe, 0xff, 0xff, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xbe, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0x85, 0xf6, 0x74, 0x03, 0x48, 0x89, 0xd3, 0x0f, 0xb6, 0x03, 0x5b, 0xc3,
+      0x85, 0xf6, 0x74, 0x03, 0x48, 0x89, 0xd7, 0x0f, 0xb6, 0x07, 0xc3, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x03,
+      0x48, 0x89, 0xcf, 0xe9, 0xf4, 0xfd, 0xff, 0xff, 0x0f, 0x1f, 0x40, 0x00,
+      0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x03, 0x48, 0x89, 0xcf, 0xe9,
+      0x64, 0xfe, 0xff, 0xff, 0x0f, 0x1f, 0x40, 0x00, 0xeb, 0xee, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x89, 0xfb, 0x0f, 0xb6, 0x03, 0x48, 0x83, 0xc3, 0x01, 0x84,
+      0xc0, 0x75, 0xf5, 0x48, 0x89, 0xd8, 0x5b, 0xc3, 0x90, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x01, 0xf7, 0x0f,
+      0xb6, 0x07, 0x48, 0x83, 0xc7, 0x01, 0x84, 0xc0, 0x75, 0xf5, 0x48, 0x89,
+      0xf8, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8d, 0xbf, 0xa0,
+      0x14, 0x40, 0x00, 0x0f, 0xb6, 0x07, 0x48, 0x83, 0xc7, 0x01, 0x84, 0xc0,
+      0x75, 0xf5, 0x48, 0x89, 0xf8, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x85, 0xf6, 0x74, 0x0b,
+      0x48, 0x89, 0xd7, 0x85, 0xc9, 0x74, 0x04, 0x0f, 0xb6, 0x07, 0xc3, 0x48,
+      0x89, 0xf8, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb,
+      0x85, 0xf6, 0x74, 0x0c, 0x48, 0x89, 0xd3, 0x85, 0xc9, 0x74, 0x05, 0x0f,
+      0xb6, 0x03, 0x5b, 0xc3, 0x48, 0x89, 0xd8, 0x5b, 0xc3, 0x0f, 0x1f, 0x80,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x0c, 0x48, 0x89, 0xcf, 0x85,
+      0xf6, 0x74, 0x05, 0xe9, 0x70, 0xfd, 0xff, 0xff, 0xc3, 0x0f, 0x1f, 0x40,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x0c, 0x48, 0x89, 0xcf, 0x85,
+      0xf6, 0x74, 0x08, 0xe9, 0xb0, 0xfc, 0xff, 0xff, 0x89, 0xf8, 0xc3, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x74, 0x0c, 0x48, 0x89, 0xcf, 0x85,
+      0xf6, 0x74, 0x08, 0xe9, 0xd0, 0xfc, 0xff, 0xff, 0x89, 0xf8, 0xc3, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xf8, 0x48, 0x89, 0xf7, 0x48, 0x29,
+      0xc7, 0x0f, 0xb6, 0x07, 0x48, 0x83, 0xc7, 0x01, 0x84, 0xc0, 0x75, 0xf5,
+      0x48, 0x89, 0xf8, 0xc3, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xf3, 0xe8, 0x37, 0x00, 0x00,
+      0x00, 0x85, 0xdb, 0x74, 0x05, 0x0f, 0xb6, 0x07, 0x5b, 0xc3, 0x31, 0xc0,
+      0x5b, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x53, 0x48, 0x89, 0xf3, 0xe8, 0x27, 0x00, 0x00, 0x00, 0x85, 0xdb, 0x74,
+      0x05, 0x0f, 0xb6, 0x07, 0x5b, 0xc3, 0x31, 0xc0, 0x5b, 0xc3, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x40,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x31, 0xff, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xe9, 0x6b, 0xfd, 0xff, 0xff, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xf8, 0x48,
+      0x89, 0xd7, 0x85, 0xf6, 0x74, 0x06, 0x0f, 0xb6, 0x0f, 0x48, 0x01, 0xc8,
+      0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xf3,
+      0x48, 0x01, 0xfb, 0xe8, 0xa4, 0xff, 0xff, 0xff, 0x85, 0xdb, 0x74, 0x05,
+      0x0f, 0xb6, 0x07, 0x5b, 0xc3, 0x31, 0xc0, 0x5b, 0xc3, 0x0f, 0x1f, 0x80,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   const std::string Text = decompileCode(
       Code, {{0x401000, "low"},     {0x401010, "hands"},  {0x401020, "again"},
              {0x401030, "two"},     {0x401040, "moves"},  {0x401050, "wide"},
@@ -6402,7 +6660,19 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
              {0x4010c0, "hrec"},    {0x4010d0, "mixp"},   {0x4010e0, "word"},
              {0x4010f0, "keeps"},   {0x401100, "stays"},  {0x401110, "after"},
              {0x401120, "through"}, {0x401130, "over"},   {0x401140, "hh"},
-             {0x401150, "none"},    {0x401160, "lowp"},   {0x401170, "lowc"}});
+             {0x401150, "none"},    {0x401160, "lowp"},   {0x401170, "lowc"},
+             {0x401180, "kept"},    {0x4011a0, "keptp"},  {0x4011c0, "kc"},
+             {0x4011d0, "lost"},    {0x4011e0, "reb"},    {0x4011f0, "rebc"},
+             {0x401200, "unc"},     {0x401210, "uncc"},   {0x401220, "uncb"},
+             {0x401230, "uncbc"},   {0x401240, "walk2"},  {0x401260, "mv"},
+             {0x401280, "mvc"},     {0x401290, "ix"},     {0x4012b0, "ixc"},
+             {0x4012c0, "dom"},     {0x4012e0, "domc"},   {0x4012f0, "lostd"},
+             {0x401310, "und"},     {0x401330, "undc"},   {0x401340, "unl"},
+             {0x401360, "unlc"},    {0x401370, "unw"},    {0x401390, "unwc"},
+             {0x4013a0, "sb"},      {0x4013c0, "sbc"},    {0x4013d0, "kp"},
+             {0x4013f0, "kl"},      {0x401410, "still"},  {0x401420, "clob"},
+             {0x401430, "kpc"},     {0x401440, "ent"},    {0x401460, "entc"},
+             {0x401470, "kw"},      {0x401490, "kwc"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -6453,6 +6723,167 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
                "    return (uint32_t)rdi + rdi;\n}");
   Has("through", "through(uint64_t rdi)\n{\n"
                  "    return after(rdi); // jumps there");
+  // A parameter the function keeps in another register, where the block
+  // it starts with leaves it, is still the parameter where a later block
+  // reads that register: what is read through it there, and where it is
+  // passed on from there, says what it is, to the function's callers too.
+  Has("kept", "kept(uint8_t *rdi, uint32_t rsi)\n{\n    uint64_t rbx;\n"
+              "    rbx = rdi;\n");
+  Has("kept", "    return *(uint8_t *)rbx;\n");
+  Has("keptp", "keptp(uint8_t *rdi, uint32_t rsi)\n");
+  Has("keptp", "    return bytes(rbx); // jumps there");
+  Has("kc", "kc(uint8_t *rdi, uint32_t rsi)\n{\n"
+            "    return kept(rdi, rsi); // jumps there");
+  Has("kpc", "kpc(uint8_t *rdi, uint32_t rsi)\n{\n"
+             "    return keptp(rdi, rsi); // jumps there");
+  // A block can be entered with the parameter still there where some path
+  // to it gave the register no other value: on that path what the block
+  // reads through the register it reads through the parameter. So it is
+  // where another path gave the register something else first.
+  Has("lost", "lost(uint8_t *rdi, uint32_t rsi, uint64_t rdx)\n");
+  Has("rebc", "rebc(uint8_t *rdi, uint32_t rsi, uint64_t rdx)\n");
+  // A register the text assigns stays a number in the function's own
+  // heading.
+  Has("reb", "reb(uint64_t rdi, uint32_t rsi, uint64_t rdx)\n");
+  // A block every path reaches only after the register was given another
+  // value is never entered with the parameter: what it reads through the
+  // register says nothing of it, in the argument register or in the one
+  // it is kept in.
+  Has("domc", "domc(uint64_t rdi, uint32_t rsi, uint64_t rdx, uint32_t rcx)\n");
+  Has("lostd",
+      "lostd(uint64_t rdi, uint32_t rsi, uint64_t rdx, uint32_t rcx)\n");
+  Has("lostd", "    rbx = rdi;\n");
+  // Nor is one after the block the function starts with gave the argument
+  // register another value itself.
+  Has("entc", "entc(uint64_t rdi, uint32_t rsi, uint64_t rdx)\n");
+  // The register moved is the parameter still: by a number,
+  Has("walk2", "walk2(uint8_t *rdi)\n{\n    uint64_t rbx;\n    rbx = rdi;\n");
+  // or by another value added to it, which leaves a pointer a pointer.
+  Has("mvc", "mvc(uint8_t *rdi, uint64_t rsi)\n");
+  // Taken from another value it is no longer what it was.
+  Has("sb", "    rdi = rsi - rdi;\n");
+  Has("sbc", "sbc(uint64_t rdi, uint64_t rsi)\n");
+  // Added to an address of the image it was an index into what lies
+  // there: what is read through the sum says nothing of the parameter.
+  Has("ixc", "ixc(uint64_t rdi)\n");
+  // A call between changes nothing where the function called keeps the
+  // register, which the text pass knows; what a call left there that does
+  // not keep it is not the parameter.
+  Has("kp", "kp(uint8_t *rdi, uint32_t rsi)\n{\n    still();\n");
+  Has("kl", "kl(uint64_t rdi, uint32_t rsi)\n{\n    clob();\n");
+  // So where the function read the parameter before the call too.
+  Has("kwc", "kwc(uint64_t rdi, uint64_t rsi)\n");
+  // Passed on from a block that can be entered with the parameter, the
+  // destination reads the parameter as it reads what it is passed.
+  Has("uncc", "uncc(uint32_t rdi, uint64_t rsi, uint32_t rdx, uint64_t rcx)\n");
+  Has("uncbc",
+      "uncbc(uint8_t *rdi, uint64_t rsi, uint32_t rdx, uint64_t rcx)\n");
+  // Passed on from a block that is never entered with it, the register is
+  // still the one variable the text has for it, which is as wide as what
+  // the destination reads of it; how the destination reaches memory
+  // through it says nothing of the parameter.
+  Has("undc", "undc(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
+  Has("unlc", "unlc(uint32_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
+  Has("unwc", "unwc(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
+}
+
+// A slot of the function's own frame that only bytes are read through,
+// or that a routine of the C library takes as a string, holds a pointer to
+// bytes, as a parameter does: the slot is declared one, and what is read
+// through it is read as through a pointer. What the text names as the slot
+// says so: a read of it, and a value stored in it, which code compiled
+// without optimization reads back at once.
+//
+//   walk:    push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp);
+//            movq $0, -16(%rbp); 1: mov -16(%rbp), %rax;
+//            movzbl (%rax), %eax; test %al, %al; je 2f; addq $1, -16(%rbp);
+//            jmp 1b; 2: pop %rbp; ret
+//   stored:  push %rbp; mov %rsp, %rbp; sub $16, %rsp; call get;
+//            mov %rax, -8(%rbp); mov -8(%rbp), %rax; movzbl 1(%rax), %eax;
+//            leave; ret
+//   passed:  as stored, then mov -8(%rbp), %rax; mov %rax, %rdi;
+//            call *strlen; leave; ret
+//   indexed: as stored, then mov -8(%rbp), %rax; lea table(%rip), %rdx;
+//            movzbl (%rdx,%rax), %eax; leave; ret
+//   wide:    as stored, then mov -8(%rbp), %rax; mov 8(%rax), %rax;
+//            leave; ret
+//   get:     mov $0, %eax; ret
+TEST(FastDecompile, ASlotOnlyBytesAreReadThroughHoldsAPointerToBytes) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8, 0x48, 0xc7, 0x45, 0xf0,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x45, 0xf0, 0x0f, 0xb6, 0x00, 0x84,
+      0xc0, 0x74, 0x07, 0x48, 0x83, 0x45, 0xf0, 0x01, 0xeb, 0xee, 0x5d, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0xe8, 0x83, 0x00, 0x00,
+      0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x0f, 0xb6, 0x40,
+      0x01, 0xc9, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x83, 0xec, 0x10, 0xe8, 0x63, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45,
+      0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x89, 0xc7, 0xff, 0x15, 0x92, 0x1f,
+      0x00, 0x00, 0xc9, 0xc3, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0xe8, 0x43, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xf8, 0x48, 0x8d, 0x15, 0x44, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x04, 0x02,
+      0xc9, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
+      0xe8, 0x13, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xf8, 0x48, 0x8b, 0x40, 0x08, 0xc9, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  static constexpr uint8_t Slots[8] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "strlen", 0x403000);
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "walk"},
+                                                       {0x401030, "stored"},
+                                                       {0x401050, "passed"},
+                                                       {0x401070, "indexed"},
+                                                       {0x4010a0, "wide"},
+                                                       {0x4010c0, "get"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Read a byte at a time and moved a byte at a time.
+  Has("walk", "    uint8_t *local_18;\n    local_18 = 0;\n");
+  Has("walk", "        uint8_t v1 = *local_18;\n");
+  Has("walk", "        local_18 = local_18 + 1;\n");
+  // A value stored in the slot and read back at once is the slot's.
+  Has("stored", "    uint8_t *local_10;\n    local_10 = get();\n"
+                "    return local_10[1];\n");
+  // Passed where strlen takes its string.
+  Has("passed", "    uint8_t *local_10;\n    local_10 = get();\n"
+                "    return strlen(local_10);\n");
+  // Added to an address of the image, it is an index; read wider than a
+  // byte, it is no pointer to bytes.
+  Has("indexed", "    uint64_t local_10;\n");
+  Has("wide", "    uint64_t local_10;\n");
+  // So where the image lies low, and the table's address is a number a
+  // field of a record could lie at: it is the image's.
+  BinaryImage Lying;
+  Lying.Format = BinaryFormat::ELF;
+  Lying.Arch = Arch::X64;
+  Lying.Bits = Bitness::Bits64;
+  Lying.Base = 0x1000;
+  Lying.Entry = 0x2000;
+  fasttest::mapBytes(Lying, ".text", 0x2000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Low =
+      fasttest::decompile(Lying, {{0x2070, "indexed"}, {0x20c0, "get"}});
+  EXPECT_NE(functionText(Low, "indexed").find("    uint64_t local_10;\n"),
+            std::string::npos)
+      << Low;
 }
 
 // A parameter the function passes on whole to a routine of the C library is
@@ -6469,6 +6900,11 @@ TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
 //   fd:     test %edi, %edi; js 1f; jmp *close; 1: ret
 //   wided:  cmp $0, %rdi; je 1f; jmp *close; 1: ret
 //   lde:    jmp *ldexp
+//   uni:    test %edx, %edx; je 2f; mov %rcx, %rdi; test %esi, %esi;
+//           je 2f; jmp *strlen; 2: ret
+//   unic:   jmp uni
+//   ec:     movzbl (%rdi), %eax; test %eax, %eax; je 1f; call *free;
+//           1: movb $0x64, (%rdi); ret
 TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
   static constexpr uint8_t Code[] = {
       0xff, 0x25, 0xfa, 0x1f, 0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
@@ -6482,7 +6918,13 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
       0x85, 0xff, 0x78, 0x06, 0xff, 0x25, 0x96, 0x1f, 0x00, 0x00, 0xc3, 0x0f,
       0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xff, 0x00, 0x74, 0x06, 0xff, 0x25,
       0x84, 0x1f, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x00, 0xff, 0x25, 0x9a, 0x1f,
-      0x00, 0x00};
+      0x00, 0x00, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x85, 0xd2, 0x74, 0x0d, 0x48, 0x89, 0xcf, 0x85, 0xf6, 0x74, 0x06, 0xff,
+      0x25, 0x6f, 0x1f, 0x00, 0x00, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xde, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x0f, 0xb6, 0x07, 0x85, 0xc0, 0x74, 0x06, 0xff, 0x15, 0x3b, 0x1f, 0x00,
+      0x00, 0xc6, 0x07, 0x64, 0xc3};
   BinaryImage Image;
   Image.Format = BinaryFormat::ELF;
   Image.Arch = Arch::X64;
@@ -6508,7 +6950,10 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
                                                        {0x401050, "mixed"},
                                                        {0x401060, "fd"},
                                                        {0x401070, "wided"},
-                                                       {0x401080, "lde"}});
+                                                       {0x401080, "lde"},
+                                                       {0x401090, "uni"},
+                                                       {0x4010b0, "unic"},
+                                                       {0x4010c0, "ec"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -6531,6 +6976,70 @@ TEST(FastDecompile, AParameterPassedToALibraryRoutineIsWhatTheRoutineDeclares) {
   // integer position.
   Has("lde", "lde(uint32_t rdi, uint64_t xmm0_0)\n{\n"
              "    return ldexp(rdi, xmm0_0); // jumps there");
+  // Passed on from a block that is never entered with the parameter, what
+  // the routine takes there says nothing of it.
+  Has("unic", "unic(uint64_t rdi, uint32_t rsi, uint32_t rdx, uint64_t rcx)\n");
+  // What a call leaves in the register is nothing the text assigns it: the
+  // parameter is the pointer it was where a later block writes through it.
+  Has("ec", "ec(uint8_t *rdi)\n");
+}
+
+// A function that returns nothing and ends with a choice between returning
+// at once and one more statement has the statement under the `if`: compiled,
+// `if (c) statement;` and `if (!c) return; statement;` are the same code,
+// and the first is what a source usually has for one statement.
+//
+//   quiet:   ret
+//   wrapped: cmpl $0, flag(%rip); jne 1f; ret; 1: jmp quiet
+//   turned:  cmpl $0, flag(%rip); je 1f; jmp quiet; 1: ret
+//   stores:  cmpl $0, flag(%rip); jne 1f; ret; 1: movl $7, flag+4(%rip); ret
+//   both2:   cmpl $0, flag(%rip); jne 1f; ret;
+//            1: movl $7, flag+4(%rip); jmp quiet
+//   valued:  cmpl $0, flag(%rip); jne 1f; xor %eax, %eax; ret;
+//            1: mov $1, %eax; ret
+TEST(FastDecompile, OneStatementLeftAfterATestThatReturnsIsUnderTheIf) {
+  static constexpr uint8_t Code[] = {
+      0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x79, 0x00, 0x00, 0x00, 0x00, 0x75,
+      0x01, 0xc3, 0xeb, 0xe4, 0x0f, 0x1f, 0x40, 0x00, 0x83, 0x3d, 0x69, 0x00,
+      0x00, 0x00, 0x00, 0x74, 0x02, 0xeb, 0xd5, 0xc3, 0x0f, 0x1f, 0x40, 0x00,
+      0x83, 0x3d, 0x59, 0x00, 0x00, 0x00, 0x00, 0x75, 0x01, 0xc3, 0xc7, 0x05,
+      0x50, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x39, 0x00,
+      0x00, 0x00, 0x00, 0x75, 0x01, 0xc3, 0xc7, 0x05, 0x30, 0x00, 0x00, 0x00,
+      0x07, 0x00, 0x00, 0x00, 0xeb, 0x9a, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x83, 0x3d, 0x19, 0x00, 0x00, 0x00, 0x00, 0x75,
+      0x03, 0x31, 0xc0, 0xc3, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code, {{0x401000, "quiet"},
+                                                {0x401010, "wrapped"},
+                                                {0x401020, "turned"},
+                                                {0x401030, "stores"},
+                                                {0x401050, "both2"},
+                                                {0x401070, "valued"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Whichever of the two ways the code jumps to, and whatever the one
+  // statement is: a jump to another function, or a store.
+  Has("wrapped", "void wrapped()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                 "        quiet(); // jumps there\n    }\n}");
+  Has("turned", "void turned()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                "        quiet(); // jumps there\n    }\n}");
+  Has("stores", "void stores()\n{\n    if (*(uint32_t *)&g_401090 != 0) {\n"
+                "        *(uint32_t *)&g_401094 = 7;\n    }\n}");
+  // More than one statement left stays after a `return;`, which is as
+  // often what its source has.
+  Has("both2",
+      "    if (*(uint32_t *)&g_401090 == 0) {\n        return;\n    }\n"
+      "    *(uint32_t *)&g_401094 = 7;\n"
+      "    quiet(); // jumps there\n}");
+  // A function that returns a value returns one on each way.
+  Has("valued", "    if (*(uint32_t *)&g_401090 != 0) {\n        return 1;\n"
+                "    }\n    return 0;\n}");
 }
 
 // A register the text assigns is a variable of the function: it is
@@ -7096,7 +7605,8 @@ TEST(FastDecompile, ALoopThatOnlyTestsIsAWhileWithNoBody) {
 
 // A call whose result only its block's test reads, once and among
 // constants, is written in the test, alone or joined to the test before
-// it: `if (f(a))`, `if (a && f(b))`.
+// it: `if (f(a))`, `if (a && f(b))`. One whose result the return the block
+// ends with gives back is written in the return: `return f(a) + 1;`.
 TEST(FastDecompile, ACallOnlyItsTestReadsIsWrittenInTheTest) {
   const std::string Text = decompileCallTest();
   const std::string Probe = functionText(Text, "probe");
@@ -7107,9 +7617,54 @@ TEST(FastDecompile, ACallOnlyItsTestReadsIsWrittenInTheTest) {
   EXPECT_NE(Both.find("if (rdi != 0 && (uint32_t)helper(rsi) != 0) {"),
             std::string::npos)
       << Both;
-  // A result a later instruction reads keeps its statement and its name.
+  // So is one the return the block ends with reads, once.
   const std::string Reads = functionText(Text, "reads");
-  EXPECT_NE(Reads.find(" = helper("), std::string::npos) << Reads;
+  EXPECT_NE(Reads.find("    return (uint32_t)helper(rdi) + 1;\n"),
+            std::string::npos)
+      << Reads;
+  EXPECT_EQ(Reads.find(" = helper("), std::string::npos) << Reads;
+}
+
+// The call the return a block ends with gives back is written in the
+// return where nothing else of the block comes between: what the return
+// gives reads the result once, and besides it numbers, registers, and
+// memory only through the result. Memory read elsewhere may be what the
+// call changed, and C does not say which of the two is read first.
+//
+//   callee:  mov %edi, %eax; ret
+//   r_load:  push %rbx; call callee; mov (%rax), %eax; pop %rbx; ret
+//   r_glob:  push %rbx; call callee; add gl(%rip), %eax; pop %rbx; ret
+//   r_twice: push %rbx; call callee; imul %eax, %eax; pop %rbx; ret
+//   r_arg:   push %rbx; mov %esi, %ebx; call callee; add %ebx, %eax;
+//            pop %rbx; ret
+//   gl:      .long 5
+TEST(FastDecompile, TheCallAReturnGivesBackIsWrittenInTheReturn) {
+  static constexpr uint8_t Code[] = {
+      0x89, 0xf8, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0xe8, 0xea, 0xff, 0xff, 0xff, 0x8b, 0x00,
+      0x5b, 0xc3, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x53, 0xe8, 0xda, 0xff,
+      0xff, 0xff, 0x03, 0x05, 0x24, 0x00, 0x00, 0x00, 0x5b, 0xc3, 0x66, 0x90,
+      0x53, 0xe8, 0xca, 0xff, 0xff, 0xff, 0x0f, 0xaf, 0xc0, 0x5b, 0xc3, 0x0f,
+      0x1f, 0x44, 0x00, 0x00, 0x53, 0x89, 0xf3, 0xe8, 0xb8, 0xff, 0xff, 0xff,
+      0x01, 0xd8, 0x5b, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x05, 0x00, 0x00, 0x00};
+  const std::string Text = decompileCode(Code, {{0x401000, "callee"},
+                                                {0x401010, "r_load"},
+                                                {0x401020, "r_glob"},
+                                                {0x401030, "r_twice"},
+                                                {0x401040, "r_arg"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Memory read through the result is read after the call.
+  Has("r_load", "    return *(uint32_t *)callee(rdi);\n}");
+  // A register the function kept its argument in is read at no time.
+  Has("r_arg", "    return (uint32_t)callee(rdi) + rsi;\n}");
+  // Memory read beside the result, and a result read twice, keep the
+  // call's own line.
+  Has("r_glob", "    uint64_t v1 = callee(rdi);\n");
+  Has("r_twice", "    uint64_t v1 = callee(rdi);\n");
 }
 
 // One whose result a caller reads, in a later block or around a loop, or

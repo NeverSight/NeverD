@@ -6,6 +6,8 @@ from collections import Counter
 import hashlib
 import json
 from pathlib import Path
+import re
+import secrets
 import signal
 import sys
 import threading
@@ -87,7 +89,7 @@ def tasks():
         )
 
 
-def freeze(pins, source, suite=SUITE):
+def freeze(pins, source, suite=SUITE, *, draw=None):
     if suite not in (SUITE, *holdout.PANELS):
         raise ValueError("unknown suite")
     if set(pins) != set(PRODUCTS):
@@ -119,7 +121,14 @@ def freeze(pins, source, suite=SUITE):
     if suite in holdout.PANELS:
         _, seed, corpus = holdout.PANELS[suite]
         plan.update(orderSeed=seed, corpus=corpus)
-    if suite in (holdout.REGRESSION, holdout.FRESH, holdout.TRANSFER):
+    if suite == holdout.BLIND:
+        if draw is None:
+            draw = secrets.token_hex(16)
+        if not isinstance(draw, str) or not re.fullmatch("[0-9a-f]{32}", draw):
+            raise ValueError("invalid study draw")
+        plan["draw"] = draw
+        plan["tasks"] = list(holdout.blind_tasks(draw))
+    if suite in (holdout.REGRESSION, holdout.FRESH, holdout.TRANSFER, holdout.BLIND):
         # Pin the access mode as well as the budget. Omitting tool schemas
         # alone still leaves workbench instructions in the system message.
         plan["toolAccess"] = "chat-only"
@@ -175,7 +184,21 @@ def identifier(row):
     return row["product"], row["track"], row["case"], row["repeat"]
 
 
-def qualify(plan, samples):
+def qualify(plan, samples, tariffs=None):
+    if plan["suite"] == holdout.BLIND and plan != freeze(
+        plan["products"], plan["source"], plan["suite"], draw=plan["draw"]
+    ):
+        raise ValueError("study changed after registration")
+    if tariffs is not None:
+        if tariffs["planDigest"] != plan["digest"]:
+            raise ValueError("wrong study tariff")
+        for product, tracks in tariffs["usdPerMillion"].items():
+            for track, rates in tracks.items():
+                if (
+                    product not in PRODUCTS or track not in TRACKS or not isinstance(rates, list)
+                    or len(rates) != 3 or not all(score.number(n) for n in rates)
+                ):
+                    raise ValueError("invalid study rates")
     scheduled = {identifier(r): r for r in roster(plan)}
     by_case = {t["case"]: t for t in plan["tasks"]}
     cells = {}
@@ -215,6 +238,9 @@ def qualify(plan, samples):
         )
         if "script" in task:
             row["trace"] = sample["trace"]
+        for k in ("rescues", "returnVisit"):
+            if k in sample:
+                row[k] = sample[k]
         score.validate(row)
         if row.get("toolAccess") == "chat-only" and any(
             type(p.get("toolCount")) is not int or p["toolCount"] != 0 for p in row["posts"]
@@ -228,7 +254,7 @@ def qualify(plan, samples):
             cap = post.get("cap", row["output"])
             if (
                 row["track"] == "defaults"
-                and plan["suite"] == holdout.TRANSFER
+                and plan["suite"] in (holdout.TRANSFER, holdout.BLIND)
                 and post.get("kind") == "judge"
             ):
                 if type(cap) is not int or not 0 < cap <= min(128, row["output"]):
@@ -237,6 +263,17 @@ def qualify(plan, samples):
                 raise ValueError("changed the registered output budget")
             if post.get("output", 0) > cap:
                 raise ValueError("trial exceeded the registered output budget")
+        # Reprice a copy from organizer-supplied tariffs. Missing usage or a
+        # missing hit count cannot be charged as a cache hit or a free POST.
+        if tariffs is not None:
+            row["currency"] = "USD"
+            rates = tariffs["usdPerMillion"].get(row["product"], {}).get(row["track"])
+            row["posts"] = [p.copy() for p in row["posts"]]
+            for post in row["posts"]:
+                if rates and post.get("receipt") and all(k in post for k in ("input", "output", "cached")):
+                    hits = post["cached"]
+                    post["cost"] = (rates[0]*hits + rates[1]*(post["input"]-hits) + rates[2]*post["output"]) / 1_000_000
+            score.validate(row)
         cells[key] = row
     return scheduled, cells
 
@@ -286,8 +323,8 @@ def revision_panels(rows):
     ]
 
 
-def evaluate(plan, samples):
-    scheduled, cells = qualify(plan, samples)
+def evaluate(plan, samples, *, tariffs=None, defaults=None):
+    scheduled, cells = qualify(plan, samples, tariffs)
     coverage = []
     matched = []
     reference = plan["products"]["neverd"]["matched"]
@@ -369,10 +406,22 @@ def evaluate(plan, samples):
         for info in coverage:
             if info.get("evidence") == "budget-verified":
                 info["evidence"] = "rankable"
+    experience = None
+    if plan["suite"] == holdout.BLIND:
+        # Defaults deliberately do not imply a common provider or budget.
+        # Unavailable products stay unranked; a missing declared slot blocks.
+        keys = [k for k in scheduled if k[1] == "defaults"]
+        products = {k[0] for k in keys}
+        if len(products) > 1 and "neverd" in products and all(k in cells for k in keys):
+            observed = [cells[k] for k in keys]
+            experience = score.scoreboard(observed)
+            if defaults is not None:
+                defaults.extend(observed)
     return dict(
+        defaultExperience=experience,
         planDigest=plan["digest"],
         source=plan["source"],
-        panel={holdout.FRESH: "frozen-v4", holdout.TRANSFER: "frozen-v5"}.get(
+        panel={holdout.FRESH: "frozen-v4", holdout.TRANSFER: "frozen-v5", holdout.BLIND: "frozen-v6"}.get(
             plan["suite"], "regression"
         ),
         coverage=coverage,
@@ -439,7 +488,7 @@ def smoke(c, task, server):
 
 def record(plan, cli, model, server=None):
     declared = plan["products"]["neverd"]
-    defaults = plan["suite"] == holdout.TRANSFER and isinstance(declared["defaults"], dict)
+    defaults = plan["suite"] in (holdout.TRANSFER, holdout.BLIND) and isinstance(declared["defaults"], dict)
     pin = profile(cli, model, defaults=defaults)
     live.check(all(pin[k] == declared[k] for k in ("version", "matched")))
     if defaults:
@@ -452,7 +501,7 @@ def record(plan, cli, model, server=None):
         dialogue = "script" in row
         if server:
             prefix = "blind" if "toolAccess" in row else "holdout" if dialogue else "arena"
-            if plan["suite"] == holdout.TRANSFER:
+            if plan["suite"] in (holdout.TRANSFER, holdout.BLIND):
                 prefix = f"panel_{row['track']}"
             print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
@@ -486,7 +535,7 @@ def record(plan, cli, model, server=None):
                 if "toolAccess" in row:
                     live.check(c.state["toolAccess"] == row["toolAccess"])
         except TimeoutError:
-            if server or plan["suite"] != holdout.TRANSFER:
+            if server or plan["suite"] not in (holdout.TRANSFER, holdout.BLIND):
                 raise
             # Preserve the scheduled slot without inventing a delivery or
             # usage receipt. Remaining slots stay missing, blocking ranking.
@@ -577,6 +626,8 @@ def main():
     parser.add_argument("--source", choices=("mock", "live"), default="live")
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--matched", type=Path)
+    parser.add_argument("--defaults", type=Path, help="export a complete v6 default-experience panel")
+    parser.add_argument("--tariffs", type=Path, help="per-product rates bound to this plan")
     args = parser.parse_args()
     if not __debug__:
         parser.error("enable assertions")
@@ -593,7 +644,7 @@ def main():
         return 0
     plan = json.loads(args.plan.read_bytes())
     if plan["source"] not in ("mock", "live") or plan != freeze(
-        plan["products"], plan["source"], plan["suite"]
+        plan["products"], plan["source"], plan["suite"], draw=plan.get("draw")
     ):
         parser.error("study or tasks have changed")
     if args.roster:
@@ -602,7 +653,15 @@ def main():
         return 0
     if args.input:
         rows = [json.loads(line) for path in args.input for line in path.read_bytes().splitlines()]
-        report, matched = evaluate(plan, rows)
+        defaults = []
+        tariffs = json.loads(args.tariffs.read_bytes()) if args.tariffs else None
+        report, matched = evaluate(plan, rows, tariffs=tariffs, defaults=defaults)
+        if args.defaults:
+            if not defaults:
+                parser.error("no complete default study for review")
+            with args.defaults.open("x", encoding="utf-8") as out:
+                for row in defaults:
+                    print(json.dumps(row), file=out)
         if args.matched:
             if not matched:
                 parser.error("no complete matched study for review")
@@ -633,7 +692,7 @@ def main():
             if c["product"] == "neverd"
             and (
                 c["track"] == "matched"
-                or (plan["suite"] == holdout.TRANSFER and c["state"] != "unsupported")
+                or (plan["suite"] in (holdout.TRANSFER, holdout.BLIND) and c["state"] != "unsupported")
             )
         ]
         return (

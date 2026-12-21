@@ -38,7 +38,7 @@ Popup {
         row = change
         // Leave the raw header in the full diff. Keep all signs, indentation,
         // context and missing-newline markers in the selectable text.
-        const patch = review.hunkText(index)
+        const patch = review.displayPatch(index)
         code.text = patch.slice(patch.indexOf("\n") + 1, patch.endsWith("\n") ? -1 : patch.length)
         if (!visible) open()
         code.forceActiveFocus(Qt.ShortcutFocusReason)

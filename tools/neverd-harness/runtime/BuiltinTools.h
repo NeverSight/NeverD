@@ -8,6 +8,7 @@
 
 #include "Config.h"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
@@ -18,6 +19,9 @@ using Cancel = std::function<void()>;
 
 Cancel search(QObject *owner, const QString &directory, const QString &glob,
               const QString &query, int offset, int limit, Done done);
+Cancel runCommand(QObject *owner, const QString &directory,
+                  const QJsonArray &argv, int timeout, Done done);
+Cancel fetchUrl(QObject *owner, const QString &address, int timeout, Done done);
 Cancel runPython(QObject *owner, const QString &code, const QJsonObject &inputs,
                  const QJsonValue &evidence, Done done,
                  const QJsonObject &sources = {}, int seconds = kScriptSeconds);

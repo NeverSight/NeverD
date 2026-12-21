@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>변경 내용 미리 보기</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>위에 줄 삽입</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>아래에 줄 삽입</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>줄 삭제</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>선택한 줄 스테이징</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>선택한 줄 스테이징 취소</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>교체 전후의 두 줄이 함께 포함됩니다.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>선택한 변경 사항 없음</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>원격 저장소에 푸시했습니다.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>설명(선택 사항)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>압축할 이전 대화가 없습니다.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>개수를 검증할 수 없어 숫자를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>모델이 텍스트 응답을 반환하지 않았습니다.</translation>
     </message>
@@ -4454,6 +4490,10 @@ Notes, scripts and reports appear here.</source>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>비밀번호, 토큰, 쿼리가 없는 HTTPS, SSH 또는 로컬 주소 하나를 사용하세요.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>파일 끝의 줄 바꿈 변경 사항도 선택하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -4968,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>전체 권한</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>허용된 도구를 사용합니다. 기존 승인 절차는 유지됩니다.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>기본적으로 모델은 확인 없이 명령을 실행하고 프로젝트 외부 파일을 변경하고 네트워크를 사용할 수 있습니다. 실행 결과가 모델에 전송됩니다.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -5762,8 +5802,8 @@ Notes, scripts and reports appear here.</source>
         <translation>줄 이동</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>현재 블록 스테이징 또는 취소</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>선택한 줄 또는 블록 스테이징 전환</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>이전 변경 내용 미리 보기</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>줄 편집</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>보호됨</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>보호 해제</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>이 채팅에서 선택 영역 보호</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>이 채팅에서 메시지 보호</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>요약 중점 사항(선택)</translation>

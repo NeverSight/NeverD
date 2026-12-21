@@ -304,9 +304,9 @@ class Workspace:
             interactiveObjectApprovals=self.interactive_approvals,
         )
 
-    def create(self, settings):
+    def create(self, settings, *, title="Text notes"):
         self.open()
-        assert self.invoke("createProject", "Text notes", str(self.book))
+        assert self.invoke("createProject", title, str(self.book))
         options = dict(
             protocol="chat-completions",
             model="deepseek-flash",

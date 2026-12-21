@@ -358,10 +358,10 @@ TEST(FastMIPS, NamesItsOwnVariablesApartFromTheResultRegisters) {
   const std::string Function = functionText(decompile(), "keeps");
   EXPECT_NE(Function.find("keeps(uint32_t a0, uint32_t a1)"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("uint32_t u1 = add_one(a0);"), std::string::npos)
+  // A call the return reads is written in it, and needs no name.
+  EXPECT_NE(Function.find("return add_one(a0) + a1;"), std::string::npos)
       << Function;
-  EXPECT_NE(Function.find("return u1 + "), std::string::npos) << Function;
-  for (const char *Absent : {"ra", "local_"})
+  for (const char *Absent : {"ra", "local_", "v1 ="})
     EXPECT_EQ(Function.find(Absent), std::string::npos) << Function;
 }
 

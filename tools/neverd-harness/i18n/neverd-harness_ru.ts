@@ -146,6 +146,34 @@
         <source>Preview change</source>
         <translation>Просмотр изменения</translation>
     </message>
+    <message>
+        <source>Insert line above</source>
+        <translation>Вставить строку выше</translation>
+    </message>
+    <message>
+        <source>Insert line below</source>
+        <translation>Вставить строку ниже</translation>
+    </message>
+    <message>
+        <source>Delete line</source>
+        <translation>Удалить строку</translation>
+    </message>
+    <message>
+        <source>Stage selected lines</source>
+        <translation>Индексировать выбранные строки</translation>
+    </message>
+    <message>
+        <source>Unstage selected lines</source>
+        <translation>Убрать выбранные строки из индекса</translation>
+    </message>
+    <message>
+        <source>Both sides of a replacement are included.</source>
+        <translation>При замене учитываются обе строки: старая и новая.</translation>
+    </message>
+    <message>
+        <source>No changes selected</source>
+        <translation>Изменения не выбраны</translation>
+    </message>
 </context>
 <context>
     <name>EditorWorkspace</name>
@@ -311,6 +339,10 @@
     <message>
         <source>Pushed to remote.</source>
         <translation>Изменения отправлены.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Описание (необязательно)</translation>
     </message>
 </context>
 <context>
@@ -3876,6 +3908,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Нет предыдущих сообщений для сжатия.</translation>
     </message>
     <message>
+        <source>The count could not be verified. No number was returned.</source>
+        <translation>Не удалось проверить результат подсчёта. Число не возвращено.</translation>
+    </message>
+    <message>
         <source>The model did not return a text reply.</source>
         <translation>Модель не вернула текстовый ответ.</translation>
     </message>
@@ -4454,6 +4490,10 @@ Notes, scripts and reports appear here.</source>
         <source>Use one HTTPS, SSH or local address without a password, token or query.</source>
         <translation>Укажите один адрес HTTPS, SSH или локальный путь без пароля, токена и параметров запроса.</translation>
     </message>
+    <message>
+        <source>Include the change to the final newline in your selection.</source>
+        <translation>Включите в выделение изменение перевода строки в конце файла.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::ProjectStore</name>
@@ -4968,8 +5008,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Полный доступ</translation>
     </message>
     <message>
-        <source>Use granted tools. Existing approvals still apply.</source>
-        <translation>Использовать разрешённые инструменты. Правила подтверждения сохраняются.</translation>
+        <source>By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.</source>
+        <translation>По умолчанию модель может без подтверждения выполнять команды, изменять файлы вне проекта и использовать сеть. Вывод передаётся модели.</translation>
     </message>
     <message>
         <source>Read only</source>
@@ -5762,8 +5802,8 @@ Notes, scripts and reports appear here.</source>
         <translation>Переместить строку</translation>
     </message>
     <message>
-        <source>Stage or unstage block</source>
-        <translation>Добавить блок в индекс или убрать</translation>
+        <source>Stage or unstage selection or block</source>
+        <translation>Добавить в индекс или убрать выделение или блок</translation>
     </message>
     <message>
         <source>Preview next change</source>
@@ -5772,6 +5812,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Preview previous change</source>
         <translation>Просмотр предыдущего изменения</translation>
+    </message>
+    <message>
+        <source>Line editing</source>
+        <translation>Редактирование строк</translation>
     </message>
 </context>
 <context>
@@ -6403,6 +6447,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>CompactSelection</name>
+    <message>
+        <source>Protected</source>
+        <translation>Защищено</translation>
+    </message>
+    <message>
+        <source>Remove protection</source>
+        <translation>Снять защиту</translation>
+    </message>
+    <message>
+        <source>Protect selection in this chat</source>
+        <translation>Защитить фрагмент в этом чате</translation>
+    </message>
+    <message>
+        <source>Protect message in this chat</source>
+        <translation>Защитить сообщение в этом чате</translation>
+    </message>
     <message>
         <source>Summary focus (optional)</source>
         <translation>Главное для сводки (необязательно)</translation>

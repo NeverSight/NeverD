@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.85"
+  version: "1.86"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Use paper and caret for input focus, not an underline. Check source locations across rewrap and in-place previews of reviewed Git changes."
+  changelog: "Show the scope of a partial Git change before staging. Keep commit notes through review, move forms by their headings and preserve Seti file shapes and colors on selection."
 ---
 # Qt UI Design
 
@@ -62,6 +62,15 @@ reply actions change rows. Check the independent saved widths and reset
 one. Mirror the window and check its floating pane.
 Preview another theme and a large font together, then leave without saving.
 Compare empty and populated Tool Center pages at the same size.
+Drag model settings by its title and the blank part of its header. Check
+the scrolled field, focus and footer, resize the host and double-click the
+title to center it. Open a folder and leave a draft in the same project:
+the navigation icons must not read as pending work.
+
+In the same tree, put C++, Python, Markdown and JSON beside a folder.
+Use the built-in VS Code Seti outlines and theme ink, not a generic code
+mark. Compare the selected file in the tree, Open, quick open, editor tabs
+and Git. In high contrast the shape must still identify the file.
 
 Open two same-name files in different folders. Check the highlighted row
 and the relative path after switching. Find a phrase in the rendered
@@ -75,7 +84,10 @@ selection, restore it, then navigate a clipped path. Move and duplicate
 selected lines, undo and change a dirty file externally. In a disposable
 repository, review two separated Git blocks, stage just the later one,
 then re-stage externally before confirming. Filter out a staged file and
-check that review still lists it. In a side-by-side diff, check different
+check that review still lists it. Stage one of two adjacent replacements
+from either side. Check the index bytes, not just colors. Select only
+context: the same key must not stage the block. Cancel and reopen a commit
+with a description. In a side-by-side diff, check different
 numbers of old and new lines, Unicode edits and the jump from a hunk
 header to the corresponding file. Peek at a late change from its gutter
 mark, copy just the patch text and return to the same selection. Paste a

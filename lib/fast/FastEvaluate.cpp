@@ -2208,11 +2208,13 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         Named = Op.Bind == WalkOp::Binding::Target ? Insn.Target
                                                    : Op.Inputs[0].Offset;
       else if (Destination != NoValue)
+        // Less the low bits a jump through a register clears, as ARM's mark
+        // of Thumb code.
         if (const Value Target = jumpTarget(Values, Registers, Destination);
             Values.isConstant(Target) &&
             Values.node(Target).Size == Registers.AddressBytes &&
-            isAddressKey(Values.constantBits(Target)))
-          Named = Values.constantBits(Target);
+            isAddressKey(Values.constantBits(Target) & ~Registers.JumpClears))
+          Named = Values.constantBits(Target) & ~Registers.JumpClears;
       // A call of linkage code that goes on through a slot at a register
       // of this function's is a call through that slot, where the register
       // holds a constant there and the slot is an import's.

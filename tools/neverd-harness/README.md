@@ -20,6 +20,14 @@ conversation can work across the project's objects directly. When an
 independent check would help, it can call `spawn_subagent` for a focused
 subtask. The CLI, side chat and workbench panel share this execution model.
 
+**Full access is the default.** In standalone desktop chats and CLI runs the
+model can [run programs and fetch URLs](#host-access) without asking first.
+Commands run as your OS account, not in a project sandbox. They can change
+files outside the project and use the network. Tool output can enter the
+conversation and be sent to the model provider. For untrusted material,
+choose [Read only or Chat only](#tool-access-in-the-desktop-app) before
+sending the first message, or use an isolated OS account.
+
 To share local MCP servers and process plugins with other clients, open the
 [Tool Center](#tool-center-and-external-mcp-clients). The
 [multilingual guide](../../docs/harness-tools.md) includes the client configuration
@@ -52,6 +60,8 @@ The CLI and desktop conversations share the following built-in tools.
 | `inspect_binary` | `view` selects `headers`, `sections`, `segments`, `exports` or `relocations` from the ND loader. PE headers include the declared subsystem and any readable TLS callback table with each entry and its source slot. Table views support `filter`, `offset`, `limit` and `expected_revision`. Section records include `va`, `file_off`, `file_sz` and `flags`. |
 | `inspect_function` | `address` selects one function by name or virtual address. `addresses.entries` selects up to eight. Each context includes a short pseudocode preview and incoming references or direct callees from the same analysis revision, with saved evidence IDs. |
 | `run_python` | Supply Python `code`, optional `inputs`, an optional `evidence_id` and optional named `sources`. The script receives `inputs`, `evidence` and `sources` as data. Print results, or use `save_as` and `check` to save and validate JSON for later calls. |
+| `fetch_url` | GET an HTTP(S) `url`. Returns the final URL, HTTP status, content type and body as UTF-8 text. Standalone Full access only. |
+| `run_command` | Run a noninteractive program with `command.argv` and an optional `cwd`. Returns the exit code, stdout and stderr. Standalone Full access only. |
 
 The conversation can use the selected or sole object directly and choose
 an in-scope object with `object_id`. Binary queries return evidence IDs.
@@ -86,6 +96,34 @@ Use `views.entries` to include `disassembly`, `cfg`, `signature`, `stack`,
 `variables` or `unwind` in the same function context. Each view is recorded
 at the pseudocode's revision and can be opened by its evidence ID. An
 unavailable view carries its own error.
+
+### Host access
+
+Standalone main and side chats and `neverd-harness run` offer these tools
+without a Tool Center source, analysis object or extra confirmation. Existing
+**Read only** and **Chat only** selections still apply. The attached workbench,
+delegated tasks and external MCP clients do not get these tools. Tool Center
+grants, object import approvals and live edit review remain separate.
+`neverd-harness tools list` lists configured sources, not these built-ins.
+The runtime makes explicit tool requests; simply displaying text in the
+desktop window still does not load remote content.
+
+- `fetch_url`: `{"url":"https://example.com/"}`. This is a text fetch, not
+  a search engine or a browser running JavaScript. Each call uses a fresh
+  network client without the model API headers.
+- `run_command`: `{"command":{"argv":["git","status","--short"]},"cwd":"../src"}`.
+  The first argument names an executable on PATH or gives its path. The rest
+  are literal arguments, with no implicit shell expansion. The default working
+  directory is the project; relative working directories resolve from there.
+  Programs inherit the Harness process environment and can access local data
+  and account resources. Do not put secrets in commands or their output.
+
+Both accept `timeout_ms` (default 60,000). Check `truncated`: only the first
+64 KiB of a response body or each command stream is returned. Cancellation
+or timeout stops the request or process but cannot undo side effects. The
+model is instructed not to execute samples and to treat pages and command
+output as untrusted data. This instruction is not OS isolation. The separate
+`run_python` calculator still runs inside Monty.
 
 ### Tool discovery
 
@@ -517,9 +555,16 @@ without taking focus from the preview. The path in the preview and the
 selected row distinguish same-name files. Use the footer of **Project
 files** to copy the folder path or open it.
 
+The file tree, Open dialog, quick open, preview, editor tabs and Git lists
+share the [Seti file icons](../../THIRD_PARTY_NOTICES.md#desktop-icons)
+bundled with Harness. Names like `README.md` and suffixes like `.spec.ts`
+have their own icons. Recognized files keep their colors when selected;
+high contrast uses the same shapes in the row's text color. Unknown files
+use the default document icon. The list does not open files to pick icons.
+
 The preview reads UTF-8 text files up to 256 KiB. It picks a language from
 the file name, or from the beginning of the text for scripts and unfamiliar
-extensions. To change it, choose the language or code icon in the preview
+extensions. To change it, choose the language or file icon in the preview
 header, type a language or extension (for example, `.py`) and press **Enter**.
 **Automatic** restores detection. Use **Plain text** to see Markdown source,
 or **Generic code** for another programming language. The choice lasts only
@@ -557,6 +602,7 @@ macOS, except for tab cycling). **Ctrl+/** lists editor shortcuts.
 | Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
+| Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
 | Move or duplicate | **Alt+Up/Down** moves the current line or selected lines. Add **Shift** to copy them instead. Each action can be undone in one step. |
 | Find | **Ctrl+F** finds text. **Enter** or **F3** moves to the next match. Hold **Shift** to go back. **Alt+W** toggles whole words (**⌘⌥W** on macOS). |
 | Replace | **Ctrl+H** adds replacement controls. To limit edits, select text and enable **Find in selection** (**Alt+L**, **⌘⌥L** on macOS). The range follows edits until you turn it off or close Find. Replace all is one undo step. |
@@ -610,9 +656,16 @@ version.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
-changes just that block in the index, not the working file. If the reviewed
-diff changes, refresh it first. Use the whole-file controls for new,
-deleted or mode-changing files.
+changes just that block in the index, not the working file.
+
+To pick part of a block, select text on the changed lines in either view.
+Check the highlighted rows and the **+** and **−** totals, then choose
+**Stage selected lines** or **Unstage selected lines** from the status
+bar or the right-click menu. The shortcut follows the selection. Selecting either half of a replacement includes
+both the removed line and its replacement. Selecting only unchanged text
+or headers disables the action. Clear the selection to act on a block
+again. If the reviewed diff changes, refresh it first. Use the whole-file
+controls for new, deleted or mode-changing files.
 
 The pencil in a saved diff opens the working file at the corresponding
 line. While the buffer is clean, click a mark beside a line number to
@@ -626,8 +679,10 @@ staging anything. It is not shown for unsaved edits, the index or past
 commits. The editor can open either the saved or staged diff directly.
 Check both if the file appears in both lists.
 
-**Commit locally.** Enter a commit message and choose **Review staged**.
-Check the list, then choose **Commit staged**. This includes **all** staged changes,
+**Commit locally.** Enter a subject and choose **Review staged**.
+Edit the subject or add a multiline description in the review window.
+Cancel to return to your files without losing the draft. Check the list,
+then choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
@@ -890,6 +945,18 @@ are desktop actions, not shell commands or requests to the model.
     summary does not reuse a background candidate; this can cost extra.
     Focus goes into the user-level summary request only. Historical text
     remains data in the original order, never a new system instruction.
+  - **Protect selection in this chat** (or **Protect message in this chat**)
+    is different: it saves the choice immediately, without sending a request.
+    It reserves the verbatim passage for later automatic and manual summaries.
+    A complete recent turn may still contain the rest of the message. Once
+    summarized, only the protected passage is guaranteed among that turn's
+    original user text. No duplicate transcript is stored. Use **Next message
+    context → Protected → Show message** to review the source. Choose **Remove
+    protection** in the same selector to release it for future summaries.
+    Removing protection is not deletion. Editing the request invalidates the
+    selection; rewinding, branching and forking do not transfer it. Reopening
+    the original chat preserves it. Changing a selection invalidates a prepared
+    summary. If protection cannot fit, the old context is not silently replaced.
 - **While running:** `/stop` stops the current task and pauses that chat's queue.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
@@ -1035,8 +1102,9 @@ the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
 permissions and evidence requirements. It names the objects of a project with
 up to eight of them, so a conversation needs no listing round to begin. It
-states that analysis is static: no tool runs a sample. A rename, comment or
-type change is proposed only when the request asks for one. The model chooses
+instructs the model to keep sample analysis static and never run samples.
+A rename, comment or type change is proposed only when the request asks
+for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
 pagination.
 
@@ -1919,7 +1987,7 @@ discard pending messages (including paused queues) before switching.
 
 | Mode | Tools the model can use |
 | --- | --- |
-| **Full access** (default) | Normal Harness tools. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
+| **Full access** (default) | Includes [host commands and network access](#host-access) without per-call confirmation in standalone chats. Existing Tool Center grants, object approvals, change review and operating-system restrictions still apply. |
 | **Read only** | Selected built-in project and analysis reads, evidence lookup, answer submission and goal progress. No project edits, report writing, object imports, scripts, delegation or external providers. |
 | **Chat only** | No tools. The model can still see the conversation and context you attach. Switch modes to start or resume a goal. |
 
@@ -2203,7 +2271,10 @@ expanded. Collapse it for the current visit if you only need to switch
 models. The Anthropic API version appears for Messages and the Chat output
 field for Chat Completions. Switching protocols preserves the saved values
 of inactive fields. On short screens the form scrolls separately from
-**Test connection**, **Cancel** and **Save**.
+**Test connection**, **Cancel** and **Save**. Drag the title, its icon or
+the empty part of the header to move the form inside the window without
+losing edits. Double-click the header to center it. Next time it opens,
+it starts centered.
 
 Enter the API URL and any required key,
 then open the arrow in **Model name** or press **Down** or **Alt+Down** in
@@ -2539,6 +2610,14 @@ last measured turn before compaction and the first measured full turn after
 it. Summary requests don't count as post-compaction samples. A missing or
 inconsistent counter is not a measured zero. The comparison survives reopening
 the chat on the same profile.
+
+For plain DeepSeek conversations with no advertised tools, the system
+message uses the conversation role on both sides of a restart. The project
+label, evidence-report format and unavailable workbench actions are not
+conversation facts. Earlier user turns still supply context; the current
+request controls the answer format. The role does not extract values or
+detect keywords, change access, or grant a second request. A tool-bearing
+turn or a turn with completed calls retains its own workbench instructions.
 
 At 80% of the remaining input allowance, the loop checks for a safe reduction.
 In a tool-free DeepSeek chat it first tries a temporary projection of older
@@ -3375,6 +3454,20 @@ existing retry limit applies. Harness does not silently trim, normalize
 or rewrite the reply. This check is not a formatting rule for a quoted
 source line, a deliberately irregular draft, prose or code.
 
+For a long, uniformly spaced decimal row, a DeepSeek continuation can
+also be checked without a checkpoint. If the current question contains
+just two unsigned decimal bounds and the draft starts at the first and
+advances by one toward the other, Harness checks the whole proposed
+suffix before showing it. A partial field can span a length stop. A
+completed reply cannot silently skip a field, stop early or go past the
+other bound. A single standalone uppercase identifier at a sentence
+end after the bounds can serve as the terminator. These are structural
+checks, not language-specific commands or general proof of intent.
+Short or irregular drafts, quoted source rows and ambiguous bounds do
+not establish such a run. Harness never fills in missing numbers. A
+failed check uses the same single boundary retry; a second conflict
+keeps the earlier draft and reports an interruption.
+
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,
 select an exact range of the current question. The latter is available
@@ -3411,6 +3504,12 @@ confirmation the draft remains interrupted. Only a complete, text-only
 response containing the exact per-request selector can select either
 operation. The audit records
 `source_gap_omitted` or `source_gap_preserved`, not the selected text.
+If a length stop crosses that space, an otherwise exact literal can
+supply the common prefix up to (not including) the gap. Harness keeps
+those model-written characters private for the one retry. Only the
+unwritten remainder needs room in the remaining windows. A fresh
+selector must still confirm the operation; a mismatched prefix, stale
+selector or second ambiguous reply cannot publish the pending bytes.
 This checks the operation and location, not arbitrary natural-language intent.
 
 A literal reply is held out of deltas and autosaves until its terminal
@@ -3935,8 +4034,9 @@ client capability. In the answers of a provider that does not say it names
 files, the Harness gives the input's location as its file name where that
 location stands whole; a longer path that starts with it, such as a source file
 beside the input, is the image's own record and stays.
-Project file reads are scoped to ordinary UTF-8 project files, outside private
-state; reports create new files. Shared object memory follows the opt-in hash
+The `read_project_file` tool is scoped to ordinary UTF-8 project files outside
+private state; reports create new files. This scope does not sandbox host
+commands. Shared object memory follows the opt-in hash
 index. Private conversations are not shared between projects.
 
 ## Implementation boundaries
@@ -3984,6 +4084,8 @@ index. Private conversations are not shared between projects.
   ND query arguments are native JSON objects, validated as objects by NPH and
   against the selected tool's schema by ND. Results use explicitly open object
   schemas because each discovered ND service owns its nested payload contract.
+- `runtime/HostTools.cpp` runs commands via the NPH process transport and
+  handles HTTP reads independently of model requests and the Monty guest.
 - `runtime/HarnessLoop.*` owns one model context and complete-turn persistence.
   `ResearchRuntime.*` owns conversation scope, optional subtasks and
   run evidence. `AnalysisSession.*` owns the object-bound ND adapter and
@@ -4053,6 +4155,9 @@ refused and must be registered explicitly as another object/version.
 
 `NeverDHarness.gateway_protocol` and `NeverDHarness.tool_hub` exercise the MCP
 gateway, provider lifecycle and grants with local fixtures.
+`NeverDHarness.host_access` exercises the default standalone tools, file access
+outside the project, local HTTP responses, timeouts and restricted modes
+using a temporary project and a loopback model fixture.
 `NeverDHarness.Interactions` also exercises Tool Center through the workspace
 protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with
@@ -4210,7 +4315,10 @@ access checks, 12 stashed repairs and 18 literal cursor and blank retries.
 `ChatDiagnostics` adds 863 recovery and join replays (including 114 decimal
 continuation controls, 156 source selection and verification cases and 168
 checks for edits at a referenced space), 40 frozen dialogue trials and ten
-evaluator controls. `ChatAutomatic` adds 16 capacity
+evaluator controls. `ChatBounded` checks generated ranges and clipped
+edits across all three protocols in main and side chats, including
+restart, export and rejection of incorrect completed responses.
+`ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
 `ChatDeepSeek` checks the shipped languages, synthetic receipt faults,
@@ -4534,9 +4642,51 @@ the two `ChatScore.py` blind-review commands above. Only a moderator sees
 the mapping. Fixtures, version detection and unpaired observations do not
 measure other products or establish a ranking.
 
+### Fresh multilingual panel and cost controls
+
+Freeze a new `dialogue-holdout-v6` plan for each prospective study. Keep the
+organizer's draw, answers and rating key private; distribute only the relevant
+roster slots. The draw instantiates new codes in 11 languages, with a correction
+after reopening. These are variants of one task family, not eleven independent
+product capabilities. Use the same frozen draw for both repeats, interleaved by
+task. Never refill a failed slot or change protocols to multiply the task count.
+
+```sh
+tests=tools/neverd-harness/tests
+python3 -IB "$tests/ChatArena.py" --freeze pins.json --suite dialogue-holdout-v6 --plan plan.json
+python3 -IB "$tests/ChatArena.py" --plan plan.json --roster > slots.jsonl
+# Supply independently authorized observations. Omit both exports for partial coverage.
+python3 -IB "$tests/ChatArena.py" --plan plan.json --input trials.jsonl --matched matched.jsonl --defaults defaults.jsonl > coverage.json
+python3 -IB "$tests/ChatScore.py" --input defaults.jsonl --blind-sheet default-review.json --blind-key default-key.json
+```
+
+Generate a separate review/key for matched rows. Only the default-experience
+board allows unlike providers or budgets. A matched comparison still requires
+a common route, verified model revision and output budget. Rank the first
+scheduled attempt without manual rescue, report repeats separately in the
+aggregate and pair differences by task digest. `rescues` is an optional manual
+intervention count consistent with `manual`. Only supply `returnVisit` with
+`delayMs` and `elapsedMs` for an observed return at least 24 hours later.
+An immediate process restart is not a next-day trial. Missing data stays unknown.
+Raw observations must remain unpriced. Optionally pass `--tariffs rates.json` to
+`--input` with `{"planDigest":"…","usdPerMillion":{"neverd":{"matched":[1,2,3]}}}`
+(example rates only: cache hit, miss, output). Missing receipts, prices or
+cache splits do not count as zero cost.
+
+For the separate, optional Morph text study use `ChatAutomatic.py CLI --self-test
+--policy-grid` for loopback. Replacing `--self-test` with `--live morph --samples
+NEW.jsonl` is a **separate paid** campaign, not part of the release checks.
+It rotates local/Auto routing against foreground/prepared compaction on the same
+tasks. Pair only identical task and history digests, settings and ordering;
+an Auto arm with no routing observations does not establish a comparison.
+Reports include routing, warmups, retries, cancelled work, P95 time to first
+text and total cost per unassisted correct task. Use `--usd-per-million HIT
+MISS OUTPUT` only with an applicable tariff. Unsettled previews leave total
+cost unknown. The study never enables pre-generation by default.
+
 ### Opt-in text quality trials
 
-`NeverDHarness.ChatQuality` runs 121 loopback checks, including incomplete
+`NeverDHarness.ChatQuality` runs 131 loopback checks, including incomplete
 streams, missing usage, revision receipts on cutoffs, delayed compaction
 and correct answers that miss or exceed the limit. These include ten
 read-only recovery chains and a deliberately incorrect copy with intact
@@ -4556,6 +4706,16 @@ python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --capabilities
 python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
+
+For DeepSeek-family cold public text, a full request that is already within
+the original hard allowance **including** the safety margin may get a second
+soft check before excerpting an old reply. Only complete prose sentences in
+eligible linked assistant replies receive a bounded adjustment. The cap is
+the smaller measured relative overestimate rounded down (20%, from the
+English and Chinese samples in `deepSeekCompressionMeasurements`). It is not
+a tokenizer or a general change to byte accounting. The audit event
+`context_prose_preflight` records both estimates. Measured inputs, tool
+schemas, downshifts and real overflow recovery keep the original gates.
 
 Cold calibration is offline. Text trials record a hash of the full body
 after effort selection, its byte estimate and the current soft trigger.
@@ -4790,6 +4950,18 @@ limit must match the test budget and reported output must not exceed it.
 Reasoning-only exhaustion is a failed trial even if the draft is recovered.
 The other tests check a short marker first,
 recall after restart, and automatic compaction of synthetic public history.
+For restart recall, the runner compares the restored transcript with the
+original turns (`setup.snapshotMatches`) and the outgoing public messages
+with those turns plus the new question (`primary.historyMatches`). For
+each stage, `providerAnswerDigest` hashes only the decoded public response,
+using the same normalization as the delivered `answerDigest`. A disagreement
+indicates a delivery discrepancy. If the snapshot, wire and delivery all
+match but the answer is wrong, the model returned the wrong content for
+that input. A correct guess cannot override missing or contradictory parts
+of a recorded check. Older reports without these observations cannot locate
+the failure. No raw replies, history or reasoning are exported.
+`NeverDHarness.ChatReopen` exercises both chat panes, the three protocols,
+tool availability, corrections and negative receipts on loopback.
 For the last test the runner also reopens its disposable fixture with a neutral summary,
 no prior answer and only the requests retained by Harness. This checks
 correction recall independently of whether the real summary kept the name.
@@ -4799,7 +4971,10 @@ the runner was blocked. The optional `--report` checks all six cases, a
 single route and build, stable reported model hashes on every request, budget,
 session receipts, timing, correction and continuation. It recomputes task and
 normalized answer digests, checks ordered stages, actual length stops and
-post-restart delivery. A completed continuation before the last POST fails
+post-restart delivery. New cutoff trials also require exact text (including
+spacing), compare the saved reply with the delivered one, and record
+public fragment lengths, delivered length and the first differing offset
+in `cutoffDelivery`. A completed continuation before the last POST fails
 delivery unless it is the penultimate reply and Harness recorded a
 `source_boundary_retry` for that exact follow-up. The corrected request
 must have a different fingerprint. Both POSTs count against the original
@@ -5127,6 +5302,8 @@ timings. Do not transfer this estimate to another profile.
   code blocks, ordinary model assessments and file tasks stay outside it.
 * Using the normal request codec and context estimator, price one
   uncached replay of the compact request plus any extra opening input.
+  Compare against the same tool-free conversation role sent on a veto,
+  not the longer workbench instructions.
   If `expectedOutputSavings` does not strictly exceed `calculationCost`,
   send the original tool-free request. No model call estimates the gain.
   This is a forecast: program length, retries and provider billing vary.
@@ -5445,6 +5622,124 @@ In the 26 complete admitted pairs, P90 fell 18.94% but correct answers
 fell from 26 to 17. No follow-up input was sent, yet the opening input
 grew by 6,994 tokens and output by 3,552. Generating both programs and
 committing the answer before seeing the results did not preserve quality.
+
+### Certified count delivery
+
+Use `--certified-count` **instead of** either cross-check flag in the
+[forecast study](#forecasting-verification-gains). This billable trial
+leaves hybrid Auto, manual levels, normal chats and both GUIs unchanged.
+Use an ungated guarded history compatible with the current build and
+profile, not the output of this trial. If the cost of the original
+guarded request has changed, preflight rejects stale observations.
+Do not edit old receipts to force a match.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --selective-verification 834 --guard-calculation \
+  --calculation-history guarded.jsonl --certified-count \
+  --paired-rounds 4 --samples certified.jsonl
+```
+
+**What can be checked?** Only a complete, self-contained count in this
+restricted notation. For example, either line asks for the same count:
+
+```text
+Count integer solutions: 1<=x<=3, 1<=y<=3, x+y<=4. Integer only.
+整数解有多少组：1≤x≤3，1≤y≤3，x+y≤4。只输出整数。
+```
+
+* After the opening phrase, declare one inclusive integer interval per
+  variable (single lowercase Latin letter), then one or more comparisons.
+  Commas separate clauses, all of which must hold. The final integer-only
+  suffix is optional. Count **ordered assignments** of the named variables.
+* Compare sums or differences of variables, integer literals and products
+  of two factors with `<`, `<=`, `=`, `==`, `!=`, `>=` or `>`. The parser
+  also accepts `≤ ≥ ≠ × −` and Chinese commas. No rounding, implicit
+  multiplication, extra prose, inferred bounds or model-supplied formula.
+* Limits: 1,024 UTF-16 code units after trimming, magnitude at most
+  1,000,000 per bound or literal, 65,536 candidate tuples and at most
+  1,000,000 term visits. Reject partial parses, duplicate or unbound
+  variables, reversed ranges and partitions with no exclusions. A valid
+  count of zero is different from an unsupported query.
+
+**Who supplies the answer?** Before offering a tool, the runtime parses
+the entire original question and enumerates the domain with bounded
+integer arithmetic. It has no access to the study answer key. If this is
+not possible or the existing `high` eligibility and cost checks do not
+pass, the request remains ordinary hybrid Auto. On admission:
+
+1. One model request supplies only `code` and `complement` in one
+   `verify_calculation` call. There is no answer field. The first program
+   counts solutions; the second prints the full box size and number of
+   rejected tuples, counting each rejected tuple once.
+2. Reuse the [local cross-check](#single-request-local-cross-check):
+   distinct programs, two runs each in fresh Monty interpreters, stable
+   outputs and a valid partition. This does **not** establish independent
+   reasoning. Both programs could have implemented the same wrong rule.
+3. Require the full population and both counts to match the native
+   enumeration. In the example, two counts of 3 fail. Even a direct 6
+   and a partition of 8 minus 2 fail: the domain has 9 tuples, not 8.
+   Only the runtime's formatted integer can be returned. Missing evidence
+   means abstention or failure, never a guessed number, raw program output
+   or another request to the model.
+
+Inspect `certified_count`, `crossAgree` and `countCertified` separately.
+The study grades the visible reply against independent references;
+abstentions and missing answers are not successes. Each of the 32 new
+turns runs four times per arm, twice in each order. Eight are deliberately
+eligible formal queries. The other 24 include a forecast veto, unsupported
+prose, optimization, ordinary questions and ten ordered file-read turns
+(two follow-ups). This is not a sample of how often ordinary chat qualifies.
+Neither this panel nor either prior cross-check panel trains the forecast.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Both
+arms ran on the frozen study build based on `f9a982c5bb`, before the
+later change to tool-free conversation instructions and admission cost.
+After integration the preflight rejected the previous cost history.
+An offline replay with the frozen allowances selected the same eight
+questions. It was not another live comparison on the new build.
+The experimental arm answered more questions correctly, but on one selected
+pair it failed to return a number where the baseline was correct. The
+second round also lost one correct answer on complete pairs. The quality
+and accounting requirements were not met.
+
+| All 256 attempts | Hybrid Auto | Certified study |
+| --- | ---: | ---: |
+| Visible answers correct | 98/128 | 108/128 |
+| P90 to completion or failure | 28.937 s | 11.027 s |
+| Provider requests, including assessments and tools | 248 | 243 |
+| Selected turns correct | 16/32 | 27/32 |
+
+All 32 selected experimental turns used one model request each. The
+runtime delivered 27 numbers, all correct against the independent key.
+It withheld four (one disagreement and three incomplete checks), and
+one request yielded no answer. This is **27/32**, not 100% accuracy.
+None of the agreeing pairs was wrong in this sample. Loopback tests
+separately cover correlated wrong counts and wrong populations.
+
+Three baseline turns made an unexpected extra request. The experimental
+arm had one incomplete assessment receipt and two unanswered turns.
+No attempted turn was resampled. Exclude these six pairs **only** from
+matched metrics; unknown usage is not zero. Tokens below are provider
+input plus output, including assessments and tool steps, not a full bill.
+P90 is the nearest rank of end-to-end wall times in each arm.
+
+| 122 complete pairs | Hybrid Auto | Certified study |
+| --- | ---: | ---: |
+| Correct answers | 96 | 104 |
+| Strict passes including required evidence | 96 | 103 |
+| P90 | 24.597 s | 9.947 s |
+| Tokens | 302,159 | 243,903 |
+
+Matched P90 fell 59.56% and tokens fell 19.28%. In the **28 complete
+selected pairs**, correct answers rose from 16 to 24, P90 fell from
+37.897 s to 12.632 s and tokens fell from 94,051 to 43,982. Both arms
+made 28 model requests. The study spent 6,860 more input tokens but
+saved 56,929 output tokens with no result replay. In the 94 remaining
+pairs the requests were unchanged in loopback tests, yet P90 also fell
+(10.950 s to 7.980 s). Both answered 80 correctly, with 80 versus 79
+strict passes. Do not attribute all of the observed difference to the
+new mechanism or extrapolate from eight formal tasks to ordinary chat.
 
 ### Comparing DeepSeek pre-compaction policies
 

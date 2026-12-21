@@ -11,7 +11,7 @@ ActionButton {
     required property string mode
     signal chosen(string value)
     readonly property var choices: [
-        {key: "full", label: qsTr("Full access"), detail: qsTr("Use granted tools. Existing approvals still apply.")},
+        {key: "full", label: qsTr("Full access"), detail: qsTr("By default, the model can run commands, change files outside the project and use the network without asking. It receives the output.")},
         {key: "read-only", label: qsTr("Read only"), detail: qsTr("Use built-in project reads only. No edits or external tools.")},
         {key: "chat-only", label: qsTr("Chat only"), detail: qsTr("Use the conversation and attached context without tools.")}
     ]

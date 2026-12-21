@@ -1812,7 +1812,7 @@ private slots:
     QVERIFY(instructions.contains(id));
     QVERIFY(
         !instructions.contains(QRegularExpression(QStringLiteral("\\p{Han}"))));
-    // The conversation is told which objects it has, that nothing runs them
+    // The conversation is told which objects it has, not to run them
     // and that a change is proposed only on request. A subtask is given its
     // one object by name instead.
     QCOMPARE(instructions.contains("Objects: [{\"id\":\"" + id +
@@ -1820,6 +1820,7 @@ private slots:
                                    project->Objects.first().Name + "\"}]"),
              !delegate);
     QVERIFY(instructions.contains("Analysis is static"));
+    QVERIFY(instructions.contains("never execute samples"));
     QVERIFY(instructions.contains("Use propose_change only when asked"));
     QVERIFY(!instructions.contains("Propose changes for review"));
     QStringList names;
@@ -1829,6 +1830,8 @@ private slots:
                              "search_project_files", "run_python"})
       QVERIFY2(names.contains(name), name);
     QCOMPARE(names.contains("list_functions"), !delegate);
+    QCOMPARE(names.contains("run_command"), !delegate);
+    QCOMPARE(names.contains("fetch_url"), !delegate);
     QCOMPARE(names.contains("read_decompilation"), !delegate);
     QVERIFY(names.contains("inspect_function"));
     const auto output = [&](const QString &callId) {

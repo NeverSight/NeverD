@@ -152,12 +152,17 @@ using ParameterFacts = std::array<ParameterFact, kParameterFacts>;
 /// A whole integer argument register a function passes on, at a call or a
 /// jump to a destination whose facts are still to come, as it was passed
 /// it: the destination, whether it is a slot, the position the function was
-/// passed the register at and the position it passes it on at.
+/// passed the register at and the position it passes it on at. Where some
+/// path gave the register another value before, what is passed on may be
+/// that value and Certain is not set: the destination still reads no more
+/// bytes of the argument than it reads of what it is passed, but how it
+/// reaches memory through it says nothing of the argument.
 struct ParameterPass {
   va_t Target;
   bool ThroughSlot;
   uint8_t From;
   uint8_t To;
+  bool Certain = true;
 };
 
 struct CalleeFacts {
