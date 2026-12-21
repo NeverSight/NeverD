@@ -4852,7 +4852,7 @@ TEST(FastDecompile, LeavesOutTheRegistersSavedForAVariableArgumentList) {
                                                {0x4010c0, "sink"},
                                                {0x4010d0, "caller"}}),
                    "logf");
-  EXPECT_NE(Function.find("logf(uint64_t rdi, ...)"), std::string::npos)
+  EXPECT_NE(Function.find("logf(void *rdi, ...)"), std::string::npos)
       << Function;
   EXPECT_EQ(Function.find("if ("), std::string::npos) << Function;
   EXPECT_EQ(Function.find("xmm"), std::string::npos) << Function;
@@ -5607,9 +5607,10 @@ TEST(FastDecompile, AParameterReadAtItsLowBytesIsThatWide) {
             std::string::npos)
       << Text;
   EXPECT_NE(Steps.find("    return rdi;\n"), std::string::npos) << Text;
-  // Passed on whole to the function it jumps to.
+  // Passed on whole to the function it jumps to, which reads four bytes
+  // of it.
   const std::string Passes = functionText(Text, "passes");
-  EXPECT_NE(Passes.find("passes(uint64_t rdi)\n"), std::string::npos) << Text;
+  EXPECT_NE(Passes.find("passes(uint32_t rdi)\n"), std::string::npos) << Text;
   EXPECT_NE(Passes.find("low4(rdi); // jumps there"), std::string::npos)
       << Text;
   // Written before it is read: no value the function is entered with.
@@ -6287,6 +6288,114 @@ TEST(FastDecompile, AParameterMemoryIsReadAtPointsToARecord) {
       "    return (uint64_t)rdi + 0x18;\n}");
 }
 
+// A parameter the function passes on whole, to a function of the image, is
+// read as that function reads it: as wide, and as a pointer to what it
+// reaches through it.
+//
+//   low:     mov %edi, %eax; add $1, %eax; ret
+//   hands:   jmp low
+//   again:   jmp hands
+//   two:     mov %esi, %eax; add %edi, %eax; ret
+//   moves:   mov %rdi, %rsi; mov $1, %edi; jmp two
+//   wide:    mov %rdi, %rax; ret
+//   both:    test %edi, %edi; je 1f; jmp wide; 1: jmp low
+//   ping:    jmp pong
+//   pong:    jmp ping
+//   bytes:   movzbl (%rdi), %eax; ret
+//   hbytes:  jmp bytes
+//   rec:     mov 8(%rdi), %rax; ret
+//   hrec:    jmp rec
+//   mixp:    push %rbx; mov %rdi, %rbx; call bytes; mov %rbx, %rdi;
+//            pop %rbx; jmp rec
+//   word:    mov (%rdi), %eax; ret
+//   keeps:   test %esi, %esi; je 1f; jmp low; 1: mov %edi, %eax; ret
+//   stays:   ret
+//   after:   mov %edi, %eax; call stays; add %rdi, %rax; ret
+//   through: jmp after
+TEST(FastDecompile, AParameterPassedOnIsReadAsItsDestinationReadsIt) {
+  static constexpr uint8_t Code[] = {
+      0x89, 0xf8, 0x83, 0xc0, 0x01, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x89, 0xf0, 0x01, 0xf8, 0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xfe, 0xbf, 0x01, 0x00, 0x00, 0x00,
+      0xeb, 0xe6, 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x89, 0xf8, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x85, 0xff, 0x74, 0x02, 0xeb, 0xea, 0xeb, 0x98, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0x0e, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x0f, 0xb6, 0x07, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x47, 0x08,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0xeb, 0xee, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x89, 0xfb, 0xe8, 0xb7, 0xff, 0xff,
+      0xff, 0x48, 0x89, 0xdf, 0x5b, 0xeb, 0xd1, 0x90, 0x8b, 0x07, 0xc3, 0x66,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x85, 0xf6, 0x74, 0x05, 0xe9, 0x07, 0xff, 0xff, 0xff, 0x89, 0xf8, 0xc3,
+      0x0f, 0x1f, 0x40, 0x00, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x89, 0xf8, 0xe8, 0xe9,
+      0xff, 0xff, 0xff, 0x48, 0x01, 0xf8, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0xeb, 0xee};
+  const std::string Text = decompileCode(Code, {{0x401000, "low"},
+                                                {0x401010, "hands"},
+                                                {0x401020, "again"},
+                                                {0x401030, "two"},
+                                                {0x401040, "moves"},
+                                                {0x401050, "wide"},
+                                                {0x401060, "both"},
+                                                {0x401070, "ping"},
+                                                {0x401080, "pong"},
+                                                {0x401090, "bytes"},
+                                                {0x4010a0, "hbytes"},
+                                                {0x4010b0, "rec"},
+                                                {0x4010c0, "hrec"},
+                                                {0x4010d0, "mixp"},
+                                                {0x4010e0, "word"},
+                                                {0x4010f0, "keeps"},
+                                                {0x401100, "stays"},
+                                                {0x401110, "after"},
+                                                {0x401120, "through"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  // Whole to a function that reads four bytes of it, through any number
+  // of functions that only pass it on, and in another register.
+  Has("low", "low(uint32_t rdi)\n");
+  Has("hands", "hands(uint32_t rdi)\n{\n    return low(rdi); // jumps there");
+  Has("again", "again(uint32_t rdi)\n{\n"
+               "    return hands(rdi); // jumps there");
+  Has("moves", "moves(uint32_t rdi)\n{\n"
+               "    return two(1, rdi); // jumps there");
+  // And read at four bytes by itself as well.
+  Has("keeps", "keeps(uint32_t rdi, uint32_t rsi)\n");
+  // One of its destinations reads all of it.
+  Has("both", "both(uint64_t rdi)\n");
+  Has("both", "    if ((uint32_t)rdi == 0) {\n"
+              "        return low(rdi); // jumps there");
+  // Passed around by functions none of which reads it, it is no argument.
+  Has("ping", "void ping()\n{\n    pong(); // jumps there");
+  // A pointer to what its destination reaches through it: bytes, or a
+  // record, and a record where two destinations do not agree.
+  Has("hbytes", "hbytes(uint8_t *rdi)\n{\n"
+                "    return bytes(rdi); // jumps there");
+  Has("hrec", "hrec(void *rdi)\n{\n    return rec(rdi); // jumps there");
+  Has("mixp", "mixp(void *rdi)\n{\n    bytes(rdi);\n"
+              "    return rec(rdi); // jumps there");
+  // A register a call leaves alone still holds what the function was
+  // passed, which only the text pass knows: where the text then reads more
+  // of it than the first pass saw, the function that passed its own
+  // parameter on, taking it for as narrow, is written again.
+  Has("after", "after(uint64_t rdi)\n{\n    stays();\n"
+               "    return (uint32_t)rdi + rdi;\n}");
+  Has("through", "through(uint64_t rdi)\n{\n"
+                 "    return after(rdi); // jumps there");
+}
+
 // A register the text assigns is a variable of the function: it is
 // declared at the top of the body, with the registers of its width on one
 // line. A register the heading takes is declared there already.
@@ -6524,7 +6633,7 @@ TEST(FastDecompile, WhatACalleeLeftAndNoCallerReadsIsNoResult) {
                                           {0x401050, "f2"}},
                                          /*Entry=*/0x401000, Data);
   const std::string F = functionText(Text, "f");
-  EXPECT_NE(F.find("void f(uint64_t rdi)\n"), std::string::npos) << Text;
+  EXPECT_NE(F.find("void f(void *rdi)\n"), std::string::npos) << Text;
   EXPECT_NE(F.find("    g(rdi);\n"), std::string::npos) << Text;
   EXPECT_EQ(F.find("return"), std::string::npos) << Text;
   // The callee keeps the result another function reads.
@@ -8791,7 +8900,7 @@ TEST(FastDecompile, AWin64PositionTakesAnIntegerOrAFloatingArgument) {
   for (const char *Heading :
        {"int_double(uint32_t rcx, double xmm1_0)\n",
         "double_int(uint32_t rdx, double xmm0_0)\n",
-        "forwards(uint64_t rcx, uint64_t r8, void *r9, uint64_t xmm1_0)\n"})
+        "forwards(uint32_t rcx, uint64_t r8, void *r9, uint64_t xmm1_0)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Heading << Text;
   const std::string Calls = functionText(Text, "calls_it");
   EXPECT_NE(Calls.find("int_double(5, 0);"), std::string::npos) << Calls;
@@ -8826,7 +8935,7 @@ TEST(FastDecompile, KeepsLaterWin64PositionsAcrossForwardingRounds) {
     EXPECT_NE(Text.find("nd_fixture_353(rcx, xmm1_0)"), std::string::npos)
         << Text;
     if (Stub)
-      EXPECT_NE(Text.find("nd_fixture_355(uint64_t rcx, uint64_t xmm1_0)\n"),
+      EXPECT_NE(Text.find("nd_fixture_355(void *rcx, uint64_t xmm1_0)\n"),
                 std::string::npos)
           << Text;
   }
@@ -8848,8 +8957,8 @@ TEST(FastDecompile, PropagatesOnlyCountedWin64PositionsAsImplied) {
                                   {0x401010, "nd_fixture_359"},
                                   {0x401018, "nd_fixture_360"}});
   for (const char *Heading : {"nd_fixture_357(uint64_t rcx, uint64_t r8, "
-                              "uint64_t r9, uint64_t xmm1_0)\n",
-                              "nd_fixture_358(uint64_t rcx, uint64_t r8, "
+                              "void *r9, uint64_t xmm1_0)\n",
+                              "nd_fixture_358(uint32_t rcx, uint64_t r8, "
                               "void *r9, uint64_t xmm1_0)\n"})
     EXPECT_NE(Text.find(Heading), std::string::npos) << Text;
 }

@@ -137,7 +137,8 @@ FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
                                  const RegisterModel &Registers,
                                  const ValueGraph &Values,
                                  const ImageNames &Names)
-    : Image(Image), Registers(Registers), Values(Values), Names(Names) {
+    : ParameterReader(Image, Registers, Values), Image(Image),
+      Registers(Registers), Values(Values), Names(Names) {
   CellNames.resize(Registers.CellCount);
   for (uint32_t Cell = 0; Cell < Registers.CellCount; ++Cell) {
     const uint64_t Offset = Registers.cellOffset(Cell);
@@ -5940,144 +5941,23 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
 }
 
 void FunctionPrinter::narrowParameters() {
-  ParameterBytes.assign(Registers.CellCount, 0);
-  if (Graph->Entry == NoBlock)
-    return;
-  // Only an argument register the function is entered with a value in,
-  // and something reads the low bytes of, can be a narrower parameter.
-  // The values record each such read: most functions end here. Open counts
-  // the registers still taken for narrower, and OpenMask has the bit the
-  // flow gave each.
-  unsigned Open = 0;
-  uint64_t OpenMask = 0;
-  for (Value Whole : Values.lowEntryReads()) {
-    const ValueNode &N = Values.node(Whole);
-    const unsigned Index = Flow->indexOf(N.A);
-    if (Index >= 64 || ((OpenMask >> Index) & 1) ||
-        !llvm::is_contained(Registers.IntegerArguments, N.A) ||
-        (N.A < CellFloat.size() && CellFloat[N.A]) ||
-        !Flow->liveIn(Graph->Entry, N.A))
-      continue;
-    if (!Open)
-      ReadWhole.assign(Registers.CellCount, 1);
-    ReadWhole[N.A] = 0;
-    OpenMask |= uint64_t(1) << Index;
-    ++Open;
+  // What the body reads of each, and what the destinations it passes one
+  // on to read of it.
+  ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
+  NarrowedFrom.clear();
+  ParameterReader.widths(Saves, CellFloat, ParameterBytes, &NarrowedFrom);
+  // As the heading may come to say something else of a register it does
+  // not list: what the text reads of each, for whoever checks it against
+  // what the function's callers were told.
+  for (unsigned P = 0; P < kParameterFacts; ++P) {
+    const uint32_t Cell = P < Registers.IntegerArguments.size()
+                              ? Registers.IntegerArguments[P]
+                              : UINT32_MAX;
+    BytesRead[P] = Cell == UINT32_MAX ? 0
+                   : Cell < CellFloat.size() && CellFloat[Cell]
+                       ? NoBytesRead
+                       : ParameterBytes[Cell];
   }
-  if (!Open)
-    return;
-  const auto Close = [&](uint32_t Cell) {
-    ReadWhole[Cell] = 1;
-    OpenMask &= ~(uint64_t(1) << Flow->indexOf(Cell));
-    --Open;
-  };
-  // What the text can show of those registers: the values its statements
-  // read and the cells its blocks leave for later ones are made of, as far
-  // as they read one. Each is marked with how it is read: whole, or only as
-  // the low one, two or four bytes of it. The flow knows the registers each
-  // value and each block's statements read, so nothing else is walked; what
-  // a landing pad starts with is a read of none there, as it is none here.
-  enum : uint8_t { Whole = 1 };
-  ShownValue.assign(Values.size(), 0);
-  Value Top = 0;
-  const auto Read = [&](Value X) {
-    if (!(Flow->leaves(X) & OpenMask))
-      return;
-    ShownValue[X] |= Whole;
-    Top = std::max(Top, X);
-    // What a statement reads of such a register as it found it ends the
-    // search for it here.
-    if (const ValueNode &N = Values.node(X); N.Kind == ValueKind::Entry)
-      Close(N.A);
-  };
-  for (uint32_t Id : Graph->Order) {
-    if (!Open)
-      return;
-    const BlockBody &B = Body->Blocks[Id];
-    if (Flow->reads(Id) & OpenMask)
-      for (uint32_t I = B.FirstStatement;
-           I != B.FirstStatement + B.StatementCount; ++I) {
-        if (Saves[I])
-          continue;
-        const Statement &S = Body->Statements[I];
-        // A transfer names what its callee takes of the registers and
-        // words set for it, which is asked only where one of them reads
-        // such a register.
-        if (S.Kind == StatementKind::Call ||
-            S.Kind == StatementKind::TailCall ||
-            S.Kind == StatementKind::RunsInto ||
-            (S.Kind == StatementKind::ComputedJump &&
-             S.Jump == JumpKind::Tail)) {
-          uint64_t Reads = Flow->leaves(S.A);
-          for (Value X : Body->operands(S))
-            Reads |= Flow->leaves(X);
-          if (!(Reads & OpenMask))
-            continue;
-        }
-        Flow->forEachUse(*Body, S, Read, /*Written=*/true);
-      }
-    for (const CellValue &Left : Body->outs(B)) {
-      if (!Flow->liveOut(Id, Left.Cell))
-        continue;
-      if (const ValueNode &Held = Values.node(Left.V);
-          Held.Kind == ValueKind::Entry && Held.A == Left.Cell && Held.B == Id)
-        continue;
-      Read(Left.V);
-    }
-  }
-  // Nodes are made after their operands, so one pass back from the last
-  // one marked marks every value a shown one is made of before it comes
-  // to it.
-  const auto Mark = [&](Value X) {
-    if (Flow->leaves(X) & OpenMask)
-      ShownValue[X] |= Whole;
-  };
-  for (Value V = Top + 1; V-- > 1 && Open;) {
-    const uint8_t Marks = ShownValue[V];
-    if (!Marks)
-      continue;
-    const ValueNode &N = Values.node(V);
-    switch (N.Kind) {
-    case ValueKind::Entry:
-      if (ReadWhole[N.A])
-        break;
-      if (Marks & Whole)
-        Close(N.A);
-      else
-        // The widest of the low reads: their marks are twice their bytes.
-        ParameterBytes[N.A] =
-            std::max<uint8_t>(ParameterBytes[N.A], llvm::bit_floor(Marks) >> 1);
-      break;
-    case ValueKind::Operation:
-      // The low bytes of a value are a read of those bytes of it.
-      if (N.Opcode == NdOp::SUBBYTES &&
-          (N.Size == 1 || N.Size == 2 || N.Size == 4) &&
-          Values.asConstant(N.B) == std::optional<uint64_t>(0)) {
-        if (Flow->leaves(N.A) & OpenMask)
-          ShownValue[N.A] |= static_cast<uint8_t>(N.Size << 1);
-        break;
-      }
-      Mark(N.A);
-      Mark(N.B);
-      Mark(N.C);
-      break;
-    case ValueKind::Load:
-      Mark(N.A);
-      break;
-    case ValueKind::Piece:
-      Mark(N.A);
-      Mark(N.B);
-      break;
-    default:
-      break;
-    }
-  }
-  // An integer argument register read only so, at one, two or four bytes
-  // of more, is a parameter of that width.
-  for (uint32_t Cell : Registers.IntegerArguments)
-    if (Cell < ParameterBytes.size() &&
-        (ReadWhole[Cell] || ParameterBytes[Cell] >= Registers.cellBytes(Cell)))
-      ParameterBytes[Cell] = 0;
 }
 
 void FunctionPrinter::findParameterHomes(uint32_t Listed) {
@@ -6339,13 +6219,14 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
     return;
   // The parameters as wide as an address, each with the slot the function
   // keeps it in and what was seen of it.
-  enum : uint8_t { Byte = 1, Other = 2, String = 4, Based = 8, Indexed = 16 };
-  struct Wide {
-    uint32_t Cell;
-    int64_t Home;
-    bool Kept;
-    uint8_t Seen;
+  enum : uint8_t {
+    Byte = ParameterFact::ReadsByte,
+    Other = ParameterFact::ReadsOther,
+    String = ParameterFact::IsString,
+    Based = ParameterFact::IsBase,
+    Indexed = ParameterFact::IsIndex,
   };
+  using Wide = ParameterReads::Candidate;
   llvm::SmallVector<Wide, 8> Candidates;
   for (unsigned P = 0; P < Registers.IntegerArguments.size() && P < 32; ++P) {
     const uint32_t Cell = Registers.IntegerArguments[P];
@@ -6366,161 +6247,23 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   }
   if (Candidates.empty())
     return;
-  // Most addresses are counted from none of them, which the flow and the
-  // reads of memory say at once: a value is looked into only where it
-  // reads the register of one, by the bit the flow gave it, or reads
-  // memory while one is kept in a slot.
-  uint64_t InRegisters = 0;
-  bool InSlots = false, Unplaced = false;
-  for (const Wide &W : Candidates) {
-    const unsigned Index = Flow->indexOf(W.Cell);
-    InSlots |= W.Kept;
-    Unplaced |= Index >= 64;
-    if (Index < 64)
-      InRegisters |= uint64_t(1) << Index;
-  }
-  const auto MayName = [&](Value V) {
-    return Unplaced || (Flow->leaves(V) & InRegisters) != 0 ||
-           (InSlots && (Reads[V] & ReadsMemory));
-  };
-  // The candidate \p V is the variable of: its register as a block was
-  // entered with it, or the slot it is kept in.
-  const auto Variable = [&](Value V) -> Wide * {
-    const ValueNode &N = Values.node(V);
-    if (N.Kind == ValueKind::Entry) {
-      if (!padValue(N))
-        for (Wide &W : Candidates)
-          if (W.Cell == N.A)
-            return &W;
-    } else if (N.Kind == ValueKind::Load && N.Aux == 0 &&
-               N.Size == Registers.AddressBytes && Values.isStack(N.A)) {
-      const int64_t Offset = Values.stackOffset(N.A);
-      for (Wide &W : Candidates)
-        if (W.Kept && W.Home == Offset)
-          return &W;
-    }
-    return nullptr;
-  };
   // An address as wide as the integers C computes with says nothing of
   // what holds it: such code keeps the addresses of devices in integers.
   // Only a wider one that memory is read at is taken for a pointer to a
   // record.
   const bool Records = Registers.AddressBytes > 4;
   // Every access through an address counted from one such variable says
-  // what it points to: a byte, or something else. An address that is the
-  // sum of two of them, or of more terms than are looked at, says of each
-  // only that it is no plain pointer to bytes.
-  for (const auto &[Address, Bytes] : Dereferences) {
-    if (!MayName(Address))
-      continue;
-    llvm::SmallVector<Wide *, 2> Found;
-    llvm::SmallVector<Value, 8> Terms{Address};
-    unsigned Looked = 0;
-    // Whether everything the address adds to them is a number of bytes,
-    // and whether it adds them to an address of the image: what such an
-    // address is counted from is an index into what lies there.
-    bool Offsets = true, Indexes = false;
-    for (; !Terms.empty() && Looked != limits::kMaxAddressTerms; ++Looked) {
-      const Value V = Terms.pop_back_val();
-      if (Wide *W = Variable(V)) {
-        Found.push_back(W);
-        continue;
-      }
-      const ValueNode &N = Values.node(V);
-      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
-          N.B != NoValue) {
-        Terms.push_back(N.A);
-        Terms.push_back(N.B);
-      } else if (N.Kind != ValueKind::Constant) {
-        Offsets = false;
-      } else if (N.Aux != ValueGraph::NotAddress ||
-                 (Image.containsVA(Values.constantBits(V)) &&
-                  !Image.containsVA(0))) {
-        // An address the code names as one, or a number that can only be
-        // one: where the image lies at no low address, no offset into a
-        // record reaches it.
-        Indexes = true;
-      }
-    }
-    const bool Plain = Terms.empty() && Found.size() == 1 && !Indexes;
-    for (Wide *W : Found) {
-      if (Indexes)
-        W->Seen |= Indexed;
-      // Memory at the variable itself, or a number of bytes from it, is
-      // what it points to: it is the address, and nothing it is counted
-      // from.
-      if (Plain && Offsets)
-        W->Seen |= Based;
-      if (Plain && Bytes == 1) {
-        W->Seen |= Byte;
-        continue;
-      }
-      // Nothing more is asked of one that is no pointer to bytes once
-      // nothing more can be told of it: an index is a number whatever
-      // else is read through it, and so is one kept in a slot, or one of
-      // code whose addresses say nothing of what holds them. Later
-      // addresses are not looked into for it.
-      W->Seen |= Other;
-      if (Records && !W->Kept && !(W->Seen & Indexed))
-        continue;
-      if (const unsigned Index = Flow->indexOf(W->Cell); Index < 64)
-        InRegisters &= ~(uint64_t(1) << Index);
-      if (W->Kept)
-        InSlots = llvm::any_of(Candidates, [](const Wide &Each) {
-          return Each.Kept && !(Each.Seen & Other);
-        });
-    }
-  }
-  // What is left to tell is a pointer to bytes of those that were seen to
-  // read nothing else, and a pointer to a record of those memory is read
-  // at.
-  const bool MayBeBytes =
-      llvm::any_of(Candidates, [](const Wide &W) { return !(W.Seen & Other); });
+  // what it points to, a byte or something else, and so does what each
+  // destination it is passed on to does with it: a routine of the C
+  // library that takes a string there, by its own declaration, or a
+  // function of the image, by its body.
+  ParameterReader.start(*Graph, *Body, *Flow, /*Settled=*/true, NamedTransfers);
+  ParameterReader.pointers(Candidates, Dereferences, Reads, ReadsMemory, Saves,
+                           Records);
   const auto IsRecord = [&](const Wide &W) {
     return Records && !W.Kept &&
            (W.Seen & (Other | Based | Indexed)) == (Other | Based);
   };
-  if (!MayBeBytes && llvm::none_of(Candidates, IsRecord))
-    return;
-  // A routine of the C library that takes a string in the register one of
-  // them is in at its call says so too: the routine's own declaration
-  // puts the string there. The routine is an import: a function of the
-  // image is not taken at its name.
-  if (MayBeBytes && !Registers.ArgumentsOnStack)
-    for (uint32_t Id : Graph->Order) {
-      // A block whose statements read none of their registers passes none
-      // of those.
-      if (!InSlots && !Unplaced && !(Flow->reads(Id) & InRegisters))
-        continue;
-      const BlockBody &B = Body->Blocks[Id];
-      for (uint32_t I = B.FirstStatement;
-           I != B.FirstStatement + B.StatementCount; ++I) {
-        const Statement &S = Body->Statements[I];
-        if (Saves[I] || (S.Kind != StatementKind::Call &&
-                         S.Kind != StatementKind::TailCall &&
-                         !(S.Kind == StatementKind::ComputedJump &&
-                           S.Jump == JumpKind::Tail)))
-          continue;
-        const llvm::ArrayRef<Value> Operands = Body->operands(S);
-        llvm::StringRef Routine;
-        bool Asked = false;
-        for (unsigned K = 0;
-             K < Registers.IntegerArguments.size() && K < Operands.size();
-             ++K) {
-          Wide *W = MayName(Operands[K]) ? Variable(Operands[K]) : nullptr;
-          if (!W)
-            continue;
-          if (!Asked) {
-            Asked = true;
-            Routine = importCalled(S);
-          }
-          if (!Routine.empty() &&
-              libc::isCStringParameter(
-                  std::string_view(Routine.data(), Routine.size()), K))
-            W->Seen |= String;
-        }
-      }
-    }
   // A register the text assigns stays a number; a parameter kept in a slot
   // is assigned as the pointer it is.
   const auto Assigns = [&](uint32_t Cell) {
@@ -6715,6 +6458,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       break;
     }
   }
+  NamedTransfers.clear();
   for (const Statement &S : B.Statements)
     if (S.Kind == StatementKind::Store) {
       FrameComputed |= Reads[S.B];
@@ -6724,6 +6468,12 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
         FrameStores[&S - B.Statements.data()] = FrameStore;
       else
         Dereferences.emplace_back(S.A, S.Size);
+    } else if (ParameterReads::isNamedTransfer(S) &&
+               S.Block < G.Blocks.size() &&
+               G.Blocks[S.Block].OrderIndex != NoBlock) {
+      // The calls and jumps to named destinations, for what the function
+      // does with its parameters.
+      NamedTransfers.push_back(static_cast<uint32_t>(&S - B.Statements.data()));
     }
   // Slots of the frame that overlap are one thing the text names once: a
   // slot inside a wider one that starts where they do, as a word of a

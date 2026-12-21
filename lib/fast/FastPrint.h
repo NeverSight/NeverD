@@ -23,6 +23,7 @@
 #include "FastGraph.h"
 #include "FastImageNames.h"
 #include "FastLoopTests.h"
+#include "FastParameters.h"
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastValue.h"
@@ -71,6 +72,18 @@ public:
   /// entered with (findLoopTests): the line that opens such a loop carries
   /// the test where the text of the loop would end with it.
   void setLoopTests(llvm::ArrayRef<LoopTest> Tests) { LoopTests = Tests; }
+  /// By integer argument position: the low bytes the text last printed
+  /// reads of the register, 1, 2 or 4, or zero where it reads all of it;
+  /// NoBytesRead where the register carries a floating value, of which the
+  /// text says no integer width.
+  static constexpr uint8_t NoBytesRead = 0xff;
+  llvm::ArrayRef<uint8_t> parameterBytesRead() const { return BytesRead; }
+  /// The destinations, each with whether it is a slot, that the text last
+  /// printed passes one of those registers on to whole and reads at its
+  /// low bytes there by what the facts say.
+  llvm::ArrayRef<std::pair<va_t, bool>> narrowedDestinations() const {
+    return NarrowedFrom;
+  }
 
 private:
   /// Records that the line written next starts a statement made from the
@@ -356,11 +369,13 @@ private:
   /// The heading gives such a parameter that width, and the text reads its
   /// name at it: `uint32_t rdi`.
   std::vector<uint8_t> ParameterBytes;
-  /// Scratch of narrowParameters(): by value, how the text reads it, zero
-  /// where it shows none of it; by cell, whether it is read whole or is no
-  /// register to narrow.
-  std::vector<uint8_t> ShownValue;
-  std::vector<uint8_t> ReadWhole;
+  /// What reads the body for them, as the first pass does for the facts
+  /// callers are given.
+  ParameterReads ParameterReader;
+  std::array<uint8_t, kParameterFacts> BytesRead{};
+  /// The body's calls and jumps to named destinations, by statement.
+  std::vector<uint32_t> NamedTransfers;
+  llvm::SmallVector<std::pair<va_t, bool>, 4> NarrowedFrom;
   /// Finds ParameterBytes for the function printed.
   void narrowParameters();
   /// The loops of the function printed whose last test could open them,

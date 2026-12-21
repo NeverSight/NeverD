@@ -417,6 +417,10 @@ bool isVaListConsumer(std::string_view Name);
 /// a narrow, NUL-terminated `char` string.  Leading underscores are ignored.
 bool isCStringParameter(std::string_view Name, unsigned Index);
 
+/// The parameters of \p Name that isCStringParameter() names, as a mask: bit
+/// N for parameter N, of the first eight.
+uint8_t cStringParameters(std::string_view Name);
+
 /// The C type of parameter \p Index of the standard C or POSIX function
 /// \p Name of C library \p Variant when it takes a function (`qsort`'s
 /// comparison), or nullopt.  Leading underscores are ignored.

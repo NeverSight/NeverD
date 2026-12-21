@@ -18138,8 +18138,8 @@ cast: `uint32_t rdi`, and `rdi + 1` in place of `(uint32_t)rdi + 1`. The
 text may assign such a register, since everything after reads only those
 bytes of it; a test that ends the block and reads the whole value just
 assigned is written with the value, where it would otherwise name the
-register that now holds it. A read of the whole register, as in an address, a pass to a
-callee or a copy another block reads, or a read of other bytes of it
+register that now holds it. A read of the whole register, as in an address
+or a copy another block reads, or a read of other bytes of it
 keeps the register's width; so does a register the function is not
 entered with a value in, which the heading lists only for its position.
 A register no heading takes, as in a listing whose prototype is unknown,
@@ -18150,12 +18150,42 @@ slot's is, and no claim about the source type beyond it: code compiled
 without optimization stores each parameter to its slot at the width its
 type has, so there the width is the type's.
 
+A register passed on whole to a callee is read as the callee reads it. The
+first pass reads this of every function: how many low bytes of each
+integer argument register its own body reads, how it reaches memory
+through one as wide as an address, and each whole register it finds in an
+argument register at a call or a jump to a function of the image, set
+apart. Once every function is read these are settled to a fixed point,
+`ParameterFact`: a register reads as many low bytes as the function and
+every destination it is passed on to read of it, and reaches memory in
+every way any of them does. The bytes only widen and the ways only add up,
+so a function that passes a register to itself, or around a cycle, ends
+with what the others read. A routine of the C library says what its
+declaration says. A function that takes whatever follows its named
+arguments, one a prototype declares, and one with a skipped instruction or
+a jump whose destinations are not all known tell their callers nothing.
+The text is then written from the same reading of the body
+(`ParameterReads`), with the settled facts standing for each register
+passed on: `uint32_t rdi` where the function only hands `rdi` to one that
+reads four bytes of it.
+
+The first pass takes a call to lose every register its callee may write,
+and the text pass finds some of them kept, so the text can read more bytes
+of a register than the callers were told. A function whose text does is
+told again with what it reads, and each function that passed one of its
+own parameters on to it, taking it for as narrow, is written again, like a
+function whose text takes more arguments than its callers were told. How a
+function reaches memory through a register only decides how a caller's own
+parameter is declared and is not checked again.
+
 The search costs little where it finds nothing. The value graph records
 each first read of the low bytes of what a block was entered with, so a
-function with no such read of an argument register it is entered with is
-not walked for this at all. In the others the walk follows only what the
-flow found to read such a register: the blocks whose statements do, the
-transfers one of whose operands does, and the values made of one.
+function with no such read of an argument register it is entered with,
+and none passed on, is not walked for this at all. In the others the walk
+follows only what the flow found to read such a register: the blocks whose
+statements do, the transfers one of whose operands does, and the values
+made of one. A register nothing reads the low bytes of needs no marks on
+values: whatever reads it reads it whole.
 
 Code compiled without optimization starts a function by storing each
 parameter in a slot of its frame, and reads and writes the slot from then
@@ -18188,7 +18218,8 @@ so `p + n` moves it as the machine moves the address; arithmetic that C
 does not do on a pointer, and a value the function returns, read it as a
 number, `(uint64_t)p`. An address that is the sum of two such parameters
 says of neither that it is the pointer, and a function of the image is not
-taken for a routine of the library at its name. A register the text
+taken for a routine of the library at its name: it says of a parameter
+passed on to it what its own body does with it. A register the text
 assigns stays a number: only a parameter kept in a frame slot is assigned
 as the pointer it is.
 
