@@ -1670,6 +1670,10 @@ bool LLVMCWriter::writesNoBlock(const llvm::BasicBlock &BB) {
 void LLVMCWriter::writeBasicBlock(const llvm::BasicBlock &BB, int Indent) {
   if (writesNoBlock(BB))
     return;
+  // A no-return call suppresses only its own block's terminator. The
+  // enclosing guard can still emit a return on the opposite edge after
+  // recursively printing this block.
+  llvm::SaveAndRestore<bool> InBlock(AfterCxxThrow, false);
   const llvm::BasicBlock *LoopLatch = nullptr;
   const llvm::BasicBlock *LoopExit = nullptr;
   const llvm::BasicBlock *LoopBody = nullptr;
@@ -1685,7 +1689,6 @@ void LLVMCWriter::writeBasicBlock(const llvm::BasicBlock &BB, int Indent) {
     writeSplitPhiCursorFor(&BB, SplitLatch, SplitStep, SplitSlot, Indent);
     return;
   }
-  AfterCxxThrow = false;
   {
     std::map<const llvm::Value *, std::string> Keep;
     for (const llvm::Instruction &Inst : BB) {

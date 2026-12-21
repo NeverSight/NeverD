@@ -222,18 +222,33 @@ public:
     return invoke({"init", "--initial-branch=" + branch});
   }
 
-  bool history(Result &status, int page) {
+  bool history(Result &status, int page, const QString &path) {
+    if (!path.isEmpty() && !isProjectFile(Root, path, Objects, true))
+      return fail(ProjectGit::tr(
+          "The change is unavailable. Refresh and review it again."));
     if (status.Initial)
       return true;
     // Use the resolved revision, not a moving branch, and one extra row
     // for pagination. Subjects and author names are plain text.
-    if (!invoke(
-            {"log", "--no-color", "--no-show-signature", "--no-notes",
-             "--no-decorate", "--encoding=UTF-8", "-z",
-             "--format=%H%x00%an%x00%at%x00%s",
-             "--skip=" + QString::number(qint64(page) * kGitHistoryPageSize),
-             "--max-count=" + QString::number(kGitHistoryPageSize + 1),
-             status.Head, "--"}))
+    QStringList args{"log",
+                     "--no-follow",
+                     "--no-color",
+                     "--no-show-signature",
+                     "--no-notes",
+                     "--no-decorate",
+                     "--encoding=UTF-8",
+                     "-z",
+                     "--format=%H%x00%an%x00%at%x00%s",
+                     "--skip=" +
+                         QString::number(qint64(page) * kGitHistoryPageSize),
+                     "--max-count=" + QString::number(kGitHistoryPageSize + 1),
+                     status.Head,
+                     "--"};
+    // Filter before paging. Even with log.follow=true, every row must
+    // refer to this literal path: the patch reader never remaps a name.
+    if (!path.isEmpty())
+      args << path;
+    if (!invoke(args))
       return false;
     const auto fields = Output.split('\0');
     if (fields.size() % 4 != 1 || !fields.last().isEmpty())
@@ -253,19 +268,26 @@ public:
     return true;
   }
 
-  bool inspect(Result &status, const QString &commit, const QString &path) {
+  bool inspect(Result &status, const QString &commit, const QString &path,
+               const QString &base = {}) {
     // --first-parent here means "what this merge introduced", not a
     // combined diff. The same rule is used for the file list and patch.
-    QStringList args{
-        "show",          "--format=",    "--no-ext-diff",
-        "--no-textconv", "--no-notes",   "--no-show-signature",
-        "--no-color",    "--no-renames", "--diff-merges=first-parent"};
+    QStringList args;
+    if (base.isEmpty())
+      args << "show" << "--format=" << "--no-notes" << "--no-show-signature"
+           << "--diff-merges=first-parent";
+    else
+      args << "diff";
+    args << "--no-ext-diff" << "--no-textconv" << "--no-color"
+         << "--no-renames";
     if (!path.isEmpty()) {
       if (!isProjectFile(Root, path, Objects, true))
         return fail(ProjectGit::tr(
             "The change is unavailable. Refresh and review it again."));
-      args << "--src-prefix=a/" << "--dst-prefix=b/" << "--unified=3" << commit
-           << "--" << path;
+      args << "--src-prefix=a/" << "--dst-prefix=b/" << "--unified=3";
+      if (!base.isEmpty())
+        args << base;
+      args << commit << "--" << path;
       if (!invoke(args, false, kMaxPreviewBytes))
         return false;
       if (!Output.isValidUtf8() || Output.contains('\0'))
@@ -652,6 +674,9 @@ QString ProjectGit::upstream() const { return Upstream; }
 int ProjectGit::ahead() const { return Ahead; }
 int ProjectGit::behind() const { return Behind; }
 QVariantList ProjectGit::history() const { return History; }
+QString ProjectGit::historyPath() const { return HistoryPath; }
+QString ProjectGit::comparisonBase() const { return ComparisonBase; }
+QString ProjectGit::diffBase() const { return DiffBase; }
 int ProjectGit::historyPage() const { return HistoryPage; }
 bool ProjectGit::moreHistory() const { return MoreHistory; }
 QString ProjectGit::selectedCommit() const { return SelectedCommit; }
@@ -904,6 +929,7 @@ struct ProjectGit::Request {
   } Action;
   QString Path{};
   QString Id{};
+  QString Base{};
   QString Message{};
   QString Remote{};
   QString Url{};
@@ -918,18 +944,38 @@ void ProjectGit::initialize(const QString &branch) {
     run({.Action = Request::Init, .Id = branch});
 }
 
-void ProjectGit::logPage(int page) {
-  if (page >= 0 && (page == 0 || page == HistoryPage - 1 ||
-                    (MoreHistory && page == HistoryPage + 1)))
-    run({.Action = Request::Log, .Number = page});
+void ProjectGit::logPage(int page, const QString &path) {
+  if (page == 0 ||
+      (page > 0 && path == HistoryPath &&
+       (page == HistoryPage - 1 || (MoreHistory && page == HistoryPage + 1))))
+    run({.Action = Request::Log, .Path = path, .Number = page});
+}
+
+bool ProjectGit::onHistoryPage(const QString &id) const {
+  for (const auto &commit : History)
+    if (commit.toMap().value("id").toString() == id)
+      return true;
+  return false;
+}
+
+void ProjectGit::pinRevision(const QString &id) {
+  if (Busy || id == ComparisonBase ||
+      (!id.isEmpty() && (HistoryPath.isEmpty() || !onHistoryPage(id))))
+    return;
+  ComparisonBase = id;
+  emit comparisonBaseChanged();
 }
 
 void ProjectGit::inspectCommit(const QString &id) {
-  for (const auto &commit : std::as_const(History))
-    if (commit.toMap().value("id").toString() == id) {
-      run({.Action = Request::Inspect, .Id = id});
-      return;
-    }
+  if (!onHistoryPage(id))
+    return;
+  if (HistoryPath.isEmpty())
+    run({.Action = Request::Inspect, .Id = id});
+  else if (id != ComparisonBase)
+    run({.Action = Request::Historical,
+         .Path = HistoryPath,
+         .Id = id,
+         .Base = ComparisonBase});
 }
 
 void ProjectGit::showCommitFile(const QString &path) {
@@ -999,7 +1045,14 @@ void ProjectGit::run(Request request) {
         // Don't reset the history list's viewport while inspecting a file.
         const bool resetHistory =
             Head != result.Head || op == Request::Log || op == Request::Refresh;
+        const bool clearBase =
+            resetHistory && !ComparisonBase.isEmpty() &&
+            (Head != result.Head || op != Request::Log ||
+             request.Path != HistoryPath || !result.Problem.isEmpty());
+        if (clearBase)
+          ComparisonBase.clear();
         if (resetHistory) {
+          HistoryPath = op == Request::Log ? request.Path : QString{};
           History = result.History;
           HistoryPage = op == Request::Log ? request.Number : 0;
           MoreHistory = result.MoreHistory;
@@ -1007,7 +1060,8 @@ void ProjectGit::run(Request request) {
           CommitFiles.clear();
         }
         if ((op == Request::Inspect && !resetHistory) ||
-            (op == Request::Log && !History.isEmpty())) {
+            (op == Request::Log && HistoryPath.isEmpty() &&
+             !History.isEmpty())) {
           SelectedCommit = op == Request::Inspect
                                ? request.Id
                                : History.front().toMap().value("id").toString();
@@ -1030,6 +1084,7 @@ void ProjectGit::run(Request request) {
           DiffPath = preview ? request.Path : QString{};
           DiffCommit =
               preview && op == Request::Historical ? request.Id : QString{};
+          DiffBase = preview ? request.Base : QString{};
           DiffStaged = preview && request.Staged;
           CanStageHunk = preview && result.CanStageHunk;
           Diff = result.Diff;
@@ -1037,6 +1092,8 @@ void ProjectGit::run(Request request) {
         }
         Snapshot = result.Snapshot;
         Busy = false;
+        if (clearBase)
+          emit comparisonBaseChanged();
         if (resetHistory)
           emit historyChanged();
         emit statusChanged();
@@ -1081,13 +1138,13 @@ void ProjectGit::run(Request request) {
             git.Problem = ProjectGit::tr(
                 "The change is unavailable. Refresh and review it again.");
           else if (op == Request::Log) {
-            if (git.history(status, request.Number) &&
-                !status.History.isEmpty())
+            if (git.history(status, request.Number, request.Path) &&
+                request.Path.isEmpty() && !status.History.isEmpty())
               git.inspect(status,
                           status.History.front().toMap().value("id").toString(),
                           {});
           } else
-            git.inspect(status, request.Id, request.Path);
+            git.inspect(status, request.Id, request.Path, request.Base);
         } else if (op == Request::ReviewRemote || op == Request::AddRemote) {
           if (op == Request::ReviewRemote ||
               git.addRemote(request.Remote, request.Url))

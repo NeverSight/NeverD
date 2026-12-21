@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>Save all</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Copy relative path</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Reopen closed file</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Close other saved files</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Older commits</source>
         <translation>Older commits</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>File history</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>No commits for this path.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Set as comparison base</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Clear comparison base</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Compare from %1 · Select another revision</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Space: set comparison base · Enter: view diff</translation>
     </message>
 </context>
 <context>

@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>حفظ الكل</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>نسخ المسار النسبي</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>إعادة فتح الملف المغلق</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>إغلاق الملفات الأخرى المحفوظة</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Older commits</source>
         <translation>إيداعات أقدم</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>سجل الملف</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>لا توجد إيداعات لهذا المسار.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>تعيين كأساس للمقارنة</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>إلغاء أساس المقارنة</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>المقارنة من %1 · اختر إصدارًا آخر</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>مسافة: تعيين أساس المقارنة · إدخال: عرض الفروق</translation>
     </message>
 </context>
 <context>

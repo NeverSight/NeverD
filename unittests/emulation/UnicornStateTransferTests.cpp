@@ -1,4 +1,4 @@
-//===- UnicornStateTransferTests.cpp - Atomic ARM64 engine capture --------===//
+//===- UnicornStateTransferTests.cpp - Atomic register transfers ---------===//
 //
 // NeverD Decompiler
 //
@@ -7,6 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "arch/aarch64/AArch64Machine.h"
+#include "arch/x86_64/X64Machine.h"
 #include "backends/MachineFactories.h"
 #include "core/ExecutionDiagnostics.h"
 #include "core/MemoryProjection.h"
@@ -23,7 +24,10 @@
 
 namespace {
 #define NEVERD_UNICORN_STATE_VALUE(Name, Value) constexpr uint64_t Name = Value;
+#define NEVERD_UNICORN_STATE_INSTRUCTION(Name, ...)                            \
+  constexpr uint8_t Name[] = {__VA_ARGS__};
 #include "UnicornStateTransferCases.def"
+#undef NEVERD_UNICORN_STATE_INSTRUCTION
 #undef NEVERD_UNICORN_STATE_VALUE
 
 std::atomic<int> FailureRegister{UC_ARM64_REG_INVALID};
@@ -333,5 +337,64 @@ TEST_P(UnicornStateTransfer, ExpiredCaptureCannotPublishAndAllowsRetry) {
   expectCaptured(Before);
 }
 INSTANTIATE_TEST_SUITE_P(Privileges, UnicornStateTransfer, testing::Bool());
+
+class UnicornX64StateTransfer : public testing::TestWithParam<bool> {};
+TEST_P(UnicornX64StateTransfer,
+       PartialTransferRetainsInputAndRetriesAllFields) {
+  auto Memory = llvm::cantFail(MemoryProjection::create(MemoryLimit));
+  const unsigned User = GetParam() ? UserAccessible : SupervisorPermission;
+  llvm::cantFail(
+      Memory->map(Code, memory::PageSize, Read | Write | Execute | User));
+  llvm::cantFail(Memory->map(Stack, memory::PageSize, Read | Write | User));
+  llvm::cantFail(Memory->write(Code, X64Increment));
+  auto Machine = llvm::cantFail(createUnicornX64Machine(*Memory, GetParam()));
+  X64MachineState State;
+  State.UserMode = GetParam();
+  State.reg(X64Register::AX) = InitialInteger;
+  State.reg(X64Register::PC) = Code;
+  State.reg(X64Register::SP) = Stack + memory::PageSize - StackAlignment;
+  State.reg(X64Register::FLAGS) = x64::InitialFlags;
+  State.GSBase = Stack;
+  State.FSBase = Code;
+  for (unsigned I = 0; I < State.Xmm.size(); ++I)
+    State.Xmm[I] = {InitialVectorLow + I, InitialVectorHigh - I};
+  State.FP.Tag = InitialFPTag;
+  State.FP.Instruction = Code;
+  State.FP.Data = Stack;
+  for (unsigned I = 0; I < State.FP.Registers.size(); ++I)
+    State.FP.Registers[I] = {InitialVectorHigh - I, InitialFPExponent + I};
+  auto Step = [&]() -> llvm::Error {
+    if (auto E = Memory->beginRun())
+      return E;
+    auto Release = llvm::scope_exit([&] { Memory->endRun(); });
+    auto Root = buildX64PageTables(*Memory, GetParam());
+    if (!Root)
+      return Root.takeError();
+    return Machine->step(State, *Root, {});
+  };
+  const auto Before = State;
+  auto Expected = Before;
+  Expected.reg(X64Register::AX) += IntegerIncrement;
+  Expected.reg(X64Register::PC) += sizeof(X64Increment);
+  auto Reset = llvm::scope_exit([] {
+    FailureRegister = UC_X86_REG_INVALID;
+    WriteFailureRegister = UC_X86_REG_INVALID;
+  });
+  // Fail after earlier fields have already been installed or captured.
+  for (int Register : {UC_X86_REG_FS_BASE, UC_X86_REG_XMM15, UC_X86_REG_FP7,
+                       UC_X86_REG_FPTAG}) {
+    SCOPED_TRACE(Register);
+    for (auto *Failure : {&WriteFailureRegister, &FailureRegister}) {
+      State = Before;
+      *Failure = Register;
+      ASSERT_EQ(llvm::toString(Step()), uc_strerror(UC_ERR_RESOURCE));
+      EXPECT_EQ(Failure->load(), UC_X86_REG_INVALID);
+      EXPECT_EQ(State, Before);
+      ASSERT_EQ(llvm::toString(Step()), "");
+      EXPECT_EQ(State, Expected);
+    }
+  }
+}
+INSTANTIATE_TEST_SUITE_P(Privileges, UnicornX64StateTransfer, testing::Bool());
 } // namespace
 } // namespace neverd::emulation

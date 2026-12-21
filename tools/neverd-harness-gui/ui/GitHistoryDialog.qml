@@ -4,12 +4,20 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
 
-// Inspect one revision at a time. Selecting a file opens its historical
-// patch in the same reader as a working change, never the checkout.
+// A branch opens a commit, then a file. The current path goes straight
+// to a read-only patch, optionally from a second, pinned revision.
 Dialog {
     id: sheet
     required property ProjectGit repo
-    readonly property bool stacked: availableWidth < Theme.baseMetrics.height * 32
+    property string activePath
+    property bool fileOnly: false
+    readonly property string scope: fileOnly ? activePath : ""
+    readonly property bool inScope: repo.historyPath === scope
+    readonly property string baseId: inScope ? repo.comparisonBase : ""
+    // One row on the last page may still have a partner on another page.
+    readonly property bool canCompare: fileOnly && inScope
+                                       && (repo.historyPage > 0 || repo.moreHistory || repo.history.length > 1)
+    readonly property bool stacked: !fileOnly && availableWidth < Theme.baseMetrics.height * 32
     readonly property MarkdownDocument types: MarkdownDocument {}
     objectName: "gitHistoryDialog"
     parent: Overlay.overlay
@@ -17,25 +25,58 @@ Dialog {
     focus: true
     modal: true
     closePolicy: Popup.CloseOnEscape
-    implicitWidth: 840
+    implicitWidth: fileOnly ? 664 : 840
     width: Math.min(implicitWidth, parent.width - 48)
     // Keep the divider and file panel still when selecting another commit.
     // A short history can use a smaller sheet; paging keeps the full height.
-    implicitHeight: stacked || repo.historyPage || repo.history.length > 4 ? 578 : 394
+    implicitHeight: {
+        const line = Math.ceil(Theme.baseMetrics.height)
+        if (fileOnly && inScope && !repo.busy && !repo.problem && !canCompare)
+            return 2 * Theme.dialogPadding + 5 * Theme.rowHeight + 3 * line
+        // Reserve complete subject/author pairs in both lists. File history
+        // also has a fixed command row below the last revision.
+        const rows = repo.historyPage ? 7 : Math.max(3, Math.min(7, repo.history.length))
+        const pitch = 2 * (line + Theme.spaceTiny + Theme.spaceSmall)
+        const controls = (fileOnly ? 2 : 1) * (Theme.rowHeight + Theme.spaceSmall)
+        const column = header.implicitHeight + topPadding + bottomPadding + controls + rows * pitch
+        if (fileOnly) return column
+        const fullPage = stacked || repo.historyPage || repo.history.length > 6
+        return Math.max(column, fullPage ? 552 : 394, 2 * Theme.dialogPadding + 6 * (Theme.rowHeight + line))
+    }
     height: Math.min(implicitHeight, parent.height - 48)
     padding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-    header: SheetHeading {
+    header: SheetBar {
         glyph: "clock"
-        text: qsTr("Commit history")
+        text: sheet.fileOnly ? qsTr("File history") : qsTr("Commit history")
+        closeName: "closeGitHistory"
+        onDismissed: sheet.close()
     }
 
-    function begin() {
+    function begin(path, scoped, resume) {
+        // Going back from a file comparison must preserve its page,
+        // viewport and pinned base. A fresh visit starts independently.
+        if (resume && fileOnly && path === scope && repo.historyPath === scope
+            && repo.history.some(commit => commit.id === repo.diffCommit)) {
+            open()
+            log.forceActiveFocus(Qt.ShortcutFocusReason)
+            return
+        }
+        activePath = path
+        fileOnly = scoped
+        repo.pinRevision("")
         open()
+        load(0)
+    }
+    function load(page) {
         log.forceActiveFocus(Qt.ShortcutFocusReason)
-        repo.logPage(0)
+        repo.logPage(page, scope)
+    }
+    function pin(id) {
+        repo.pinRevision(id === baseId ? "" : id)
+        log.forceActiveFocus(Qt.ShortcutFocusReason)
     }
     Connections {
         target: sheet.repo
@@ -49,11 +90,28 @@ Dialog {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         textFormat: Text.PlainText
+        // English filenames and subjects must stay beside the leading icon
+        // even when the surrounding sheet is mirrored.
+        horizontalAlignment: Text.AlignLeft
         elide: Text.ElideMiddle
         color: Theme.secondary
         font.pointSize: Theme.smallPointSize
     }
-    Timer { id: copied; interval: 1500 }
+    Timer { id: copied; interval: 1500; property string commitId }
+    function copyId(id) {
+        types.copyText(id)
+        copied.commitId = id
+        copied.restart()
+    }
+    component CopyHash: ActionButton {
+        required property string hash
+        readonly property bool done: copied.running && copied.commitId === hash
+        glyph: done ? "check" : "copy"
+        glyphColor: done ? Theme.resultInk : Theme.secondary
+        hint: done ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy commit ID")
+        enabled: !!hash && !sheet.repo.busy
+        onClicked: sheet.copyId(hash)
+    }
     contentItem: ColumnLayout {
         spacing: Theme.spaceSmall
         GridLayout {
@@ -72,22 +130,42 @@ Dialog {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.rowHeight
                     spacing: Theme.spaceSmall
-                    Icon { name: "git"; color: Theme.activityInk }
+                    Icon {
+                        name: sheet.fileOnly ? Theme.fileGlyph(sheet.types.fileLanguage(sheet.activePath, "")) : "git"
+                        color: sheet.fileOnly ? Theme.fileInk(name) : Theme.activityInk
+                    }
                     Caption {
-                        text: sheet.repo.branch
+                        id: scopeName
+                        text: sheet.fileOnly ? sheet.activePath : sheet.repo.branch
                         color: Theme.text
                         font.pointSize: Theme.basePointSize
                         font.weight: Font.Medium
+                        HoverHandler { id: pathHover }
+                        ThemedToolTip { visible: pathHover.hovered && scopeName.truncated; text: scopeName.text }
+                    }
+                    ActionButton {
+                        objectName: "gitHistoryScope"
+                        visible: !!sheet.activePath
+                        enabled: !sheet.repo.busy
+                        glyph: sheet.fileOnly ? "git" : "file"
+                        hint: text + " · " + (sheet.fileOnly ? sheet.repo.branch : sheet.activePath)
+                        text: sheet.fileOnly ? qsTr("Commit history") : qsTr("File history")
+                        Layout.maximumWidth: parent.width * 0.44
+                        font.pointSize: Theme.smallPointSize
+                        onClicked: {
+                            sheet.fileOnly = !sheet.fileOnly
+                            sheet.load(0)
+                        }
                     }
                     RowLayout {
-                        visible: sheet.repo.historyPage > 0 || sheet.repo.moreHistory
+                        visible: sheet.inScope && (sheet.repo.historyPage > 0 || sheet.repo.moreHistory)
                         spacing: Theme.spaceTiny
                         ActionButton {
                             objectName: "gitNewer"
                             hint: qsTr("Newer commits")
                             glyph: "back"
                             enabled: !sheet.repo.busy && sheet.repo.historyPage > 0
-                            onClicked: sheet.repo.logPage(sheet.repo.historyPage - 1)
+                            onClicked: sheet.load(sheet.repo.historyPage - 1)
                         }
                         Label {
                             textFormat: Text.PlainText
@@ -100,7 +178,7 @@ Dialog {
                             hint: qsTr("Older commits")
                             glyph: "forward"
                             enabled: !sheet.repo.busy && sheet.repo.moreHistory
-                            onClicked: sheet.repo.logPage(sheet.repo.historyPage + 1)
+                            onClicked: sheet.load(sheet.repo.historyPage + 1)
                         }
                     }
                 }
@@ -115,44 +193,70 @@ Dialog {
                     activeFocusOnTab: true
                     highlightMoveDuration: 0
                     onCurrentIndexChanged: stopWheel()
-                    model: sheet.repo.history
+                    spacing: Theme.spaceTiny
+                    model: sheet.inScope ? sheet.repo.history : []
                     onModelChanged: {
                         currentIndex = count ? 0 : -1
                         positionViewAtBeginning()
                     }
                     Keys.onReturnPressed: if (currentItem) currentItem.click()
                     Keys.onEnterPressed: if (currentItem) currentItem.click()
+                    PaneHint {
+                        visible: !sheet.repo.busy && !sheet.repo.problem && !log.count
+                        anchors.centerIn: parent
+                        width: parent.width
+                        glyph: "clock"
+                        text: qsTr("No commits for this path.")
+                    }
                     delegate: ItemDelegate {
                         id: revision
                         required property var modelData
                         required property int index
-                        readonly property bool chosen: sheet.repo.selectedCommit === modelData.id
+                        readonly property bool pinned: sheet.baseId === modelData.id
+                        readonly property bool chosen: sheet.fileOnly ? pinned : sheet.repo.selectedCommit === modelData.id
+                        readonly property bool current: log.activeFocus && ListView.isCurrentItem
+                        highlighted: sheet.fileOnly ? current : chosen
                         readonly property string stamp: Qt.formatDateTime(new Date(Number(modelData.time) * 1000), "yyyy-MM-dd hh:mm")
                         objectName: "gitCommit:" + modelData.id
                         width: log.width - log.bar.width
                         x: log.LayoutMirroring.enabled ? log.bar.width : 0
                         height: implicitContentHeight + 2 * Theme.spaceSmall
-                        focusPolicy: Qt.ClickFocus
+                        focusPolicy: Qt.NoFocus
                         padding: Theme.spaceSmall
                         Accessible.name: modelData.subject + " · " + modelData.author + " · " + stamp
                         Accessible.selected: chosen
+                        // ItemDelegate would turn Space into a click before
+                        // ListView sees it. Pin at the focused row instead.
+                        Keys.onPressed: event => {
+                            if (sheet.fileOnly && event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier) {
+                                event.accepted = true
+                                if (!event.isAutoRepeat && sheet.canCompare) sheet.pin(modelData.id)
+                            } else if (event.matches(StandardKey.Copy)) {
+                                event.accepted = true
+                                if (!event.isAutoRepeat && !sheet.repo.busy) sheet.copyId(modelData.id)
+                            }
+                        }
                         hoverEnabled: true
                         onClicked: {
+                            log.forceActiveFocus(Qt.MouseFocusReason)
                             log.currentIndex = index
                             if (!sheet.repo.busy && !chosen) sheet.repo.inspectCommit(modelData.id)
                         }
                         background: Rectangle {
                             radius: Theme.toolRadius
-                            color: revision.chosen ? Theme.rowSelected : revision.hovered ? Theme.hover : "transparent"
-                            border.width: (revision.activeFocus && !revision.chosen)
-                                          || (Theme.highContrast && revision.chosen) ? 1 : 0
+                            color: revision.highlighted ? Theme.rowSelected
+                                 : revision.hovered && !revision.chosen ? Theme.hover : "transparent"
+                            border.width: (revision.current && !revision.highlighted)
+                                          || (Theme.highContrast && revision.highlighted) ? 1 : 0
                             border.color: Theme.quietFocus
                         }
                         contentItem: RowLayout {
                             spacing: Theme.spaceSmall
                             Icon {
-                                name: "commit"
-                                color: revision.chosen ? (Theme.highContrast ? Theme.rowSelectedText : Theme.activityInk) : Theme.quiet
+                                name: revision.pinned || (!sheet.fileOnly && copied.running && copied.commitId === revision.modelData.id)
+                                      ? "check" : "commit"
+                                color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText
+                                     : revision.pinned ? Theme.resultInk : revision.highlighted ? Theme.activityInk : Theme.quiet
                                 layer.enabled: Theme.clipsGlyph(revision, log) && GraphicsInfo.api === GraphicsInfo.Software
                             }
                             ColumnLayout {
@@ -162,14 +266,38 @@ Dialog {
                                     id: subject
                                     text: revision.modelData.subject || revision.modelData.id
                                     elide: Text.ElideRight
-                                    color: revision.chosen ? Theme.pickerTitle : Theme.text
+                                    color: revision.highlighted ? Theme.pickerTitle : Theme.text
                                     font.pointSize: Theme.basePointSize
-                                    font.weight: revision.chosen ? Font.Medium : Font.Normal
+                                    font.weight: revision.highlighted ? Font.Medium : Font.Normal
                                 }
                                 Caption {
                                     id: author
                                     text: revision.modelData.author + "  ·  " + revision.stamp
-                                    color: revision.chosen && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                                    color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                                }
+                            }
+                            CopyHash {
+                                visible: sheet.fileOnly
+                                objectName: "gitCopy:" + hash
+                                hash: revision.modelData.id
+                                text: log.width >= Theme.baseMetrics.height * 23 ? hash.slice(0, 8) : ""
+                                font.family: "JetBrains Mono NL"
+                                font.pointSize: Theme.smallPointSize
+                                clipGlyph: Theme.clipsGlyph(revision, log)
+                                focusPolicy: Qt.NoFocus
+                            }
+                            ActionButton {
+                                visible: sheet.canCompare
+                                objectName: "gitPin:" + revision.modelData.id
+                                checked: revision.pinned
+                                glyph: "pin"
+                                focusPolicy: Qt.NoFocus
+                                enabled: !sheet.repo.busy
+                                hint: checked ? qsTr("Clear comparison base") : qsTr("Set as comparison base")
+                                clipGlyph: Theme.clipsGlyph(revision, log)
+                                onClicked: {
+                                    log.currentIndex = revision.index
+                                    sheet.pin(revision.modelData.id)
                                 }
                             }
                         }
@@ -181,6 +309,7 @@ Dialog {
                 }
             }
             Rectangle {
+                visible: !sheet.fileOnly
                 Layout.fillWidth: sheet.stacked
                 Layout.fillHeight: !sheet.stacked
                 implicitWidth: 1
@@ -190,6 +319,7 @@ Dialog {
             ColumnLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: !sheet.fileOnly
                 Layout.preferredWidth: 4
                 Layout.preferredHeight: 1
                 spacing: Theme.spaceTiny
@@ -209,15 +339,9 @@ Dialog {
                         font.pointSize: Theme.smallPointSize
                         color: Theme.secondary
                     }
-                    ActionButton {
+                    CopyHash {
                         objectName: "gitCopyCommit"
-                        glyph: copied.running ? "check" : "copy"
-                        hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy commit ID")
-                        enabled: !!sheet.repo.selectedCommit && !sheet.repo.busy
-                        onClicked: {
-                            sheet.types.copyText(sheet.repo.selectedCommit)
-                            copied.restart()
-                        }
+                        hash: sheet.repo.selectedCommit
                     }
                 }
                 PickerList {
@@ -227,7 +351,7 @@ Dialog {
                     Layout.fillHeight: true
                     activeFocusOnTab: count > 0
                     rowHeight: Theme.navigationHeight
-                    model: sheet.repo.commitFiles
+                    model: sheet.inScope ? sheet.repo.commitFiles : []
                     onCurrentIndexChanged: stopWheel()
                     Keys.onReturnPressed: if (currentItem) currentItem.open()
                     Keys.onEnterPressed: if (currentItem) currentItem.open()
@@ -277,19 +401,38 @@ Dialog {
             }
         }
         RowLayout {
+            visible: sheet.canCompare || sheet.repo.busy || !!sheet.repo.problem
+            Layout.minimumHeight: Theme.rowHeight
             Layout.fillWidth: true
+            spacing: Theme.spaceSmall
+            Icon {
+                visible: !sheet.repo.busy && !sheet.repo.problem
+                name: sheet.baseId ? "diff" : "keyboard"
+                color: sheet.baseId ? Theme.activityInk : Theme.secondary
+            }
             Caption {
                 text: sheet.repo.busy ? qsTranslate("PathDialog", "Loading…") : sheet.repo.problem
+                    || (sheet.baseId ? qsTr("Compare from %1 · Select another revision").arg(sheet.baseId.slice(0, 8))
+                                     : qsTr("Space: set comparison base · Enter: view diff"))
                 color: sheet.repo.problem && !sheet.repo.busy ? Theme.error : Theme.secondary
                 wrapMode: Text.Wrap
                 maximumLineCount: 3
                 elide: Text.ElideRight
             }
             ActionButton {
-                objectName: "closeGitHistory"
-                text: qsTranslate("CodeEditor", "Close")
-                compactFace: true
-                onClicked: sheet.close()
+                visible: !sheet.repo.busy && !!sheet.repo.problem
+                objectName: "retryGitHistory"
+                hint: qsTranslate("PathDialog", "Refresh")
+                glyph: "refresh"
+                onClicked: sheet.load(0)
+            }
+            ActionButton {
+                visible: !!sheet.baseId
+                enabled: !sheet.repo.busy
+                objectName: "gitUnpin"
+                hint: qsTr("Clear comparison base")
+                glyph: "close_small"
+                onClicked: sheet.pin("")
             }
         }
     }

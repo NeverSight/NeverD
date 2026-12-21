@@ -1790,6 +1790,36 @@ TEST(FastDecompile, ALandingPadIsEvaluatedAfterTheCallsItCovers) {
       << Out;
 }
 
+// A loop the function starts in is entered from its caller, whatever else
+// leads to its head: a pad that leads there with the registers as the test
+// sends the loop round says nothing of how the caller left them, and the
+// test stays where the code has it.
+TEST(FastDecompile, ALoopTheFunctionStartsInKeepsItsTestWhereItIs) {
+  std::vector<uint8_t> Code = {
+      0x48, 0x83, 0xc7, 0x01,    // 0x401000 f: add rdi, 1
+      0x48, 0x39, 0xf7,          //   cmp rdi, rsi
+      0x72, 0xf7,                //   jb f
+      0xe8, 0x32, 0,    0,    0, //   call g
+      0xc3,                      //   ret
+      0xbf, 0,    0,    0,    0, // 0x40100f pad: mov edi, 0
+      0xbe, 5,    0,    0,    0, //   mov esi, 5
+      0xeb, 0xe5,                //   jmp f
+  };
+  Code.resize(0x40, 0xcc);
+  for (const uint8_t Byte : {0x48, 0x89, 0xf8, 0xc3}) // 0x401040 g
+    Code.push_back(Byte);
+  BinaryImage Image = sysvCaller(Code, "puts");
+  landsAt(Image, {0x401000, 0x401040, {{0x401009, 0x40100e}}, 0x40100f});
+  const std::string Out =
+      fasttest::decompile(Image, {{0x401000, "f"}, {0x401040, "g"}});
+  const std::string F = fasttest::functionText(Out, "f");
+  EXPECT_EQ(F.find("while (rdi < rsi)"), std::string::npos) << Out;
+  EXPECT_NE(F.find("    while (1) {\n        rdi = rdi + 1;\n"
+                   "        if (rdi >= rsi) break;\n    }\n"),
+            std::string::npos)
+      << Out;
+}
+
 // Where a pad covers a call of a block it also leads to, the block another
 // pad leads to is read first and the pad after it, so the pad starts knowing
 // what the call kept, as it does where nothing leads back.
@@ -3198,6 +3228,191 @@ TEST(FastDecompile, IndependentLeafHasTheWholeProgramsTextAndInstructionMap) {
   }
 }
 
+TEST(FastDecompile, WhatAFrameSlotWasJustGivenIsReadAsTheSlot) {
+  static constexpr uint8_t Code[] = {
+      0x8d, 0x47, 0x01, 0xc3, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x89, 0x3d, 0xea, 0x1f, 0x00, 0x00, 0xc3, 0x66,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x83, 0xec, 0x20, 0x89, 0x7d, 0xec, 0x8b, 0x45, 0xec, 0x89, 0xc7,
+      0xe8, 0xcb, 0xff, 0xff, 0xff, 0x89, 0x45, 0xfc, 0x83, 0x7d, 0xfc, 0x00,
+      0x74, 0x0a, 0x8b, 0x45, 0xfc, 0x89, 0xc7, 0xe8, 0xc8, 0xff, 0xff, 0xff,
+      0x8b, 0x45, 0xfc, 0xc9, 0xc3, 0x0f, 0x1f, 0x00, 0x48, 0x83, 0xec, 0x18,
+      0x8d, 0x47, 0x05, 0x89, 0x44, 0x24, 0x04, 0xc7, 0x44, 0x24, 0x04, 0x03,
+      0x00, 0x00, 0x00, 0x03, 0x44, 0x24, 0x04, 0x8d, 0x57, 0x09, 0x89, 0x54,
+      0x24, 0x08, 0xc7, 0x06, 0x00, 0x00, 0x00, 0x00, 0x03, 0x54, 0x24, 0x08,
+      0x01, 0xd0, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x90, 0x53, 0x48, 0x83, 0xec,
+      0x10, 0xe8, 0x76, 0xff, 0xff, 0xff, 0x89, 0xc3, 0x89, 0xc7, 0xe8, 0x7d,
+      0xff, 0xff, 0xff, 0x89, 0x5c, 0x24, 0x0c, 0x8b, 0x44, 0x24, 0x0c, 0x48,
+      0x83, 0xc4, 0x10, 0x5b, 0xc3, 0x0f, 0x1f, 0x40, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18,
+      0xc7, 0x44, 0x24, 0x0c, 0x07, 0x00, 0x00, 0x00, 0x8b, 0x44, 0x24, 0x0c,
+      0x01, 0xf8, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x66, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18, 0xe8, 0x27, 0xff, 0xff,
+      0xff, 0x48, 0x89, 0x44, 0x24, 0x08, 0x8b, 0x44, 0x24, 0x08, 0x03, 0x44,
+      0x24, 0x0c, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00,
+      0x53, 0x48, 0x83, 0xec, 0x10, 0x8d, 0x5f, 0x09, 0x89, 0x5c, 0x24, 0x08,
+      0x48, 0x8d, 0x7c, 0x24, 0x0c, 0xe8, 0x0a, 0xff, 0xff, 0xff, 0x8b, 0x44,
+      0x24, 0x08, 0x01, 0xd8, 0x48, 0x83, 0xc4, 0x10, 0x5b, 0xc3, 0x0f, 0x1f,
+      0x00, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x18, 0xff, 0x15, 0xd6, 0x1e, 0x00, 0x00, 0x8b, 0x10,
+      0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48,
+      0x8b, 0x4c, 0x24, 0x08, 0x8b, 0x41, 0x04, 0x01, 0xd0, 0x48, 0x83, 0xc4,
+      0x18, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x18, 0xff, 0x15, 0xa6, 0x1e, 0x00, 0x00, 0x89, 0x44,
+      0x24, 0x08, 0x48, 0xc1, 0xe8, 0x20, 0x03, 0x44, 0x24, 0x08, 0x48, 0x83,
+      0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x44, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18,
+      0xff, 0x15, 0x86, 0x1e, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0x48,
+      0x8d, 0x74, 0x24, 0x10, 0x48, 0x89, 0xc7, 0xff, 0x15, 0x73, 0x1e, 0x00,
+      0x00, 0x85, 0xc0, 0x74, 0x09, 0x48, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00,
+      0x00, 0x00, 0x48, 0x8b, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc4, 0x18, 0xc3,
+      0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x47, 0x05, 0x48, 0x89, 0x44, 0x24,
+      0x08, 0xff, 0x15, 0x3d, 0x1e, 0x00, 0x00, 0x48, 0x8b, 0x54, 0x24, 0x08,
+      0x48, 0x89, 0x44, 0x24, 0x08, 0xc7, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48,
+      0x03, 0x54, 0x24, 0x08, 0x48, 0x89, 0xd0, 0x48, 0x83, 0xc4, 0x18, 0xc3,
+      0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x7c, 0x24, 0x10, 0xff, 0x15, 0x11,
+      0x1e, 0x00, 0x00, 0x8b, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08, 0x8b, 0x40,
+      0x04, 0x01, 0xd0, 0x74, 0x07, 0x48, 0x8b, 0x4c, 0x24, 0x08, 0x03, 0x01,
+      0x48, 0x83, 0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x44, 0x24, 0x10, 0x48, 0x89, 0x06,
+      0x8d, 0x4f, 0x09, 0x89, 0x4c, 0x24, 0x08, 0xc7, 0x46, 0x08, 0x00, 0x00,
+      0x00, 0x00, 0x8b, 0x44, 0x24, 0x08, 0x01, 0xc8, 0x48, 0x83, 0xc4, 0x18,
+      0xc3, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00,
+      0x48, 0x83, 0xec, 0x18, 0x8d, 0x4f, 0x09, 0x89, 0x4c, 0x24, 0x08, 0xc7,
+      0x44, 0x94, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x8b, 0x44, 0x24, 0x08, 0x01,
+      0xc8, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x66, 0x90, 0x48, 0x83, 0xec, 0x18,
+      0xf3, 0x0f, 0x58, 0xc1, 0xf3, 0x0f, 0x11, 0x44, 0x24, 0x08, 0xf3, 0x0f,
+      0x59, 0xc0, 0x0f, 0x2e, 0xc1, 0x7a, 0x06, 0xf3, 0x0f, 0x58, 0x44, 0x24,
+      0x08, 0x48, 0x83, 0xc4, 0x18, 0xc3, 0x0f, 0x1f, 0x00, 0x66, 0x66, 0x2e,
+      0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x83, 0xec, 0x18,
+      0xff, 0x15, 0x66, 0x1d, 0x00, 0x00, 0x48, 0x89, 0x44, 0x24, 0x08, 0x48,
+      0x85, 0xc0, 0x74, 0x05, 0x48, 0x03, 0x44, 0x24, 0x08, 0x48, 0x83, 0xc4,
+      0x18, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "g"},
+                                                       {0x401010, "h"},
+                                                       {0x401020, "stored"},
+                                                       {0x401050, "changed"},
+                                                       {0x401080, "again"},
+                                                       {0x4010b0, "number"},
+                                                       {0x4010d0, "wide"},
+                                                       {0x4010f0, "given"},
+                                                       {0x401120, "saved"},
+                                                       {0x401150, "both"},
+                                                       {0x401170, "tested"},
+                                                       {0x4011b0, "old"},
+                                                       {0x4011e0, "taken"},
+                                                       {0x401210, "lent"},
+                                                       {0x401240, "indexed"},
+                                                       {0x401260, "fl"},
+                                                       {0x401290, "carried"}});
+  const auto Has = [&](const char *Name, const char *Line) {
+    return functionText(Text, Name).find(Line) != std::string::npos;
+  };
+  // A call's result stored in a slot by the next statement, and read from
+  // then on, is the assignment the source wrote: the test and the call
+  // after it read the slot, as the code does.
+  EXPECT_TRUE(Has("stored", "    local_c = g(local_1c);\n"
+                            "    if (local_c != 0) {\n"
+                            "        h(local_c);\n    }\n"
+                            "    return local_c;\n"))
+      << Text;
+  EXPECT_FALSE(Has("stored", "v1")) << Text;
+  // So may a store through a pointer, where the function stored such an
+  // address or computes with one: a store into the frame at a place
+  // counted from a register may be to the slot itself.
+  EXPECT_TRUE(Has("lent", "    *(uint64_t *)rsi = &local_8;\n"
+                          "    local_10 = (uint32_t)(rdi + 9);\n"
+                          "    *(uint32_t *)(rsi + 8) = 0;\n"
+                          "    return local_10 + (uint32_t)(rdi + 9);\n"))
+      << Text;
+  EXPECT_TRUE(Has(
+      "indexed", "    local_10 = (uint32_t)(rdi + 9);\n"
+                 "    *(uint32_t *)((uint64_t)&local_18 + rdx * 4 + 0xc) = 0;\n"
+                 "    return local_10 + (uint32_t)(rdi + 9);\n"))
+      << Text;
+  // A floating value keeps its own name: the slot is declared a whole
+  // number, and is read as one.
+  EXPECT_TRUE(Has("fl", "    *(float *)&local_10 = v1;\n"
+                        "    float v2 = v1 * v1;\n"))
+      << Text;
+  // A result a register carries on to a later block keeps its name too.
+  EXPECT_TRUE(Has("carried", "    uint64_t v1 = unused();\n"
+                             "    local_10 = v1;\n"
+                             "    rax = v1;\n"))
+      << Text;
+  // What is read through such a result before memory changes, and used
+  // after, is read through the slot too: the slot holds the result as
+  // soon as the assignment is written.
+  EXPECT_TRUE(Has("saved", "    local_10 = unused();\n"
+                           "    uint32_t v1 = *(uint32_t *)local_10;\n"
+                           "    *(uint32_t *)local_10 = 0;\n"
+                           "    return *(uint32_t *)(local_10 + 4) + v1;\n"))
+      << Text;
+  // What the slot held is read between the call and the store, and used
+  // after both: the text reads it before it writes the store, so the call
+  // is no assignment to the slot.
+  EXPECT_TRUE(Has("old", "    local_10 = rdi + 5;\n"
+                         "    uint64_t v1 = unused();\n"
+                         "    uint64_t v2 = local_10;\n"
+                         "    local_10 = v1;\n"))
+      << Text;
+  // Nor is it where the function made a value of an address of its frame
+  // and something is read through a pointer between the two: the pointer
+  // may be to the slot.
+  EXPECT_TRUE(Has("taken", "    uint64_t v1 = unused(&local_8);\n"
+                           "    uint32_t v2 = *(uint32_t *)v1;\n"
+                           "    local_10 = v1;\n"
+                           "    uint32_t v3 = *(uint32_t *)(v1 + 4) + v2;\n"))
+      << Text;
+  // A result the function reads more of than it stores keeps its name: the
+  // slot holds only its low half.
+  EXPECT_TRUE(Has("both", "    uint64_t v1 = unused();\n"
+                          "    local_10 = (uint32_t)v1;\n"
+                          "    return (uint32_t)(v1 >> 0x20) + local_10;\n"))
+      << Text;
+  // A call written in the block's test is written after the rest of the
+  // block. Where it is passed an address of the frame it may change any
+  // slot, so its own arguments are read as the values they are.
+  EXPECT_TRUE(Has("tested", "    uint64_t v1 = unused();\n"
+                            "    local_10 = v1;\n"
+                            "    if ((uint32_t)unused(v1, &local_8) != 0) {\n"
+                            "        local_10 = 0;\n"
+                            "    }\n"
+                            "    return local_10;\n"))
+      << Text;
+  // A result read before it is stored keeps its name, and the slot is read
+  // once it holds the result.
+  EXPECT_TRUE(Has("again", "    uint64_t v1 = g(rdi);\n"
+                           "    h((uint32_t)v1);\n"
+                           "    local_c = (uint32_t)v1;\n"
+                           "    return local_c;\n"))
+      << Text;
+  // A slot stored to again no longer holds the first value, which is
+  // read as itself from there on. A store through a pointer changes no
+  // slot of a function that makes a value of no address of its frame.
+  EXPECT_TRUE(Has("changed", "    local_14 = (uint32_t)(rdi + 5);\n"
+                             "    local_14 = 3;\n"
+                             "    local_10 = (uint32_t)(rdi + 9);\n"
+                             "    *(uint32_t *)rsi = 0;\n"
+                             "    return (uint32_t)(rdi + 5) + 3 + "
+                             "(local_10 + local_10);\n"))
+      << Text;
+  // One that passes such an address on may have any slot changed by the
+  // call: the value is read as itself after it.
+  EXPECT_TRUE(Has("given", "    local_10 = (uint32_t)(rdi + 9);\n"
+                           "    h(&local_c);\n"
+                           "    return local_10 + (uint32_t)(rdi + 9);\n"))
+      << Text;
+  // A number is itself wherever it stands.
+  EXPECT_TRUE(Has("number", "    local_c = 7;\n    return rdi + 7;\n")) << Text;
+  // A slot read at other widths than it is stored at is not one variable
+  // of the stored width.
+  EXPECT_TRUE(Has("wide", "    uint64_t v1 = g(rdi);\n"
+                          "    *(uint64_t *)&local_10 = v1;\n"))
+      << Text;
+}
+
 // Functions no call of the image leads to, at 0x401000:
 //
 //   valued: mov $7, %eax; ret
@@ -4165,7 +4380,11 @@ TEST(FastDecompile, ForgetsBothOverlappingValuesInALargeFrame) {
   EXPECT_NE(Kept.find("read_slot(uint64_t " + Slot + " /* rdi */, "),
             std::string::npos)
       << Kept;
-  EXPECT_NE(Kept.find("return " + Slot + ";"), std::string::npos) << Kept;
+  // The text goes on with the first slot the parameter was copied to.
+  EXPECT_NE(
+      Kept.find("return local_" + llvm::utohexstr(8 * Count - 24, true) + ";"),
+      std::string::npos)
+      << Kept;
 }
 
 // A single instruction can lift to more operations than the chunk target.
@@ -5513,8 +5732,8 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
   // are not one variable.
   const std::string Stale = functionText(Text, "stale");
   EXPECT_NE(Stale.find("stale(uint32_t rdi)\n{\n    uint32_t local_c;\n"
-                       "    local_c = rdi;\n    uint32_t v1 = rdi + 5;\n"
-                       "    local_c = v1;\n    return rdi + v1;\n}"),
+                       "    local_c = rdi;\n    local_c = rdi + 5;\n"
+                       "    return rdi + local_c;\n}"),
             std::string::npos)
       << Text;
   // And after a call, which may have changed the slot.
@@ -5543,7 +5762,10 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
                        "    g();\n"),
             std::string::npos)
       << Text;
-  EXPECT_NE(Twice.find("return local_c + v2;"), std::string::npos) << Text;
+  EXPECT_NE(Twice.find("    local_10 = local_10 - 1;\n"
+                       "    return local_c + local_10;"),
+            std::string::npos)
+      << Text;
   // A copy of the register a later block reads is assigned where the entry
   // block ends, with the slot still as it was.
   const std::string Carry = functionText(Text, "carry");
@@ -5563,6 +5785,31 @@ TEST(FastDecompile, AParameterKeptInAFrameSlotIsThatSlot) {
             std::string::npos)
       << Text;
   EXPECT_NE(Later.find("return local_1c + (uint32_t)rbx;"), std::string::npos)
+      << Text;
+}
+
+// A value is named, or counted as so many operations deep, after the
+// operands its block marked with it, whichever was marked first. The word
+// the second block reads four times was read once by the block before,
+// which left it one operation deep: here it has a name, and the bytes read
+// through it nest no deeper than one line holds.
+TEST(FastDecompile, AValueIsCountedAfterTheOperandsItsBlockMarked) {
+  static constexpr uint8_t Code[] = {
+      0x85, 0xf6, 0x74, 0x4c, 0x48, 0x83, 0x3c, 0x25, 0x00, 0x00, 0x50, 0x00,
+      0x00, 0x74, 0x41, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f,
+      0xb6, 0x00, 0x48, 0x8b, 0x14, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f, 0xb6,
+      0x52, 0x01, 0xc1, 0xe2, 0x08, 0x09, 0xc2, 0x48, 0x8b, 0x04, 0x25, 0x00,
+      0x00, 0x50, 0x00, 0x0f, 0xb6, 0x40, 0x02, 0xc1, 0xe0, 0x10, 0x09, 0xd0,
+      0x89, 0xc2, 0x48, 0x8b, 0x04, 0x25, 0x00, 0x00, 0x50, 0x00, 0x0f, 0xb6,
+      0x40, 0x03, 0xc1, 0xe0, 0x18, 0x09, 0xd0, 0xc3, 0x31, 0xc0, 0xc3};
+  const std::string Text =
+      fasttest::decompile(sysvCaller(Code, "unused"), {{0x401000, "join"}});
+  EXPECT_NE(Text.find("    uint64_t v1 = *(uint64_t *)&g_500000;\n"
+                      "    uint32_t v2 = *(uint8_t *)(v1 + 3) << 0x18 | "
+                      "(*(uint8_t *)(v1 + 2) << 0x10 | "
+                      "(*(uint8_t *)(v1 + 1) << 8 | *(uint8_t *)v1));\n"
+                      "    return v2;\n"),
+            std::string::npos)
       << Text;
 }
 
@@ -5681,11 +5928,12 @@ TEST(FastDecompile, AParameterReadAByteAtATimeIsAPointerToBytes) {
   Has("word", "word(uint64_t rdi)\n{\n"
               "    return *(uint32_t *)rdi + *(uint8_t *)(rdi + 4);\n}");
   // Where the register is read after the slot it was stored in changed,
-  // the two stay apart: the register is the pointer, and the slot is given
-  // the number arithmetic made of it.
+  // the two stay apart: the register is the pointer, the slot is given
+  // the number arithmetic made of it, and the byte is read through what
+  // the slot then holds.
   Has("moved", "moved(uint8_t *rdi)\n{\n    uint64_t local_10;\n"
                "    local_10 = rdi;\n    local_10 = (uint64_t)rdi + 1;\n"
-               "    return rdi[1];\n}");
+               "    return *(uint8_t *)local_10;\n}");
   // A register the text assigns stays a number.
   Has("walks", "walks(uint64_t rdi)\n");
   Has("walks", "if (*(uint8_t *)rdi == 0) break;");

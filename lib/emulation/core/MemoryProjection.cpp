@@ -331,6 +331,7 @@ void MemoryProjection::commitProjection(GuestArchitecture Architecture,
   }
   Generation = mappingGeneration();
   ProjectedSpace = Space;
+  ++ProjectionRevision;
 }
 std::array<MemoryRegistration, 2> MemoryProjection::registrations() const {
   const auto &Backing =

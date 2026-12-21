@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>Сохранить всё</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Копировать относительный путь</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Открыть закрытый файл</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Закрыть остальные сохранённые файлы</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Older commits</source>
         <translation>Более ранние коммиты</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>История файла</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>Для этого пути нет коммитов.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Выбрать для сравнения</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Сбросить выбор для сравнения</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Основа: %1 · Выберите другую версию для сравнения</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Пробел: выбрать для сравнения · Enter: показать различия</translation>
     </message>
 </context>
 <context>

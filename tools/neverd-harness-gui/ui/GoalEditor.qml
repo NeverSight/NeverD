@@ -101,7 +101,6 @@ Dialog {
                         anchors.verticalCenter: parent.verticalCenter
                         x: mirrored ? 1 : parent.width - width - 1
                         glyph: "close_small"
-                        clipGlyph: true
                         hint: qsTr("Remove token limit")
                         onClicked: { tokens.clear(); tokens.forceActiveFocus() }
                     }

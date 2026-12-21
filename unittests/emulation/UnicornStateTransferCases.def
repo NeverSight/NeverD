@@ -1,4 +1,4 @@
-//===- UnicornStateTransferCases.def - ARM64 transport fault fixtures -----===//
+//===- UnicornStateTransferCases.def - Engine transport fault fixtures -----===//
 //
 // NeverD Decompiler
 //
@@ -26,4 +26,10 @@ NEVERD_UNICORN_STATE_VALUE(ExtraMapping, 0x800000)
 NEVERD_UNICORN_STATE_VALUE(ChangedNZCV, 0x10000000)
 NEVERD_UNICORN_STATE_VALUE(ChangedFPControl, 0x400000)
 NEVERD_UNICORN_STATE_VALUE(ChangedFPStatus, 1)
+NEVERD_UNICORN_STATE_VALUE(InitialFPTag, 0xa5)
+NEVERD_UNICORN_STATE_VALUE(InitialFPExponent, 0x3fff)
+#endif
+#ifdef NEVERD_UNICORN_STATE_INSTRUCTION
+// lea rax,[rax+1] preserves the flags and every other register.
+NEVERD_UNICORN_STATE_INSTRUCTION(X64Increment, 0x48, 0x8d, 0x40, 0x01)
 #endif

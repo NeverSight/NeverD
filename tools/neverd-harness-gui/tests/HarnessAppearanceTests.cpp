@@ -23,6 +23,7 @@
 #include <QFile>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QImage>
 #include <QInputMethodEvent>
 #include <QJSValue>
 #include <QJsonDocument>
@@ -1850,6 +1851,146 @@ ChatComposer {
     QCOMPARE(git({"status", "--porcelain", "--untracked-files=no"}), "");
   }
 
+  void projectGitFileHistory() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QDir root(directory.path());
+    const GitFixture git{root};
+    git.init();
+    QVERIFY(!QTest::currentTestFailed());
+    const QString path = "Study [1].txt";
+    const auto write = [&](const QString &name, const QByteArray &text) {
+      QFile file(root.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      QCOMPARE(file.write(text), text.size());
+    };
+    const auto head = [&] {
+      return QString::fromLatin1(git({"rev-parse", "HEAD"}).trimmed());
+    };
+    write(path, "first\n");
+    write("Study 1.txt", "another file\n");
+    QCOMPARE(git({"add", "."}), "");
+    QCOMPARE(git({"commit", "-qm", "One"}), "");
+    const auto first = head();
+    write("Study 1.txt", "not a match\n");
+    QCOMPARE(git({"commit", "-qam", "Unrelated"}), "");
+    const auto unrelated = head();
+    write(path, "second\n");
+    QCOMPARE(git({"commit", "-qam", "Two"}), "");
+    const auto second = head();
+    write(path, "third\n");
+    QCOMPARE(git({"commit", "-qam", "Three"}), "");
+    const auto third = head();
+    write(path, "staged\n");
+    QCOMPARE(git({"add", "."}), "");
+    write(path, "working copy\n");
+    const auto status = [&] { return git({"status", "--porcelain=v2", "-z"}); };
+    const auto before = status();
+    ProjectGit repo;
+    const auto ok = [&] {
+      QTRY_VERIFY_WITH_TIMEOUT(!repo.busy(), 30000);
+      QVERIFY2(repo.problem().isEmpty(), qPrintable(repo.problem()));
+    };
+    repo.trust(root.path());
+    ok();
+    repo.logPage(0, path);
+    ok();
+    QCOMPARE(repo.historyPath(), path);
+    QCOMPARE(repo.history().size(), 3);
+    QVERIFY(repo.commitFiles().isEmpty());
+    QCOMPARE(repo.history().at(1).toMap().value("id").toString(), second);
+    repo.pinRevision(unrelated);
+    QVERIFY(repo.comparisonBase().isEmpty());
+    repo.inspectCommit(unrelated);
+    QVERIFY(!repo.busy());
+    repo.inspectCommit(second);
+    ok();
+    QCOMPARE(repo.diffCommit(), second);
+    QVERIFY(repo.diffBase().isEmpty());
+    QVERIFY(repo.diff().contains("-first\n+second"));
+    repo.pinRevision(first);
+    QCOMPARE(repo.comparisonBase(), first);
+    repo.inspectCommit(third);
+    ok();
+    QCOMPARE(repo.diffPath(), path);
+    QCOMPARE(repo.diffBase(), first);
+    QCOMPARE(repo.diffCommit(), third);
+    QVERIFY(repo.diff().contains("-first\n+third"));
+    QVERIFY(!repo.canStageHunk());
+    repo.stageHunk(6);
+    QVERIFY(!repo.busy());
+    repo.pinRevision(third);
+    repo.inspectCommit(first);
+    ok();
+    QVERIFY(repo.diff().contains("-third\n+first"));
+    QCOMPARE(status(), before);
+    QCOMPARE(git({"show", ":" + path}), "staged\n");
+    QFile file(root.filePath(path));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), "working copy\n");
+    file.close();
+    repo.logPage(0);
+    ok();
+    QVERIFY(repo.historyPath().isEmpty());
+    QVERIFY(repo.comparisonBase().isEmpty());
+    QCOMPARE(repo.history().size(), 4);
+    write("draft.txt", "not committed\n");
+    repo.logPage(0, "draft.txt");
+    ok();
+    QCOMPARE(repo.historyPath(), "draft.txt");
+    QVERIFY(repo.history().isEmpty() && repo.commitFiles().isEmpty());
+    QVERIFY(repo.selectedCommit().isEmpty() && !repo.moreHistory());
+    // A removed file still has a timeline. Do not recreate it.
+    QCOMPARE(git({"--literal-pathspecs", "rm", "-qf", "--", path}), "");
+    QCOMPARE(git({"commit", "-qm", "Remove"}), "");
+    repo.logPage(0, path);
+    ok();
+    QCOMPARE(repo.history().size(), 4);
+    repo.inspectCommit(head());
+    ok();
+    QVERIFY(repo.diff().contains("-third"));
+    QVERIFY(!file.exists());
+    // A reviewed origin cannot follow another HEAD or protected path.
+    repo.pinRevision(first);
+    QCOMPARE(git({"commit", "--allow-empty", "-qm", "New head"}), "");
+    repo.inspectCommit(third);
+    QTRY_VERIFY_WITH_TIMEOUT(!repo.busy(), 30000);
+    QVERIFY(!repo.problem().isEmpty());
+    QVERIFY(repo.comparisonBase().isEmpty());
+    QVERIFY(repo.history().isEmpty());
+    // The user's Git configuration must not substitute a former path,
+    // which the patch reader would then show as an empty change.
+    QCOMPARE(git({"config", "log.follow", "true"}), "");
+    QCOMPARE(git({"mv", "--", "Study 1.txt", "Edition.txt"}), "");
+    QCOMPARE(git({"commit", "-qm", "Rename"}), "");
+    repo.logPage(0, "Edition.txt");
+    ok();
+    QCOMPARE(repo.history().size(), 1);
+    QCOMPARE(repo.history().front().toMap().value("id").toString(), head());
+    repo.inspectCommit(head());
+    ok();
+    QVERIFY(repo.diff().contains("+not a match"));
+    repo.logPage(0, "Study 1.txt");
+    ok();
+    repo.pinRevision(unrelated);
+    QCOMPARE(repo.comparisonBase(), unrelated);
+    QVERIFY(
+        repo.setProperty("objects", QStringList{root.filePath("Study 1.txt")}));
+    repo.inspectCommit(first);
+    QTRY_VERIFY_WITH_TIMEOUT(!repo.busy(), 30000);
+    QVERIFY(!repo.problem().isEmpty());
+    QVERIFY(repo.diffCommit().isEmpty());
+    for (const auto *blocked :
+         {"Study 1.txt", "../outside", ".git/config", ".nd-harness/private"}) {
+      repo.logPage(0, blocked);
+      QTRY_VERIFY_WITH_TIMEOUT(!repo.busy(), 30000);
+      QVERIFY(!repo.problem().isEmpty());
+      QVERIFY(repo.history().isEmpty());
+    }
+  }
+
   void projectGitHistoryPages() {
     if (QStandardPaths::findExecutable("git").isEmpty())
       QSKIP("Git not installed");
@@ -1909,6 +2050,13 @@ ChatComposer {
     QCOMPARE(repo.diffCommit(), first);
     QVERIFY(repo.diff().contains("+first page"));
     QVERIFY(!original.exists());
+    // More than a whole page of branch history, but the creation and
+    // deletion must both appear on the first page for this exact path.
+    repo.logPage(0, "notes.txt");
+    ok();
+    QCOMPARE(repo.history().size(), 2);
+    QCOMPARE(repo.history().last().toMap().value("id").toString(), first);
+    QVERIFY(!repo.moreHistory());
     repo.logPage(0);
     ok();
     QCOMPARE(repo.selectedCommit(), repo.head());
@@ -2271,6 +2419,8 @@ ChatComposer {
     QCOMPARE(doc.indentation(), "    ");
     QVERIFY(doc.encoding().contains("BOM") && doc.encoding().endsWith("CRLF"));
     QCOMPARE(doc.lineAt(doc.lineStart(2)), 2);
+    QCOMPARE(doc.restorePosition(2, 4), doc.lineStart(2) + 3);
+    QCOMPARE(doc.restorePosition(90, 100), text.characterCount() - 1);
     QCOMPARE(doc.findText("VALUE", 0, false, false), doc.lineStart(2));
     QCOMPARE(doc.findText("VALUE", 0, false, true), -1);
     QCOMPARE(doc.findText("value", 0, true, true), doc.lineStart(3) + 6);
@@ -2312,6 +2462,12 @@ ChatComposer {
     QVERIFY(doc.open(root.path(), path, {}, false));
     QCOMPARE(doc.indentation(), "\t");
 
+    // An old column inside a combining sequence or a surrogate pair must
+    // not split the new grapheme when a closed file has changed on disk.
+    QVERIFY(write(QStringLiteral("ae\u0301\U0001F680").toUtf8()));
+    QVERIFY(doc.open(root.path(), path, {}, false));
+    QCOMPARE(doc.restorePosition(1, 3), 1);
+    QCOMPARE(doc.restorePosition(1, 5), 3);
     for (const auto &bad :
          {QByteArray("a\0b", 3), QByteArray("\xff"), QByteArray("a\nb\r\n")}) {
       QVERIFY(write(bad));
@@ -2334,10 +2490,12 @@ ChatComposer {
     QVERIFY(!doc.open(root.path(), outside.filePath("else"), {}, true));
     QVERIFY(doc.open(root.path(), path, {}, true));
     QVERIFY(doc.modified());
+    QVERIFY(doc.newFile());
     QVERIFY(!QFile::exists(path));
     doc.replace(0, 0, "print(1)\n");
     QVERIFY(doc.save({}));
     QVERIFY(!doc.modified());
+    QVERIFY(!doc.newFile());
     QVERIFY(!doc.open(root.path(), path, {}, true));
     QVERIFY(!doc.open(root.path(), path, {path}, false));
     const auto second = root.filePath("other.txt");
@@ -3406,6 +3564,19 @@ private:
       auto *composer = find("requestComposer");
       QVERIFY(composer);
       composer->setProperty("text", "Keep the draft");
+      if (check == WindowCheck::Editor) {
+        QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
+        QTRY_VERIFY(find("newProjectName") &&
+                    find("newProjectName")->hasActiveFocus());
+        type("Research notes");
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(find("newProjectFolder") &&
+                    find("newProjectFolder")->hasActiveFocus());
+        QVERIFY(find("confirmNewProject") &&
+                !find("confirmNewProject")->isEnabled());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("newProjectName"));
+      }
       workspace.previewFile(file.fileName());
       click("editPreview");
       QTRY_VERIFY(find("editorText"));
@@ -3420,6 +3591,7 @@ private:
 #else
       constexpr auto cycle = Qt::ControlModifier;
 #endif
+      QVERIFY(!find("fileStatus:notes.py"));
       if (check == WindowCheck::SourceControl) {
         const GitFixture git{root};
         click("editorGit");
@@ -3433,6 +3605,8 @@ private:
         QVERIFY(!root.exists(".git"));
         click("gitInitialize");
         ready("stage:notes.py");
+        QTRY_VERIFY(find("gitBranchName") &&
+                    find("gitBranchName")->width() > 0);
         git.configure();
         QVERIFY(!QTest::currentTestFailed());
         click("stage:notes.py");
@@ -3443,12 +3617,23 @@ private:
         type("# Local only\n");
         click("editorSave");
         ready("workingDiff:notes.py");
-        click("stagedDiff:notes.py");
-        QTRY_VERIFY_WITH_TIMEOUT(find("gitDiffText"), 15000);
+        click("editorFiles");
+        ready("fileStatus:notes.py");
         const auto diff = [&] {
           auto *view = find("gitDiffText");
           return view ? view->property("text").toString() : QString{};
         };
+        click("fileStaged:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+title = 'One'"), 15000);
+        QTRY_COMPARE(find("gitDiffPage")->property("currentHunk").toInt(), 0);
+        QVERIFY(!diff().contains("Local only"));
+        click("fileStatus:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        QTRY_COMPARE(find("gitDiffPage")->property("currentHunk").toInt(), 0);
+        click("editorGit");
+        ready("stagedDiff:notes.py");
+        click("stagedDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(find("gitDiffText"), 15000);
         QVERIFY(diff().contains("+title = 'One'"));
         QVERIFY(!diff().contains("Local only"));
         // Filtering never changes the set under review, or the index.
@@ -3546,6 +3731,12 @@ private:
         ready("gitHistory");
         click("gitHistory");
         ready("gitHistoryFile:notes.py");
+        QTRY_VERIFY(find("gitCommits") && find("gitCommits")->hasActiveFocus());
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(),
+                 git({"rev-parse", "HEAD"}).trimmed());
+        QGuiApplication::clipboard()->clear();
         click("gitCopyCommit");
         QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(),
                  git({"rev-parse", "HEAD"}).trimmed());
@@ -3556,8 +3747,25 @@ private:
             find("gitHistoryFile:notes.py")->property("checked").toBool());
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+title = 'One'"), 15000);
+        QTRY_COMPARE(find("gitDiffPage")->property("currentHunk").toInt(), 1);
         QVERIFY(!diff().contains("Local only"));
         QVERIFY(!find("gitStageHunk") && !find("gitEditFile"));
+        click("gitDiffHistory");
+        ready("gitHistoryScope");
+        QVERIFY(!find("gitCommitFiles"));
+        QTRY_VERIFY(find("gitCommits") && find("gitCommits")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+        // There isn't a second revision yet. Neither offer an impossible
+        // comparison nor let ItemDelegate activate the sole row on Space.
+        QVERIFY(find("gitCommits") && !find("gitUnpin"));
+        QGuiApplication::clipboard()->clear();
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text().toUtf8(),
+                 git({"rev-parse", "HEAD"}).trimmed());
+        click("gitHistoryScope");
+        ready("gitHistoryFile:notes.py");
+        click("closeGitHistory");
+        QTRY_VERIFY(!find("gitCommits"));
         QTemporaryDir shared;
         QVERIFY(shared.isValid());
         const GitFixture other{QDir(shared.path())};
@@ -3602,6 +3810,35 @@ private:
         QCOMPARE(git({"rev-parse", "HEAD"}), local);
         click("gitRemoteCancel");
         QCOMPARE(read(), QByteArray("# Local only\r\n") + lines);
+
+        // A second local revision makes the same row eligible as a
+        // comparison base. Follow the keyboard path end to end.
+        QCOMPARE(git({"commit", "-qam", "Save the second revision"}), "");
+        click("refreshGit");
+        ready("gitHistory");
+        click("gitHistory");
+        ready("gitHistoryFile:notes.py");
+        click("gitHistoryScope");
+        ready("gitHistoryScope");
+        auto *log = find("gitCommits");
+        QVERIFY(log);
+        QTRY_VERIFY(log->hasActiveFocus() &&
+                    log->property("count").toInt() == 2);
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(find("gitUnpin"));
+        QTest::keyClick(window, Qt::Key_Up);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+# Local only"), 15000);
+        QTRY_COMPARE(find("gitDiffPage")->property("currentHunk").toInt(), 1);
+        QVERIFY(find("gitDiffHistory") && !find("gitEditFile"));
+        click("gitDiffHistory");
+        QTRY_VERIFY(find("gitUnpin"));
+        QCOMPARE(log->property("currentIndex").toInt(), 0);
+        click("gitUnpin");
+        QTRY_VERIFY(!find("gitUnpin"));
+        click("closeGitHistory");
+        QCOMPARE(other({"rev-parse", "main"}), next);
         return;
       }
       // Keep the initial range even after Find selects a smaller hit. Never
@@ -3736,9 +3973,42 @@ private:
       click("saveEdits");
       QTRY_COMPARE(find("editorText"), editor);
       QVERIFY(QFile::exists(root.filePath("second.txt")));
+      // Save-and-close records only the location. Reopening reads the new
+      // disk contents, clamps the column and leaves no hidden selection.
+      QFile secondFile(root.filePath("second.txt"));
+      QVERIFY(secondFile.open(QIODevice::WriteOnly));
+      QCOMPARE(secondFile.write("Short"), 5);
+      secondFile.close();
+      QTest::keyClick(window, Qt::Key_T,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(find("editorTab:second.txt"));
+      QTRY_VERIFY(find("editorText")->hasActiveFocus());
+      QCOMPARE(find("editorText")->property("text").toString(), "Short");
+      QCOMPARE(find("editorText")->property("cursorPosition").toInt(), 5);
+      type(" discarded");
+      QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+      click("discardEdits");
+      QTRY_COMPARE(find("editorText"), editor);
+      QTest::keyClick(window, Qt::Key_T,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_COMPARE(find("editorText")->property("text").toString(), "Short");
+      QTest::keyClick(window, Qt::Key_W, Qt::ControlModifier);
+      QTRY_COMPARE(find("editorText"), editor);
       // A lone file is on the editor surface, not a raised tab.
       QTRY_VERIFY(find("editorTab:notes.py") &&
                   !find("editorTab:notes.py")->property("checked").toBool());
+      auto *grip = find("editorSidebarResize");
+      auto *tree = find("editorTree");
+      QVERIFY(grip && tree);
+      const auto initialWidth = tree->width();
+      const auto start =
+          grip->mapToScene(grip->boundingRect().center()).toPoint();
+      QTest::mousePress(window, Qt::LeftButton, {}, start);
+      QTest::mouseMove(window, start + QPoint(64, 0));
+      QTest::mouseRelease(window, Qt::LeftButton, {}, start + QPoint(64, 0));
+      QTRY_COMPARE(tree->width(), initialWidth + 64);
+      QTest::mouseDClick(window, Qt::LeftButton, {}, start + QPoint(64, 0));
+      QTRY_COMPARE(tree->width(), initialWidth);
       QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
       QTRY_VERIFY(find("projectFileQuery") &&
                   find("projectFileQuery")->hasActiveFocus());
@@ -4161,6 +4431,19 @@ private:
       effort->forceActiveFocus(Qt::TabFocusReason);
       QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
       QCOMPARE(rect(find("saveModelSettings")), save);
+      // At 2x the software renderer could place the whole form texture
+      // above the viewport. Check what was drawn, not just the hit box.
+      auto *face = effort->property("background").value<QQuickItem *>();
+      QVERIFY(face);
+      const auto fieldFill = [&] {
+        const QImage frame = window->grabWindow();
+        // Inside the top edge, clear of the text and the right-hand arrow.
+        const auto point = face->mapToScene(QPointF(face->width() / 2, 4));
+        const auto pixel = (point * frame.devicePixelRatio()).toPoint();
+        return frame.valid(pixel) ? frame.pixelColor(pixel) : QColor{};
+      };
+      QTRY_COMPARE(fieldFill().rgba(),
+                   face->property("color").value<QColor>().rgba());
       QVERIFY(QMetaObject::invokeMethod(advanced, "click"));
       QVERIFY(!effort->isVisible());
       QTest::keyClick(window, Qt::Key_Escape);
@@ -5375,17 +5658,31 @@ Row {
       QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
       QCOMPARE(color("navigationSurface"),
                appearance.chromeColor("Window", mode));
-      QCOMPARE(color("composer"), appearance.chromeColor("ChatInput", mode));
+      QCOMPARE(color("raised"), appearance.chromeColor("ChatInput", mode));
       QCOMPARE(color("focusBorder"), appearance.chromeColor("Focus", mode));
-      QCOMPARE(color("draftFocus"), color("focusBorder"));
+      // The workbench accent still belongs to links and selection, not
+      // the full-width perimeter of a text field.
+      for (const auto *role : {"draftFocus", "inputFocus"}) {
+        const QColor edge = color(role);
+        QVERIFY2(edge.isValid() && edge.alpha() && edge.red() == edge.green() &&
+                     edge.red() == edge.blue(),
+                 role);
+        QVERIFY(edge != color("inputLine"));
+      }
       QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
       QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
-      if (appearance.highContrast())
+      if (appearance.highContrast()) {
+        QCOMPARE(color("composerActive"), color("raised"));
+        QCOMPARE(color("inputFocus"), color("emphasis"));
         continue;
+      }
+      QVERIFY(color("composerActive") != color("composer"));
+      QVERIFY(color("inputFocus").alpha() > color("draftFocus").alpha());
+      QVERIFY(color("inputFocus").alpha() > color("fieldHover").alpha());
       // Large fills must not pick up the hue of the activity icon.
       for (const char *role :
-           {"composer", "raised", "userBubble", "replyHeader", "inlineCode",
-            "tableRule", "primary", "rowSelected"}) {
+           {"composer", "composerActive", "raised", "userBubble", "replyHeader",
+            "inlineCode", "tableRule", "primary", "rowSelected"}) {
         const QColor fill = color(role);
         QVERIFY2(fill.isValid() && fill.alpha() == 255, role);
         QVERIFY2(qAbs(fill.blue() - fill.red()) <= 1 &&
@@ -7026,7 +7323,8 @@ InputQueue {
         R"(
 import QtQuick
 import QtQuick.Controls.Basic
-Rectangle {
+ComposerSurface {
+    editor: draft
     width: 400; height: 130
     ScrollView {
         x: 14; y: 14; width: 372; height: 62; clip: true
@@ -7055,11 +7353,19 @@ Rectangle {
     auto *input = panel->findChild<QQuickItem *>("input");
     auto *tool = panel->findChild<QQuickItem *>("tool");
     QVERIFY(input && tool);
+    const auto edge = [&] {
+      return QQmlProperty(panel, "border.color").read().value<QColor>();
+    };
+    auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
     for (const auto &point :
          {QPoint(55, 26), QPoint(215, 70), QPoint(7, 36), QPoint(125, 6)}) {
       panel->forceActiveFocus();
+      QCOMPARE(edge(), theme->property("inputLine").value<QColor>());
       QTest::mouseClick(&window, Qt::LeftButton, {}, point);
       QTRY_VERIFY(input->hasActiveFocus());
+      QCOMPARE(edge(), theme->property("draftFocus").value<QColor>());
       auto *caret = input->findChild<QQuickItem *>("composerCaret");
       QVERIFY(caret);
       QTRY_VERIFY(caret->isVisible() && caret->opacity() == 1);
@@ -7069,6 +7375,9 @@ Rectangle {
       QTest::keyClick(&window, Qt::Key_Backspace);
       QCOMPARE(input->property("text").toString(), "");
     }
+    panel->forceActiveFocus();
+    input->forceActiveFocus(Qt::TabFocusReason);
+    QCOMPARE(edge(), theme->property("inputFocus").value<QColor>());
     QSignalSpy clicked(tool, SIGNAL(clicked()));
     QTest::mouseClick(&window, Qt::LeftButton, {}, {35, 105});
     QCOMPARE(clicked.size(), 1);
@@ -7861,7 +8170,7 @@ ApplicationWindow {
         "import QtQuick\nSidebarTabs {\n"
         "  currentView: 0; views: []; width: 520; height: 40\n"
         "  addHint: 'Add'; hideHint: 'Hide'\n"
-        "  labelFor: (v, i) => 'Evidence ' + (i + 1)\n"
+        "  labelFor: (v, i) => i === 0 ? 'Chat' : 'Evidence ' + (i + 1)\n"
         "  titleFor: v => 'Source ' + v\n"
         "  onSelected: index => currentView = index\n"
         "  onCloseRequested: visible = false\n"
@@ -7934,6 +8243,35 @@ ApplicationWindow {
     header->setProperty("currentView", 0);
     QTRY_VERIFY(!find("sidebarTabQuery") && !find("openSidebarTabs"));
     QCOMPARE(selected.size(), 3);
+
+    // When the desktop font changes, the tab must still fit its actual
+    // label at fractional point sizes. Measuring with a separate font can
+    // elide even "Chat" while the rest of the strip is empty.
+    header->setWidth(520);
+    auto prefs = appearance.preferences();
+    for (int px : {13, 14, 16, 18, 22}) {
+      prefs["interfacePx"] = px;
+      QVERIFY(appearance.save(prefs).isEmpty());
+      // Compare polished text, not the preceding frame's widths.
+      QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
+      window.update();
+      QTRY_VERIFY(!frame.isEmpty());
+      for (const auto *name : {"sidebarTab0", "sidebarTab1"}) {
+        QTRY_VERIFY(find(name));
+        QTRY_VERIFY(find(name)->width() >= find(name)->implicitWidth());
+      }
+    }
+    // Both tabs would fit at minimum button widths, but their full
+    // titles do not. Compact mode must still move focus to the new tab.
+    header->setWidth(240);
+    QTRY_VERIFY(find("openSidebarTabs") && !find("sidebarTab1"));
+    QVERIFY(find("sidebarTab0"));
+    find("sidebarTab0")->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_Right);
+    QTRY_VERIFY(find("sidebarTab1") && find("sidebarTab1")->hasActiveFocus());
+    header->setWidth(520);
+    QTRY_VERIFY(find("sidebarTab0") && !find("openSidebarTabs"));
+    QCOMPARE(selected.size(), 4);
   }
 
   void wheelMovesNestedEditorsThenHandsOffToTheForm() {

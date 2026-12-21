@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>すべて保存</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>相対パスをコピー</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>閉じたファイルを開き直す</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>保存済みの他のファイルを閉じる</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Older commits</source>
         <translation>古いコミット</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>ファイルの履歴</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>このパスにはコミットがありません。</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>比較元に設定</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>比較元の選択を解除</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>比較元：%1 · 比較する別のリビジョンを選択</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>スペース：比較元に設定 · Enter：差分を表示</translation>
     </message>
 </context>
 <context>

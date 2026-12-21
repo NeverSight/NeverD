@@ -97,7 +97,10 @@ QtObject {
     // colors. The same steps recede on white and come forward on graphite.
     function ink(amount) { return Qt.tint(content, tint(emphasis, amount)) }
     readonly property color raised: chrome("ChatInput")
-    readonly property color composer: raised
+    // Keep the large draft on the same neutral scale as the conversation.
+    // A small change of depth signals focus without recoloring the perimeter.
+    readonly property color composer: highContrast ? raised : light ? ink(0.027) : Qt.tint(raised, tint(content, 0.60))
+    readonly property color composerActive: graphite ? Qt.tint(raised, tint(content, 0.40)) : raised
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
@@ -139,7 +142,8 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color draftFocus: focusBorder
+    readonly property color inputFocus: highContrast ? emphasis : quietFocus
+    readonly property color draftFocus: highContrast ? emphasis : tint(emphasis, light ? 0.48 : 0.30)
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
@@ -164,10 +168,10 @@ QtObject {
     readonly property color border: chrome("Separator")
     readonly property color borderStrong: chrome("FloatingWindowBorder")
     readonly property color inputBorder: inputLine
-    // Hover is neutral. Only the control accepting input gets the focus ring.
+    // Focus takes precedence over hover. Do not change the selection or link colors.
     readonly property color fieldHover: highContrast ? toolHoverBorder : tint(emphasis, light ? 0.38 : 0.32)
     function fieldEdge(focused, hovered) {
-        return focused ? focusBorder : hovered ? fieldHover : inputBorder
+        return focused ? inputFocus : hovered ? fieldHover : inputBorder
     }
     // High contrast outlines what the other themes fill.
     readonly property color primaryBorder: highContrast ? chrome("ButtonPrimaryBorder") : primary

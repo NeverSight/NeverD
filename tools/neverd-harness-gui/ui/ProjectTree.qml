@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -8,6 +9,11 @@ ScrollList {
     required property var backend
     required property string currentPath
     signal fileRequested(string path)
+    // Only the opted-in editor supplies a status snapshot. The conversation
+    // file picker is deliberately independent of Git and its trust state.
+    property var status: null
+    property bool busy: false
+    signal diffRequested(string path, bool staged)
     // Classify listed names only; detect contents when explicitly opened.
     readonly property MarkdownDocument tools: MarkdownDocument {}
     Layout.fillWidth: true
@@ -42,8 +48,53 @@ ScrollList {
         glyphColor: Theme.fileInk(glyph)
         clipGlyph: Theme.clipsGlyph(fileRow, fileList)
         hint: modelData.path
-        leftPadding: mirrored ? Theme.spaceSmall : indent + 20
-        rightPadding: mirrored ? indent + 20 : Theme.spaceSmall
+        readonly property var change: modelData.directory ? null : fileList.status?.get(modelData.path)
+        readonly property int trailing: markers.width + Theme.spaceSmall
+        leftPadding: mirrored ? trailing : indent + 20
+        rightPadding: mirrored ? indent + 20 : trailing
+        Loader {
+            id: markers
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spaceTiny
+            anchors.verticalCenter: parent.verticalCenter
+            active: !!fileRow.change
+            sourceComponent: Row {
+                ActionButton {
+                    objectName: "fileStaged:" + fileRow.change.path
+                    visible: fileRow.change.staged
+                    enabled: !fileList.busy
+                    implicitHeight: Theme.navigationHeight
+                    implicitWidth: Theme.iconFaceSize + Theme.spaceTiny
+                    glyph: "check"
+                    glyphColor: Theme.resultInk
+                    clipGlyph: fileRow.clipGlyph
+                    hint: qsTranslate("GitPanel", "View diff") + " · " + qsTranslate("GitPanel", "Staged")
+                    onClicked: fileList.diffRequested(fileRow.change.path, true)
+                }
+                ActionButton {
+                    id: mark
+                    objectName: "fileStatus:" + fileRow.change.path
+                    visible: !!fileRow.change.status
+                    enabled: !fileList.busy
+                    implicitHeight: Theme.navigationHeight
+                    implicitWidth: Theme.iconFaceSize + Theme.spaceTiny
+                    quiet: true
+                    padding: 0
+                    text: fileRow.change.status || ""
+                    hint: qsTranslate("GitPanel", "View diff") + " · " + qsTranslate("GitPanel", "Changes")
+                    contentItem: Label {
+                        text: mark.text
+                        textFormat: Text.PlainText
+                        font.family: "JetBrains Mono NL"
+                        font.pointSize: Theme.smallPointSize
+                        color: !mark.enabled ? Theme.disabledText : text === "?" ? Theme.resultInk : Theme.attention
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    onClicked: fileList.diffRequested(fileRow.change.path, false)
+                }
+            }
+        }
         Icon {
             visible: fileRow.modelData.directory
             anchors.verticalCenter: parent.verticalCenter

@@ -699,6 +699,54 @@ fork's present standing is not claimed here.
 - Practice, not part of the user's sentence: one owner at a time. When
   another session is bumping the pointer, do not edit the fork beside it.
 
+## 11. Changes to the Unicorn fork
+
+The fork's x86 work is measured with `tests/benchmarks/x86` in the fork:
+throughput, branch and state benchmarks, each row validated, and
+`compare.py` for alternating rounds.
+
+- **Link every engine the same way.** One build of the fork ran 14% to
+  43% slower on 256-target branch rings through the CMake-linked benchmark
+  than through a hand link of the same library; with a later build, four
+  link variants measured alike. The cause was not isolated. Build each
+  engine's benchmark, the reference tool's included, with one compiler
+  command that differs only in the library, and never compare across link
+  styles.
+- **Reach the path you mean.** Short starts run in the first-pass
+  interpreter, so a test of translated code must loop inside one
+  `uc_emu_start` that begins at an instruction the interpreter rejects,
+  such as JMP r32/r64. The first shared-dispatch test began elsewhere and
+  passed under all five mutations of the code it was written for.
+- **Restore mutated sources with a new timestamp.** `cp -p` keeps the old
+  mtime, ninja keeps the mutated object, and later mutations stack.
+- **Price TranslationBlock layout.** One extra 8-byte field cost 25% on
+  engine creation, and moving `x86_linked_pc` slowed calls. Pass data that
+  lives for one translation through `TCGContext`, and time `create-*` and
+  `calls` after any layout change.
+- **Expect wide noise on a busy host.** With other jobs on the sibling
+  hyperthread, one binary varied by 1.7x between runs. Take 12 to 20
+  alternating rounds and read the medians and the minimums together.
+- **Confirm a small loss on a quiet core before chasing it.** Under a load
+  average of 20 to 40, the 64-bit tight loops read 0.96x to 0.99x of the
+  reference tool and a 64-bit 256-target ring 0.95x. On an idle
+  performance core the loops tied within 0.2%, at their dependency-chain
+  bound of two and three cycles per iteration, and the ring won by 1.75x.
+  An unsafe build without the back-edge exit poll tied too, so the poll
+  was not the cost.
+- **Bound a lever with identical links.** An unsafe build with the guards
+  removed was linked by hand and its baseline by CMake, so its 1.3x mixed
+  the lever with the link. Build the bound and the baseline alike.
+- **Pin down code layout before reading a per-call delta.** A single step
+  costs 14 to 27 ns. Moving `x86_resident_scalar` by 32 bytes within a
+  cache line, with its code unchanged, slowed unhooked steps by 3% to 8%,
+  and inlining a 73-byte helper into `uc_emu_start` slowed single steps,
+  whose path the helper does not touch, by 5% to 10%. The per-call entries
+  are now aligned to 64 bytes. Time an identical copy of the binary to
+  learn the noise floor (2.6% on an idle core) and compare function
+  offsets modulo 64 when an untouched row moves.
+- **Re-measure an unsafe bound on an idle core.** Removing `sigsetjmp` from
+  observed steps measured 11% to 17% under load and 2% to 5% idle.
+
 ## When the number does not move
 
 - If the statistic you aimed at does not move in a balanced A/B, the change is

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.83"
+  version: "1.84"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep tabs flat, toggles and slash rows neutral and sidebar headings free of counts. Verify scoped search, split diffs and the local commit and publication steps."
+  changelog: "Separate file history, comparisons, saved and staged changes. Check tab recovery, resize grips and neutral pointer and keyboard focus in drafts and forms."
 ---
 # Qt UI Design
 
@@ -31,6 +31,10 @@ In forms, compare the title, field name, value and help at normal and
 large type. Reserve a clear focus edge for the active control; pointer
 hover must not suggest a different field is accepting input. Keep checked
 icons free of blue rings and file tabs free of a raised top stripe.
+Use the shared ComposerSurface for both drafts. Distinguish mouse focus,
+keyboard focus and an idle draft by depth and a neutral edge, not a bright
+accent outline. Check the active form field, the selected text inside it,
+both drafts open and the two high-contrast themes separately.
 Compare the same conversation before and after the change. Include a code
 fence, a parked draft and a finished tool call. Check Copy, Edit and More
 before moving the pointer. Include one failed tool in an otherwise successful
@@ -78,6 +82,13 @@ selection. Undo once and verify the text on both sides stayed intact.
 Initialize a disposable folder, inspect a past commit and publish to a
 local bare remote. Verify the result in a second clone. Commit and publish
 are separate actions: no implicit upload, checkout, merge or force push.
+
+Close a file in the middle of a line. Reopen it, then repeat after the
+file is shortened externally. Check that discarded edits never reappear.
+Resize Files and Git independently. In a trusted repository, open both
+diffs for a mixed file from the tree. Pin a non-parent revision with
+Space and compare with Enter. Check both split headings, return to the
+same history position and verify the dirty buffer was not replaced.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.

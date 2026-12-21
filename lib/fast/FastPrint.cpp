@@ -106,8 +106,12 @@ bool readsFloat(NdOp Op) {
 
 namespace {
 
-/// Needs bits.
-enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4 };
+/// Needs bits. The last is set where a block has counted how deep the
+/// value nests and whether it needs a name.
+enum : uint8_t { NeedsName = 1, StaleRead = 2, InStatements = 4, Settled = 8 };
+/// What Reads says of a value: that it contains a read of memory, or that
+/// it is an address of the frame.
+enum : uint8_t { ReadsMemory = 1, IsFrameAddress = 2 };
 
 /// What a value is to the stack protector's frame slot: nothing; a read of
 /// it or its address; or the difference between the guard kept there and
@@ -233,8 +237,113 @@ void FunctionPrinter::cellName(uint32_t Cell) {
 }
 
 void FunctionPrinter::temp(uint32_t Number) {
+  if (Number >= HeldBase) {
+    const HeldValue &Slot = Held[Number - HeldBase];
+    memory(Slot.Address, Slot.Size, /*Space=*/0);
+    return;
+  }
   Out->append(Registers.TemporaryPrefix);
   decimal(Number);
+}
+
+void FunctionPrinter::releaseHeld() {
+  for (const HeldValue &Slot : Held)
+    if (Slot.V != NoValue && TempOf[Slot.V] >= HeldBase)
+      TempOf[Slot.V] = 0;
+  Held.clear();
+}
+
+bool FunctionPrinter::storesWhole(const Statement &S, uint32_t Index) {
+  // Asked where the block's text is counted and where it is written: found
+  // once.
+  uint8_t &Known = FrameStores[Index];
+  if (Known == FrameStore)
+    Known = wholeStore(S, Index) ? WholeStore : OtherStore;
+  return Known == WholeStore;
+}
+
+bool FunctionPrinter::wholeStore(const Statement &S, uint32_t Index) const {
+  // A whole value of the kind a variable is read for. A register, or its
+  // low bytes, has a name of its own, which reads better than a copy's:
+  // but a parameter the function keeps in a slot is itself a slot, and
+  // code that copies one to another slot goes on with the copy.
+  const ValueNode &N = Values.node(S.B);
+  if (N.Size != S.Size || S.Size > sizeof(uint64_t))
+    return false;
+  const ValueNode *Register = &N;
+  if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SUBBYTES &&
+      Values.asConstant(N.B) == std::optional<uint64_t>(0))
+    Register = &Values.node(N.A);
+  if (Register->Kind == ValueKind::Entry) {
+    if (!llvm::is_contained(llvm::make_first_range(Homes), Register->A))
+      return false;
+  } else if (N.Kind != ValueKind::Result && N.Kind != ValueKind::Load &&
+             N.Kind != ValueKind::Operation) {
+    // A number, or an address of the frame.
+    return false;
+  }
+  // No floating value, and written, in a slot the text writes as one
+  // variable of that width.
+  if ((S.B < FloatOf.size() && FloatOf[S.B]) || Saves[Index] ||
+      Flow->storesUnread(Index))
+    return false;
+  const auto Use = SlotBytes.find(Values.stackOffset(S.A));
+  return Use != SlotBytes.end() && Use->second.Bytes == S.Size &&
+         !Use->second.Inside && !Use->second.Array && !Use->second.Overlaps &&
+         !Use->second.Pointer;
+}
+
+bool FunctionPrinter::takesFrameAddress() {
+  if (FrameAsked != FrameUnasked)
+    return FrameAsked == FrameTaken;
+  // An address of the frame that is computed with, stored, passed, returned
+  // or kept in a register from block to block is a value of its own: what
+  // is stored or called from there on may reach the frame through it.
+  // print() saw the first two where it read the function's values.
+  bool Is = FrameComputed & IsFrameAddress;
+  for (const Statement &S : Body->Statements) {
+    if (Is)
+      break;
+    if (S.Kind != StatementKind::Store)
+      Flow->forEachUse(
+          *Body, S, [&](Value V) { Is |= Values.isStackRelative(V); },
+          /*Written=*/true);
+  }
+  if (!Is)
+    for (uint32_t Id : Graph->Order)
+      for (const CellValue &Out : Body->outs(Body->Blocks[Id]))
+        Is |= Out.Cell != Registers.StackPointer &&
+              Values.isStackRelative(Out.V) && Flow->liveOut(Id, Out.Cell);
+  FrameAsked = Is ? FrameTaken : FrameKept;
+  return Is;
+}
+
+void FunctionPrinter::heldAfter(const Statement &S, uint32_t Index) {
+  // Anything but a store to a slot of the frame may change what a slot
+  // holds, through an address of the frame the function made a value of.
+  if (FrameStores[Index] == NoFrameStore) {
+    if (takesFrameAddress())
+      releaseHeld();
+    return;
+  }
+  if (!Held.empty()) {
+    const int64_t Offset = Values.stackOffset(S.A);
+    for (HeldValue &Slot : Held)
+      if (Slot.V != NoValue &&
+          frameSlotsOverlap(Offset, S.Size, Slot.Offset, Slot.Size)) {
+        if (TempOf[Slot.V] >= HeldBase)
+          TempOf[Slot.V] = 0;
+        Slot.V = NoValue;
+      }
+  }
+  // The store's kind is asked first: the text has no name to look up for
+  // a number.
+  if (!storesWhole(S, Index) || TempOf[S.B] != 0 ||
+      Held.size() == limits::kMaxHeldSlots)
+    return;
+  TempOf[S.B] = HeldBase + static_cast<uint32_t>(Held.size());
+  Held.push_back({S.B, S.A, Values.stackOffset(S.A), S.Size});
+  HeldStores.push_back(Index);
 }
 
 bool FunctionPrinter::padValue(const ValueNode &N) const {
@@ -2263,10 +2372,14 @@ void FunctionPrinter::reference(Value Root, uint32_t Order) {
       Needs[V] = 0;
       TempOf[V] = 0;
       Marked.push_back(V);
+    } else if (TempOf[V] >= HeldBase) {
+      // What a slot of the frame was just given is read as the slot:
+      // nothing of the value is computed for this.
+      continue;
     }
     if (!(Entry & Again))
       ++Uses[V];
-    if (!First && (!Reads[V] || LastOrder[V] == Order))
+    if (!First && (!(Reads[V] & ReadsMemory) || LastOrder[V] == Order))
       continue;
     LastOrder[V] = Order;
     const uint64_t Flag = First ? 0 : Again;
@@ -2520,6 +2633,9 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     return;
   switch (S.Kind) {
   case StatementKind::Store: {
+    // Written with the call whose result it stores.
+    if (Index && llvm::is_contained(StoredResults, Index - 1))
+      break;
     indent();
     // A floating value is written through a pointer of its type.
     const unsigned Float =
@@ -2541,9 +2657,20 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     break;
   }
   case StatementKind::Call:
-    NameResults();
-    indent();
-    Assign(S.Size);
+    if (llvm::is_contained(StoredResults, Index)) {
+      // The slot the next statement stores its result in takes it here.
+      while (NextUsedResult < ResultsUsed.size() &&
+             ResultsUsed[NextUsedResult].first <= Index)
+        ++NextUsedResult;
+      const Statement &Store = Body->Statements[Index + 1];
+      indent();
+      memory(Store.A, Store.Size, Store.Space);
+      Out->append(" = ");
+    } else {
+      NameResults();
+      indent();
+      Assign(S.Size);
+    }
     callee(S);
     arguments(S);
     Out->push_back(';');
@@ -2704,6 +2831,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   Marked.clear();
   Pending.clear();
   Assigned.clear();
+  releaseHeld();
+  HeldStores.clear();
   // A store the text leaves out, into a slot nothing reads, changes no
   // memory that anything reads: what is read under the order after it is
   // what was there under the order before it. Every change of memory is
@@ -2755,15 +2884,28 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   // The test the block ends with is written in the line that opens its
   // loop: nothing of it is computed here.
   const bool TestAtTop = testAtTopOf(Id) || GuardsLeftOut[Id] != 0;
+  // The call the block's test is written with, if any.
+  const uint32_t TestCall = !TestAtTop && !Statements.empty() &&
+                                    !Chosen.Tests.empty() &&
+                                    Chosen.Tests.front().Block == Id
+                                ? callInTest(Id)
+                                : NoStatement;
   // Mark what the block's text refers to, and under which memory order.
   for (uint32_t I = 0; I < Statements.size(); ++I) {
     const Statement &S = Statements[I];
     if (TestAtTop && I + 1 == Statements.size())
       break;
+    // A call written in the block's test is written, arguments and all,
+    // after everything else of the block: where a call may change a slot,
+    // its arguments are not read as slots.
+    if (B.FirstStatement + I == TestCall && !Held.empty() &&
+        takesFrameAddress())
+      releaseHeld();
     if (!Saves[B.FirstStatement + I])
       Flow->forEachUse(
           *Body, S, [&](Value V) { reference(V, sameOrder(S.Order)); },
           /*Written=*/true);
+    holdAfter(S, B.FirstStatement + I);
   }
   for (const Assignment &A : Pending)
     if (A.V != NoValue)
@@ -2782,8 +2924,8 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   CallsInTests.clear();
   if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
-    if (const uint32_t Call = callInTest(Id); Call != NoStatement)
-      CallsInTests.push_back(Call);
+    if (TestCall != NoStatement)
+      CallsInTests.push_back(TestCall);
     for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests)) {
       reference(Test.V,
                 Body->statements(Body->Blocks[Test.Block]).back().Order);
@@ -2798,48 +2940,85 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
     }
   }
 
-  // Name what is used more than once and what nests too deep. Operands
-  // come before their users, so one pass in order sees each depth.
-  llvm::sort(Marked);
-  for (Value V : Marked) {
-    const ValueNode &N = Values.node(V);
-    unsigned Deepest = 0;
-    auto Under = [&](Value Operand) {
-      if (Operand != NoValue && !(Needs[Operand] & NeedsName) &&
-          Values.node(Operand).Kind != ValueKind::Result)
-        Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
-    };
-    switch (N.Kind) {
-    case ValueKind::Load:
-      Under(N.A);
-      break;
-    case ValueKind::Operation:
-      Under(N.A);
-      Under(N.B);
-      Under(N.C);
-      break;
-    case ValueKind::Piece:
-      Under(N.A);
-      Under(N.B);
-      break;
-    default:
-      Depth[V] = 0;
+  // Name what is used more than once and what nests too deep. A value's
+  // depth is counted from its operands', so each is settled after the
+  // operands the block marked with it. Taken as they were marked, last
+  // first, most values find theirs settled, since a value is marked before
+  // what it is made of; one that shares an operand with a value marked
+  // earlier waits for it.
+  llvm::SmallVector<Value, 16> Waiting;
+  for (const Value Root : llvm::reverse(Marked)) {
+    if (Needs[Root] & Settled)
       continue;
+    Waiting.push_back(Root);
+    while (!Waiting.empty()) {
+      const Value V = Waiting.back();
+      // An operand two values wait for is settled for the first.
+      if (Needs[V] & Settled) {
+        Waiting.pop_back();
+        continue;
+      }
+      const ValueNode &N = Values.node(V);
+      unsigned Deepest = 0;
+      bool Waits = false;
+      auto Under = [&](Value Operand) {
+        if (Operand == NoValue)
+          return;
+        const uint8_t Of = Needs[Operand];
+        if (MarkedIn[Operand] == Stamp) {
+          // A result of a call settles at no depth.
+          if (!(Of & Settled)) {
+            Waiting.push_back(Operand);
+            Waits = true;
+          } else if (!(Of & NeedsName)) {
+            Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
+          }
+        } else if (!(Of & NeedsName) &&
+                   Values.node(Operand).Kind != ValueKind::Result) {
+          // What another block left of a value this one did not mark.
+          Deepest = std::max<unsigned>(Deepest, Depth[Operand]);
+        }
+      };
+      switch (N.Kind) {
+      case ValueKind::Load:
+        Under(N.A);
+        break;
+      case ValueKind::Operation:
+        Under(N.A);
+        Under(N.B);
+        Under(N.C);
+        break;
+      case ValueKind::Piece:
+        Under(N.A);
+        Under(N.B);
+        break;
+      default:
+        break;
+      }
+      if (Waits)
+        continue;
+      Waiting.pop_back();
+      Needs[V] |= Settled;
+      if (N.Kind != ValueKind::Load && N.Kind != ValueKind::Operation &&
+          N.Kind != ValueKind::Piece) {
+        Depth[V] = 0;
+        continue;
+      }
+      if (isCheap(V)) {
+        Depth[V] = static_cast<uint8_t>(Deepest);
+        continue;
+      }
+      if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
+        Needs[V] |= NeedsName;
+      // A choice that gives a number where its condition fails and a
+      // plain value where it holds is two statements: the number, and the
+      // value under the condition.
+      if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
+          !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
+          Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
+        Needs[V] |= NeedsName | InStatements;
+      Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
     }
-    if (isCheap(V)) {
-      Depth[V] = static_cast<uint8_t>(Deepest);
-      continue;
-    }
-    if (Uses[V] > 1 || Deepest + 1 > limits::kMaxExpressionDepth)
-      Needs[V] |= NeedsName;
-    // A choice that gives a number where its condition fails and a plain
-    // value where it holds is two statements: the number, and the value
-    // under the condition.
-    if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::SELECT &&
-        !(V < FloatOf.size() && FloatOf[V]) && Values.isConstant(N.C) &&
-        Values.node(N.C).Aux == ValueGraph::NotAddress && plainText(N.B))
-      Needs[V] |= NeedsName | InStatements;
-    Depth[V] = (Needs[V] & NeedsName) ? 0 : static_cast<uint8_t>(Deepest + 1);
   }
   llvm::sort(Stale);
 
@@ -2851,8 +3030,53 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   };
   if (!std::is_sorted(ResultsUsed.begin(), ResultsUsed.end(), ByProducer))
     llvm::stable_sort(ResultsUsed, ByProducer);
+  // A call whose result the next statement stores whole in a slot of the
+  // frame, and nothing else reads but from that slot, is the assignment
+  // the source wrote: `x = f();`, with no name in between.
+  StoredResults.clear();
+  for (const uint32_t At : HeldStores) {
+    // The stores that gave a slot a value to hold, where the block's text
+    // was counted: each is one storesWhole() answers for.
+    if (At == B.FirstStatement)
+      continue;
+    const uint32_t Index = At - 1, I = Index - B.FirstStatement;
+    const Statement &Call = Statements[I], &Store = Statements[I + 1];
+    if (Call.Kind != StatementKind::Call || Call.NeverReturns || Saves[Index] ||
+        llvm::is_contained(CallsInTests, Index))
+      continue;
+    // What is stored is the call's first result, or its low bytes.
+    Value Result = Store.B;
+    if (const ValueNode &Low = Values.node(Result);
+        Low.Kind == ValueKind::Operation && Low.Opcode == NdOp::SUBBYTES &&
+        Values.asConstant(Low.B) == std::optional<uint64_t>(0))
+      Result = Low.A;
+    const ValueNode &R = Values.node(Result);
+    if (R.Kind != ValueKind::Result || R.A != Index || R.B != 0 ||
+        Uses[Store.B] != 1 || Uses[Result] != 1)
+      continue;
+    // No register carries a result of the call out of the block, and the
+    // text reads no other result of it.
+    if (llvm::any_of(Pending,
+                     [&](const Assignment &A) {
+                       return A.V == NoValue && A.Statement == Index;
+                     }) ||
+        llvm::any_of(ResultsUsed, [&](const auto &Used) {
+          return Used.first == Index && Used.second != Result;
+        }))
+      continue;
+    StoredResults.push_back(Index);
+  }
+  HeldStores.clear();
+  releaseHeld();
   size_t NextUsedResult = 0, NextStale = 0;
+  // How many of the block's statements Held has taken the effect of.
+  uint32_t Taken = 0;
+  const auto HoldThrough = [&](uint32_t Count) {
+    for (; Taken < Count; ++Taken)
+      holdAfter(Statements[Taken], B.FirstStatement + Taken);
+  };
   for (uint32_t I = 0; I < Statements.size(); ++I) {
+    HoldThrough(I);
     const Statement &S = Statements[I];
     if (Saves[B.FirstStatement + I] ||
         (TestAtTop && I + 1 == Statements.size()))
@@ -2872,11 +3096,43 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
       continue;
     // Written in the test that reads it.
     if (llvm::is_contained(CallsInTests, B.FirstStatement + I)) {
+      if (!Held.empty() && takesFrameAddress())
+        releaseHeld();
       mark(S.Address);
       continue;
     }
+    // What the code read between a call and the store of its result, and
+    // uses after both, is named once the call is written: after the
+    // assignment, where the call is written as one. The store may change
+    // none of it: no slot it overlaps, and where the function made a value
+    // of an address of its frame, nothing read through a pointer.
+    const auto Stored = llvm::find(StoredResults, B.FirstStatement + I);
+    if (Stored != StoredResults.end()) {
+      const Statement &Store = Statements[I + 1];
+      const uint32_t Before = sameOrder(Store.Order);
+      const int64_t At = Values.stackOffset(Store.A);
+      for (size_t K = NextStale; K < Stale.size() && Stale[K].first <= Before;
+           ++K) {
+        const Value Read = Stale[K].second;
+        const ValueNode &N = Values.node(Read);
+        if (TempOf[Read] != 0)
+          continue;
+        if (N.Aux == 0 && Values.isStack(N.A)
+                ? frameSlotsOverlap(At, Store.Size, Values.stackOffset(N.A),
+                                    N.Size)
+                : takesFrameAddress()) {
+          StoredResults.erase(Stored);
+          break;
+        }
+      }
+    }
     statement(S, B.FirstStatement + I, NextUsedResult);
+    // A call written as the assignment to the slot its result is stored
+    // in has stored it: what is written next reads the slot.
+    if (llvm::is_contained(StoredResults, B.FirstStatement + I))
+      HoldThrough(I + 2);
   }
+  HoldThrough(static_cast<uint32_t>(Statements.size()));
 
   const Statement *End = endOf(Id);
   for (const Assignment &A : Pending)
@@ -5905,7 +6161,7 @@ void FunctionPrinter::findBytePointers(uint32_t Listed) {
   }
   const auto MayName = [&](Value V) {
     return Unplaced || (Flow->leaves(V) & InRegisters) != 0 ||
-           (InSlots && Reads[V]);
+           (InSlots && (Reads[V] & ReadsMemory));
   };
   // The candidate \p V is the variable of: its register as a block was
   // entered with it, or the slot it is kept in.
@@ -6132,6 +6388,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   BitTemps.clear();
   Homes.clear();
   BytePointers.clear();
+  Held.clear();
+  FrameAsked = FrameUnasked;
+  FrameComputed = 0;
+  FrameStores.assign(B.Statements.size(), NoFrameStore);
 
   const size_t Nodes = Values.size();
   MarkedIn.assign(Nodes, 0);
@@ -6164,7 +6424,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     const ValueNode &N = Values.node(V);
     switch (N.Kind) {
     case ValueKind::Load:
-      Reads[V] = 1;
+      Reads[V] = ReadsMemory;
       if (N.Aux == 0) {
         if (SlotUse *Use = Slot(N.A, N.Size))
           Use->FirstRead = std::min(Use->FirstRead, N.B);
@@ -6172,20 +6432,35 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
           Dereferences.emplace_back(N.A, N.Size);
       }
       break;
-    case ValueKind::Operation:
-      Reads[V] = Reads[N.A] | Reads[N.B] | Reads[N.C];
+    case ValueKind::Stack:
+      Reads[V] = IsFrameAddress;
       break;
-    case ValueKind::Piece:
-      Reads[V] = Reads[N.A] | Reads[N.B];
+    case ValueKind::Operation: {
+      const uint8_t Of = Reads[N.A] | Reads[N.B] | Reads[N.C];
+      Reads[V] = Of & ReadsMemory;
+      FrameComputed |= Of;
       break;
+    }
+    case ValueKind::Piece: {
+      const uint8_t Of = Reads[N.A] | Reads[N.B];
+      Reads[V] = Of & ReadsMemory;
+      FrameComputed |= Of;
+      break;
+    }
     default:
       break;
     }
   }
   for (const Statement &S : B.Statements)
-    if (S.Kind == StatementKind::Store && S.Space == 0)
-      if (!Slot(S.A, S.Size))
+    if (S.Kind == StatementKind::Store) {
+      FrameComputed |= Reads[S.B];
+      if (S.Space != 0)
+        continue;
+      if (Slot(S.A, S.Size))
+        FrameStores[&S - B.Statements.data()] = FrameStore;
+      else
         Dereferences.emplace_back(S.A, S.Size);
+    }
   // Slots of the frame that overlap are one thing the text names once: a
   // slot inside a wider one that starts where they do, as a word of a
   // double stored whole and passed on as words, is part of that one; slots

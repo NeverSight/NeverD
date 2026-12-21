@@ -215,11 +215,14 @@ FocusScope {
         color: Theme.replyHeader
         Caption {
             id: leftTitle
+            objectName: "gitBeforeTitle"
             width: split.half
-            text: split.revision.diffCommit ? qsTr("Parent") : split.revision.diffStaged ? "HEAD" : qsTr("Index")
+            text: split.revision.diffBase ? split.revision.diffBase.slice(0, 8)
+                 : split.revision.diffCommit ? qsTr("Parent") : split.revision.diffStaged ? "HEAD" : qsTr("Index")
         }
         Caption {
             id: rightTitle
+            objectName: "gitAfterTitle"
             width: split.half
             x: split.half + 1
             text: split.revision.diffCommit ? split.revision.diffCommit.slice(0, 8)

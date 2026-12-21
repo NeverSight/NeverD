@@ -197,6 +197,18 @@
         <source>Save all</source>
         <translation>Alle speichern</translation>
     </message>
+    <message>
+        <source>Copy relative path</source>
+        <translation>Relativen Pfad kopieren</translation>
+    </message>
+    <message>
+        <source>Reopen closed file</source>
+        <translation>Geschlossene Datei wieder öffnen</translation>
+    </message>
+    <message>
+        <source>Close other saved files</source>
+        <translation>Andere gespeicherte Dateien schließen</translation>
+    </message>
 </context>
 <context>
     <name>GitPanel</name>
@@ -6454,6 +6466,30 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Older commits</source>
         <translation>Ältere Commits</translation>
+    </message>
+    <message>
+        <source>File history</source>
+        <translation>Dateiverlauf</translation>
+    </message>
+    <message>
+        <source>No commits for this path.</source>
+        <translation>Keine Commits für diesen Pfad.</translation>
+    </message>
+    <message>
+        <source>Set as comparison base</source>
+        <translation>Als Vergleichsbasis festlegen</translation>
+    </message>
+    <message>
+        <source>Clear comparison base</source>
+        <translation>Vergleichsbasis entfernen</translation>
+    </message>
+    <message>
+        <source>Compare from %1 · Select another revision</source>
+        <translation>Vergleichsbasis: %1 · Andere Revision auswählen</translation>
+    </message>
+    <message>
+        <source>Space: set comparison base · Enter: view diff</source>
+        <translation>Leertaste: Vergleichsbasis festlegen · Eingabe: Diff anzeigen</translation>
     </message>
 </context>
 <context>

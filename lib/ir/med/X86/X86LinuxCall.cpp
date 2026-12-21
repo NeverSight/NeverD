@@ -3006,6 +3006,27 @@ X86LinuxCalls::callback(const BinaryImage &Image, const LowFunc &Func,
     return std::nullopt;
   const auto Layout =
       getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  // Packet taps come from a list rather than an incoming parameter.
+  // dev_add_pack supplies the record type. Only the delivery method
+  // receives that same object as its third argument; id_match does not.
+  // An earlier R8 copied into RCX is not a fifth formal.
+  if (llvm::StringRef(Func.Name).starts_with("dev_queue_xmit_nit")) {
+    const auto *Part = x86LinuxColdPart(Image, Func.Entry);
+    const auto Owner = Part ? Part->Parent : Func.Entry;
+    CallbackPath Member{Target, {}}, Receiver{NdVar::reg(RDX, 8), {}};
+    if (Callbacks->lookup(Image, Owner) == "dev_queue_xmit_nit" &&
+        traceBlock(Image, *this, Func, Block, Index, Member, Work) &&
+        Member.Offsets.size() == 1 &&
+        traceBlock(Image, *this, Func, Block, Index, Receiver, Work) &&
+        Receiver.Offsets.empty() && Member.Value == Receiver.Value) {
+      const auto Method =
+          types::btfIntegerCallback(*Callbacks->Types, "dev_add_pack", 0,
+                                    Member.Offsets, Layout.Registers.size());
+      if (Method && Method->ResultBytes == 4 && Method->Widths.size() == 4 &&
+          llvm::all_of(Method->Widths, [](uint16_t W) { return W == 8; }))
+        return callbackABI(Method, Layout.Registers);
+    }
+  }
   // A supplied method and an operations-table fallback can join at a
   // single indirect call. Compare their physical signatures only after
   // resolving each path independently. No receiver type flows from one

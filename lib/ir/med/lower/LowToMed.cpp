@@ -31,6 +31,7 @@
 #include "X64LinuxStackCall.h"
 
 #include "neverd/Limits.h"
+#include "neverd/decode/Decoder.h"
 #include "neverd/ir/GoRuntimeEntries.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
@@ -516,6 +517,208 @@ namespace {
 bool linkedEAXResult(Arch A, const X86LinuxCall &ABI) {
   return A == Arch::X64 && ABI.BindDefinition && ABI.Result == x86reg::RAX &&
          ABI.ResultBytes == 4 && !ABI.Preserved;
+}
+
+// A separately selected cold part can jump back into the parent's
+// list loop without executing its initializer. Only transfer address
+// identity to the comparison in the actual parent. Require a preserved
+// register seeded with that object and a flat dereference of it before
+// the first split. Never substitute the seed for the incoming register.
+bool inheritedHead(const BinaryImage &Image,
+                   const X86LinuxPatchSites::ColdPart &Part,
+                   const MedVar &Cursor, va_t Address) {
+  if (Part.ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
+      Cursor.Kind != MedVar::Reg ||
+      !getTargetRegInfo(Image.Arch)
+           .isCallPreserved(Cursor.RegOff, 8, Image.abiFormat()))
+    return false;
+  const auto *Bytes = Image.readVA(Part.Parent, Part.ParentSize);
+  Decoder Dec;
+  if (!Bytes || !Dec.init(Image.Arch))
+    return false;
+  x86_reg Seed = X86_REG_INVALID;
+  for (uint64_t At = 0; At < Part.ParentSize;) {
+    DecodedInsn I;
+    if (!Dec.decodeOne(Bytes + At, Part.ParentSize - At, Part.Parent + At, I))
+      return false;
+    At += I.Size;
+    const auto &X = I.Raw->detail->x86;
+    const auto &Dst = X.operands[0], &Src = X.operands[1];
+    if (I.Id == X86_INS_ENDBR64 || I.Id == X86_INS_NOP ||
+        I.Id == X86_INS_PUSH ||
+        (I.Id == X86_INS_CALL && Dst.type == X86_OP_IMM))
+      continue;
+    if ((I.Id != X86_INS_MOV && I.Id != X86_INS_MOVABS && I.Id != X86_INS_XOR &&
+         I.Id != X86_INS_SUB) ||
+        X.op_count != 2)
+      return false;
+    const bool Move = I.Id == X86_INS_MOV || I.Id == X86_INS_MOVABS;
+    if (Move && Seed != X86_REG_INVALID && Src.type == X86_OP_MEM &&
+        Src.size == 8 && Src.mem.base == Seed &&
+        Src.mem.segment == X86_REG_INVALID &&
+        Src.mem.index == X86_REG_INVALID && !Src.mem.disp)
+      return true;
+    if (Dst.type == X86_OP_REG &&
+        mapCapstoneReg(Dst.reg).Offset == Cursor.RegOff) {
+      if (!Move || Dst.size != 8 || Src.type != X86_OP_IMM ||
+          va_t(Src.imm) != Address)
+        return false;
+      Seed = Dst.reg;
+    }
+  }
+  return false;
+}
+
+// The x86 CMP immediate starts out as a number. For a two-way list
+// walker, require both the same PHI seed and a flat word load through
+// that very PHI before treating its equality test as a head address.
+// No other occurrence of the number acquires this provenance.
+void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
+  using Key = std::pair<int, int>;
+  struct Head {
+    MedVar *Seed;
+    const MedVar *Back;
+    uint64_t Step = 0;
+    uint64_t TableSize = 0;
+    bool Loaded = false;
+  };
+  llvm::SmallDenseMap<Key, Head, 4> Candidates;
+  for (auto &B : Func.Blocks) {
+    if (B.Preds.size() != 2)
+      continue;
+    for (auto &Phi : B.Phis) {
+      if (Phi.Output.Size != 8 || Phi.ExceptionalEntry || Phi.Args.size() != 2)
+        continue;
+      auto &A = Phi.Args[0].second;
+      auto &D = Phi.Args[1].second;
+      if (A.isConst() == D.isConst())
+        continue;
+      auto &Seed = A.isConst() ? A : D;
+      if (Seed.Size == 8 && Seed.ConstVal &&
+          Seed.Provenance == ConstantAddressProvenance::Unknown)
+        Candidates.try_emplace(Key{Phi.Output.Id, Phi.Output.SSAVer},
+                               Head{&Seed, A.isConst() ? &D : &A});
+    }
+  }
+  const auto *Part = x86LinuxColdPart(Image, Func.Entry);
+  if ((Candidates.empty() && !Part) || Image.functionHasBytePatch(Func.Entry))
+    return;
+  const auto ObjectSize = [&](va_t Address, uint64_t Step) -> uint64_t {
+    const auto *S = Image.findSymbolAt(Address);
+    return S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+                   S->Origin == NameOrigin::Stated && Step <= S->Size / 2 &&
+                   !(S->Size % Step) && Image.isDataAddress(Address) &&
+                   !isLinkedPerCpuOffset(Image, Address)
+               ? S->Size
+               : 0;
+  };
+  llvm::SmallVector<std::pair<Head *, MedVar *>, 2> Comparisons;
+  // The table form loads through (cursor + stride) and feeds that
+  // same address back to the PHI. The two ADDs need not share an SSA
+  // result. Match the stride, not a single use of the literal.
+  struct Advance {
+    Head *H;
+    uint64_t Offset;
+  };
+  llvm::SmallDenseMap<Key, Advance, 4> Addresses;
+  llvm::SmallVector<Advance, 4> Reads;
+  llvm::SmallVector<std::pair<Head *, MedVar *>, 2> Bounds;
+  for (auto &B : Func.Blocks)
+    for (auto [Index, Op] : llvm::enumerate(B.Ops)) {
+      if (Op.Dead)
+        continue;
+      const bool Load = Op.Opcode == NdOp::LOAD;
+      if (Op.Opcode == NdOp::INT_ADD && Op.Output.Size == 8 &&
+          Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal) {
+        const auto &Base = Op.Inputs[0];
+        const auto It = Candidates.find({Base.Id, Base.SSAVer});
+        if (It != Candidates.end()) {
+          Head &H = It->second;
+          const auto Step = Op.Inputs[1].ConstVal;
+          if (Op.Output == *H.Back)
+            H.Step = Step;
+          Addresses.try_emplace(Key{Op.Output.Id, Op.Output.SSAVer},
+                                Advance{&H, Step});
+        }
+        continue;
+      }
+      if (!Load && Op.Opcode != NdOp::INT_EQUAL &&
+          Op.Opcode != NdOp::INT_NOTEQUAL) {
+        // A SETcc may retain CMP as SUB followed by the same instruction's
+        // zero test. A standalone arithmetic subtraction is not evidence.
+        if (Op.Opcode != NdOp::INT_SUB || Op.Output.Kind != MedVar::Temp ||
+            !Op.Inputs[1].isConst() || Index + 1 == B.Ops.size())
+          continue;
+        const auto &Test = B.Ops[Index + 1];
+        if (Test.Dead || Test.Addr != Op.Addr ||
+            (Test.Opcode != NdOp::INT_EQUAL &&
+             Test.Opcode != NdOp::INT_NOTEQUAL) ||
+            Test.Inputs[0] != Op.Output || !Test.Inputs[1].isConst() ||
+            Test.Inputs[1].ConstVal)
+          continue;
+      }
+      const unsigned Side = !Load && Op.Inputs[0].isConst();
+      const auto &Cursor = Op.Inputs[Side];
+      if (Cursor.isConst() || Cursor.Size != 8)
+        continue;
+      if (!Addresses.empty()) {
+        auto J = Addresses.find({Cursor.Id, Cursor.SSAVer});
+        if (J != Addresses.end()) {
+          const auto [H, Step] = J->second;
+          if (Load && Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Op.Output.Size <= Step)
+            Reads.push_back(J->second);
+          if (!Load && Cursor == *H->Back) {
+            auto &Other = Op.Inputs[1 - Side];
+            if (Other.isConst() && Other.Size == 8 &&
+                Other.Provenance == ConstantAddressProvenance::Scalar)
+              Bounds.emplace_back(H, &Other);
+          }
+        }
+      }
+      auto It = Candidates.find({Cursor.Id, Cursor.SSAVer});
+      if (It == Candidates.end()) {
+        if (Part && !Load && Op.Addr - Part->Parent < Part->ParentSize) {
+          auto &Other = Op.Inputs[1 - Side];
+          if (Other.isConst() && Other.Size == 8 &&
+              Other.Provenance == ConstantAddressProvenance::Scalar &&
+              ObjectSize(Other.ConstVal, 8) &&
+              inheritedHead(Image, *Part, Cursor, Other.ConstVal))
+            Other.Provenance = ConstantAddressProvenance::DataAddress;
+        }
+        continue;
+      }
+      auto &H = It->second;
+      if (Load) {
+        H.Loaded |= Op.Output.Size == 8 &&
+                    Op.MemoryAddressSpace == NdMemoryAddressSpace::Default;
+        continue;
+      }
+      auto &Other = Op.Inputs[1 - Side];
+      if (Other.isConst() && Other.Size == 8 &&
+          Other.Provenance == ConstantAddressProvenance::Scalar &&
+          Other.ConstVal == H.Seed->ConstVal)
+        Comparisons.emplace_back(&H, &Other);
+    }
+  for (const auto &[H, Other] : Comparisons)
+    if (H->Loaded && ObjectSize(H->Seed->ConstVal, 8)) {
+      H->Seed->Provenance = ConstantAddressProvenance::DataAddress;
+      *Other = *H->Seed;
+    }
+  for (const auto &[H, Offset] : Reads)
+    if (H->Step == Offset && !H->TableSize) {
+      H->TableSize = ObjectSize(H->Seed->ConstVal, Offset);
+      if (H->TableSize)
+        H->Seed->Provenance = ConstantAddressProvenance::DataAddress;
+    }
+  // An equality test against a table element must move with its base.
+  // Restrict it to the actual feedback value and an aligned element
+  // strictly inside the same stated object, never an adjacent symbol.
+  for (const auto &[H, Limit] : Bounds) {
+    const auto Delta = Limit->ConstVal - H->Seed->ConstVal;
+    if (Delta && Delta < H->TableSize && !(Delta % H->Step))
+      Limit->Provenance = ConstantAddressProvenance::DataAddress;
+  }
 }
 
 /// A LEA can initialize a loop cursor used through FS/GS. Unlike a direct
@@ -4013,6 +4216,8 @@ MedFunc LowToMedConverter::convertFunction(
       // unused carry/borrow calculations look like escaping cursor uses.
       if (HasSegmentAccess)
         bindPerCpuOffsets(Func, *Image);
+      if (TheArch == Arch::X64 && !Func.SkippedSSA)
+        bindLinkedCursors(Func, *Image);
       markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)

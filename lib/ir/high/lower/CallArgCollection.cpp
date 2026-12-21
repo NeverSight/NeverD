@@ -1801,6 +1801,23 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         if (Recovered < CI->Args.size())
           SetupLimit = std::min(SetupLimit, Recovered);
       }
+      // A SysV callback can receive the call-SP word itself by address.
+      // MedABI has already separated that local from overflow operands.
+      // Do not revive the initializer (or register padding inferred from
+      // it) when extending a partial register bank from the setup scan.
+      if (HeuristicRegisterTail && TargetArch == Arch::X64 &&
+          Format == BinaryFormat::ELF && CI->IsIndirect &&
+          CI->StackArgumentSlotBytes && CI->StackArgumentOffsets.empty() &&
+          Recovered < ParamRegs.size() && Recovered == CI->Args.size() &&
+          Recovered < SetupLimit && Found[Recovered] &&
+          !FoundSource[Recovered] &&
+          llvm::any_of(
+              CI->Args,
+              [&](const MedVar &Arg) {
+                return Arg.Size == TRI.PointerSize && !Arg.isConst() &&
+                       CallStackOffsetOf(Arg) == 0;
+              }))
+        SetupLimit = Recovered;
       if (SetupConvention && CI->IsIndirect && !KnownImport && !CompleteSetup) {
         // The scan gives such a call its stack arguments, though not the
         // incoming ones a tail jump passes on untouched, which recovery

@@ -629,7 +629,9 @@ TEST(FastFloat, ReadsX87ConversionsByTheRoundingTheyUse) {
   // the control word: past a branch too.
   for (const char *Name : {"x_round", "x_round2"})
     expectHas(functionText(Text, Name),
-              {"__indefinite_int32(__builtin_roundevenl((long double)v1))"});
+              {"local_4 = __indefinite_int32(__builtin_roundevenl("
+               "(long double)*(double *)&stack_4));",
+               "return local_4;"});
   // A control word the function reads for itself is the one it runs with,
   // which nothing says is C's.
   expectHas(functionText(Text, "x_getcw"),
