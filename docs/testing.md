@@ -7477,6 +7477,18 @@ The unit checks cover order preservation, invalid plans, text-only and
 provenance-only changes, changed native bodies, engine/input mismatches and
 missing, truncated or modified source artifacts.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Desktop GUI checks on Windows, Linux and macOS
+
+Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
+Leave both inputs off for the full desktop suite with the fixture SDK.
+It exercises native pointer gestures before offscreen CTest: a system
+dialog from a background test can intercept clicks on floating panes.
+Check the native docking log as well as CTest. A scrollbar owns its
+track even when maximized; resize by dragging an exposed part of the
+same edge. The separate `handoff_only` run uses the real engine on
+Windows and Linux.
+
 ## GUI function lists and navigation
 
 `chooserSelectionTextDoesNotFetchUnloadedRows` verifies that reading a selection
@@ -8455,6 +8467,10 @@ could not walk through the index a finished job wrote, walks a file whose index 
 not fit it, and loses only the record an index misplaces. An index whose page
 count exceeds its record's length is discarded; complete records in the original
 file still reproduce their exact source without asking the engine.
+The truncation case cuts into the last render, not its completion marker:
+the marker may include a warm-page cursor. On reopening a complete store,
+`WorkbenchTests::idleProjectRendersBeforeTheFirstSourceView` checks that
+only a saved slow page starts an idle replica before the first source read.
 The mock warming pass advances a cumulative steady-clock deadline by 20 ms
 per chunk and resets it for each pass. This keeps the preparation phase
 observable without adding each late timer wakeup to all subsequent chunks.

@@ -2173,6 +2173,11 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 반환 형식 분석은 호출 ABI 복원과 같은 유한한 임포트 슬롯 증명을 사용하여 임포트 주소와 로드한 대상의 복사를 추적합니다. x86/x64/ARM32/ARM64의 COFF, ELF, Mach-O에서 숫자 충돌, 동적 주소, 순환, 세그먼트 재정의, void가 아닌 선언을 검사합니다.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Windows, Linux, macOS 데스크톱 검증
+
+검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows와 Linux에서 실제 엔진으로 인계 과정을 검증합니다.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## 대화형 패치의 책임
 

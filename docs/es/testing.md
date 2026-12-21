@@ -2284,6 +2284,18 @@ Los argumentos de puntero validados usan las mismas anotaciones de texto de la i
 
 El análisis del tipo de retorno sigue las copias de las direcciones de importación y de los destinos cargados mediante la misma prueba acotada de ranura que la recuperación de la ABI de llamada. Las pruebas cubren x86/x64/ARM32/ARM64 con COFF, ELF y Mach-O, además de colisiones numéricas, direcciones dinámicas, ciclos, anulaciones de segmento y declaraciones no void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Pruebas de escritorio en Windows, Linux y macOS
+
+Ejecute `gh workflow run gui.yml --ref BRANCH` con la rama que va a revisar. Deje ambas
+opciones desactivadas para ejecutar todas las pruebas de escritorio con el SDK de prueba. Los
+gestos nativos se comprueban antes de ejecutar CTest sin pantalla, porque un diálogo del
+sistema abierto por una prueba en segundo plano puede interceptar los clics en paneles
+flotantes. Revise también el registro de acoplamiento nativo. Incluso con la ventana
+maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambiar el tamaño,
+arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
+transferencia con el motor real en Windows y Linux.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilidad de los parches interactivos
 

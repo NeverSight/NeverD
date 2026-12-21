@@ -2183,6 +2183,11 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 戻り値の型解析は、呼び出し ABI の復元と同じ有界のインポートスロット証明を使い、インポートアドレスと読み込まれた呼び出し先のコピーを追跡します。x86/x64/ARM32/ARM64 の COFF、ELF、Mach-O で、数値の一致、動的アドレス、循環、セグメント指定、非 void 宣言を検証します。
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Windows、Linux、macOS でのデスクトップ検証
+
+対象のブランチを `BRANCH` に指定し、`gh workflow run gui.yml --ref BRANCH` を実行します。両方のオプションをオフにすると、テスト用 SDK でデスクトップの全テストを実行します。バックグラウンドテストで表示されたシステムダイアログがフローティングペインへのクリックを遮らないよう、オフスクリーンの CTest より先にネイティブのマウス操作を検証します。CTest の結果とネイティブのドッキングログを両方確認してください。最大化してもスクロールバーのトラックはクリックに反応するため、サイズ変更には同じ辺の露出した部分をドラッグします。`handoff_only` を単独で指定すると、Windows と Linux で実エンジンによる引き継ぎを検証できます。
+
 <!-- i18n-section: interactive-byte-patches -->
 ## 対話的パッチの責務
 

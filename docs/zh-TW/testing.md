@@ -2129,6 +2129,11 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 回傳型別分析與呼叫 ABI 還原共用有界匯入槽證明，追蹤匯入位址和已載入目標的複製。測試涵蓋 x86/x64/ARM32/ARM64 的 COFF、ELF 和 Mach-O，以及數值碰撞、動態位址、循環、區段覆寫與非 void 宣告。
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Windows、Linux 和 macOS 桌面驗證
+
+將 `BRANCH` 換成待審分支，執行 `gh workflow run gui.yml --ref BRANCH`。兩個選項都不勾選時，會使用測試 SDK 執行完整桌面測試。先驗證原生滑鼠操作，再執行離屏 CTest，以免背景測試觸發的系統對話框攔截浮動視窗上的點擊。除了 CTest，也要檢查原生停駐記錄。視窗最大化時，捲軸仍會接收軌道上的點擊；調整大小時應拖曳同一邊緣未被遮住的部分。單獨啟用 `handoff_only` 可在 Windows 和 Linux 上以實際引擎驗證交接。
+
 <!-- i18n-section: interactive-byte-patches -->
 ## 互動式修補的職責
 

@@ -2298,6 +2298,18 @@ Les arguments pointeurs validés utilisent les mêmes annotations de texte de l�
 
 L’analyse du type de retour suit les copies des adresses d’importation et des cibles chargées avec la même preuve bornée de case que la récupération de l’ABI d’appel. Les tests couvrent x86/x64/ARM32/ARM64 avec COFF, ELF et Mach-O, ainsi que les collisions numériques, adresses dynamiques, cycles, substitutions de segment et déclarations non void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Vérification du bureau sous Windows, Linux et macOS
+
+Lancez `gh workflow run gui.yml --ref BRANCH` en indiquant la branche à vérifier. Laissez les
+deux options désactivées pour exécuter toute la suite avec le SDK de test. Les gestes natifs
+sont vérifiés avant CTest hors écran : une boîte de dialogue système ouverte par un test en
+arrière-plan peut intercepter les clics sur un volet flottant. Consultez aussi le journal
+d’ancrage natif. Même si la fenêtre est agrandie, la barre de défilement reçoit les clics sur
+sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du même bord.
+Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
+Windows et Linux.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilité des correctifs interactifs
 

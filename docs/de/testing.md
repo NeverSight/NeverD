@@ -2299,6 +2299,18 @@ Geprüfte Zeigerargumente verwenden dieselben Bildtextkommentare, auch wenn LLVM
 
 Die Rückgabetypanalyse verfolgt kopierte Importadressen und geladene Aufrufziele mit demselben begrenzten Slotnachweis wie die Aufruf-ABI-Rekonstruktion. Die Tests decken x86/x64/ARM32/ARM64 mit COFF, ELF und Mach-O sowie Zahlenkollisionen, dynamische Adressen, Zyklen, Segmentüberschreibungen und Nicht-void-Deklarationen ab.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Desktop-Tests unter Windows, Linux und macOS
+
+Ersetzen Sie `BRANCH` in `gh workflow run gui.yml --ref BRANCH` durch den zu prüfenden
+Branch. Wenn beide Optionen deaktiviert sind, läuft die gesamte Desktop-Testsuite mit dem
+Test-SDK. Die nativen Mausgesten kommen vor CTest im Offscreen-Modus, da Systemdialoge aus
+Hintergrundtests Klicks auf schwebende Fenster abfangen können. Prüfen Sie neben CTest auch
+das Protokoll der nativen Andocktests. Die Bildlaufleiste empfängt selbst im maximierten
+Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien Abschnitt
+derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
+unter Windows und Linux.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Zuständigkeit für interaktive Patches
 

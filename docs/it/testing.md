@@ -2279,6 +2279,18 @@ Gli argomenti puntatore verificati usano le stesse annotazioni del testo dell’
 
 L’analisi del tipo restituito segue le copie degli indirizzi di importazione e delle destinazioni caricate usando la stessa prova limitata degli slot del recupero dell’ABI di chiamata. I test coprono x86/x64/ARM32/ARM64 con COFF, ELF e Mach-O, oltre a collisioni numeriche, indirizzi dinamici, cicli, override di segmento e dichiarazioni non void.
 
+<!-- i18n-section: desktop-gui-workflow -->
+## Verifica del desktop su Windows, Linux e macOS
+
+Eseguire `gh workflow run gui.yml --ref BRANCH` indicando il ramo da verificare. Lasciare
+entrambe le opzioni disattivate per eseguire tutti i test desktop con l’SDK di prova. I gesti
+nativi vengono verificati prima di CTest in modalità fuori schermo: una finestra di dialogo
+di sistema aperta da un test in background può intercettare i clic sui pannelli mobili.
+Controllare anche il registro dei test di aggancio nativi. Anche a finestra ingrandita, la
+barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la finestra,
+trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
+verificare il passaggio con il motore reale su Windows e Linux.
+
 <!-- i18n-section: interactive-byte-patches -->
 ## Responsabilità delle patch interattive
 
