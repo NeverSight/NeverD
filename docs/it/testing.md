@@ -2291,6 +2291,11 @@ barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la 
 trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
 verificare il passaggio con il motore reale su Windows e Linux.
 
+Avvia il gateway di prova con gli argomenti registrati, senza modificare i
+separatori del percorso. `NeverDGuiUnits` ripete la notifica di fine rilevamento
+mentre il processo proprietario legge una pagina salvata. La sola notifica
+non deve avviare una replica di analisi.
+
 Per i 913 casi di chat offline eseguire sia `ChatDiagnostics` (chat
 principale e test comuni) sia `ChatSideDiagnostics` (chat laterale).
 Entrambi i gruppi coprono tutti e tre i protocolli.

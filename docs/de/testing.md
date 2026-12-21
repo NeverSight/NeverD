@@ -2311,6 +2311,11 @@ Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
 unter Windows und Linux.
 
+Starten Sie das Test-Gateway mit den registrierten Argumenten, einschließlich
+der ursprünglichen Pfadtrenner. `NeverDGuiUnits` wiederholt die Meldung über
+die abgeschlossene Erkennung, während der Besitzer eine gespeicherte Seite
+liest. Die Meldung allein darf keine Analysereplik starten.
+
 Für die 913 Offline-Tests sind `ChatDiagnostics` (Hauptchat und gemeinsame
 Tests) und `ChatSideDiagnostics` (Seitenchat) erforderlich. Beide Gruppen
 prüfen alle drei Protokolle.

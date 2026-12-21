@@ -2160,6 +2160,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 可在 Windows 和 Linux 上用真实引擎验证交接。
 
+启动测试网关时要原样使用登记的参数，包括路径分隔符。`NeverDGuiUnits` 会在主进程读取已保存的页面时再次发送「发现完成」通知。单凭这条通知不应启动分析副本。
+
 离线聊天验证必须同时运行 `ChatDiagnostics`（主聊天和共享用例）与 `ChatSideDiagnostics`（侧聊天）。两组各覆盖三种协议，共 913 个不同用例。
 
 <!-- i18n-section: interactive-byte-patches -->

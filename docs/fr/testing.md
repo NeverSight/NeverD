@@ -2310,6 +2310,11 @@ sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du m�
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
 Windows et Linux.
 
+Lancez la passerelle de test avec les arguments enregistrés, sans modifier
+les séparateurs de chemin. `NeverDGuiUnits` répète la notification de fin de
+détection pendant que le processus propriétaire lit une page enregistrée.
+Cette notification seule ne doit pas démarrer une réplique d’analyse.
+
 Pour les 913 cas de discussion hors ligne, lancez `ChatDiagnostics`
 (discussion principale et tests communs) et `ChatSideDiagnostics`
 (discussion latérale). Chaque groupe couvre les trois protocoles.

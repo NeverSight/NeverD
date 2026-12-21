@@ -2296,6 +2296,11 @@ maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambia
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
 transferencia con el motor real en Windows y Linux.
 
+Inicia la pasarela de prueba con los argumentos registrados, sin cambiar
+los separadores de ruta. `NeverDGuiUnits` repite el aviso de fin de la
+detección mientras el proceso propietario lee una página guardada. El aviso
+por sí solo no debe iniciar una réplica de análisis.
+
 Las 913 pruebas de chat sin conexión requieren `ChatDiagnostics` (chat
 principal y pruebas comunes) y `ChatSideDiagnostics` (chat lateral). Ambos
 grupos cubren los tres protocolos.
