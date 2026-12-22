@@ -446,8 +446,15 @@ void HarnessLoop::configureReadTrial() {
   if (SerialReadTrial && Profile.Protocol == ModelProtocol::Responses &&
       !ReadReview && policy["localRead"] == true) {
     LocalRead = ReadCheck::parse(Prompt);
-    if (!LocalRead && policy["relationalRead"] == true)
-      LocalRead = ReadCheck::parseRelation(Prompt, previousReadAnswer());
+    if (policy["relationalRead"] == true) {
+      ReadConclusions = policy["readConclusion"] == true;
+      if (!LocalRead) {
+        const auto previous = previousReadAnswer();
+        LocalRead = ReadCheck::parseRelation(
+            Prompt,
+            ReadConclusions ? ReadCheck::previousValue(previous) : previous);
+      }
+    }
   }
 }
 
