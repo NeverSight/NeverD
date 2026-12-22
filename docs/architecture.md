@@ -17151,10 +17151,12 @@ cells and live selections of a supported width.
 
 The text of a whole image is written in entry order once every function is
 done, and a later round may write a caller again, so each finished text is
-kept until then. Memory keeps them up to `kHeldTextBytes`; the rest wait in
-a temporary file, read back in order at the end (`FastTextStore`). A file on
-tmpfs or ramfs would spare no memory, so there, and where no temporary file
-can be made or written, memory keeps them all.
+kept until then. Memory keeps them up to `kHeldTextBytes`; the rest are
+gathered a megabyte at a time into a temporary file, read back in order at
+the end (`FastTextStore`). A file on tmpfs or ramfs would spare no memory:
+the system's temporary directory is tried, then `/var/tmp`, and where
+neither is on disk, or no file can be made, memory keeps the texts, as it
+keeps a gathered buffer whose write failed and every text after it.
 
 The x86 lifter rejects PadLock instructions whose implicit memory and
 register effects it cannot model. Discovery can follow their decoded
@@ -18431,9 +18433,10 @@ arithmetic wraps as the machine's does: the text checker
 (`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
 reads such a declaration as the slot's type. A function that widens its
 result by the sign of a narrower value, as `long f(int x) { return x; }`
-does, is headed as wide as the register and signed, `int64_t f(...)`: C
-widens each return as the machine did, a signed text by its sign and an
-unsigned one by zeros, so a caller that reads the upper half reads what the
+does, is headed as wide as the register, `uint64_t f(...)`, unsigned as
+every call of it is read: C widens each return as the machine did, a signed
+text by its sign and an unsigned one by zeros, so a caller that reads the
+upper half, or compares or shifts the result as unsigned, reads what the
 register holds. A result the machine zero-extends keeps its narrow unsigned
 type.
 

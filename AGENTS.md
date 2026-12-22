@@ -36,7 +36,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Add or fix an IR-reference entry (a LowIR or MedIR operation), example, translation or language; add an opcode to `NdOps.h`; change `neverd ir`, the IR-help API, the Explain-operation action or the IR reference window | [IR reference skill](.agents/skills/neverd-ir-reference/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
 | Change the Qt workbench | Match the surrounding view's theme and action names. See the [workbench layout](docs/gui.md#layout) and [keyboard shortcuts](docs/gui.md#keyboard). |
-| Change Harness, its workbench plugin, or ToolHub/MCP integration | [Harness and Workbench architecture](docs/harness-architecture.md). Keep the current default entry point pending comparative user trials. |
+| Change Harness, its workbench plugin, or ToolHub/MCP integration | [Harness and Workbench architecture](docs/harness-architecture.md) and [required three-platform handoff](tools/neverd-harness/README.md#qualifying-the-desktop-handoff). Keep the current default entry point pending comparative user trials. |
 | Change SDK/plugins or another subsystem | The matching guide in the [documentation index](docs/README.md) |
 | Prepare a PR, reuse external code, or update documentation | [Contributing](CONTRIBUTING.md) and [attribution](ATTRIBUTION.md) |
 | Prioritize or scope planned product work | [Roadmap](docs/roadmap.md); not required for ordinary fixes |
@@ -98,6 +98,21 @@ fixture that checks the flag for the failing operands. Add a regression case
 if the suite misses the behavior. Fix failures caused by the change and rerun
 affected checks. Broaden coverage for shared semantics, ISA/format changes,
 or PR review.
+
+For changes to Harness (including its GUI), the `neverd-harness-ui`
+workbench plugin or ToolHub/MCP, use one
+[Desktop GUI run](docs/testing.md#desktop-gui-checks-on-windows-linux-and-macos)
+to test the handoff with the real engine and worker. Replace `BRANCH` with
+the PR branch:
+
+```bash
+gh workflow run gui.yml --ref BRANCH -f handoff_only=true
+```
+
+Link the run in the PR. Merge only when `Handoff`, `HandoffStudy`,
+`ChangeReview` and `gateway_protocol` pass without skips on Windows, Linux
+and macOS for the current PR head. The default fixture SDK and chat-only
+runs are not substitutes.
 
 Local builds and fixtures are disposable and have no production access.
 Before the next attempt and after each successful, failed or abandoned attempt,
