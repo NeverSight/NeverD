@@ -10,6 +10,7 @@
 #include "HarnessLoop.h"
 
 #include "AnswerSchema.h"
+#include "CsvRows.h"
 #include "project/EvidenceStore.h"
 #include "project/ProjectStore.h"
 
@@ -2257,6 +2258,17 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   JoinMarker + editChoice()));
         }
       }
+    } else if (!CsvRetryMarker.isEmpty() && shortLine) {
+      // A bare receipt is not a cursor. Reissue the original request
+      // without the short assistant draft or the control marker. Require
+      // the entire public prefix again, even inside a quoted field.
+      input.removeLast();
+      JoinMarker = ContinuationPrefix;
+      RequestedOverlap = JoinMarker.size();
+      input.append(ProviderCodec::message(
+          "user", "Start the CSV at its first row. Return all requested "
+                  "records in order, preserving every field and delimiter. "
+                  "No boundary marker, commentary or Markdown."));
     } else if (structured() && RetryingStructure && !shortLine) {
       // A model can treat a quoted partial value as already written.
       // On correction, rewind the temporary assistant message to a recent
@@ -2540,6 +2552,8 @@ bool HarnessLoop::jsonRestart(QStringView suffix, qsizetype skip) const {
 bool HarnessLoop::ambiguousJoin(QStringView reply, qsizetype skip) const {
   if (!structured())
     return false;
+  if (!CsvRetryMarker.isEmpty() && reply.contains(CsvRetryMarker))
+    return true;
   if (RequestedOverlap)
     return skip < RequestedOverlap;
   // E.g. a missing comma turns 41 and 42 into 4142, still valid JSON.
@@ -2784,6 +2798,17 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   const auto skip = replayLength(continuationDraft(), turn.Text,
                                  RequestedOverlap, JoinMarker);
   const auto suffix = QStringView(turn.Text).mid(skip);
+  // DeepSeek can finish immediately after echoing the short CSV frame.
+  // Only a complete, exact receipt earns the existing structural retry.
+  if (Format == TextFormat::Csv && Profile.deepSeekFamily() &&
+      !RetryingStructure && !turn.OutputLimited && turn.TextOnly &&
+      ContinuationPrefix.size() <= model_limits::kContinuationTailCharacters &&
+      !JoinMarker.isEmpty() && turn.Text == JoinMarker &&
+      turn.Text.startsWith(StreamedText)) {
+    CsvRetryMarker = JoinMarker;
+    retryStructure();
+    return false;
+  }
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
     // A shorter retry can end with public prose and an incomplete call.
     // Show the prose once, but never merge or persist that mixed response.
@@ -2812,6 +2837,13 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     turn.Text = std::move(joined);
   } else {
     turn.Text.replace(0, skip, ContinuationPrefix);
+    if (!CsvRetryMarker.isEmpty() && !Delivery.active()) {
+      QJsonArray rows;
+      if (!parseCsvRows(turn.Text, rows)) {
+        retryStructure();
+        return false;
+      }
+    }
   }
   if (structured()) {
     if (!Delivery.active())
@@ -7092,6 +7124,7 @@ bool HarnessLoop::applySteering() {
     FullChatInput = 0;
     ContinuationPrefix.clear();
     JsonRestart.clear();
+    CsvRetryMarker.clear();
     RequestedOverlap = 0;
     JoinMarker.clear();
     AlternateMarker.clear();

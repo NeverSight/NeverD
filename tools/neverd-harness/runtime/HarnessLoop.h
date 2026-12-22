@@ -366,6 +366,7 @@ private:
   bool structured() const { return Format != TextFormat::Plain; }
   // May be used on the wire, never as a visible or recoverable draft.
   QString JsonRestart;
+  QString CsvRetryMarker;
   const QString &continuationDraft() const {
     return JsonRestart.isEmpty() ? ContinuationPrefix : JsonRestart;
   }

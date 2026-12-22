@@ -3701,6 +3701,15 @@ common substring nor a partial match authorizes trimming. A failed repair
 retains only the last public draft. Explicit output contracts still require
 their own checks.
 
+If DeepSeek returns only the exact join marker after a short CSV cut,
+Harness uses the existing structural correction to ask for the CSV from
+the first row, without sending the marker or the partial assistant reply.
+The response must reproduce the full public prefix and make progress.
+Another cutoff uses the normal checked cursor within the original budget.
+An undeclared repaired CSV must parse with consistent record widths;
+this does not verify the requested values or establish that no row is
+missing. A declared contract still checks the final delivery.
+
 For both JSON and multiline CSV, adjacent
 digits at the join may indicate a lost separator. An invalid document or
 ambiguous join can use one correction within the same three-follow-up
