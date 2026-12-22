@@ -2289,7 +2289,7 @@ di sistema aperta da un test in background può intercettare i clic sui pannelli
 Controllare anche il registro dei test di aggancio nativi. Anche a finestra ingrandita, la
 barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la finestra,
 trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
-verificare il passaggio con il motore reale su Windows e Linux.
+verificare il passaggio con il motore reale su Windows, Linux e macOS.
 
 Su Linux, `run_x11_desktop.py` attende il segnale `--startup` di Openbox e
 verifica che il gestore controlli lo schermo X11 prima di avviare entrambi i

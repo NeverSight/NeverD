@@ -2294,7 +2294,7 @@ sistema abierto por una prueba en segundo plano puede interceptar los clics en p
 flotantes. Revise también el registro de acoplamiento nativo. Incluso con la ventana
 maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambiar el tamaño,
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
-transferencia con el motor real en Windows y Linux.
+transferencia con el motor real en Windows, Linux y macOS.
 
 En Linux, `run_x11_desktop.py` espera la señal `--startup` de Openbox y
 comprueba que el gestor controle la pantalla X11 antes de iniciar ambas

@@ -657,6 +657,25 @@ find() { return 0; }
                 self.assertIn("xvfb-run -a", step)
                 self.assertIn("python tools/neverd-gui/tests/run_x11_desktop.py", step)
 
+    def test_harness_handoff_checks_the_real_engine_on_all_three_desktops(self):
+        gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
+        # The fixture SDK matrix already includes macOS. Check the linked job itself.
+        handoff = gui.split("\n  handoff:\n", 1)[1]
+        strategy = handoff.split("\n    steps:", 1)[0]
+        self.assertCountEqual(
+            re.findall(r"(?m)^ +- \{runner: ([^,]+), host: ([^,]+),", strategy),
+            [("ubuntu-24.04", "linux"), ("windows-2025", "windows"), ("macos-15", "mac")],
+        )
+        self.assertIn("if: ${{ inputs.handoff_only }}", strategy)
+        self.assertIn("max-parallel: 2", strategy)
+        self.assertIn("fail-fast: false", strategy)
+        self.assertIn("-DNEVERD_WORKER_REAL_ENGINE_TESTS=ON", handoff)
+        verify = self.workflow_step_containing(handoff, "ctest --test-dir build-handoff")
+        for check in ("--no-tests=error", "Handoff|HandoffStudy|ChangeReview|gateway_protocol",
+                      "SKIP +:", "Not Run", "exit 1"):
+            self.assertIn(check, verify)
+        self.assertNotIn("continue-on-error:", handoff)
+
     def test_harness_chat_uses_three_native_runners_without_live_profiles(self):
         gui = WORKFLOW.with_name("gui.yml").read_text()
         self.assertIn("uses: ./.github/workflows/harness-chat.yml", gui)
