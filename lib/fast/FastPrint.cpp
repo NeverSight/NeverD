@@ -4315,11 +4315,31 @@ void FunctionPrinter::callsInArguments(uint32_t Id) {
         [&](Value Argument) {
           if (Refused)
             return;
-          if (const ValueNode &A = Values.node(Argument);
-              A.Kind == ValueKind::Result && A.A == Index && A.B == 0) {
-            ++Passed;
-            Result = Argument;
-            return;
+          // The result itself, or its low bytes, or either widened: the
+          // argument is written as the call, cast as its value is.
+          {
+            Value Passing = Argument;
+            bool Once = true;
+            for (unsigned Step = 0; Step < 3; ++Step) {
+              const ValueNode &A = Values.node(Passing);
+              if (A.Kind == ValueKind::Result && A.A == Index && A.B == 0) {
+                if (Once && Uses[Passing] == 1) {
+                  ++Passed;
+                  Result = Passing;
+                } else {
+                  Refused = true;
+                }
+                return;
+              }
+              if (A.Kind != ValueKind::Operation ||
+                  !(A.Opcode == NdOp::INT_ZEXT || A.Opcode == NdOp::INT_SEXT ||
+                    (A.Opcode == NdOp::SUBBYTES &&
+                     Values.asConstant(A.B) == std::optional<uint64_t>(0))))
+                break;
+              // What wraps the result is written once too.
+              Once &= Uses[Passing] == 1;
+              Passing = A.A;
+            }
           }
           llvm::SmallVector<Value, 8> Pending{Argument};
           for (unsigned Seen = 0; !Pending.empty() && !Refused; ++Seen) {
@@ -4344,7 +4364,7 @@ void FunctionPrinter::callsInArguments(uint32_t Id) {
         },
         /*Written=*/true);
     // Nor does anything else of the block read it.
-    if (Refused || Passed != 1 || Uses[Result] != 1)
+    if (Refused || Passed != 1 || Result == NoValue)
       continue;
     CallsInTests.push_back(Index);
   }

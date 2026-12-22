@@ -7469,6 +7469,9 @@ TEST(FastDecompile, AResultWidenedByItsSignIsDeclaredWhole) {
 //   twice: push %rbx; mov G(%rip), %rdi; call *strlen; mov %rax, %rbx;
 //          mov %rax, %rsi; mov G(%rip), %rdi; call *fputs;
 //          mov %rbx, %rax; pop %rbx; ret
+//   narrow: push %rbx; mov G(%rip), %rdi; call *strlen; mov %eax, %ebx;
+//           mov %eax, %esi; mov G(%rip), %rdi; call *fputs;
+//           mov %ebx, %eax; pop %rbx; ret
 TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
   static constexpr uint8_t Code[] = {
       0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0x05, 0xf5, 0x2f, 0x00, 0x00, 0x48,
@@ -7483,7 +7486,11 @@ TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
       0x0f, 0x1f, 0x40, 0x00, 0x53, 0x48, 0x8b, 0x3d, 0x88, 0x2f, 0x00, 0x00,
       0xff, 0x15, 0x82, 0x1f, 0x00, 0x00, 0x48, 0x89, 0xc3, 0x48, 0x89, 0xc6,
       0x48, 0x8b, 0x3d, 0x75, 0x2f, 0x00, 0x00, 0xff, 0x15, 0x77, 0x1f, 0x00,
-      0x00, 0x48, 0x89, 0xd8, 0x5b, 0xc3};
+      0x00, 0x48, 0x89, 0xd8, 0x5b, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x53, 0x48, 0x8b, 0x3d, 0x58, 0x2f, 0x00, 0x00,
+      0xff, 0x15, 0x52, 0x1f, 0x00, 0x00, 0x89, 0xc3, 0x89, 0xc6, 0x48, 0x8b,
+      0x3d, 0x47, 0x2f, 0x00, 0x00, 0xff, 0x15, 0x49, 0x1f, 0x00, 0x00, 0x89,
+      0xd8, 0x5b, 0xc3};
   BinaryImage Image;
   Image.Format = BinaryFormat::ELF;
   Image.Arch = Arch::X64;
@@ -7504,8 +7511,10 @@ TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
   fasttest::bindImport(Image, "strlen", 0x403000);
   fasttest::bindImport(Image, "fputs", 0x403008);
   fasttest::bindImport(Image, "getenv", 0x403010);
-  const std::string Text = fasttest::decompile(
-      Image, {{0x401000, "wipe"}, {0x401040, "kept"}, {0x401070, "twice"}});
+  const std::string Text = fasttest::decompile(Image, {{0x401000, "wipe"},
+                                                       {0x401040, "kept"},
+                                                       {0x401070, "twice"},
+                                                       {0x4010a0, "narrow"}});
   const auto Has = [&](const char *Name, const char *Part) {
     EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
         << Name << " lacks " << Part << "\n"
@@ -7518,6 +7527,13 @@ TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
   // A result read again after the next call keeps its name.
   Has("twice", "    uint64_t v1 = strlen(qword_404000);\n");
   Has("twice", "    fputs(qword_404000, v1);\n");
+  // So does its low half, which the next call is passed and the return
+  // gives back.
+  EXPECT_EQ(fasttest::functionText(Text, "narrow")
+                .find("fputs(qword_404000, "
+                      "(uint32_t)strlen("),
+            std::string::npos)
+      << Text;
 }
 
 // A routine of the library declares some of its parameters pointers: a
@@ -7695,7 +7711,8 @@ TEST(FastDecompile, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
         << Text;
   };
   // The format names one argument: rcx, set on the way to rsi, is none.
-  Has("temp", "    return fprintf(rdi, \"No user %lu\\n\", (uint32_t)v1);\n");
+  Has("temp",
+      "    return fprintf(rdi, \"No user %lu\\n\", (uint32_t)get());\n");
   // An argument register a block before the call's own set is passed too.
   Has("unread", "        __syslog_chk(4, 1, \"  s: %s\\n\", rcx);\n");
   // The floating one is a double, and each comes in the format's order.
@@ -7720,7 +7737,7 @@ TEST(FastDecompile, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
                 "%d %d %d\\n\", rdi), rdi, 7);\n");
   // A format a program may write says nothing.
   Has("writable",
-      "    return fprintf(rdi, &g_404000, (uint32_t)v1, &g_404000);\n");
+      "    return fprintf(rdi, &g_404000, (uint32_t)get(), &g_404000);\n");
 }
 
 TEST(FastDecompile, AGlobalReadWholeIsNamedByItsWidth) {

@@ -652,7 +652,8 @@ TEST(FastAArch64, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
       Image, {{0x401000, "temp"}, {0x401040, "mixed"}, {0x401070, "get"}});
   EXPECT_NE(
       functionText(Text, "temp")
-          .find("    return fprintf(x0, \"No user %lu\\n\", (uint32_t)v1);\n"),
+          .find(
+              "    return fprintf(x0, \"No user %lu\\n\", (uint32_t)get());\n"),
       std::string::npos)
       << Text;
   EXPECT_NE(
