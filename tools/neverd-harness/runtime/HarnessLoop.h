@@ -68,11 +68,12 @@ public:
   /// share of the run budget.
   ~HarnessLoop() override;
   void start(QString system, QString prompt, QString sessionPath,
-             QString toolHome = {});
+             QString toolHome = {}, QJsonObject initialContext = {});
   void cancel();
   bool steer(const QString &inputId, const QString &text);
   NphTools &tools() { return Tools; }
   ModelClient &modelClient() { return Client; }
+  const ModelClient &modelClient() const { return Client; }
   QString id() const { return Id; }
   QString requestText() const { return Prompt; }
   QString status() const { return Status; }
@@ -82,6 +83,14 @@ public:
   bool running() const { return Running; }
   double liveTps() const { return Client.liveTps(); }
   QJsonObject forkContext(const QString &visibleAnswer) const;
+  // A new delegate receives public history as data, never a parent's
+  // provider continuation, pending effects, or usage measurements.
+  QJsonObject subagentContext(bool inherit);
+  static QJsonObject subagentSeed(const ModelProfile &profile,
+                                  const QString &checkpoint,
+                                  const QJsonArray &past,
+                                  const QString &current = {});
+  QJsonObject SubagentIdentity;
   static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,
                                    bool excerpt = false);
@@ -360,6 +369,8 @@ private:
   NphTools Tools;
   QJsonArray PastGroups, History, Current, VisibleTools;
   QList<ModelToolCall> Calls;
+  // One shared fork point per uninterrupted group of sibling delegations.
+  QJsonObject DelegationSeed;
   QList<QJsonObject> Results;
   QSet<qsizetype> FinishedCalls;
   enum class ToolSave { None, OnRetry, AfterBatch };

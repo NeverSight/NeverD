@@ -72,9 +72,63 @@ object in scope has that name; a name shared by several is refused.
 An omitted ID inherits a bound or selected object, or uses a sole object.
 Without a default object, the subtask stays at project scope. An explicit
 ID can narrow the scope. A child cannot expand beyond the caller's scope.
-Each subtask starts with a fresh transcript and returns its result to the
-caller. The primary conversation owns the final answer, plan and goal.
-There is no automatic fan-out when a project contains multiple objects.
+An anonymous subtask starts fresh by default and is temporary. The primary
+conversation owns the final answer, plan and goal. There is no automatic
+fan-out when a project contains multiple objects.
+
+For repeated work in a standalone full-access chat, give a first-level
+subtask a stable `task_name`. For example, ask the model: *Delegate review
+of the failed rows to `batch_check`. Keep the delivery criteria. Later,
+have that same reviewer verify my correction.* The model tools are:
+
+- `spawn_subagent(task_name="batch_check", task="Review the failed rows")`
+  creates a new thread. Use 1–64 lowercase ASCII letters, digits, hyphens
+  or underscores, starting with a letter or digit. A second creation never
+  replaces a queued, running or saved thread.
+- An optional `brief` on creation pins a specialty and acceptance criteria
+  (up to 512 characters) outside the compactable transcript. For example:
+  `brief="Check the output schema and leading zeroes. Cite each failing row."`
+  It is user-level context, not a system instruction or permission grant.
+- `fork_turns="all"` (default for a named task in the same scope) includes
+  the parent checkpoint, retained exchanges and settled observations up to
+  delegation as historical data. It omits provider reasoning fields, pending
+  calls and sibling assignments in the batch. This is not an unlimited log:
+  compacted history stays compacted, and input counts against the run budget.
+  `fork_turns="none"` starts without that transcript. Narrowing the project to
+  one object defaults to `none` and rejects an explicit `all`.
+- `list_subagents()` lists saved names in this chat. Pass `next_offset` as
+  `offset` to continue. `followup_subagent(task_name="batch_check",
+  task="Verify the corrected rows against the same criteria")` opens the
+  saved thread even after restarting Harness. It reuses the original object
+  under the current scope and checks its ID and hash. Include new evidence in
+  the assignment: later parent turns are **not** merged into the thread.
+
+By default the caller waits for the result. With `background=true`, a named
+spawn or follow-up returns a **dispatch receipt**, not a result. For example:
+
+```text
+spawn_subagent(task_name="rows", task="Check the row numbers", background=true)
+followup_subagent(task_name="rows", task="Now check the codes", background=true)
+read_subagent(task_name="rows")
+```
+
+Send a follow-up only after the previous job finishes. The parent can finish
+its answer, take another question or switch chats while the team works.
+`list_subagents` includes queued names and recent job states; `read_subagent`
+returns the latest background receipt for one name in scope without polling
+or starting a model request. Each conversation reserves one foreground slot.
+Other slots are shared with synchronous children. A retry goes behind peers
+already waiting. Each expert has its own run and token accounting; its use
+also contributes to the conversation total. Background dispatch is for
+standalone full-access chats, not goals, schema-constrained requests or
+the workbench. See [expert checks](#expert-checks) for supervised delivery.
+
+A named or history-inheriting worker cannot delegate further, import objects, use
+Tool Center providers or run host commands. Its internal tool exchanges
+belong to the child context and the project's execution log, not to the
+parent's answer. Names are local to a single conversation; a side chat can
+use the same name independently. The workbench keeps anonymous delegation.
+Read-only and Chat-only modes do not expose these tools.
 
 `inspect_function` retains the requested pseudocode page and reference page
 as separate evidence. Use `read_evidence` with the relevant part's ID to read
@@ -459,6 +513,11 @@ again to return to the same draft, not to start another thread. Open the
 title in the side pane to switch chats. In the list the check marks the
 current chat; the arrow keys move the highlight. Press **Enter** to
 switch or **Esc** to keep your chat and draft.
+
+The default instructions tell the model to use the inherited chat as
+background, not as unfinished work or approval to act. Ask for any changes
+explicitly in the side chat. This instruction does not restrict tool access:
+use **Read only** or **Chat only** if you need that restriction.
 
 In the right pane, **×** closes the active tab, even the last one. Closing
 the last tab returns focus to the conversation or file preview. The arrow
@@ -1143,6 +1202,29 @@ the desktop app first. A one-shot run will not send them or wait for input.
 neverd-harness run --project /path/to/research --prompt "Summarize the entry points"
 neverd-harness run --project /path/to/research --prompt "Return the requested JSON" --output-schema /path/to/schema.json
 ```
+
+For a direct, checked assignment from a repository checkout, use the
+[example script](examples/accept_rows.py) with a **test** project:
+
+```sh
+ndh run --project /path/to/test-project --expert rows \
+  --prompt 'Produce a UTF-8 CSV with header id,code and row 42,017. Keep the leading zero.' \
+  --deliver rows.csv --check-script "$PWD/tools/neverd-harness/examples/accept_rows.py" \
+  --attempts 3 --expert-tokens 24000 --check-timeout-ms 10000
+```
+
+This uses the project's selected conversation and configured model. As with
+ordinary `run`, close the desktop instance using that data directory first.
+The prompt goes directly to the named expert without an extra parent call,
+draft overwrite or synthetic chat turn. Supply all three options
+`--expert`, `--deliver` and `--check-script` together. This mode cannot be
+combined with object selection, output schema or analysis-role overrides.
+On job completion stdout is one JSON receipt. Exit 0 requires
+`status: "passed"` **and** `accepted: true`. Setup errors go to stderr;
+there is no success receipt on rejection. Without these options the regular
+foreground answer is flushed immediately to stdout. Since the one-shot
+process owns its workers, it then drains outstanding jobs, reports each on
+stderr and fails if any failed. See [expert checks](#expert-checks) for limits.
 
 The standalone Harness, the workbench plugin and headless `run` share the same
 research and delivery rules. NeverD writes its role instructions, goal
@@ -2008,6 +2090,80 @@ the draft and leaves running requests in their original conversations. A rotatin
 ring indicates an analysis in progress. A clock indicates a pending approval.
 To branch with the current history, use [Side chat](#side-conversations).
 
+### Independent chat forks
+
+Open a successful assistant message's menu and choose **Fork into a new
+chat**. Review the cut before confirming. This creates and selects a new
+main conversation in the same project, even for a side-chat source. It
+contains completed public exchanges through that answer, not later turns,
+failed or in-progress exchanges, drafts, execution details, goals, experts,
+checks or usage. The source and cut IDs are provenance, not live links. The
+new chat remains usable after the source is deleted. Shared project files
+are not duplicated or isolated by a fork.
+
+In a standalone full-access conversation the model can call
+`fork_thread(title?, through_message_id?)` when asked. Only the calling chat
+can be the source. Without an explicit cut it uses the last completed reply
+**before** the current request. There must be a completed exchange. The
+receipt includes `thread_id`, `source_thread_id`, `through_message_id`,
+`turns` and `started: false`. A model-initiated fork does not switch the
+desktop selection. Neither mode automatically sends a new prompt. This is
+different from `fork_turns`, which seeds a worker that starts work immediately.
+
+### Expert checks
+
+In standalone main or side chat, enter **`/experts`**. Use Full access,
+at least two agents and delegation depth one or greater. Select **New
+assignment** if there are existing jobs. Enter the expert name, assignment,
+project-relative UTF-8 output and absolute path of a **trusted local checker**.
+Choose **Start expert** for direct dispatch, even during an ordinary foreground
+turn. A new direct expert receives only the chat's completed public text as
+history, not the active turn. Reusing a name resumes the saved
+expert; the next task does not import intervening parent turns. Alternatively,
+choose **Wait for the next delegation to this name instead** while idle and
+arm a single check. Ask the model to delegate to that exact name. The matching
+dispatch automatically runs in the background. The model cannot specify a
+checker or destination through the delegation tools.
+
+The strip above the composer shows the active count. Open it for each
+assignment, attempt, elapsed time, usage and last rejection. While a model
+request is in flight, each expert distinguishes waiting for a first event
+from receiving output. After 15 seconds of silence it shows the time since
+its last update, even if other experts are active. Silence alone does not
+trigger a retry. You can stop one job or revoke an unused check. A job ID
+guards against cancelling a later run with the same name. An ordinary
+`succeeded` analysis is not a verified delivery.
+
+- Use a Python 3 script (`.py`, invoked with `-I -B`) or an executable text
+  script with a shebang on systems that support it. It runs as your OS user
+  in the project root, **not in a sandbox**. The only argument after the
+  script is the absolute path of a staged candidate. Read that file, not
+  the destination. Do not modify it. Model-visible output is bounded but
+  may be sent to your provider, so do not print secrets. The full-access
+  parent still has its own host tools; the check gates this delivery only.
+- The worker can `read_candidate` and `write_candidate` for that file. Each
+  attempt must stage the complete text. Only exit code 0, unchanged script
+  and candidate, and an unchanged destination permit an atomic replacement.
+  An existing file's previous contents are saved in the successful run's
+  `before.txt`. A competing delivery that changes the destination while this
+  expert is working blocks this attempt, even if its checker returned zero.
+  The destination's parent must already exist. Choose a separate file,
+  not a link, analysis input, checker, Git metadata or Harness state.
+  Scripts and text files must fit the 256 KiB preview limit and contain no NUL.
+  A complete replacement must fit one tool argument (65,536 characters).
+- A missing submission or nonzero exit returns the failure to the **same**
+  expert with its own history, brief and remaining token budget. A model's
+  success claim never passes a check. `--attempts 0` (default) retries until
+  accepted or stopped. `--expert-tokens 0` (default) removes the cumulative
+  token cap. Calls can cost money. A finite limit ends as `exhausted`, not
+  success. A timeout (`--check-timeout-ms`, default 60000), changed inputs
+  or a runner error blocks the job. Inspect the issue before authorizing again.
+- Keep the runtime open. Closing the desktop stops workers; a job still
+  active on disk after a crash is shown as `interrupted`. Opening a project
+  never replays a check, starts another paid attempt or publishes a file.
+  Reuse the name and explicitly select a checker again to continue.
+  An unused approval exists only in memory and is lost on restart.
+
 Right-click a conversation or open its **⋯** menu to export, archive or delete it.
 Before archiving or deleting, finish or stop analysis in that conversation
 and its side chats.
@@ -2092,6 +2248,8 @@ sharing: anything already written in a message stays in the export.
   router/conversation.json    # first conversation, status and draft
   router/conversation-<sha256>.json  # optional sealed transcript segments
   router/context.json         # first conversation's model history
+  router/subagent-<name>.json # named worker's context, identity and object scope
+  router/experts.json         # latest background receipt per name; no grants
   router/preview-usage.json   # optional summary receipts, separate from history
   router/memory.json          # shared project decisions/preferences/procedures
   router/goal.json            # first conversation's current objective
@@ -2100,6 +2258,8 @@ sharing: anything already written in a message stays in the export.
   sessions/<session-id>/      # additional main conversations and side chats
     router/conversation.json  # messages, draft and queue
     router/context.json       # independent model history
+    router/subagent-<name>.json # this chat's named workers only
+    router/experts.json       # this chat's background receipts
     router/preview-usage.json # this conversation's receipts only
     router/goal.json          # optional goal for a main conversation
     side-chats.json           # branches of this main conversation
@@ -2107,6 +2267,8 @@ sharing: anything already written in a message stays in the export.
     memory.json               # this project's memory for this object
     context.json              # legacy object transcript, left untouched
   runs/<run-id>/events.jsonl   # model-visible requests, tool results and receipts
+  runs/<run-id>/delivery/      # checked attempt's staged candidate
+  runs/<run-id>/before.txt     # previous destination if replacing an existing file
   memory/sources/<agent-id>.json # redacted completed exchange and extraction status
 
 <project>/reports/            # new Markdown artifacts, unique filenames
@@ -3194,10 +3356,20 @@ to pause automatic following; scroll to the bottom or choose **Jump to latest**
 to resume. Tool arguments and private reasoning are not displayed as answer
 text. A checked submission appears only after validation.
 
-A status line distinguishes waiting for the model, writing and tool activity.
+A status line distinguishes waiting, receiving model output, writing a reply
+and tool activity. After 15 seconds without a new event it also shows the
+time since the last update. Decoded output from a child counts for the run
+and that child, never for another worker. Network heartbeats do not count.
+Silence does not imply a timeout or trigger a retry.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
+For a batch it shows one pending worker, the number finished and how many
+are queued. Expand to inspect all workers. Named calls waiting for a slot
+are marked **Queued** in the execution log, too.
+In a successful named delegation's details, **Follow up
+in draft** inserts its address into this chat's composer. Add the assignment
+and review it before sending. The button does not send a message or run a tool.
 Click a finished reply's failure count to inspect just those calls. When
 available, the first line of the error appears under each failed call.
 Expand a row to see the request and result. **Copy tool call** copies one
@@ -4165,8 +4337,14 @@ Multiple subtasks can work on the same object without sharing transcripts.
 Cancelling stops model requests and propagates through NPH to children.
 An engine computation already in progress may finish after cancellation.
 
-Completed project and side conversations persist. Subtask evidence stays
-in the run log. Existing object transcripts remain on disk and are not
+Completed project and side conversations persist. After taking a slot, a
+named worker saves the assignment and context before its first model request.
+It saves again at supported effect checkpoints and on turn completion. A
+queued task cancelled before it starts leaves no new thread. Restarting
+Harness does not repeat an interrupted request: ask to continue by name.
+Archiving preserves a chat's workers. Deleting a chat removes its saved
+workers, including those of deleted side chats. Subtask evidence
+stays in the run log. Existing object transcripts remain on disk and are not
 loaded by new subtasks. Per-object long-term memory remains separate.
 
 ND analysis uses one read-only `neverd-worker` process per object in a
@@ -6333,6 +6511,15 @@ independent tasks with and without an object, five requests sharing two
 subtask slots, out-of-order completion, queued cancellation, continued
 tool use beyond the former 32-call limit, compatibility with obsolete `maxSteps`
 settings, and preservation of completed tool results after interruption.
+The `NeverDHarness.subagent_threads` loopback test checks the history sent
+by all three protocols, separate main and side threads, and recovery across
+process exits both before the first reply and after a report write.
+`NeverDHarness.expert_team` exercises the real CLI and local scripts, including
+parallel workers, foreground independence, queued cancellation, same-name
+rework, file conflicts, forged model claims and interrupted jobs.
+`NeverDHarness.fork_thread` verifies the cut, selection, isolation and
+reopening after source deletion. Both use temporary projects and loopback
+model fixtures; no provider credentials are required.
 Tests cover bounded cross-object reads and ordering barriers between groups.
 Audit-write failure prevents
 the next invocation even when a concurrent batch is being admitted.

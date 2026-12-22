@@ -843,6 +843,10 @@
         <translation>生成済み・未検証</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>%1 間更新なし</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>メッセージの操作</translation>
     </message>
@@ -1033,6 +1037,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>推論の強度を選択中…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>独立したチャットに分岐</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>完了したやり取りだけを独立したチャットにコピーします。タスクや承認は引き継がれず、送信も行いません。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>チャットを分岐</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>完了したターン：%1 · コピーしないメッセージ：%2</translation>
     </message>
 </context>
 <context>
@@ -1623,6 +1643,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>待機中：%1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>モデルの出力を受信中…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>終了したサブタスク：%1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>下書きで追加質問</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>%1 で続行してください：</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>すべて表示 · %1</translation>
@@ -3794,6 +3834,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>選択範囲を確認して圧縮プレビューを開き直してください。</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>分岐 · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4126,6 +4170,34 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>出力スキーマが文書のサイズ上限を超えています。</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>指定した専門家に直接依頼します。同じ名前で再開できます。</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>信頼できるローカルスクリプトの絶対パス。候補ファイルのパスが渡されます。</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>プロジェクト相対の UTF-8 ファイル。終了コードが 0 の場合のみ置換します。</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>最大試行回数（0：合格または停止まで再試行）。</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>全試行を通じたトークン予算（0：無制限）。</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>スクリプトを実行するたびのタイムアウト（ミリ秒）。</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>専門家を開始できません。モデル、ツールの権限、エージェント上限を確認してください。</translation>
     </message>
 </context>
 <context>
@@ -6758,6 +6830,121 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>差分全体を開く</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>専門家チーム</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 件実行中</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>割り当て待ち</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>検証中</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>反映中</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>修正中</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>合格</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>完了（未検証）</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>上限に到達</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>試行 %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 トークン</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>終了コード：%1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>前回の不合格理由</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>取り消す</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>専門家名 · 同じ名前で再開</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>英小文字、数字、- または _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>今は開始せず、この名前への次の依頼を待つ</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>依頼内容とファイルの要件を入力…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>出力先 · プロジェクト相対の UTF-8 ファイル</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>信頼できるローカル検証スクリプト · 絶対パス</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>試行上限</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>制限時間（ミリ秒）</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>待機中のチャットでフルアクセスを有効にし、エージェントを 2 つ以上、委任を 1 階層以上許可してください。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>専門家名、パス、上限を確認してください。</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>スクリプトは候補ファイルのパスを受け取り、あなたの権限で実行されます。終了コード 0 の場合だけ置換します。試行上限が 0 の場合、合格または停止まで再試行します。モデル利用料がかかります。</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>新しい依頼</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>次の検証を許可</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>専門家に依頼</translation>
     </message>
 </context>
 </TS>

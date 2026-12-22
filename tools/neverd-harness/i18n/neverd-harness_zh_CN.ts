@@ -843,6 +843,10 @@
         <translation>已生成 · 未核验</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>已有 %1 无新进展</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>消息操作</translation>
     </message>
@@ -1033,6 +1037,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>正在选择推理强度…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>分叉为独立聊天</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>将已完成的对话复制到独立聊天，不复制任务和授权，也不会发送请求。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>创建独立聊天</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>复制 %1 轮完整对话 · 跳过 %2 条消息</translation>
     </message>
 </context>
 <context>
@@ -1624,6 +1644,26 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>排队中：%1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>正在接收模型输出…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>子任务：%1/%2 已结束</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>在草稿中追问</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>请用 %1 继续处理：</translation>
+    </message>
+    <message>
         <source>Show all · %1</source>
         <translation>全部展开 · %1</translation>
     </message>
@@ -1633,7 +1673,7 @@ Analysis revision %3 · %4</source>
     </message>
     <message>
         <source>Queued</source>
-        <translation>等待中</translation>
+        <translation>排队中</translation>
     </message>
     <message>
         <source>Concluded</source>
@@ -3794,6 +3834,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>请检查选段，重新打开压缩预览。</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>分叉 · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4126,6 +4170,34 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>输出架构超过文档大小限制。</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>把提示直接交给指定专家。同名专家会继续上次的任务。</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>可信本地脚本的绝对路径。脚本接收候选文件路径。</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>项目内 UTF-8 文件的相对路径。仅在退出码为 0 时替换。</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>最多尝试次数（0：反复尝试，直到通过或停止）。</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>所有尝试共用的 token 预算（0：不限）。</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>脚本单次运行的超时时间（毫秒）。</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>无法启动专家。请检查模型、工具权限和智能体上限。</translation>
     </message>
 </context>
 <context>
@@ -6758,6 +6830,121 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>打开完整差异</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>专家团队</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 个任务进行中</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>等待派单</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>验收中</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>正在交付</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>返工中</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>验收通过</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>已完成，未验收</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>已达上限</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>第 %1 次</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 token</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>退出码：%1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>上一次未通过的原因</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>撤销授权</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>专家名 · 沿用名称可继续上次的任务</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>小写英文字母、数字、- 或 _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>先不启动，等主模型下次向这个专家派单</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>说明任务和文件要达到的标准…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>交付文件 · 项目内 UTF-8 文本的相对路径</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>可信本地验收脚本 · 绝对路径</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>尝试上限</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>单次超时（毫秒）</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>请在空闲聊天中使用完整权限，并至少允许两个智能体、一级委派。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>请检查专家名、路径和上限。</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>脚本以你的权限运行，接收候选文件路径。仅退出码为 0 时才替换原文件。尝试上限填 0 会一直重试，直到通过或停止。模型调用会产生费用。</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>新派单</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>授权下次验收</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>派给专家</translation>
     </message>
 </context>
 </TS>

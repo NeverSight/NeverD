@@ -843,6 +843,10 @@
         <translation>Généré · non vérifié</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>Aucune mise à jour depuis %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Actions du message</translation>
     </message>
@@ -1033,6 +1037,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>Choix de l’effort de raisonnement…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Créer une discussion indépendante</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copie les échanges terminés dans une discussion indépendante, sans les tâches ni les autorisations. Aucun envoi.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Créer la discussion</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Échanges terminés : %1 · Messages non copiés : %2</translation>
     </message>
 </context>
 <context>
@@ -1623,6 +1643,26 @@ Révision de l’analyse %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>En file d’attente : %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Réception de la réponse du modèle…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Sous-tâches terminées : %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Relancer dans un brouillon</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Continuer avec %1 :</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Tout afficher · %1</translation>
@@ -3794,6 +3834,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Vérifiez la sélection et rouvrez l’aperçu de la compression.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Branche · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4126,6 +4170,34 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>Le schéma de sortie dépasse la taille maximale du document.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Confier la demande à un expert. Réutiliser le nom pour reprendre.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Chemin absolu du script local de confiance. Il reçoit le chemin du fichier proposé.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>Fichier UTF-8 relatif au projet. Remplacement uniquement si le code de sortie est 0.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Nombre maximal d’essais (0 : jusqu’à validation ou arrêt).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Budget de jetons pour tous les essais (0 : illimité).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Délai maximal de chaque exécution du script, en millisecondes.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>Démarrage impossible. Vérifiez le modèle, les accès aux outils et les limites des agents.</translation>
     </message>
 </context>
 <context>
@@ -6758,6 +6830,121 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Open full diff</source>
         <translation>Ouvrir le diff complet</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Équipe d’experts</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 en cours</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>En attente de délégation</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Vérification</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Publication</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Correction</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Validé</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Terminé sans vérification</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Limite atteinte</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Essai %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 jetons</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Code de sortie : %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Dernier refus</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Révoquer</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Nom de l’expert · réutilisez un nom pour reprendre</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Minuscules, chiffres, - ou _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Attendre la prochaine délégation à ce nom</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Décrivez la mission et le fichier attendu…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Destination · fichier UTF-8 relatif au projet</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Script local de confiance · chemin absolu</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Essais</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Délai (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Utilisez une discussion inactive avec accès complet, au moins deux agents et un niveau de délégation.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Vérifiez le nom, les chemins et les limites.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>Le script reçoit le chemin du fichier proposé et utilise vos droits. Seul le code 0 remplace le fichier. Avec 0 essai, les tentatives continuent jusqu’à validation ou arrêt. Le modèle est facturé.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Nouvelle mission</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Autoriser la vérification</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Lancer l’expert</translation>
     </message>
 </context>
 </TS>

@@ -843,6 +843,10 @@
         <translation>Создано · не проверено</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>Нет обновлений: %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Действия с сообщением</translation>
     </message>
@@ -1033,6 +1037,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>Выбор глубины рассуждений…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Ответвить в новый чат</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>В отдельный чат копируются только завершённые диалоги, без заданий и разрешений. Запрос не отправляется.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Создать ветку</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Завершено обменов: %1 · Не скопировано сообщений: %2</translation>
     </message>
 </context>
 <context>
@@ -1623,6 +1643,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>В очереди: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Получение ответа модели…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Завершено подзадач: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Уточнить в черновике</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Продолжить с %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Показать все · %1</translation>
@@ -3794,6 +3834,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Проверьте выделение и снова откройте предпросмотр сжатия.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Ветка · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4126,6 +4170,34 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>Схема вывода превышает допустимый размер документа.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Передать запрос эксперту напрямую. Для продолжения укажите то же имя.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Абсолютный путь к доверенному локальному скрипту. Он получает путь к проверяемому файлу.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>Путь к файлу UTF-8 относительно проекта. Замена только при коде выхода 0.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Максимум попыток (0: до приёмки или остановки).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Бюджет токенов на все попытки (0: без ограничения).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Тайм-аут каждого запуска скрипта в миллисекундах.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>Не удалось запустить эксперта. Проверьте модель, доступ к инструментам и лимиты агентов.</translation>
     </message>
 </context>
 <context>
@@ -6758,6 +6830,121 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>Открыть все различия</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Команда экспертов</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>Активно: %1</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>Ожидает назначения</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Проверка</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Сохранение</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Исправление</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Принято</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Завершено без проверки</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Достигнут лимит</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Попытка %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>Токенов: %1</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Код выхода: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Последний отказ</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Отозвать</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Имя эксперта · то же имя для продолжения</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Строчные латинские буквы, цифры, - или _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Ждать следующего поручения этому эксперту</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Опишите задачу и ожидаемый файл…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Результат · путь к файлу UTF-8 относительно проекта</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Доверенный локальный скрипт проверки · абсолютный путь</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Число попыток</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Тайм-аут (мс)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Нужен свободный чат с полным доступом, минимум двумя агентами и одним уровнем делегирования.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Проверьте имя, пути и лимиты.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>Скрипт получает путь к файлу и работает с вашими правами. Замена только при коде 0. Если число попыток равно 0, повторы идут до приёмки или остановки. За вызовы модели взимается плата.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Новое поручение</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Разрешить проверку</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Запустить эксперта</translation>
     </message>
 </context>
 </TS>

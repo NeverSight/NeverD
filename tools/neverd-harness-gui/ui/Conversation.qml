@@ -367,6 +367,12 @@ Surface {
             messages: conversation.backend.messages
             onLinkRequested: link => conversation.backend.openTextLink(link)
         }
+        ExpertTeam {
+            id: experts
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            backend: conversation.backend
+        }
         InputQueue {
             id: inputQueue
             backend: conversation.backend
@@ -435,7 +441,7 @@ Surface {
                             composer.renameCommand, composer.rewindCommand, composer.advisorCommand,
                             {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
                              acceptsText: true, run: query => conversation.resumeRequested(query)},
-                            composer.exportCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
+                            composer.exportCommand, experts.command, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),

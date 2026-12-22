@@ -1,0 +1,363 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import NeverD.Harness
+
+// A receipt belongs to one conversation, not the foreground turn. Keep the
+// composer available while a worker is generating, checking or retrying.
+ActionButton {
+    id: team
+    required property var backend
+    property bool side: false
+    readonly property var chat: side ? backend?.sideChat : backend
+    readonly property string projectId: backend?.activeId ?? ""
+    readonly property string sessionId: (side ? chat?.id : backend?.activeProject?.sessionId) ?? ""
+    readonly property var jobs: chat?.expertTeam ?? []
+    readonly property var limits: backend?.expertLimits ?? ({})
+    readonly property var live: jobs.filter(job => job.active)
+    readonly property var latest: live[0] ?? jobs[0]
+    property double now: Date.now()
+    Timer {
+        interval: 1000; repeat: true; triggeredOnStart: true
+        running: team.visible && team.live.length > 0
+        onTriggered: team.now = Date.now()
+    }
+    readonly property var command: ({key: "experts", icon: "graph",
+                                    label: qsTr("Expert team"), run: () => team.openTeam()})
+    readonly property bool available: !!chat && !!projectId && backend?.toolAccess === "full"
+        && backend?.modelSettings?.maxAgents > 1 && backend?.modelSettings?.maxDepth > 0
+        && (!chat.running || !arm.checked) && !chat.pendingInputs?.length
+        && (side || backend?.goal?.status !== "active")
+    objectName: side ? "sideExpertTeam" : "expertTeam"
+    visible: jobs.length > 0
+    glyph: latest?.status === "passed" ? "check" : "graph"
+    glyphColor: latest && problem(latest) ? Theme.attention : Theme.activityInk
+    text: latest ? (live.length > 1 ? qsTr("%1 active").arg(live.length) : command.label)
+                   + " · " + caption(latest) : command.label
+    hint: text
+    onClicked: openTeam()
+    onJobsChanged: if (!jobs.length && sheet.opened && !sheet.editing) sheet.close()
+    onProjectIdChanged: if (sheet.visible) sheet.close()
+    onSessionIdChanged: if (sheet.visible) sheet.close()
+    onSideChanged: if (sheet.visible) sheet.close()
+
+    function openTeam() {
+        sheet.editing = jobs.length === 0
+        sheet.open()
+    }
+    function problem(job) {
+        return ["failed", "blocked", "exhausted", "interrupted"].includes(job.status)
+    }
+    function progress(job) {
+        const info = chat?.expertActivity?.[job.job_id]
+        if (!info) return ""
+        if (info.lastActivityAtMs && now - info.lastActivityAtMs >= info.quietAfterMs)
+            return qsTranslate("ChatTranscript", "No update for %1").arg(Theme.duration(now - info.lastActivityAtMs))
+        if (info.modelOutputAtMs !== undefined)
+            return info.modelOutputAtMs ? qsTranslate("ExecutionView", "Receiving model output…")
+                                        : qsTranslate("ExecutionView", "Waiting for the model…")
+        return info.activity === "nd_query" ? qsTranslate("ExecutionView", "Querying NeverD") : info.activity || ""
+    }
+    function status(job) {
+        switch (job.status) {
+        case "armed": return qsTr("Awaiting delegation")
+        case "queued": return qsTranslate("ExecutionView", "Queued")
+        case "working": return job.last_failure ? qsTr("Reworking")
+                                  : progress(job) || qsTranslate("ExecutionView", "Running")
+        case "checking": return qsTr("Checking")
+        case "publishing": return qsTr("Publishing")
+        case "retrying": return qsTranslate("ExecutionView", "Queued")
+        case "passed": return qsTr("Accepted")
+        case "succeeded": return qsTr("Done without a check")
+        case "cancelled": return qsTranslate("ExecutionView", "Stopped")
+        case "interrupted": return qsTranslate("GoalStrip", "Last run interrupted")
+        case "exhausted": return qsTr("Limit reached")
+        case "blocked": return qsTranslate("GoalStrip", "Needs attention")
+        default: return qsTranslate("ExecutionView", "Failed")
+        }
+    }
+    function caption(job) {
+        let label = job.task_name + " · " + status(job)
+        if (job.target && job.attempt)
+            label += " · " + qsTr("Attempt %1").arg(job.attempt
+                     + (job.attempt_limit ? "/" + job.attempt_limit : ""))
+        if (job.status === "working" && job.last_failure && progress(job))
+            label += " · " + progress(job)
+        if (job.active && job.started_at_ms)
+            label += " · " + Theme.duration(Math.max(0, now - job.started_at_ms))
+        else if (job.elapsed_ms !== undefined)
+            label += " · " + Theme.duration(job.elapsed_ms)
+        return label
+    }
+    function details(job) {
+        const lines = []
+        const info = chat?.expertActivity?.[job.job_id]
+        const used = info?.tokens ?? job.tokens
+        if (used)
+            lines.push(qsTr("%1 tokens").arg(((info?.estimated ?? job.estimated) ? "≈ " : "")
+                       + Number(used).toLocaleString(Qt.locale(), "f", 0)))
+        if (job.issue) lines.push(job.issue)
+        if (job.answer) lines.push(job.answer)
+        const check = job.check
+        if (job.active && job.last_failure) lines.push(qsTr("Last rejection"))
+        if (check?.exit_code !== undefined)
+            lines.push(qsTr("Exit code: %1").arg(check.exit_code))
+        if (check?.stderr) lines.push(check.stderr)
+        if (check?.stdout) lines.push(check.stdout)
+        if (job.status === "passed" && job.last_failure) {
+            const failure = job.last_failure
+            lines.push(qsTr("Last rejection") + "\n" + (failure.stderr || failure.stdout
+                       || qsTr("Exit code: %1").arg(failure.exit_code)))
+        }
+        if (!job.active && check?.candidate_sha256) lines.push("SHA-256 · " + check.candidate_sha256)
+        return lines.join("\n")
+    }
+
+    SheetDialog {
+        id: sheet
+        objectName: "expertSheet"
+        parent: Overlay.overlay
+        property bool editing: false
+        property string expanded: ""
+        property bool rejectedInput: false
+        readonly property bool valid: team.available && /^[a-z0-9][a-z0-9_-]*$/.test(taskName.text)
+            && taskName.length <= team.limits.nameLength
+            && !team.jobs.some(job => job.task_name === taskName.text && (job.active || job.status === "armed"))
+            && !!script.text.trim() && !!target.text.trim() && (arm.checked || !!task.text.trim())
+            && /^(0|[1-9][0-9]*)$/.test(attempts.text) && Number(attempts.text) <= team.limits.maxAttempts
+            && (!tokens.length || (/^[1-9][0-9]*$/.test(tokens.text) && Number.isSafeInteger(Number(tokens.text))))
+            && /^[1-9][0-9]*$/.test(timeout.text)
+            && Number(timeout.text) >= team.limits.minTimeout && Number(timeout.text) <= team.limits.maxTimeout
+        function edit(job) {
+            rejectedInput = false
+            taskName.text = job?.task_name ?? ""
+            target.text = job?.target ?? ""
+            script.clear()
+            task.clear()
+            attempts.text = String(job?.attempt_limit ?? team.limits.attempts)
+            const budget = job?.token_budget ?? team.limits.tokens
+            tokens.text = budget ? String(budget) : ""
+            timeout.text = String(job?.timeout_ms ?? team.limits.timeout ?? "")
+            arm.checked = false
+            editing = true
+            form.scrollToStart()
+            if (job) script.forceActiveFocus()
+            else taskName.forceActiveFocus()
+        }
+        function submit() {
+            if (!valid) return
+            const spec = {projectId: team.projectId, sessionId: team.sessionId, taskName: taskName.text,
+                          script: script.text.trim(), target: target.text.trim(), attempts: Number(attempts.text),
+                          timeoutMs: Number(timeout.text), tokenBudget: Number(tokens.text)}
+            if (!arm.checked) spec.task = task.text.trim()
+            const ok = arm.checked ? team.backend.armExpertCheck(team.side, spec)
+                                   : team.backend.startExpert(team.side, spec)
+            if (ok) close()
+            else rejectedInput = true
+        }
+        onOpened: {
+            expanded = team.latest?.job_id ?? ""
+            form.scrollToStart()
+            if (editing) edit(null)
+        }
+        onClosed: {
+            task.clear()
+            script.clear()
+            arm.checked = false
+        }
+        modal: true
+        width: Math.min(660, (parent?.width ?? 660) - 40)
+        height: Math.min(implicitHeight, (parent?.height ?? 720) - 40)
+        horizontalPadding: 0
+        topPadding: Theme.spaceSmall
+        bottomPadding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        header: SheetHeading { glyph: "graph"; text: team.command.label }
+        contentItem: FormScrollView {
+            id: form
+            ColumnLayout {
+                width: parent.width
+                spacing: Theme.spaceSmall
+                ColumnLayout {
+                    visible: !sheet.editing
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceSmall
+                    Repeater {
+                        model: sheet.visible && !sheet.editing ? team.jobs : []
+                        delegate: ColumnLayout {
+                            id: row
+                            required property var modelData
+                            readonly property bool pending: modelData.active || modelData.status === "armed"
+                            readonly property bool expanded: sheet.expanded === modelData.job_id
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceTiny
+                            RowLayout {
+                                Layout.fillWidth: true
+                                ActionButton {
+                                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                                    text: team.caption(row.modelData)
+                                    glyph: row.expanded ? "chevron_down" : "chevron_right"
+                                    glyphColor: team.problem(row.modelData) ? Theme.attention : Theme.secondary
+                                    onClicked: sheet.expanded = row.expanded ? "" : row.modelData.job_id
+                                }
+                                ActionButton {
+                                    objectName: row.pending ? "stopExpert" : "resumeExpert"
+                                    compactFace: true
+                                    enabled: row.pending || team.available
+                                    text: !row.pending ? qsTranslate("GoalStrip", "Resume")
+                                         : row.modelData.status === "armed" ? qsTr("Revoke")
+                                         : qsTranslate("ModelSettings", "Cancel")
+                                    onClicked: {
+                                        if (!row.pending) sheet.edit(row.modelData)
+                                        else team.backend.cancelExpert(team.side, row.modelData.task_name, row.modelData.job_id)
+                                    }
+                                }
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                visible: !!text
+                                text: team.chat?.expertActivity?.[row.modelData.job_id]?.assignment ?? ""
+                                maximumLineCount: row.expanded ? 8 : 2
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap; elide: Text.ElideRight
+                                color: Theme.prose
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                visible: !!text
+                                text: row.modelData.target ?? ""
+                                color: Theme.secondary
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            }
+                            TextEdit {
+                                id: detail
+                                objectName: "expertDetails"
+                                visible: row.expanded && !!text
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                text: row.expanded ? team.details(row.modelData) : ""
+                                readOnly: true; selectByMouse: true
+                                textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
+                                color: Theme.prose
+                                ContextMenu.menu: EditMenu { editor: detail }
+                            }
+                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: sheet.editing
+                    spacing: Theme.spaceSmall
+                    FormLabel { id: nameLabel; text: qsTr("Expert name · reuse a name to continue") }
+                    Field {
+                        id: taskName
+                        objectName: "expertName"
+                        Layout.fillWidth: true
+                        Accessible.name: nameLabel.text
+                        placeholderText: qsTr("Lowercase letters, digits, - or _")
+                    }
+                    CheckField {
+                        id: arm
+                        objectName: "armNextExpert"
+                        Layout.fillWidth: true
+                        text: qsTr("Wait for the next delegation to this name instead")
+                    }
+                    ScrollPane {
+                        visible: !arm.checked
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: Math.max(90, 4 * Theme.baseMetrics.height)
+                        wheelInput.outerWheel: form.wheelInput
+                        clip: true
+                        TextArea {
+                            id: task
+                            objectName: "expertAssignment"
+                            ContextMenu.menu: EditMenu { editor: task }
+                            color: Theme.text; placeholderTextColor: Theme.quiet
+                            wrapMode: TextEdit.Wrap; selectByMouse: true; padding: 12
+                            placeholderText: qsTr("Describe the assignment and the expected file…")
+                            background: InputSurface { focused: task.activeFocus; hovered: task.hovered }
+                        }
+                    }
+                    FormLabel { id: targetLabel; text: qsTr("Deliver to · UTF-8 path relative to the project") }
+                    Field {
+                        id: target
+                        objectName: "expertTarget"
+                        Layout.fillWidth: true
+                        Accessible.name: targetLabel.text
+                    }
+                    FormLabel { id: scriptLabel; text: qsTr("Trusted local checker · absolute path") }
+                    Field {
+                        id: script
+                        objectName: "expertScript"
+                        Layout.fillWidth: true
+                        Accessible.name: scriptLabel.text
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 3; uniformCellWidths: true
+                        columnSpacing: Theme.spaceMedium; rowSpacing: Theme.spaceSmall
+                        FormLabel { id: attemptsLabel; text: qsTr("Attempts") }
+                        FormLabel { id: tokensLabel; text: qsTranslate("GoalEditor", "Total token budget") }
+                        FormLabel { id: timeoutLabel; text: qsTr("Timeout (ms)") }
+                        Field {
+                            id: attempts
+                            objectName: "expertAttempts"
+                            Accessible.name: attemptsLabel.text
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            inputMethodHints: Qt.ImhDigitsOnly
+                        }
+                        Field {
+                            id: tokens
+                            objectName: "expertTokens"
+                            Accessible.name: tokensLabel.text
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            placeholderText: qsTranslate("GoalEditor", "Unlimited")
+                        }
+                        Field {
+                            id: timeout
+                            objectName: "expertTimeout"
+                            Accessible.name: timeoutLabel.text
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            inputMethodHints: Qt.ImhDigitsOnly
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        color: !team.available || sheet.rejectedInput ? Theme.attention : Theme.secondary
+                        textFormat: Text.PlainText; wrapMode: Text.Wrap
+                        text: !team.available ? qsTr("Use an idle chat with full access, at least two agents and one level of delegation.")
+                              : sheet.rejectedInput ? qsTr("Check the expert name, paths and limits.")
+                              : qsTr("The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.")
+                    }
+                }
+            }
+        }
+        footer: RowLayout {
+            spacing: Theme.spaceSmall
+            ActionButton {
+                Layout.leftMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
+                text: sheet.editing && team.jobs.length ? qsTranslate("PathDialog", "Back")
+                                                       : qsTranslate("GoalEditor", "Close")
+                compactFace: true
+                onClicked: {
+                    if (sheet.editing && team.jobs.length) {
+                        sheet.editing = false
+                        form.scrollToStart()
+                    } else sheet.close()
+                }
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+                objectName: "submitExpert"
+                Layout.rightMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
+                Layout.maximumWidth: sheet.width - 2 * Theme.dialogPadding - 90
+                text: !sheet.editing ? qsTr("New assignment")
+                      : arm.checked ? qsTr("Arm check") : qsTr("Start expert")
+                compactFace: true; primary: true
+                enabled: !sheet.editing || sheet.valid
+                onClicked: sheet.editing ? sheet.submit() : sheet.edit(null)
+            }
+        }
+    }
+}
