@@ -18414,12 +18414,15 @@ frame below the entry stack pointer that the text's operations read as a
 number only as a signed one (a signed comparison, a sign extension, a signed
 division or an arithmetic shift, of its value or of one stored in it) and
 never as an unsigned one is declared signed, `int32_t local_10;`, and read
-without a cast, `while (local_10 < (int32_t)local_1c)`, as the source's
-`int` is: a compiler compares such a variable where it lies, where a cast
-first loads it. A parameter the function keeps in such a slot is declared
-signed in the heading, as the slot; one passed on the stack keeps its type. The text checker
-(`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
-slot's type.
+without a cast, `while (local_10 < local_1c)`, as the source's `int` is: a
+compiler compares such a variable where it lies, where a cast first loads
+it. A parameter the function keeps in such a slot is declared signed in the
+heading, as the slot; one passed on the stack keeps its type. An unsigned
+operation on a value made of such a variable casts it first, as C's
+conversions require, `(uint32_t)(local_c - 0x30) <= 9`, and the text's
+arithmetic wraps as the machine's does: the text checker
+(`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
+reads such a declaration as the slot's type.
 
 What an address of the image is counted from is an index into what lies
 there, and a number whatever is read through it: an address the code names

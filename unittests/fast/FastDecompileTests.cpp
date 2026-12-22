@@ -7369,6 +7369,53 @@ TEST(FastDecompile, AVariableOnlyReadAsASignedNumberIsDeclaredSigned) {
   Has("mixed", "    if ((int32_t)local_c > 0x7f || local_c >= 0x40) {\n");
 }
 
+// An unsigned operation on a value made of a variable declared signed casts
+// the value first, as C converts it, and a byte declared signed is promoted
+// as C promotes it:
+//   digit: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          mov -0x14(%rbp), %eax; mov %eax, -4(%rbp); cmpl $0, -4(%rbp);
+//          jns 1f; mov $-1, %eax; jmp 2f; 1: mov -4(%rbp), %eax;
+//          sub $0x30, %eax; cmp $9, %eax; setbe %al; movzbl %al, %eax;
+//          2: pop %rbp; ret
+//   small: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, %eax;
+//          mov %al, -0x14(%rbp); movzbl -0x14(%rbp), %eax; mov %al, -1(%rbp);
+//          cmpb $0, -1(%rbp); jns 1f; cmpb $0x80, -1(%rbp); sete %al;
+//          movzbl %al, %eax; jmp 2f; 1: movsbl -1(%rbp), %eax; add $1, %eax;
+//          2: pop %rbp; ret
+TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
+  static constexpr uint8_t Code[] = {
+      0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0x8b,
+      0x45, 0xec, 0x89, 0x45, 0xfc, 0x83, 0x7d, 0xfc, 0x00, 0x79, 0x07, 0xb8,
+      0xff, 0xff, 0xff, 0xff, 0xeb, 0x0f, 0x8b, 0x45, 0xfc, 0x83, 0xe8, 0x30,
+      0x83, 0xf8, 0x09, 0x0f, 0x96, 0xc0, 0x0f, 0xb6, 0xc0, 0x5d, 0xc3, 0x90,
+      0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5, 0x89, 0xf8, 0x88, 0x45,
+      0xec, 0x0f, 0xb6, 0x45, 0xec, 0x88, 0x45, 0xff, 0x80, 0x7d, 0xff, 0x00,
+      0x79, 0x0c, 0x80, 0x7d, 0xff, 0x80, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0,
+      0xeb, 0x07, 0x0f, 0xbe, 0x45, 0xff, 0x83, 0xc0, 0x01, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "digit"}, {0x401030, "small"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("digit", "    int32_t local_c;\n");
+  Has("digit", "    return (uint32_t)(local_c - 0x30) <= 9;\n");
+  Has("small", "uint32_t small(int8_t local_1c /* rdi */)\n");
+  Has("small", "    int8_t local_9;\n");
+  Has("small", "        return (uint8_t)local_9 == 0x80;\n");
+  Has("small", "    return (uint32_t)(local_9 + 1);\n");
+}
+
 // A routine of the library declares some of its parameters pointers: a
 // pointer read from memory is passed to one as a pointer read, as C passes
 // a pointer field, `strcmp(local_10, *(void **)local_18)`. A number the
