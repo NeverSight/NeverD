@@ -602,7 +602,7 @@ if(NEVERD_EMULATION_BACKEND_UNICORN)
       ${_unicorn_test_options})
     target_link_libraries(NeverDUnicornDeadlineTests PRIVATE unicorn pthread)
     target_link_options(NeverDUnicornDeadlineTests PRIVATE
-      "-Wl,--wrap=pthread_create")
+      "-Wl,--wrap=pthread_cond_signal")
     add_test(NAME UnicornDeadline.BeforeEntry COMMAND NeverDUnicornDeadlineTests)
     set_tests_properties(UnicornDeadline.BeforeEntry PROPERTIES
       LABELS NeverDUnicornDeadlineTests TIMEOUT 15)
