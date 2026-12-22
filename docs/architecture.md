@@ -17447,7 +17447,10 @@ words, and of a function of the image, which takes a word it reads before it
 stores to it on some path from its start (`BlockBody::IncomingRead`), as it
 takes a register it reads before it writes it. A word it stores to first is
 room it uses, as the slots Go spills its register arguments to; a function
-that takes the address of one takes none. Each word is as wide as the
+that takes the address of one takes none. A return lets an address out only
+in a register its caller reads, a result or one the call keeps: a work
+register the stack pointer was moved through lets none out. Each word is as
+wide as the
 function reads it (`ArgumentShape::StackWidths`), and a call passes a word
 its block stored at least that wide as it was stored, so the store is the
 call's. A function that leaves for another by a jump takes, of what that one

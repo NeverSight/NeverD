@@ -246,6 +246,40 @@ TEST(FastRISCV, AFunctionNamesTheStackWordsItReads) {
   EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
 }
 
+// A stack pointer moved through a work register leaves the address it
+// comes back to in that register at the return, where the caller reads
+// nothing of it: no address of the words passed on the stack gets out.
+TEST(FastRISCV, AWorkRegisterLeftWithTheEntryStackPointerHidesNoStackWord) {
+  constexpr uint32_t Words[] = {
+      0xff010293, // 0x401000 scratch: addi t0, sp, -16
+      0x00028113, //   mv sp, t0
+      0x01012503, //   lw a0, 16(sp)
+      0x00b5053b, //   addw a0, a0, a1
+      0x01010293, //   addi t0, sp, 16
+      0x00028113, //   mv sp, t0
+      0x00008067, //   ret
+  };
+  std::vector<uint8_t> Code;
+  for (uint32_t Word : Words)
+    for (unsigned K = 0; K < 4; ++K)
+      Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
+  BinaryImage Image;
+  Image.Arch = Arch::RISCV64D;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "scratch"}});
+  EXPECT_NE(Out.find("scratch(uint64_t a0, uint32_t a1, uint32_t stack_0)"),
+            std::string::npos)
+      << Out;
+}
+
 TEST(FastRISCV, ReturnsThroughTheLinkRegister) {
   const std::string Function = functionText(decompile(), "add_one");
   EXPECT_NE(Function.find("add_one(uint32_t a0)"), std::string::npos)

@@ -16794,7 +16794,9 @@ such a call of something that never returns, a computed jump named
 without the machine's mask, a jump table read from memory the loader leaves
 alone and two that are refused because the image or the loader can change
 them, a variadic function whose saved registers end where its stack
-arguments begin, and a jump to a stub that is no function of the list; and
+arguments begin, a jump to a stub that is no function of the list, and a
+stack word named although a work register the stack pointer was moved
+through holds its address at the return; and
 on an image of 32-bit RISC-V code, registers written at their own width, a
 table of offsets as wide as an address, the same variadic save area, a call
 that leaves out the padding before an argument of two registers, and one that

@@ -1964,11 +1964,27 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
       if (!Transfers || K != Pointer)
         Value(Operands[K]);
   }
-  // A register that carries such an address out of a block.
-  for (const CellValue &Out : Body.Outs)
-    if (Out.Cell != Registers.StackPointer &&
-        Out.Cell != Registers.FramePointer)
-      Value(Out.V);
+  // A register that carries such an address out of a block; out of one
+  // that returns, only one the caller reads: a result, or a register the
+  // call keeps.
+  const auto ReadAfterReturn = [&](uint32_t Cell) {
+    return Cell == Registers.IntegerResult ||
+           Cell == Registers.IntegerResultHigh ||
+           Cell == Registers.FloatResult || Cell == Registers.ResultAddress ||
+           (Cell < Registers.CallPreserved.size() &&
+            Registers.CallPreserved[Cell]);
+  };
+  for (uint32_t Id = 0; Id < Body.Blocks.size(); ++Id) {
+    const llvm::ArrayRef<Statement> Statements =
+        Body.statements(Body.Blocks[Id]);
+    const bool Returns =
+        !Statements.empty() && Statements.back().Kind == StatementKind::Return;
+    for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
+      if (Out.Cell != Registers.StackPointer &&
+          Out.Cell != Registers.FramePointer &&
+          (!Returns || ReadAfterReturn(Out.Cell)))
+        Value(Out.V);
+  }
   if (InRoom)
     Words = static_cast<unsigned>(32 - llvm::countl_zero(Taken));
   if (Widths) {
