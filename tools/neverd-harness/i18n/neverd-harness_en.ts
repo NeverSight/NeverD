@@ -1065,6 +1065,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>Quote in a new chat</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>No draft created. Reopen the preview when the chat is idle.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>Draft preview · %1 messages omitted</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>Create draft</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>Reply omitted · review the original</translation>
     </message>

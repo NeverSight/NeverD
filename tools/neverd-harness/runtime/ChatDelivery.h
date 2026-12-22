@@ -22,6 +22,11 @@ public:
   static std::optional<ChatDelivery> parse(QStringView prompt);
   Kind kind() const { return Format; }
   bool active() const { return Format != Kind::None; }
+  // Only an explicit range fixing every value qualifies. A schema or
+  // additional CSV columns can require an arbitrary computation.
+  bool fixedSequence() const {
+    return Sequence && !Schema && (Format != Kind::Csv || Columns == 1);
+  }
   bool accepts(const QString &text) const;
 
 private:

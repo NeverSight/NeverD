@@ -250,6 +250,7 @@ QJsonValue WorkspaceClient::request(const QString &name, const QJsonArray &args,
     ShowEvidence = true;
   if (name == "createSideChat" || name == "createSideChatFromSelection" ||
       name == "selectSideChat" || name == "branchFromMessage" ||
+      (name == "createPublicDraft" && args.at(0).toBool()) ||
       (name == "prepareReplyRecovery" && args.at(2).toBool()))
     ShowChat = true;
   // Main drafts are optimistic; side chats use an ordered round trip.

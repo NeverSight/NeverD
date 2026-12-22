@@ -1065,6 +1065,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>Citer dans une nouvelle discussion</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>Seul le texte sélectionné est placé dans un brouillon non envoyé. Les pièces jointes, raisonnements, actions et autorisations ne sont pas copiés.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>Aucun brouillon créé. Rouvrez l’aperçu quand la discussion est inactive.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>Aperçu du brouillon · %1 messages omis</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>Créer le brouillon</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>Réponse omise · consulter l’original</translation>
     </message>

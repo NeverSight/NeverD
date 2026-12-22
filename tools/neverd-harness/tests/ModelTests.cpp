@@ -9833,6 +9833,98 @@ private slots:
     QVERIFY(large && !large->accepts("[-2147483648]"));
   }
 
+  void sequenceFirstEffort_data() {
+    QTest::addColumn<ModelProfile>("profile");
+    QTest::addColumn<QString>("spec");
+    QTest::addColumn<QString>("expected");
+    ModelProfile p;
+    p.Model = "morph-dsv41flash-1214";
+    p.BaseUrl = "https://api.morphllm.com/v1";
+    p.OutputTokens = 128;
+    const QString range = R"({"format":"json","range":{"from":-7,"to":1}})";
+    auto row = [&](const char *id, const QString &spec, const QString &level) {
+      QTest::newRow(id) << p << spec << level;
+    };
+    row("morph-json", range, "none");
+    row("fields",
+        R"({"format":"fields","separator":" / ","range":{"from":5,"to":1,"omit":[4]}})",
+        "none");
+    row("csv", R"({"format":"csv","columns":1,"range":{"from":1,"to":3}})",
+        "none");
+    row("extra-column",
+        R"({"format":"csv","columns":2,"range":{"from":1,"to":3}})", "");
+    row("schema", R"({"format":"json","schema":{"type":"array"}})", "");
+    row("extra-schema",
+        R"({"format":"json","schema":{"type":"array"},"range":{"from":1,"to":3}})",
+        "");
+    p.ReasoningEffort = "high";
+    row("manual", range, "high");
+    p.ReasoningEffort.clear();
+    p.OutputTokens = 129;
+    row("larger", range, "");
+    p.OutputTokens = 128;
+    p.BaseUrl = "https://api.morphllm.com/v1/other";
+    row("other-path", range, "");
+    p.BaseUrl = "https://gateway.example.com/v1";
+    p.Model = "deepseek-v4-flash";
+    p.Capabilities = {{"owned_by", "deepseek"}};
+    row("alias", range, "");
+    p.BaseUrl = "https://api.deepseek.com";
+    p.Protocol = ModelProtocol::ChatCompletions;
+    row("native-chat", range, "off");
+    p.ReasoningEffort = "high";
+    row("manual-chat", range, "high");
+    p.ReasoningEffort.clear();
+    p.BaseUrl += "/anthropic";
+    p.Model = "deepseek-v4-pro";
+    p.Protocol = ModelProtocol::Messages;
+    row("native-messages", range, "off");
+  }
+
+  void sequenceFirstEffort() {
+    QFETCH(ModelProfile, profile);
+    QFETCH(QString, spec);
+    QFETCH(QString, expected);
+    const QString request =
+        "```neverd-output\n" + spec + "\n```\n出力してください。";
+    const auto contract = ChatDelivery::parse(request);
+    QVERIFY(contract && contract->active());
+    HarnessLoop loop("p", "s", profile, "", std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    loop.Delivery = *contract;
+    loop.tools().setAccess(ToolAccess::ChatOnly);
+    QJsonObject audit;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      const auto kind = event["kind"].toString();
+      if (kind == "model_request")
+        audit = event;
+      return !kind.endsWith("_request");
+    };
+    loop.start("system", request, {});
+    QTRY_VERIFY(!loop.running());
+    QCOMPARE(loop.steps(), 1);
+    QCOMPARE(audit["profile"].toObject(), profile.toJson());
+    const auto wire = audit["request"].toObject();
+    QVERIFY(!wire.contains("tools"));
+    const auto key = profile.Protocol == ModelProtocol::Responses
+                         ? "max_output_tokens"
+                         : "max_tokens";
+    QCOMPARE(wire[key].toInt(), profile.OutputTokens);
+    const auto effort = audit["effort"].toObject();
+    const bool tight = expected == "off" || expected == "none";
+    QCOMPARE(effort["reason"] == "sequence", tight);
+    if (!expected.isEmpty())
+      QCOMPARE(effort["level"].toString(), expected);
+    if (expected == "off")
+      QCOMPARE(wire["thinking"].toObject()["type"].toString(), "disabled");
+    else if (expected == "none")
+      QCOMPARE(wire["reasoning"].toObject()["effort"].toString(), "none");
+    else {
+      QVERIFY(wire["thinking"].toObject()["type"] != "disabled");
+      QVERIFY(wire["reasoning"].toObject()["effort"] != "none");
+    }
+  }
+
   void compactedAnswerEffort_data() {
     QTest::addColumn<ModelProfile>("profile");
     QTest::addColumn<QString>("prompt");

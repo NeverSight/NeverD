@@ -254,7 +254,20 @@ def policy_report(rows, policies, trials):
         cache_bands = {}
         for band in ("cold", "hit", "unknown"):
             bucket = [r for r in group if arena.cache_band(r) == band]
+            attempts = [p for r in bucket for p in r["posts"]]
+            counted = sum(
+                p["input"] + p["output"] for p in attempts if p.get("receipt")
+            )
+            correct = sum(r["passed"] and not r["manual"] for r in bucket)
+            complete = all(
+                not r["unknown"] and not r["pending"] and r["requests"] == len(r["posts"])
+                for r in bucket
+            ) and all(p.get("receipt") for p in attempts)
             cache_bands[band] = dict(
+                kinds=dict(Counter(p["kind"] for p in attempts)),
+                failed=sum(bool(p.get("failed")) for p in attempts),
+                knownTokens=counted,
+                tokensPerQualified=counted / correct if correct and complete else None,
                 trials=len(bucket),
                 qualified=sum(r["passed"] for r in bucket),
                 requests=sum(r["requests"] for r in bucket),
