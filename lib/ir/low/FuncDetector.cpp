@@ -1994,7 +1994,7 @@ void FuncDetector::scanCallTargets(
   // decoder found.
   const bool SweepWithoutDetail =
       Img.Arch == Arch::X86 || Img.Arch == Arch::X64 || isPowerPC(Img.Arch) ||
-      isRISCV(Img.Arch) || isSPARC(Img.Arch);
+      isRISCV(Img.Arch) || isSPARC(Img.Arch) || isXtensa(Img.Arch);
   const bool PreviousDetail = Dec.detailEnabled();
   const bool PreviousText = Dec.textEnabled();
   if (SweepWithoutDetail) {

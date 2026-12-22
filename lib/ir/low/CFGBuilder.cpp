@@ -3040,6 +3040,7 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
         liftX86LinuxXstateFixup(Img, Cur, Rec.Size, Rec.Ops);
       }
       classifyInsn(Rec);
+      foldXtensaLiteralRead(Img, Rec);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)

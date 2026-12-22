@@ -1504,6 +1504,10 @@ private:
   /// %o7, %reg, %reg`, is lifted as that addition after the call's delay
   /// slot (CFGBuilderSPARCGetPc.cpp).
   void rewriteSPARCGetPcThunkCall(const BinaryImage &Img, InsnRecord &Rec);
+  /// An Xtensa L32R of a literal that no relocation writes and nothing can
+  /// change, in an image that runs where it was linked, is lifted as the
+  /// constant the literal holds (CFGBuilderXtensaLiterals.cpp).
+  void foldXtensaLiteralRead(const BinaryImage &Img, InsnRecord &Rec);
   /// A direct call into one of the Go routines that run in their caller's
   /// place, Duff's device and the register argument transfers, is lifted as
   /// that routine's body from the entry to its return (goInlinedRoutineBody):

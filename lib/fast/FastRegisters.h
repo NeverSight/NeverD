@@ -133,6 +133,11 @@ struct RegisterModel {
   uint32_t StackPointer = 0;
   /// The cell the convention keeps a frame address in, or UINT32_MAX.
   uint32_t FramePointer = UINT32_MAX;
+  /// The cell that keeps the stack pointer the caller had while the
+  /// function runs, to give it back at the return, as Xtensa's register
+  /// window does: what it holds is no address the function lets out.
+  /// UINT32_MAX where none does.
+  uint32_t CallerStackPointer = UINT32_MAX;
   /// The cell a call leaves its return address in, or UINT32_MAX where a
   /// call puts it on the stack, at the stack pointer the callee starts
   /// with.
@@ -611,6 +616,7 @@ unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
                                  unsigned Size);
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
 RegisterModel sparcRegisterModel(const BinaryImage &Image);
+RegisterModel xtensaRegisterModel(const BinaryImage &Image);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,

@@ -17099,7 +17099,8 @@ state transport.
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
 linked ELF, PE or Mach-O image for x86, x86-64, ARM (including Thumb) and
-AArch64. They also read linked MIPS, PowerPC, RISC-V and SPARC ELF images. Mapped
+AArch64. They also read linked MIPS, PowerPC, RISC-V, SPARC and Xtensa ELF
+images. Mapped
 raw x86 and ARM code uses the platform identified or selected at load time.
 For a relocatable object, the loader supplies the mapped sections and
 relocation evidence. An unresolved instruction operand affects its own
@@ -17129,7 +17130,7 @@ it answers as the ordinary scan of every relocation does:
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -17256,7 +17257,9 @@ stack protector's value is: an address of a memory address space on x86,
 a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
 below what the thread's register holds on PowerPC and past what `%g7` holds
 on SPARC. A call of GCC's SPARC get-PC helper adds the address of the call
-to the register it names, as the helper does. A RISC-V jump
+to the register it names, as the helper does. ARM, 32-bit PowerPC and
+Xtensa keep constants among their instructions: a read of one the image
+never changes is the constant. A RISC-V jump
 through a register goes to the address without its lowest bit, and so does an
 ARM one; the statement keeps the masked value, and the text and the matching
 of forms look through the mask.
@@ -17449,8 +17452,9 @@ takes a register it reads before it writes it. A word it stores to first is
 room it uses, as the slots Go spills its register arguments to; a function
 that takes the address of one takes none. A return lets an address out only
 in a register its caller reads, a result or one the call keeps: a work
-register the stack pointer was moved through lets none out. Each word is as
-wide as the
+register the stack pointer was moved through lets none out, nor does the
+cell Xtensa's window keeps the caller's stack pointer in
+(`RegisterModel::CallerStackPointer`). Each word is as wide as the
 function reads it (`ArgumentShape::StackWidths`), and a call passes a word
 its block stored at least that wide as it was stored, so the store is the
 call's. A function that leaves for another by a jump takes, of what that one

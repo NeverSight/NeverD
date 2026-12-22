@@ -31,6 +31,9 @@ NEVERD_INTEGER_MEMORY_INTRINSIC(PPCBarrier, 18003, "neverd_ppc_barrier")
 // SPARC's MEMBAR, its seven mask bits the selector; STBAR is MEMBAR
 // #StoreStore. Appended after the last number the enumeration gives.
 NEVERD_INTEGER_MEMORY_INTRINSIC(SPARCBarrier, 18123, "neverd_sparc_barrier")
+// Xtensa's MEMW and EXTW and its synchronizations, the selector naming the
+// instruction (integer_memory::XtensaBarrierNames).
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaBarrier, 18124, "neverd_xtensa_barrier")
 
 NEVERD_RISCV_ATOMIC(0, Add, "amoadd")
 NEVERD_RISCV_ATOMIC(1, Swap, "amoswap")

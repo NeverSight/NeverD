@@ -1982,6 +1982,7 @@ unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
     for (const CellValue &Out : Body.outs(Body.Blocks[Id]))
       if (Out.Cell != Registers.StackPointer &&
           Out.Cell != Registers.FramePointer &&
+          Out.Cell != Registers.CallerStackPointer &&
           (!Returns || ReadAfterReturn(Out.Cell)))
         Value(Out.V);
   }

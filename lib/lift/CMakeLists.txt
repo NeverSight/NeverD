@@ -10,6 +10,7 @@ add_neverd_component_library(NeverDLift
   RISCV/RISCVLifter.cpp
   PowerPC/PowerPCLifter.cpp
   SPARC/SPARCLifter.cpp
+  Xtensa/XtensaLifter.cpp
   MIPS/MIPSLifter.cpp
   MIPS/MIPSLiftR6.cpp
   MIPS/MIPSLiftSystem.cpp

@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 98e741cc7d7c3a4a045d5fbe9917f8a40f4e2ae65a4188121fbaa654383f3f93 -->
+<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
 
 <div align="center">
 
@@ -68,11 +68,12 @@ Gli altri target hanno ciascuno una propria guida:
 | **RISC-V** ELF, UEFI PE | Sperimentale. ELF supporta RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. Le immagini EFI collegate per RV32 e RV64 usano l'ABI per gli interi con M, A, C e Zicsr. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Sperimentale. PPC32 System V e PPC64 ELFv1 / ELFv2, big-endian e little-endian: un sottoinsieme di istruzioni intere scalari, le istruzioni con prefisso di POWER10 e parte di VMX. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Sperimentale. SPARC32 (V8, V8+) e SPARC64 (V9), big-endian: un sottoinsieme di istruzioni intere con delay slot, finestre di registri, import PLT e codice indipendente dalla posizione di GCC. | [SPARC](../sparc.md) |
+| **Xtensa** ELF | Sperimentale. Codice little-endian ESP32 ed ESP8266 con le ABI a finestre e CALL0: un sottoinsieme di istruzioni intere con finestre di registri, literal pool e cicli a overhead zero. | [Xtensa](../xtensa.md) |
 | **EVM** | Tutti i 150 opcode assegnati fino a Fusaka → LLVM `i256`, C23 `_BitInt(256)` e Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmi ELF v0–v4 → LLVM, C11 portabile e Rust sicuro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` sperimentale: APK, DEX e smali → Java; IPA, `.app` e Mach-O → C, Objective-C e Swift; report JSON. | [Panoramica](mobile.md), [Android](android.md), [iOS](ios.md) |
 
-RISC-V, PowerPC e SPARC supportano il lifting rigoroso, il recupero del CFG e l’output in C strutturato e LLVM; la riscrittura nativa non è ancora disponibile per questi target.
+RISC-V, PowerPC, SPARC e Xtensa supportano il lifting rigoroso, il recupero del CFG e l’output in C strutturato e LLVM; la riscrittura nativa non è ancora disponibile per questi target.
 
 <!-- i18n-section: how-it-works -->
 

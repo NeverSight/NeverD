@@ -159,9 +159,69 @@ TargetRegInfo sparcInfo(Arch A) {
   return Info;
 }
 
+// Xtensa: a0-a15 as the current window names them, a1 the stack pointer.
+// Under the windowed ABI a call rotates the window by eight, so its
+// caller's a10-a15 carry the arguments, a10 and a11 bring back the result,
+// a8 takes the return address and a0-a7 stay; a7 keeps the frame. Under
+// CALL0 the arguments go in a2-a7, a0 takes the return address and the
+// callee keeps a12-a15, a15 holding the frame.
+constexpr auto XtensaWindowArgs = registers<10, 6>();
+constexpr uint64_t XtensaWindowKept[] = {gpr(0), gpr(2), gpr(3), gpr(4),
+                                         gpr(5), gpr(6), gpr(7)};
+constexpr auto XtensaCall0Args = registers<2, 6>();
+constexpr auto XtensaCall0Kept = registers<12, 4>();
+constexpr const char *XtensaNames[] = {"a0",  "a1",  "a2",  "a3", "a4",  "a5",
+                                       "a6",  "a7",  "a8",  "a9", "a10", "a11",
+                                       "a12", "a13", "a14", "a15"};
+constexpr const char *XtensaCallerNames[] = {
+    "caller_a0", "caller_a1", "caller_a2", "caller_a3",
+    "caller_a4", "caller_a5", "caller_a6", "caller_a7"};
+const char *xtensaName(uint64_t Off, uint16_t) {
+  using namespace integerreg::xtensa;
+  if (Off == integerreg::PC)
+    return "pc";
+  if (Off == SAR)
+    return "sar";
+  if (Off == LBEG)
+    return "lbeg";
+  if (Off == LEND)
+    return "lend";
+  if (Off == LCOUNT)
+    return "lcount";
+  if (Off >= Caller && Off < CallerEnd && (Off - Caller) % 8 == 0)
+    return XtensaCallerNames[(Off - Caller) / 8];
+  return Off >= gpr(0) && Off < gpr(16) && Off % 8 == 0
+             ? XtensaNames[Off / 8 - 1]
+             : "unknown";
+}
+
+TargetRegInfo xtensaInfo(Arch A) {
+  const bool Windowed = A == Arch::XTENSA;
+  TargetRegInfo Info;
+  Info.TheArch = A;
+  Info.FullRegWidth = Info.PointerSize = 4;
+  Info.MinInsnAlign = 1;
+  Info.IntParamRegs = Windowed ? llvm::ArrayRef<uint64_t>(XtensaWindowArgs)
+                               : llvm::ArrayRef<uint64_t>(XtensaCall0Args);
+  Info.IntReturnRegs = Info.IntParamRegs.take_front(2);
+  Info.IntReturnReg = Info.IntReturnRegs[0];
+  Info.IntReturnReg2 = Info.IntReturnRegs[1];
+  Info.StackPointer = gpr(1);
+  Info.FramePointer = gpr(Windowed ? 7 : 15);
+  Info.ProgramCounter = integerreg::PC;
+  Info.LinkRegister = gpr(Windowed ? 8 : 0);
+  Info.CalleeSaveRegs = Windowed ? llvm::ArrayRef<uint64_t>(XtensaWindowKept)
+                                 : llvm::ArrayRef<uint64_t>(XtensaCall0Kept);
+  Info.GeneralRegs = llvm::ArrayRef(GPRs).take_front(16);
+  Info.GetRegName = xtensaName;
+  return Info;
+}
+
 TargetRegInfo integerInfo(Arch A) {
   if (isSPARC(A))
     return sparcInfo(A);
+  if (isXtensa(A))
+    return xtensaInfo(A);
   TargetRegInfo Info;
   const bool RV = isRISCV(A);
   Info.TheArch = A;

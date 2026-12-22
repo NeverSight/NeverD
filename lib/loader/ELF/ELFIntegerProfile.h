@@ -16,6 +16,7 @@
 #include "neverd/lift/RISCV/RISCVProfile.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Error.h"
 
 #include <optional>
@@ -60,6 +61,10 @@ struct SPARCPLTTable {
   uint64_t Count = 0;
 };
 llvm::Expected<SPARCPLTTable> readSPARCPLTTable(const BinaryImage &Image);
+/// The Xtensa ABI that the `.xtensa.info` section \p Info names, or that
+/// the first bytes of the image's functions show where it names none.
+llvm::Expected<Arch> xtensaABI(std::optional<llvm::StringRef> Info,
+                               llvm::ArrayRef<uint8_t> FunctionFirstBytes);
 llvm::Error readSPARCLinkage(BinaryImage &Image, const SPARCPLTTable &Table);
 } // namespace elf_loader
 } // namespace neverd

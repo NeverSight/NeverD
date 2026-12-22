@@ -42,5 +42,18 @@ constexpr uint64_t ICC = Y + 8;
 constexpr uint64_t XCC = ICC + 4;
 constexpr uint64_t N = 0, Z = 1, V = 2, C = 3;
 } // namespace sparc
+namespace xtensa {
+/// The shift amount register, and the zero-overhead loop's registers.
+constexpr uint64_t SAR = PC + 8;
+constexpr uint64_t LBEG = SAR + 8;
+constexpr uint64_t LEND = LBEG + 8;
+constexpr uint64_t LCOUNT = LEND + 8;
+/// The caller's a0-a7, a slot each, while a windowed call's callee runs:
+/// the callee's window keeps them out of its sight, and `retw` shows them
+/// again.
+constexpr uint64_t Caller = LCOUNT + 8;
+constexpr uint64_t caller(unsigned Index) { return Caller + 8 * Index; }
+constexpr uint64_t CallerEnd = Caller + 8 * 8;
+} // namespace xtensa
 } // namespace neverd::integerreg
 #endif // NEVERD_LIFT_INTEGERREGISTERS_H

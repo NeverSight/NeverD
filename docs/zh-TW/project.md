@@ -1,6 +1,6 @@
 **語言**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 98e741cc7d7c3a4a045d5fbe9917f8a40f4e2ae65a4188121fbaa654383f3f93 -->
+<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
 
 <div align="center">
 
@@ -68,11 +68,12 @@ NeverD 是一款針對原生程式與智慧合約的分析與反編譯引擎，�
 | **RISC-V** ELF, UEFI PE | 實驗性。ELF 支援小端序 RV32（ILP32、ILP32D）與 RV64（LP64、LP64D），支援 M、A、C 擴充，以及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 與 Zicsr 功能。 已連結的 RV32 與 RV64 EFI 映像使用整數 ABI，支援 M、A、C 與 Zicsr 擴充。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 實驗性。PPC32 System V 與 PPC64 ELFv1 / ELFv2，大小端序皆支援：純量整數子集、POWER10 前綴指令，以及部分 VMX。 | [RISC-V 與 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 實驗性。SPARC32（V8、V8+）與 SPARC64（V9），大端序：整數子集，支援延遲槽、暫存器視窗、PLT 匯入以及 GCC 位置無關程式碼。 | [SPARC](../sparc.md) |
+| **Xtensa** ELF | 實驗性。視窗 ABI 與 CALL0 ABI 下的小端序 ESP32 與 ESP8266 程式碼：整數子集，支援暫存器視窗、常值池以及零額外負擔迴圈。 | [Xtensa](../xtensa.md) |
 | **EVM** | 截至 Fusaka 的全部 150 個已指派操作碼 → LLVM `i256`、C23 `_BitInt(256)` 與 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程式 → LLVM、可攜式 C11 與安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 實驗性的 `neverd mobile`：APK、DEX 與 smali → Java；IPA、`.app` 與 Mach-O → C、Objective-C 與 Swift；JSON 報告。 | [概覽](mobile.md)、[Android](android.md)、[iOS](ios.md) |
 
-RISC-V、PowerPC 與 SPARC 支援嚴格提升、CFG 還原，以及結構化 C 與 LLVM 輸出，但暫不支援原生重寫。
+RISC-V、PowerPC、SPARC 與 Xtensa 支援嚴格提升、CFG 還原，以及結構化 C 與 LLVM 輸出，但暫不支援原生重寫。
 
 <!-- i18n-section: how-it-works -->
 

@@ -26,6 +26,7 @@
 
 #include <capstone/capstone.h>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -498,6 +499,10 @@ private:
   ThumbITState ThumbState;
   /// The handle decodes Thumb.
   bool ThumbIT = false;
+  /// The address past the last instruction of each Xtensa zero-overhead
+  /// loop whose LOOP instruction has been lifted, with the address of the
+  /// loop's first; InvalidVA where two loops end there.
+  std::map<va_t, va_t> XtensaLoopEnds;
 
   std::unique_ptr<X86Lifter> X86;
   // A proven Xen transition delimits a code32 prefix in a long-mode image.

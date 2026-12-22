@@ -17,6 +17,7 @@
 #include "neverd/Common.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 
+#include <iterator>
 #include <optional>
 
 namespace neverd::integer_memory {
@@ -48,6 +49,11 @@ struct Form {
            OutputBytes == (inputs() ? RegisterBytes : 0);
   }
 };
+/// The Xtensa instructions Intrinsic::XtensaBarrier stands for, by its
+/// selector: MEMW and EXTW order memory and external effects, the others
+/// synchronize the processor's pipeline.
+inline constexpr const char *XtensaBarrierNames[] = {"memw",  "extw",  "isync",
+                                                     "rsync", "esync", "dsync"};
 constexpr bool owns(Intrinsic Id) {
   switch (Id) {
 #define NEVERD_INTEGER_MEMORY_INTRINSIC(Name, Value, CName)                    \
@@ -64,6 +70,9 @@ inline std::optional<Form> form(Arch A, Intrinsic Id, uint64_t Key) {
     return Form{O::Fence, "fence", 0};
   if (Id == Intrinsic::SPARCBarrier && isSPARC(A) && Key <= 0x7f)
     return Form{O::Fence, "membar", 0};
+  if (Id == Intrinsic::XtensaBarrier && isXtensa(A) &&
+      Key < std::size(XtensaBarrierNames))
+    return Form{O::Fence, XtensaBarrierNames[Key], 0};
   if (Id == Intrinsic::PPCBarrier && isPowerPC(A)) {
     switch (Key) {
 #define NEVERD_PPC_BARRIER(Word, Selector, Mnemonic)                           \

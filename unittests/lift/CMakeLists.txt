@@ -5,6 +5,7 @@ add_neverd_unittest(NeverDELFIntegerTargetTests
   PPC64ELFv2Tests.cpp
   RISCVPLTTests.cpp
   SPARCTests.cpp
+  XtensaTests.cpp
   LINK_COMPONENTS Pipeline BackendLLVM BackendC
   LINK_LIBS LLVMObjectYAML)
 

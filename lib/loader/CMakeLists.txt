@@ -144,6 +144,7 @@ add_neverd_component_library(NeverDLoader
   ELF/ELFPPC64Descriptors.cpp
   ELF/ELFPPC32Linkage.cpp
   ELF/ELFSPARCLinkage.cpp
+  ELF/ELFXtensaProfile.cpp
   ELF/ELFPPC64Entries.cpp
   ELF/ELFPPC64Linkage.cpp
   ELF/ELFMIPSProfile.cpp

@@ -819,11 +819,12 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         const auto Name = cNameOfSymbol(MF.Name, Img.Format, Img.Arch);
         if (libc::returnsDoubleWord(Name, TRI.PointerSize)) {
           WideRetCallees.insert(MF.Entry);
-          if ((isRISCV(Img.Arch) || isPowerPC(Img.Arch) || isSPARC(Img.Arch)) &&
+          if ((isRISCV(Img.Arch) || isPowerPC(Img.Arch) || isSPARC(Img.Arch) ||
+               isXtensa(Img.Arch)) &&
               isDoubleWordShift(Name))
             Shifts.insert(MF.Entry);
         } else if (isRISCV(Img.Arch) || isPowerPC(Img.Arch) ||
-                   isSPARC(Img.Arch)) {
+                   isSPARC(Img.Arch) || isXtensa(Img.Arch)) {
           const auto Order = archLittleEndian(Img.Arch)
                                  ? llvm::endianness::little
                                  : llvm::endianness::big;

@@ -10,6 +10,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastSPARCTests.cpp
   FastTextStoreTests.cpp
   FastX86Tests.cpp
+  FastXtensaTests.cpp
   FastX86WindowsTests.cpp
   LINK_COMPONENTS Fast
 )

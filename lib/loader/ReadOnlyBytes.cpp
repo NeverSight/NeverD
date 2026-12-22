@@ -365,6 +365,9 @@ bool supportedImmutableCodeImage(const BinaryImage &Image) {
   return supportedImage(Image) || supportedPEImage(Image) ||
          (Image.Format == BinaryFormat::ELF && !Image.IsRelocatable &&
           Image.Arch == Arch::ARM && Image.Bits == Bitness::Bits32) ||
+         // Xtensa keeps its literals among its code, as ARM does.
+         (Image.Format == BinaryFormat::ELF && !Image.IsRelocatable &&
+          isXtensa(Image.Arch)) ||
          // Bytes with no relocation record over them are the same in any link,
          // so an i386 object answers as well as a linked image does.
          (Image.Format == BinaryFormat::ELF && Image.Arch == Arch::X86 &&
@@ -621,8 +624,10 @@ bool supportsImmutableImageReads(const BinaryImage &Image) {
       (Image.MachOChainedFixupsAmbiguous ||
        (Image.MachOHasChainedFixups && Image.Bits != Bitness::Bits64)))
     return false;
+  // Little-endian machines only: the readers assemble their bytes so.
   return (Image.Bits == Bitness::Bits32 &&
-          (Image.Arch == Arch::X86 || Image.Arch == Arch::ARM)) ||
+          (Image.Arch == Arch::X86 || Image.Arch == Arch::ARM ||
+           isXtensa(Image.Arch))) ||
          (Image.Bits == Bitness::Bits64 &&
           (Image.Arch == Arch::X64 || Image.Arch == Arch::AArch64));
 }

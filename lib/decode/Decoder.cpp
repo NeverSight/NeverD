@@ -27,6 +27,7 @@
 #include "neverd/lift/RISCV/RISCVLifter.h"
 #include "neverd/lift/SPARC/SPARCLifter.h"
 #include "neverd/lift/X86/X86Lifter.h"
+#include "neverd/lift/Xtensa/XtensaLifter.h"
 #include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/Diagnostic.h"
@@ -54,7 +55,10 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
   const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
-  const va_t Alignment = HalfwordAligned ? sizeof(uint16_t) : sizeof(uint32_t);
+  // Xtensa's instructions of two and three bytes start at any byte.
+  const va_t Alignment = isXtensa(Target)  ? 1
+                         : HalfwordAligned ? sizeof(uint16_t)
+                                           : sizeof(uint32_t);
   const bool Wide =
       isRISCV64(Target) || isPowerPC64(Target) || Target == Arch::SPARC64;
   return (Alignment - 1) | (Wide ? 0 : ~va_t(UINT32_MAX));
@@ -82,6 +86,8 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return ppc::control(A, I);
   if (isSPARC(A))
     return sparc::control(A, I);
+  if (isXtensa(A))
+    return xtensa::control(A, I);
   return {};
 }
 
@@ -131,6 +137,7 @@ void Decoder::reset() {
   ThumbState.clearImage();
   ThumbState.resetHandle();
   ThumbIT = false;
+  XtensaLoopEnds.clear();
   X86.reset();
   X86Code32.reset();
   X86Code32Start = X86Code64Start = InvalidVA;
@@ -226,6 +233,15 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
       return false;
     CsArch = CS_ARCH_SPARC;
     CsMode = cs_mode(CS_MODE_BIG_ENDIAN | CS_MODE_V9);
+    break;
+  case Arch::XTENSA:
+  case Arch::XTENSACALL0:
+    // The ESP32 configuration decodes the core ISA with the windowed,
+    // density, loop and multiply options.
+    if (Mode != InstructionMode::Default)
+      return false;
+    CsArch = CS_ARCH_XTENSA;
+    CsMode = cs_mode(CS_MODE_LITTLE_ENDIAN | CS_MODE_XTENSA_ESP32);
     break;
   case Arch::MIPS32:
   case Arch::MIPS32EL:
@@ -327,7 +343,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   MIPS = std::move(NewMIPS);
   RISCV = {};
   InvalidInstructionAddressBits =
-      isRISCV(TheArch) || isPowerPC(TheArch) || isSPARC(TheArch)
+      isRISCV(TheArch) || isPowerPC(TheArch) || isSPARC(TheArch) ||
+              isXtensa(TheArch)
           ? integerInvalidAddressBits(TheArch, RISCV)
           : mipsInvalidAddressBits(TheArch, Mode);
   GoModule = nullptr;
@@ -473,7 +490,8 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   uint64_t PC = Addr;
   if (!cs_disasm_iter(Handle, &Bytes, &Len, &PC, InsnBuf))
     return 0;
-  if (InsnBuf->size == sizeof(uint16_t) && !RISCV.hasCompressed())
+  if (InsnBuf->size == sizeof(uint16_t) && isRISCV(TargetArch) &&
+      !RISCV.hasCompressed())
     return 0;
   if (InsnBuf->size == ppc::prefix::InstructionBytes && isPowerPC(TargetArch) &&
       (!isPowerPC64(TargetArch) || !ppc::prefix::fitsFetchBlock(Addr)))
@@ -609,7 +627,8 @@ template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
-    if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
+    if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
+        isXtensa(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
@@ -652,7 +671,8 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
+  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
+      isXtensa(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
@@ -727,6 +747,26 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     if (!sparc::lift(TargetArch, *Insn.Raw, Ops))
       throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
                                 Insn.Raw->op_str);
+  } else if (isXtensa(TargetArch) && Insn.Raw) {
+    // The last instruction of a loop whose LOOP came before it goes back
+    // to the loop's first; one that two loops end at is not read.
+    std::optional<va_t> LoopBegin;
+    if (const auto End = XtensaLoopEnds.find(Insn.Addr + Insn.Size);
+        End != XtensaLoopEnds.end()) {
+      if (End->second == InvalidVA)
+        throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
+                                  Insn.Raw->op_str);
+      LoopBegin = End->second;
+    }
+    if (!xtensa::lift(TargetArch, *Insn.Raw, Ops, LoopBegin))
+      throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
+                                Insn.Raw->op_str);
+    if (const auto Loop = xtensa::loopBounds(*Insn.Raw)) {
+      const auto [It, New] =
+          XtensaLoopEnds.try_emplace(Loop->second, Loop->first);
+      if (!New && It->second != Loop->first)
+        It->second = InvalidVA;
+    }
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -806,7 +846,8 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
     return ARMLifter::isReturn(Insn.Raw);
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
+  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
+      isXtensa(TargetArch))
     return integerControl(TargetArch, RISCV, *Insn.Raw).Opcode == NdOp::RETURN;
   return std::nullopt;
 }

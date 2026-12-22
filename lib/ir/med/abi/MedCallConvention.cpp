@@ -24,6 +24,7 @@ extern const CallArgumentConvention AAPCS64CallArguments;
       .TheArch = Arch::Name,                                                   \
       .Format = BinaryFormat::ELF,                                             \
       .ImportArgumentsFromPrototype = true,                                    \
+      .PairAlignedWideArguments = isXtensa(Arch::Name),                        \
       .IntegerParametersUseFullRegisters = true,                               \
       .ArgumentsFromCallSetup = true,                                          \
   };

@@ -15,6 +15,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/loader/ELF/PowerPCABI.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Object/ELFObjectFile.h"
@@ -23,6 +24,7 @@
 
 #include <cstring>
 #include <optional>
+#include <vector>
 
 namespace neverd::elf_loader {
 namespace {
@@ -170,6 +172,56 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
       return llvm::createStringError("elf: unsupported RISC-V ABI flags");
     if (ABI == EF_RISCV_FLOAT_ABI_DOUBLE)
       A = ELFT::Is64Bits ? Arch::RISCV64D : Arch::RISCV32D;
+  } else if (isXtensa(A)) {
+    if constexpr (ELFT::Endianness != llvm::endianness::little)
+      return llvm::createStringError("elf: unsupported big-endian Xtensa");
+    // The machine's configuration, and whether the sections hold Xtensa
+    // instructions and literals of their own.
+    constexpr uint32_t Known =
+        EF_XTENSA_MACH | EF_XTENSA_XT_INSN | EF_XTENSA_XT_LIT;
+    if (Header.e_flags & ~Known)
+      return llvm::createStringError("elf: unsupported Xtensa ABI flags");
+    auto Sections = File.sections();
+    if (!Sections)
+      return Sections.takeError();
+    std::optional<llvm::StringRef> Info;
+    std::vector<uint8_t> FirstBytes;
+    for (const auto &S : *Sections) {
+      auto Name = File.getSectionName(S);
+      if (Name && *Name == ".xtensa.info") {
+        auto Bytes = File.getSectionContents(S);
+        if (!Bytes)
+          return Bytes.takeError();
+        Info = llvm::toStringRef(*Bytes);
+      } else if (!Name) {
+        llvm::consumeError(Name.takeError());
+      }
+      if (S.sh_type != SHT_SYMTAB && S.sh_type != SHT_DYNSYM)
+        continue;
+      auto Symbols = File.symbols(&S);
+      if (!Symbols)
+        return Symbols.takeError();
+      for (const auto &Sym : *Symbols) {
+        if (Sym.getType() != STT_FUNC || Sym.st_shndx == SHN_UNDEF ||
+            Sym.st_shndx >= Sections->size())
+          continue;
+        const auto &Owner = (*Sections)[Sym.st_shndx];
+        if (!(Owner.sh_flags & SHF_EXECINSTR) || Owner.sh_type != SHT_PROGBITS)
+          continue;
+        const uint64_t Offset = Header.e_type == ET_REL
+                                    ? Sym.st_value
+                                    : Sym.st_value - Owner.sh_addr;
+        auto Bytes = File.getSectionContents(Owner);
+        if (!Bytes)
+          return Bytes.takeError();
+        if (Offset < Bytes->size())
+          FirstBytes.push_back((*Bytes)[Offset]);
+      }
+    }
+    auto Chosen = xtensaABI(Info, FirstBytes);
+    if (!Chosen)
+      return Chosen.takeError();
+    A = *Chosen;
   } else if (isSPARC(A)) {
     if constexpr (ELFT::Endianness != llvm::endianness::big)
       return llvm::createStringError("elf: unsupported little-endian SPARC");

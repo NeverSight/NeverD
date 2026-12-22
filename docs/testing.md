@@ -16865,7 +16865,13 @@ slot sets, V9's RETURN running its slot in the caller's window, a call of
 GCC's get-PC helper finding the GOT, whose slot shares a segment with the
 PLT entry the call of an import reaches, a call whose slot is `restore` read
 as a tail call, GCC's table of offsets in `.text` whose index the guard's
-delay slot scales, and a barrier kept.
+delay slot scales, and a barrier kept. `FastXtensaTests.cpp` covers an image
+of windowed Xtensa code: arguments a caller passes in `a10` and `a11` that
+the callee's `entry` reads as `a2` and `a3`, a result `retw` brings back in
+`a10`, a call through an address `l32r` reads among the code, loops of two-
+and three-byte instructions, a branch on an unsigned immediate,
+zero-overhead loops that go back from their last instruction, words passed
+on the stack under either ABI, and a barrier kept.
 `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
@@ -16982,7 +16988,7 @@ calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

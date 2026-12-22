@@ -374,6 +374,10 @@ constexpr bool isSPARC(Arch A) {
   return A == Arch::SPARC32 || A == Arch::SPARC64;
 }
 
+constexpr bool isXtensa(Arch A) {
+  return A == Arch::XTENSA || A == Arch::XTENSACALL0;
+}
+
 constexpr bool isMIPSN32(Arch A) {
   return A == Arch::MIPS64N32 || A == Arch::MIPS64N32EL;
 }

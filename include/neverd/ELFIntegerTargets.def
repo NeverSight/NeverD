@@ -24,8 +24,12 @@ NEVERD_ELF_INTEGER_ABI_TARGET(PPC64ELFv1, ppc64, "powerpc64", "-elfv1")
 NEVERD_ELF_INTEGER_ABI_TARGET(PPC64LEELFv1, ppc64le, "powerpc64le", "-elfv1")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV32D, riscv32, "riscv32", "-ilp32d")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV64D, riscv64, "riscv64", "-lp64d")
-#undef NEVERD_ELF_INTEGER_ABI_TARGET
 // Appended, so that the numbers of the targets before them stay as they were.
 NEVERD_ELF_INTEGER_TARGET(SPARC32, sparc, "sparc")
 NEVERD_ELF_INTEGER_TARGET(SPARC64, sparcv9, "sparcv9")
+// Xtensa's windowed ABI, whose calls rotate the registers by eight, and its
+// CALL0 ABI, whose calls keep them.
+NEVERD_ELF_INTEGER_TARGET(XTENSA, xtensa, "xtensa")
+NEVERD_ELF_INTEGER_ABI_TARGET(XTENSACALL0, xtensa, "xtensa", "-call0")
+#undef NEVERD_ELF_INTEGER_ABI_TARGET
 #undef NEVERD_ELF_INTEGER_TARGET
