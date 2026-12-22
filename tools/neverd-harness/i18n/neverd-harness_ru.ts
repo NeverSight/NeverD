@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>Скрипты запускаются с вашими правами. Модели отправляются только ошибки, возможна оплата. Ограничения действуют на каждый элемент; 0 попыток означает неограниченные повторы. Публикация только после проверки всех элементов.</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>Первый проход: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>Попыток исправления: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>Файлов: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>Версия: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>Отчёт: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>Набор инструментов: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>Проверено: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>Не прошли: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>Для некоторых запросов нет данных об использовании.</translation>
+    </message>
 </context>
 </TS>

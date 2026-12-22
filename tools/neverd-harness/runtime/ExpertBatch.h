@@ -3,14 +3,25 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+/// \file
+/// A conversation's in-flight conversions, repair queue and publication gate.
+//===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_EXPERTBATCH_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_EXPERTBATCH_H
 
 #include "BatchPlan.h"
+#include "BuiltinTools.h"
+#include "ExpertCheck.h"
 #include "models/ModelProfile.h"
+#include "project/ProjectStore.h"
 
 #include <QElapsedTimer>
+#include <QJsonObject>
+#include <QList>
 #include <QMap>
+#include <QObject>
+#include <QQueue>
+#include <QString>
 
 namespace neverd::harness {
 class ResearchRuntime;
@@ -39,8 +50,8 @@ private:
     QString InputHash, OutputHash, JobId;
     QJsonObject Failure, Proposal;
     int Attempts = 0;
-    qint64 Tokens = 0;
-    bool Passed = false;
+    qint64 Tokens = 0, BudgetUsed = 0;
+    bool Passed = false, UsageIncomplete = false;
   };
   ResearchRuntime &Owner;
   BatchPlan Plan;
@@ -48,6 +59,7 @@ private:
   ModelProfile Profile;
   QString Key, Id, Root, BaseHash, ChainHash, RoundDir;
   QList<ItemState> Items;
+  QQueue<qsizetype> Backlog;
   QMap<QString, qsizetype> Pending;
   QElapsedTimer Clock;
   builtin::Cancel StopCommand;

@@ -15,8 +15,11 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QLockFile>
 #include <QSet>
+#include <QStringList>
 #include <QUuid>
 
 namespace neverd::harness {
@@ -126,6 +129,17 @@ bool createBatchDirectory(const QString &path, QString &error) {
   QDir dir(path);
   if (!dir.mkpath(".") || dir.canonicalPath() != dir.absolutePath())
     return fail(error, "Cannot create a local batch directory: " + path);
+  return true;
+}
+
+bool createFreshBatchDirectory(const QString &path, QString &error) {
+  // Incremental converters can skip existing files. A replay is evidence
+  // only when this invocation created its own empty destination.
+  const QFileInfo target(path);
+  if (!createBatchDirectory(target.absolutePath(), error))
+    return false;
+  if (!target.dir().mkdir(target.fileName()))
+    return fail(error, "Expected a fresh batch output directory: " + path);
   return true;
 }
 
@@ -267,6 +281,12 @@ QJsonObject BatchPlan::rollback(const QString &expected, QString &error) const {
   return {{"status", "rolled_back"}, {"from", expected}, {"release", previous}};
 }
 
+QString BatchPlan::base() const {
+  return Previous.isEmpty()
+             ? Seed
+             : QDir(Publish).filePath(Previous["toolchain"].toString());
+}
+
 QString BatchPlan::revision() const {
   return QString::fromLatin1(
       QCryptographicHash::hash(File.toUtf8() + ManifestDigest + Runner.Hash +
@@ -292,6 +312,7 @@ bool BatchPlan::unchanged(QString &error) const {
 
 QJsonObject BatchPlan::preview() const {
   return {
+      {"root", ProjectRoot},     {"base", base()},
       {"revision", revision()},  {"name", Name},
       {"count", Items.size()},   {"runner", Runner.Path},
       {"checker", Checker.Path}, {"updater", Updater.Path},

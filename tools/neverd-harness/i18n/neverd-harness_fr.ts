@@ -7038,5 +7038,41 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>Les scripts utilisent vos droits. Seuls les échecs sont transmis au modèle, ce qui peut être facturé. Les limites sont par élément ; 0 tentative autorise des essais illimités. Le lot n’est publié qu’une fois tous les éléments validés.</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>Premier passage : %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>Tentatives de correction : %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>Fichiers : %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>Version : %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>Rapport : %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>Chaîne d’outils : %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>Vérifiés : %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>Échecs : %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>Les données d’utilisation manquent pour certaines requêtes.</translation>
+    </message>
 </context>
 </TS>

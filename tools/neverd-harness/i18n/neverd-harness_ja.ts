@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>スクリプトはユーザー権限で実行されます。失敗した項目のみモデルに送られ、料金が発生する場合があります。上限は項目ごとで、試行回数 0 は無制限です。全件合格後にのみ公開します。</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>初回合格：%1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>修正試行回数：%1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>出力ファイル数：%1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>リリース：%1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>検証レポート：%1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>ツールチェーン：%1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>確認済み：%1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>失敗：%1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>一部のリクエストには使用量データがありません。</translation>
+    </message>
 </context>
 </TS>

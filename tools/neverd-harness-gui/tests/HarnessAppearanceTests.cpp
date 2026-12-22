@@ -643,8 +643,9 @@ ExpertTeam {
         property var sideChat: ({id:"side", running:false, pendingInputs:[], expertTeam:[]})
         function previewBatch(path) {
             team.record = "preview/" + path
-            return {revision:"approved", name:"stock", count:3, runner:"convert.py",
-                    checker:"check.py", updater:"update.py", publish:"delivery"}
+            return {revision:"approved", name:"stock", count:3, root:"/project", base:"/project/seed",
+                    runner:"/project/convert.py", checker:"/project/check.py",
+                    updater:"/project/update.py", publish:"/project/delivery"}
         }
         function startBatch(side, spec) {
             team.record = ["batch",side,spec.projectId,spec.sessionId,spec.manifest,
@@ -6528,6 +6529,9 @@ private:
       editor->setProperty("text", "/expe");
       QTest::keyClick(window, Qt::Key_Tab);
       QCOMPARE(editor->property("text").toString(), "/experts");
+      editor->setProperty("text", "/bat");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/batch");
       editor->setProperty("text", "/export" + argument);
       QVERIFY(!editor->property("canSubmit").toBool());
       QTest::keyClick(window, Qt::Key_Return);

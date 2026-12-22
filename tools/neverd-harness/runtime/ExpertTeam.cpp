@@ -305,8 +305,13 @@ public:
             [this, loop](const QString &text, const QString &issue,
                          bool cancelled) {
               Worker.Running = false;
-              Entry["tokens"] = Worker.Budget->Tokens;
-              Entry["estimated"] = Worker.Budget->Estimated;
+              const auto &budget = *Worker.Budget;
+              Entry["tokens"] = reportedTokens();
+              Entry["estimated"] = budget.Turn.Estimated;
+              if (budget.Turn.Incomplete)
+                Entry["usage_incomplete"] = true;
+              if (budget.Tokens != reportedTokens())
+                Entry["budget_used"] = budget.Tokens;
               if (Stopped || cancelled)
                 return finish("cancelled");
               if (!issue.isEmpty() || loop->status() != "succeeded")
@@ -331,6 +336,13 @@ public:
       CancelCheck();
     else
       Worker.cancel();
+  }
+
+  // RunBudget also holds reservations for failed or cancelled requests.
+  // They still constrain retries, but they are not provider usage.
+  qint64 reportedTokens() const {
+    const auto &turn = Worker.Budget->Turn;
+    return turn.Input + turn.Output;
   }
 
   ResearchRuntime &Owner;
@@ -461,8 +473,8 @@ QVariantMap ResearchRuntime::expertActivity() const {
       const auto *loop = worker.Nodes.cbegin().value();
       const auto &client = loop->modelClient();
       live["activity"] = loop->activity();
-      live["tokens"] = worker.Budget->Tokens;
-      live["estimated"] = worker.Budget->Estimated;
+      live["tokens"] = job->reportedTokens();
+      live["estimated"] = worker.Budget->Turn.Estimated;
       live["lastActivityAtMs"] =
           qMax(worker.LastActivityAtMs, client.lastProgressAtMs());
       live["quietAfterMs"] = kQuietRunMs;
@@ -534,16 +546,17 @@ bool ResearchRuntime::startExpert(const Project &project,
     task.Seed =
         HarnessLoop::subagentSeed(effective, {}, past["groups"].toArray());
   }
-  return launchExpert(std::move(task), project, effective, key, mcp, worker,
-                      std::move(check), error);
+  return !launchExpert(std::move(task), project, effective, key, mcp, worker,
+                       std::move(check), error)
+              .isEmpty();
 }
 
-bool ResearchRuntime::launchExpert(Task task, const Project &project,
-                                   const ModelProfile &profile,
-                                   const QString &key, const QString &mcp,
-                                   const QString &worker,
-                                   std::shared_ptr<ExpertCheck> check,
-                                   QString &error) {
+QString ResearchRuntime::launchExpert(Task task, const Project &project,
+                                      const ModelProfile &profile,
+                                      const QString &key, const QString &mcp,
+                                      const QString &worker,
+                                      std::shared_ptr<ExpertCheck> check,
+                                      QString &error) {
   // A batch has no originating chat turn. Create the normal empty history
   // envelope so node() can bind the new expert's identity. Never copy an
   // unrelated foreground transcript into a failed item.
@@ -557,7 +570,8 @@ bool ResearchRuntime::launchExpert(Task task, const Project &project,
   job->Worker.McpPath = mcp;
   job->Worker.WorkerPath = worker;
   job->Worker.UseMemory = false;
-  return enqueueExpert(job, error);
+  const auto id = job->Entry["job_id"].toString();
+  return enqueueExpert(job, error) ? id : QString{};
 }
 
 int ResearchRuntime::occupiedSlots() const {

@@ -9,10 +9,12 @@
 //===----------------------------------------------------------------------===//
 #include "ExpertBatch.h"
 
-#include <QDir>
+#include <QJsonArray>
 #include <QPointer>
 #include <QTimer>
 #include <QtConcurrentRun>
+#include <functional>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -25,7 +27,7 @@ public:
 
   void start() {
     QString error;
-    if (!createBatchDirectory(Trial.Output, error))
+    if (!createFreshBatchDirectory(Trial.Output, error))
       return fail(error);
     inspect(false, [this](const BatchTree &) {
       auto argv = Plan.Runner.Command;

@@ -3,10 +3,19 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+/// \file
+/// Manifest validation, release identity and local file tree fingerprints.
+//===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_BATCHPLAN_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_BATCHPLAN_H
 
 #include "ExpertCheck.h"
+#include "project/ProjectStore.h"
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QList>
+#include <QString>
 
 namespace neverd::harness {
 struct BatchItem {
@@ -22,6 +31,7 @@ struct BatchPlan {
   QJsonObject Previous;
   QByteArray ManifestDigest, PointerDigest;
   QString revision() const;
+  QString base() const;
   bool load(const Project &project, const QString &file, QString &error);
   bool unchanged(QString &error) const;
   // Roll back exactly one generation after verifying the target on disk.
@@ -37,5 +47,6 @@ struct BatchTree {
 };
 BatchTree batchTree(const QString &path, const QString &copy = {});
 bool createBatchDirectory(const QString &path, QString &error);
+bool createFreshBatchDirectory(const QString &path, QString &error);
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_RUNTIME_BATCHPLAN_H

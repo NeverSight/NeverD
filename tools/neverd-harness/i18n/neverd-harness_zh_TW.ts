@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>指令碼以你的權限執行。僅將失敗項目的診斷傳給模型，可能產生費用。每項各有限額，次數為 0 表示不限重試。整批通過後才發佈。</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>首輪通過：%1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>修復次數：%1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>產出檔案：%1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>發佈版本：%1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>驗收報告：%1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>初始工具鏈：%1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>已檢查：%1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>失敗項目：%1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>部分請求未回傳用量資料。</translation>
+    </message>
 </context>
 </TS>

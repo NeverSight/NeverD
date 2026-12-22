@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>脚本以你的权限运行。仅将失败项的诊断交给模型，可能产生费用。每项独立计算用量和尝试次数，次数为 0 时不限重试。整批通过后才发布。</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>初跑通过：%1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>修复次数：%1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>产物文件：%1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>发布版本：%1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>验收报告：%1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>起始工具链：%1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>已检查：%1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>失败项：%1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>部分请求没有返回用量数据。</translation>
+    </message>
 </context>
 </TS>

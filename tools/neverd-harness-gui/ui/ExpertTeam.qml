@@ -104,7 +104,8 @@ ActionButton {
     function caption(job) {
         let label = job.task_name + " · " + status(job)
         if (job.isBatch) {
-            label += " · " + job.passed + "/" + job.count
+            const position = job.item && job.checked !== undefined ? job.checked + 1 : job.passed
+            label += " · " + position + "/" + job.count
             if (job.round > 1) label += " · " + qsTr("Round %1").arg(job.round)
             if (job.item) label += " · " + job.item
         }
@@ -123,23 +124,34 @@ ActionButton {
         const lines = []
         const info = chat?.expertActivity?.[job.job_id]
         const used = info?.tokens ?? job.tokens
+        if (job.isBatch && job.checked !== undefined && (job.active || job.checked < job.count))
+            lines.push(qsTr("Checked: %1").arg(job.checked + "/" + job.count)
+                       + " · " + qsTr("Failed: %1").arg(job.failed))
+        if (job.isBatch && job.initial_passed !== undefined) {
+            const stats = [qsTr("First pass: %1").arg(job.initial_passed + "/" + job.count)]
+            if (job.attempts) stats.push(qsTr("Repair attempts: %1").arg(job.attempts))
+            if (job.files) stats.push(qsTr("Files: %1").arg(job.files))
+            lines.push(stats.join(" · "))
+        }
         if (used)
             lines.push(qsTr("%1 tokens").arg(((info?.estimated ?? job.estimated) ? "≈ " : "")
                        + Number(used).toLocaleString(Qt.locale(), "f", 0)))
+        if (job.usage_incomplete) lines.push(qsTr("Some requests have no usage data."))
+        if (job.isBatch && job.status === "repairing" && job.queued)
+            lines.push(qsTranslate("ExecutionView", "Queued") + " · " + job.queued)
         if (job.issue) lines.push(job.issue)
         if (job.isBatch) {
-            if (job.release) lines.push(job.release)
-            if (job.toolchain_sha256) lines.push("SHA-256 · " + job.toolchain_sha256)
-            if (job.report) lines.push(job.report)
+            if (job.release) lines.push(qsTr("Release: %1").arg(job.release))
+            if (job.report) lines.push(qsTr("Report: %1").arg(job.report))
         }
         if (job.answer) lines.push(job.answer)
-        const check = job.check
+        const check = job.check ?? job.last_failure
         if (job.active && job.last_failure) lines.push(qsTr("Last rejection"))
         if (check?.exit_code !== undefined)
             lines.push(qsTr("Exit code: %1").arg(check.exit_code))
         if (check?.stderr) lines.push(check.stderr)
         if (check?.stdout) lines.push(check.stdout)
-        if (job.status === "passed" && job.last_failure) {
+        if ((job.status === "passed" || job.status === "staged") && job.last_failure) {
             const failure = job.last_failure
             lines.push(qsTr("Last rejection") + "\n" + (failure.stderr || failure.stdout
                        || qsTr("Exit code: %1").arg(failure.exit_code)))
@@ -287,7 +299,10 @@ ActionButton {
                             Label {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 visible: !!text
-                                text: team.chat?.expertActivity?.[row.modelData.job_id]?.assignment ?? ""
+                                text: row.modelData.batch_scope
+                                    ? (row.expanded || !row.modelData.active ? ""
+                                       : row.modelData.last_failure?.stderr || row.modelData.last_failure?.stdout || "")
+                                    : team.chat?.expertActivity?.[row.modelData.job_id]?.assignment ?? ""
                                 maximumLineCount: row.expanded ? 8 : 2
                                 textFormat: Text.PlainText; wrapMode: Text.Wrap; elide: Text.ElideRight
                                 color: Theme.prose
@@ -295,7 +310,7 @@ ActionButton {
                             Label {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0
                                 visible: !!text
-                                text: row.modelData.target ?? ""
+                                text: row.modelData.batch_scope ?? row.modelData.target ?? ""
                                 color: Theme.secondary
                                 textFormat: Text.PlainText; wrapMode: Text.Wrap
                             }
@@ -334,18 +349,27 @@ ActionButton {
                             sheet.rejectedInput = false
                         }
                     }
-                    Label {
+                    TextEdit {
+                        id: reviewText
                         objectName: "batchReview"
+                        readOnly: true; selectByMouse: true
+                        ContextMenu.menu: EditMenu { editor: reviewText }
+                        function relative(path) {
+                            const prefix = sheet.review.root + "/"
+                            return path?.startsWith(prefix) ? path.slice(prefix.length) : path
+                        }
                         visible: sheet.batchMode && !!sheet.review.revision
                         Layout.fillWidth: true; Layout.minimumWidth: 0
-                        textFormat: Text.PlainText; wrapMode: Text.Wrap
+                        textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
                         color: Theme.prose
                         text: !visible ? "" : [
                             sheet.review.name + " · " + qsTr("%1 items").arg(sheet.review.count),
-                            qsTr("Runner: %1").arg(sheet.review.runner),
-                            qsTr("Checker: %1").arg(sheet.review.checker),
-                            qsTr("Updater: %1").arg(sheet.review.updater),
-                            qsTr("Publish to: %1").arg(sheet.review.publish),
+                            qsTranslate("Main", "Project folder") + " · " + sheet.review.root,
+                            qsTr("Toolchain: %1").arg(relative(sheet.review.base)),
+                            qsTr("Runner: %1").arg(relative(sheet.review.runner)),
+                            qsTr("Checker: %1").arg(relative(sheet.review.checker)),
+                            qsTr("Updater: %1").arg(relative(sheet.review.updater)),
+                            qsTr("Publish to: %1").arg(relative(sheet.review.publish)),
                         ].join("\n")
                     }
                     FormLabel { id: nameLabel; visible: !sheet.batchMode; text: qsTr("Expert name · reuse a name to continue") }

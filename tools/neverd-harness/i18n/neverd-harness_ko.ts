@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>스크립트는 내 권한으로 실행됩니다. 실패한 항목만 모델에 전송되며 요금이 발생할 수 있습니다. 제한은 항목별로 적용되며 시도 횟수 0은 무제한입니다. 모든 항목이 통과해야 게시합니다.</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>첫 실행 통과: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>수정 시도: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>파일: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>릴리스: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>보고서: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>도구 체인: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>확인 완료: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>실패: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>일부 요청의 사용량 정보가 없습니다.</translation>
+    </message>
 </context>
 </TS>

@@ -1246,8 +1246,13 @@ six files; the two new records in [next.json](examples/batch/next.json)
 should then need no model calls. Each command waits for the entire batch
 and prints one JSON receipt, not one per expert. Exit 0 for a batch run
 requires `status: "passed"` and `accepted: true`. Inspect `initial_passed`,
-`passed`, `count`, `round`, `items`, `updated` and `report`. A failed run
-exits nonzero. Setup errors may have only stderr, not a receipt.
+`checked`, `passed`, `failed`, `count`, `round`, `items`, `updated` and `report`.
+Unvisited items have `checked: false` and do not count as failures. A failed run
+exits nonzero. Setup errors may have only stderr, not a receipt. In expert
+and batch receipts, `estimated` labels estimates and `usage_incomplete` flags
+unavailable usage. Reservations for rejected or cancelled calls can still
+count against the limit (`budget_used`), not against reported `tokens`.
+Do not infer provider charges from these counters.
 
 The standalone Harness, the workbench plugin and headless `run` share the same
 research and delivery rules. NeverD writes its role instructions, goal
@@ -2285,7 +2290,9 @@ paths, not interpolated shell strings.
    Emit actionable diagnostics: a failing example, the expected format and
    the observed result. An ordinary failure differs from a timeout, missing
    program, changed input or changed script, which blocks publication.
-2. Repairs share the normal worker slots. Each attempt stages one nonempty
+2. Repairs share the normal worker slots. One slot remains available for
+   the foreground. Excess failures wait as item IDs, not running workers.
+   Each attempt stages one nonempty
    JSON object using `write_candidate` and reruns that item's scripts. Rejection
    goes to the same expert, including its history. A worker marked `staged`
    passed the individual check, not the final batch. Limits apply per item,

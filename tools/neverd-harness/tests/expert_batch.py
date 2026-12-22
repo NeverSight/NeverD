@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from expert_team import Model, Workspace, chat, last_user, tools, tool_reply
@@ -53,10 +54,10 @@ def contents(w, name="delivery"):
     return live, root / live["toolchain"], root / live["outputs"]
 
 
-def setup(w, disabled=False):
+def setup(w, only_good=False):
     w.create(dict(model="fixture", maxAgents=3, maxDepth=1))
     install(w)
-    if disabled:
+    if only_good:
         manifest = path_json(w.book / "batch.json")
         manifest["items"] = manifest["items"][:1]
         write(w.book / "batch.json", manifest)
@@ -79,6 +80,7 @@ def no_repairs(w, server):
     assert result["attempts"] == 0 and result["passed"] == 1
     live, rules, out = contents(w)
     assert live["release"] == result["batch_id"]
+    assert not (rules.parent / "previous.json").exists()
     assert (out / "already-good/row.csv").read_bytes() == b"code,quantity\n009,3\n"
     assert (out / "already-good/quantity.bin").read_bytes() == b"\x03\0\0\0"
     assert path_json(rules / "widths.json") == path_json(w.book / "seed/widths.json")
@@ -118,6 +120,9 @@ def repaired(w, server):
     assert result["passed"] == 3 and result["attempts"] == 3 and len(calls) == 3
     log = Path(result["report"]).parent
     assert result["initial_passed"] == 1
+    assert result["checked"] == 3 and not result["failed"]
+    assert path_json(log / "scan-1.json")["failed"] == 2
+    assert all(row["checked"] for row in result["items"])
     assert (
         path_json(log / "scan-1.json")["passed"] == 1
         and path_json(log / "scan-2.json")["passed"] == 3
@@ -238,7 +243,7 @@ dest.write_text(json.dumps(dict(json.loads(dest.read_text()),south=4)))
 
 def settings(w, name="batch.json", side=False):
     preview = w.invoke("previewBatch", name)
-    assert preview["count"] == 3 and preview["runner"].endswith("convert.py")
+    assert preview["count"] > 0 and preview["runner"].endswith("convert.py")
     return dict(
         manifest=name,
         revision=preview["revision"],
@@ -282,13 +287,27 @@ def background(w, server):
         current = batch_state(w, {"repairing"})
         assert (
             not w.state["running"]
-            and current["pending"] == 2
+            and current["pending"] == current["failed"] == 2
+            and current["checked"] == 3
             and current["passed"] == 1
         )
         assert waiting.wait(3)
         assert not w.invoke("cancelExpert", False, current["name"], "old")
         assert w.ask("主任务")["text"] == "Independent foreground reply."
         w.invoke("setDraft", "independent draft")
+        # A fork inherits the chat text, not the batch, its ability to
+        # cancel a job or any in-flight expert transcript.
+        answer = w.rows[-1]["id"]
+        view = w.invoke("previewThread", answer, False)
+        assert w.invoke("forkThread", answer, False, view["revision"])
+        assert (
+            not w.state["draft"]
+            and not w.state["expertBatch"]
+            and not w.state["expertTeam"]
+        )
+        assert not w.invoke("cancelExpert", False, current["name"], current["batch_id"])
+        assert w.invoke("selectSession", spec["projectId"], spec["sessionId"])
+        assert w.state["expertBatch"]["batch_id"] == current["batch_id"]
         assert not (w.book / "delivery/current.json").exists()
         release.set()
         final = batch_state(w, {"passed"})
@@ -450,6 +469,8 @@ def missing_files(w, server):
     # An exit code of 0 with an empty folder needs a repair, never a release.
     setup(w, True)
     w.close()
+    # Even a mistakenly permissive checker cannot certify a missing output.
+    (w.book / "accept.py").write_text("import sys\nsys.exit(0)\n", encoding="utf-8")
     script = w.book / "convert.py"
     script.write_text(
         script.read_text(encoding="utf-8").replace(
@@ -473,6 +494,7 @@ def missing_files(w, server):
     assert (
         final["accepted"]
         and final["files"] == 2
+        and final["items"][0]["last_failure"]["missing_output"]
         and final["attempts"] == 1
         and final["updated"]
     )
@@ -529,10 +551,334 @@ def bad_candidate(w, server):
     assert len(list(w.book.rglob("subagent-*.json"))) == 1
 
 
+def repeat_repair(w, server):
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    spec = path_json(path)
+    write(path, dict(spec, items=spec["items"][2:]))
+    # An update that only partly fixes the rule must be checked on the
+    # next unpatched run, not just on the staged trial.
+    update = w.book / "update.py"
+    update.write_text(
+        update.read_text(encoding="utf-8")
+        + """
+if json.loads((base/"widths.json").read_text())["south"] == 2:
+    dest=pending/"widths.json"
+    dest.write_text(json.dumps(dict(json.loads(dest.read_text()),south=4)))
+""",
+        encoding="utf-8",
+    )
+
+    def respond(body):
+        assignment = last_user(body)
+        if "'0042,11'" in assignment:
+            assert any(
+                "42,11" in str(m) and "0042,11" not in str(m) for m in body["messages"]
+            )
+            assert "south" in str(body["messages"])
+        return proposal(body)
+
+    server.respond = respond
+    final = run(w, "batch.json", "--attempts", "2")
+    assert final["accepted"] and final["attempts"] == 2 and final["round"] == 3
+    assert len(list(w.book.rglob("subagent-*.json"))) == 1
+    assert len(server.requests) == 4
+    assert final["initial_passed"] == 0
+    assert len(list((w.book / "delivery/releases").iterdir())) == 1
+    assert path_json(Path(final["report"]).parent / "scan-2.json")["passed"] == 0
+
+
+def loop_guard(w, server):
+    setup(w)
+    w.close()
+    p = w.book / "batch.json"
+    spec = path_json(p)
+    write(p, dict(spec, items=spec["items"][2:]))
+    server.respond = proposal
+    updater = w.book / "update.py"
+    updater.write_text(
+        """import sys,shutil
+shutil.copytree(sys.argv[1],sys.argv[3],dirs_exist_ok=True)
+""",
+        encoding="utf-8",
+    )
+    failed = run(w, "batch.json", "--attempts", "2", code=1)
+    assert (
+        failed["status"] == "blocked"
+        and "unchanged" in failed["issue"]
+        and failed["attempts"] == 1
+    )
+    assert not (w.book / "delivery/current.json").exists()
+
+
+def script_control(w, server):
+    setup(w)
+    runner = w.book / "convert.py"
+    # This stamp proves cancellation happened *during* execution.
+    runner.write_text(
+        """from pathlib import Path
+import time
+Path("started.flag").touch()
+time.sleep(12)
+Path("should_not_finish.flag").touch()
+""",
+        encoding="utf-8",
+    )
+    spec = settings(w)
+    assert w.invoke("startBatch", False, spec)
+    active = batch_state(w, {"scanning"})
+    for _ in range(300):
+        if (w.book / "started.flag").exists():
+            break
+        time.sleep(0.01)
+    assert (w.book / "started.flag").is_file()
+    assert w.invoke("cancelExpert", False, active["name"], active["batch_id"])
+    stopped = batch_state(w, {"cancelled"})
+    assert stopped["attempts"] == 0 and not stopped["active"]
+    assert stopped["checked"] == stopped["failed"] == 0
+    assert not any(
+        row["checked"] for row in path_json(Path(stopped["report"]))["items"]
+    )
+    w.close()
+    timeout = run(w, "batch.json", "--check-timeout-ms", "300", code=1)
+    assert timeout["status"] == "blocked" and "timed out" in timeout["issue"]
+    assert not server.requests and not (w.book / "delivery/current.json").exists()
+    assert not (w.book / "should_not_finish.flag").exists()
+
+
+def competing(w, server):
+    setup(w)
+    # Two conversations can work independently in the same project, but
+    # a late completion must never silently replace a newer release.
+    spec = path_json(w.book / "batch.json")
+    write(w.book / "other.json", dict(spec, items=spec["items"][:1]))
+    waiting = threading.Event()
+    release = threading.Event()
+    try:
+
+        def hold(body):
+            waiting.set()
+            assert release.wait(timeout=14)
+            return proposal(body)
+
+        server.respond = hold
+        assert w.invoke("createSideChat")
+        assert w.invoke("startBatch", False, settings(w))
+        batch_state(w, {"repairing"})
+        assert waiting.wait(5)
+        second = settings(w, "other.json", side=True)
+        assert w.invoke("startBatch", True, second)
+        winner = batch_state(w, {"passed"}, True)
+        assert winner["attempts"] == 0 and winner["accepted"]
+        release.set()
+        stale = batch_state(w, {"blocked"})
+        assert not stale["accepted"] and "active release changed" in stale["issue"]
+        current, _, _ = contents(w)
+        assert current["release"] == winner["batch_id"]
+        assert len(list((w.book / "delivery/releases").iterdir())) == 1
+    finally:
+        release.set()
+        w.close()
+
+
+def directories(w, server):
+    setup(w, True)
+    w.close()
+    # Directory inputs, spaces, non-ASCII paths and nested binary outputs.
+    spec = path_json(w.book / "batch.json")
+    root = w.book / "库存 records"
+    root.mkdir()
+    (root / "a.bin").write_bytes(b"\x00\xffquantity")
+    (root / "b.txt").write_bytes(b"units")
+    spec["items"][0]["input"] = root.name
+    spec["publish"] = "previous versions"
+    spec["runner"] = "convert all.py"
+    write(w.book / "multi file.json", spec)
+    (w.book / "convert all.py").write_text(
+        """import sys,shutil
+from pathlib import Path
+source,chain,out=map(Path,sys.argv[1:])
+shutil.copytree(source,out/"checked")
+""",
+        encoding="utf-8",
+    )
+    (w.book / "accept.py").write_text(
+        """import sys
+from pathlib import Path
+source,out=map(Path,sys.argv[1:])
+for f in source.iterdir():
+    if (out/"checked"/f.name).read_bytes()!=f.read_bytes():
+        sys.exit("mismatch")
+""",
+        encoding="utf-8",
+    )
+    final = run(w, "multi file.json")
+    _, _, out = contents(w, "previous versions")
+    assert final["accepted"] and final["files"] == 2 and not server.requests
+    assert (out / "already-good/checked/a.bin").read_bytes() == b"\x00\xffquantity"
+
+
+def bounded(w, server):
+    # More failures than model slots. Keep only two instantiated workers
+    # and reserve one foreground slot even while the backlog is full.
+    setup(w)
+    path = w.book / "batch.json"
+    manifest = path_json(path)
+    count = 7
+    manifest["items"] = [
+        dict(id=f"entry-{i}", input="inputs/west.json") for i in range(count)
+    ]
+    write(path, manifest)
+    ready = threading.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    active = peak = 0
+    try:
+
+        def hold(body):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if peak == 2:
+                    ready.set()
+            try:
+                assert release.wait(timeout=12)
+                return proposal(body)
+            finally:
+                with lock:
+                    active -= 1
+
+        server.respond = hold
+        spec = settings(w)
+        assert w.invoke("startBatch", False, spec)
+        state = batch_state(w, {"repairing"})
+        assert state["pending"] == count and state["queued"] == count - 2
+        assert ready.wait(timeout=6)
+        assert len(w.state["expertTeam"]) == 2
+        release.set()
+        final = batch_state(w, {"passed"})
+        assert (
+            final["passed"] == count
+            and final["attempts"] == count
+            and final["files"] == 2 * count
+        )
+        assert peak == 2 and len(server.requests) == 2 * count
+    finally:
+        release.set()
+        w.close()
+
+
+def continuation(w, server):
+    setup(w)
+    w.close()
+    p = w.book / "batch.json"
+    manifest = path_json(p)
+    item = dict(manifest["items"][2], expert="shared-name")
+    write(p, dict(manifest, items=[item]))
+
+    def respond(body):
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Submitted.")
+        saved = [m for m in body["messages"] if m["role"] == "assistant"]
+        return submit(
+            "fixed" if saved else "first-try", field="width", value=5 if saved else 4
+        )
+
+    server.respond = respond
+    fail = run(w, "batch.json", "--attempts", "1", code=1)
+    assert (
+        fail["status"] == "exhausted"
+        and not (w.book / "delivery/current.json").exists()
+    )
+    assert len(server.requests) == 2
+    good = run(w, "batch.json", "--attempts", "1")
+    assert good["accepted"] and good["attempts"] == 1 and good["files"] == 2
+    assert len(server.requests) == 4 and len(list(w.book.rglob("subagent-*.json"))) == 1
+    # The same name cannot import this item's transcript into a different pipeline.
+    write(p, dict(manifest, name="other", publish="different", items=[item]))
+    rejected = run(w, "batch.json", "--attempts", "1", code=1)
+    assert not rejected["accepted"] and "identity" in rejected["issue"]
+    assert (
+        len(server.requests) == 4 and not (w.book / "different/current.json").exists()
+    )
+
+
+def fresh_output(w, server):
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    manifest = path_json(path)
+    write(path, dict(manifest, items=manifest["items"][2:]))
+    # Incremental project converters often skip files that already exist.
+    # A build script that also populated an output directory cannot substitute
+    # those files for a clean replay of the accepted rule.
+    runner = w.book / "convert.py"
+    runner.write_text(
+        runner.read_text(encoding="utf-8").replace(
+            'row = json.loads(source.read_text(encoding="utf-8"))',
+            'if (out / "row.csv").exists(): sys.exit(0)\nrow = json.loads(source.read_text(encoding="utf-8"))',
+        ),
+        encoding="utf-8",
+    )
+    updater = w.book / "update.py"
+    updater.write_text(
+        updater.read_text(encoding="utf-8")
+        + """
+import shutil
+previous=next(Path(".nd-harness/runs").glob("*/trial"))
+shutil.copytree(previous,pending.parent/"outputs"/"padding")
+""",
+        encoding="utf-8",
+    )
+    server.respond = proposal
+    result = run(w, "batch.json", "--attempts", "1", code=1)
+    assert result["status"] == "blocked" and not result["accepted"]
+    assert not (w.book / "delivery/current.json").exists()
+
+
+def provider_refusal(w, server):
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    initial = path_json(path)
+    write(path, dict(initial, items=initial["items"][:1]))
+    run(w)
+    current = w.book / "delivery/current.json"
+    original = current.read_bytes()
+    write(path, dict(initial, items=initial["items"][1:2]))
+    server.respond = lambda body: {
+        "error": {
+            "message": "Requested model unavailable.",
+            "type": "invalid_request_error",
+        }
+    }
+    server.decline = True
+    try:
+        receipt = run(w, "batch.json", "--attempts", "0", code=1)
+        assert receipt["status"] == "failed" and "400" in receipt["issue"]
+        # A reservation on a declined call is a budget hold, not usage.
+        assert receipt["tokens"] == 0, receipt["tokens"]
+        assert receipt["usage_incomplete"] and receipt["items"][0]["usage_incomplete"]
+        assert receipt["items"][0]["budget_used"] > 0
+        assert not receipt["updated"] and not receipt["accepted"]
+        assert current.read_bytes() == original and len(server.requests) == 1
+    finally:
+        server.decline = False
+
+
+class BatchModel(Model):
+    def send_response(self, code, message=None):
+        super().send_response(
+            400 if getattr(self.server, "decline", False) else code, message
+        )
+
+
 def main():
     with (
         tempfile.TemporaryDirectory() as tmp,
-        ThreadingHTTPServer(("127.0.0.1", 0), Model) as s,
+        ThreadingHTTPServer(("127.0.0.1", 0), BatchModel) as s,
     ):
         threading.Thread(target=s.serve_forever, daemon=True).start()
         try:
@@ -549,6 +895,15 @@ def main():
                 interrupted,
                 bad_candidate,
                 missing_files,
+                repeat_repair,
+                loop_guard,
+                script_control,
+                competing,
+                directories,
+                bounded,
+                continuation,
+                provider_refusal,
+                fresh_output,
             ):
                 s.requests, s.errors = [], []
 

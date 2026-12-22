@@ -15,23 +15,19 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
-#include <QTimer>
 #include <QUuid>
 #include <QtConcurrentRun>
+#include <memory>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
 QString batchPath(const QString &directory) {
   return QDir(directory).filePath("router/batch.json");
-}
-
-QString baseFor(const BatchPlan &plan) {
-  return plan.Previous.isEmpty()
-             ? plan.Seed
-             : QDir(plan.Publish)
-                   .filePath(plan.Previous["toolchain"].toString());
 }
 
 QJsonObject diagnostic(const QJsonObject &result) {
@@ -54,7 +50,7 @@ struct Snapshot {
 };
 
 Snapshot snapshot(const BatchPlan &plan, const QString &chain) {
-  const auto original = batchTree(baseFor(plan), chain);
+  const auto original = batchTree(plan.base(), chain);
   if (!original.Error.isEmpty())
     return {original.Error, {}, {}};
   if (!original.Files)
@@ -177,6 +173,8 @@ bool ExpertBatch::start(const QJsonObject &settings, QString &error) {
                       {"count", Plan.Items.size()},
                       {"status", "preparing"},
                       {"passed", 0},
+                      {"checked", 0},
+                      {"failed", 0},
                       {"accepted", false},
                       {"updated", false},
                       {"attempts", 0},
@@ -212,11 +210,14 @@ void ExpertBatch::progress(const QString &phase, const QString &item) {
   auto &state = Owner.LastBatch;
   state["status"] = phase;
   state["item"] = item;
+  state["checked"] = Cursor;
   state["passed"] = Passed;
+  state["failed"] = Cursor - Passed;
   state["round"] = Round;
   state["attempts"] = Attempts;
   state["tokens"] = Tokens;
-  state["pending"] = Pending.size();
+  state["pending"] = Pending.size() + Backlog.size();
+  state["queued"] = Backlog.size();
   emit Owner.expertChanged();
 }
 
@@ -247,10 +248,9 @@ void ExpertBatch::scan() {
   if (Cursor == Items.size()) {
     // Persist a baseline and each full replay separately. Subsequent expert
     // retries may replace the most recent failure but not this evidence.
-    Owner.LastBatch["passed"] = Passed;
-    Owner.LastBatch["item"] = "";
     if (Round == 1)
       Owner.LastBatch["initial_passed"] = Passed;
+    progress(Round == 1 ? "scanning" : "replaying");
     const auto file = Root + "/scan-" + QString::number(Round) + ".json";
     QString error;
     if (!ProjectStore::writeJson(file, report(), error))
@@ -259,7 +259,7 @@ void ExpertBatch::scan() {
       return publish();
     return repair();
   }
-  const auto index = Cursor++;
+  const auto index = Cursor;
   const auto &item = Plan.Items[index];
   progress(Round == 1 ? "scanning" : "replaying", item.Id);
   auto work = trial(index, RoundDir + "/outputs/" + item.Id);
@@ -269,12 +269,16 @@ void ExpertBatch::scan() {
       return finish(StopReason, Issue);
     if (result.contains("error"))
       return stop("blocked", result["error"].toString());
+    // Cursor counts completed checks. Do not report unvisited inputs or
+    // a cancelled command as failed conversions.
+    ++Cursor;
     auto &record = Items[index];
     record.Passed = result["exit_code"] == 0;
     if (record.Passed) {
       record.OutputHash = result["files_sha256"].toString();
       ++Passed;
     } else {
+      Backlog.enqueue(index);
       record.Failure = diagnostic(result);
       record.OutputHash.clear();
     }
@@ -283,13 +287,15 @@ void ExpertBatch::scan() {
 }
 
 void ExpertBatch::repair() {
-  for (qsizetype i = 0; i < Items.size(); ++i) {
+  // Retain just indices for a large failed batch. Do not allocate a
+  // runtime, persist a queued worker or send an inbox row for every item
+  // at once. The shared scheduler still reserves the foreground slot.
+  while (!Backlog.isEmpty() && Pending.size() < Profile.MaxAgents - 1) {
+    const auto i = Backlog.dequeue();
     auto &record = Items[i];
-    if (record.Passed)
-      continue;
     const auto &item = Plan.Items[i];
     if ((Limits.Attempts && record.Attempts >= Limits.Attempts) ||
-        (Limits.TokenBudget && record.Tokens >= Limits.TokenBudget))
+        (Limits.TokenBudget && record.BudgetUsed >= Limits.TokenBudget))
       return stop("exhausted", "Repair limit reached: " + item.Id);
     ResearchRuntime::Task task;
     task.Depth = 1;
@@ -310,6 +316,7 @@ void ExpertBatch::repair() {
     check->Script = Plan.Checker;
     check->BatchId = Id;
     check->BatchScope = Plan.Name + "/" + item.Id;
+    check->InitialFailure = record.Failure;
     check->Batch = this;
     check->Item = i;
     check->Candidate =
@@ -318,12 +325,12 @@ void ExpertBatch::repair() {
     if (Limits.Attempts)
       check->Limits.Attempts -= record.Attempts;
     if (Limits.TokenBudget)
-      check->Limits.TokenBudget -= record.Tokens;
+      check->Limits.TokenBudget -= record.BudgetUsed;
     QString error;
-    if (!Owner.launchExpert(std::move(task), ProjectValue, Profile, Key, {}, {},
-                            std::move(check), error))
+    record.JobId = Owner.launchExpert(std::move(task), ProjectValue, Profile,
+                                      Key, {}, {}, std::move(check), error);
+    if (record.JobId.isEmpty())
       return stop("blocked", error);
-    record.JobId = Owner.ExpertInbox.first().toObject()["job_id"].toString();
     Pending.insert(record.JobId, i);
   }
   progress("repairing");
@@ -353,9 +360,17 @@ void ExpertBatch::settled(const QJsonObject &job) {
     return;
   auto &item = Items[Pending.take(id)];
   item.Attempts += job["attempt"].toInt();
-  item.Tokens += job["tokens"].toInteger();
+  const auto used = job["tokens"].toInteger();
+  item.Tokens += used;
+  item.BudgetUsed += job["budget_used"].toInteger(used);
   Attempts += job["attempt"].toInteger();
-  Tokens += job["tokens"].toInteger();
+  Tokens += used;
+  if (job["usage_incomplete"].toBool()) {
+    item.UsageIncomplete = true;
+    Owner.LastBatch["usage_incomplete"] = true;
+  }
+  if (job["estimated"].toBool())
+    Owner.LastBatch["estimated"] = true;
   if (job.contains("last_failure"))
     item.Failure = diagnostic(job["last_failure"].toObject());
   if (!StopReason.isEmpty()) {
@@ -365,6 +380,8 @@ void ExpertBatch::settled(const QJsonObject &job) {
   }
   if (job["status"] != "staged")
     return stop(job["status"].toString(), job["issue"].toString());
+  if (!Backlog.isEmpty())
+    return repair();
   if (!Pending.isEmpty())
     return progress("repairing");
   update();
@@ -389,7 +406,7 @@ void ExpertBatch::update() {
   const auto nextChain = next + "/toolchain";
   if (!ProjectStore::writeJson(file, {{"version", 1}, {"fixes", fixes}},
                                error) ||
-      !createBatchDirectory(nextChain, error))
+      !createFreshBatchDirectory(nextChain, error))
     return stop("blocked", error);
   progress("updating");
   auto argv = Plan.Updater.Command;
@@ -444,7 +461,7 @@ void ExpertBatch::publish() {
   // compare-and-switch of two batches, never the slow converters or models.
   QtConcurrent::run([plan = Plan, items = Items, dir = RoundDir,
                      base = BaseHash, hash = ChainHash] {
-    if (batchTree(baseFor(plan)).Digest != base ||
+    if (batchTree(plan.base()).Digest != base ||
         batchTree(dir + "/toolchain").Digest != hash)
       return BatchTree{{}, "A toolchain changed before publication."};
     const auto entries = QDir(dir).entryList(
@@ -480,16 +497,17 @@ void ExpertBatch::publish() {
     if (!current(error))
       return stop("blocked", error);
     const auto prefix = "releases/" + Id + "/";
-    const QJsonObject release{{"version", 1},
-                              {"name", Plan.Name},
-                              {"release", Id},
-                              {"previous", Plan.Previous["release"].toString()},
-                              {"toolchain", prefix + "toolchain"},
-                              {"outputs", prefix + "outputs"},
-                              {"toolchain_sha256", ChainHash},
-                              {"outputs_sha256", files.Digest},
-                              {"count", Items.size()},
-                              {"files", files.Files}};
+    const QJsonObject release{
+        {"version", 1},
+        {"name", Plan.Name},
+        {"release", Id},
+        {"previous", Plan.Previous.value("release").toString()},
+        {"toolchain", prefix + "toolchain"},
+        {"outputs", prefix + "outputs"},
+        {"toolchain_sha256", ChainHash},
+        {"outputs_sha256", files.Digest},
+        {"count", Items.size()},
+        {"files", files.Files}};
     if ((!Plan.Previous.isEmpty() &&
          !ProjectStore::writeJson(RoundDir + "/previous.json", Plan.Previous,
                                   error)) ||
@@ -517,6 +535,7 @@ void ExpertBatch::stop(const QString &state, const QString &message) {
   if (Settled || !StopReason.isEmpty())
     return;
   StopReason = state;
+  Backlog.clear();
   Issue = message;
   if (StopCommand) {
     const auto cancel = StopCommand;
@@ -534,11 +553,14 @@ QJsonObject ExpertBatch::report() const {
   QJsonArray items;
   for (qsizetype i = 0; i < Items.size(); ++i) {
     const auto &item = Items[i];
-    QJsonObject row{{"id", Plan.Items[i].Id},
-                    {"expert", Plan.Items[i].Expert},
-                    {"passed", item.Passed},
-                    {"attempts", item.Attempts},
-                    {"tokens", item.Tokens}};
+    QJsonObject row{
+        {"id", Plan.Items[i].Id},    {"expert", Plan.Items[i].Expert},
+        {"checked", i < Cursor},     {"passed", item.Passed},
+        {"attempts", item.Attempts}, {"tokens", item.Tokens}};
+    if (item.UsageIncomplete)
+      row["usage_incomplete"] = true;
+    if (item.BudgetUsed != item.Tokens)
+      row["budget_used"] = item.BudgetUsed;
     if (!item.InputHash.isEmpty())
       row["input_sha256"] = item.InputHash;
     if (!item.JobId.isEmpty())
@@ -567,6 +589,7 @@ void ExpertBatch::finish(const QString &state, const QString &message) {
   summary["tokens"] = Tokens;
   summary["passed"] = Passed;
   summary["pending"] = 0;
+  summary["queued"] = 0;
   summary["item"] = "";
   summary["report"] = Root + "/batch.json";
   if (!message.isEmpty())

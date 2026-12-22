@@ -182,10 +182,10 @@ private:
   QSet<QString> BatchNames;
   bool loadBatch(const QString &directory, const QString &project,
                  const QString &session, QString &error);
-  bool launchExpert(Task task, const Project &project,
-                    const ModelProfile &profile, const QString &key,
-                    const QString &mcp, const QString &worker,
-                    std::shared_ptr<ExpertCheck> check, QString &error);
+  QString launchExpert(Task task, const Project &project,
+                       const ModelProfile &profile, const QString &key,
+                       const QString &mcp, const QString &worker,
+                       std::shared_ptr<ExpertCheck> check, QString &error);
   class ExpertJob;
   bool AsyncAllowed = false, ExpertRefreshPending = false;
   QMap<QString, ExpertJob *> Experts;

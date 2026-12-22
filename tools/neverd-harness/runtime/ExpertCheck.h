@@ -14,8 +14,10 @@
 #include "project/ProjectStore.h"
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QString>
 #include <memory>
 
 namespace neverd::harness {
@@ -60,6 +62,7 @@ private:
   ExpertScript Script;
   ExpertLimits Limits;
   QPointer<ExpertBatch> Batch;
+  QJsonObject InitialFailure;
   qsizetype Item = 0;
   QByteArray Original, Candidate;
   bool Existed = false, Submitted = false;

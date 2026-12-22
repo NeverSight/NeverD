@@ -170,8 +170,11 @@ QJsonObject ExpertCheck::description() const {
                      {"token_budget", Limits.TokenBudget},
                      {"timeout_ms", Limits.TimeoutMs},
                      {"accepted", false}};
-  if (batch())
+  if (batch()) {
     result["batch_id"] = BatchId;
+    result["batch_scope"] = BatchScope;
+    result["last_failure"] = InitialFailure;
+  }
   return result;
 }
 

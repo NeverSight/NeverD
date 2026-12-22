@@ -7038,5 +7038,41 @@ Notes, scripts and reports appear here.</source>
         <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
         <translation>تعمل البرامج النصية بصلاحياتك. تُرسل الإخفاقات فقط إلى النموذج وقد تترتب رسوم. تنطبق الحدود على كل عنصر، وتعني 0 محاولات تكرارًا بلا حدود. لن يتم النشر إلا بعد نجاح جميع العناصر.</translation>
     </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>نجح من أول مرة: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>محاولات الإصلاح: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>الملفات: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>الإصدار: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>التقرير: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>سلسلة الأدوات: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>تم التحقق: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>لم ينجح: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>لا تتوفر بيانات الاستخدام لبعض الطلبات.</translation>
+    </message>
 </context>
 </TS>
