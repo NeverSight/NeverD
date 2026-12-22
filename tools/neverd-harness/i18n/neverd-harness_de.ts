@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>Denkaufwand wird gewählt…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>In neuen Chat verzweigen</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Abgeschlossene Dialoge in einen eigenen Chat kopieren. Aufträge und Freigaben werden nicht kopiert. Es wird nichts gesendet.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Chat verzweigen</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Auswahl prüfen und Komprimierungsvorschau erneut öffnen.</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Zweig · %1</translation>
     </message>
 </context>
 <context>

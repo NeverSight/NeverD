@@ -63,6 +63,7 @@ public:
   ToolAccess Access = ToolAccess::Full;
   QString ToolHome, WorkerPath;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   bool UseMemory = true, GenerateMemory = false;
   bool AutomaticTitles = false;
   void retireEngines() { Runtime.retireEngines(); }

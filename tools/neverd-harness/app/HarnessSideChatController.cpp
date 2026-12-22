@@ -8,6 +8,7 @@
 /// Side conversations branch from a single project conversation and have their
 /// own runtime/history.
 //===----------------------------------------------------------------------===//
+#include "Config.h"
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 
@@ -44,6 +45,7 @@ void HarnessController::connectSideChat(SideChat *chat,
   const auto &projectId = session.ProjectId;
   chat->ToolHome = DataDirectory;
   chat->ImportObject = objectImportFor(session, chat->id());
+  chat->ForkThread = threadForkFor(session, chat->id());
   chat->AutomaticTitles = AutomaticTitles;
   connect(chat, &SideChat::memorySource, this,
           [this, projectId](const QJsonObject &source) {
@@ -171,7 +173,137 @@ QJsonObject branchMessage(const QJsonObject &m) {
                      {"createdAt", m["createdAt"]},
                      {"objectId", ""}};
 }
+
+// Unlike an ordinary side branch, an independent thread ends at a completed
+// answer. An unfinished, failed or partial turn's question must not turn into
+// a fresh instruction on the new thread. Keep steering messages with the turn.
+QVariantMap threadPrefix(const QString &project, const QString &session,
+                         const QJsonArray &source, const QString &through,
+                         QJsonArray &kept) {
+  QJsonArray questions;
+  qsizetype end = 0;
+  int turns = 0;
+  bool found = false;
+  for (qsizetype index = 0; index < source.size(); ++index) {
+    const auto message = source.at(index).toObject();
+    const bool selected = !through.isEmpty() && message["id"] == through;
+    if (found) {
+      if (selected)
+        return {};
+      continue;
+    }
+    const bool text = !message["text"].toString().trimmed().isEmpty();
+    if (message["role"] == "user") {
+      if (selected)
+        return {};
+      if (text && message["status"] == "saved")
+        questions.append(branchMessage(message));
+      continue;
+    }
+    if (message["role"] == "assistant" && message["status"] == "succeeded" &&
+        text && !questions.isEmpty()) {
+      for (const auto &question : std::as_const(questions))
+        kept.append(question);
+      kept.append(branchMessage(message));
+      ++turns;
+      end = index + 1;
+      found = selected;
+    } else if (selected) {
+      return {};
+    }
+    questions = {};
+  }
+  if (!turns || (!through.isEmpty() && !found))
+    return {};
+  const auto stamp = QJsonDocument(QJsonArray{project, session, kept})
+                         .toJson(QJsonDocument::Compact);
+  const auto last = kept.last().toObject();
+  return {{"through", last["id"].toString()},
+          {"kept", kept.size()},
+          {"turns", turns},
+          {"omitted", source.size() - kept.size()},
+          {"later", source.size() - end},
+          {"excerpt", last["text"].toString().left(160)},
+          {"revision",
+           QString::fromLatin1(
+               QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
+                   .toHex())}};
+}
 } // namespace
+
+QVariantMap HarnessController::previewThread(const QString &id, bool side) {
+  const auto *chat = side ? sideChat() : nullptr;
+  if (!WorkbenchAttachment.isEmpty() || !findProject(ActiveId) ||
+      (side && !chat))
+    return {};
+  QJsonArray kept;
+  return threadPrefix(ActiveId, chat ? chat->id() : activeSession().Id,
+                      chat ? chat->transcript()
+                           : activeConversation()["messages"].toArray(),
+                      id, kept);
+}
+
+bool HarnessController::forkThread(const QString &id, bool side,
+                                   const QString &revision) {
+  if (revision.isEmpty() || (side && !sideChat()))
+    return false;
+  const auto result = forkFrom(
+      activeSession(), side ? sideChat()->id() : QString{}, {}, id, revision);
+  if (!result.contains("error"))
+    return true;
+  emit operationError(result["error"].toString());
+  return false;
+}
+
+RequestThreadFork HarnessController::threadForkFor(const SessionKey &session,
+                                                   const QString &sideId) {
+  return [this, session, sideId](const QString &title, const QString &through) {
+    return forkFrom(session, sideId, title, through, {});
+  };
+}
+
+QJsonObject HarnessController::forkFrom(const SessionKey &session,
+                                        const QString &sideId,
+                                        const QString &title, const QString &id,
+                                        const QString &revision) {
+  const bool side = !sideId.isEmpty();
+  const auto *chat =
+      side ? SideChats.value(session.ProjectId + '/' + sideId) : nullptr;
+  if (!WorkbenchAttachment.isEmpty() || !Conversations.contains(session) ||
+      (side && (!chat || !SideChatIds.value(session).contains(sideId))))
+    return {{"error", tr("This conversation is no longer available.")}};
+  const auto source = chat ? chat->transcript()
+                           : Conversations.value(session)["messages"].toArray();
+  const auto sourceId = side ? sideId : session.Id;
+  QJsonArray kept;
+  const auto cut = threadPrefix(session.ProjectId, sourceId, source, id, kept);
+  const bool detached = revision.isEmpty();
+  if (cut.isEmpty() || (!detached && cut["revision"] != revision))
+    return {
+        {"error", tr("The conversation changed. Preview the branch again.")}};
+  const auto through = cut["through"].toString();
+  const QJsonObject origin{{"kind", "thread"},
+                           {"sessionId", sourceId},
+                           {"side", side},
+                           {"messageId", through}};
+  QJsonObject seed{{"messages", kept}, {"branchOrigin", origin}};
+  const auto name = title.simplified();
+  if (name.size() > kManualTitleCharacters || name.contains(QChar::Null))
+    return {{"error", tr("Enter a conversation title of up to %1 characters.")
+                          .arg(kManualTitleCharacters)}};
+  seed["customTitle"] =
+      name.isEmpty() ? tr("Fork · %1").arg(conversationTitle(seed)) : name;
+  QString created;
+  if (!createSessionWithHistory(session.ProjectId, seed,
+                                HarnessLoop::publicHistory(Profile, kept),
+                                detached ? &created : nullptr))
+    return {{"error", "Could not save the independent thread."}};
+  return {{"thread_id", detached ? created : activeSession().Id},
+          {"source_thread_id", sourceId},
+          {"through_message_id", through},
+          {"turns", cut["turns"].toInt()},
+          {"started", false}};
+}
 
 QVariantMap HarnessController::branchHistory(const QString &id, bool side,
                                              QJsonArray &kept) const {

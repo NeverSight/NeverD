@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>正在选择推理强度…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>分叉为独立聊天</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>将已完成的对话复制到独立聊天，不复制任务和授权，也不会发送请求。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>创建独立聊天</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>请检查选段，重新打开压缩预览。</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>分叉 · %1</translation>
     </message>
 </context>
 <context>

@@ -39,6 +39,10 @@ struct RequestObjectImport {
       Resume;
 };
 
+// Bound by the desktop to its source session, not the current selection.
+using RequestThreadFork =
+    std::function<QJsonObject(const QString &title, const QString &through)>;
+
 struct ResearchRunOptions {
   QString SessionId;
   bool CompactOnly = false;
@@ -51,6 +55,7 @@ struct ResearchRunOptions {
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
   ToolAccess Access = ToolAccess::Full;
@@ -212,6 +217,7 @@ private:
   QString Key, McpPath, WorkerPath, RunId, SelectedId;
   QString ToolHome, GuiAttachment;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   QString SessionId, ContextDirectory, UserPrompt;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;

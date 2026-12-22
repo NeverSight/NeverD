@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>推論の強度を選択中…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>独立したチャットに分岐</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>完了したやり取りだけを独立したチャットにコピーします。タスクや承認は引き継がれず、送信も行いません。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>チャットを分岐</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>選択範囲を確認して圧縮プレビューを開き直してください。</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>分岐 · %1</translation>
     </message>
 </context>
 <context>

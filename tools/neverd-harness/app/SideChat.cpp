@@ -364,6 +364,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   options.ToolHome = ToolHome;
   options.WorkerPath = WorkerPath;
   options.ImportObject = ImportObject;
+  options.ForkThread = ForkThread;
   options.SessionId = Id;
   options.SideConversation = true;
   if (!Runtime.start(ProjectValue, profile, key, std::move(mcp), prompt, {},

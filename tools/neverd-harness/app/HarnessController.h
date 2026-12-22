@@ -229,6 +229,8 @@ public:
   bool createSideChat();
   QVariantMap previewNextContext(bool side);
   QVariantMap previewBranch(const QString &id, bool side);
+  QVariantMap previewThread(const QString &id, bool side);
+  bool forkThread(const QString &id, bool side, const QString &revision);
   bool prepareReplyRecovery(const QString &id, bool side, bool repair);
   bool rewindSession(const QString &id, bool side, const QString &revision);
   bool branchFromMessage(const QString &id, bool side, const QString &revision);
@@ -303,7 +305,13 @@ private:
   bool loadSession(const Project &project, const QString &id, QString &error);
   bool createSessionWithHistory(const QString &projectId,
                                 const QJsonObject &seed,
-                                const QJsonObject &context);
+                                const QJsonObject &context,
+                                QString *detachedId = nullptr);
+  RequestThreadFork threadForkFor(const SessionKey &session,
+                                  const QString &sideId = {});
+  QJsonObject forkFrom(const SessionKey &session, const QString &sideId,
+                       const QString &title, const QString &id,
+                       const QString &revision);
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);

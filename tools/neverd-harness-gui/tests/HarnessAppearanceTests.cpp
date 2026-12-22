@@ -7725,6 +7725,12 @@ ChatTranscript {
         function branchFromMessage(id, side, revision) {
             list.selected = id + ":" + side + ":" + revision
         }
+        function previewThread(id, side) {
+            return {revision:"fork", kept:2, omitted:1, excerpt:"Hello 你好"}
+        }
+        function forkThread(id, side, revision) {
+            list.selected = id + ":" + side + ":" + revision
+        }
     }
     messages: [
         {id:"q",role:"user",text:"Question",status:"saved"},
@@ -7797,6 +7803,16 @@ ChatTranscript {
       QVERIFY(QMetaObject::invokeMethod(confirm(), "click"));
       QTRY_COMPARE(root->property("selected").toString(),
                    side ? "a:true:stamp" : "a:false:stamp");
+      QTRY_VERIFY(!confirm());
+      QVERIFY(click("messageActions:a"));
+      QTRY_VERIFY(action("forkThread:a"));
+      QVERIFY(click("forkThread:a"));
+      QTRY_VERIFY(confirm());
+      QCOMPARE(confirm()->property("text").toString(), "Fork chat");
+      QVERIFY(root->property("selected").toString().endsWith(":stamp"));
+      QVERIFY(QMetaObject::invokeMethod(confirm(), "click"));
+      QTRY_COMPARE(root->property("selected").toString(),
+                   side ? "a:true:fork" : "a:false:fork");
     }
   }
 

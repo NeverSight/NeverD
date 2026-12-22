@@ -56,10 +56,11 @@ ListView {
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
-    function previewBranch(id, rewind = false) {
-        const preview = backend.previewBranch(id, sideContext)
+    function previewBranch(id, rewind = false, thread = false) {
+        const preview = thread ? backend.previewThread(id, sideContext) : backend.previewBranch(id, sideContext)
         if (!preview?.revision || (rewind && !preview.canRewind)) return
         branch.rewinding = rewind
+        branch.thread = thread
         branch.selector = id
         branch.preview = preview
         branch.open()
@@ -69,6 +70,7 @@ ListView {
         objectName: "branchPreview"
         property string selector: ""
         property bool rewinding: false
+        property bool thread: false
         property var preview: ({})
         parent: Overlay.overlay
         moveHandle: branchTitle
@@ -80,6 +82,7 @@ ListView {
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
             if (rewinding) messageList.backend.rewindSession(selector, messageList.sideContext, preview.revision)
+            else if (thread) messageList.backend.forkThread(selector, messageList.sideContext, preview.revision)
             else messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
         }
         contentItem: ColumnLayout {
@@ -90,6 +93,7 @@ ListView {
                 padding: 0
                 Layout.fillWidth: true
                 text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
+                     : branch.thread ? qsTr("Fork into a new chat")
                      : branch.selector ? qsTr("Branch from this message")
                                       : qsTr("Branch before last compaction")
             }
@@ -116,6 +120,7 @@ ListView {
                 color: Theme.secondary; wrapMode: Text.Wrap
                 text: branch.rewinding
                       ? qsTr("Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.")
+                      : branch.thread ? qsTr("Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.")
                       : qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
             }
             GridLayout {
@@ -130,7 +135,7 @@ ListView {
                 ActionButton {
                     id: acceptButton
                     objectName: "confirmBranch"
-                    text: branch.rewinding ? qsTr("Rewind") : qsTr("Create branch")
+                    text: branch.rewinding ? qsTr("Rewind") : branch.thread ? qsTr("Fork chat") : qsTr("Create branch")
                     primary: true
                     onClicked: branch.accept()
                 }
@@ -197,6 +202,13 @@ ListView {
             glyph: "graph"
             ink: Theme.resultInk
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
+        }
+        MessageCommand {
+            objectName: "forkThread:" + messageMenu.messageId
+            visible: messageMenu.assistant && messageMenu.entry.status === "succeeded"
+            text: qsTr("Fork into a new chat")
+            glyph: "graph"
+            onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId, false, true)
         }
         MessageCommand {
             objectName: "rewindMessage"

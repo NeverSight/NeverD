@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>جارٍ اختيار جهد الاستدلال…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>تفريع إلى محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>تُنسخ التبادلات المكتملة إلى محادثة مستقلة دون المهام أو الموافقات. لن يُرسل أي طلب.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>تفريع المحادثة</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>تحقق من التحديد وأعد فتح معاينة الضغط.</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>فرع · %1</translation>
     </message>
 </context>
 <context>

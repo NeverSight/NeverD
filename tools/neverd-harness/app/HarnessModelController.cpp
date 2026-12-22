@@ -903,6 +903,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.ToolHome = DataDirectory;
   options.WorkerPath = resolveWorker();
   options.ImportObject = objectImportFor(session);
+  options.ForkThread = threadForkFor(session);
   if (goalRound) {
     const auto &goal = Goals[session];
     options.Budget = GoalBudgets.value(session);

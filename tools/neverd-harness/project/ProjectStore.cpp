@@ -715,7 +715,7 @@ bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
         (origin["sessionId"] != "" && !validId(origin["sessionId"])) ||
         (origin["messageId"] != "" && !validId(origin["messageId"])) ||
         (kind != "branch" && kind != "fork" && kind != "repair" &&
-         kind != "rewind"))
+         kind != "rewind" && kind != "thread"))
       value.remove("branchOrigin");
   }
   if (!value.contains("pendingInputs"))

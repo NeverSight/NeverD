@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>추론 강도 선택 중…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>새 채팅으로 분기</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>완료된 대화만 별도 채팅에 복사합니다. 작업이나 승인은 복사하지 않고 요청도 보내지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>채팅 분기</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>선택 영역을 확인하고 압축 미리보기를 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>분기 · %1</translation>
     </message>
 </context>
 <context>

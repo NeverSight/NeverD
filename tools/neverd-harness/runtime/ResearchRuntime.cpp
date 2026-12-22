@@ -665,6 +665,8 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ToolHome = std::move(options.ToolHome);
   GuiAttachment = std::move(options.GuiAttachment);
   ImportObject = std::move(options.ImportObject);
+  ForkThread =
+      AsyncAllowed ? std::move(options.ForkThread) : RequestThreadFork{};
   SelectedId = objectId;
   SharedMemory = std::move(sharedMemory);
   Budget = options.Budget ? std::move(options.Budget)
@@ -1469,6 +1471,21 @@ void ResearchRuntime::configure(HarnessLoop *loop, const AnalysisObject *object,
         reply(call, {{"path", name}, {"bytes", bytes.size()}});
       },
       plugin::ActionEffect::Artifact);
+  if (depth == 0 && ForkThread)
+    add(
+        "fork_thread",
+        "Only when asked: create an independent idle chat in this project. "
+        "Copy completed public exchanges through the most recent successful "
+        "answer before this request, or an earlier through_message_id. "
+        "No model turn, draft, jobs or approvals are copied or started.",
+        {param("title", "Optional title for the new chat",
+               kManualTitleCharacters),
+         param("through_message_id", "Optional earlier successful answer ID")},
+        [this](Call call) {
+          reply(call, ForkThread(argument(this, call, "title"),
+                                 argument(this, call, "through_message_id")));
+        },
+        plugin::ActionEffect::Artifact);
   configureSubtasks(loop, bound, depth, error);
   if (depth == 0) {
     add("read_research_plan",

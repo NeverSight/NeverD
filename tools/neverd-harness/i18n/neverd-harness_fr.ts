@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>Choix de l’effort de raisonnement…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Créer une discussion indépendante</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copie les échanges terminés dans une discussion indépendante, sans les tâches ni les autorisations. Aucun envoi.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Créer la discussion</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Vérifiez la sélection et rouvrez l’aperçu de la compression.</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Branche · %1</translation>
     </message>
 </context>
 <context>

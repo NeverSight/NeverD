@@ -992,6 +992,18 @@
         <source>Choosing reasoning effort…</source>
         <translation>Выбор глубины рассуждений…</translation>
     </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Ответвить в новый чат</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>В отдельный чат копируются только завершённые диалоги, без заданий и разрешений. Запрос не отправляется.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Создать ветку</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -3767,6 +3779,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Проверьте выделение и снова откройте предпросмотр сжатия.</translation>
+    </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Ветка · %1</translation>
     </message>
 </context>
 <context>
