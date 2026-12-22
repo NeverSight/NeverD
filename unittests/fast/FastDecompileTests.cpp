@@ -7417,10 +7417,10 @@ TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
 }
 
 // A function that widens its result by the sign of a narrower value gives
-// back the whole register, which its heading declares: a caller that reads
-// the upper half reads the sign, as C converts `int32_t` to `int64_t`. One
-// that gives back the low half alone, which the machine zero-extends,
-// keeps the narrow unsigned type.
+// back the whole register, which its heading declares, unsigned as every
+// call is read: a caller that reads the upper half reads the sign, as C
+// converts `int32_t` to `uint64_t`. One that gives back the low half alone,
+// which the machine zero-extends, keeps the narrow unsigned type.
 //   widened: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp);
 //            mov -4(%rbp), %eax; cltq; pop %rbp; ret
 //   low:     endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp);
@@ -7447,7 +7447,7 @@ TEST(FastDecompile, AResultWidenedByItsSignIsDeclaredWhole) {
         << Name << " lacks " << Part << "\n"
         << Text;
   };
-  Has("widened", "int64_t widened(int32_t local_c /* rdi */)\n");
+  Has("widened", "uint64_t widened(int32_t local_c /* rdi */)\n");
   Has("widened", "    return (int32_t)local_c;\n");
   Has("low", "uint32_t low(uint32_t local_c /* rdi */)\n");
   Has("low", "    return local_c;\n");

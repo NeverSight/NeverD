@@ -762,7 +762,7 @@ private:
   /// The widest value a `return` gives back whose text is a narrower signed
   /// type C widens by its sign, as the machine widened it: `(int32_t)x` of
   /// a register the function sign-extended. The heading declares the value
-  /// that wide and signed, so its callers read what the register holds.
+  /// that wide, so its callers read what the register holds.
   unsigned ReturnedSignBytes = 0;
   /// Records the width of one value a `return` gives back.
   void returned(unsigned Bytes, bool Float = false) {

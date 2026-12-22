@@ -18431,9 +18431,10 @@ arithmetic wraps as the machine's does: the text checker
 (`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
 reads such a declaration as the slot's type. A function that widens its
 result by the sign of a narrower value, as `long f(int x) { return x; }`
-does, is headed as wide as the register and signed, `int64_t f(...)`: C
-widens each return as the machine did, a signed text by its sign and an
-unsigned one by zeros, so a caller that reads the upper half reads what the
+does, is headed as wide as the register, `uint64_t f(...)`, unsigned as
+every call of it is read: C widens each return as the machine did, a signed
+text by its sign and an unsigned one by zeros, so a caller that reads the
+upper half, or compares or shifts the result as unsigned, reads what the
 register holds. A result the machine zero-extends keeps its narrow unsigned
 type.
 

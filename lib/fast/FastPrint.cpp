@@ -6397,10 +6397,10 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
                               ? Registers.cellBytes(Registers.IntegerResult)
                               : 0;
   const unsigned Bytes = std::max(ReturnedBytes, Called);
-  if (ReturnedSignBytes != 0 && ReturnedSignBytes >= Bytes)
-    typeName(To, ReturnedSignBytes, /*Signed=*/true);
-  else if (Bytes != 0)
-    typeName(To, Bytes, /*Signed=*/false);
+  // Unsigned as wide as the register, as every call of the function is read:
+  // C converts a narrower signed return to it by its sign.
+  if (Bytes != 0 || ReturnedSignBytes != 0)
+    typeName(To, std::max(Bytes, ReturnedSignBytes), /*Signed=*/false);
   else if (ReturnedFloatBytes != 0)
     To.append(floatTypeName(ReturnedFloatBytes));
   else
