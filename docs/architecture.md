@@ -18422,7 +18422,13 @@ operation on a value made of such a variable casts it first, as C's
 conversions require, `(uint32_t)(local_c - 0x30) <= 9`, and the text's
 arithmetic wraps as the machine's does: the text checker
 (`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
-reads such a declaration as the slot's type.
+reads such a declaration as the slot's type. A function that widens its
+result by the sign of a narrower value, as `long f(int x) { return x; }`
+does, is headed as wide as the register and signed, `int64_t f(...)`: C
+widens each return as the machine did, a signed text by its sign and an
+unsigned one by zeros, so a caller that reads the upper half reads what the
+register holds. A result the machine zero-extends keeps its narrow unsigned
+type.
 
 What an address of the image is counted from is an index into what lies
 there, and a number whatever is read through it: an address the code names

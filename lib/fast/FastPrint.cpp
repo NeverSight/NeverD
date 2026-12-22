@@ -6383,6 +6383,10 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
     returned(Size);
     return;
   }
+  // A register the function widened by the sign of a narrower value holds
+  // more than that value's type says: the heading declares it whole.
+  if (T.Bytes < Size && T.Ext == Extension::Sign)
+    ReturnedSignBytes = std::max(ReturnedSignBytes, Size);
   returned(T.Bytes);
 }
 
@@ -6393,7 +6397,9 @@ void FunctionPrinter::returnTypeName(std::string &To) const {
                               ? Registers.cellBytes(Registers.IntegerResult)
                               : 0;
   const unsigned Bytes = std::max(ReturnedBytes, Called);
-  if (Bytes != 0)
+  if (ReturnedSignBytes != 0 && ReturnedSignBytes >= Bytes)
+    typeName(To, ReturnedSignBytes, /*Signed=*/true);
+  else if (Bytes != 0)
     typeName(To, Bytes, /*Signed=*/false);
   else if (ReturnedFloatBytes != 0)
     To.append(floatTypeName(ReturnedFloatBytes));
@@ -7224,7 +7230,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   Text.push_back('\n');
   // The type it returns goes here once its returns are written.
   const size_t NameStart = Text.size();
-  ReturnedBytes = ReturnedFloatBytes = 0;
+  ReturnedBytes = ReturnedFloatBytes = ReturnedSignBytes = 0;
   ReturnsCalled = false;
   Text.append(Name);
   Text.push_back('(');
