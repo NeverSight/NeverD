@@ -19578,6 +19578,11 @@ address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
 
+When a shared tail is duplicated into sibling arms, its expressions may
+still be shared. A copy proved in one arm or loop can only rewrite uses
+in that scope. Rebuild affected expression paths without editing the
+original call or its arguments in other arms.
+
 HighIR cannot sink a prefix definition below a combined predicate when
 a deeper test or skipped arm reads it. In the per-CPU allocation scan,
 the scan hint start must reach its comparison before the chosen offset
