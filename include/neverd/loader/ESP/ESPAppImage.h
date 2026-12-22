@@ -34,6 +34,19 @@ enum class Memory : uint8_t {
   Constant,
   /// Data in RAM.
   Data,
+  /// RAM that the instruction and the data bus both reach at the same
+  /// addresses, so that a segment there may hold code or data.
+  SharedRAM,
+};
+
+/// The instruction set of a chip's cores.
+enum class Cores : uint8_t {
+  /// Xtensa LX6 or LX7, which ESP-IDF builds for the windowed ABI.
+  Xtensa,
+  /// RISC-V with the M and C extensions and the CSR instructions.
+  RV32IMC,
+  /// RISC-V with the M, A and C extensions and the CSR instructions.
+  RV32IMAC,
 };
 
 struct Segment {
@@ -45,8 +58,9 @@ struct Segment {
 };
 
 struct AppImage {
-  /// The chip's ID in the extended header: 0 for ESP32, 2 for ESP32-S2 and
-  /// 9 for ESP32-S3.
+  /// The chip's ID in the extended header: 0 for ESP32, 2 for ESP32-S2, 5
+  /// for ESP32-C3, 9 for ESP32-S3, 12 for ESP32-C2, 13 for ESP32-C6 and 16
+  /// for ESP32-H2.
   uint16_t Chip = 0;
   uint32_t Entry = 0;
   std::vector<Segment> Segments;
@@ -60,6 +74,9 @@ struct AppImage {
 /// The name of chip \p Chip, as "ESP32-S3", or empty for one the reader
 /// does not take.
 const char *chipName(uint16_t Chip);
+
+/// The instruction set of chip \p Chip's cores, which the reader takes.
+Cores coresOf(uint16_t Chip);
 
 /// Whether \p Bytes start with an app image header the reader takes: the
 /// magic byte, a segment count, a known chip and the extended header's

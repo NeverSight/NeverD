@@ -4,11 +4,12 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Load an app image of an ESP32, ESP32-S2 or ESP32-S3 as its bootloader
-/// loads it: each segment at its address, code where the chip's instruction
-/// bus reads it, constants where its flash is mapped for data, and execution
-/// starting at the entry. The chips' cores are Xtensa LX6 and LX7, whose
-/// code ESP-IDF builds for the windowed ABI.
+/// Load an ESP app image as its bootloader loads it: each segment at its
+/// address, code where the chip's instruction bus reads it, constants where
+/// its flash is mapped for data, and execution starting at the entry. The
+/// cores of the ESP32, ESP32-S2 and ESP32-S3 are Xtensa LX6 and LX7, whose
+/// code ESP-IDF builds for the windowed ABI; those of the ESP32-C2, C3, C6
+/// and H2 are RISC-V, whose code it builds for the integer ABI.
 //===----------------------------------------------------------------------===//
 
 #ifndef NEVERD_LOADER_ESP_ESPIMAGELOADER_H

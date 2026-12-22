@@ -12,6 +12,27 @@ the RISC-V Linux boot image marker.
 [UEFI RISC-V platforms](https://uefi.org/specs/UEFI/2.11/02_Overview.html#risc-v-platforms).
 [Linux RISC-V boot image header](https://docs.kernel.org/arch/riscv/boot-image-header.html).
 
+## ESP app images
+
+An app image of an ESP32-C2, ESP32-C3, ESP32-C6 or ESP32-H2, the `.bin`
+file ESP-IDF flashes, loads as the chip's bootloader loads it: each segment
+at its address, as code, constants or data by the chip's memory map, and
+the entry the header names. The ESP32-C2 and ESP32-C3 run RV32IMC and the
+ESP32-C6 and ESP32-H2 RV32IMAC, each with the CSR instructions and no
+floating-point unit, so their code is read under the ILP32 integer ABI.
+The ESP32-C6 and ESP32-H2 map their flash for code and for constants at
+the same addresses: the segment that the app's description starts holds
+constants, and any other there holds code. Their RAM, and the ESP32-C3's
+RTC memory, is one range that both buses reach, so a segment there is
+writable and executable. Its segments, checksum and SHA-256 digest must
+hold; `identify` names the chip and the project and version of the app's
+description. The ESP32-P4, whose cores add Espressif's own instructions,
+is not read. The Xtensa chips' images are described in
+[Xtensa](xtensa.md). `ESPAppImageTests.cpp`, in `NeverDXBEModuleTests`,
+reads an ESP32-C3 image and its code in the fast route, and an ESP32-C6
+and ESP32-H2 image whose flash holds the description's constants and code
+at the same addresses.
+
 ## Experimental ELF profiles
 
 | ELF machine | Class and byte order | ABI used for integer arguments and returns | Encoding |

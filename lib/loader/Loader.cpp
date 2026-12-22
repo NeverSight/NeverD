@@ -274,15 +274,17 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                esp::isAppImage(Bytes)) {
-      // Its header names the chip, whose cores run Xtensa code; the app's
-      // description says which program it is. Only an image whose segments,
-      // checksum and digest all hold reads as one, as an x86 jump at the
-      // start of a raw file can look like its header.
+      // Its header names the chip, whose cores run Xtensa or RISC-V code;
+      // the app's description says which program it is. Only an image whose
+      // segments, checksum and digest all hold reads as one, as an x86 jump
+      // at the start of a raw file can look like its header.
       const esp::AppImage App = llvm::cantFail(esp::readAppImage(Bytes));
       LoadCandidate Row;
       Row.Row = LoadRow::ESP;
       Row.Format = BinaryFormat::Raw;
-      Row.TheArch = Arch::XTENSA;
+      Row.TheArch = esp::coresOf(App.Chip) == esp::Cores::Xtensa
+                        ? Arch::XTENSA
+                        : Arch::RISCV32;
       Row.Bits = 32;
       Row.First = true;
       Row.Loadable = true;

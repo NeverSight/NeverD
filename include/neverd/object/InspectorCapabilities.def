@@ -73,8 +73,10 @@ NEVERD_OBJECT_PROFILE("native", "psx", "ps-x-exe", "mipsel", "image", false,
                       false, false, false,
                       "Program and zero-filled region loaded by neverd "
                       "decompile")
-NEVERD_OBJECT_PROFILE("native", "esp", "esp32,esp32-s2,esp32-s3", "xtensa",
-                      "image", false, false, false, false,
+NEVERD_OBJECT_PROFILE("native", "esp",
+                      "esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,"
+                      "esp32-h2",
+                      "xtensa,riscv32", "image", false, false, false, false,
                       "Checked segments loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
