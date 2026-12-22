@@ -12478,6 +12478,37 @@ TEST(X86LinuxKernelSource, RepeatedAccessUsesDataWithinMixedLoad) {
   }
 }
 
+// Both the branch and the SETcc fixtures compare a native link against a
+// literal. Only the exact comparison can acquire a relocation.
+std::vector<uint8_t> listHeadCompare(Arch A, unsigned Width, va_t Load,
+                                     va_t Head) {
+  std::vector<uint8_t> Code;
+  if (Width == 8)
+    Code.push_back(0x48);
+  Code.insert(Code.end(), {0x8b, 0x05, 0, 0, 0, 0}); // mov eax/rax,[load]
+  llvm::support::endian::write32le(Code.data() + Code.size() - 4,
+                                   A == Arch::X64 ? Load - (Entry + Code.size())
+                                                  : Load);
+  if (Width == 8)
+    Code.push_back(0x48);
+  Code.insert(Code.end(), {0x3d, 0, 0, 0, 0}); // cmp eax/rax,head
+  llvm::support::endian::write32le(Code.data() + Code.size() - 4, Head);
+  return Code;
+}
+
+void addListHead(BinaryImage &I, va_t Head, va_t Prev) {
+  const auto Word = I.getPointerSize();
+  auto *Data = I.Segments.back().Data.data() + (Head - SiteTable);
+  if (Word == 8) {
+    llvm::support::endian::write64le(Data, Head);
+    llvm::support::endian::write64le(Data + Word, Prev);
+  } else {
+    llvm::support::endian::write32le(Data, Head);
+    llvm::support::endian::write32le(Data + Word, Prev);
+  }
+  I.addSymbol("pending", Head, 2 * Word, false).Origin = NameOrigin::Stated;
+}
+
 TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
   enum Case { Match, WrongLink, DifferentObject, Narrow, NotLinked };
   for (auto A : {Arch::X86, Arch::X64}) {
@@ -12488,33 +12519,12 @@ TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
         continue;
       SCOPED_TRACE(Wide);
       SCOPED_TRACE(K);
-      const bool Full = Wide && K != Narrow;
-      std::vector<uint8_t> Code;
-      if (Full)
-        Code.push_back(0x48);
-      Code.insert(Code.end(), {0x8b, 0x05, 0, 0, 0, 0}); // mov eax/rax,[head]
       const auto Load = K == DifferentObject ? SiteData : SiteTable;
-      llvm::support::endian::write32le(Code.data() + Code.size() - 4,
-                                       Wide ? Load - (Entry + Code.size())
-                                            : Load);
-      if (Full)
-        Code.push_back(0x48);
-      Code.insert(Code.end(), {0x3d, 0, 0, 0, 0}); // cmp eax/rax,head
-      llvm::support::endian::write32le(Code.data() + Code.size() - 4,
-                                       SiteTable);
+      auto Code = listHeadCompare(A, K == Narrow ? 4 : Word, Load, SiteTable);
       Code.insert(Code.end(), {0x74, 5, 0xb8, 7, 0, 0, 0, 0xc3});
       auto I = linkedSiteImage(A, std::move(Code), ".data.head", 2 * Word);
       I.LoadsAtLinkAddress = K != NotLinked;
-      auto *Data = I.Segments.back().Data.data();
-      for (auto Offset : {0u, Word}) {
-        const auto Link = K == WrongLink && Offset ? SiteData : SiteTable;
-        if (Wide)
-          llvm::support::endian::write64le(Data + Offset, Link);
-        else
-          llvm::support::endian::write32le(Data + Offset, Link);
-      }
-      I.addSymbol("pending", SiteTable, 2 * Word, false).Origin =
-          NameOrigin::Stated;
+      addListHead(I, SiteTable, K == WrongLink ? SiteData : SiteTable);
       bool SawInitializer = false;
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
         SawInitializer |= C.contains(
@@ -12536,6 +12546,66 @@ TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
       });
       if (K == Match)
         EXPECT_TRUE(SawInitializer);
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, ListHeadSetccUsesOnlyTheRetainedField) {
+  enum Case { Match, Missing, DifferentOwner, WrongWidth, WrongAddend };
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    const unsigned Word = Wide ? 8 : 4;
+    for (auto K : {Match, Missing, DifferentOwner, WrongWidth, WrongAddend}) {
+      if (!Wide && K == WrongAddend)
+        continue;
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K);
+      constexpr va_t Head = SiteTable + 16;
+      // SETcc consumes the flags; there is no terminating conditional branch.
+      auto Code = listHeadCompare(A, Word, Head, Head);
+      const auto Field = Code.size() - 4;
+      Code.insert(Code.end(), {0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".data.head", 16 + 2 * Word);
+      I.LoadsAtLinkAddress = true;
+      addListHead(I, Head, Head);
+      if (K != Missing) {
+        RelocationEntry R;
+        R.SectionName = Wide ? ".rela.text" : ".rel.text";
+        R.Address = Entry + Field;
+        R.HasExplicitAddend = Wide;
+        R.Addend = Wide ? Head - SiteTable + (K == WrongAddend ? 4 : 0) : 0;
+        R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_32S)
+                      : unsigned(llvm::ELF::R_386_32);
+        if (K == WrongWidth)
+          R.Type = Wide ? unsigned(llvm::ELF::R_X86_64_64)
+                        : unsigned(llvm::ELF::R_386_16);
+        auto &Sym = R.ELF.emplace().Symbol.emplace();
+        Sym.SectionIndex = 1;
+        Sym.Type = Wide ? llvm::ELF::STT_SECTION : llvm::ELF::STT_OBJECT;
+        Sym.Value = K == DifferentOwner ? SiteData : (Wide ? SiteTable : Head);
+        I.Relocations.push_back(std::move(R));
+      }
+      readX86LinuxPatchSites(I);
+      auto It = I.DataAddressRelocOperands.find(Entry + Field);
+      ASSERT_EQ(It != I.DataAddressRelocOperands.end(), K == Match);
+      if (K == Match)
+        EXPECT_EQ(It->second.TargetOwnerVA, SiteTable);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+                Op.Inputs[1].ConstVal == Head &&
+                (Op.Opcode == NdOp::INT_SUB || Op.Opcode == NdOp::INT_EQUAL ||
+                 Op.Opcode == NdOp::INT_NOTEQUAL)) {
+              Found = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        K == Match)
+                  << Text.str();
+            }
+        EXPECT_TRUE(Found) << Text.str();
+      });
     }
   }
 }

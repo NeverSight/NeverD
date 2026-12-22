@@ -19593,7 +19593,11 @@ this proves the base address, not the number of bytes copied at runtime.
 
 In a linked x86 kernel, a stated, unpatched data object of exactly two
 native pointers whose initial links point back to itself identifies a
-circular list head. A branch may compare the first link directly with the
+circular list head. Retained ELF `R_386_32` and `R_X86_64_32S` records can
+identify an exact operand even across a backedge or a flag-consuming
+`SETcc`. Check the encoded target and the object or section it names;
+the containing section owns the field's target, not the interior symbol.
+Without an explicit field, a branch may compare the first link directly with the
 head (no intervening memory effects), or a safe iterator may first load
 through the same SSA cursor it compares. In either case relocate the
 sentinel, not other integers with the same bits. Keep the mutable loads.

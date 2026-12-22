@@ -13,6 +13,7 @@
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/X86LinuxJumpLabel.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
@@ -28,22 +29,94 @@
 
 namespace neverd {
 
+namespace {
+
+// Most comparison immediates do not even denote a mapped word. Test
+// the bytes before looking a symbol up in the public, unsorted image.
+bool circularLinks(const BinaryImage &Image, va_t Head, unsigned Word) {
+  if (!Head || Head % Word)
+    return false;
+  const auto *Data = Image.readVA(Head, 2 * Word);
+  return Data && readPtr(Data, Word == 8) == Head &&
+         readPtr(Data + Word, Word == 8) == Head && Image.isDataAddress(Head) &&
+         !Image.hasBytePatchIn(Head, 2 * Word) &&
+         !isLinkedPerCpuOffset(Image, Head);
+}
+
+bool headSymbol(const Symbol &S, unsigned Word) {
+  return S.Size == 2 * Word && !S.Name.empty() && !S.IsFunc && !S.IsSection &&
+         !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated;
+}
+
+// --emit-relocs can retain the absolute operand of CMP even when the
+// cursor is a PHI, or SETcc consumes the flags instead of a branch.
+// Publish the exact field to the normal instruction-relocation path;
+// do not assign an address role to every occurrence of its value.
+void linkedHeadFields(BinaryImage &Image) {
+  if (!Image.LoadsAtLinkAddress || Image.Relocations.empty())
+    return;
+  const unsigned Word = Image.getPointerSize();
+  llvm::DenseSet<va_t> Heads;
+  for (const auto &S : Image.Symbols)
+    if (headSymbol(S, Word) && circularLinks(Image, S.Addr, Word))
+      Heads.insert(S.Addr);
+  if (Heads.empty())
+    return;
+  // Debug tables can outnumber mapped fields by orders of magnitude.
+  // Reject their offsets without consulting any per-record metadata.
+  va_t FirstCode = InvalidVA;
+  for (const auto &S : Image.Sections)
+    if (S.isExecutable() && S.Size)
+      FirstCode = std::min(FirstCode, S.VA);
+  const bool Wide = Word == 8;
+  const unsigned Type =
+      Wide ? unsigned(llvm::ELF::R_X86_64_32S) : unsigned(llvm::ELF::R_386_32);
+  for (const auto &R : Image.Relocations) {
+    if (R.Address < FirstCode || R.Type != Type ||
+        R.HasExplicitAddend != Wide || !R.ELF ||
+        R.ELF->Source != ELFRelocationSource::SectionTable || !R.ELF->Symbol ||
+        !R.ELF->Symbol->isDefined())
+      continue;
+    const auto &Sym = *R.ELF->Symbol;
+    if (Sym.SectionIndex >= llvm::ELF::SHN_LORESERVE ||
+        (Sym.Type != llvm::ELF::STT_OBJECT &&
+         Sym.Type != llvm::ELF::STT_SECTION))
+      continue;
+    const auto *Field = Image.readVA(R.Address, 4);
+    if (!Field)
+      continue;
+    const auto Bits = readLE<uint32_t>(Field);
+    const va_t Head = Wide ? llvm::SignExtend64<32>(Bits) : va_t(Bits);
+    if (!Heads.contains(Head) ||
+        (Wide && (R.Addend < 0 || Head < Sym.Value ||
+                  Head - Sym.Value != uint64_t(R.Addend))))
+      continue;
+    const auto *Code = Image.getSectionFor(R.Address);
+    const auto *Data = Image.getSectionFor(Head);
+    auto Name = llvm::StringRef(R.SectionName);
+    if (!Name.consume_front(Wide ? ".rela" : ".rel") || !Code ||
+        Code->Name != Name || !Image.isCodeRange(R.Address, 4) || !Data ||
+        (Sym.Type == llvm::ELF::STT_SECTION ? Data->VA != Sym.Value
+                                            : Head != Sym.Value) ||
+        Image.hasBytePatchIn(R.Address, 4))
+      continue;
+    // Even an object relocation is owned by its containing section.
+    // The decoder checks the encoded value and the field offset.
+    Image.DataAddressRelocOperands.try_emplace(
+        R.Address, RelocatedAddressField{Bits, Head, 4, Data->VA});
+  }
+}
+
+} // namespace
+
 bool isX86LinuxCircularListHead(const BinaryImage &Image, va_t Head) {
   const unsigned Word = Image.getPointerSize();
-  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Head ||
-      Head % Word || !Image.isELF() || !Image.LoadsAtLinkAddress ||
-      Image.IsRelocatable)
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      !circularLinks(Image, Head, Word))
     return false;
-  const unsigned Size = 2 * Word;
   const auto *S = Image.findSymbolAt(Head);
-  if (!S || S->Size != Size || S->Name.empty() || S->IsFunc || S->IsSection ||
-      S->IsBoundaryGuess || S->Origin != NameOrigin::Stated ||
-      !Image.isDataAddress(Head) || Image.hasBytePatchIn(Head, Size) ||
-      isLinkedPerCpuOffset(Image, Head))
-    return false;
-  const auto *Data = Image.readVA(Head, Size);
-  return Data && readPtr(Data, Word == 8) == Head &&
-         readPtr(Data + Word, Word == 8) == Head &&
+  return S && headSymbol(*S, Word) &&
          (Image.X86LinuxSites || isLinuxKernelTypeImage(Image));
 }
 
@@ -636,6 +709,7 @@ void readX86LinuxPatchSites(BinaryImage &Image,
   jumps(Image, Labels, *Sites);
   if (Exceptions)
     registerFixups(Image, *Exceptions, *Sites);
+  linkedHeadFields(Image);
   linkedFunctions(Image, *Sites, File);
   if (!Sites->Warnings.empty() || !Sites->FatalBugs.empty() ||
       !Sites->Jumps.empty() || !Sites->RegisterFixups.empty() ||
