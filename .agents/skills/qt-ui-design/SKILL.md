@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.91"
+  version: "1.92"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep Quick Start selections neutral and formats legible in every state. Share file hints between menus and pickers, and refresh artwork and tool icons on theme and scale changes."
+  changelog: "Open subviews in the working listing group and browsers over their source pane. Respect saved splits and user placement. Fit action glyphs without shortening titles."
 ---
 # Qt UI Design
 
@@ -31,6 +31,8 @@ Compare Quick Start with a full history, an empty one and a missing file.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.
+Widen Functions, open another disassembly and close the first. Check where
+the next document and the next dialog land, including after a manual split.
 Resize the command center with a long filename and a reassigned shortcut.
 In both command lists, page through filtered results without stealing the
 typing caret. Verify empty results and both writing directions.

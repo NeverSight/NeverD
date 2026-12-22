@@ -164,9 +164,13 @@ private:
   static KDDockWidgets::Core::DockWidget *createDock(const QString &name);
   Dock *dockNamed(const QString &name);
   void retranslateUi();
-  void
-  openDock(Dock *dock, bool tabbed,
-           KDDockWidgets::Location location = KDDockWidgets::Location_OnBottom);
+  bool isToolPane(const QWidget *view) const;
+  Dock *subviewAnchor() const;
+  void addSubview(Dock *dock, KDDockWidgets::InitialOption option);
+  /// Without an explicit edge, open as a tab with the working listing.
+  void openDock(Dock *dock,
+                KDDockWidgets::Location edge = KDDockWidgets::Location_None,
+                KDDockWidgets::InitialOption option = {});
   void showConnections();
 
   void buildMenusAndToolbars();
@@ -238,8 +242,8 @@ private:
   void jumpToLink();
   /// Shows \p address in \p view, a link's.
   void showLinkedAddress(Address address, LinkView view);
-  /// Open the Pathfinder below the views, raised.
-  PathfinderView *showPathfinder();
+  /// Add waypoints without selecting the Pathfinder tab.
+  PathfinderView *pathfinderForWaypoint();
   /// Open a function in the code window used before the chooser took focus.
   void activateFunction(Address address);
   void navigate(Address address);
@@ -365,6 +369,7 @@ private:
   QWidget *commandFocusWidget() const;
   QWidget *commandWindow() const;
   QWidget *commandView() const;
+  QWidget *browserView() const;
   /// Edit > Copy: the selection of the view holding the focus.
   void copySelection();
   void showCommandPalette();

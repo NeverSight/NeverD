@@ -122,7 +122,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   // The preview shows where Enter goes while the typing stays in the field.
   preview_->setObjectName(QStringLiteral("jumpPreview"));
   preview_->setFocusPolicy(Qt::NoFocus);
-  previewHint_ = emptyStateLabel(*preview_, {});
+  previewHint_ = emptyStateLabel(*preview_, {}, windowIcon());
   previewHint_->setObjectName(QStringLiteral("jumpPreviewHint"));
   // Keep the initial list width side by side. When stacked, share the
   // height rather than reserving the same pixel count for the list.

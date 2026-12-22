@@ -230,7 +230,7 @@ void MainWindow::showPatchEditor(Address address, const QString &kind,
 }
 void MainWindow::patchAction(const QString &kind) {
   if (kind == "patches") {
-    openDock(chooserDock(ChooserKind::PatchedBytes), true);
+    openDock(chooserDock(ChooserKind::PatchedBytes));
     return;
   }
   if (kind == "export") {

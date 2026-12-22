@@ -62,6 +62,7 @@ void formatNumber(QLabel *field, bool trailing) {
 QDialog *calculatorResult(QWidget *owner, const QString &expression,
                           std::optional<Address> value, const QString &error) {
   auto *dialog = new QDialog(owner);
+  dialog->setWindowIcon(icon(QStringLiteral("calculator")));
   dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
   auto *layout = new QVBoxLayout(dialog);
   auto *heading = new QHBoxLayout;
@@ -155,11 +156,12 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
 } // namespace
 
 void MainWindow::showCalculator() {
-  const QPointer<QWidget> owner = commandView();
+  const QPointer<QWidget> owner = browserView();
   const auto epoch = session_.epoch();
   const auto base = currentAddress();
   auto *input = new QInputDialog(owner);
   input->setObjectName(QStringLiteral("calculatorDialog"));
+  input->setWindowIcon(icon(QStringLiteral("calculator")));
   input->setInputMode(QInputDialog::TextInput);
   keepTranslated(*input, [input] {
     input->setWindowTitle(tr("Evaluate expression"));

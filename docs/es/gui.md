@@ -68,6 +68,10 @@ Un inicio sin archivo muestra solo el inicio rápido, y **Mostrar al iniciar** d
 
 Abrir un archivo nunca bloquea el banco de trabajo con un cuadro de espera: una tarjeta sobre **Vista NeverD-A** nombra el archivo, el paso actual del motor, los segundos transcurridos y una barra fina, y **Salida** registra cuánto tardó el análisis inicial. Cada ventana es un panel acoplable: arrastre las pestañas para dividirlas, apilarlas o hacerlas flotar, y arrastre la barra de título interna de una ventana flotante sobre un destino de acoplamiento para devolverla. **Ventanas → Guardar escritorio** recuerda una disposición y **Restablecer escritorio** vuelve a la predeterminada.
 
+Las subvistas nuevas, como las de cadenas y tipos locales, se abren en el grupo de pestañas del desensamblado que está usando. Si lo ha cerrado, se reutiliza otro grupo de documentos cuando es posible. Los diálogos de salto, referencias cruzadas y búsqueda aparecen sobre el panel desde el que los abre, si el escritorio lo permite.
+
+Las tareas de plugins se abren en otra pestaña del mismo grupo. Los resultados de la búsqueda aparecen debajo del documento para poder recorrer las coincidencias sin ocultar el desensamblado.
+
 ## Vistas
 
 Abre el [inspector de objetos](object-inspector.md) desde **Archivo → Inspeccionar archivo objeto…** o **Ver → Abrir subvistas**. Los rangos de archivo, miembro y memoria virtual están disponibles antes del análisis. El menú de planes permite previsualizar y exportar una copia.

@@ -68,6 +68,10 @@ Un avvio senza file mostra solo l’avvio rapido, e **Mostra all’avvio** decid
 
 L’apertura di un file non blocca mai l’ambiente di lavoro con una finestra di attesa: una scheda sopra **Vista NeverD-A** indica il file, il passo corrente del motore, i secondi trascorsi e una barra sottile, e **Output** registra quanto è durata l’analisi iniziale. Ogni finestra è un dock: trascinare le schede per dividerle, impilarle o renderle flottanti, e trascinare la barra del titolo interna di una finestra flottante su una destinazione di aggancio per riportarla. **Finestre → Salva desktop** memorizza una disposizione e **Ripristina desktop** torna a quella predefinita.
 
+Le nuove sottoviste, come quelle delle stringhe e dei tipi locali, si aprono nel gruppo di schede del disassemblato in uso. Se la vista del disassemblato è chiusa, viene riutilizzato un altro gruppo di documenti, se disponibile. Se il desktop lo consente, le finestre di salto, riferimenti incrociati e ricerca si aprono sopra il riquadro da cui sono state richiamate.
+
+Le attività dei plugin si aprono in una scheda dello stesso gruppo. I risultati della ricerca appaiono sotto il documento, così il disassemblato rimane visibile mentre si scorrono le corrispondenze.
+
 ## Viste
 
 Apri l’[ispettore oggetti](object-inspector.md) da **File → Ispeziona file oggetto…** o **Visualizza → Apri sottoviste**. Gli intervalli di file, membri e indirizzi virtuali sono disponibili prima dell’analisi. Il menu del piano di modifica consente di vedere l’anteprima ed esportare una copia.

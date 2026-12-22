@@ -41,6 +41,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
       Next(new QPushButton(this)) {
   setObjectName(QStringLiteral("findInViewDialog"));
   setWindowFlag(Qt::Tool);
+  setWindowIcon(icon(QStringLiteral("search_text")));
   setAttribute(Qt::WA_DeleteOnClose);
   Input->setObjectName(QStringLiteral("findInViewText"));
   Input->setClearButtonEnabled(true);
@@ -212,18 +213,14 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing) {
     Input->setText(seed);
   Pending = true;
   refreshDocument();
-  // The dialog opened before it named the view it searches, and takes the
-  // size of what it shows now unless a person gave it one.  Up to Qt 6.10
-  // the show() below fitted an open dialog again, its layout brought up to
-  // date first; from Qt 6.11 it returns at once for a dialog already shown.
+  // Set the scope before the first show so it participates in placement.
+  // When retargeting an open browser, fit the new label unless the user
+  // sized the window. Qt 6.11 no longer does so on a second show().
   if (isVisible() && !testAttribute(Qt::WA_Resized)) {
     layout()->activate();
     adjustSize();
     setAttribute(Qt::WA_Resized, false);
   }
-  show();
-  raise();
-  activateWindow();
   Input->setFocus();
   Input->selectAll();
 }

@@ -394,6 +394,30 @@ judge each change in the real window.
   it differs from the background disassembly. Check pending jumps, independent
   contents, language choices, detached panes, saved layouts and project close
   across the shared Qt controller, without platform-specific key branches.
+- Open a document in the working disassembly's tab group, even behind
+  another tab. Preserve a user split or floating window. If the listing
+  was closed, reuse a document group, not Functions or Output. Close
+  all document tabs and check that the next one recovers the reading
+  area without disturbing either tool pane. Keep comparisons side by side.
+  Give a full-height task inspector a document tab. Split search matches
+  below the document only: keep Functions and Output visible, and check
+  Jump still lands over the document after a click in the matches.
+  Open the task list with no jobs on a short display. A hint belongs
+  in the list viewport; a hidden report must not resize the desktop.
+  Check that selecting a job replaces the hint with its actual results.
+  Opening Pathfinder selects it. Adding a waypoint leaves the source tab
+  usable for the next one, including after closing Pathfinder.
+- Place a new pane browser over its source, not over the entire workbench.
+  Set scope labels first. Fit the browser to the pane without squeezing
+  its controls or covering the other column unnecessarily. Measure in
+  global logical coordinates before it appears. Keep the frame inside
+  the visible workspace where it fits, otherwise use the display's
+  available area. Respect explicit positions and compositor placement.
+  Widen Functions, select Hex and click back in Functions. Open Jump with
+  the listing both behind Hex and closed. It belongs over Hex, not the
+  sidebar. Try a split, a detached pane and a negative screen origin.
+  Move Find and invoke it again. Check the actual frame, not just its
+  parent. Leave the command palette's anchors alone.
 - Open the command palette where it was asked for. A click on the title bar's
   command center drops it from the bar's bottom edge, centered under the field
   and at least as wide (`TitleBar::clickedCommandCenter`), as in Visual Studio
@@ -1693,6 +1717,14 @@ different drawings, not a row of differently colored folders. Keep close
 variants together (numeric bases, for example). On a crowded dialog, give
 the main sections landmarks and leave the nested tabs and captions quiet.
 Check the narrowest translated tab strip for newly hidden choices.
+
+In a dialog caption, center the action glyph and title together. Leave out
+the inherited application mark. Drop the glyph before shortening the text;
+test a long translation and the mirrored caption. Keep thin strokes
+legible when inactive. Use the same hue for a destination in the menu,
+tab and dialog. Empty hints belong to the viewport, not the document.
+Keep them in the UI font, outside selection and copying. Show a small
+matching mark only when there is room.
 
 Use the icon registry. Match the icon family across both columns: stroke
 weight, corner treatment, apparent size, and color roles. A shared bounding box

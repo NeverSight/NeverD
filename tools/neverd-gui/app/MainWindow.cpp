@@ -767,7 +767,7 @@ MainWindow::MainWindow(Session &session, McpConnectionManager &mcp,
   menuBar()->insertMenu(actions_.menu(QStringLiteral("Help"))->menuAction(),
                         plugins_->menu());
   connect(plugins_, &AnalysisPlugins::showRequested, this,
-          [this, pluginDock] { openDock(pluginDock, false); });
+          [this, pluginDock] { openDock(pluginDock); });
   connect(plugins_, &AnalysisPlugins::navigateRequested, this,
           &MainWindow::navigate);
   connect(plugins_, &AnalysisPlugins::message, output_, &OutputWindow::append);
@@ -1205,7 +1205,7 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
               QKeySequence(QStringLiteral("Alt+%1").arg(index)));
         ++index;
         connect(action, &QAction::triggered, this, [this, dock] {
-          openDock(dock, true);
+          openDock(dock);
           if (auto *widget = dock->widget())
             widget->setFocus();
         });
@@ -1301,29 +1301,98 @@ MainWindow::Dock *MainWindow::dockNamed(const QString &name) {
   return nullptr;
 }
 
-void MainWindow::openDock(Dock *dock, bool tabbed,
-                          KDDockWidgets::Location location) {
+bool MainWindow::isToolPane(const QWidget *view) const {
+  return view == functions_ || view == output_ || view == overview_ ||
+         view == choosers_.value(int(ChooserKind::SearchResults));
+}
+
+MainWindow::Dock *MainWindow::subviewAnchor() const {
+  auto *listing = dockForView(disassembly_);
+  if (listing && listing->isOpen() &&
+      (listing->QWidget::window() == this || !focusLayout_.isEmpty()))
+    return listing;
+
+  // View-A can be closed or detached. Prefer another embedded listing,
+  // then the largest remaining document group (normally Hex / Imports /
+  // Exports). Don't stack new rows under Output or fill a tool pane.
+  Dock *best = nullptr;
+  const auto area = [](QWidget *view) {
+    return view->width() * view->height();
+  };
+  for (const auto &id : dockOrder_) {
+    auto *dock = docks_.value(id);
+    if (!dock->isOpen() || dock->QWidget::window() != this)
+      continue;
+    auto *view = dock->widget();
+    if (qobject_cast<DisassemblyView *>(view))
+      return dock;
+    if (!view->isVisible() || isToolPane(view))
+      continue;
+    if (!best || area(view) > area(best->widget()))
+      best = dock;
+  }
+  return best;
+}
+
+void MainWindow::addSubview(Dock *dock, InitialOption option) {
+  if (auto *anchor = subviewAnchor()) {
+    anchor->addDockWidgetAsTab(dock, option);
+    return;
+  }
+
+  // No document tabs remain. Only the closed listing can restore its
+  // KDDockWidgets placeholder, including the sidebar / Output proportions.
+  // Swap in the requested view before returning to the event loop.
+  auto *listing = docks_.value(DisassemblyDock);
+  if (listing != dock && !listing->isOpen() &&
+      listing->dockWidget()->hasPreviousDockedLocation() &&
+      listing->dockWidget()->setFloating(false)) {
+    listing->addDockWidgetAsTab(dock);
+    listing->forceClose();
+    return;
+  }
+  if (auto *functions = docks_.value(FunctionsDock);
+      functions->isOpen() && functions->QWidget::window() == this)
+    addDockWidget(dock, KDDockWidgets::Location_OnRight, functions);
+  else
+    addDockWidget(dock, KDDockWidgets::Location_OnTop);
+}
+
+void MainWindow::openDock(Dock *dock, KDDockWidgets::Location edge,
+                          InitialOption option) {
   if (!dock)
     return;
   if (!dock->isOpen()) {
-    // Reuse the last embedded position, even if the user closed a floating
-    // window. A pane that is already open keeps its current placement.
+    // Give a saved split or tab priority, including after a pane floated.
     dock->setFloating(false);
     if (dock->QWidget::window() != this) {
-      auto *anchor = docks_.value(DisassemblyDock);
-      if (!anchor || anchor == dock || !anchor->isOpen() ||
-          anchor->QWidget::window() != this)
-        anchor = nullptr;
-      if (tabbed && anchor)
-        anchor->addDockWidgetAsTab(dock);
-      else
-        addDockWidget(dock, location,
-                      location == KDDockWidgets::Location_OnRight ? anchor
-                                                                  : nullptr);
+      if (edge == KDDockWidgets::Location_None) {
+        addSubview(dock, option);
+      } else {
+        // Results and source must stay visible together. Split only the
+        // document column, not the entire desktop below Output.
+        Dock *relative = nullptr;
+        if (edge == KDDockWidgets::Location_OnRight)
+          relative = dockForView(disassembly_);
+        else if (dock->widget() ==
+                 choosers_.value(int(ChooserKind::SearchResults)))
+          relative = subviewAnchor();
+        if (relative &&
+            (!relative->isOpen() || relative->QWidget::window() != this))
+          relative = nullptr;
+        if (relative && edge == KDDockWidgets::Location_OnBottom) {
+          // Give the listing twice the space of the matches when possible.
+          const int resultsHeight = std::clamp(
+              relative->height() / 3, MinimumOutputHeight, MaximumOutputHeight);
+          option = InitialOption(QSize(0, resultsHeight));
+        }
+        addDockWidget(dock, edge, relative, option);
+      }
     }
   }
   dock->open();
-  dock->raise();
+  if (!option.preservesCurrentTab())
+    dock->raise();
 }
 
 void MainWindow::buildDocks() {
@@ -1517,7 +1586,7 @@ void MainWindow::jumpNewWindow(Address target) {
     return;
   }
   auto *view = qobject_cast<DisassemblyView *>(dock->widget());
-  openDock(dock, false, KDDockWidgets::Location_OnRight);
+  openDock(dock, KDDockWidgets::Location_OnRight);
   disassembly_ = view;
   overview_->setGraph(view->graph());
   view->navigate(target);
@@ -1720,7 +1789,7 @@ void MainWindow::showOverview() {
         InitialOption(
             QSize(::neverd::limits::gui_config::kMainWindowFunctionsWidth,
                   ::neverd::limits::gui_config::kMainWindowOverviewHeight)));
-  openDock(dock, false);
+  openDock(dock, KDDockWidgets::Location_OnBottom);
 }
 
 // Keep each icon with its text when QStatusBar shows a temporary message.
@@ -1988,8 +2057,19 @@ std::optional<Address> MainWindow::pathfinderTarget() const {
   return currentAddress();
 }
 
-PathfinderView *MainWindow::showPathfinder() {
-  openDock(dockNamed(QString::fromLatin1(PathfinderDock)), false);
+PathfinderView *MainWindow::pathfinderForWaypoint() {
+  // A new tab supports PreserveCurrentTab. Restoring a previously closed
+  // one from its saved slot can instead select it, hiding the source.
+  auto *source = dockForView(browserView());
+  const QPointer<QWidget> focus = commandFocusWidget();
+  openDock(dockNamed(QString::fromLatin1(PathfinderDock)),
+           KDDockWidgets::Location_None,
+           KDDockWidgets::InitialVisibilityOption::PreserveCurrentTab);
+  if (source && !source->dockWidget()->isCurrentTab()) {
+    source->setAsCurrentTab();
+    if (focus)
+      focus->setFocus();
+  }
   return pathfinder_;
 }
 
@@ -2185,7 +2265,7 @@ void MainWindow::openLink(const DeepLink &link,
             return finish(tr("The program changed before the link opened."));
           if (serial != codeNavigationSerial_)
             return finish(tr("Another link took this one's place."));
-          openDock(dockNamed(QString::fromLatin1(LocalTypesDock)), true);
+          openDock(dockNamed(QString::fromLatin1(LocalTypesDock)));
           localTypes_->showType(link.name);
           finish({});
         },
@@ -2277,13 +2357,12 @@ void MainWindow::showLinkedAddress(Address address, LinkView view) {
   const auto list = [this, address](ChooserKind kind) {
     navigate(address);
     if (kind == ChooserKind::Functions) {
-      openDock(docks_.value(FunctionsDock), false,
-               KDDockWidgets::Location_OnLeft);
+      openDock(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
       functions_->revealAddress(address);
       return;
     }
     auto *dock = chooserDock(kind);
-    openDock(dock, true);
+    openDock(dock);
     choosers_.value(int(kind))->revealAddress(address);
   };
   switch (view) {
@@ -2311,7 +2390,7 @@ void MainWindow::showLinkedAddress(Address address, LinkView view) {
   case LinkView::Hexdump:
     navigate(address);
     if (auto *dock = docks_.value(HexDock)) {
-      openDock(dock, true);
+      openDock(dock);
     }
     return;
   case LinkView::Functions:
@@ -2406,7 +2485,7 @@ void MainWindow::navigate(Address address) {
   auto *view = disassembly_;
   for (auto *dock : std::as_const(docks_))
     if (dock->widget() == view) {
-      openDock(dock, true, KDDockWidgets::Location_OnTop);
+      openDock(dock);
       break;
     }
   disassembly_ = view;
@@ -2646,7 +2725,7 @@ void MainWindow::connectActions() {
   const auto openObjectInspector = [this](const QString &Path) {
     auto *dock = dockNamed(QString::fromLatin1(ObjectInspectorDock));
     objectInspector_->setInput(Path);
-    openDock(dock, true);
+    openDock(dock);
   };
   on(ActionId::FileObjectInspector, [this, openObjectInspector] {
     const auto Path =
@@ -2912,7 +2991,7 @@ void MainWindow::connectActions() {
     choosers_.value(int(ChooserKind::Bookmarks))
         ->model()
         .setLocalRows(bookmarks());
-    openDock(dock, true);
+    openDock(dock);
   });
 
   on(ActionId::SearchText,
@@ -2954,18 +3033,18 @@ void MainWindow::connectActions() {
   connect(&Theme::instance(), &Theme::changed, this, paintLockSwatches);
   on(ActionId::SearchInView, [this] {
     auto *code = focusedCodeView();
+    auto *source = browserView();
     if (!FindDialog)
-      FindDialog = new FindInViewDialog(commandView());
-    showModelessDialog(FindDialog, commandView(), &session_);
+      FindDialog = new FindInViewDialog(source);
     FindDialog->search(code ? code->text() : nullptr, disassembly_->listing());
+    showModelessDialog(FindDialog, source, &session_);
   });
 
   on(ActionId::ViewQuickView, [this] { showCommandPalette(); });
   on(ActionId::ViewDisassembly, [this] {
     disassembly_ = primaryDisassembly_;
     overview_->setGraph(disassembly_->graph());
-    openDock(docks_.value(DisassemblyDock), false,
-             KDDockWidgets::Location_OnTop);
+    openDock(docks_.value(DisassemblyDock));
   });
   on(ActionId::ViewToggleGraph, [this] { toggleGraph(); });
   actions_.action(ActionId::ViewFocusMode)->setCheckable(true);
@@ -2984,12 +3063,12 @@ void MainWindow::connectActions() {
       showPseudocode(QString::fromLatin1(representation), CodeOpen::Generate);
     });
   on(ActionId::ViewHex, [this] {
-    openDock(docks_.value(HexDock), true);
+    openDock(docks_.value(HexDock));
     hexActive_ = true;
     hex_->setFocus();
   });
   const auto openChooser = [this](ChooserKind kind) {
-    openDock(chooserDock(kind), true);
+    openDock(chooserDock(kind));
   };
   on(ActionId::ViewExports,
      [openChooser] { openChooser(ChooserKind::Exports); });
@@ -3013,29 +3092,30 @@ void MainWindow::connectActions() {
       focusFunctions_->table()->setFocus(Qt::ShortcutFocusReason);
       return;
     }
-    openDock(docks_.value(FunctionsDock), false,
-             KDDockWidgets::Location_OnLeft);
+    openDock(docks_.value(FunctionsDock), KDDockWidgets::Location_OnLeft);
   });
   on(ActionId::ViewCrossReferences,
      [this] { showCrossReferences(currentAddress(), true); });
   on(ActionId::EditCopyLink, [this] { copyLink(); });
   on(ActionId::JumpLink, [this] { jumpToLink(); });
-  on(ActionId::ViewPathfinder,
-     [this] { showPathfinder()->waypointList()->setFocus(); });
+  on(ActionId::ViewPathfinder, [this] {
+    openDock(dockNamed(QString::fromLatin1(PathfinderDock)));
+    pathfinder_->waypointList()->setFocus();
+  });
   // The view the command came from keeps the focus, so that more of its
   // functions can join the path.
   on(ActionId::PathfinderNewPath, [this] {
     if (const auto target = pathfinderTarget())
-      showPathfinder()->startPath(*target);
+      pathfinderForWaypoint()->startPath(*target);
   });
   on(ActionId::PathfinderAddWaypoint, [this] {
     if (const auto target = pathfinderTarget())
-      showPathfinder()->addWaypoint(*target);
+      pathfinderForWaypoint()->addWaypoint(*target);
   });
   on(ActionId::ViewBookmarks,
      [this] { actions_.action(ActionId::JumpMark)->trigger(); });
   on(ActionId::ViewOutput, [this] {
-    openDock(docks_.value(OutputDock), false);
+    openDock(docks_.value(OutputDock), KDDockWidgets::Location_OnBottom);
     output_->focusCommandLine();
   });
   on(ActionId::ViewGraphOverview, [this] {
@@ -3046,16 +3126,15 @@ void MainWindow::connectActions() {
       showOverview();
   });
   on(ActionId::ViewConnections, [this] { showConnections(); });
-  on(ActionId::ViewExtensions, [this] {
-    openDock(dockNamed(QString::fromLatin1(ExtensionsDock)), false);
-  });
+  on(ActionId::ViewExtensions,
+     [this] { openDock(dockNamed(QString::fromLatin1(ExtensionsDock))); });
   // A tab beside the disassembly, as IDA opens its subviews.
   on(ActionId::ViewLocalTypes, [this] {
-    openDock(dockNamed(QString::fromLatin1(LocalTypesDock)), true);
+    openDock(dockNamed(QString::fromLatin1(LocalTypesDock)));
     localTypes_->focusFilter();
   });
   on(ActionId::ViewTypeLibraries, [this] {
-    openDock(dockNamed(QString::fromLatin1(TypeLibrariesDock)), true);
+    openDock(dockNamed(QString::fromLatin1(TypeLibrariesDock)));
     typeLibraries_->table()->setFocus();
   });
   on(ActionId::ViewUndoHistory, [this] {
@@ -3130,7 +3209,7 @@ void MainWindow::connectActions() {
       }
   });
   on(ActionId::WindowsFocusCommand, [this] {
-    openDock(docks_.value(OutputDock), false);
+    openDock(docks_.value(OutputDock), KDDockWidgets::Location_OnBottom);
     output_->focusCommandLine();
   });
   on(ActionId::HelpContents, [] {
@@ -4087,7 +4166,7 @@ void MainWindow::loadHeader() {
     return;
   }
   const QString source = QString::fromUtf8(file.readAll());
-  openDock(dockNamed(QString::fromLatin1(LocalTypesDock)), true);
+  openDock(dockNamed(QString::fromLatin1(LocalTypesDock)));
   localTypes_->declareSource(QStringLiteral("c"), source,
                              tr("Parse %1").arg(QFileInfo(path).fileName()));
 }
@@ -4302,7 +4381,7 @@ void MainWindow::jumpAnywhere() {
   const auto base = currentAddress();
   const QPointer<DisassemblyView> assembly = disassembly_;
   const bool hex = hexActive_;
-  auto *dialog = new JumpDialog(session_, space_, base, commandView());
+  auto *dialog = new JumpDialog(session_, space_, base, browserView());
   dialog->setObjectName(QStringLiteral("jumpDialog"));
   connect(dialog, &QDialog::accepted, this,
           [this, dialog, epoch, base, assembly, hex] {
@@ -4515,7 +4594,7 @@ void MainWindow::showReferencesDialog(std::optional<Address> address, bool to,
     return;
   const QPointer<CodeView> view = origin;
   const QPointer<DisassemblyView> assembly = disassembly_;
-  auto *source = origin ? static_cast<QWidget *>(origin) : commandView();
+  auto *source = origin ? static_cast<QWidget *>(origin) : browserView();
   const auto epoch = session_.epoch();
   const auto function = view ? view->text()->function() : std::nullopt;
   const auto representation = view ? view->representation() : QString();
@@ -4641,7 +4720,7 @@ void MainWindow::openCodeDock(Dock *dock) {
       }
     if (anchor) {
       anchor->addDockWidgetAsTab(dock);
-      openDock(dock, true);
+      openDock(dock);
       return;
     }
   }
@@ -4663,7 +4742,7 @@ void MainWindow::openCodeDock(Dock *dock) {
         functions && functions->isOpen()
             ? functions->dockWidget()->sizeInLayout().width()
             : 0;
-    openDock(dock, false, KDDockWidgets::Location_OnRight);
+    openDock(dock, KDDockWidgets::Location_OnRight);
     if (functionsWidth)
       functions->dockWidget()->resizeInLayout(
           0, 0,
@@ -4674,7 +4753,7 @@ void MainWindow::openCodeDock(Dock *dock) {
       dock->dockWidget()->resizeInLayout(difference / 2, 0, 0, 0);
     }
   }
-  openDock(dock, false, KDDockWidgets::Location_OnRight);
+  openDock(dock, KDDockWidgets::Location_OnRight);
 }
 
 void MainWindow::toggleGraph() {
@@ -4775,7 +4854,7 @@ void MainWindow::searchBinary(const QString &kind, bool again) {
             choosers_.value(int(ChooserKind::SearchResults))
                 ->model()
                 .setLocalRows(items);
-            openDock(dock, false);
+            openDock(dock, KDDockWidgets::Location_OnBottom);
             if (!payload.value("complete").toBool())
               output_->append(
                   tr("Showing %1 matches; use Next to continue the search.")
@@ -4892,7 +4971,7 @@ void MainWindow::queryRegister(const QString &kind) {
               choosers_.value(int(ChooserKind::SearchResults))
                   ->model()
                   .setLocalRows(items);
-              openDock(dock, false);
+              openDock(dock, KDDockWidgets::Location_OnBottom);
               if (items.size() == 1 && !reply.value("unknown").toBool())
                 if (auto target =
                         addressValue(items.first().toObject().value("address")))
@@ -5271,6 +5350,23 @@ QWidget *MainWindow::commandView() const {
   return const_cast<MainWindow *>(this);
 }
 
+QWidget *MainWindow::browserView() const {
+  auto *view = commandView();
+  // Commands from a document belong there. From menus and tool panes,
+  // use the visible tab of the reading area, not the narrow sidebar.
+  if (view != this && !isToolPane(view))
+    return view;
+  auto *anchor = subviewAnchor();
+  if (!anchor || anchor->QWidget::window() != view->window())
+    return view;
+  if (anchor->widget()->isVisible())
+    return anchor->widget();
+  for (auto *dock : docks_)
+    if (dock->group() == anchor->group() && dock->widget()->isVisible())
+      return dock->widget();
+  return view;
+}
+
 QWidget *MainWindow::commandWindow() const {
   if (auto *focus = commandFocusWidget())
     for (auto *dock : docks_)
@@ -5333,8 +5429,9 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
   const QPointer<DisassemblyView> assembly = disassembly_;
   const QPointer<CodeView> code = lastCodeView_;
   const bool hex = hexActive_;
-  auto *dialog = new WrappingDialog(commandView());
+  auto *dialog = new WrappingDialog(browserView());
   dialog->setObjectName(QStringLiteral("locationChooser"));
+  dialog->setWindowIcon(actions_.action(command)->icon());
   dialog->setWindowTitle(commandTitle(actions_.action(command)->text()));
   dialog->resize(::neverd::limits::gui_config::kLocationChooserDialogSize);
   dialog->setSizeGripEnabled(true);
@@ -5423,6 +5520,7 @@ void MainWindow::chooseLocation(ChooserKind kind, ActionId command) {
 void MainWindow::showShortcuts() {
   auto *dialog = new WrappingDialog(commandView());
   dialog->setObjectName(QStringLiteral("shortcutsDialog"));
+  dialog->setWindowIcon(actions_.action(ActionId::OptionsShortcuts)->icon());
   dialog->setWindowTitle(tr("Shortcuts"));
   dialog->resize(::neverd::limits::gui_config::kShortcutsDialogSize);
   dialog->setSizeGripEnabled(true);
@@ -6180,7 +6278,7 @@ void MainWindow::functionsMenu(ChooserView *view, const QPoint &position) {
         auto *command = actions_.action(id);
         auto *row = menu.addAction(command->icon(), command->text());
         connect(row, &QAction::triggered, this, [this, id, entry = *entry] {
-          PathfinderView *pathfinder = showPathfinder();
+          PathfinderView *pathfinder = pathfinderForWaypoint();
           if (id == ActionId::PathfinderNewPath)
             pathfinder->startPath(entry);
           else

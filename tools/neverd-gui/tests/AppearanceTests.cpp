@@ -462,6 +462,36 @@ private slots:
     }
   }
 
+  void dialogTitlesUseSpareSpaceForTheCommand_data() { addControlThemes(); }
+
+  void dialogTitlesUseSpareSpaceForTheCommand() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, choice = theme.choice()] { theme.setChoice(choice); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    QWidget window;
+    window.setWindowTitle(QStringLiteral("Jump"));
+    TitleBar bar(window);
+    bar.resize(420, bar.sizeHint().height());
+    const auto caption = [&](const QIcon &mark) {
+      window.setWindowIcon(mark);
+      return bar.grab().toImage();
+    };
+    for (const auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      window.setLayoutDirection(direction);
+      window.setWindowTitle(QStringLiteral("Jump"));
+      const auto plain = caption({});
+      QCOMPARE(caption(icon("app")), plain);
+      QVERIFY(caption(icon("jump")) != plain);
+      // A long translation gets the same room as a title without a glyph.
+      window.setWindowTitle(QString(150, QLatin1Char('W')));
+      const auto longTitle = caption({});
+      QCOMPARE(caption(icon("jump")), longTitle);
+    }
+  }
+
   void dialogsUseOwnedChrome_data() {
     QTest::addColumn<QString>("kind");
     QTest::addColumn<bool>("dark");

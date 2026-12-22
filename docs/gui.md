@@ -387,6 +387,16 @@ a status line or a row of buttons that no longer fits is cut at the window's
 edge. **Graph overview** appears under the function list in graph view, and the
 pseudocode and IR windows open beside the disassembly.
 
+Open **Strings**, **Local types**, **Pathfinder** or **Analysis queries**
+to add a tab to the disassembly group you were using. If its disassembly
+is closed, the workbench reuses another document group instead of adding
+rows under Output. Adding a waypoint leaves the source tab in front.
+
+**Plugin tasks** also opens as a tab. **Search results** opens below
+the document so you can follow matches without hiding the listing.
+Where the desktop allows it, **Jump anywhere**, **Cross references** and
+**Find in view** open over the pane you called them from.
+
 ### Workspace layouts
 
 Use **Windows → Workspace layouts** to change the panes without moving or

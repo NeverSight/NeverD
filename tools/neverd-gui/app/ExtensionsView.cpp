@@ -1,6 +1,7 @@
 #include "ExtensionsView.h"
 
 #include "../Config.h"
+#include "EmptyState.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "KeepTranslated.h"
@@ -111,7 +112,16 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
   result_->setFont(Theme::instance().codeFont());
   splitter->setStretchFactor(1, 1);
   layout->addWidget(splitter);
-  keepTranslated(*this, [this, splitter, buttonRow, leftLayout] {
+  // The prompt is not part of the result. Keep the code font and copying
+  // for actual output, and give the empty pane a normal UI label.
+  auto *hint =
+      emptyStateLabel(*result_, {}, icon(QStringLiteral("search_text")));
+  hint->setObjectName(QStringLiteral("queryResultHint"));
+  hint->setFont(font());
+  hint->show();
+  connect(result_, &QPlainTextEdit::textChanged, hint,
+          [this, hint] { hint->setVisible(result_->document()->isEmpty()); });
+  keepTranslated(*this, [this, splitter, buttonRow, leftLayout, hint] {
     import_->setText(tr("Import queries…"));
     import_->setIconText(import_->text());
     run_->setText(tr("Run"));
@@ -119,8 +129,8 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     unload_->setToolTip(tr("Remove all queries in the selected group."));
     list_->setToolTip(tr("Run built-in analysis queries or import query "
                          "definitions from a JSON file."));
-    result_->setPlaceholderText(
-        tr("Select a query and choose Run to view its result."));
+    hint->setText(tr("Select a query and choose Run to view its result."));
+    result_->setAccessibleDescription(hint->text());
     // Start wide enough for the translated actions, and widen again for a
     // language whose actions are longer, while keeping the pane shrinkable
     // when the user drags its splitter or docks it in a narrow area.

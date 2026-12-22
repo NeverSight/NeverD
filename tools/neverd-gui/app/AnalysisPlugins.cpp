@@ -13,6 +13,7 @@
 
 #include "../ResourceLimits.h"
 #include "ActionRegistry.h"
+#include "EmptyState.h"
 #include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "GuiPluginUiHost.h"
@@ -166,11 +167,15 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
     tasks_->header()->setSectionResizeMode(column,
                                            QHeaderView::ResizeToContents);
 
-  auto *results = new QWidget(splitter);
-  results->setObjectName(QStringLiteral("pluginTaskResultPane"));
-  auto *resultLayout = new QVBoxLayout(results);
+  emptyTasks_ =
+      emptyStateLabel(*tasks_, {}, icon(QStringLiteral("extensions_tasks")));
+  emptyTasks_->setObjectName(QStringLiteral("pluginTaskHint"));
+
+  results_ = new QWidget(splitter);
+  results_->setObjectName(QStringLiteral("pluginTaskResultPane"));
+  auto *resultLayout = new QVBoxLayout(results_);
   resultLayout->setContentsMargins(0, 0, 0, 0);
-  resultTitle_ = new QLabel(results);
+  resultTitle_ = new QLabel(results_);
   resultTitle_->setObjectName(QStringLiteral("pluginTaskTitle"));
   resultTitle_->setTextFormat(Qt::PlainText);
   resultTitle_->setWordWrap(true);
@@ -178,13 +183,13 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   titleFont.setBold(true);
   resultTitle_->setFont(titleFont);
   resultLayout->addWidget(resultTitle_);
-  resultOwner_ = new QLabel(results);
+  resultOwner_ = new QLabel(results_);
   resultOwner_->setObjectName(QStringLiteral("pluginTaskOwner"));
   resultOwner_->setTextFormat(Qt::PlainText);
   resultOwner_->setWordWrap(true);
   makeStatusLine(*resultOwner_);
   resultLayout->addWidget(resultOwner_);
-  resultActions_ = new QWidget(results);
+  resultActions_ = new QWidget(results_);
   resultActions_->setObjectName(QStringLiteral("pluginTaskActions"));
   auto *resultButtons = new FlowLayout(resultActions_);
   resultLayout->addWidget(resultActions_);
@@ -197,14 +202,15 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   showLog_ = command(resultButtons, QStringLiteral("output"));
   showLog_->setObjectName(QStringLiteral("pluginShowLog"));
   showLog_->setCheckable(true);
-  status_ = new QLabel(tr("Import a process plugin to add commands."), results);
+  status_ =
+      new QLabel(tr("Import a process plugin to add commands."), results_);
   status_->setWordWrap(true);
   status_->setTextFormat(Qt::PlainText);
   makeStatusLine(*status_);
   resultLayout->addWidget(status_);
-  progress_ = new QProgressBar(results);
+  progress_ = new QProgressBar(results_);
   resultLayout->addWidget(progress_);
-  views_ = new QTabWidget(results);
+  views_ = new QTabWidget(results_);
   views_->setObjectName(QStringLiteral("pluginResultViews"));
   resultLayout->addWidget(views_, 1);
   log_ = new QPlainTextEdit(splitter);
@@ -220,7 +226,8 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
   splitter->setStretchFactor(2, 0);
   splitter->setSizes({kTaskTreeInitialHeight, 360, 80});
   splitter->setCollapsible(1, false);
-  results->setMinimumHeight(18 * fontMetrics().lineSpacing());
+  // The splitter gives a report the spare space. Its controls define the
+  // minimum; reserving 18 lines here enlarged even a short workbench.
   layout->addWidget(splitter, 1);
   connect(import, &QPushButton::clicked, this, &AnalysisPlugins::importPlugin);
   connect(manage, &QPushButton::clicked, this,
@@ -306,6 +313,8 @@ AnalysisPlugins::AnalysisPlugins(Session &session, ActionRegistry &actions,
     manage->setText(tr("Plugin manager…"));
     menus->setText(tr("Menu settings…"));
     tasks_->setAccessibleName(tr("Tasks grouped by plugin"));
+    emptyTasks_->setText(
+        tr("Run a plugin command to see its tasks and results."));
     tasks_->setHeaderLabels(
         {tr("Plugin / task"), tr("State"), tr("Progress"), tr("Elapsed")});
     cancel_->setText(tr("&Cancel task"));
@@ -813,6 +822,9 @@ void AnalysisPlugins::refreshJobs() {
     if (!tasks_->currentItem() && tasks_->topLevelItemCount())
       tasks_->setCurrentItem(tasks_->topLevelItem(0)->child(0));
   }
+  const bool empty = tasks_->topLevelItemCount() == 0;
+  emptyTasks_->setVisible(empty);
+  results_->setVisible(!empty);
   for (const auto &id : taskLogs_.keys())
     if (!ids.contains(id))
       taskLogs_.remove(id);
@@ -884,10 +896,9 @@ void AnalysisPlugins::showResult() {
     delete widget;
   }
   if (!job) {
-    status_->setText(
-        item ? tr("Select a task under %1 to inspect its result.")
-                   .arg(item->text(0))
-             : tr("Run a plugin command to see its tasks and results."));
+    status_->setText(item ? tr("Select a task under %1 to inspect its result.")
+                                .arg(item->text(0))
+                          : emptyTasks_->text());
     return;
   }
   status_->setText(job->state + (job->diagnostic.isEmpty()
