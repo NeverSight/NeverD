@@ -513,7 +513,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         events, c.model, None, "responses", workspace=c.workspace or calculate
     )
     totals = c.context()["sessionTotals"]
-    standalone = keep_incomplete and not c.workspace and len(task.turns) == 1
+    standalone = keep_incomplete and len(task.turns) == 1
     if keep_incomplete and len(task.turns) == 1 and row["status"] != "succeeded" and (
         (len(requests) == 1 and not steps) or (steps and first is None)
     ):
@@ -592,8 +592,10 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     if judge:
         live.check(ratings[0]["usage"] == judge and requests[0]["model"] == c.model)
         if unpriced:
-            # A standalone assessment can fail while its answer succeeds.
-            # Retain this attempt, but never price it or reuse its session.
+            # A standalone assessment can fail while its answer succeeds,
+            # also for an implicit file read. Keep the delivery and timing
+            # before the temporary project disappears. Never price it or
+            # carry an incomplete session into a follow-up.
             live.check(standalone)
         if not unpriced or ratings[0].get("reportedModelHash"):
             live.check(
@@ -688,6 +690,10 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             else c.effort_budget.get("crossCalculation", False),
         )
         evidence["followupInput"] = sum(p["input"] for p in posts[1:])
+    strict = (
+        answer and evidence["verified"] and evidence.get("review", "matched") == "matched"
+        and evidence.get("recheckVerdict", "match") == "match"
+    )
     # Export no provider bodies, tool text, paths, call IDs or project data.
     return dict(
         case=task.name if not index else f"{task.name}/{index + 1}",
@@ -698,8 +704,9 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         level=decision["level"],
         reason=decision["reason"],
         steps=steps,
-        correct=answer and evidence["verified"] and evidence.get("review", "matched") == "matched"
-        and evidence.get("recheckVerdict", "match") == "match",
+        # Previously unrecorded file controls are diagnostic only. A partial
+        # receipt cannot earn a new strict pass or enter the matched score.
+        correct=None if unpriced and c.workspace else strict,
         answerCorrect=answer,
         valueCorrect=value == live.answer_digest(turn.answer),
         notes=len(delivery.get("caveats", [])),
@@ -2938,6 +2945,21 @@ def self_test(cli):
                     assert keep and row["correct"] and row["usageIssue"]
                     assert row["input"] is row["output"] is None
                 assert len(server.requests) == 2
+            partial = Task("partial", (Turn(
+                "Open labels.txt in this project and report its label.", "Echo",
+                (("labels.txt", "Echo"),),
+            ),))
+            server.requests, server.times = [], []
+            server.plan = [
+                dict(status="completed", output=[replay.response_item("medium")]),
+                mock_call("first", "read_project_file", path="labels.txt"),
+                replay.protocol_reply("responses", "Echo"),
+            ]
+            (row,) = trial(cli, model, partial, "baseline", server, keep_incomplete=True)
+            assert row["usageIssue"] == "judge_receipt_estimated_or_incomplete"
+            assert row["input"] is row["output"] is row["correct"] is None
+            assert row["answerCorrect"] and row["verified"] and row["elapsedMs"] > 0
+            assert row["requests"] == len(server.requests) == 3
             for mode in ("baseline", "auto"):
                 task = Task("unseen", (Turn("Choose a name.", "OK"),))
                 server.plan = Replies([replay.protocol_reply("responses", "OK")])
