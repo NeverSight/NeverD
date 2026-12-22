@@ -4779,6 +4779,111 @@ TEST(X86LinuxKernelSource,
   }
 }
 
+TEST(X86LinuxKernelSource, I386ForwardedEcxStaysBeforeOutgoingStackWords) {
+  // A wrapper pushes the incoming ECX, then loads new arguments
+  // into EDX and ECX. Its consumer forwards two register inputs
+  // unchanged. Only the innermost body uses those registers directly.
+  std::vector<uint8_t> Code;
+  auto Append = [&](std::initializer_list<uint8_t> Bytes) {
+    Code.insert(Code.end(), Bytes);
+  };
+  Append({0x6a, 6,    0x6a, 5, 0x6a, 4, 0xb8, 1,    0,  0,
+          0,    0xba, 2,    0, 0,    0, 0xb9, 3,    0,  0,
+          0,    0xe8, 4,    0, 0,    0, 0x83, 0xc4, 12, 0xc3});
+  auto Wrapper = Code.size();
+  Append({0x55, 0x89, 0xe5, 0x01, 0xd0,    // add eax,edx
+          0x51, 0xff, 0x75, 16,   0x6a, 7, // push ecx; push [ebp+16]; push 7
+          0x8b, 0x4d, 12,   0x8b, 0x55, 8, // mov ecx,[ebp+12]; mov edx,[ebp+8]
+          0xe8, 2,    0,    0,    0,    0xc9, 0xc3});
+  auto Relay = Code.size();
+  Append({0x55, 0x89, 0xe5, 0x03, 0x45, 8, 0x03, 0x45, 12, 0x03, 0x45, 16, 0xe8,
+          2, 0, 0, 0, 0xc9, 0xc3});
+  auto Leaf = Code.size();
+  Append({0x01, 0xd0, 0x01, 0xc8, 0xc3});
+  auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+  I.Symbols.front().Size = Wrapper;
+  I.addSymbol("wrapper", Entry + Wrapper, Relay - Wrapper, true);
+  I.addSymbol("relay", Entry + Relay, Leaf - Relay, true);
+  I.addSymbol("leaf", Entry + Leaf, 5, true);
+  markLinkedKernel(I);
+  for (unsigned Mode : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Mode);
+    llvm::LLVMContext Ctx;
+    PipelineOptions O;
+    O.EmitDumpOutput = false;
+    O.SourceProjection = true;
+    O.LiftMode = Mode != 0;
+    O.NoOpt = Mode == 2;
+    for (auto &S : I.Symbols)
+      O.OnlyFunctionEntries.insert(S.Addr);
+    auto R = Pipeline().run(I, Ctx, O);
+    ASSERT_TRUE(R.Success) << R.Error;
+    ASSERT_EQ(R.MedFuncs.size(), 4u);
+    const auto F = llvm::find_if(
+        R.MedFuncs, [](const auto &F) { return F.Entry == Entry; });
+    ASSERT_NE(F, R.MedFuncs.end());
+    ASSERT_EQ(F->CallInfos.size(), 1u);
+    const auto &Call = F->CallInfos.front();
+    EXPECT_EQ(Call.IntegerRegisterArgCount, 3);
+    ASSERT_EQ(Call.Args.size(), 6u);
+    for (unsigned J = 0; J < 6; ++J) {
+      EXPECT_TRUE(Call.Args[J].isConst());
+      EXPECT_EQ(Call.Args[J].ConstVal, J + 1);
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, I386DescriptorStoreKeepsRegisterArguments) {
+  // A store of the selector can be scheduled between the writes of
+  // two arguments and the load of the third. It is not another call.
+  for (uint8_t ModRM : {0x45, 0x4d}) {
+    SCOPED_TRACE(unsigned(ModRM));
+    std::vector<uint8_t> Code{
+        0x55, 0x89, 0xe5,  0x83, 0xec, 8,    0xe8, 0x17, 0, 0, 0, // prior call
+        0xba, 0x35, 0x12,  0,    0, // mov edx,0x1235
+        0x8d, 0x45, 0xfc,           // lea eax,[ebp-4]
+        0x0f, 0,    ModRM, 0xf8,    // sldt/str [ebp-8]
+        0x0f, 0xb7, 0x4d,  0xf8,    // movzx ecx,word ptr [ebp-8]
+        0xe8, 3,    0,     0,    0,    0xc9, 0xc3,
+        0xc3,                           // prior
+        0x01, 0xd0, 0x01,  0xc8, 0xc3}; // consume all three
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = 34;
+    I.addSymbol("before", Entry + 34, 1, true);
+    I.addSymbol("consume", Entry + 35, 5, true);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+          const auto &CI = F.CallInfos.back();
+          ASSERT_EQ(CI.Args.size(), 3u) << C.str();
+          EXPECT_TRUE(CI.Args[1].isConst()) << C.str();
+          EXPECT_EQ(CI.Args[1].ConstVal, 0x1235u);
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+        },
+        Entry + 35);
+  }
+}
+
+TEST(X86LinuxKernelSource, DescriptorStoreIsStillAStackBarrier) {
+  for (auto Id : {Intrinsic::Sldt, Intrinsic::Str, Intrinsic::Smsw,
+                  Intrinsic::Sgdt, Intrinsic::Sidt, Intrinsic::X86Sgdt16,
+                  Intrinsic::X86Sidt16, Intrinsic::Lldt}) {
+    SCOPED_TRACE(static_cast<unsigned>(Id));
+    MedOp Op;
+    Op.Opcode = NdOp::INTRINSIC;
+    Op.addInput(MedVar::makeConst(static_cast<uint64_t>(Id), 2));
+    Op.addInput(MedVar::makeConst(512, 8));
+    EXPECT_TRUE(endsCallArgumentSetup(Op));
+    EXPECT_EQ(endsCallArgumentSetup(Op, true), Id == Intrinsic::Lldt);
+    Op.DoesNotReturn = true;
+    EXPECT_TRUE(endsCallArgumentSetup(Op, true));
+    Op.DoesNotReturn = false;
+    Op.Inputs[1].Size = 4;
+    EXPECT_TRUE(endsCallArgumentSetup(Op, true));
+  }
+}
+
 TEST(X86LinuxKernelSource, I386FoldedViewKeepsTheWideConstantArgument) {
   // The call consumes EDX and the successor reads DL. Constant
   // propagation must not turn the synchronized byte into the argument.
@@ -9945,6 +10050,81 @@ TEST(X86LinuxKernelSource, RetpolineForwardsAnUnreadOutputPointer) {
   });
 }
 
+TEST(X86LinuxKernelSource, RetpolineSeparatesLoopScratchFromCallbackWords) {
+  // At the loop header RSI is the incoming pointer or a call kill.
+  // RDX supplies the method table, ECX guards the call. Neither is
+  // fresh argument setup. A later independent ECX write is different.
+  for (bool Fresh : {false, true}) {
+    SCOPED_TRACE(Fresh);
+    std::vector<uint8_t> Code{
+        0x53, 0x55, 0x51,                      // preserve rbx, rbp and align
+        0x48, 0x89, 0xfb, 0x48, 0x89, 0xf5,    // rbx = rdi, rbp = rsi
+        0x48, 0x8b, 0x13,                      // loop: rdx = [rbx]
+        0x8b, 0x4b, 8,    0x85, 0xc9, 0x74, 0, // test [rbx+8]
+        0x48, 0x8b, 0x42, 8,    0x48, 0x89, 0xef}; // rax = [rdx+8], rdi = rbp
+    if (Fresh)
+      Code.insert(Code.end(), {0xb9, 7, 0, 0, 0});
+    Code.insert(Code.end(),
+                {0xe8, 6, 0, 0, 0, 0xeb, 0, 0x59, 0x5d, 0x5b, 0xc3});
+    const auto Stub = Code.size();
+    Code[18] = Stub - 4 - 19;
+    Code[Stub - 5] = uint8_t(9 - (Stub - 4));
+    Code.insert(Code.end(),
+                {0xe8, 1, 0, 0, 0, 0xcc, 0x48, 0x89, 4, 0x24, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.addSymbol("dispatch", Entry + Stub, 11, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      EXPECT_EQ(CI.Args.size(), Fresh ? 4u : 1u) << C.str();
+      if (!Fresh)
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, RetpolineRecognizesTheSavedTrailingRegister) {
+  // R9 is live across the call. A save/reload through the call SP
+  // is not a sixth argument followed by a seventh copy of that word.
+  for (bool Restore : {true, false}) {
+    SCOPED_TRACE(Restore);
+    std::vector<uint8_t> Code{0x53, 0x55, 0x51, 0x48,
+                              0x89, 0xfb, 0x48, 0x89,
+                              0xf5, 0x48, 0x89, 0xf2,
+                              0x48, 0x89, 0xf1, 0x49,
+                              0x89, 0xf0, 0x4c, 0x8b,
+                              0x4b, 8, // loop: r9=[rbx+8]
+                              0x4d, 0x85, 0xc9, 0x74,
+                              0x15, 0x48, 0x8b, 0x03,
+                              0x48, 0x89, 0xef,       // rax=[rbx], rdi=rbp
+                              0x4c, 0x89, 0x0c, 0x24, // [rsp]=r9
+                              0xe8, 10,   0,    0,
+                              0,    0x4c, 0x8b, uint8_t(Restore ? 0x0c : 0x14),
+                              0x24, // r9 or r10=[rsp]
+                              0xeb, 0xe2, 0x59, 0x5d,
+                              0x5b, 0xc3};
+    const auto Stub = Code.size();
+    Code.insert(Code.end(),
+                {0xe8, 1, 0, 0, 0, 0xcc, 0x48, 0x89, 4, 0x24, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.addSymbol("dispatch", Entry + Stub, 11, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      if (Restore) {
+        EXPECT_EQ(CI.Args.size(), 1u) << C.str();
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      } else {
+        EXPECT_GE(CI.Args.size(), 6u) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RetpolineReadsTheEncodedTargetBeforeSSA) {
   for (auto A : {Arch::X64, Arch::X86})
     for (bool Tail : {true, false}) {
@@ -13751,6 +13931,46 @@ TEST(X86LinuxKernelSource, LinkedBTFChecksTheGuardedDestinationMember) {
       EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << C.str();
       if (K == Match)
         EXPECT_EQ(Site->Args.size(), 3u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksTheSecondArgumentReceiver) {
+  // pipe_buf_release(pipe, buf) takes its method from buf, not pipe.
+  // Clearing buf->ops after the load does not change the loaded target.
+  for (bool Same : {true, false}) {
+    SCOPED_TRACE(Same);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48, 0x8b, 0x36, // mov rsi,[rsi]
+                    0x48, 0x8b, 0x46,
+                    8, // mov rax,[rsi+8]
+                    0x31, 0xc9, 0x48,
+                    0x89, 0x4e, 8, // clear the saved field
+                    0x48, 0x8b, 0x40,
+                    16, // mov rax,[rax+16]
+                    0x48, 0x89, uint8_t(Same ? 0xf6 : 0xfe),
+                    0xff, 0xd0, 0xc3});
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "iov_iter_advance";
+    constexpr char Names[] = "\0pipe_buffer\0ops\0release";
+    const uint32_t Types[] = {1, 0x04000001, 16, 13, 2,          64, // 1 buffer
+                              0, 0x02000000, 3,                      // 2 ops *
+                              0, 0x04000001, 24, 17, 4,          128, // 3 ops
+                              0, 0x02000000, 5, // 4 method pointer
+                              0, 0x0d000002, 0,  0,  6,          0,
+                              7, // 5 void(void *, buffer *)
+                              0, 0x02000000, 0,  0,  0x02000000, 1};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(bool(F.Blocks[CI.BlockId].Ops[CI.OpIdx].IntegerCallSignature),
+                Same)
+          << C.str();
+      if (Same) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      }
     });
   }
 }

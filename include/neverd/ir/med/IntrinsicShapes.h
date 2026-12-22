@@ -762,6 +762,14 @@ inline bool endsCallArgumentSetup(const MedOp &Op, bool RegistersOnly = false) {
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].ConstVal);
   if (static_cast<uint64_t>(Id) != Op.Inputs[0].ConstVal)
     return true;
+  // The memory form of a selector or descriptor-table store may
+  // overwrite a stack argument, but leaves the prepared GPRs alone.
+  // A register destination, a load or a malformed store is not this case.
+  if (RegistersOnly && Op.NumInputs == 2 && !Op.DoesNotReturn &&
+      (isX86SystemRegisterStore(Id) || Id == Intrinsic::Sgdt ||
+       Id == Intrinsic::Sidt || Id == Intrinsic::X86Sgdt16 ||
+       Id == Intrinsic::X86Sidt16))
+    return !x86DescriptorStateMedShapeIsValid(Op, Op.Inputs[1].TheArch);
   // A CR/DR read may fault, but on the continuing path only its
   // explicit destination changes. It can be scheduled between the last
   // argument push and a call. Writes and unknown shapes remain barriers.

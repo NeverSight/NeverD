@@ -3542,8 +3542,12 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
       return;
     for (const llvm::User *U : V->users()) {
       const auto *SI = llvm::dyn_cast<llvm::StoreInst>(U);
-      if (SI && SI->getValueOperand() == V)
-        Chain.push_back(SI);
+      // A spill to a private home can be part of the chain. Publishing
+      // the captured value to other memory is an observable use.
+      if (SI && SI->isSimple() && SI->getValueOperand() == V)
+        if (const auto *Home = asAllocaPointer(SI->getPointerOperand());
+            Home && !allocaAddressTaken(Home))
+          Chain.push_back(SI);
     }
   };
   std::set<const llvm::Value *> Seen;
@@ -3621,14 +3625,17 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
     return {};
   const uint64_t PtrSize =
       Img ? Img->getPointerSize() : llvmAccessSize(Callee->getType());
-  if (!SlotLI->isSimple() || llvmAccessSize(SlotLI->getType()) != PtrSize)
+  // Folding moves the dereference to the call. Both the method slot and
+  // the table pointer must still hold the values read at their own loads.
+  if (!SlotLI->isSimple() || llvmAccessSize(SlotLI->getType()) != PtrSize ||
+      readCrossesItsStore(*SlotLI))
     return {};
   Mark(SlotLI);
   // A slot a typed record names prints as its member, which the call reads:
   // a UEFI protocol's SystemTable->ConOut->OutputString, t->boot->reset.
   if (const std::optional<TypedAccess> Member = typedLoadAccess(*SlotLI);
-      Member && !readCrossesItsStore(*SlotLI) && !Member->Text.empty() &&
-      Member->Type && Member->Type->Kind == NdTypeKind::Ptr &&
+      Member && !Member->Text.empty() && Member->Type &&
+      Member->Type->Kind == NdTypeKind::Ptr &&
       llvmAccessSize(SlotLI->getType()) == PtrSize) {
     // The member's address is the record's plus the slot's offset, which
     // the member names.
@@ -3700,7 +3707,8 @@ std::string LLVMCWriter::indirectCalleeStr(const llvm::Value *Callee,
   // The two C pointer dereferences must read the original widths. A spilled
   // n32 GPR holds eight bytes, even when its low word carries a pointer.
   if (!VtblLI || !VtblLI->isSimple() ||
-      llvmAccessSize(VtblLI->getType()) != PtrSize)
+      llvmAccessSize(VtblLI->getType()) != PtrSize ||
+      readCrossesItsStore(*VtblLI))
     return {};
   if (!ChainFolds())
     return {};

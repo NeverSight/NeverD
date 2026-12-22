@@ -650,7 +650,7 @@ void LowToMedConverter::runDce(MedFunc &Func) {
           LinuxCalls && TargetArch == Arch::X86 && Image &&
           Call.Opcode == NdOp::INDIR_CALL && !Call.IsTailCall &&
           Call.NumInputs == 1 && !Call.Inputs[0].isConst() &&
-          Func.CallInfos.empty() && i386LinuxDispatchRegister(*Image, Call);
+          Func.CallInfos.empty() && x86LinuxDispatchRegister(*Image, Call);
       seedParamWrites(Blk, static_cast<int>(I) - 1,
                       DirectCall || DispatchSetup);
       // An indirect call into Go code by the internal ABI takes its arguments
