@@ -824,6 +824,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>Ausgabevorgaben geprüft</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>Erstellt · nicht geprüft</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Nachrichtenaktionen</translation>
     </message>
@@ -1037,6 +1045,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>Antwort ausgelassen · Original prüfen</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>Beibehaltener Text</translation>
@@ -3775,6 +3787,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>Die Antwort erfüllt die angegebenen Ausgabevorgaben nicht.</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>Das Modell wollte in einer Runde zweimal Fortschritt melden. Die erste Meldung wurde beibehalten.</translation>
     </message>
@@ -4671,6 +4687,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>Ungültige Ausgabedeklaration. Format und Vorgaben prüfen.</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>Projektanalyse</translation>

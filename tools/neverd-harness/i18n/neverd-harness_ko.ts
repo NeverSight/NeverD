@@ -824,6 +824,14 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>Output constraints verified</source>
+        <translation>출력 제약 조건 검증 완료</translation>
+    </message>
+    <message>
+        <source>Generated · not verified</source>
+        <translation>생성됨 · 검증되지 않음</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>메시지 작업</translation>
     </message>
@@ -1037,6 +1045,10 @@
 </context>
 <context>
     <name>ContextMeter</name>
+    <message>
+        <source>Reply omitted · review the original</source>
+        <translation>응답 생략됨 · 원문 확인</translation>
+    </message>
     <message>
         <source>Retained text</source>
         <translation>유지된 원문</translation>
@@ -3775,6 +3787,10 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>neverd::harness::HarnessLoop</name>
     <message>
+        <source>The reply did not meet the declared output constraints.</source>
+        <translation>응답이 지정된 출력 제약 조건을 충족하지 않습니다.</translation>
+    </message>
+    <message>
         <source>The model tried to report progress twice in one round. The first report was kept.</source>
         <translation>같은 라운드에서 진행 상황을 두 번 보고하여 중지했습니다. 첫 번째 보고를 유지했습니다.</translation>
     </message>
@@ -4671,6 +4687,10 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::ResearchRuntime</name>
+    <message>
+        <source>Invalid output declaration. Check the format and constraints.</source>
+        <translation>출력 선언이 잘못되었습니다. 형식과 제약 조건을 확인하세요.</translation>
+    </message>
     <message>
         <source>Project analysis</source>
         <translation>프로젝트 분석</translation>

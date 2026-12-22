@@ -362,6 +362,7 @@ ToolButton {
                                 .arg(i + 1).arg(sources.filter(Boolean).join(" + ")))
                             for (const cut of post.omissions) {
                                 const reason = cut.reason === "capacity" ? qsTr("Context limit")
+                                    : cut.reason === "summary" ? qsTr("Reply omitted · review the original")
                                     : cut.reason === "continuation" ? qsTr("Continuation") : qsTr("Partial request")
                                 lines.push("#" + cut.number + " · " + reason + (cut.omittedCharacters
                                     ? " · " + qsTr("%1 characters omitted").arg(meter.number(cut.omittedCharacters)) : ""))

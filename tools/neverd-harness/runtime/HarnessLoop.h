@@ -8,6 +8,7 @@
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
 #define NEVERD_TOOLS_HARNESS_RUNTIME_HARNESSLOOP_H
+#include "ChatDelivery.h"
 #include "ContextUsage.h"
 #include "CountCertificate.h"
 #include "EvidenceReview.h"
@@ -133,6 +134,8 @@ public:
   static constexpr QLatin1StringView UnfinishedReply{"Unfinished reply:\n"};
   QString ReplyRecovery;
   QJsonObject RecoveryDetail;
+  ChatDelivery Delivery;
+  QString DeliveryStatus;
   qsizetype SavedCharacters = 0;
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
@@ -327,6 +330,9 @@ private:
   QString CompletionMarker;
   QString BoundaryCursor, DisputedSuffix, SourceMarker;
   struct {
+    QString Suffix, MissingNumber, PossibleEnding, Receipt;
+  } ExceptionChoice;
+  struct {
     qsizetype Space = -1;
     QString Omit, Keep;
     // Exact common text produced before an unresolved, referenced gap.
@@ -335,7 +341,7 @@ private:
   bool DecimalLine = false, CheckFieldSpacing = false;
   qsizetype SourceTailAt = -1;
   bool RetryingBoundary = false, VerifyFieldSuffix = false;
-  enum class TextFormat { Plain, Json, Csv };
+  enum class TextFormat { Plain, Fields, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;
   bool structured() const { return Format != TextFormat::Plain; }

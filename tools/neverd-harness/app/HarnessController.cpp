@@ -871,6 +871,14 @@ QString HarnessController::sessionMarkdown(const QString &projectId,
     const auto status = message["status"].toString();
     if (status != "saved" && status != "succeeded")
       markdown += " · " + status;
+    if (message["role"] == "assistant" && !message["edited"].toBool()) {
+      const auto delivery =
+          message["turnUsage"].toObject()["delivery"].toString();
+      if ((status == "succeeded" &&
+           (delivery == "verified" || delivery == "unverified")) ||
+          (status == "interrupted" && delivery == "mismatch"))
+        markdown += " · delivery: " + delivery;
+    }
     markdown += "\n\n";
     markdown += message["text"].toString();
     markdown += '\n';
