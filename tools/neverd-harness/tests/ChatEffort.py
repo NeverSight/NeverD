@@ -23,6 +23,7 @@ from ChatEffortTasks import (  # noqa: E402
     HISTORY_TASKS,
     LOCAL_TASKS,
     PAIRED_TASKS,
+    READ_CHAIN_TASKS,
     SELECTIVE_TASKS,
     TASKS,
     TRIAL_TASKS,
@@ -171,10 +172,25 @@ def verify_reads(events, expected):
     reads, results = [], {}
     trace = []
     extra = 0
+    forwarded = 0
     serial = True
     for e in events:
         if e["kind"] == "model_request":
             serial &= len(reads) == len(results)
+            if reads and reads[-1][0] == len(trace):
+                # A local receipt alone cannot inform the next decision.
+                # Require that exact result once, under the same call ID,
+                # in the immediately following Responses request.
+                key = reads[-1][1]
+                sent = [
+                    item.get("output") for item in e["request"]["input"]
+                    if item.get("type") == "function_call_output" and item.get("call_id") == key
+                ]
+                if len(sent) == 1 and isinstance(sent[0], str) and key in results:
+                    try:
+                        forwarded += json.loads(sent[0]) == results[key]
+                    except ValueError:
+                        serial = False
             trace.append([])
         elif e["kind"] == "tool_request":
             # Keep only public built-in categories, never arguments, file
@@ -205,7 +221,7 @@ def verify_reads(events, expected):
             results[e["callId"]] = e["result"]
     rounds = len({s for s, _, _ in reads})
     valid = (
-        serial and rounds == len(reads) == len(expected) == len(results) and not extra
+        serial and rounds == len(reads) == len(expected) == len(results) == forwarded and not extra
     )
     for (_, key, path), (name, text) in zip(reads, expected):
         result = results.get(key, {})
@@ -215,10 +231,13 @@ def verify_reads(events, expected):
             and not result.get("error")
             and not result.get("isError")
             and not result.get("error_code")
+            and not result.get("skipped")
+            and not result.get("cancelled")
         )
     return dict(
         verified=valid,
         reads=len(reads),
+        forwarded=forwarded,
         rounds=rounds,
         otherTools=extra,
         toolSteps=trace,
@@ -466,6 +485,12 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     ratings = [e for e in events if e["kind"] == "effort_judge_response"]
     steps = [e["effort"] for e in events if e["kind"] == "model_request"]
+    for event in events:
+        if event["kind"] == "model_request" and event["effort"].get("serialRead"):
+            live.check(
+                mode == "auto" and c.workspace and c.effort_budget.get("serialRead")
+                and [t["name"] for t in event["request"]["tools"]] == ["read_project_file"]
+            )
     calculate = bool(steps and steps[0].get("verifyCalculation"))
     if calculate:
         live.check(
@@ -478,7 +503,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     )
     totals = c.context()["sessionTotals"]
     standalone = keep_incomplete and not c.workspace and len(task.turns) == 1
-    if standalone and row["status"] != "succeeded" and (
+    if keep_incomplete and len(task.turns) == 1 and row["status"] != "succeeded" and (
         (len(requests) == 1 and not steps) or (steps and first is None)
     ):
         # A failed final review still spent requests. Preserve the attempt
@@ -488,7 +513,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             task=task.name,
             mode=mode,
             cap=cap,
-            workspace=False,
+            workspace=c.workspace,
             correct=False,
             answerCorrect=False,
             requests=len(requests) + len(posts),
@@ -520,14 +545,14 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         # A retry can leave a visible answer but no comparable measurement.
         # Preserve the attempt before stopping. Never price a partial request
         # sequence or report its answer as a verified score.
-        live.check(standalone)
+        live.check(keep_incomplete and len(task.turns) == 1)
         digest = live.answer_digest(row["text"])
         return dict(
             case=task.name,
             task=task.name,
             mode=mode,
             cap=cap,
-            workspace=False,
+            workspace=c.workspace,
             correct=None,
             answerCorrect=digest == live.answer_digest(turn.answer),
             answerDigest=digest,
@@ -634,6 +659,8 @@ def trial(cli, model, task, mode, server=None, *, policy=None, keep_incomplete=F
     profile = dict(model, reasoningEffort=mode if mode in MODES[1:] else "")
     workspace = bool(task.turns[0].reads)
     cap = WORKSPACE_CAP if workspace else CAP
+    if (policy or {}).get("serialRead") and not workspace:
+        policy = None
     if mode not in ("auto", "native", "verify") or (
         workspace and (mode != "auto" or (policy or {}).get("verifyCalculation"))
     ):
@@ -831,6 +858,143 @@ def mock_call(key, name, **args):
     )
 
 
+def serial_read_policy(model, route):
+    return dict(version=1, model=model["model"], route=route, cap=WORKSPACE_CAP, serialRead=True)
+
+
+def check_serial_reads(cli, model, server, route):
+    """Calibrate on the previous panel. No holdout, provider or user data."""
+    class Replies(list):
+        def __getitem__(self, i):
+            if server.requests[i].get("max_output_tokens") == 128:
+                self.insert(i, replay.protocol_reply("responses", "medium"))
+            return super().__getitem__(i)
+
+    policy = serial_read_policy(model, route)
+    observed = 0
+    for task in FALLBACK_TASKS:
+        if not task.turns[0].reads:
+            continue
+        controls = []
+        for mode in ("baseline", "auto"):
+            server.requests, server.times, server.plan = [], [], Replies()
+            for i, turn in enumerate(task.turns):
+                for j, (path, _) in enumerate(turn.reads):
+                    server.plan.append(mock_call(f"id{i}_{j}", "read_project_file", path=path))
+                server.plan.append(replay.protocol_reply("responses", turn.answer))
+            rows = list(trial(cli, model, task, mode, server, policy=policy))
+            live.check(all(r["correct"] and r["forwarded"] == r["reads"] for r in rows))
+            if mode == "baseline":
+                controls = server.requests
+                continue
+            live.check(len(controls) == len(server.requests))
+            for original, narrowed in zip(controls, server.requests):
+                if original == narrowed:
+                    continue
+                # Only replace discovery and submission guidance. The user
+                # input, all prior turns, results, effort and cap must match.
+                tools = narrowed["tools"]
+                live.check([t["name"] for t in tools] == ["read_project_file"])
+                live.check(tools[0] in original["tools"] and len(original["tools"]) > 1)
+                live.check(dict(original, tools=tools, instructions=narrowed["instructions"]) == narrowed)
+                live.check(len(json.dumps(narrowed)) < len(json.dumps(original)))
+                observed += 1
+    live.check(observed > 0)
+
+
+def serial_read_report(rows, rounds):
+    # Keep every turn, including follow-ups. Do not call a missing
+    # measurement zero or count a correct guess as a successful read.
+    expected = [
+        (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
+        for t, m, slot, n in paired_schedule(rounds, READ_CHAIN_TASKS)
+        for j in range(len(t.turns))
+    ]
+    live.check([(r["repeat"], r["case"], r["mode"], r["slot"]) for r in rows] == expected)
+    live.check(len({(r["model"], r["route"], r["suite"], r["version"]) for r in rows}) == 1)
+    excluded = {(r["repeat"], r["case"]) for r in rows if r.get("usageIssue")}
+    matched = [r for r in rows if (r["repeat"], r["case"]) not in excluded]
+    report = summarize(
+        matched, True, True, rounds, paired_tasks=READ_CHAIN_TASKS, excluded=excluded,
+    )
+    files = [r for r in matched if r["workspace"]]
+    for mode, group in report.items():
+        arm = [r for r in rows if r["mode"] == mode]
+        group["allAttempts"] = dict(
+            cases=len(arm), answersCorrect=sum(r["answerCorrect"] for r in arm),
+            correct=sum(r["correct"] is True for r in arm),
+            p90Ms=sorted(r["elapsedMs"] for r in arm)[ceil(len(arm) * .9) - 1],
+            requests=sum(r["requests"] for r in arm), excludedPairs=len(excluded),
+        )
+        reads = [r for r in files if r["mode"] == mode]
+        section = group["byWorkload"]["files"]
+        section["forwarded"] = sum(r["forwarded"] for r in reads)
+        section["serialTurns"] = sum(bool(r["steps"][0].get("serialRead")) for r in reads)
+        section["byRound"] = [
+            distribution([r for r in reads if r["repeat"] == n]) for n in range(1, rounds + 1)
+        ]
+    old, new = [report[m]["byWorkload"]["files"] for m in ("baseline", "auto")]
+    live.check(not old["serialTurns"] and new["serialTurns"])
+    new["vsBaseline"] = paired_changes(files)
+    report["auto"]["minimumChecksPassed"] = not excluded and all(
+        not b["vsBaseline"]["lostAnswers"] and not b["vsBaseline"]["lostCorrect"]
+        and b["p90Ms"] < a["p90Ms"] and b["vsBaseline"]["tokenDelta"] < 0
+        for a, b in ((old, new), (report["baseline"], report["auto"]))
+    ) and new["verifiedChains"] == new["cases"] and new["correct"] > old["correct"]
+    return report
+
+
+def check_read_scope(cli, model, server, route):
+    policy = serial_read_policy(model, route)
+    task = Task("binding", (Turn(
+        "Use read_project_file on note.txt. Return only the colour.", "blue",
+        (("note.txt", "blue"),),
+    ),))
+    reply = replay.protocol_reply("responses", "blue")
+    read = mock_call("read", "read_project_file", path="note.txt")
+    for choice in (
+        None, dict(policy, serialRead=1), dict(policy, model="other"),
+        dict(policy, route=route + "/other"), dict(policy, cap=CAP),
+    ):
+        server.requests, server.times, server.plan = [], [], [read, reply]
+        (row,) = trial(cli, model, task, "auto", server, policy=choice)
+        assert row["correct"] and all("serialRead" not in step for step in row["steps"])
+        assert all(len(req["tools"]) > 1 for req in server.requests)
+
+    # The same policy must not change the manual ladder or hide tools
+    # when the opening request is about discovery rather than a read.
+    for prompt, effort in (
+        (task.turns[0].prompt, "high"),
+        ("Think carefully. List project objects. Then read note.txt.", ""),
+    ):
+        server.requests, server.times, server.plan = [], [], [read, reply]
+        with live.project(
+            cli, dict(model, reasoningEffort=effort), "morph", WORKSPACE_CAP, server,
+            workspace=True, effort_judge=True, effort_budget=policy,
+        ) as c:
+            (c.book / "note.txt").write_text("blue", encoding="utf-8")
+            live.ask(c, prompt)
+            assert all(len(req["tools"]) > 1 for req in server.requests)
+
+    for first in (
+        mock_call("absent", "read_project_file", path="absent.txt"),
+        mock_call("hidden", "list_objects"),
+    ):
+        server.requests, server.times = [], []
+        server.plan = [first, mock_call("find", "search_project_files", glob="*.txt"), read, reply]
+        with live.project(
+            cli, model, "morph", WORKSPACE_CAP, server, workspace=True,
+            effort_judge=True, effort_budget=policy,
+        ) as c:
+            (c.book / "note.txt").write_text("blue", encoding="utf-8")
+            row, _, _, events = live.ask(c, task.turns[0].prompt)
+            results = [v["result"] for v in events if v["kind"] == "tool_result"]
+            assert results[0]["error"] and results[1]["matches"] and results[2]["text"] == "blue"
+            assert len(server.requests[0]["tools"]) == 1
+            assert all(len(req["tools"]) > 1 for req in server.requests[1:])
+            assert row["text"] == "blue" and not verify_reads(events, task.turns[0].reads)["verified"]
+
+
 def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None, cross=False):
     if mode == "baseline":
         return None
@@ -859,7 +1023,8 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
     return dict(version=1, model=model["model"], route=route, cap=CAP, **choice)
 
 
-def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False):
+def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
+                    serial_read=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -868,13 +1033,17 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         model=replay.MORPH_FLASH,
         # Loopback has no built-in route defaults. Exercise an explicit
         # capability restriction before billing if the profile has one.
-        capabilities=dict(effort=dict(supported_levels=levels or ["low", "high"])),
+        capabilities=dict(effort=dict(
+            supported_levels=levels or (list(MODES[1:]) if serial_read else ["low", "high"])
+        )),
     )
     task = Task("probe", (Turn("Optimize x+y for 0<x<y<7, integers.", "11"),))
     with replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
+            if serial_read:
+                return check_serial_reads(cli, model, server, route)
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
                 if cross in ("certified", "fallback", "calibrate"):
@@ -2093,6 +2262,15 @@ def self_test(cli):
             u.prompt for t in previous for u in t.turns
         )
         previous += fresh
+    assert sum(len(t.turns) for t in READ_CHAIN_TASKS) == 32
+    assert sum(bool(u.reads) for t in READ_CHAIN_TASKS for u in t.turns) == 24
+    assert {t.name for t in READ_CHAIN_TASKS}.isdisjoint(t.name for t in previous)
+    assert {u.prompt for t in READ_CHAIN_TASKS for u in t.turns}.isdisjoint(
+        u.prompt for t in previous for u in t.turns
+    )
+    assert {p for t in READ_CHAIN_TASKS for u in t.turns for p, _ in u.reads}.isdisjoint(
+        p for t in previous for u in t.turns for p, _ in u.reads
+    )
     assert Counter((t.name, m, s) for t, m, s, _ in trial_schedule(3)) == Counter(
         (t.name, m, s) for t in TRIAL_TASKS for m in TRIAL_MODES for s in range(3)
     )
@@ -2145,6 +2323,8 @@ def self_test(cli):
                 level="medium",
             )
             check_trial_guards(cli, model, server, policy["route"])
+            check_serial_reads(cli, model, server, policy["route"])
+            check_read_scope(cli, model, server, policy["route"])
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -2393,10 +2573,11 @@ def self_test(cli):
             # Missing, stale, duplicate and parallel guesses aren't successful chains.
             events = []
             expected = (("a", "first"), ("b", "second"))
+            sent = []
             for name, text in expected:
                 events.extend(
                     [
-                        dict(kind="model_request"),
+                        dict(kind="model_request", request=dict(input=list(sent))),
                         dict(
                             kind="tool_request",
                             callId=name,
@@ -2411,7 +2592,16 @@ def self_test(cli):
                         ),
                     ]
                 )
+                sent.append(dict(
+                    type="function_call_output", call_id=name,
+                    output=json.dumps(events[-1]["result"]),
+                ))
+            events.append(dict(kind="model_request", request=dict(input=sent)))
             assert verify_reads(events, expected)["verified"]
+            for missing in ([], sent[:1], sent + sent, [dict(sent[1], output="{}")],
+                            [dict(sent[1], output="not JSON")], [dict(sent[1], call_id="unrelated")]):
+                changed = events[:-1] + [dict(kind="model_request", request=dict(input=missing))]
+                assert not verify_reads(changed, expected)["verified"]
             extra = events + [
                 dict(kind="model_request"),
                 dict(kind="tool_request", tool="list_objects"),
@@ -2422,6 +2612,7 @@ def self_test(cli):
             assert observation["toolSteps"] == [
                 ["read"],
                 ["read"],
+                [],
                 ["objects"],
                 ["search"],
             ]
@@ -2436,7 +2627,7 @@ def self_test(cli):
                 events[:2] + events[5:] + events[3:5] + events[2:3],
             ):
                 assert not verify_reads(bad, expected)["verified"]
-            events[-1]["result"]["text"] = "stale"
+            events[-2]["result"]["text"] = "stale"
             assert not verify_reads(events, expected)["verified"]
             # An interrupted run must stay failed. Report where time went
             # without printing provider messages or inventing a scored row.
@@ -2481,6 +2672,10 @@ def main():
         help="repeat a paired comparison (or balanced triples for --budget-trials)",
     )
     comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
+        "--serial-read-study", action="store_true",
+        help="billable paired comparison of read-only file chains, with offline calibration",
+    )
     comparison.add_argument(
         "--baseline-cli",
         type=Path,
@@ -2564,6 +2759,11 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
+    if args.serial_read_study and not (
+        args.live and args.study and args.paired_rounds
+        and args.paired_rounds > 0 and args.paired_rounds % 2 == 0
+    ):
+        parser.error("--serial-read-study requires --live --study and positive even paired rounds")
     experiment = args.history_budget or args.high_budget
     savings = args.selective_verification
     if args.guard_calculation and savings is None:
@@ -2611,7 +2811,7 @@ def main():
         parser.error("a budget requires a paired live study")
     if args.paired_rounds is not None and (
         args.paired_rounds < 1
-        or not (args.baseline_cli or experiment or calculator)
+        or not (args.baseline_cli or experiment or calculator or args.serial_read_study)
     ):
         parser.error("positive --paired-rounds requires --study and a comparison")
     if args.self_test:
@@ -2640,7 +2840,14 @@ def main():
         f: hashlib.sha256(f.read_bytes()).hexdigest() for f in (cli, baseline) if f
     }
     measurement_prior = None
-    if calculator:
+    if args.serial_read_study:
+        levels = model.get("capabilities", {}).get("effort", {}).get("supported_levels")
+        trial_preflight(cli, levels, serial_read=True)
+        policy = serial_read_policy(model, endpoint)
+        tasks = READ_CHAIN_TASKS
+        plan = paired_schedule(args.paired_rounds, tasks)
+        planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
+    elif calculator:
         helper = cli.with_name("neverd-harness-python")
         if not helper.is_file():
             parser.error("Calculation trials require neverd-harness-python beside the CLI")
@@ -2698,7 +2905,7 @@ def main():
                 task,
                 mode,
                 policy=policy,
-                keep_incomplete=calculator,
+                keep_incomplete=calculator or args.serial_read_study,
             ):
                 row["hasPrior"] = bool(task.history) or row["case"] != task.name
                 if policy or calculator:
@@ -2715,7 +2922,9 @@ def main():
                     route=endpoint,
                 )
                 problem = STOP_REASONS.get(row.get("usageIssue"))
-                if cross in ("calibrate", "fallback") and row.get("usageIssue") == "unverified_request_shape":
+                if (cross in ("calibrate", "fallback") or args.serial_read_study) and (
+                    row.get("usageIssue") == "unverified_request_shape"
+                ):
                     # The reply finished; its receipt cannot price a pair.
                     # Keep this attempt and move to the next isolated task.
                     print(json.dumps(row), file=output, flush=True)
@@ -2744,6 +2953,12 @@ def main():
             signal.alarm(0)
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
+    if args.serial_read_study:
+        report = serial_read_report(rows, args.paired_rounds)
+        print(json.dumps(report, indent=2))
+        if report["baseline"]["allAttempts"]["excludedPairs"]:
+            sys.exit("Incomplete usage: matched subset only; promotion rejected")
+        return
     if cross == "calibrate":
         gains = trial_preflight(
             cli, levels, savings=savings, guarded=True,

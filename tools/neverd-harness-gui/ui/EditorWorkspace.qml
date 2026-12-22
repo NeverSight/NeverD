@@ -57,6 +57,7 @@ Popup {
         backend.refreshFiles()
         open()
         if (path) openFile(path, location)
+        else if (git) gitPanel.focusEntry()
         else openButton.forceActiveFocus()
     }
     function showPage(page) {
@@ -251,13 +252,18 @@ Popup {
         if (value) gitPanel.refresh()
         else backend.refreshFiles()
     }
+    // Reuse the tab and its live selection, including unsaved text. An
+    // index row is not a request to load that revision into an editor.
+    function editWorkingFile(path, line = 0) {
+        openFile(root + (root.endsWith("/") ? "" : "/") + path, line)
+    }
     function revealDiffFile() {
         const git = gitPanel.git
         if (!git.diffPath || git.diffCommit) return
         const path = git.diffPath
         // The index may not match either the working tree or a dirty buffer.
         const line = dirtyPaths.includes(path) ? 0 : git.workingLine(patch.line)
-        openFile(root + (root.endsWith("/") ? "" : "/") + path, line)
+        editWorkingFile(path, line)
     }
     Component {
         id: tabComponent
@@ -400,7 +406,15 @@ Popup {
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+P"; onActivated: quickOpen.browse() }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+B"; onActivated: workspace.sidebar = !workspace.sidebar }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+E"; onActivated: workspace.toggleGit(false) }
-    Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+G"; onActivated: workspace.toggleGit(true) }
+    Shortcut {
+        enabled: workspace.ready
+        sequence: "Ctrl+Shift+G"
+        autoRepeat: false
+        onActivated: {
+            workspace.toggleGit(true)
+            gitPanel.focusEntry()
+        }
+    }
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Tab"; onActivated: workspace.selectNext(1) }
     Shortcut { enabled: workspace.ready; sequence: keys.physical + "Shift+Tab"; onActivated: workspace.selectNext(-1) }
     Shortcut {
@@ -571,7 +585,7 @@ Popup {
                             glyphColor: Theme.activityInk
                             checked: workspace.showGit
                             text: "Git"
-                            hint: qsTr("Source control")
+                            hint: qsTr("Source control") + " · " + workspace.backend.shortcutText("Ctrl+Shift+G")
                             onClicked: workspace.toggleGit(true)
                         }
                         Item { Layout.fillWidth: true }
@@ -606,9 +620,11 @@ Popup {
                             anchors.fill: parent
                             root: workspace.root
                             activeFile: workspace.current?.title || ""
+                            viewingDiff: workspace.viewingDiff
                             objects: workspace.objects
                             dirtyPaths: workspace.dirtyPaths
                             onReturnFocus: if (workspace.current) workspace.current.focusEditor()
+                            onEditFile: path => workspace.editWorkingFile(path)
                             onShowDiff: (path, text) => workspace.presentDiff(path, text)
                             onChanged: {
                                 if (!git.diffPath && patch.diffTitle) workspace.closeDiff()
@@ -749,8 +765,8 @@ Popup {
                                 onScroll: (distance, precise) => tabWheel.advance(distance, precise)
                             }
                         }
-                        DiffSide { staged: false }
-                        DiffSide { staged: true }
+                        DiffSide { id: workingSide; staged: false }
+                        DiffSide { id: stagedSide; staged: true }
                         ActionButton {
                             objectName: "gitDiffHistory"
                             visible: workspace.viewingDiff && !!gitPanel.git.diffCommit
@@ -765,6 +781,7 @@ Popup {
                         ActionButton {
                             objectName: "gitEditFile"
                             visible: workspace.viewingDiff && !gitPanel.git.diffCommit
+                                     && !!(gitPanel.git.diffStaged ? stagedSide : workingSide).entry?.canOpen
                             glyph: "edit"; hint: qsTr("Edit file")
                             onClicked: workspace.revealDiffFile()
                         }
@@ -826,8 +843,10 @@ Popup {
                         spacing: Theme.spaceSmall
                         PaneHint {
                             Layout.fillWidth: true
-                            glyph: workspace.showGit ? "diff" : "code"
-                            text: workspace.showGit ? qsTr("Select a change to view its diff.")
+                            readonly property bool hasChanges: workspace.showGit && gitPanel.hasTree
+                                && !!(gitPanel.git.staged.length || gitPanel.git.changes.length)
+                            glyph: hasChanges ? "diff" : "code"
+                            text: hasChanges ? qsTr("Select a change to view its diff.")
                                                     : qsTr("Open a text file or create one in this project.")
                         }
                         ActionButton {

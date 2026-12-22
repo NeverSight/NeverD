@@ -23,7 +23,10 @@ class ProjectGit : public QObject {
   Q_PROPERTY(QStringList objects MEMBER Objects)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(QString branch READ branch NOTIFY statusChanged)
+  Q_PROPERTY(QString directory READ directory NOTIFY statusChanged)
   Q_PROPERTY(bool canInitialize READ canInitialize NOTIFY statusChanged)
+  Q_PROPERTY(
+      QString parentRepository READ parentRepository NOTIFY statusChanged)
   Q_PROPERTY(QString head READ head NOTIFY statusChanged)
   Q_PROPERTY(QString upstream READ upstream NOTIFY statusChanged)
   Q_PROPERTY(int ahead READ ahead NOTIFY statusChanged)
@@ -57,7 +60,9 @@ public:
   using QObject::QObject;
   bool busy() const;
   QString branch() const;
+  QString directory() const;
   bool canInitialize() const;
+  QString parentRepository() const;
   QString head() const;
   QString upstream() const;
   int ahead() const;
@@ -118,7 +123,10 @@ public:
 
   Q_INVOKABLE void trust(const QString &directory);
   Q_INVOKABLE void refresh();
-  Q_INVOKABLE void initialize(const QString &branch);
+  /// A nested repository needs the enclosing folder shown at confirmation.
+  /// It is never a working directory for a Git command.
+  Q_INVOKABLE void initialize(const QString &branch,
+                              const QString &reviewedParent = {});
   /// An empty path lists the branch. A literal file path opens a read-only
   /// timeline. Only a commit on the current page can be pinned or opened.
   /// A literal query filters the entire timeline before it is paged.
@@ -163,6 +171,7 @@ private:
   QStringList Objects;
   QString Branch;
   bool CanInitialize = false;
+  QString ParentRepository;
   QString Head;
   QString Upstream;
   int Ahead = 0;

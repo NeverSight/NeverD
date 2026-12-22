@@ -52,6 +52,7 @@ struct Result {
   int Ahead = 0;
   int Behind = 0;
   bool Missing = false;
+  QString ParentRepository;
   QVariantList History;
   bool MoreHistory = false;
   QVariantList Files;
@@ -101,16 +102,26 @@ public:
           ProjectGit::tr("Install Git on your PATH outside this project."));
     const QFileInfo metadata(QDir(Root), ".git");
     if (!metadata.exists() && !metadata.isSymLink()) {
-      // Trust was granted to this folder, not its parent repository.
-      // Never turn a subfolder, broken checkout or bare repo into a new one.
+      // Trust stops at Root. Detect the nearest enclosing checkout for
+      // confirmation, without opening it or running Git in it. A bare repo
+      // or an administrative directory is not a new working tree.
       QDir dir(Root);
-      do {
-        const QFileInfo entry(dir, ".git");
-        if (entry.exists() || entry.isSymLink() ||
+      for (;;) {
+        if (!dir.dirName().compare(".git", Qt::CaseInsensitive) ||
             (dir.exists("HEAD") && dir.exists("objects") && dir.exists("refs")))
           return fail(
               ProjectGit::tr("Open a Git working tree at the project root."));
-      } while (dir.cdUp());
+        if (!dir.cdUp())
+          break;
+        const QFileInfo entry(dir, ".git");
+        if (entry.isSymLink() || entry.isJunction())
+          return fail(
+              ProjectGit::tr("Open a Git working tree at the project root."));
+        if (entry.exists()) {
+          result.ParentRepository = dir.absolutePath();
+          break;
+        }
+      }
       result.Missing = true;
       return true;
     }
@@ -197,7 +208,8 @@ public:
       const auto entry = [&](char change) {
         return QVariantMap{{"path", path},
                            {"status", QString(QChar::fromLatin1(change))},
-                           {"available", available}};
+                           {"available", available},
+                           {"canOpen", available && x != 'D' && y != 'D'}};
       };
       if (x != '.') {
         result.Staged.append(entry(x));
@@ -215,9 +227,8 @@ public:
   }
 
   bool initialize(const QString &branch) {
-    if (branch.isEmpty() || branch.startsWith('-') ||
-        branch.contains(QChar::Null) ||
-        !invoke({"check-ref-format", "refs/heads/" + branch}))
+    if (branch.isEmpty() || branch.contains(QChar::Null) ||
+        !invoke({"check-ref-format", "--branch", branch}))
       return fail(ProjectGit::tr("Enter a valid branch name."));
     return invoke({"init", "--initial-branch=" + branch});
   }
@@ -602,6 +613,10 @@ private:
     for (const auto &key : environment.keys())
       if (key.startsWith("GIT_", Qt::CaseInsensitive))
         environment.remove(key);
+    // A missing or broken .git must never make discovery fall back to a
+    // repository outside the trusted folder.
+    environment.insert("GIT_CEILING_DIRECTORIES",
+                       QFileInfo(Root).absolutePath());
     environment.insert("GIT_TERMINAL_PROMPT", "0");
     environment.insert("GIT_NO_LAZY_FETCH", "1");
     environment.insert("GIT_NO_REPLACE_OBJECTS", "1");
@@ -680,7 +695,9 @@ private:
 
 bool ProjectGit::busy() const { return Busy; }
 QString ProjectGit::branch() const { return Branch; }
+QString ProjectGit::directory() const { return Directory; }
 bool ProjectGit::canInitialize() const { return CanInitialize; }
+QString ProjectGit::parentRepository() const { return ParentRepository; }
 QString ProjectGit::head() const { return Head; }
 QString ProjectGit::upstream() const { return Upstream; }
 int ProjectGit::ahead() const { return Ahead; }
@@ -1109,9 +1126,10 @@ struct ProjectGit::Request {
 
 void ProjectGit::refresh() { run({Request::Refresh}); }
 
-void ProjectGit::initialize(const QString &branch) {
-  if (CanInitialize)
-    run({.Action = Request::Init, .Id = branch});
+void ProjectGit::initialize(const QString &branch,
+                            const QString &reviewedParent) {
+  if (CanInitialize && ParentRepository == reviewedParent)
+    run({.Action = Request::Init, .Path = reviewedParent, .Id = branch});
 }
 
 void ProjectGit::logPage(int page, const QString &path, const QString &query,
@@ -1255,6 +1273,7 @@ void ProjectGit::run(Request request) {
           CommitFiles = result.Files;
         }
         CanInitialize = result.Missing;
+        ParentRepository = result.ParentRepository;
         Branch = result.Branch;
         Head = result.Head;
         Upstream = result.Upstream;
@@ -1308,7 +1327,7 @@ void ProjectGit::run(Request request) {
         const auto op = request.Action;
         bool reload = false;
         if (op == Request::Init) {
-          if (!status.Missing)
+          if (!status.Missing || status.ParentRepository != request.Path)
             git.Problem = ProjectGit::tr(
                 "The change is unavailable. Refresh and review it again.");
           else

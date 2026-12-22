@@ -845,6 +845,32 @@ private slots:
     output.setLayoutDirection(Qt::LeftToRight);
     QTRY_VERIFY(start() < log->viewport()->width() / 2);
     QCOMPARE(log->toPlainText(), QStringLiteral("warning"));
+
+    log->clear();
+    output.append(QStringLiteral("Project: Reading notes"));
+    output.append(QStringLiteral("There are unsaved changes."), 1);
+    output.append(
+        QStringLiteral("Could not save the project.\nThe folder is read-only."),
+        2);
+    QTextCursor end(log->document());
+    end.movePosition(QTextCursor::End);
+    QCOMPARE(end.charFormat().foreground().color(), theme.chrome("IconError"));
+
+    const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+    if (!captures.isEmpty()) {
+      QVERIFY(output.grab().save(captures + "/output-" +
+                                 QTest::currentDataTag() + ".png"));
+    }
+
+    // A paragraph of diagnostics should be quieter than a destructive
+    // command, but the two contrast modes retain the full severity cue.
+    const QColor error = theme.chrome("IconError");
+    const QColor action = theme.chrome("IconAnalysis");
+    if (theme.highContrast())
+      QCOMPARE(error, action);
+    else
+      QVERIFY(error.saturation() < action.saturation());
+    QVERIFY(error.red() > error.green() && error.red() > error.blue());
   }
 
   void menuColumnsStayTogether_data() {
@@ -1892,6 +1918,17 @@ private slots:
         box.ensurePolished();
         QCOMPARE(box.icon(), kind);
         QCOMPARE(box.iconPixmap().deviceIndependentSize(), QSizeF(side, side));
+        const auto captures =
+            qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+        if (kind == QMessageBox::Critical && !captures.isEmpty()) {
+          box.setWindowTitle(QStringLiteral("Save project"));
+          box.setText(QStringLiteral("Could not save the project."));
+          box.setInformativeText(QStringLiteral("The folder is read-only."));
+          box.show();
+          QVERIFY(QTest::qWaitForWindowExposed(&box));
+          QVERIFY(box.grab().save(captures + "/critical-" +
+                                  QString::number(int(mode)) + ".png"));
+        }
       }
     }
   }

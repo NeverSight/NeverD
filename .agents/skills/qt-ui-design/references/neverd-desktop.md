@@ -1620,8 +1620,8 @@ under the current theme. The copies are byte for byte upstream's, and
 ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
 
 The colors are the `Icon...` roles of `ChromeColors.def`: one solid color per
-group and theme, one for the groups that share a kind (a warning is the files'
-amber, an error the analysis red), and `NEVERD_ICON_TONE` in `IconSet.def` for
+group and theme, one for groups that share a kind (a warning is the files'
+amber), and `NEVERD_ICON_TONE` in `IconSet.def` for
 icons that take another group's color (an addition green, a removal
 red, a message its severity's). Each theme's colors are solved in OKLCH to one
 perceived lightness, corrected for the Helmholtz-Kohlrausch effect, so that no
@@ -2236,6 +2236,23 @@ the workbench.
   the history. Start a historical patch at the first hunk rather than
   at a “0 of N” preamble; do not preselect a block for staging in
   working or index diffs. Align Latin subjects to the leading icon in RTL.
+- Treat “no local repository” as a starting point, not a red dead end.
+  Keep trust explicit. Show the folder, branch and Initialize action before
+  explaining the parent option. If the project is inside a checkout, show
+  both resolved paths in full. Wrap paths and standalone action captions
+  rather than hiding the end at large type. Check that a single line of
+  Arabic at 22 px also fits the painted face, not just the hit target.
+  Alternate real pointer presses, Return and Space; a synthetic click
+  cannot establish pointer focus. Focus Cancel without painting a keyboard
+  ring on mouse entry. Check the compact keyboard ring against
+  both button fills, including high contrast. Make Escape safe and
+  recheck the destination on confirmation. Never silently act on the
+  enclosing repository. Test a plain folder, a tracked subfolder, a parent
+  that changes during review, an existing checkout and a broken one.
+- Clicking a Git row reviews that version. The pencil opens the working
+  file, including from Staged. Do not offer it for deleted files. Test
+  Enter and Shift+Enter on a filtered path with unsaved edits. Avoid
+  claiming the previous-match shortcut while Find in chat is open.
 - Opening Git, initializing a new repository, committing locally and
   publishing a branch are separate choices. Keep them out of model tools.
   Show the local branch and actual destination before sending. A remote
@@ -2696,10 +2713,12 @@ the workbench.
   failure count and chevron, attention for an incomplete answer or a failed
   call, and error ink for an actionable failure. Open the failed subset from
   the count. Use only the displayed call data for JSON copies, including
-  preview truncation, never the raw event or a replayed tool. Derive the
-  two status inks from the workbench warning and error **icon** roles, not
-  a disassembly marker. Keep the unblended contrast roles and the literal
-  status. Check ink on paper, dialog, raised field and sidebar in all themes.
+  preview truncation, never the raw event or a replayed tool. Use the shared
+  `IconError` role directly for errors in both Widgets and Quick. Do not tint
+  it twice or repurpose the analysis, deletion or close-button reds. Keep
+  attention distinct from errors and preserve the high-contrast roles.
+  Check text, log markers and dialog icons on their real surfaces in all
+  themes. Keep the literal status; a color alone is not an explanation.
 - In forms, distinguish **no object**, **read failed** and **save refused**.
   Offer an import instead of an empty chooser. Preserve independent actions
   such as project memory. Never offer Save for data that was not loaded;

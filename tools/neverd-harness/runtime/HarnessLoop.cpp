@@ -2481,7 +2481,13 @@ QString HarnessLoop::requestInstructions() const {
           "applying each once. Undo only the amount reversed. Check the last "
           "difference against the signed change before replying.";
   }
-  if (CalculationTrial && !VisibleTools.isEmpty()) {
+  if (SerialReadTrial && !VisibleTools.isEmpty()) {
+    instructions +=
+        "\nRead one project file per step. Wait for its result before "
+        "choosing the next path. Follow references only as requested. "
+        "Check the answer against the returned data, then reply directly "
+        "in the requested format. Never guess missing content.";
+  } else if (CalculationTrial && !VisibleTools.isEmpty()) {
     instructions +=
         "\nFor a checkable calculation, use verify_calculation to compute "
         "the result directly instead of estimating it first. Encode every "
@@ -3594,6 +3600,7 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
 
 void HarnessLoop::startTurn() {
   Usage.TextOnlyHistory = needsTextOnlyHistory(PastGroups);
+  SerialReadTrial = useSerialReadTrial();
   if (CompactOnly) {
     if (PastGroups.isEmpty()) {
       complete({}, tr("There is no earlier conversation to compact."));
@@ -4135,9 +4142,17 @@ void HarnessLoop::next() {
                           Calculation != CalculationPhase::Complement &&
                           (!AnswerEffort.contains("verifyCalculation") ||
                            AnswerEffort.contains("calculationPhase")));
+  // One failed, mixed or interrupted batch ends the narrow path. Resolve
+  // the normal read-only set for discovery without replaying any call.
+  if (SerialReadTrial &&
+      (omitTools || !FileReadsOnly || RequestedAnswerCorrection ||
+       RequestedArgumentCorrection ||
+       (!CompletedCalls.isEmpty() && !preferDirectFileReply())))
+    SerialReadTrial = false;
   VisibleTools = omitTools ? QJsonArray{}
                            : Tools.resolve(Steps + 1, error,
-                                           Steps == 0 ? Prompt : QString{});
+                                           Steps == 0 ? Prompt : QString{},
+                                           SerialReadTrial);
   if (!error.isEmpty()) {
     complete({}, error);
     return;
@@ -4438,6 +4453,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
   const auto request = ProviderCodec::request(requestProfile, instructions,
                                               input, tools, &level);
   QJsonObject receipt{{"level", level}, {"reason", turn.Reason}};
+  if (SerialReadTrial && !tools.isEmpty())
+    receipt["serialRead"] = true;
   if (CalculationTrial && !tools.isEmpty())
     receipt["verifyCalculation"] = true;
   if (Calculation != CalculationPhase::Off) {
@@ -6317,6 +6334,7 @@ bool HarnessLoop::steer(const QString &inputId, const QString &text) {
 }
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
+    SerialReadTrial = false;
     if (Calculation != CalculationPhase::Off) {
       Calculation = CalculationPhase::Off;
       CalculationValue.clear();

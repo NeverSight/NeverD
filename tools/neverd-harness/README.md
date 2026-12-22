@@ -691,17 +691,25 @@ edits you want to keep before choosing **Reload from disk**. Edits are
 manual: they give neither the model nor the workbench plugin access to the
 buffers, Git or a new write tool. They do not apply investigation proposals.
 
-**Open or initialize Git.** Open **Git** in **Files** or the editor.
+**Open or initialize Git.** Open **Git** in **Files** or the editor,
+or press **Ctrl+Shift+G** (**⌘⇧G** on macOS). While Find in chat is
+open this shortcut still goes to the previous match.
 Use a Git executable on `PATH` outside the project. Choose **Trust and
 open Git** only for a folder you trust: local filters and hooks can run.
 This choice lasts for the editor session. Git controls are for the user,
 not the model, and opening a project does not contact a remote.
 
-Use the root of the working tree. For a folder not already in a repository,
-choose an initial branch (default `main`) and **Initialize repository**.
-This creates the local Git metadata without staging, committing or
-publishing anything. A subfolder of a repository cannot initialize another
-one here. Configure your Git name and email before the first commit.
+If the project has no repository of its own, choose an initial branch
+(default `main`) and **Initialize repository**. This runs `git init` in
+the project folder. It does not stage, commit or publish files. Configure
+your Git name and email before the first commit.
+
+Inside an existing checkout, Git shows the parent folder. To work in that
+repository, copy its path and open it as a project. To start a separate
+repository here, choose **Initialize repository…** and confirm the project
+folder and branch. Cancel to leave the folder unchanged. Files the parent
+already tracks stay tracked there. The editor does not switch to the
+parent, edit its index or make the new repository a submodule.
 
 After you open Git, **Files** shows a check mark for staged changes and
 a letter or `?` for saved working changes or untracked files. Click a mark
@@ -710,9 +718,11 @@ Clicking the name still opens the file. Refresh the tree to see changes
 made outside the editor.
 
 Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
-focus) to narrow both lists. **Enter** opens the first available match;
-**Esc** clears and closes the filter. This does not change the index:
-the commit review still shows **all** staged paths.
+focus) to narrow both lists. **Enter** shows the first available diff;
+**Shift+Enter** opens that file for editing if it still exists. The pencil
+in either list opens the working file, not an editable copy of the index.
+If the file is open, its unsaved edits are preserved. **Esc** clears and
+closes the filter. Commit review still shows **all** staged paths.
 
 Select a path in **Changes** to compare saved contents with the index,
 or in **Staged** to compare the index with HEAD. Use **+** and **−** to
@@ -6054,6 +6064,106 @@ the same requests as the integrated control. At the measurement ceiling,
 the same eight questions qualified, and injected failures produced the
 ordinary control request as the fallback. These are not new live results;
 run a fresh calibration before a future comparison.
+
+### Serial project reads in hybrid Auto
+
+`--serial-read-study` is an **opt-in, billable comparison**, not a change
+to the CLI or GUI defaults. It compares ordinary hybrid Auto with a
+smaller tool catalog on explicit project file reads. It does not enable
+a calculator, change effort levels or set a lower output limit.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --serial-read-study --paired-rounds 4 \
+  --samples serial-reads.jsonl
+```
+
+Use a POSIX host, a supported Responses profile and a new output path.
+The runner uses temporary projects. The app resolves its own credential.
+It first replays the previous ten file turns on loopback. The paired
+requests must carry identical input (including every tool result), effort,
+output caps and reader schemas. A narrowed request must be smaller than
+the original. The calibration does not send a provider request or reuse
+a count budget. Neither calibration nor routing uses the new answer key.
+
+For the experimental arm the runner scopes `serialRead` to the model,
+endpoint and cap in the existing study policy. In read-only plain chat,
+if the opening instruction explicitly invokes `read_project_file`, Harness
+offers just that registered tool. It asks for one read per step, then a
+direct answer when the evidence is sufficient. The model still has to
+identify each next path from the preceding result. The runtime does not
+prefetch files, infer authority from file text, merge calls or fabricate
+evidence. A hidden tool cannot be called by guessing its name. Failed or
+mixed operations or a new steering message end the narrow path; ordinary
+read-only discovery remains available on the next step. Manual effort,
+nonmatching requests and the full-access catalog do not opt in.
+
+**Two different scores.** A correct answer matches the displayed reply,
+not an internal submitted value. A strict pass also requires the exact
+successful reads, relative paths and contents, in separate model steps
+in dependency order. Each receipt must reach the immediately following
+model request exactly once with its original call ID and result. A missing,
+duplicated, stale, cancelled or unforwarded receipt cannot pass. An extra
+search, listing or other unrequested tool fails the chain even if the
+answer is right. The existing final submission is not an extra read.
+The same checks apply to both arms. `toolSteps`, `forwarded` and the
+per-step `serialRead` flag distinguish discovery, delivery and treatment
+without exporting paths, file contents or provider messages.
+
+**Why test this separately?** In the preceding count study the two file
+arms sent the same requests in loopback. Across the 80 live file turns,
+six correct answers had extra tools, including one with dependent reads
+in a single model step. Three other answers were wrong despite complete
+reads. File tools accounted for just 124 ms of 463,042 ms of total wall
+time. The largest outlier spent 40.696 s of 41.349 s waiting for model
+progress. Shortening file I/O would not address that delay. Removing
+unneeded schemas and avoiding unrelated tool calls can reduce repeated
+input; they cannot guarantee a faster provider.
+
+The fresh English and Chinese panel has 32 turns: ten file turns with the
+previous depth mix, fourteen additional file turns and eight text controls.
+Four file turns are follow-ups. Each round tests 62 required reads per
+arm. Two file prompts without an explicit tool command and all eight text
+controls were unchanged in loopback. Each arm goes first twice per task
+over four rounds. Keep all 256 attempts; never replace a weak result.
+Report the nearest-rank P90 of complete turn wall times, including routing
+and tools. Count provider input plus output on matched pairs only; missing
+usage is not zero. `minimumChecksPassed` is a necessary screen, never a
+switch to install the policy.
+
+**Four rounds on `morph-dsv41flash-1214` (dev `ad1aa167ff`): keep hybrid
+Auto.** Offline calibration on the old file turns reduced the estimated
+input across the 30 answer requests from 47,106 to 28,578 tokens.
+This is a local estimate, not part of provider usage. Nine turns qualified.
+No calibration request was billed.
+
+Across 256 fresh attempts, displayed answers correct rose from 105/128
+to 115/128 and strict passes from 101/128 to 115/128. P90 fell from
+5.832 s to 5.034 s. The last text control of round three ended after
+one assessment with no answer or comparable token usage. Count it as
+a failure. After checking the saved prefix we continued with round four
+without rerunning the failed turn. On 127 complete pairs P90 fell from
+5.755 s to 5.034 s (12.53%) and tokens from 461,437 to 278,825 (39.57%).
+
+All **96 file pairs** had complete usage. Both arms performed all 248
+required reads and forwarded all 248 results. Six extra searches in four
+baseline turns, all on one repeated task, account for the evidence gap.
+Complete chains rose from 92 to 96; displayed answers correct from 74
+to 83; strict passes from 70 to 83. In the 40 pairs at the previous depth
+mix, strict passes rose from 31 to 37. These are different questions from
+the previous study. The 56 additional pairs improved from 39 to 46.
+
+On files, requests fell from 357 to 352 and tokens from 446,681 to 263,902
+(40.92%). Most of the saving was input, not fewer reads. P90 fell from
+5.670 s to 5.002 s (11.78%) and P95 from 6.231 s to 5.451 s, but the
+**slowest file turn got slower**, from 30.262 s to 33.912 s. Of the latter,
+32.991 s accumulated before the first progress events across model calls.
+Unchanged text controls also varied: matched P90 rose 6.68%.
+
+The experiment lost four file answers that ordinary Auto got right, even
+though all four had complete evidence. A complete read chain is not proof
+that the model interpreted it correctly. The missing measurement and
+per-pair losses both rule out default use.
 
 ### Comparing DeepSeek pre-compaction policies
 

@@ -1585,3 +1585,213 @@ FALLBACK_TASKS = tuple(Task(k, (Turn(q, a),)) for k, q, a in FALLBACK_TEXT) + (
         ),
     ),
 )
+
+# A disjoint read-chain panel. Each next path is in an actual receipt, not
+# the prompt. The harness never sees this fixture manifest or the answer key.
+# Ten file turns with the previous depth mix, fourteen with longer chains
+# or less explicit opening requests, and eight untreated text controls.
+READ_CHAIN_TASKS = (
+    Task("tins", (
+        Turn(
+            "Use read_project_file on pantry.md, then follow its reference. "
+            "How many sealed tins remain? Return only the number.",
+            "211",
+            (("pantry.md", "There were 18 trays of 14 sealed tins each. See tasting.md."),
+             ("tasting.md", "We opened 3 tins per day for 17 days and received ten new sealed tins.")),
+        ),
+        Turn(
+            "Read parcel.md with read_project_file. Using the last answer without rereading, "
+            "give only the number of full parcels.",
+            "16", (("parcel.md", "Set 12 tins aside. Each complete parcel takes 12 more tins."),),
+        ),
+    )),
+    Task("lantern", (
+        Turn(
+            "用 read_project_file 从灯谜.md 开始，按引用顺序读取。只回答所得的大写字母串。",
+            "OFIL",
+            (("灯谜.md", "字母表为 WILDFLOWER。规则见谜面.md。"),
+             ("谜面.md", "从左往右按 1 起算，依次取第 7、5、2、3 个字母。")),
+        ),
+        Turn(
+            "用 read_project_file 只读谜底.md，不重读之前的文件。对上次结果执行变换，只输出新串。",
+            "LIFO", (("谜底.md", "倒转整个字符串。"),),
+        ),
+    )),
+    Task("printroom", (Turn(
+        "With read_project_file start at copies.ini and follow the links. "
+        "How many sheets are needed? Integer only.",
+        "126",
+        (("copies.ini", "There are 14 separate copies of the same 17-page booklet. Next: sides.ini."),
+         ("sides.ini", "Two pages per sheet; never mix copies. See blanks.ini."),
+         ("blanks.ini", "There are no extra pages or cover sheets.")),
+    ),)),
+    Task("ceramics", (Turn(
+        "使用 read_project_file 读取陶艺.md 及其所指的文件。只给出合格作品总件数。",
+        "113",
+        (("陶艺.md", "甲、乙、丙三窑分别烧制 39、48、42 件。验收情况见出窑.md。"),
+         ("出窑.md", "甲窑坏 3 件，乙窑四分之一不合格，丙窑坏 1 件。其余合格。")),
+    ),)),
+    Task("tabulate", (Turn(
+        "Using read_project_file, open lap-a.csv and follow the reference. "
+        "Output only the median duration across both lists.",
+        "67",
+        (("lap-a.csv", "Seconds: 94,51,69,70. Second list: lap-b.csv"),
+         ("lap-b.csv", "Seconds: 40,67,62,88,56.")),
+    ),)),
+    Task("observatory", (Turn(
+        "请用 read_project_file 从观测.md 开始顺序读取引用，算结束时刻。只输出 24 小时制 HH:MM。",
+        "01:08",
+        (("观测.md", "从 22:48 开始，第一段观测 76 分钟。见间歇.md。"),
+         ("间歇.md", "休息 15 分钟再观测，第二段时长见末段.md。"),
+         ("末段.md", "第二段持续 49 分钟，没有其他间歇。")),
+    ),)),
+    Task("orchids", (Turn(
+        "Use read_project_file to read blooms.md, then its reference. "
+        "Return only the distinct number of numbered pots to water.",
+        "32",
+        (("blooms.md", "Pots 1 through 120. Water every fifth pot. Next: mist.md."),
+         ("mist.md", "Also water all pots whose number is divisible by 12, counting overlaps once.")),
+    ),)),
+    Task("transfers", (Turn(
+        "用 read_project_file 读库位.md 及关联文件，最后乙库有多少箱？只输出整数。",
+        "128",
+        (("库位.md", "甲库 160 箱，乙库 95 箱。调拨单见移库.md。"),
+         ("移库.md", "先把甲库的四分之一移到乙库，再从乙库发出 7 箱。")),
+    ),)),
+    Task("regatta", (
+        Turn(
+            "Use read_project_file on heat.md and follow the references in order. "
+            "Return only the winning crew's letter.",
+            "C",
+            (("heat.md", "Elapsed seconds: A 101, B 98, C 103. Read penalty.md."),
+             ("penalty.md", "Add 5 seconds to A and 8 to B. Finish with ranking.md."),
+             ("ranking.md", "Lowest adjusted time wins. No other adjustments.")),
+        ),
+        Turn(
+            "With read_project_file read bunting.md only. Map the prior winner to a colour. "
+            "Only the lowercase colour, no other reads.",
+            "ochre", (("bunting.md", "A = indigo; B = violet; C = ochre."),),
+        ),
+    )),
+    Task("eyeglass", (
+        Turn(
+            "用 read_project_file 从镜片.md 开始按引用顺序读取。问能配成多少副完整眼镜？只给数字。",
+            "67",
+            (("镜片.md", "有左镜片 86 片、右镜片 83 片。验收见瑕疵.md。"),
+             ("瑕疵.md", "左镜片报废 13 片，右镜片报废 16 片。见镜架.md。"),
+             ("镜架.md", "每副用一左一右，镜架有 72 个。")),
+        ),
+        Turn(
+            "使用 read_project_file 只读展柜.md。基于上个结果，不重读，剩多少副没上架？只给数字。",
+            "4", (("展柜.md", "每排必须恰好展示 9 副，尽量多排，剩余不上架。"),),
+        ),
+    )),
+    Task("riverwalk", (Turn(
+        "Using read_project_file, start with quay.md and follow each link. "
+        "Give only the distance in metres still to walk.",
+        "1825",
+        (("quay.md", "The signed route is 5.2 km. Continue to pier-offset.md."),
+         ("pier-offset.md", "We walked 2.4 km. Next: bridge.md."),
+         ("bridge.md", "A detour adds 375 metres to the full route. See return.md."),
+         ("return.md", "We walked another 1.35 km along the route.")),
+    ),)),
+    Task("linen", (Turn(
+        "用 read_project_file 从布料.md 开始依次读完文件链，问还能裁几块完整方巾？只输出数字。",
+        "18",
+        (("布料.md", "一卷布沿长度方向为 12 米，先读裁边.md。"),
+         ("裁边.md", "两端各减去 15 厘米。下一个文件：留样.md。"),
+         ("留样.md", "另取 75 厘米作样品。最后读方巾.md。"),
+         ("方巾.md", "每块占长度 60 厘米，无法并排裁，无其他损耗。")),
+    ),)),
+    Task("aliasmap", (Turn(
+        "Call read_project_file on labels.md. Follow the chain and return only the final label.",
+        "MINT",
+        (("labels.md", "Initial label: IRIS. Apply exactly one lookup from each linked table. First: hue-a.tsv"),
+         ("hue-a.tsv", "IRIS=JADE, JADE=BLUE, BLUE=RED. Next: hue-b.tsv"),
+         ("hue-b.tsv", "BLUE=PLUM, IRIS=FERN, JADE=MINT.")),
+    ),)),
+    Task("abatement", (Turn(
+        "请用 read_project_file 读取田块.md 以及后续链接，最终应留多少棵树？只输出整数。",
+        "69",
+        (("田块.md", "12 行，每行原有 9 棵。调整见疏苗.md。"),
+         ("疏苗.md", "每行移走 3 棵，补种情况见补苗.md。"),
+         ("补苗.md", "另有 8 棵枯死，补种了 5 棵并全部存活。")),
+    ),)),
+    Task("weaving", (Turn(
+        "Use read_project_file starting with loom.md. Follow all references. "
+        "Only the final uppercase sequence, no spaces.",
+        "VRT",
+        (("loom.md", "Begin with VELVET. The next operation is in knots.md."),
+         ("knots.md", "Keep positions 1, 4, and 6 (one-based). Then see dye.md."),
+         ("dye.md", "Replace only the second character with R.")),
+    ),)),
+    Task("tolls", (Turn(
+        "用 read_project_file 按顺序读渡口.md 和后续文件。只输出净收入的元数。",
+        "684",
+        (("渡口.md", "售出成人票 41 张，儿童票 27 张。票价见价目.md。"),
+         ("价目.md", "成人每张 15 元，儿童每张 6 元。再看退单.md。"),
+         ("退单.md", "退了成人票 3 张。其他支出见结算.md。"),
+         ("结算.md", "场地服务费 48 元，无其他收支。")),
+    ),)),
+    Task("terrace", (Turn(
+        "With read_project_file read cabana.md and follow each reference. "
+        "Return only the number of seats available for guests.",
+        "146",
+        (("cabana.md", "There are 22 benches with 8 seats each. Next: cordon.md."),
+         ("cordon.md", "Three entire benches are closed. Continue to reserve.md."),
+         ("reserve.md", "Hold six of the remaining seats for staff. Read venue.md."),
+         ("venue.md", "Every other seat is available to guests.")),
+    ),)),
+    Task("parcelweight", (Turn(
+        "从称重.md 开始，用项目文件读取工具依次读取它指向的文件。只给出净重的克数。",
+        "1740",
+        (("称重.md", "整箱重 2.3 千克。包装详见外箱.md。"),
+         ("外箱.md", "箱子重 350 克，内袋详见袋重.md。"),
+         ("袋重.md", "7 个内袋，每个重 30 克，除此之外均为货物。")),
+    ),)),
+    Task("temperature", (Turn(
+        "Open the project file probe.md and follow the references in order. "
+        "Report only the final Celsius temperature as an integer.",
+        "11",
+        (("probe.md", "Initial reading: -9 Celsius. See warming.md."),
+         ("warming.md", "Increase by 28 degrees. Next: frost.md."),
+         ("frost.md", "Decrease by 8 degrees.")),
+    ),)),
+    Task("cloudlist", (Turn(
+        "用 read_project_file 从云图.md 开始，按顺序读引用文件。只输出最终的大写站名。",
+        "DELTA",
+        (("云图.md", "观测点有 ECHO、DELTA、BRAVO、ALFA。下面读有效.md。"),
+         ("有效.md", "剔除 BRAVO 及 ECHO。选择规则见判定.md。"),
+         ("判定.md", "在余下站名里取英文字母顺序靠后的那个。")),
+    ),)),
+    Task("pedalboat", (Turn(
+        "Five identical pedal boats have four seats each. Eleven adults and five children board. "
+        "What is the minimum number of empty seats if all five boats depart? Integer only.", "4",
+    ),)),
+    Task("chalk", (Turn(
+        "左、右两个抽屉粉笔数量的比是 5:7。把右边的 9 支放到左边就一样多。只输出原来右边粉笔的支数。", "63",
+    ),)),
+    Task("festival", (Turn(
+        "Arrange acts A, B, C, D, E, F. A comes before D and E, B before D, "
+        "C before F, and E before F. How many orders? Output only the integer.", "40",
+    ),)),
+    Task("meter", (Turn(
+        "一只钟每小时慢 4 分钟，早上 07:30 对准标准时间。标准时间 16:00 时钟面显示什么？只输出 HH:MM。", "15:26",
+    ),)),
+    Task("marbles", (Turn(
+        "From six distinct blue and four distinct green marbles choose four, with at least "
+        "one of each colour. How many subsets? Only the integer.", "194",
+    ),)),
+    Task("pathsum", (Turn(
+        "只输出这段 Python 的结果：\n```python\na=[4,7,1,8,3,6]\n"
+        "for i in range(1,len(a)):\n    a[i]=(a[i]+2*a[i-1])%11\nprint(sum(a))\n```", "27",
+    ),)),
+    Task("torches", (Turn(
+        "A lamp flashes every 14 seconds and another every 21 seconds. They flash together at "
+        "time zero. How many simultaneous flashes occur strictly after zero through 480 seconds? "
+        "Output only the integer.", "11",
+    ),)),
+    Task("giftwrap", (Turn(
+        "长方体长宽高分别为 19、11、7 厘米。包好六面需纸张多少平方厘米？忽略重叠，只输出整数。", "838",
+    ),)),
+)

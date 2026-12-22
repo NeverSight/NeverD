@@ -6,6 +6,7 @@ import NeverD.Harness
 Surface {
     id: conversation
     readonly property alias canFind: findBar.available
+    readonly property alias finding: findBar.opened
     readonly property bool readingFile: previewBody.activeFocus || (findBar.inFile && findBar.activeFocus)
     function findInChat() {
         sourceBar.cancel()

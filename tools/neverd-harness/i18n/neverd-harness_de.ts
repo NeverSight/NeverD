@@ -265,14 +265,6 @@
         <translation>Keine Textänderungen.</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>Git nur in vertrauenswürdigen Repositorys öffnen. Lokale Filter und Hooks können ausgeführt werden. Commits bleiben lokal.</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>Vertrauen und Git öffnen</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>Commit-Nachricht</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>Abrufen oder pushen…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>An Remote gepusht.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Beschreibung (optional)</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>Mit + legen Sie Dateien für den ersten Commit bereit.</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>Öffnen Sie Git, um Änderungen zu prüfen oder ein Repository anzulegen. Vertrauen Sie nur bekannten Ordnern. Lokale Filter und Hooks können ausgeführt werden.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Vertrauen und Git öffnen</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>Erster Branch</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>Repository initialisieren</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>An Remote gepusht.</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>Erstellt ein lokales Repository, ohne Dateien zu stagen, zu committen oder zu pushen.</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>Beschreibung (optional)</translation>
+        <source>Parent repository</source>
+        <translation>Übergeordnetes Repository</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>Um stattdessen dieses Repository zu verwenden, öffnen Sie dessen Stammordner als Projekt.</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>Eigenständiges Repository erstellen?</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>Das übergeordnete Repository verfolgt seine Dateien weiter. Es werden keine Dateien gestagt, committet oder gepusht.</translation>
     </message>
 </context>
 <context>

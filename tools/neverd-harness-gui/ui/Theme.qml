@@ -180,6 +180,7 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
+    readonly property color compactFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
     // Flatten against the idle field once. A translucent edge over a changing
     // fill would light up all four sides on focus.
     readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, tint(emphasis, light ? 0.14 : 0.085))
@@ -272,12 +273,9 @@ QtObject {
     readonly property color windowShadow: chrome("WindowShadow")
     // Diagnostics are read as prose here, not as listing markers. Keep
     // unfinished work distinct from an error requiring intervention.
-    function statusInk(role) {
-        const signalColor = chrome(role)
-        return highContrast ? signalColor : Qt.tint(secondary, tint(signalColor, light ? 0.60 : 0.52))
-    }
-    readonly property color error: statusInk("IconError")
-    readonly property color attention: statusInk("IconWarning")
+    readonly property color error: chrome("IconError")
+    readonly property color attention: highContrast ? chrome("IconWarning")
+        : Qt.tint(secondary, tint(chrome("IconWarning"), light ? 0.60 : 0.52))
     // Keep notes, sheet headings and the empty state relative to the
     // interface. Reading and code sizes can be changed independently.
     readonly property real smallPointSize: basePointSize * 0.91

@@ -265,14 +265,6 @@
         <translation>没有文本更改。</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>请只在可信仓库中启用 Git。本地过滤器和钩子可能会运行。提交只保存在本地。</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>信任并启用 Git</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>提交说明</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>抓取或推送…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>已推送到远端。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>补充说明（可选）</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>点击文件旁的 + 暂存，准备首次提交。</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>启用 Git 后可查看更改或初始化仓库。请只信任熟悉的文件夹，本地过滤器和钩子可能会运行。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信任并启用 Git</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>初始分支</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>初始化仓库</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>已推送到远端。</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>只创建本地仓库，不会自动暂存、提交或推送。</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>补充说明（可选）</translation>
+        <source>Parent repository</source>
+        <translation>上级仓库</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>如需沿用上级仓库，请将它的根目录作为项目打开。</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>在此创建独立仓库？</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>上级仓库仍会跟踪原有文件。此次操作不会暂存、提交或推送任何文件。</translation>
     </message>
 </context>
 <context>

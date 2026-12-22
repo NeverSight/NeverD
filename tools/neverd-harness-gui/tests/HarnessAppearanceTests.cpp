@@ -2096,10 +2096,12 @@ ChatComposer {
     ok();
     QVERIFY(repo.canInitialize());
     QVERIFY(!root.exists(".git"));
-    repo.initialize("not a branch");
-    wait();
-    QVERIFY(!repo.problem().isEmpty());
-    QVERIFY(!root.exists(".git"));
+    for (const auto *bad : {"not a branch", "HEAD", "-option", "@{-1}"}) {
+      repo.initialize(bad);
+      wait();
+      QVERIFY(!repo.problem().isEmpty());
+      QVERIFY(!root.exists(".git"));
+    }
     repo.initialize("main");
     ok();
     QVERIFY(!repo.canInitialize());
@@ -2519,13 +2521,70 @@ ChatComposer {
     wait();
     QVERIFY(!repo.problem().isEmpty());
     QCOMPARE(a({"for-each-ref"}), "");
-    QVERIFY(git.root.mkdir("nested"));
+  }
+
+  void projectGitNestedRepository() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir sandbox;
+    QVERIFY(sandbox.isValid());
+    const GitFixture outer{QDir(sandbox.path())};
+    outer.init();
+    QVERIFY(outer.root.mkpath("team/notes"));
+    const GitFixture child{QDir(outer.root.filePath("team/notes"))};
     ProjectGit nested;
-    nested.trust(git.root.filePath("nested"));
+    nested.trust(child.root.path());
+    QTRY_VERIFY(!nested.busy());
+    QVERIFY(nested.canInitialize());
+    QCOMPARE(nested.directory(), child.root.canonicalPath());
+    QVERIFY2(nested.problem().isEmpty(), qPrintable(nested.problem()));
+    const QString reviewed = outer.root.canonicalPath();
+    QCOMPARE(nested.parentRepository(), reviewed);
+    QVERIFY(nested.branch().isEmpty());
+    QVERIFY(nested.changes().isEmpty());
+    // The one-click command is only valid outside a repository.
+    nested.initialize("main");
+    QTRY_VERIFY(!nested.busy());
+    QVERIFY(!child.root.exists(".git"));
+
+    // Another checkout appeared between the review and the click.
+    const GitFixture nearer{QDir(outer.root.filePath("team"))};
+    nearer.init();
+    nested.initialize("main", reviewed);
+    QTRY_VERIFY(!nested.busy());
+    QVERIFY(!nested.problem().isEmpty());
+    QCOMPARE(nested.parentRepository(), nearer.root.canonicalPath());
+    QVERIFY(!child.root.exists(".git"));
+
+    // A new local repository wins, too. Never reinitialize or relabel it.
+    QCOMPARE(child({"init", "-q", "--initial-branch=existing"}), "");
+    nested.initialize("main", nearer.root.canonicalPath());
     QTRY_VERIFY(!nested.busy());
     QVERIFY(!nested.canInitialize());
-    QVERIFY(!nested.problem().isEmpty());
-    QVERIFY(!git.root.exists("nested/.git"));
+    QVERIFY(nested.parentRepository().isEmpty());
+    QCOMPARE(nested.branch(), "existing");
+    QCOMPARE(child({"symbolic-ref", "--short", "HEAD"}), "existing\n");
+  }
+
+  void projectGitRejectsAdministrativeFolders() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    QTemporaryDir sandbox;
+    const GitFixture git{QDir(sandbox.path())};
+    QVERIFY(sandbox.isValid());
+    git.init();
+    QVERIFY(git.root.mkpath("unfinished/.git"));
+    QVERIFY(git.root.mkdir("archive.git"));
+    const GitFixture bare{QDir(git.root.filePath("archive.git"))};
+    QCOMPARE(bare({"init", "--bare", "-q"}), "");
+    for (const auto *path : {".git/objects", "archive.git", "unfinished"}) {
+      ProjectGit repo;
+      repo.trust(git.root.filePath(path));
+      QTRY_VERIFY(!repo.busy());
+      QVERIFY(!repo.canInitialize());
+      QVERIFY(!repo.problem().isEmpty());
+      QVERIFY(repo.branch().isEmpty());
+    }
   }
 
   void projectGitReview() {
@@ -2630,9 +2689,22 @@ ChatComposer {
     longText.replace("1\n2\n", "1\nextra\n2\n");
     longText.chop(3);
     longText += "last";
+    // The working file has been deleted but it is still in the index.
+    QVERIFY(QFile::remove(root.filePath(other)));
+    scm.refresh();
+    ready();
+    QCOMPARE(scm.staged().size(), 1);
+    QCOMPARE(scm.changes().size(), 1);
+    for (const auto &file : {scm.staged().first(), scm.changes().first()}) {
+      const auto entry = file.toMap();
+      QVERIFY(entry.value("available").toBool());
+      QCOMPARE(entry.value("canOpen"), QVariant(false));
+    }
     QVERIFY(write(other, longText));
     scm.showDiff(other, false);
     ready();
+    QVERIFY(scm.staged().first().toMap().value("canOpen").toBool());
+    QVERIFY(scm.changes().first().toMap().value("canOpen").toBool());
     QCOMPARE(scm.hunkCount(), 2);
     QCOMPARE(scm.additions(), 2);
     QCOMPARE(scm.deletions(), 1);
@@ -2654,6 +2726,7 @@ ChatComposer {
     scm.stage(name, true);
     ready();
     QCOMPARE(scm.staged().first().toMap().value("status").toString(), "D");
+    QCOMPARE(scm.staged().first().toMap().value("canOpen").toBool(), false);
     scm.stage(name, false);
     ready();
     QVERIFY(!QFile::exists(root.filePath(name)));
@@ -2988,6 +3061,11 @@ ChatComposer {
       QSKIP("Git not installed");
     checkMainWindow(WindowCheck::SourceControl);
   }
+  void initializeGitInSubfolder() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    checkMainWindow(WindowCheck::NestedRepository);
+  }
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
   void navigateSourceFile_data() {
@@ -3038,6 +3116,7 @@ private:
     Paths,
     Editor,
     SourceControl,
+    NestedRepository,
     Source,
     Selection,
     Repeat
@@ -3943,7 +4022,8 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       return;
     }
-    if (check == WindowCheck::Editor || check == WindowCheck::SourceControl) {
+    if (check == WindowCheck::Editor || check == WindowCheck::SourceControl ||
+        check == WindowCheck::NestedRepository) {
       const QDir root(directory.filePath("project"));
       QFile file(root.filePath("notes.py"));
       const auto read = [&] {
@@ -3972,6 +4052,17 @@ private:
       auto *composer = find("requestComposer");
       QVERIFY(composer);
       composer->setProperty("text", "Keep the draft");
+      if (check == WindowCheck::NestedRepository) {
+        composer->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_G,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("trustProjectGit") &&
+                    find("trustProjectGit")->hasActiveFocus());
+        QVERIFY(!find("gitInitialize"));
+        click("backToConversation");
+        QTRY_VERIFY(!find("editorGit"));
+        QCOMPARE(composer->property("text").toString(), "Keep the draft");
+      }
       if (check == WindowCheck::Editor) {
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(find("newProjectName") &&
@@ -4013,6 +4104,103 @@ private:
       constexpr auto cycle = Qt::ControlModifier;
 #endif
       QVERIFY(!find("fileStatus:notes.py"));
+      if (check == WindowCheck::NestedRepository) {
+        const GitFixture outer{QDir(directory.path())}, child{root};
+        outer.init();
+        QCOMPARE(outer({"add", "--", "project/notes.py"}), "");
+        const auto index = outer({"ls-files", "--stage"});
+        QVERIFY(index.contains("project/notes.py"));
+        QTest::keyClick(window, Qt::Key_G,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("trustProjectGit") &&
+                    find("trustProjectGit")->hasActiveFocus());
+        QVERIFY(!find("gitInitialize"));
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(find("gitInitialize") || find("gitStatusNote"));
+        QVERIFY(find("gitInitialize"));
+        auto *branch = find("gitInitialBranch");
+        QVERIFY(branch);
+        QTRY_VERIFY(branch->hasActiveFocus());
+        auto *parent = find("gitParentRepository");
+        QVERIFY(parent);
+        QCOMPARE(parent->property("text").toString(),
+                 outer.root.canonicalPath());
+        QVERIFY(!parent->property("truncated").toBool());
+        // Calling Button.click() synthesizes an activation without a
+        // pointer. Exercise the real hit target and focus reason instead.
+        const auto mouseClick = [&](const char *id) {
+          QTRY_VERIFY2(find(id) && find(id)->isEnabled(), id);
+          const auto *item = find(id);
+          QTest::mouseClick(
+              window, Qt::LeftButton, {},
+              item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        if (hasIsolatedClipboard()) {
+          mouseClick("gitCopyParent");
+          QCOMPARE(QGuiApplication::clipboard()->text(),
+                   outer.root.canonicalPath());
+        }
+        QCOMPARE(branch->property("text").toString(), "main");
+        branch->setProperty("text", "notes/local");
+        mouseClick("gitInitialize");
+        QTRY_VERIFY(find("gitConfirmInitialize"));
+        QTRY_VERIFY(find("gitCancelInitialize") &&
+                    find("gitCancelInitialize")->hasActiveFocus());
+        QVERIFY(!find("gitCancelInitialize")->property("visualFocus").toBool());
+        QVERIFY(!root.exists(".git"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("gitConfirmInitialize"));
+        QVERIFY(!root.exists(".git"));
+        QCOMPARE(branch->property("text").toString(), "notes/local");
+        branch->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(
+            find("gitCancelInitialize") &&
+            find("gitCancelInitialize")->property("visualFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(branch->hasActiveFocus());
+        mouseClick("gitInitialize");
+        QTRY_VERIFY(find("gitCancelInitialize") &&
+                    find("gitCancelInitialize")->hasActiveFocus());
+        QVERIFY(!find("gitCancelInitialize")->property("visualFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(find("gitInitialize")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(
+            find("gitCancelInitialize") &&
+            find("gitCancelInitialize")->property("visualFocus").toBool());
+        QVERIFY(!root.exists(".git"));
+        mouseClick("gitConfirmInitialize");
+        QTRY_VERIFY_WITH_TIMEOUT(find("stage:notes.py"), 15000);
+        QVERIFY(!find("gitInitialize"));
+        QCOMPARE(child({"symbolic-ref", "--short", "HEAD"}), "notes/local\n");
+        QCOMPARE(child({"ls-files"}), "");
+        QCOMPARE(child({"remote"}), "");
+        QVERIFY(find("editWorking:notes.py"));
+        click("stage:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(find("editStaged:notes.py"), 15000);
+        editor->forceActiveFocus();
+        editor->setProperty("cursorPosition", 0);
+        type("# Still editing\n");
+        const auto draft = editor->property("text");
+        QVERIFY(draft.toString().startsWith("# Still editing"));
+        click("stagedDiff:notes.py");
+        QTRY_VERIFY_WITH_TIMEOUT(find("gitDiffText"), 15000);
+        click("editStaged:notes.py");
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(editor->property("text"), draft);
+        click("gitFilterButton");
+        QTRY_VERIFY(find("gitFilter") && find("gitFilter")->hasActiveFocus());
+        type("notes");
+        QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+        QTRY_VERIFY(editor->hasActiveFocus());
+        QCOMPARE(editor->property("text"), draft);
+        QCOMPARE(child({"show", ":notes.py"}), lines);
+        QCOMPARE(outer({"ls-files", "--stage"}), index);
+        QCOMPARE(read(), lines);
+        QCOMPARE(composer->property("text").toString(), "Keep the draft");
+        return;
+      }
       if (check == WindowCheck::SourceControl) {
         const GitFixture git{root};
         click("editorGit");
@@ -6723,6 +6911,8 @@ Icon {
       };
       QVERIFY(neutral(color("fieldActive")));
       QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
+      // The shared role is already softened in the regular themes.
+      QCOMPARE(color("error"), appearance.chromeColor("IconError", mode));
       QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
       const auto fileInk = [theme](const QString &glyph) {
         QVariant result;
@@ -6911,11 +7101,17 @@ import QtQuick
 Column {
     Field { objectName: "name"; width: 240 }
     ChoiceField { objectName: "picker"; width: 240; model: ["One", "Two"] }
+    Row {
+        ActionButton { objectName: "cancel"; compactFace: true; text: "Cancel" }
+        ActionButton { objectName: "save"; compactFace: true; primary: true; text: "Save" }
+    }
+    // Model a tall fallback line even on hosts without the bundled Arabic font.
+    ActionButton { objectName: "tall"; compactFace: true; text: "إلغاء"; font.pixelSize: 36 }
 }
 )",
         QUrl::fromLocalFile(path).resolved(QUrl("FormFocus.qml")));
     QQuickWindow window;
-    window.resize(280, 140);
+    window.resize(280, 200);
     std::unique_ptr<QObject> root(component.create());
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *panel = qobject_cast<QQuickItem *>(root.get());
@@ -6968,7 +7164,37 @@ Column {
         QCOMPARE(edge(), focus);
         panel->forceActiveFocus();
       }
+      for (const auto *name : {"cancel", "save"}) {
+        auto *button = panel->findChild<QQuickItem *>(name);
+        QVERIFY(button);
+        auto *face = button->property("background").value<QQuickItem *>();
+        QVERIFY(face);
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(button->property("visualFocus").toBool());
+        QCOMPARE(QQmlProperty(face, "border.width").read().toInt(), 1);
+        const auto ring =
+            QQmlProperty(face, "border.color").read().value<QColor>();
+        if (appearance.highContrast()) {
+          QCOMPARE(ring,
+                   appearance.chromeColor("Focus", appearance.themeMode()));
+        } else {
+          QCOMPARE(ring.alpha(), 255);
+          QVERIFY(ring.red() == ring.green() && ring.green() == ring.blue());
+          QVERIFY(ring != face->property("color").value<QColor>());
+        }
+        panel->forceActiveFocus();
+        button->forceActiveFocus(Qt::MouseFocusReason);
+        QTRY_VERIFY(!button->property("visualFocus").toBool());
+      }
     }
+    // A fallback script can have a taller line box than the Latin UI font.
+    auto *tall = panel->findChild<QQuickItem *>("tall");
+    QVERIFY(tall);
+    auto *face = tall->property("background").value<QQuickItem *>();
+    QVERIFY(face);
+    const auto caption = tall->property("implicitContentHeight").toReal();
+    QVERIFY(caption > 0);
+    QTRY_VERIFY(face->height() >= caption);
   }
 
   void conversationActionHierarchy() {

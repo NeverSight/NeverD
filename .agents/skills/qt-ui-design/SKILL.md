@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.87"
+  version: "1.88"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate a saved choice from the moving highlight without a bright popup rim. Check language icons, live editor locations and literal commit search across pages."
+  changelog: "Distinguish a new folder from a nested checkout. Separate opening a file from reviewing its diff. Share one error ink across Qt Widgets and Quick."
 ---
 # Qt UI Design
 
@@ -102,9 +102,13 @@ mark, copy just the patch text and return to the same selection. Paste a
 file location into Quick Open, change the rail width and edit from that
 column. Replace whole words in a backwards
 selection. Undo once and verify the text on both sides stayed intact.
-Initialize a disposable folder, inspect a past commit and publish to a
-local bare remote. Verify the result in a second clone. Commit and publish
-are separate actions: no implicit upload, checkout, merge or force push.
+Initialize a disposable folder, then try a folder inside a checkout.
+Confirm the destination before creating the nested repository. Cancel
+first, then verify the parent index is unchanged. Open a working file
+from staged changes without replacing dirty text or staging anything.
+Inspect a past commit and publish to a local bare remote. Verify the
+result in a second clone. Commit and publish are separate actions:
+no implicit upload, checkout, merge or force push.
 
 Close a file in the middle of a line. Reopen it, then repeat after the
 file is shortened externally. Check that discarded edits never reappear.

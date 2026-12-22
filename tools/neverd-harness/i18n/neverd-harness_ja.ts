@@ -265,14 +265,6 @@
         <translation>テキストの変更はありません。</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>信頼できるリポジトリでのみ Git を開いてください。ローカルのフィルターやフックが実行される場合があります。コミットはローカルに保存されます。</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>信頼して Git を開く</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>コミットメッセージ</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>フェッチまたはプッシュ…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>リモートにプッシュしました。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>説明（任意）</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>最初のコミットに含めるファイルを + でステージしてください。</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>Git を開くと、変更の確認やリポジトリの初期化ができます。ローカルのフィルターやフックが実行されるため、信頼できるフォルダーでのみ開いてください。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信頼して Git を開く</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>初期ブランチ</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>リポジトリを初期化</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>リモートにプッシュしました。</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>ローカルリポジトリのみを作成します。ステージ、コミット、プッシュは行いません。</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>説明（任意）</translation>
+        <source>Parent repository</source>
+        <translation>親リポジトリ</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>親リポジトリを使う場合は、そのルートをプロジェクトとして開いてください。</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>ここに独立したリポジトリを作成しますか？</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>親リポジトリが追跡中のファイルは引き続きそこで追跡されます。ステージ、コミット、プッシュは行いません。</translation>
     </message>
 </context>
 <context>

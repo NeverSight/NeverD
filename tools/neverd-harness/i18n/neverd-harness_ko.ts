@@ -265,14 +265,6 @@
         <translation>텍스트 변경 사항이 없습니다.</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>신뢰하는 저장소에서만 Git을 여세요. 로컬 필터와 훅이 실행될 수 있습니다. 커밋은 로컬에만 저장됩니다.</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>신뢰하고 Git 열기</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>커밋 메시지</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>가져오기 또는 푸시…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>원격 저장소에 푸시했습니다.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>설명(선택 사항)</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>파일 옆의 +를 눌러 첫 커밋에 포함할 파일을 스테이징하세요.</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>Git을 열어 변경 사항을 검토하거나 저장소를 초기화합니다. 로컬 필터와 훅이 실행될 수 있으므로 신뢰하는 폴더에서만 여세요.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>신뢰하고 Git 열기</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>초기 브랜치</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>저장소 초기화</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>원격 저장소에 푸시했습니다.</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>로컬 저장소만 만듭니다. 파일을 스테이징하거나 커밋 또는 푸시하지 않습니다.</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>설명(선택 사항)</translation>
+        <source>Parent repository</source>
+        <translation>상위 저장소</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>상위 저장소를 사용하려면 해당 루트를 프로젝트로 여세요.</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>여기에 독립 저장소를 만드시겠습니까?</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>상위 저장소에서 추적하던 파일은 계속 그곳에서 추적됩니다. 파일을 스테이징하거나 커밋 또는 푸시하지 않습니다.</translation>
     </message>
 </context>
 <context>

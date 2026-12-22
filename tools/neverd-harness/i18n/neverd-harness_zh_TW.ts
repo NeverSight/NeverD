@@ -265,14 +265,6 @@
         <translation>沒有文字變更。</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>請只在可信任的儲存庫中啟用 Git。本機篩選器和掛鉤可能會執行。提交只儲存在本機。</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>信任並啟用 Git</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>提交訊息</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>擷取或推送…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>已推送至遠端。</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>補充說明（選填）</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>按一下檔案旁的 + 即可暫存，準備首次提交。</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>啟用 Git 後即可檢視變更或初始化儲存庫。請只信任熟悉的資料夾，本機篩選器與掛鉤可能會執行。</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>信任並啟用 Git</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>初始分支</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>初始化儲存庫</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>已推送至遠端。</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>只建立本機儲存庫，不會自動暫存、提交或推送。</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>補充說明（選填）</translation>
+        <source>Parent repository</source>
+        <translation>上層儲存庫</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>若要沿用上層儲存庫，請將其根目錄開啟為專案。</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>在此建立獨立儲存庫？</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>上層儲存庫會繼續追蹤原本已追蹤的檔案。這項操作不會暫存、提交或推送任何檔案。</translation>
     </message>
 </context>
 <context>
