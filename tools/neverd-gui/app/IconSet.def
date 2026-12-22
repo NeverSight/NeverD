@@ -336,6 +336,8 @@ NEVERD_ICON_ROW_TONE("segment", Library)
 NEVERD_ICON_ROW_TONE("string_item", Search)
 NEVERD_ICON_ROW_TONE("type_typedef", Library)
 NEVERD_ICON_ROW_TONE("extensions", Library)
+// A saved project follows Quick Start's warm badge, not the Pack command.
+NEVERD_ICON_ROW_TONE("pack_database", Transform)
 
 // Distinguish files from folders, and creation from inspection.
 NEVERD_ICON_TONE("file", Navigation)

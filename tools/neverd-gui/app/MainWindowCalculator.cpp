@@ -10,6 +10,7 @@
 #include "Address.h"
 #include "BidiText.h"
 #include "ElidedLabel.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
 #include "MainWindow.h"
@@ -31,7 +32,6 @@
 #include <QLineEdit>
 #include <QPointer>
 #include <QPushButton>
-#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <optional>
@@ -65,16 +65,10 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
   dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
   auto *layout = new QVBoxLayout(dialog);
   auto *heading = new QHBoxLayout;
-  auto *glyph = new QLabel(dialog);
-  const auto symbol = [glyph, valid = value.has_value()] {
-    const int side = glyph->style()->pixelMetric(QStyle::PM_SmallIconSize);
-    glyph->setPixmap(icon(valid ? QStringLiteral("calculator")
-                                : QStringLiteral("message_warning"))
-                         .pixmap(side, side));
-  };
-  QObject::connect(&Theme::instance(), &Theme::changed, glyph, symbol);
-  symbol();
-  heading->addWidget(glyph);
+  heading->addWidget(
+      new IconLabel(icon(value ? QStringLiteral("calculator")
+                               : QStringLiteral("message_warning")),
+                    dialog));
   auto *formula = new ElidedLabel(dialog);
   formula->setObjectName(QStringLiteral("calculatorExpression"));
   formatNumber(formula, false);

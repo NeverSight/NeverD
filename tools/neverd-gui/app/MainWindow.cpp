@@ -1148,7 +1148,7 @@ void MainWindow::fillPlaceholder(QMenu *menu, const QString &name) {
             path, Qt::ElideLeft, ::neverd::limits::gui_config::kMenuLabelWidth);
         label.replace(QLatin1Char('&'), QStringLiteral("&&"));
         auto *action = new QAction(
-            icon(QStringLiteral("file")),
+            fileIconForName(QFileInfo(file)),
             QStringLiteral("&%1 %2").arg(index++).arg(leftToRight(label)),
             menu);
         action->setProperty("recent", true);
@@ -4965,9 +4965,6 @@ void MainWindow::showAbout() {
   layout->setSpacing(12);
   auto *header = new QHBoxLayout;
   header->setSpacing(12);
-  auto *logo = new QLabel(dialog);
-  logo->setObjectName(QStringLiteral("aboutLogo"));
-  header->addWidget(logo);
   const QString version =
       QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
   const QString runtime = QStringLiteral("Qt %1 · %2")
@@ -4985,6 +4982,10 @@ void MainWindow::showAbout() {
   detail->setProperty("statusLine", true);
   build->addWidget(title);
   build->addWidget(detail);
+  // The brand sits beside both version lines, not a one-line status glyph.
+  auto *logo = new BrandLabel(build->sizeHint().height(), dialog);
+  logo->setObjectName(QStringLiteral("aboutLogo"));
+  header->addWidget(logo);
   header->addLayout(build);
   header->addStretch();
 
@@ -5011,10 +5012,6 @@ void MainWindow::showAbout() {
   header->addWidget(copied);
   header->addWidget(copy);
   layout->addLayout(header);
-  // The brand sits beside both version lines, not a one-line status glyph.
-  const int side = build->sizeHint().height();
-  logo->setPixmap(
-      windowIcon().pixmap(QSize(side, side), dialog->devicePixelRatioF()));
 
   auto *description = new QLabel(dialog);
   description->setWordWrap(true);
@@ -5193,7 +5190,7 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
   form->addRow(caption, minimum);
 
   auto *summary = new QHBoxLayout;
-  auto *glyph = new QLabel(&dialog);
+  auto *glyph = new IconLabel({}, &dialog);
   auto *status = new QLabel(&dialog);
   status->setTextFormat(Qt::PlainText);
   status->setObjectName(QStringLiteral("stringEncodingSummary"));
@@ -5220,10 +5217,8 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
       labels.append(preferred->currentText());
     const bool valid = !labels.isEmpty();
     buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
-    const int side = dialog.style()->pixelMetric(QStyle::PM_SmallIconSize);
-    glyph->setPixmap(icon(valid ? QStringLiteral("strings")
-                                : QStringLiteral("message_warning"))
-                         .pixmap(side, side));
+    glyph->setIcon(icon(valid ? QStringLiteral("strings")
+                              : QStringLiteral("message_warning")));
     status->setToolTip(labels.join(QStringLiteral(", ")));
     if (!valid)
       status->setText(preferred->count() > 1
@@ -5240,7 +5235,6 @@ void MainWindow::stringOptionsDialog(const QJsonArray &encodings,
     connect(box.second, &QCheckBox::toggled, &dialog, update);
   connect(detect, &QCheckBox::toggled, &dialog, update);
   connect(preferred, &QComboBox::currentIndexChanged, &dialog, update);
-  connect(&Theme::instance(), &Theme::changed, &dialog, update);
   update();
   connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -5510,7 +5504,8 @@ void MainWindow::showShortcuts() {
   header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
   layout->addWidget(tree, 1);
-  auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"));
+  auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"),
+                                icon(QStringLiteral("keyboard")));
   auto *count = new QLabel(dialog);
   count->setObjectName(QStringLiteral("shortcutsCount"));
   count->setProperty("statusLine", true);
@@ -5616,7 +5611,8 @@ void MainWindow::showCommandPalette() {
                 item ? QStringLiteral("%1 / %2").arg(row + 1).arg(list->count())
                      : QString());
           });
-  auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"));
+  auto *empty = emptyStateLabel(*list, ChooserView::tr("No results"),
+                                icon(QStringLiteral("search_text")));
   const auto populate = [this, list, empty](const QString &text) {
     list->clear();
     const auto query = text.simplified();

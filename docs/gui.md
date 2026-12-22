@@ -250,12 +250,15 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin neutral outline. The line icons distinguish **New** (green), **Go**
-(blue) and **Previous** (amber). Each recent file shows its format in an
-outlined file icon, its name above the folder and last-opened time. The
-format stays readable by its label as well as its color, for example orange
-for ELF and blue for PE. Long names retain both ends; hovering shows the full path
-and time. The count beside **Recent files** includes missing entries. Select a
+thin outline. In Dark+ and Light+, the line icons distinguish **New**
+(green), **Go** (blue) and **Previous** (cyan). Each recent file shows its
+name above the folder and last-opened time. The folded page shows a label
+as well as a color: for example, orange ELF, blue PE or teal BIN. Quick
+start checks for a project or a known file header. The icons next to paths
+in the **File** menu and the file picker are hints based on the filename
+extension, not format checks. Long names in Quick start retain both ends;
+hovering shows the full path and time. The count beside **Recent files**
+includes missing entries. Select a
 file marked **Missing** to reveal **Choose file…**. Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or

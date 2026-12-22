@@ -43,6 +43,8 @@ La compilazione richiede C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Netwo
 
 Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file sull’avvio rapido, sull’ambiente di lavoro o su una vista flottante; le directory e gli URL web non vengono aperti e il file sorgente resta dov’è. **File → Nuova istanza** avvia un altro ambiente di lavoro con il proprio worker. Un file già aperto in un altro ambiente di lavoro non viene aperto due volte, perché il suo lock di scrittura lo limita a un solo ambiente di lavoro. Con un programma aperto, **File → Apri**, un file recente e un file trascinato avviano un ambiente di lavoro separato, come fa IDA per impostazione predefinita, e lasciano intatti questo e le sue modifiche non salvate; **Apri gli altri file in una nuova istanza** in **Opzioni → Generale** lo disattiva.
 
+In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i progetti, il formato viene riconosciuto dall’intestazione. Se è sconosciuto, compare `BIN`. Nel menu **File** e nella finestra di selezione dei file, le icone si basano solo sull’estensione.
+
 **Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa solo `signature/` accanto all’eseguibile. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
 
 **File → Carica file → Applica le firme incluse** applica subito la stessa cartella `signature/` al file aperto, senza scegliere una directory. Anche il menu contestuale della finestra delle funzioni lo offre, su una riga o sotto le righe.

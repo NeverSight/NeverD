@@ -43,6 +43,8 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 Öffnen Sie eine Binärdatei oder ein Projekt mit **Datei → Öffnen** oder ziehen Sie eine Datei auf den Schnellstart, die Arbeitsumgebung oder eine schwebende Ansicht; Verzeichnisse und Web-URLs werden nicht geöffnet, und die Quelldatei bleibt an Ort und Stelle. **Datei → Neue Instanz** startet eine weitere Arbeitsumgebung mit eigenem Worker. Eine Datei, die eine andere Arbeitsumgebung geöffnet hat, wird nicht doppelt geöffnet, weil ihre Schreibsperre sie auf eine Arbeitsumgebung beschränkt. Ist ein Programm geöffnet, starten **Datei → Öffnen**, eine zuletzt verwendete Datei und eine abgelegte Datei wie standardmäßig in IDA eine eigene Arbeitsumgebung und lassen diese und ihre ungespeicherten Änderungen unberührt; **Weitere Dateien in einer neuen Instanz öffnen** unter **Optionen → Allgemein** schaltet das ab.
 
+Im **Schnellstart** steht das Format im Dateisymbol. Außer bei Projekten erkennt NeverD das Format am Dateikopf. Ist es unbekannt, erscheint `BIN`. Im Menü **Datei** und im Dateiauswahldialog richtet sich das Symbol nur nach der Dateiendung.
+
 **Mitgelieferte Signaturen beim Öffnen automatisch anwenden** ist unter **Optionen → Allgemein** standardmäßig ausgeschaltet. Nach dem Einschalten wird nur `signature/` neben der Programmdatei durchsucht. Ladefehler verhindern das Öffnen nicht. Manuelles Laden bleibt möglich.
 
 **Datei → Datei laden → Mitgelieferte Signaturen anwenden** wendet denselben Ordner `signature/` sofort auf die geöffnete Datei an, ohne ein Verzeichnis auszuwählen. Das Kontextmenü des Funktionsfensters bietet den Befehl ebenfalls an, auf einer Zeile oder unterhalb der Zeilen.

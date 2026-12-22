@@ -181,19 +181,24 @@ private:
 // A small version of the actual palette, including both token contrasts.
 // Supply the same pixmap for the selected row: selection belongs to the row.
 QIcon themeSwatch(Theme::Choice choice) {
+  // System is a policy, not a second copy of the current palette.
+  if (choice == Theme::Choice::System)
+    return icon(QStringLiteral("computer"));
   const auto mode = resolveTheme(choice, Theme::instance().mode());
   QPixmap image(32, 32);
   image.fill(Qt::transparent);
   QPainter painter(&image);
   painter.setRenderHint(QPainter::Antialiasing);
-  painter.setPen(QPen(Theme::instance().chrome("SecondaryText"), 1.5));
+  // Draw on the 16 px grid at 2x. The high-contrast preview and its
+  // swatch use the same current-line outline.
+  painter.scale(2, 2);
+  const auto line = viewColor(mode, ColorRole::ListingCurrentLineBorder);
+  painter.setPen(
+      QPen(line.alpha() ? line : Theme::instance().chrome("ButtonBorder"), 1));
   painter.setBrush(viewColor(mode, ColorRole::ListingBackground));
-  painter.drawRoundedRect(QRectF(2, 2, 28, 28), 5, 5);
-  painter.setPen(Qt::NoPen);
-  painter.setBrush(viewColor(mode, ColorRole::ListingMnemonic));
-  painter.drawRoundedRect(QRectF(7, 9, 18, 5), 1, 1);
-  painter.setBrush(viewColor(mode, ColorRole::ListingCodeName));
-  painter.drawRoundedRect(QRectF(7, 18, 12, 5), 1, 1);
+  painter.drawRoundedRect(QRectF(1.5, 1.5, 13, 13), 2, 2);
+  painter.fillRect(4, 5, 8, 2, viewColor(mode, ColorRole::ListingMnemonic));
+  painter.fillRect(4, 9, 5, 2, viewColor(mode, ColorRole::ListingCodeName));
   painter.end();
   QIcon icon(image);
   icon.addPixmap(image, QIcon::Selected);

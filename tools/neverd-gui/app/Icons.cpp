@@ -1,6 +1,7 @@
 #include "Icons.h"
 
 #include "../ResourceLimits.h"
+#include "ProjectDatabase.h"
 #include "Theme.h"
 
 #include <QCryptographicHash>
@@ -155,7 +156,7 @@ public:
       return icon(Drive);
     if (info.isDir())
       return icon(Folder);
-    return icon(File);
+    return fileIconForName(info);
   }
 };
 } // namespace
@@ -192,6 +193,46 @@ QIcon bundledIcon(const QString &name, bool row) {
 QIcon icon(const QString &name) { return bundledIcon(name, false); }
 
 QIcon rowIcon(const QString &name) { return bundledIcon(name, true); }
+
+QIcon fileIconForName(const QFileInfo &file) {
+  const QString suffix = file.suffix().toLower();
+  if (suffix == QLatin1String(ProjectDatabase::Extension).sliced(1))
+    return rowIcon(QStringLiteral("pack_database"));
+  if (suffix == QLatin1String("map"))
+    return icon(QStringLiteral("map_file"));
+  if (suffix == QLatin1String("pdb"))
+    return icon(QStringLiteral("symbol_file"));
+  if (suffix == QLatin1String("dwarf"))
+    return icon(QStringLiteral("dwarf_file"));
+  if (suffix == QLatin1String("dll") || suffix == QLatin1String("dylib") ||
+      suffix == QLatin1String("so") || suffix == QLatin1String("lib") ||
+      suffix == QLatin1String("a"))
+    return icon(QStringLiteral("type_libraries"));
+  if (suffix == QLatin1String("exe") || suffix == QLatin1String("bin") ||
+      suffix == QLatin1String("sys") || suffix == QLatin1String("elf") ||
+      suffix == QLatin1String("o") || suffix == QLatin1String("obj") ||
+      suffix == QLatin1String("dex") || suffix == QLatin1String("wasm"))
+    return icon(QStringLiteral("bytes"));
+  return icon(QStringLiteral("file"));
+}
+
+/// An SVG resource rendered at \p size logical pixels, crisp at \p ratio.
+QPixmap renderArtwork(const QString &path, int size, qreal ratio) {
+  QSvgRenderer renderer(path);
+  QPixmap pixmap(QSize(size, size) * ratio);
+  pixmap.fill(Qt::transparent);
+  if (!renderer.isValid())
+    return pixmap;
+  QPainter painter(&pixmap);
+  QSizeF shape = renderer.defaultSize();
+  shape.scale(QSizeF(pixmap.size()), Qt::KeepAspectRatio);
+  renderer.render(&painter,
+                  QRectF(QPointF((pixmap.width() - shape.width()) / 2,
+                                 (pixmap.height() - shape.height()) / 2),
+                         shape));
+  pixmap.setDevicePixelRatio(ratio);
+  return pixmap;
+}
 
 QIcon iconFromFile(const QString &path) {
   QFile file(path);

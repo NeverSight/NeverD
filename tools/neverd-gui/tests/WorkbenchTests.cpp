@@ -15534,6 +15534,16 @@ private slots:
     QVERIFY(logo && !logo->pixmap().isNull());
     QVERIFY(logo->pixmap().deviceIndependentSize().width() >
             dialog->fontMetrics().height());
+    auto &theme = Theme::instance();
+    const auto original = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(original); });
+    const auto before = logo->pixmap();
+    theme.setMode(theme.dark() ? Theme::Mode::Light : Theme::Mode::Dark);
+    QCOMPARE(logo->pixmap().deviceIndependentSize(),
+             before.deviceIndependentSize());
+    QVERIFY(logo->pixmap().toImage() != before.toImage());
+    theme.setChoice(original);
+    QCOMPARE(logo->pixmap().toImage(), before.toImage());
     QVERIFY(buttons->button(QDialogButtonBox::Ok)->isDefault());
     QString links;
     for (auto *label : dialog->findChildren<QLabel *>())
@@ -16153,6 +16163,20 @@ private slots:
         } else {
           auto *options = dialog->findChild<QComboBox *>("appearanceTheme");
           QVERIFY(options);
+          // System follows the desktop, not a duplicate of one fixed choice.
+          const int desktop = options->findData(int(Theme::Choice::System));
+          QVERIFY(desktop >= 0);
+          const auto system =
+              options->itemIcon(desktop).pixmap(16, 16).toImage();
+          QVERIFY(!system.isNull());
+          for (int i = 0; i < options->count(); ++i) {
+            if (i == desktop)
+              continue;
+            const auto swatch = options->itemIcon(i);
+            const auto normal = swatch.pixmap(16, 16).toImage();
+            QVERIFY(!normal.isNull() && normal != system);
+            QCOMPARE(swatch.pixmap(16, 16, QIcon::Selected).toImage(), normal);
+          }
           options->setCurrentIndex(options->findData(int(target)));
         }
         const auto second = sample->grab().toImage();
@@ -17504,7 +17528,7 @@ private slots:
       QVERIFY(action->text().size() < path.size());
       QVERIFY(action->statusTip().startsWith(
           QDir::toNativeSeparators(QStringLiteral("/folder/folder/"))));
-      QVERIFY(!action->icon().isNull());
+      QCOMPARE(action->icon().cacheKey(), icon("bytes").cacheKey());
       return;
     }
     QFAIL("The File menu did not list the recent project");
