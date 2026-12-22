@@ -16812,7 +16812,8 @@ condition and one that always links, and the alignment traps left out with
 their note; and an image of 64-bit code whose switches go through tables of
 offsets from `gp`, each bounded by its guard: of an argument's low word, of
 a word a 32-bit addition makes, and of a masked byte's low word widened
-with its sign; and o32 FPXX code read as FR=1, where a function that names
+with its sign; a table of addresses whose index the guard's delay slot
+scales; and o32 FPXX code read as FR=1, where a function that names
 an odd-numbered floating register is left out, as all floating code is
 without a floating ABI or where the image uses the odd single-precision
 registers; and floating instructions read as C's operations where they mean
@@ -16861,7 +16862,8 @@ branch whose slot runs only where it is taken, an argument a call's delay
 slot sets, V9's RETURN running its slot in the caller's window, a call of
 GCC's get-PC helper finding the GOT, whose slot shares a segment with the
 PLT entry the call of an import reaches, a call whose slot is `restore` read
-as a tail call, and a barrier kept.
+as a tail call, GCC's table of offsets in `.text` whose index the guard's
+delay slot scales, and a barrier kept.
 `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store

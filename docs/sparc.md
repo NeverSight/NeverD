@@ -70,6 +70,10 @@ address and loads through it read the slots the dynamic linker binds.
 Linux keeps the stack protector's value at `%g7 + 0x28` (SPARC64) or
 `%g7 + 0x14` (SPARC32); the fast route reads the check as the protector's.
 
+GCC keeps a switch's table of offsets from the table in `.text`, and the
+delay slot of the branch that guards it scales the index. The fast route
+reads such a table; the default route leaves the jump unresolved.
+
 ## Tests
 
 `SPARCTests.cpp`, in `NeverDELFIntegerTargetTests`, loads linked SPARC32 and

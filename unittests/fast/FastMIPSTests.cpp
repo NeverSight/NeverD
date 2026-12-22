@@ -763,3 +763,56 @@ TEST(FastMIPS, ReadsRelease6MultiplyAddsFusedAndKeepsItsComparisons) {
             std::string::npos)
       << Text;
 }
+
+// GCC fills the delay slot of the branch that guards a jump table with the
+// shift that scales the index: the jump's block adds the offset alone. The
+// table is read with the index the guard bounds, the offset over four.
+TEST(FastMIPS, ReadsAJumpTableWhoseIndexADelaySlotScales) {
+  constexpr uint32_t Words[] = {
+      0x2c820004, // 0x401000 pick: sltu $v0, $a0, 4
+      0x1040000f, //   beqz $v0, other
+      0x00042080, //   sll $a0, $a0, 2
+      0x3c020040, //   lui $v0, 0x40
+      0x24422000, //   addiu $v0, $v0, 0x2000
+      0x00822021, //   addu $a0, $a0, $v0
+      0x8c820000, //   lw $v0, 0($a0)
+      0x00400008, //   jr $v0
+      0x00000000, //   nop
+      0x03e00008, // 0x401024: jr $ra
+      0x2402000a, //   li $v0, 10
+      0x03e00008, // 0x40102c: jr $ra
+      0x2402000b, //   li $v0, 11
+      0x03e00008, // 0x401034: jr $ra
+      0x2402000c, //   li $v0, 12
+      0x03e00008, // 0x40103c: jr $ra
+      0x2402000d, //   li $v0, 13
+      0x03e00008, // other: jr $ra
+      0x24020000, //   li $v0, 0
+  };
+  constexpr uint32_t Table[] = {0x401024, 0x40102c, 0x401034, 0x40103c};
+  const auto Bytes = [](const auto &Values) {
+    std::vector<uint8_t> Out;
+    for (uint32_t Value : Values)
+      for (unsigned K = 0; K < 4; ++K)
+        Out.push_back(static_cast<uint8_t>(Value >> (8 * K)));
+    return Out;
+  };
+  const std::vector<uint8_t> Code = Bytes(Words), Data = Bytes(Table);
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS32EL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     Code.data(), Code.data() + Code.size());
+  fasttest::mapBytes(Image, ".rodata", 0x402000, SegmentFlags::Readable,
+                     Data.data(), Data.data() + Data.size());
+  const std::string Out = fasttest::decompile(Image, {{0x401000, "pick"}});
+  const std::string Text = functionText(Out, "pick");
+  EXPECT_NE(Text.find("switch (a0 >> 2) {"), std::string::npos) << Out;
+  EXPECT_NE(Text.find("case 3:\n        return 0xd;"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Out;
+}

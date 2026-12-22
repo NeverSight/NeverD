@@ -17246,7 +17246,12 @@ them. The forms its compilers give a jump through a table, taken from one
 general matcher: on AArch64 entries of one, two or four bytes that count
 instructions from a label, beside byte offsets and addresses; on MIPS
 offsets of four bytes from a base and, in 64-bit code, offsets as wide as
-an address from gp, as GCC's `.gpdword` entries are. And where the
+an address from gp, as GCC's `.gpdword` entries are; on SPARC offsets of
+four bytes from the table, which GCC keeps in `.text`. Where the delay
+slot of the branch that guards the table scales the index, as GCC's MIPS
+and SPARC code does, every way into the jump's block brings the offset
+already scaled: the table is read with that offset over the entry's size,
+which the guard bounds. And where the
 stack protector's value is: an address of a memory address space on x86,
 a variable of another image on AArch64, ARM, MIPS and RISC-V, a fixed place
 below what the thread's register holds on PowerPC and past what `%g7` holds

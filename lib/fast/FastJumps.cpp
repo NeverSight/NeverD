@@ -112,6 +112,10 @@ private:
   /// \p V, a value of block \p Of, in the values of its one predecessor
   /// \p Pred; NoValue when it has no such form.
   Value pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth);
+  /// \p Destination with the offset into its table written as the index it
+  /// scales, where every way into \p Block scaled the index already, as a
+  /// delay slot of the guard's branch does; NoValue where none did.
+  Value rescaledTable(Value Destination, uint32_t Block);
   /// What \p Block stored whole in the frame slot of \p Size bytes at
   /// \p Offset before memory stood as it does under \p Order, with no
   /// statement after that store that the route takes to change the frame:
@@ -316,6 +320,68 @@ Value Resolver::pullBack(Value V, uint32_t Of, uint32_t Pred, unsigned Depth) {
   }
   Memo[V] = Result;
   return Result;
+}
+
+Value Resolver::rescaledTable(Value Destination, uint32_t Block) {
+  // The table's entry, as the general forms read it: the destination, or
+  // what it adds to a base, widened or not.
+  const auto EntryOf = [&](Value V) -> Value {
+    if (Values.isOperation(V, NdOp::INT_ADD))
+      V = Values.node(V).A;
+    while (Values.isOperation(V, NdOp::INT_SEXT) ||
+           Values.isOperation(V, NdOp::INT_ZEXT))
+      V = Values.node(V).A;
+    return Values.node(V).Kind == ValueKind::Load ? V : NoValue;
+  };
+  const Value Entry = EntryOf(Destination);
+  if (Entry == NoValue)
+    return NoValue;
+  const ValueNode Read = Values.node(Entry);
+  const ValueNode Address = Values.node(Read.A);
+  if (Read.Aux != 0 || !llvm::has_single_bit(unsigned(Read.Size)) ||
+      Address.Kind != ValueKind::Operation || Address.Opcode != NdOp::INT_ADD ||
+      !Values.isConstant(Address.B) ||
+      Values.node(Address.A).Kind != ValueKind::Entry)
+    return NoValue;
+  const Value Offset = Address.A;
+  const unsigned Bytes = Values.node(Offset).Size;
+  const uint64_t Shift = llvm::countr_zero(unsigned(Read.Size));
+  // Every way in has to give the offset as a value scaled by the entry's
+  // size: its low bits are then clear, and the offset over that size is the
+  // index.
+  const fast::Block &G = Graph.Blocks[Block];
+  if (G.PredCount == 0 || Bytes > 8)
+    return NoValue;
+  for (uint32_t K = 0; K < G.PredCount; ++K) {
+    const uint32_t Pred = Graph.Preds[G.FirstPred + K];
+    if (!Body.Blocks[Pred].Evaluated || Pred == Block)
+      return NoValue;
+    Memo.clear();
+    const Value Before = pullBack(Offset, Block, Pred, 0);
+    if (Before == NoValue || !Values.isOperation(Before, NdOp::INT_LEFT) ||
+        Values.asConstant(Values.node(Before).B) !=
+            std::optional<uint64_t>(Shift))
+      return NoValue;
+  }
+  const Value Count = Values.constant(Shift, Bytes);
+  const Value Index = Values.operation(NdOp::INT_RIGHT, Bytes, Offset, Count);
+  const Value Scaled = Values.operation(NdOp::INT_LEFT, Bytes, Index, Count);
+  if (!Values.isOperation(Scaled, NdOp::INT_LEFT))
+    return NoValue;
+  const Value Moved = Values.load(
+      Values.operation(NdOp::INT_ADD, Address.Size, Scaled, Address.B), Read.B,
+      Read.Size, Read.Aux);
+  // The same widening and base around the entry.
+  llvm::SmallVector<ValueNode, 4> Around;
+  for (Value V = Destination; V != Entry;) {
+    const ValueNode &N = Values.node(V);
+    Around.push_back(N);
+    V = N.A;
+  }
+  Value Rebuilt = Moved;
+  for (auto It = Around.rbegin(); It != Around.rend(); ++It)
+    Rebuilt = Values.operation(It->Opcode, It->Size, Rebuilt, It->B);
+  return Rebuilt;
 }
 
 Value Resolver::definition(Value V) {
@@ -820,6 +886,19 @@ std::optional<uint64_t> Resolver::boundFrom(Value Condition, bool Holds,
   if (Bound && Tested == Wider && WholeFits < 64 &&
       *Bound >= uint64_t(1) << WholeFits)
     return std::nullopt;
+  // An index made by shifting a value left by a number is bounded by what
+  // bounds that value, shifted alike, while that bound fits.
+  if (!Bound && Tested == Other && Values.isOperation(Narrow, NdOp::INT_LEFT)) {
+    const ValueNode Shift = Values.node(Narrow);
+    const std::optional<uint64_t> By = Values.asConstant(Shift.B);
+    if (!By || *By >= NarrowBits)
+      return std::nullopt;
+    const uint64_t Max = llvm::maskTrailingOnes<uint64_t>(NarrowBits);
+    if (const auto Before = boundFrom(Condition, Holds, Shift.A, Depth + 1);
+        Before && *Before <= Max >> *By)
+      return *Before << *By;
+    return std::nullopt;
+  }
   // An index made by shifting a value right by a number is bounded by what
   // bounds that value, shifted alike: a compiler may test the value before
   // the shift that makes the index.
@@ -1500,6 +1579,11 @@ void Resolver::resolve(uint32_t Index, ResolvedJump &Jump) {
            Registers.MatchJumpTable(Values, Registers.AddressBytes, V, Shape);
   };
   bool Matched = Match(Destination);
+  // A delay slot of the guard's branch may scale the index before the jump's
+  // block starts, which then adds the offset alone.
+  if (!Matched)
+    if (const Value Rescaled = rescaledTable(Destination, S.Block))
+      Matched = Match(Rescaled);
   // Keep the register and spill assumptions of position-independent
   // code. PE64 may instead materialize its image base on each loop edge.
   if (!Matched && Image.Format == BinaryFormat::COFF &&

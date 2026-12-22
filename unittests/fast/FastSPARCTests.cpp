@@ -72,11 +72,33 @@ constexpr uint32_t Words[] = {
     0x90100018, //   mov %i0, %o0
     0x7fffffd7, //   call add
     0x93ea2003, //   restore %o0, 3, %o1
+    0x80a22003, // 0x4010ac dispatch: cmp %o0, 3
+    0x1868000f, //   bgu %xcc, other
+    0x912a3002, //   sllx %o0, 2, %o0
+    0x03001004, //   sethi %hi(table), %g1
+    0x821060f4, //   or %g1, %lo(table), %g1
+    0xc4404008, //   ldsw [%g1 + %o0], %g2
+    0x81c04002, //   jmp %g1 + %g2
+    0x01000000, //   nop
+    0x81c3e008, // 0x4010cc: retl
+    0x9010200a, //   mov 10, %o0
+    0x81c3e008, // 0x4010d4: retl
+    0x9010200b, //   mov 11, %o0
+    0x81c3e008, // 0x4010dc: retl
+    0x9010200c, //   mov 12, %o0
+    0x81c3e008, // 0x4010e4: retl
+    0x9010200d, //   mov 13, %o0
+    0x81c3e008, // other: retl
+    0x90102000, //   mov 0, %o0
+    0xffffffd8, // 0x4010f4 table: the cases less the table's address
+    0xffffffe0, //
+    0xffffffe8, //
+    0xfffffff0, //
 };
 
 constexpr va_t Add = 0x401000, Pick = 0x401010, CallIt = 0x40102c,
                Leaves = 0x40104c, Thunk = 0x401064, UsesGOT = 0x40106c,
-               Fence = 0x401090, Tail = 0x40109c;
+               Fence = 0x401090, Tail = 0x40109c, Dispatch = 0x4010ac;
 constexpr va_t PLT = 0x402000, FflushEntry = 0x402080, GOT = 0x403000,
                StdoutSlot = 0x403008;
 
@@ -139,7 +161,8 @@ std::string decompile() {
                                               {Thunk, "thunk"},
                                               {UsesGOT, "usesgot"},
                                               {Fence, "fence"},
-                                              {Tail, "tail"}});
+                                              {Tail, "tail"},
+                                              {Dispatch, "dispatch"}});
 }
 
 // A leaf function returns with `retl`, whose delay slot runs first: here
@@ -206,6 +229,18 @@ TEST(FastSPARC, ACallThatRestoresIsATailCall) {
   EXPECT_NE(Text.find("return add(o0, o0 + 3); // jumps there"),
             std::string::npos)
       << Out;
+}
+
+// GCC keeps a table of offsets from it in .text, and the delay slot of the
+// branch that guards it scales the index: the jump's block adds the offset
+// alone. The table is read with the index the guard bounds.
+TEST(FastSPARC, ReadsATableOfOffsetsWhoseIndexADelaySlotScales) {
+  const std::string Out = decompile();
+  const std::string Text = functionText(Out, "dispatch");
+  EXPECT_NE(Text.find("switch (o0 >> 2) {"), std::string::npos) << Out;
+  EXPECT_NE(Text.find("case 3:\n        return 0xd;"), std::string::npos)
+      << Out;
+  EXPECT_EQ(Text.find("runtime target"), std::string::npos) << Out;
 }
 
 // MEMBAR orders memory: it is written, not dropped.
