@@ -9468,6 +9468,83 @@ TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ModuleQueryKeepsOnlyProvedForwardedWords) {
+  // A device method can receive the device or its PHY. The socket
+  // operation receives the bus's endpoint, not the bus itself.
+  for (unsigned Kind : {0u, 1u, 2u, 3u, 4u}) {
+    SCOPED_TRACE(Kind);
+    const bool Bus = Kind < 2, Info = Kind == 2, PHY = Kind >= 3;
+    std::vector<uint8_t> Code{0x53, 0x8b, 0x58, 0x30}; // ebx = [eax+48]
+    if (PHY)
+      Code.insert(Code.end(), {0x8b, 0x5b, 0x10});
+    Code.insert(Code.end(), {0x8b, 0x5b, 0x20}); // method
+    if (Bus || PHY)
+      Code.insert(Code.end(), {0x8b, 0x40, uint8_t(Kind == 3 ? 0x30 : 0x34)});
+    if (Kind == 1)
+      Code.insert(Code.end(), {0x31, 0xc9}); // not forwarded
+    Code.insert(Code.end(), {0xe8, 2, 0, 0, 0, 0x5b, 0xc3});
+    const auto Stub = Code.size();
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x1c, 0x24, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.Symbols.front().Name = Bus    ? "sfp_get_module_eeprom_by_page"
+                             : Info ? "ethtool_get_module_info_call"
+                                    : "ethtool_get_module_eeprom_call";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + Stub, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      if (Kind == 1 || Kind == 4) {
+        EXPECT_TRUE(CI.Args.empty()) << C.str();
+        return;
+      }
+      EXPECT_EQ(CI.Args.size(), Info ? 2u : 3u) << C.str();
+      EXPECT_EQ(F.Params.size(), Info ? 2u : 3u) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, RetpolineFrameOutputSeparatesDispatchSpillFromPush) {
+  // The dispatch pointer is saved to the bottom of the fixed frame
+  // before the null test and reloaded for the call. Another word
+  // actually pushed below it is a fourth argument.
+  for (bool Push : {false, true}) {
+    SCOPED_TRACE(Push);
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x57,
+                              0x83, 0xec, 8,        // fixed frame
+                              0x8b, 0x00,           // mov eax,[eax]
+                              0x89, 0x45, 0xf4,     // mov [ebp-12],eax
+                              0x85, 0xc0, 0x74, 0}; // test eax,eax; jz done
+    const auto Branch = Code.size();
+    if (Push)
+      Code.insert(Code.end(), {0x6a, 11});
+    Code.insert(Code.end(), {0xb9, 3,    0,    0, 0, // mov ecx,3
+                             0x8d, 0x55, 0xf8,       // lea edx,[ebp-8]
+                             0x8b, 0x7d, 0xf4,       // mov edi,[ebp-12]
+                             0xb8, 1,    0,    0, 0, // mov eax,1
+                             0xe8, 5,    0,    0, 0});
+    Code[Branch - 1] = Code.size() - Branch;
+    Code.insert(Code.end(), {0x8b, 0x7d, 0xfc, 0xc9, 0xc3});
+    const auto Stub = Code.size();
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x3c, 0x24, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.addSymbol("dispatch", Entry + Stub, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      EXPECT_EQ(CI.IntegerRegisterArgCount, 3) << C.str();
+      EXPECT_EQ(CI.Args.size(), Push ? 4u : 3u) << C.str();
+      if (Push && !CI.Args.empty())
+        EXPECT_EQ(CI.Args.back().ConstVal, 11u);
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RetpolineFrameOutputDistinguishesCLFromECX) {
   // A successor shifts by CL. Its low-byte view also gets synchronized
   // after the incoming ECX copy. Only a real byte write breaks the setup.

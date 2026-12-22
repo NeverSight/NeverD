@@ -3387,6 +3387,51 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    // SFP and ethtool module queries pass the descriptor in EDX;
+    // EEPROM reads also forward a buffer or extack in ECX. The receiver
+    // depends on the selected table. Neither member offset is stable.
+    const bool Bus = Func.Name == "sfp_get_module_info" ||
+                     Func.Name == "sfp_get_module_eeprom" ||
+                     Func.Name == "sfp_get_module_eeprom_by_page";
+    if ((Bus || Func.Name == "ethtool_get_module_info_call" ||
+         Func.Name == "ethtool_get_module_eeprom_call") &&
+        !Image.IsRelocatable && Target.isReg() && Target.Offset != RAX &&
+        Target.Offset != RDX && helperName(Image, Func.Entry) == Func.Name) {
+      const bool Info = Func.Name == "sfp_get_module_info" ||
+                        Func.Name == "ethtool_get_module_info_call";
+      if (!Info && Target.Offset == RCX)
+        return std::nullopt;
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RAX, 4))
+        return std::nullopt;
+      const auto Receiver =
+          parameterPath(Image, *this, Func, Block, Index, Member->Value, Work);
+      if (!Receiver || Receiver->Value != Member->Value)
+        return std::nullopt;
+      // bus->socket_ops receives bus->sfp; dev->ethtool_ops receives dev.
+      // The PHY path must use the very device field that led to its driver.
+      if (Bus) {
+        if (Member->Offsets.size() != 2 || Receiver->Offsets.size() != 1 ||
+            Receiver->Offsets.front() == Member->Offsets.back())
+          return std::nullopt;
+      } else if (Member->Offsets.size() == 3) {
+        if (Receiver->Offsets.size() != 1 ||
+            Receiver->Offsets.front() != Member->Offsets.back())
+          return std::nullopt;
+      } else if (Member->Offsets.size() != 2 || !Receiver->Offsets.empty())
+        return std::nullopt;
+      const auto Forwarded = [&](uint64_t R) {
+        const auto Arg = NdVar::reg(R, 4);
+        const auto Path =
+            parameterPath(Image, *this, Func, Block, Index, Arg, Work);
+        return Path && Path->Value == Arg && Path->Offsets.empty();
+      };
+      if (!Forwarded(RDX) || (!Info && !Forwarded(RCX)))
+        return std::nullopt;
+      return Info ? registers({RAX, RDX}, RAX, Volatile)
+                  : registers({RAX, RDX, RCX}, RAX, Volatile);
+    }
     // The method of the enclosing rng_alg precedes its embedded base.
     // Require the same incoming receiver at the call and at the root
     // of both loads. The second argument can be replaced on one path;

@@ -19174,7 +19174,15 @@ A real byte write is still a barrier. The same distinction matters
 when a regparm relay restores an incoming word before a direct call
 whose callee summary is unavailable. Look past the synchronized view
 for the explicit restore. The view alone proves no forwarding, and
-stack arguments must follow the recovered register prefix.
+stack arguments must follow the recovered register prefix. A callback
+can reload its dispatch pointer from the bottom of the frame. Match
+the target load to the stack slot rather than comparing the values of
+two pointers, and keep separately pushed arguments.
+
+For i386 module queries, follow the method table and its receiver back
+to the same incoming SFP bus, network device or PHY. The descriptor and
+any buffer or extended acknowledgement must reach the method unchanged.
+Do not select a prototype from a table displacement.
 
 On i386 `netif_skb_features` returns the entire device feature mask in
 EDX:EAX. The two VLAN protocols test bits in different words. At the
