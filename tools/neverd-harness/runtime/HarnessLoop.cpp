@@ -35,6 +35,7 @@ constexpr QStringView kCompletionPrefix = u"[done-";
 constexpr QStringView kVerbatimPrefix = u"[verbatim-";
 constexpr QStringView kOmitPrefix = u"[omit-";
 constexpr QStringView kKeepPrefix = u"[keep-";
+constexpr QStringView kRepeatPrefix = u"[repeat-";
 constexpr QStringView kExceptionPrefix = u"[exception-";
 
 // Estimate only complete prose sentences. Do not infer the language from
@@ -211,6 +212,28 @@ std::optional<DecimalRun> decimalRun(QStringView prompt, QStringView draft) {
       closing = label.capturedView(1);
   }
   return DecimalRun{field, *end, step, draft.size(), closing, afterEnd};
+}
+
+// Select two unchanged spans of an already checked, consecutive suffix.
+// The field and its following separator must both still be private. Neither
+// a partly published field nor the final bound is eligible. Compare exact
+// spellings, not parsed numbers (signs, padding and extra controls fail).
+QString omitPrivateField(QStringView suffix, QStringView field,
+                         bool atBoundary) {
+  if (field.isEmpty())
+    return {};
+  for (qsizetype start = 0; start < suffix.size();) {
+    const auto end = suffix.indexOf(u' ', start);
+    if (end < 0)
+      break;
+    if ((start || atBoundary) && suffix.sliced(start, end - start) == field) {
+      auto selected = suffix.first(start).toString();
+      selected += suffix.sliced(end + 1);
+      return selected;
+    }
+    start = end + 1;
+  }
+  return {};
 }
 
 // A generated decimal row has no source cursor. Only a uniform draft can
@@ -1086,13 +1109,21 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                   {"queueMs", turn.QueueMs}}))
         return;
     }
-    // Qt may withhold a 401/407 until the entire error body arrives. An
-    // expired preflight with no visible status is not permission to send
-    // the question. Keep it editable rather than guessing the outcome.
     if (!Cancelling && (PreflightExpired || PreflightTimer.isActive()) &&
         turn.TimedOutBeforeHeaders) {
-      rejectInput(turn.Error);
-      return;
+      // Only the optional summary clock ran out, not the configured
+      // request timeout. The unanswered DeepSeek chat can still take the
+      // normal deadline path below. next() must admit the original input
+      // and reserve the full answer; the summary stays unacknowledged.
+      const bool earlyDeadline =
+          PreflightExpired &&
+          PreflightTimer.interval() < Profile.TimeoutSeconds * 1000;
+      if (!earlyDeadline || !turn.Transient || turn.Rejected ||
+          !Profile.deepSeekFamily() || !AllowTextContinuation ||
+          BeforeHandoff || !PendingSteers.isEmpty()) {
+        rejectInput(turn.Error);
+        return;
+      }
     }
     if (PreflightExpired && !Cancelling && (turn.TimedOut || turn.Transient)) {
       recordPreflightCooldown(Profile, turn.RetryAfterSeconds);
@@ -1581,7 +1612,15 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     const QStringView raw(StreamedText);
     // A source selection must be the entire completed response. Never
     // stream a partial, stale, clipped or mixed control frame as text.
-    if (raw.contains(kExceptionPrefix) || kExceptionPrefix.startsWith(raw))
+    // On a disputed run only the exact checked remainder can also be
+    // reissued literally. Leave every other reply private for selection.
+    if (!ExceptionChoice.RepeatField.isEmpty() &&
+        (!raw.startsWith(JoinMarker) ||
+         raw.sliced(JoinMarker.size()) != DisputedSuffix ||
+         final->OutputLimited))
+      return;
+    if (!ExceptionChoice.OmitField.isEmpty() ||
+        raw.contains(kExceptionPrefix) || kExceptionPrefix.startsWith(raw))
       return;
     if (DecimalLine) {
       for (auto control : {kVerbatimPrefix, kOmitPrefix, kKeepPrefix})
@@ -1612,12 +1651,28 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             !candidate->startsWith(last) && !candidate->startsWith(pair) &&
             !candidate->startsWith(ContinuationPrefix) &&
             !candidate->contains(u"[join-") &&
+            !candidate->contains(kKeepPrefix) &&
+            !candidate->contains(kRepeatPrefix) &&
             (!CheckFieldSpacing ||
              !conflictsWithFieldSpacing(ContinuationPrefix, *candidate,
                                         false)) &&
             (!run || run->accepts(*candidate, false)) &&
-            !Prompt.contains(ContinuationPrefix))
+            !Prompt.contains(ContinuationPrefix)) {
           DisputedSuffix = candidate->toString();
+          // Only an actual extra field (not a padded or doubled pair)
+          // offers two possible readings. Keep both spans as received.
+          // An ordinary join marker says nothing about user intent.
+          if (run && final->TextOnly && final->Error.isEmpty() &&
+              (raw.size() == last.size() + candidate->size() ||
+               (raw.startsWith(pair) &&
+                raw.size() == pair.size() + last.size() + candidate->size()))) {
+            ExceptionChoice.Suffix = DisputedSuffix;
+            ExceptionChoice.Receipt = boundaryMarker(kKeepPrefix);
+            ExceptionChoice.RepeatField = boundaryMarker(kRepeatPrefix);
+            ExceptionChoice.WithRepeat =
+                raw.right(last.size() + candidate->size()).toString();
+          }
+        }
         return;
       }
     } else if (!AlternateMarker.isEmpty() && raw.startsWith(AlternateMarker)) {
@@ -1632,7 +1687,27 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
       if (conflictsWithFieldSpacing(ContinuationPrefix, suffix,
                                     final->OutputLimited))
         return;
-      if (run && !run->accepts(suffix, final->OutputLimited)) {
+      const bool accepted = !run || run->accepts(suffix, final->OutputLimited);
+      // An intact run proves spacing and order, not that every field was
+      // requested. A worded instruction can exclude a value without a third
+      // decimal literal. Hold the suffix and ask about the instruction alone
+      // on the existing boundary retry. A bare pair of bounds needs no vote.
+      if (run && accepted && !RetryingBoundary && !final->OutputLimited &&
+          final->TextOnly && final->Text == raw && final->Error.isEmpty() &&
+          run->Closing.isEmpty() && !run->AfterEnd && !suffix.isEmpty() &&
+          std::ranges::all_of(
+              suffix,
+              [](QChar c) { return c == u' ' || (c >= u'0' && c <= u'9'); }) &&
+          std::ranges::any_of(QStringView(Prompt),
+                              [](QChar c) { return c.isLetter(); })) {
+        ExceptionChoice = {suffix.toString(),
+                           {},
+                           {},
+                           boundaryMarker(kKeepPrefix),
+                           boundaryMarker(kOmitPrefix)};
+        return;
+      }
+      if (!accepted) {
         // The model can choose this exact, private candidate only on the
         // existing boundary retry. Do not accept mixed, partial or stale
         // replies, or give a receipt for an early stop or a duplicate.
@@ -1646,20 +1721,14 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             // every field through the bound, never across a numeric gap.
             literalEnd = marked && !missing.Label.isEmpty();
             if (!literalEnd)
-              ExceptionChoice = {suffix.toString(), missing.Number,
+              ExceptionChoice = {suffix.toString(),
+                                 missing.Number,
                                  missing.Label,
-                                 boundaryMarker(kExceptionPrefix)};
+                                 boundaryMarker(kExceptionPrefix),
+                                 {}};
           }
         }
-        // The existing literal-repeat contract needs a disputed echo
-        // followed by an explicit replay of that same field and the
-        // independently checked remainder. A marker alone proves nothing.
-        const auto pair = decimalTail(ContinuationPrefix);
-        if (!literalEnd &&
-            (!marked || !RetryingBoundary || final->OutputLimited ||
-             pair.isEmpty() || DisputedSuffix.isEmpty() ||
-             suffix != pair.sliced(pair.indexOf(u' ') + 1).toString() +
-                           DisputedSuffix))
+        if (!literalEnd)
           return;
       }
     }
@@ -2011,7 +2080,39 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (AlternateMarker.isEmpty())
         AlternateMarker = boundaryMarker(u"[join-");
       JoinMarker = AlternateMarker;
-      if (!ExceptionChoice.PossibleEnding.isEmpty()) {
+      if (!ExceptionChoice.RepeatField.isEmpty()) {
+        // Ask independently: neither the draft nor a proposed value can
+        // prime the answer. Reuse the single existing boundary retry.
+        input.removeLast();
+        input.append(ProviderCodec::message(
+            "user", "Resolve join " + JoinMarker +
+                        " from the original user request only. Do not write "
+                        "the list. If it explicitly requires one integer "
+                        "twice in succession, reply ONLY with " +
+                        ExceptionChoice.RepeatField +
+                        " immediately followed by that integer in ASCII "
+                        "digits. If it requests the ordinary sequence with "
+                        "each integer once, reply ONLY with " +
+                        ExceptionChoice.Receipt +
+                        ". For any other exception or uncertainty reply ?. "
+                        "No spaces or explanation."));
+      } else if (!ExceptionChoice.OmitField.isEmpty()) {
+        // Do not prime the decision with either the draft or a proposed
+        // exception. Even an exact echo is not an instruction receipt.
+        input.removeLast();
+        input.append(ProviderCodec::message(
+            "user", "Do not generate the list. Read the original user request "
+                    "only. Does it explicitly exclude one integer inside the "
+                    "range? Interpret number words in the user's language. "
+                    "If yes, reply ONLY with " +
+                        ExceptionChoice.OmitField +
+                        " immediately followed by the excluded integer in "
+                        "ASCII digits. If no integer is excluded, reply ONLY "
+                        "with " +
+                        ExceptionChoice.Receipt +
+                        ". If unclear or multiple, reply ?. No spaces or "
+                        "explanation."));
+      } else if (!ExceptionChoice.PossibleEnding.isEmpty()) {
         // The complete numeric suffix is held locally. Only ask about
         // the ending, not for another generation of the same numbers.
         input.append(ProviderCodec::message(
@@ -2435,6 +2536,15 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     QString selected;
     if (turn.Text == choice.Receipt) {
       selected = choice.Suffix;
+    } else if (!choice.RepeatField.isEmpty() &&
+               turn.Text ==
+                   choice.RepeatField + choice.WithRepeat.section(u' ', 0, 0)) {
+      selected = choice.WithRepeat;
+    } else if (!choice.OmitField.isEmpty() &&
+               turn.Text.startsWith(choice.OmitField)) {
+      selected = omitPrivateField(
+          choice.Suffix, QStringView(turn.Text).sliced(choice.OmitField.size()),
+          ContinuationPrefix.endsWith(u' '));
     } else if (!choice.PossibleEnding.isEmpty() && !JoinMarker.isEmpty() &&
                turn.Text.startsWith(JoinMarker)) {
       const auto rest = QStringView(turn.Text).sliced(JoinMarker.size());
@@ -2450,8 +2560,14 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     }
     if (!selected.isEmpty()) {
       StreamedText = std::move(selected);
-      if (!audit({{"kind", "continuation_exception_selected"},
-                  {"characters", StreamedText.size()}}))
+      const bool keep = turn.Text == choice.Receipt;
+      const char *kind = "continuation_exception_selected";
+      if (!choice.RepeatField.isEmpty())
+        kind =
+            keep ? "continuation_echo_skipped" : "continuation_repeat_selected";
+      else if (!choice.OmitField.isEmpty())
+        kind = keep ? "continuation_range_kept" : "continuation_field_omitted";
+      if (!audit({{"kind", kind}, {"characters", StreamedText.size()}}))
         return false;
       MatchingLength = 0;
       emit textDelta(StreamedText);

@@ -2869,9 +2869,13 @@ draft. The cooldown belongs to the model that returned it. While a
 separate advisor is cooling down, a new ambiguous question uses the local
 fallback instead of waiting for that advisor or paying a substitute judge.
 Reopening a suspended wait does not send anything. Cancellation,
-expiry, explicit refusal, authentication or payment failure and a timeout
-before headers do not trigger an answer. Neither tool rounds nor answer
-retries start another check. Tool outcomes can
+expiry of the chat, explicit refusal, authentication or payment failure
+still stop the turn. For DeepSeek, a timeout of the optional classifier
+alone, even before response headers, uses local fallback for the first
+answer. The check remains in the request count; its receipt records the
+timeout stage and duration. There is no second classification, new chat
+deadline or extra answer retry. Other routes still stop on a timeout
+before headers. Neither tool rounds nor answer retries start another check. Tool outcomes can
 still change the level. The `effort_judge_request` and
 `effort_judge_response` events record metadata, not the classifier prompt
 or free-form output.
@@ -2928,6 +2932,14 @@ follow-ups request `reasoning.effort=none` for catalogued DeepSeek models.
 An alias or owner string alone does not opt a gateway into this behavior.
 On other routes, Auto prefers low for text recovery and independent summaries
 when supported. The native `thinking` switch is not sent to proxies.
+
+After a plain-text checkpoint, including when reopening the chat, **Auto**
+also uses these thinking-off settings for the first request of a quick or
+ordinary text-only answer when the effective output cap is **128 tokens or
+less**. Reasoning could otherwise consume the entire response. This does not
+increase the cap, change a manual setting, skip an eligible difficulty check
+or lower the effort for complex tasks and tool exchanges. The request record
+shows the actual level and the original Auto preference.
 
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
@@ -3218,8 +3230,15 @@ and recovery from an actual input overflow take precedence.
 A hard provider failure such as HTTP 401 or 402 during automatic preflight
 pauses the queue. The unanswered question goes back to the composer for
 manual retry unless a newer draft, attachment or queued input takes priority.
-If the deadline expires before an HTTP status is available, Harness keeps
-the question for manual retry rather than assuming the server accepted it.
+For a DeepSeek-family plain chat, the shared optional preflight deadline
+can expire before the configured request timeout. If the summary is still
+waiting for headers at that earlier deadline, Harness can abandon the
+summary and answer with the original history under the same space checks
+as above. This does not send another summary, reset the chat clock or
+count the missing receipt as a successful compaction. A delayed server
+response can still be billable. This path does not apply to a model-window
+handoff or pending steering. A timeout before headers at the configured
+request limit, or on another model family, still leaves an editable draft.
 The `context_preflight_timeout` audit record distinguishes no visible HTTP
 status (`before_headers`), no model body yet (`before_text`) and an
 in-progress stream (`receiving_text`). It includes the shared deadline,
@@ -3819,7 +3838,8 @@ cursor. A single repeated field also needs confirmation if it conflicts
 with a unique source position, or if a generated list continues with a
 full 24-character cursor of digits and spaces starting with that field.
 A shorter partial echo alone is not enough to remove a number. A repetition
-present in the source or confirmed by a literal marker is preserved.
+present in the source is preserved. A literal marker can distinguish
+an edit to quoted text, but cannot override a bounded run check.
 
 For generated decimal fields only, a complete correction can corroborate
 an earlier ambiguous echo without a marker. The first reply remains
@@ -3857,6 +3877,32 @@ Short or irregular drafts, quoted source rows and ambiguous bounds do
 not establish such a run. Harness never fills in missing numbers. A
 failed check uses the same single boundary retry; a second conflict
 keeps the earlier draft and reports an interruption.
+
+If the first complete reply echoes the last field before an otherwise
+valid remainder, Harness holds both readings privately. On the same
+boundary retry it asks about the original request without showing the
+draft or suggesting a number. A fresh selector can keep the checked
+remainder. Repetition also requires the repeat selector followed by
+the exact field in canonical decimal digits. Only the corresponding
+model-written span is released. A literal reissue of the checked
+remainder still works. A join marker followed by the duplicate, a
+stale or clipped selector or a different number keeps the draft
+interrupted and the queue paused. The choice is recorded as
+`continuation_echo_skipped` or `continuation_repeat_selected`; neither
+constitutes independent verification. The rules do not depend on Auto,
+the output limit, the language or whether the history was compacted.
+
+A complete uninterrupted run of numbers can itself be wrong: a user
+may have written an exclusion in words. For a plain, worded range with
+no candidate label, Harness withholds the completed numeric suffix. It
+asks about the original request without showing the draft or suggesting
+a number, using the same boundary retry. A fresh selector can keep the
+suffix or name one complete interior field to omit. Only exact spans of
+model-written text are selected; a partial field, a published field or
+an endpoint cannot be removed. Missing, mixed, stale or clipped choices
+and an exhausted retry budget leave the draft interrupted. A model
+selection is still **unverified**; only declared constraints can certify
+delivery. A bare numeric range with no words needs no such decision.
 
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,

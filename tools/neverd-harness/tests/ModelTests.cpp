@@ -10012,6 +10012,136 @@ private slots:
     QVERIFY(large && !large->accepts("[-2147483648]"));
   }
 
+  void compactedAnswerEffort_data() {
+    QTest::addColumn<ModelProfile>("profile");
+    QTest::addColumn<QString>("prompt");
+    QTest::addColumn<bool>("plain");
+    QTest::addColumn<bool>("withTools");
+    QTest::addColumn<QString>("expected");
+    ModelProfile p;
+    p.BaseUrl = "https://api.morphllm.com/v1";
+    p.Model = "morph-dsv41flash-1214";
+    p.OutputTokens = 128;
+    const QString question =
+        "最新确认的活动入场代码是什么？只答代码，若未提供请只答 UNKNOWN。";
+    auto row = [&](const char *name, const QString &level, const QString &text,
+                   bool plain = true, bool tools = false) {
+      QTest::newRow(name) << p << text << plain << tools << level;
+    };
+    row("morph-reopen", "none", question);
+    row("morph-english", "none", "Which train is booked?");
+    row("morph-direct", "none", "Translate: bonjour");
+    row("morph-simple", "none", "こんにちは");
+    row("non-chat-checkpoint", "medium", question, false);
+    row("tools", "medium", question, true, true);
+    row("analysis", "high", "Prove the invariant.");
+    row("explicit-depth", "high", "Think carefully: which train is booked?");
+    p.ReasoningEffort = "high";
+    row("manual", "high", question);
+    p.ReasoningEffort.clear();
+    p.OutputTokens = 127;
+    row("below", "none", question);
+    p.OutputTokens = 129;
+    row("above", "medium", question);
+    p.OutputTokens = 512;
+    row("larger", "medium", question);
+    p.OutputTokens = 128;
+    p.BaseUrl = "https://gateway.example.org/v1";
+    p.Capabilities = {
+        {"owned_by", "deepseek"},
+        {"effort", QJsonObject{{"supported_levels",
+                                QJsonArray{"low", "medium", "high"}}}}};
+    row("proxy", "medium", question);
+    p.BaseUrl = "https://api.morphllm.com/v1/proxy";
+    row("other-path", "medium", question);
+    p.Capabilities = {};
+    p.BaseUrl = "https://api.deepseek.com";
+    p.Model = "deepseek-v4-flash";
+    row("native-responses", "none", question);
+    p.Protocol = ModelProtocol::ChatCompletions;
+    row("native-chat", "off", question);
+    p.BaseUrl += "/anthropic";
+    p.Model = "deepseek-v4-pro";
+    p.Protocol = ModelProtocol::Messages;
+    row("native-messages", "off", question);
+  }
+
+  void compactedAnswerEffort() {
+    QFETCH(ModelProfile, profile);
+    QFETCH(QString, prompt);
+    QFETCH(bool, plain);
+    QFETCH(bool, withTools);
+    QFETCH(QString, expected);
+    QTemporaryDir directory;
+    const auto path = directory.filePath("context.json");
+    const QJsonObject recent{
+        {"plainChat", true},
+        {"prompt", "What is the new code?"},
+        {"answer", "LIME-695"},
+        {"items",
+         QJsonArray{ProviderCodec::message("user", "What is the new code?"),
+                    ProviderCodec::message("assistant", "LIME-695")}}};
+    QString error;
+    QVERIFY(ProjectStore::writeJson(
+        path,
+        {{"version", 2},
+         {"profile", profile.identity()},
+         {"checkpoint", checkpoint("The old code was KITE-341.")},
+         {"plainCheckpoint", plain},
+         {"usage", ContextUsage{}.toJson(profile)},
+         {"groups", QJsonArray{recent}}},
+        error));
+    // Exercise the actual first answer on reopen, without a billable judge
+    // or a provider POST. Reject all requests at the pre-dispatch audit.
+    const auto prior = qgetenv("NEVERD_HARNESS_LOCAL_EFFORT_ONLY");
+    const auto restore = qScopeGuard([&] {
+      if (prior.isNull())
+        qunsetenv("NEVERD_HARNESS_LOCAL_EFFORT_ONLY");
+      else
+        qputenv("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", prior);
+    });
+    qputenv("NEVERD_HARNESS_LOCAL_EFFORT_ONLY", "1");
+    HarnessLoop loop("p", "s", profile, "", std::make_shared<RunBudget>());
+    loop.AllowTextContinuation = true;
+    if (withTools) {
+      QVERIFY(loop.tools().add("inspect", "inspect", {}, [](auto) {}, error));
+    } else {
+      loop.tools().setAccess(ToolAccess::ChatOnly);
+    }
+    QJsonObject audit;
+    loop.Audit = [&](const QJsonObject &event, QString &) {
+      const auto kind = event["kind"].toString();
+      if (kind == "model_request")
+        audit = event;
+      return !kind.endsWith("_request");
+    };
+    loop.start("system", prompt, path);
+    QTRY_VERIFY(!loop.running());
+    QCOMPARE(loop.steps(), 1);
+    QCOMPARE(audit["phase"].toString(), "analysis");
+    QCOMPARE(audit["profile"].toObject(), profile.toJson());
+    const auto wire = audit["request"].toObject();
+    const auto body = QJsonDocument(wire).toJson();
+    QVERIFY(body.contains("KITE-341"));
+    QVERIFY(body.contains("LIME-695"));
+    QCOMPARE(wire.contains("tools"), withTools);
+    const auto cap = profile.Protocol == ModelProtocol::Responses
+                         ? "max_output_tokens"
+                         : "max_tokens";
+    QCOMPARE(wire[cap].toInt(), profile.OutputTokens);
+    const auto effort = audit["effort"].toObject();
+    QCOMPARE(effort["level"].toString(), expected);
+    if (expected == "off" || expected == "none")
+      QVERIFY(!effort["preferred"].toString().isEmpty());
+    if (expected == "off") {
+      QCOMPARE(wire["thinking"].toObject()["type"].toString(), "disabled");
+      QVERIFY(!wire.contains("reasoning_effort"));
+      QVERIFY(!wire.contains("output_config"));
+    } else {
+      QCOMPARE(wire["reasoning"].toObject()["effort"].toString(), expected);
+    }
+  }
+
   void textCutoffEffort_data() {
     QTest::addColumn<QString>("url");
     QTest::addColumn<QString>("model");
