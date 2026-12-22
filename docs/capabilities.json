@@ -15875,8 +15875,7 @@
           "filter": "XboxDisc.AnImageOfTheWholeDiscHoldsTheVolumeAtTheGamePartition",
           "platforms": [
             "darwin",
-            "linux",
-            "windows"
+            "linux"
           ]
         }
       ],

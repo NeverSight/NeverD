@@ -200,6 +200,9 @@ TEST(XboxDisc, IdentifyAndALoadReadTheGame) {
 }
 
 TEST(XboxDisc, AnImageOfTheWholeDiscHoldsTheVolumeAtTheGamePartition) {
+#ifdef _WIN32
+  GTEST_SKIP() << "NTFS writes the 386 MiB before the game partition";
+#endif
   // The file is sparse: only the volume's sectors are written.
   llvm::Expected<BinaryImage> Img =
       llvm::createStringError(llvm::inconvertibleErrorCode(), "unread");
