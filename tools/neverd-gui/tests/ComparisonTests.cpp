@@ -515,16 +515,19 @@ private slots:
     const QImage Image = View.grab().toImage();
     const int From = At(Kinds).x() + Kinds->width(), To = At(Title).x();
     QCOMPARE(To - From, ::neverd::limits::gui::kPaneGutter);
-    const int Row = At(Kinds).y() + Kinds->height() / 2;
+    // Widget geometry is logical; grab() stores physical pixels. Inspect
+    // the whole gutter, including a hairline between two logical samples.
+    const qreal Scale = Image.devicePixelRatio();
+    const int Row = qRound((At(Kinds).y() + Kinds->height() / 2) * Scale);
     int Lines = 0;
-    for (int X = From; X < To; ++X) {
+    for (int X = qRound(From * Scale); X < qRound(To * Scale); ++X) {
       const QColor Color = Image.pixelColor(X, Row);
       if (Color == Colors.chrome("DockSeparator"))
         ++Lines;
       else
         QCOMPARE(Color, Colors.chrome("Window"));
     }
-    QCOMPARE(Lines, 1);
+    QCOMPARE(Lines, std::max(1, int(Scale)));
     // The title reads on the filters' row, and what follows it starts level
     // with the search field.
     QCOMPARE(At(Title).y(), At(Kinds).y());
