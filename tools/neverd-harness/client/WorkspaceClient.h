@@ -33,6 +33,10 @@ class SideChatClient final : public QObject {
   Q_PROPERTY(bool queuePaused READ queuePaused NOTIFY draftChanged)
   Q_PROPERTY(QVariantList draftContext READ draftContext NOTIFY draftChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
+  Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
+  Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertBatch READ expertBatch NOTIFY runChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
 
 public:
@@ -107,6 +111,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString previewText READ previewText NOTIFY previewChanged)
   Q_PROPERTY(
       QVariantMap modelSettings READ modelSettings NOTIFY settingsChanged)
+  Q_PROPERTY(QVariantMap expertLimits READ expertLimits NOTIFY settingsChanged)
   Q_PROPERTY(QString mcpPath READ mcpPath NOTIFY settingsChanged)
   Q_PROPERTY(bool modelConfigured READ modelConfigured NOTIFY settingsChanged)
   Q_PROPERTY(bool credentialBusy READ credentialBusy NOTIFY credentialChanged)
@@ -114,6 +119,9 @@ class WorkspaceClient final : public QObject {
       QString credentialStatus READ credentialStatus NOTIFY credentialChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
   Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
+  Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY workspaceChanged)
+  Q_PROPERTY(QVariantMap expertBatch READ expertBatch NOTIFY workspaceChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
   Q_PROPERTY(neverd::harness::SideChatClient *sideChat READ sideChat NOTIFY
                  sideChatChanged)
@@ -152,6 +160,12 @@ public:
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
   Q_INVOKABLE void reloadCredential();
+  Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
+  Q_INVOKABLE bool startExpert(bool side, const QVariantMap &settings);
+  Q_INVOKABLE QVariantMap previewBatch(const QString &manifest);
+  Q_INVOKABLE bool startBatch(bool side, const QVariantMap &settings);
+  Q_INVOKABLE bool cancelExpert(bool side, const QString &name,
+                                const QString &job);
   // Closing the sidebar also dismisses navigation events still in transit.
   Q_INVOKABLE void dismissPendingViews() {
     ShowEvidence = false;
@@ -281,6 +295,9 @@ public:
   Q_INVOKABLE bool createSideChat();
   Q_INVOKABLE QVariantMap previewNextContext(bool side);
   Q_INVOKABLE QVariantMap previewBranch(const QString &id, bool side);
+  Q_INVOKABLE QVariantMap previewThread(const QString &id, bool side);
+  Q_INVOKABLE bool forkThread(const QString &id, bool side,
+                              const QString &revision);
   Q_INVOKABLE bool prepareReplyRecovery(const QString &id, bool side,
                                         bool repair);
   Q_INVOKABLE bool rewindSession(const QString &id, bool side,

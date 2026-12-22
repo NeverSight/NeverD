@@ -216,6 +216,7 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   Codec = std::make_unique<ProviderCodec>(profile.Protocol);
   Previous = Latest = {};
   FirstProgressMs = FirstTextMs = -1;
+  LastProgressAtMs = 0;
   request->setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   request->setRawHeader("Accept", "text/event-stream, application/json");
   RequestClock.start();
@@ -372,6 +373,11 @@ void ModelClient::read() {
         FirstTextMs = RequestClock.elapsed();
       emit textDelta(text);
     });
+    // Publish a timestamp, not private deltas. Provider queue comments can
+    // extend a network deadline but do not count as work on the request.
+    const bool progress = previous != Codec->progressEvents();
+    if (progress)
+      LastProgressAtMs = QDateTime::currentMSecsSinceEpoch();
     // A complete SSE response can arrive in one read. Take the sample
     // before abort() can synchronously deliver finished().
     if (FirstProgressMs < 0 && (Codec->progressEvents() || FirstTextMs >= 0))
@@ -387,19 +393,18 @@ void ModelClient::read() {
     if (Codec->started())
       QueueDeadline.stop();
     // Headers, SSE comments and provider keep-alives aren't progress.
-    if ((ReadIdle || IdleNotice.isActive()) &&
-        previous != Codec->progressEvents()) {
+    if ((ReadIdle || IdleNotice.isActive()) && progress) {
       IdleNotice.start();
       if (std::exchange(ReadIdle, false))
         emit readIdleChanged(false);
     }
-    if (Timer.isActive() &&
-        (previous != Codec->progressEvents() ||
-         (QueueDeadline.isActive() && comments != Codec->keepAlives())))
+    if (Timer.isActive() && (progress || (QueueDeadline.isActive() &&
+                                          comments != Codec->keepAlives())))
       Timer.start();
     if (Timer.isActive() && waiting != awaitingOutput())
       emit awaitingOutputChanged();
-    if (!RateTimer.isActive() && Codec->streamedBytes() > Latest.Bytes) {
+    if (!RateTimer.isActive() &&
+        (progress || Codec->streamedBytes() > Latest.Bytes)) {
       Previous.Ms = Latest.Ms = RequestClock.elapsed();
       RateTimer.start();
     }

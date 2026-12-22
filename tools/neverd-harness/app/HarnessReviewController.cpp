@@ -22,11 +22,12 @@ bool HarnessController::projectHasAnalysis(const QString &projectId) const {
     return true;
   for (const auto &id : SessionIndexes.value(projectId).Ids)
     if (const auto *runtime = Runtimes.value({projectId, id});
-        runtime && (runtime->running() || runtime->reviewPending()))
+        runtime && (runtime->running() || runtime->hasExperts() ||
+                    runtime->reviewPending()))
       return true;
   for (const auto &id : projectSideChatIds(projectId)) {
     const auto *chat = SideChats.value(projectId + '/' + id);
-    if (chat->running() || chat->reviewPending())
+    if (chat->running() || chat->hasExperts() || chat->reviewPending())
       return true;
   }
   return false;

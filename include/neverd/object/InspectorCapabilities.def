@@ -66,6 +66,16 @@ NEVERD_OBJECT_PROFILE("native", "firmware", "outer-container", "selected",
 NEVERD_OBJECT_PROFILE("native", "ne", "windows,os2", "x86-16", "image", false,
                       false, false, false,
                       "Structure and 16-bit code listed by neverd ne")
+NEVERD_OBJECT_PROFILE("native", "xbe", "retail,debug,chihiro,beta", "i386",
+                      "image", false, false, false, false,
+                      "Sections and kernel imports loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "psx", "ps-x-exe", "mipsel", "image", false,
+                      false, false, false,
+                      "Program and zero-filled region loaded by neverd "
+                      "decompile")
+NEVERD_OBJECT_PROFILE("native", "esp", "esp32,esp32-s2,esp32-s3", "xtensa",
+                      "image", false, false, false, false,
+                      "Checked segments loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")

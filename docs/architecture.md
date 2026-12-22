@@ -18746,6 +18746,14 @@ was passed, it takes that register too, and its callers are told so before
 they are written. Nothing shows a function that no caller in the image reads
 the second register of to return one: it is written returning the first.
 
+On targets with two 8-byte integer result registers, the second register
+can carry a separate field of a returned record. The same evidence of a
+write on every return and a read by a caller keeps the inputs used to
+compute that field, even if the first register holds a constant. Both the
+whole-image and bounded-view summaries carry this evidence. Fast still
+prints the second result separately; it does not join the two registers
+into a 128-bit integer.
+
 A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its
 caller had it, which a function that returns a value does on no path, or
@@ -19475,6 +19483,25 @@ Keep the store. The HighIR setup scan must not append padding for it.
 For a packet tap the loaded method, receiver register and linked BTF
 prototype must agree. An empty tracker struct occupies no bytes at the
 method offset; overlapping storage still rejects the match.
+For the i386 IRQ flow handlers, prove both chip-method loads from the
+incoming descriptor and require a complete EAX setup. Forward that
+word, not the address of its spill. This is not the ABI of a per-device
+interrupt handler. On amd64, the callback proof rejects an independent
+entry in any visited block; an address-taken label on a disjoint successor
+does not invalidate the proof. A local method saved across RCU entry is
+the stored value, not a new read of the field. Overlapping stores, a stack
+adjustment or an unknown call break that proof.
+Without i386 BTF, check a scheduling method at the same offset in the
+linked fair, real-time and deadline tables. Their names must identify
+the same operation, not just methods of the same arity. Check the actual
+runqueue and task setup; a saved flags word is not another stack argument.
+The separate balance callback takes only the runqueue. Verify the
+method load and next link belong to the same node being detached.
+Keep a fixed operation table distinct from a mutable global pointer slot
+and the record returned by a call. Check every reaching type, including
+a default implementation chosen by a conditional move. LLVMC preserves
+the original image backing for an integer join used both to install a
+table and dispatch through it. A numeric store alone is not sufficient.
 Even small pushed flags remain scalar when a zero-based per-CPU
 template covers their values. Explicit relocations still take precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.

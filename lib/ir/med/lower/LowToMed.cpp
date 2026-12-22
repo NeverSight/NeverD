@@ -3067,7 +3067,8 @@ MedFunc LowToMedConverter::convertFunction(
            (TheArch == Arch::X86 && !TailCall &&
             ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
              (Physical.Opcode == NdOp::INDIR_CALL &&
-              !LinuxCalls->ApicMethods.empty()))));
+              (!LinuxCalls->ApicMethods.empty() ||
+               X86LinuxCalls::i386MemberCaller(Func.Name))))));
       if (LinuxCalls && Image && (LookupCallback || LinuxCalls->HyperVPage) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||

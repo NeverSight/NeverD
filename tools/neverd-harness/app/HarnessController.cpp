@@ -423,6 +423,13 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   if (!GoalState::load(project, goal, error, id) ||
       !loadSideChats(project, session, error))
     return false;
+  if (QFileInfo::exists(QDir(ProjectStore::sessionDirectory(project, id))
+                            .filePath("router/experts.json"))) {
+    if (!ensureRuntime(session)->openConversation(project, id, error)) {
+      delete Runtimes.take(session);
+      return false;
+    }
+  }
   Goals.insert(session, goal);
   Conversations.insert(session, conversation);
   return true;
@@ -488,6 +495,9 @@ QVariantMap HarnessController::activeProject() const {
   view["sessionId"] = index.Active;
   view["sessionPinned"] = index.Pinned.contains(index.Active);
   view["sessionTitle"] = conversationTitle(activeConversation());
+  if (activeConversation().contains("branchOrigin"))
+    view["branchOrigin"] =
+        activeConversation()["branchOrigin"].toObject().toVariantMap();
   return view;
 }
 
@@ -557,6 +567,10 @@ ShutdownStatus HarnessController::prepareShutdown() {
   for (const auto &session : Goals.keys())
     pauseSessionGoal(session);
   for (auto *chat : std::as_const(SideChats)) {
+    if (chat->hasExperts()) {
+      hasRuns = true;
+      chat->chatRuntime()->stopExperts();
+    }
     if (chat->running()) {
       hasRuns = true;
       chat->cancel();
@@ -568,6 +582,10 @@ ShutdownStatus HarnessController::prepareShutdown() {
     }
   }
   for (auto *runtime : std::as_const(Runtimes)) {
+    if (runtime->hasExperts()) {
+      hasRuns = true;
+      runtime->stopExperts();
+    }
     if (runtime->running()) {
       hasRuns = true;
       runtime->cancel();
@@ -963,14 +981,15 @@ bool HarnessController::sessionBusy(const SessionKey &session,
                                     bool includePaused) const {
   const auto *runtime = Runtimes.value(session);
   const auto conversation = Conversations.value(session);
-  if ((runtime && (runtime->running() || runtime->reviewPending())) ||
+  if ((runtime && (runtime->running() || runtime->hasExperts() ||
+                   runtime->reviewPending())) ||
       Goals.value(session).Status == "active" ||
       ((includePaused || !conversation["queuePaused"].toBool()) &&
        !conversation["pendingInputs"].toArray().isEmpty()))
     return true;
   for (const auto &id : SideChatIds.value(session)) {
     const auto *chat = SideChats.value(session.ProjectId + '/' + id);
-    if (chat->running() || chat->reviewPending() ||
+    if (chat->running() || chat->hasExperts() || chat->reviewPending() ||
         ((includePaused || !chat->queuePaused()) &&
          !chat->pendingInputs().isEmpty()))
       return true;
@@ -1062,14 +1081,17 @@ bool HarnessController::createSession(const QString &projectId) {
 
 bool HarnessController::createSessionWithHistory(const QString &projectId,
                                                  const QJsonObject &seed,
-                                                 const QJsonObject &context) {
+                                                 const QJsonObject &context,
+                                                 QString *detachedId) {
   const auto *project = findProject(projectId);
   if (!project || !WorkbenchAttachment.isEmpty())
     return false;
   auto index = SessionIndexes.value(projectId);
-  index.Active = QUuid::createUuid().toString(QUuid::WithoutBraces);
-  index.Ids.append(index.Active);
-  const SessionKey session{projectId, index.Active};
+  const SessionKey session{projectId,
+                           QUuid::createUuid().toString(QUuid::WithoutBraces)};
+  index.Ids.append(session.Id);
+  if (!detachedId)
+    index.Active = session.Id;
   QString error;
   QJsonObject empty;
   if (!ProjectStore::readConversation(*project, empty, error, session.Id)) {
@@ -1092,7 +1114,17 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
   }
   Conversations.insert(session, empty);
   Goals.insert(session, {});
-  if (activateSession(*project, index))
+  if (detachedId) {
+    // A tool may finish in an inactive chat. Publish its sibling without
+    // switching the user's project, clearing a draft or starting a turn.
+    if (index.save(*project, error)) {
+      *detachedId = session.Id;
+      SessionIndexes[projectId] = std::move(index);
+      emit workspaceChanged();
+      return true;
+    }
+    emit operationError(error);
+  } else if (activateSession(*project, index))
     return true;
   Goals.remove(session);
   Conversations.remove(session);
@@ -1927,6 +1959,11 @@ bool HarnessController::updateToolAccess(const QString &mode) {
     emit operationError(error);
     return false;
   }
+  for (auto *runtime : std::as_const(Runtimes))
+    runtime->clearExpertChecks();
+  for (auto *chat : std::as_const(SideChats))
+    chat->chatRuntime()->clearExpertChecks();
+  emit runChanged();
   emit settingsChanged();
   return true;
 }

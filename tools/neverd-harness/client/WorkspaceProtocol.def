@@ -37,12 +37,16 @@ HARNESS_PROPERTY(QString, previewTitle, previewChanged)
 HARNESS_PROPERTY(QString, previewPath, previewChanged)
 HARNESS_PROPERTY(QString, previewText, previewChanged)
 HARNESS_PROPERTY(QVariantMap, modelSettings, settingsChanged)
+HARNESS_PROPERTY(QVariantMap, expertLimits, settingsChanged)
 HARNESS_PROPERTY(QString, mcpPath, settingsChanged)
 HARNESS_PROPERTY(bool, modelConfigured, settingsChanged)
 HARNESS_PROPERTY(bool, credentialBusy, credentialChanged)
 HARNESS_PROPERTY(QString, credentialStatus, credentialChanged)
 HARNESS_PROPERTY(bool, running, runChanged)
 HARNESS_PROPERTY(QVariantList, progress, runChanged)
+HARNESS_PROPERTY(QVariantList, expertTeam, workspaceChanged)
+HARNESS_PROPERTY(QVariantMap, expertBatch, workspaceChanged)
+HARNESS_PROPERTY(QVariantMap, expertActivity, runChanged)
 HARNESS_PROPERTY(QVariantMap, contextUsage, runChanged)
 HARNESS_PROPERTY(QVariantList, sideChats, sideChatsChanged)
 HARNESS_PROPERTY(QVariantMap, goal, goalChanged)
@@ -83,6 +87,16 @@ HARNESS_STATE_SIGNAL(sideChatChanged)
 #ifdef HARNESS_ACTION
 HARNESS_ACTION(QVariantMap, manageTools, (const QStringList &args), (args))
 HARNESS_ACTION(void, reloadCredential, (), ())
+HARNESS_ACTION(bool, armExpertCheck, (bool side, const QVariantMap &settings),
+               (side, settings))
+HARNESS_ACTION(bool, startExpert, (bool side, const QVariantMap &settings),
+               (side, settings))
+HARNESS_ACTION(QVariantMap, previewBatch, (const QString &manifest), (manifest))
+HARNESS_ACTION(bool, startBatch, (bool side, const QVariantMap &settings),
+               (side, settings))
+HARNESS_ACTION(bool, cancelExpert,
+               (bool side, const QString &name, const QString &job),
+               (side, name, job))
 HARNESS_ACTION(QVariantMap, researchPlan, (bool side), (side))
 HARNESS_ACTION(bool, applyChange, (const QString &id, bool undo), (id, undo))
 HARNESS_ACTION(void, dismissChange, (const QString &id), (id))
@@ -177,7 +191,8 @@ HARNESS_ACTION(bool, configureAdvisor,
                (const QString &server, const QString &model, bool automatic),
                (server, model, automatic))
 HARNESS_ACTION(bool, configureAdvisorOptions,
-               (const QString &server, const QString &model, bool automatic, bool effort),
+               (const QString &server, const QString &model, bool automatic,
+                bool effort),
                (server, model, automatic, effort))
 HARNESS_ACTION(void, askAdvisor,
                (const QString &requestId, const QString &server,
@@ -246,6 +261,11 @@ HARNESS_ACTION(void, createSideChatFromSelection, (const QString &text), (text))
 HARNESS_ACTION(void, cancelRun, (), ())
 HARNESS_ACTION(bool, createSideChat, (), ())
 HARNESS_ACTION(QVariantMap, previewNextContext, (bool side), (side))
+HARNESS_ACTION(QVariantMap, previewThread, (const QString &id, bool side),
+               (id, side))
+HARNESS_ACTION(bool, forkThread,
+               (const QString &id, bool side, const QString &revision),
+               (id, side, revision))
 HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
                (id, side))
 HARNESS_ACTION(bool, prepareReplyRecovery,
@@ -279,5 +299,9 @@ HARNESS_SIDE_PROPERTY(QVariantList, pendingInputs, draftChanged)
 HARNESS_SIDE_PROPERTY(bool, queuePaused, draftChanged)
 HARNESS_SIDE_PROPERTY(QVariantList, draftContext, draftChanged)
 HARNESS_SIDE_PROPERTY(bool, running, runChanged)
+HARNESS_SIDE_PROPERTY(QVariantList, progress, runChanged)
+HARNESS_SIDE_PROPERTY(QVariantList, expertTeam, runChanged)
+HARNESS_SIDE_PROPERTY(QVariantMap, expertBatch, runChanged)
+HARNESS_SIDE_PROPERTY(QVariantMap, expertActivity, runChanged)
 HARNESS_SIDE_PROPERTY(QVariantMap, contextUsage, runChanged)
 #endif

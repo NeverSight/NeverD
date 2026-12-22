@@ -54,6 +54,7 @@
 #include "neverd/Limits.h"
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/LLVMControlFlowFailure.h"
+#include "neverd/backend/LLVMOriginalImageStorage.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSBarrierSource.h"
 #include "neverd/backend/MIPS/MIPSDSPSource.h"
@@ -8512,8 +8513,6 @@ std::optional<std::string> mergedStringLiteral(
     const llvm::ConstantInt &Incoming,
     const RelocationProvenanceIndex *Relocations,
     llvm::function_ref<std::optional<va_t>(const llvm::Value *)> AddressOf) {
-  if (Incoming.getBitWidth() != Img.getPointerSize() * 8)
-    return std::nullopt;
   // A loop-carried PHI can feed itself on the edge that skips the
   // logger. Require a single external use of the merged value.
   const llvm::IntToPtrInst *Cast = nullptr;
@@ -8554,6 +8553,58 @@ std::optional<std::string> mergedStringLiteral(
   return kernelLogLiteral(Img, Incoming.getZExtValue(), Relocations);
 }
 
+// A full-width integer merge may select the table installed into an
+// object and used for a call. Prove a dereference feeding the indirect
+// callee, not just an inttoptr or a store of the same numeric bits.
+bool storedDispatchTable(const llvm::Instruction &Merge) {
+  // The optimizer can split one register join into a select and/or
+  // several PHIs. Trace a single-use chain; do not rebase a scalar
+  // also consumed independently of the dispatch.
+  const llvm::Value *Table = &Merge;
+  llvm::SmallPtrSet<const llvm::Value *, 4> Seen;
+  while (Table->hasOneUse()) {
+    const auto *Next = *Table->user_begin();
+    if (!llvm::isa<llvm::PHINode, llvm::SelectInst>(Next) ||
+        Next->getType() != Merge.getType() || !Seen.insert(Next).second)
+      return false;
+    Table = Next;
+  }
+  bool Stored = false, Called = false;
+  for (const auto *User : Table->users()) {
+    if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User)) {
+      if (Store->getValueOperand() != Table)
+        return false;
+      Stored = true;
+      continue;
+    }
+    // O0 can retain a dead register join after the call.
+    if (llvm::isa<llvm::PHINode>(User) && User->use_empty())
+      continue;
+    // LowIR represents i386 effective addresses in a 64-bit carrier.
+    if (const auto *Wide = llvm::dyn_cast<llvm::ZExtInst>(User)) {
+      if (!Table->getType()->isIntegerTy(32) ||
+          !Wide->getType()->isIntegerTy(64) || !Wide->hasOneUse())
+        return false;
+      User = *Wide->user_begin();
+    }
+    const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(User);
+    if (!Cast || Cast->getAddressSpace() || !Cast->hasOneUse())
+      return false;
+    const auto *Load = llvm::dyn_cast<llvm::LoadInst>(*Cast->user_begin());
+    if (!Load || Load->getType() != Merge.getType() || !Load->hasOneUse())
+      return false;
+    const auto *Target =
+        llvm::dyn_cast<llvm::IntToPtrInst>(*Load->user_begin());
+    if (!Target || Target->getAddressSpace() || !Target->hasOneUse())
+      return false;
+    const auto *Call = llvm::dyn_cast<llvm::CallBase>(*Target->user_begin());
+    if (!Call || Call->getCalledOperand() != Target)
+      return false;
+    Called = true;
+  }
+  return Stored && Called;
+}
+
 bool kernelStringSlot(const BinaryImage &Img, const llvm::CallBase &Call,
                       unsigned Index) {
   if (Call.getFunctionType()->isVarArg()) {
@@ -8567,13 +8618,28 @@ bool kernelStringSlot(const BinaryImage &Img, const llvm::CallBase &Call,
 
 std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
                                          const llvm::Value *Operand) {
-  if (Img && Img->X86LinuxSites)
-    if (const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand))
-      if (auto Literal = mergedStringLiteral(
-              *Img, Merge, *Number, Relocations,
-              [&](const llvm::Value *V) { return imageDataVA(V); }))
-        return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
-               ")";
+  const auto *Number = llvm::dyn_cast<llvm::ConstantInt>(Operand);
+  if (Img && Img->X86LinuxSites && Number &&
+      Number->getBitWidth() == Img->getPointerSize() * 8) {
+    if (auto Literal = mergedStringLiteral(
+            *Img, Merge, *Number, Relocations,
+            [&](const llvm::Value *V) { return imageDataVA(V); }))
+      return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" + *Literal +
+             ")";
+    if (!Img->IsRelocatable && storedDispatchTable(Merge)) {
+      const auto *S = Img->findSymbolAt(Number->getZExtValue());
+      if (S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+          S->Origin == NameOrigin::Stated && S->Size >= Img->getPointerSize() &&
+          Img->isDataAddress(S->Addr) && !Img->hasBytePatchIn(S->Addr, S->Size))
+        if (auto Backing = imageByteArrayBacking(Number, S->Size);
+            Backing && llvm_original_image::isMarked(*Backing->first)) {
+          const auto Base = S->Addr - Backing->second;
+          return "(" + typeToCLLVM(Merge.getType()) + ")(uintptr_t)(" +
+                 namedImageObject(Base) + " + " +
+                 std::to_string(Backing->second) + ")";
+        }
+    }
+  }
   return integerPointerOperandStr(Operand);
 }
 

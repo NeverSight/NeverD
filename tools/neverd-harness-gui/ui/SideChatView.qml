@@ -128,6 +128,13 @@ ColumnLayout {
             color: Theme.secondary; wrapMode: Text.Wrap
         }
     }
+    ExpertTeam {
+        id: experts
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        backend: view.backend
+        side: true
+    }
     InputQueue {
         id: inputQueue
         backend: view.backend
@@ -175,7 +182,7 @@ ColumnLayout {
                          run: () => view.backend.createSideChat()},
                         {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context…"),
                          run: () => view.contextRequested()},
-                        composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
+                        composer.renameCommand, composer.rewindCommand, composer.advisorCommand, composer.exportCommand, experts.command, experts.batchCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                         effortMenu.command(() => view.effortRequested()),
                         {key: "prompts", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                          acceptsText: true, run: query => composer.searchPrompts(query)},

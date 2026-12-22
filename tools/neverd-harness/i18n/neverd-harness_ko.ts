@@ -851,6 +851,10 @@
         <translation>생성됨 · 검증되지 않음</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>%1 동안 업데이트 없음</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>메시지 작업</translation>
     </message>
@@ -1041,6 +1045,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>추론 강도 선택 중…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>새 채팅으로 분기</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>완료된 대화만 별도 채팅에 복사합니다. 작업이나 승인은 복사하지 않고 요청도 보내지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>채팅 분기</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>완료된 턴: %1 · 복사하지 않은 메시지: %2</translation>
     </message>
 </context>
 <context>
@@ -1631,6 +1651,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>대기 중: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>모델 출력 수신 중…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>종료된 하위 작업: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>초안에서 추가 질문</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>%1을(를) 사용하여 계속하세요:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>모두 보기 · %1</translation>
@@ -3802,6 +3842,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>선택 영역을 확인하고 압축 미리보기를 다시 여세요.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>분기 · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4134,6 +4178,46 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>출력 스키마가 문서 크기 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>지정한 전문가에게 직접 요청합니다. 같은 이름으로 재개합니다.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>신뢰할 수 있는 로컬 스크립트의 절대 경로입니다. 후보 파일 경로가 전달됩니다.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>프로젝트 기준 UTF-8 파일입니다. 종료 코드가 0일 때만 교체합니다.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>최대 시도 횟수(0: 통과하거나 중지할 때까지 재시도).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>모든 시도에 사용할 총 토큰 한도(0: 무제한).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>스크립트 실행별 제한 시간(밀리초).</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>전문가를 시작할 수 없습니다. 모델, 도구 권한 및 에이전트 한도를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>신뢰할 수 있는 프로젝트 일괄 작업 매니페스트를 실행하고 전체 재검증에 성공한 후에만 게시합니다.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>일괄 작업을 시작할 수 없습니다. 매니페스트, 모델 및 도구 접근 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>이 릴리스 ID가 현재 버전인 경우에만 이전 일괄 릴리스를 복원합니다.</translation>
     </message>
 </context>
 <context>
@@ -6766,6 +6850,237 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>전체 차이 열기</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>전문가 팀</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1개 활성</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>위임 대기 중</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>검증 중</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>게시 중</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>수정 중</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>검증 통과</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>완료(검증 안 함)</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>한도 도달</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>시도 %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>토큰 %1개</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>종료 코드: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>마지막 거부 이유</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>승인 철회</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>전문가 이름 · 같은 이름으로 계속</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>영문 소문자, 숫자, - 또는 _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>지금 시작하지 않고 이 이름으로 위임할 때까지 대기</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>작업 및 결과 파일의 요건 입력…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>결과 파일 · 프로젝트 기준 UTF-8 파일 경로</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>신뢰할 수 있는 로컬 검증 스크립트 · 절대 경로</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>최대 시도</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>제한 시간(밀리초)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>전체 액세스 권한, 에이전트 2개 이상, 위임 1단계 이상이 허용된 유휴 채팅을 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>전문가 이름, 경로 및 한도를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>스크립트가 내 권한으로 실행되며 후보 파일 경로를 받습니다. 종료 코드가 0일 때만 파일을 교체합니다. 최대 시도가 0이면 통과하거나 중지할 때까지 재시도합니다. 모델 요금이 부과됩니다.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>새 작업</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>다음 검증 승인</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>전문가 시작</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>스크립트 일괄 실행</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>일괄 작업 매니페스트 · 프로젝트 내 JSON</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>항목 %1개</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>일괄 작업 준비 중</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>스크립트 실행 중</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>%1개 수정 중</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>도구 체인 후보 준비 중</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>모든 항목 재검증 중</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>개별 항목 통과</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>중지 중</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>도구 체인 업데이트 완료</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>%1회차</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>실행 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>검증 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>업데이트 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>게시 위치: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>매니페스트, 스크립트 및 제한을 다시 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>스크립트 확인</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>일괄 실행</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>스크립트는 내 권한으로 실행됩니다. 실패한 항목만 모델에 전송되며 요금이 발생할 수 있습니다. 제한은 항목별로 적용되며 시도 횟수 0은 무제한입니다. 모든 항목이 통과해야 게시합니다.</translation>
+    </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>첫 실행 통과: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>수정 시도: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>파일: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>릴리스: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>보고서: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>도구 체인: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>확인 완료: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>실패: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>일부 요청의 사용량 정보가 없습니다.</translation>
     </message>
 </context>
 </TS>

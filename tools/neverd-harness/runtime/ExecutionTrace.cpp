@@ -90,6 +90,17 @@ std::optional<qsizetype> ExecutionTrace::observe(const QJsonObject &event) {
                    : result.contains("error") || result["isError"].toBool()
                        ? "failed"
                        : "succeeded";
+    // Keep only the stable address of a completed delegation available for
+    // a draft. Its answer can be much larger than the public preview.
+    if (row["state"] == "succeeded" && (row["tool"] == "spawn_subagent" ||
+                                        row["tool"] == "followup_subagent")) {
+      const auto name = result["task_name"].toString();
+      if (ProjectStore::validSubagentName(name) &&
+          row["arguments"].toObject()["task_name"] == name) {
+        row["taskName"] = name;
+        row["taskSessionId"] = event["sessionId"].toString();
+      }
+    }
     row["result"] = resultPreview(result);
     row["evidenceId"] = result["evidence_id"];
     row["elapsedMs"] = qMax<qint64>(0, event["elapsedMs"].toInteger() -

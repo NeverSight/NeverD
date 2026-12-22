@@ -851,6 +851,10 @@
         <translation>已產生 · 未驗證</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>已有 %1 沒有新進展</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>訊息操作</translation>
     </message>
@@ -1041,6 +1045,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>正在選擇推理強度…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>分支為獨立對話</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>將已完成的對話複製到獨立聊天，不複製工作與授權，也不會傳送要求。</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>建立獨立聊天</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>複製 %1 輪完整對話 · 略過 %2 則訊息</translation>
     </message>
 </context>
 <context>
@@ -1631,6 +1651,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>佇列中：%1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>正在接收模型輸出…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>已結束的子任務：%1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>在草稿中追問</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>請用 %1 繼續處理：</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>全部展開 · %1</translation>
@@ -3802,6 +3842,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>請檢查選取範圍，重新開啟壓縮預覽。</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>分支 · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4134,6 +4178,46 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>輸出結構描述超過文件大小限制。</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>將提示直接交給指定專家。以同名繼續上次的工作。</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>受信任本機指令碼的絕對路徑。指令碼接收候選檔案路徑。</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>專案內 UTF-8 檔案的相對路徑。僅在結束碼為 0 時取代。</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>嘗試次數上限（0：持續嘗試，直到通過或停止）。</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>所有嘗試共用的詞元預算（0：無限制）。</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>每次執行指令碼的逾時時間（毫秒）。</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
+    </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>執行可信任的專案批次清單，僅在整批複驗通過後發佈。</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>無法啟動批次作業。請檢查清單、模型和工具權限。</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>僅當此版本 ID 仍在使用時，復原上一個批次版本。</translation>
     </message>
 </context>
 <context>
@@ -6766,6 +6850,237 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>開啟完整差異</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>專家團隊</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 個工作進行中</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>等待指派</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>驗收中</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>正在交付</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>修正中</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>驗收通過</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>已完成，未驗收</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>已達上限</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>第 %1 次</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 詞元</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>結束碼：%1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>上一次未通過的原因</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>撤銷授權</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>專家名稱 · 沿用名稱即可繼續</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>小寫英文字母、數字、- 或 _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>先不啟動，等待主模型下次指派給這位專家</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>說明工作內容與文件應符合的標準…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>交付檔案 · 專案內 UTF-8 文字檔的相對路徑</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>受信任的本機驗收指令碼 · 絕對路徑</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>嘗試上限</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>單次逾時（毫秒）</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>請使用閒置對話並授予完整權限，至少允許兩個代理程式與一層委派。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>請檢查專家名稱、路徑與上限。</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>指令碼以你的權限執行，接收候選檔案路徑。僅結束碼為 0 時才取代原檔案。嘗試上限設為 0 會持續重試，直到通過或停止。模型呼叫會產生費用。</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>新指派</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>授權下次驗收</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>指派給專家</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>批次執行指令碼</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>批次清單 · 專案中的 JSON 檔案</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 項</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>正在準備批次</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>正在執行指令碼</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>正在修復 %1 項</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>正在建立候選工具鏈</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>正在複驗整批項目</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>單項已通過</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>正在停止</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>工具鏈已更新</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>第 %1 輪</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>執行指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>驗收指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>更新指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>發佈目錄：%1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>請重新核對清單、指令碼和限制。</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>核對指令碼</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>執行批次</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>指令碼以你的權限執行。僅將失敗項目的診斷傳給模型，可能產生費用。每項各有限額，次數為 0 表示不限重試。整批通過後才發佈。</translation>
+    </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>首輪通過：%1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>修復次數：%1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>產出檔案：%1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>發佈版本：%1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>驗收報告：%1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>初始工具鏈：%1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>已檢查：%1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>失敗項目：%1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>部分請求未回傳用量資料。</translation>
     </message>
 </context>
 </TS>

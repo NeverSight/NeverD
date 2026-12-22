@@ -24,6 +24,8 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <tuple>
+
 using namespace llvm;
 
 namespace neverd::object {
@@ -372,6 +374,45 @@ TEST_F(ObjectInspector, RegisteredLoaderRowsHaveAnInspectorDisposition) {
         return Row.getString("input_kind") == "evm";
       return Row.getString("container") == Loader;
     })) << Loader.str();
+  }
+}
+
+TEST_F(ObjectInspector, ConsoleAndChipImagesAreLeftToTheDecompiler) {
+  // Each format's own magic names an XBE and a PS-X EXE.
+  std::string Xbox(0x200, '\0');
+  Xbox.replace(0, 4, "XBEH");
+  std::string Station(0x800, '\0');
+  Station.replace(0, 8, "PS-X EXE");
+  // An ESP32 app image is one only where its checks hold: a segment of
+  // code that holds the entry, and the checksum of the segment's bytes in
+  // the last byte of a 16-byte unit.
+  const char Entry[] = {'\x00', '\x04', '\x08', '\x40'};
+  std::string Chip(24, '\0');
+  Chip[0] = '\xE9';
+  Chip[1] = 1;
+  Chip[2] = 2;
+  Chip[3] = 0x20;
+  Chip.replace(4, 4, Entry, 4);
+  Chip[8] = '\xEE';
+  Chip.append(Entry, 4);
+  Chip.append("\x04\x00\x00\x00", 4);
+  Chip.append("\x36\x41\x00\x00", 4);
+  Chip.resize(Chip.size() | 15, '\0');
+  Chip.push_back(static_cast<char>(0xEF ^ 0x36 ^ 0x41));
+  for (const auto &[Name, Bytes, Format] :
+       {std::tuple<StringRef, StringRef, StringRef>{"default.xbe", Xbox,
+                                                    "(XBE)"},
+        {"main.exe", Station, "(PS-X EXE)"},
+        {"app.bin", Chip, "ESP app image"}}) {
+    write(Name, Bytes);
+    const auto Report = query(Name, json::Object{});
+    EXPECT_EQ(code(Report), "unsupported_input") << Name.str();
+    const auto *Diagnostic = Report.getObject("diagnostic");
+    ASSERT_TRUE(Diagnostic) << Name.str();
+    const StringRef Message = Diagnostic->getString("message").value_or("");
+    EXPECT_TRUE(Message.contains(Format) &&
+                Message.contains("neverd decompile"))
+        << Message.str();
   }
 }
 

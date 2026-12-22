@@ -13,6 +13,11 @@ ColumnLayout {
     property bool active: false
     property bool hasReply: false
     property string elapsed: ""
+    property string quiet: ""
+    property double quietCutoff: 0
+    property var sessionId
+    property var progress: []
+    signal followupRequested(string prompt)
     property bool expanded: false
     property var summary: ({})
     property var records: []
@@ -33,8 +38,21 @@ ColumnLayout {
     property var usage: ({})
     readonly property var run: active && runId && usage.run && usage.run.id === runId ? usage.run : null
     readonly property int revision: run ? run.revision : -1
-    readonly property var analysts: trace.active && trace.backend
-        ? trace.backend.progress.filter(entry => entry.runId === trace.runId && entry.depth > 0) : []
+    readonly property var childrenInRun: run
+        ? progress.filter(entry => entry.runId === trace.runId && entry.depth > 0) : []
+    readonly property var pending: childrenInRun.filter(entry => !entry.state || entry.state === "running" || entry.state === "queued")
+    readonly property int queuedCount: pending.filter(entry => entry.state === "queued").length
+    // An open call may still be waiting for a slot. Match only reservations
+    // in this run; a request by itself is not a saved follow-up address.
+    readonly property var pendingByName: {
+        if (!expanded || !pending.length) return null
+        const workers = new Map()
+        for (const child of pending)
+            if (child.taskName) workers.set(child.taskName, child)
+        return workers
+    }
+    // A batch should not grow the transcript by a row for each fast call.
+    readonly property var analysts: expanded ? childrenInRun : pending.slice(0, 1)
     spacing: 6
     // Opened, the record asks to be shown whole, once it has its rows.
     signal opened()
@@ -97,17 +115,25 @@ ColumnLayout {
                 color: Theme.quiet
             }
             Label {
+                objectName: "subagentName"
                 textFormat: Text.PlainText
                 text: modelData.label
+                Layout.maximumWidth: trace.columnWidth * 0.4
+                elide: Text.ElideMiddle
                 color: Theme.text; font.pointSize: Theme.smallPointSize
+                HoverHandler { id: nameHover }
+                ThemedToolTip { visible: nameHover.hovered && parent.truncated; text: parent.text }
             }
             Label {
+                objectName: "subagentActivity"
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: modelData.state === "queued" ? qsTr("Queued")
                     : modelData.state === "succeeded" ? qsTr("Concluded")
                     : modelData.state === "failed" ? qsTr("Not completed; see details")
                     : modelData.state === "cancelled" ? qsTr("Stopped")
+                    : modelData.modelOutputAtMs > trace.quietCutoff ? qsTr("Receiving model output…")
+                    : modelData.modelOutputAtMs !== undefined ? qsTr("Waiting for the model…")
                     : modelData.activity === "nd_query" ? qsTr("Querying NeverD")
                     : modelData.activity || qsTr("Preparing analysis")
                 color: modelData.state === "failed" ? Theme.error : Theme.secondary
@@ -132,9 +158,10 @@ ColumnLayout {
             implicitHeight: 6
             radius: 3
             color: Theme.highContrast ? Theme.text
+                 : trace.quiet ? Theme.quiet
                  : trace.run?.activeTools || !trace.run?.finishedTools ? Theme.activityInk : Theme.resultInk
             SequentialAnimation on opacity {
-                running: trace.visible && trace.active && !Theme.highContrast
+                running: trace.visible && trace.active && !trace.quiet && !Theme.highContrast
                 loops: Animation.Infinite
                 NumberAnimation { from: 1; to: 0.5; duration: 680; easing.type: Easing.InOutSine }
                 NumberAnimation { from: 0.5; to: 1; duration: 680; easing.type: Easing.InOutSine }
@@ -170,6 +197,14 @@ ColumnLayout {
             font.pointSize: Theme.smallPointSize
             color: Theme.secondary
             text: {
+                const parts = [phase]
+                const total = trace.childrenInRun.length
+                if (total > 1) parts.push(qsTr("Subtasks finished: %1/%2").arg(total - trace.pending.length).arg(total))
+                if (trace.queuedCount) parts.push(qsTr("Queued: %1").arg(trace.queuedCount))
+                if (trace.quiet) parts.push(trace.quiet)
+                return parts.join(" · ")
+            }
+            readonly property string phase: {
                 const r = trace.run
                 if (!trace.active) return ""
                 if (trace.usage.preflighting) return qsTr("Summarizing earlier messages before requesting an answer.")
@@ -179,21 +214,27 @@ ColumnLayout {
                     : name === "ask_advisor" ? qsTranslate("AdvisorDialog", "Advisor")
                     : name === "list_objects" ? qsTranslate("ProjectSidebar", "Analysis objects")
                     : name === "list_project_files" ? qsTranslate("Conversation", "Project files")
+                    : name === "spawn_subagent" || name === "followup_subagent"
+                        ? (trace.childrenInRun.length > 1 ? "" : qsTranslate("neverd::harness::ResearchRuntime", "Subtask"))
                     : name === "submit_result" ? "" : name
                 if (r?.activeTools) {
                     if (name === "submit_result") return qsTr("Checking answer…")
                     const step = r.steps > 0 ? qsTr("Steps: %1").arg(r.steps) + " · " : ""
-                    let status = step + qsTr("Running") + (r.activeTools > 1 ? " × " + r.activeTools : "")
+                    // A queued delegation already has an open tool call.
+                    const working = r.activeTools - trace.queuedCount
+                    let status = step + qsTr("Running") + (working > 1 ? " × " + working : "")
                     if (tool) status += " · " + tool
                     if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
                     return status
                 }
+                const output = trace.hasReply ? qsTr("Writing reply…") : qsTr("Receiving model output…")
                 if (!r?.finishedTools)
-                    return trace.hasReply ? qsTr("Writing reply…") : qsTr("Waiting for the model…")
+                    return !trace.quiet && (trace.hasReply || r?.receiving) ? output : qsTr("Waiting for the model…")
                 let status = qsTr("Step %1 · Results: %2").arg(r.steps).arg(r.finishedTools)
                 if (tool) status += " · " + tool
                 if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
                 if (r.evidenceCount) status += " · " + qsTr("Evidence") + ": " + r.evidenceCount
+                if (r.receiving && !trace.quiet) status += " · " + output
                 return status
             }
         }
@@ -297,6 +338,10 @@ ColumnLayout {
                 readonly property var modelData: trace.shownRows[index] || ({})
                 readonly property bool detail: !!trace.detailId && trace.detailId === modelData.id
                 readonly property bool advisor: modelData.name === "ask_advisor"
+                readonly property var worker: modelData.state === "running"
+                    && (modelData.tool === "spawn_subagent" || modelData.tool === "followup_subagent")
+                    ? trace.pendingByName?.get(modelData.arguments?.task_name) : null
+                readonly property string taskName: modelData.taskName || worker?.taskName || ""
                 Layout.fillWidth: true; spacing: Theme.spaceTiny
                 RowLayout {
                     Layout.fillWidth: true
@@ -309,7 +354,8 @@ ColumnLayout {
                         clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                         glyph: row.detail ? "chevron_down" : "chevron_right"
                         readonly property string command: row.advisor ? qsTranslate("AdvisorDialog", "Advisor")
-                                                                     : row.modelData.name || row.modelData.tool || ""
+                            : row.taskName ? qsTranslate("neverd::harness::ResearchRuntime", "Subtask") + " · " + row.taskName
+                            : row.modelData.name || row.modelData.tool || ""
                         readonly property string fullName: [row.modelData.label, command, row.modelData.address]
                                                               .filter(Boolean).join(" · ")
                         text: trace.columnWidth < 460 ? command : fullName
@@ -326,10 +372,12 @@ ColumnLayout {
                         onClicked: trace.backend.openEvidence(row.modelData.evidenceId)
                     }
                     Label {
+                        objectName: "executionState:" + row.modelData.id
                         textFormat: Text.PlainText
                         Layout.maximumWidth: trace.columnWidth * 0.38
                         elide: Text.ElideRight
-                        readonly property string stateText: ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "")
+                        readonly property string stateText: row.worker?.state === "queued" ? qsTr("Queued")
+                            : ({running: qsTr("Running"), succeeded: qsTr("Done"), failed: qsTr("Failed"), cancelled: qsTr("Stopped"), skipped: qsTr("Skipped")}[row.modelData.state] || "")
                         readonly property string duration: row.modelData.elapsedMs
                             ? qsTr("%1 s").arg(Number(row.modelData.elapsedMs / 1000).toLocaleString(Qt.locale(), "f", 1)) : ""
                         readonly property string fullLabel: duration ? stateText + " · " + duration : stateText
@@ -375,6 +423,19 @@ ColumnLayout {
                     elide: Text.ElideRight
                     HoverHandler { id: reasonHover }
                     ThemedToolTip { visible: reasonHover.hovered && parent.truncated; text: parent.text }
+                }
+                ActionButton {
+                    objectName: "followupSubagent:" + row.modelData.id
+                    visible: row.detail && !!row.modelData.taskName && trace.backend?.toolAccess === "full"
+                        && row.modelData.taskSessionId === trace.sessionId
+                    text: qsTr("Follow up in draft")
+                    implicitHeight: Theme.navigationHeight
+                    Layout.maximumWidth: trace.columnWidth
+                    font.pointSize: Theme.smallPointSize
+                    onClicked: {
+                        const address = 'followup_subagent(task_name="' + row.modelData.taskName + '")'
+                        trace.followupRequested(qsTr("Continue with %1:").arg(address) + " ")
+                    }
                 }
                 Loader {
                     objectName: "executionDetail:" + row.modelData.id

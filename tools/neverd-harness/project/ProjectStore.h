@@ -68,6 +68,11 @@ public:
   static bool deleteState(const QString &directory);
   static QString sessionDirectory(const Project &project,
                                   const QString &sessionId);
+  // Named workers belong to one conversation, never to the shared object.
+  static bool validSubagentName(const QString &name);
+  static QString subagentPath(const QString &sessionDirectory,
+                              const QString &name);
+  static QStringList subagentNames(const QString &sessionDirectory);
   static QString objectDirectory(const Project &project,
                                  const AnalysisObject &object);
   static std::optional<Project> create(const QString &directory,
