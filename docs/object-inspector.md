@@ -158,6 +158,9 @@ enabled. The executable reports availability for its own build.
 | native | firmware / extracted-members | selected | image | Yes | — | — | — | Select the extracted image or raw mapping |
 | native | firmware / outer-container | selected | container | — | — | — | — | No common outer writer or container reader |
 | native | ne / windows,os2 | x86-16 | image | — | — | — | — | Structure and 16-bit code listed by neverd ne |
+| native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
+| native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
+| native | esp / esp32,esp32-s2,esp32-s3 | xtensa | image | — | — | — | — | Checked segments loaded by neverd decompile |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |

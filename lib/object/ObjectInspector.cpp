@@ -13,9 +13,12 @@
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
+#include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/NE/NEModule.h"
+#include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/Raw/RawLoader.h"
+#include "neverd/loader/XBE/XBEModule.h"
 #include "neverd/object/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/LoadProgress.h"
@@ -936,6 +939,22 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                    "A segmented (NE) module for 16-bit Windows or OS/2: "
                    "neverd ne lists its structure and 16-bit code; the "
                    "object inspector does not read it");
+  // A console's executable or a chip's app image: the loader maps it for
+  // the decompiler, and neither LLVM's readers nor this inspector read it.
+  if (xbe::hasXBEHeader(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "An original Xbox executable (XBE): neverd decompile "
+                   "loads its sections and kernel imports; the object "
+                   "inspector does not read it");
+  if (psx::hasPSXHeader(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "A PlayStation executable (PS-X EXE): neverd decompile "
+                   "loads its program; the object inspector does not read "
+                   "it");
+  if (esp::isAppImage(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "An ESP app image: neverd decompile loads its segments; "
+                   "the object inspector does not read it");
   auto Binary = createBinary(Buffer);
   if (!Binary) {
     return failure(Magic == file_magic::unknown ? "unsupported_input"
