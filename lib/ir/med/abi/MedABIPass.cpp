@@ -3002,6 +3002,13 @@ void recoverCallAbi(
               const bool KeepsEntryValue = Source.Kind == MedVar::Reg &&
                                            Source.SSAVer == 0 &&
                                            Source.RegOff == Prev.Output.RegOff;
+              // A synthetic low view of a restored entry word is not
+              // the setup. Keep scanning for the explicit restore; a
+              // view of an untouched live-in alone proves nothing.
+              if (!RegparmSetup.empty() && KeepsEntryValue &&
+                  Prev.Opcode == NdOp::SUBBYTES &&
+                  Source.Size > Prev.Output.Size)
+                continue;
               if (!RegparmSetup.empty() && !IsCall &&
                   (!KeepsEntryValue ||
                    (Prev.Opcode == NdOp::COPY && Prev.Addr != Func.Entry &&

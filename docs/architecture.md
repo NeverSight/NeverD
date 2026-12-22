@@ -19170,7 +19170,11 @@ callers omit the flag.
 When recovering i386 register arguments to a frame-output callback,
 a synchronized CL observation does not replace the reaching ECX setup.
 Verify it against the whole word and keep looking for the full copy.
-A real byte write is still a barrier.
+A real byte write is still a barrier. The same distinction matters
+when a regparm relay restores an incoming word before a direct call
+whose callee summary is unavailable. Look past the synchronized view
+for the explicit restore. The view alone proves no forwarding, and
+stack arguments must follow the recovered register prefix.
 
 On i386 `netif_skb_features` returns the entire device feature mask in
 EDX:EAX. The two VLAN protocols test bits in different words. At the
