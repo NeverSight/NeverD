@@ -673,6 +673,99 @@ TEST(FastFloat, LeavesOutX87CodeTheStackDoesNotAgreeWith) {
       << Wide;
 }
 
+TEST(FastFloat, AnInputBitsTestDoesNotReturnTheOldIntegerCopy) {
+  // adjust reads the sign from the original bits, then returns either the
+  // incoming double or twice it. Only the latter changes a result register.
+  // as_bits returns just the bits. integer updates that copy on one path.
+  // consume computes a double for a store, not as a returned value.
+  constexpr uint8_t Bytes[] = {
+      0x66, 0x48, 0x0f, 0x7e, 0xc0, // movq %xmm0, %rax
+      0x48, 0x85, 0xc0,             // testq %rax, %rax
+      0x78, 0x04,                   // js done
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0xc3,                         // done: ret
+      0x66, 0x48, 0x0f, 0x7e, 0xc0, // as_bits: movq %xmm0, %rax
+      0xc3,                         // ret
+      0x66, 0x48, 0x0f, 0x7e, 0xc0, // integer: movq %xmm0, %rax
+      0x48, 0x85, 0xc0,             // testq %rax, %rax
+      0x78, 0x09,                   // js keep
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0x66, 0x48, 0x0f, 0x7e, 0xc0, // movq %xmm0, %rax
+      0xc3,                         // keep: ret
+      0x66, 0x48, 0x0f, 0x7e, 0xc0, // consume: movq %xmm0, %rax
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0xf2, 0x0f, 0x11, 0x07,       // movsd %xmm0, (%rdi)
+      0xc3,                         // ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "adjust"},
+                                                {Image.Entry + 15, "as_bits"},
+                                                {Image.Entry + 21, "integer"},
+                                                {Image.Entry + 41, "consume"}});
+  const auto Adjust = functionText(Text, "adjust");
+  EXPECT_NE(Adjust.find("xmm0_0"), std::string::npos) << Text;
+  EXPECT_NE(Adjust.find(" + "), std::string::npos) << Text;
+  EXPECT_EQ(Adjust.find("return rax;"), std::string::npos) << Text;
+  for (const auto *Name : {"as_bits", "integer", "consume"})
+    EXPECT_TRUE(functionText(Text, Name).starts_with("uint64_t ")) << Text;
+}
+
+TEST(FastFloat, AComparisonLimitIsNotTheFloatingResult) {
+  // A leaf compares a floating input's bits to a bound held in the
+  // integer result register. It may leave the argument in place. A test
+  // of an integer argument, or another integer result, is not this case.
+  constexpr uint8_t Bytes[] = {
+      0x66, 0x48, 0x0f, 0x7e, 0xc1, // movq %xmm0, %rcx
+      0xb8, 0x25, 0x00, 0x00, 0x00, // movl $37, %eax
+      0x48, 0x39, 0xc1,             // cmpq %rax, %rcx
+      0x77, 0x04,                   // ja done
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0xc3,                         // done: ret
+      0xb8, 0x25, 0x00, 0x00, 0x00, // movl $37, %eax
+      0x48, 0x39, 0xc7,             // cmpq %rax, %rdi
+      0x77, 0x04,                   // ja done
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0xc3,                         // done: ret
+      0x66, 0x48, 0x0f, 0x7e, 0xc1, // movq %xmm0, %rcx
+      0xb8, 0x25, 0x00, 0x00, 0x00, // movl $37, %eax
+      0x48, 0x39, 0xc1,             // cmpq %rax, %rcx
+      0x77, 0x09,                   // ja done
+      0xf2, 0x0f, 0x58, 0xc0,       // addsd %xmm0, %xmm0
+      0xb8, 0x02, 0x00, 0x00, 0x00, // movl $2, %eax
+      0xc3,                         // done: ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Text =
+      fasttest::decompile(Image, {{Image.Entry, "limit"},
+                                  {Image.Entry + 20, "integer_test"},
+                                  {Image.Entry + 35, "integer_result"}});
+  const auto Limit = functionText(Text, "limit");
+  EXPECT_NE(Limit.find("xmm0_0"), std::string::npos) << Text;
+  EXPECT_NE(Limit.find(" + "), std::string::npos) << Text;
+  EXPECT_NE(Limit.find("return "), std::string::npos) << Text;
+  EXPECT_EQ(Limit.find("return 0x25;"), std::string::npos) << Text;
+  EXPECT_TRUE(functionText(Text, "integer_test").starts_with("void ")) << Text;
+  const auto Integer = functionText(Text, "integer_result");
+  EXPECT_TRUE(Integer.starts_with("uint64_t ")) << Text;
+  EXPECT_NE(Integer.find("return 2;"), std::string::npos) << Text;
+}
+
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum
 // and maximum are the choice x86 makes, the second operand where the first
 // is no smaller (larger) or either is a NaN.

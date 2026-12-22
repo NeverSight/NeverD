@@ -808,8 +808,14 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
     // one an unsigned type where it fits, which a minus sign would not
     // make negative.
     const uint64_t Magnitude = uint64_t(0) - static_cast<uint64_t>(Number);
-    Out->push_back('-');
-    decimal(Magnitude);
+    // C types the positive token before applying unary minus. The
+    // magnitude of the most negative int64_t has no signed decimal type.
+    if (Number == INT64_MIN)
+      Out->append("(-9223372036854775807LL - 1LL)");
+    else {
+      Out->push_back('-');
+      decimal(Magnitude);
+    }
     Shown T;
     T.Literal = true;
     T.Bytes = Magnitude <= 0x7fffffffu ? 4 : 8;

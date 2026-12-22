@@ -17689,10 +17689,30 @@ any frame address as a value. A read of memory before a store that is left
 out sees what one after it sees, so it needs no name for standing before
 it.
 
+A negative number in a signed operand is printed in decimal. The magnitude
+of the minimum signed 64-bit value is the exception: C chooses the type of
+the positive token before applying unary minus. Fast prints the boundary
+as grouped arithmetic on representable signed constants, so a signed
+division stays signed.
+
 A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
 only its sign. Only ARM shifts by a count its instruction does not mask.
+
+Fast normally decides which register a return gives back from writes
+reaching that exit. In a fully tracked leaf, another exit can establish
+that an unwritten first argument is already the result. That needs an
+actual read of the incoming argument, a fresh result of the same kind
+on some path and no competing result writes. A store alone is not evidence
+of a return. A predicated return is not an independent exit for this rule.
+
+The dedicated integer result register might hold only a copy of the
+incoming floating bits, or a constant compared against them at entry.
+A fresh floating result on one path can then survive a join with an
+unchanged argument. The flow tracks whether some or all paths leave a
+floating result unread. It keeps the ordinary rule for competing computed
+integer results.
 
 The text writes floating values in C's floating types. A value a floating
 operation makes, or that only floating operations read, is a `float`,
