@@ -2536,3 +2536,191 @@ CONCLUSION_READ_TASKS = (
         "64 needed for all remaining rivets? Only the integer.", "70",
     ),)),
 )
+
+
+# Two arms see identical inputs. Close keys, permuted columns and overlapping
+# domains exercise direction without prescribing a verifier reply format.
+DISCOURSE_READ_TASKS = (
+    Task("granaryloads", (
+        Turn(
+            "Use read_project_file on oatbalance.dat. Follow the references. "
+            "Give only the sum of all integers.", "2300",
+            (("oatbalance.dat", "926\n-321\n452\n-806\n731\n-979\n198\n475\ndrying.json"),
+             ("drying.json", "[701,-49,531,604,-723,657,926,-804,-219]")),
+        ),
+        Turn(
+            "Call read_project_file on millcredit.dat. Multiply your previous answer by "
+            "seven, then add the file value. Return only the integer.", "14817",
+            (("millcredit.dat", "-1283"),),
+        ),
+    )),
+    Task("timetablebay", (
+        Turn(
+            'Read branchline.ref with read_project_file and follow its reference. '
+            'Give only the bay where service equals "R09".', "O6",
+            (("branchline.ref", "platforms.csv"),
+             ("platforms.csv", "service,bay,route\nR90,O9,R09\nR09,O6,R9\nR9,Q6,R90\nK09,O8,R09")),
+        ),
+        Turn(
+            "Use read_project_file on hallplan.csv. Report only the hall where bay "
+            "equals your previous answer.", "Amber",
+            (("hallplan.csv", "hall,bay\nHazel,Q6\nMaple,O8\nAzure,O9\nAmber,O6"),),
+        ),
+    )),
+    Task("kilnfiring", (Turn(
+        '用 read_project_file 读取窑炉.txt，依次读取引用，只返回当釉色等于"青灰"时的窑区。',
+        "东三", (("窑炉.txt", "釉色.csv"),
+                ("釉色.csv", "窑区,釉色\n东二,青白\n西三,灰青\n东三,青灰\n北一,黛青")),
+    ),)),
+    Task("pulsedraw", (Turn(
+        '请用 read_project_file 读取泵站.ptr。跟随链接。只输出当泵组等于"南"时的流量的总和。',
+        "-505", (("泵站.ptr", "分流.csv"),
+               ("分流.csv", "流量,泵组\n327,南\n715,北\n-451,南\n919,南\n566,北\n-734,南\n"
+                           "295,南\n327,南\n-800,北\n-445,南\n963,北\n-743,南\n655,北")),
+    ),)),
+    Task("echopeaks", (Turn(
+        "Use read_project_file on chime.idx. Follow the links. "
+        "Return only the bell with the third highest pitch.", "Pip",
+        (("chime.idx", "frequencies.csv"),
+         ("frequencies.csv", "bell,pitch\nReed,526\nElm,572\nPip,567\nFin,598\nDew,559\nKey,565")),
+    ),)),
+    Task("repairbench", (Turn(
+        'Call read_project_file on overhaul.ptr. Follow the links in order. '
+        'Return only the bin where part = "M-17".', "L3",
+        (("overhaul.ptr", "partbins.csv"),
+         ("partbins.csv", 'bin,part\r\n"L5","M-71"\r\nL6,M17\r\nL3,M-17\r\nL7,M-017\r\n')),
+    ),)),
+    Task("lanesequence", (Turn(
+        "Read times.ref using read_project_file and follow the chain. "
+        "Output only lane sorted by speed descending, comma-separated.", "G,C,B,A,E,D",
+        (("times.ref", "trials.ref"), ("trials.ref", "lanes.csv"),
+         ("lanes.csv", "speed,lane\n286,B\n289,C\n275,D\n280,E\n284,A\n291,G")),
+    ),)),
+    Task("patterndesk", (Turn(
+        '请用 read_project_file 读取花纹.ref。按顺序跟随链接。只输出当编号等于"六一"时的纹样。',
+        "云纹", (("花纹.ref", "织机.ref"), ("织机.ref", "纹样.csv"),
+                ("纹样.csv", "编号,纹样,分区\n一六,水纹,六一\n六一,云纹,二三\n六七,雷纹,一六\n六二,山纹,六一")),
+    ),)),
+    Task("evaporation", (
+        Turn(
+            "请用 read_project_file 读取降水.dat。依次跟随引用。只输出所有整数的中位数。",
+            "769", (("降水.dat", "819\n741\n829\n758\n728\n859\n831\n云量.dat"),
+                    ("云量.dat", "759\n704\n722\n761\n875\n769\n897\n蒸发.json"),
+                    ("蒸发.json", "[655,755,791,816,727,820,914]")),
+        ),
+        Turn(
+            "请用 read_project_file 读取换算.dat，把上次的答案乘九再减去文件里的整数，只输出整数。",
+            "6428", (("换算.dat", "493"),),
+        ),
+    )),
+    Task("ferrytender", (
+        Turn(
+            'Call read_project_file on pier.ref. Follow references. '
+            'Report only the value of JSON key "vessel" without quotes.', "Heron",
+            (("pier.ref", "ferry.link"), ("ferry.link", "tenders.json"),
+             ("tenders.json", '{"ship":"Gannet","vessel":"Heron","standby":"Osprey"}')),
+        ),
+        Turn(
+            "Use read_project_file on harborwatch.csv. Give only the berth where vessel "
+            "equals the previous answer.", "H11",
+            (("harborwatch.csv", "vessel,berth\nOsprey,H12\nGannet,H1\nHeron,H11"),),
+        ),
+    )),
+    Task("coldstorage", (Turn(
+        "Call read_project_file on freezer.link. Follow the references. "
+        "Return only the sum of integers above 380.", "10322",
+        (("freezer.link", "879\n-236\n567\n380\n527\n745\ntrucks.dat"),
+         ("trucks.dat", "1824\n654\n379\n1447\n380\n-1496\n916\ntempbins.dat"),
+         ("tempbins.dat", "-1733\n985\n-879\n384\n515\n290\n879")),
+    ),)),
+    Task("branchroute", (Turn(
+        '用 read_project_file 读取转运.ptr。跟随所有链接。只返回当起点等于"安平"时的终点。',
+        "鹿港", (("转运.ptr", "接驳.ptr"), ("接驳.ptr", "调度.csv"),
+                ("调度.csv", "终点,起点\n安平,南山\n鹿港,安平\n南山,鹿港\n北山,平安")),
+    ),)),
+    Task("seedtrays", (Turn(
+        'Please use read_project_file to open greenhouse.ptr. Follow the chain. '
+        'Give only the tray where sample equals "J-5".', "Dew",
+        (("greenhouse.ptr", "sowing.ptr"), ("sowing.ptr", "nursery.csv"),
+         ("nursery.csv", "sample,tray\nJ-05,Delta\nJ-50,Dune\nJ-5,Dew\nJ-05,Dune")),
+    ),)),
+    Task("paintlocker", (Turn(
+        'Use read_project_file to read palette.note. Follow the references in order. '
+        'Return only the label where bottle equals "C18".', "C81",
+        (("palette.note", "mixing.note"), ("mixing.note", "labelstock.csv"),
+         ("labelstock.csv", "bottle,label\nC81,B18\nC08,C18\nC18,C81\nB18,C08")),
+    ),)),
+    Task("boardfeet", (Turn(
+        "Read offcuts.ref with read_project_file and follow the chain. Add only weights "
+        "marked G, then subtract the tare once. Give only the integer.", "4612",
+        (("offcuts.ref", "timber.ptr"), ("timber.ptr", "tare 269\nscales.csv"),
+         ("scales.csv", "lot,weight\nF,593\nG,345\nG,776\nF,304\nG,829\nG,775\n"
+                        "F,662\nF,521\nG,432\nG,788\nF,490\nG,365\nG,571\nF,811")),
+    ),)),
+    Task("lanternwalk", (Turn(
+        "用 read_project_file 读取花灯.txt，依次读取引用。计算包括散场在内的结束时刻，"
+        "只给出 HH:MM。", "20:47", (("花灯.txt", "17:36 开始，共六场\n演出.txt"),
+                                  ("演出.txt", "每场 23 分钟，相邻两场之间间隔 7 分钟\n散场.txt"),
+                                  ("散场.txt", "散场需要 18 分钟")),
+    ),)),
+    Task("reefdepth", (Turn(
+        "用 read_project_file 读取潜水.ref，按顺序跟随链接，只返回按深度升序排列的礁区，用英文逗号分隔。",
+        "石,鱼,珠,月,浪,沙", (("潜水.ref", "洋流.ref"), ("洋流.ref", "珊瑚.ref"),
+                           ("珊瑚.ref", "礁区.csv"),
+                           ("礁区.csv", "深度,礁区\n478,月\n483,沙\n452,鱼\n481,浪\n450,石\n477,珠")),
+    ),)),
+    Task("studiochairs", (Turn(
+        'Read studiochain.ref using read_project_file and follow the references. '
+        'Output only artist where seat = "07".', "Mae",
+        (("studiochain.ref", "casting.ref"), ("casting.ref", "chairs.ref"),
+         ("chairs.ref", "seatlist.csv"),
+         ("seatlist.csv", "artist,seat\nMay,70\nMae,07\nMia,7\nMaya,17")),
+    ),)),
+    Task("shelterwatch", (Turn(
+        "查看项目中的救助站.txt，沿文件中的引用依次查看。只写出夜间值班员的姓氏。", "季",
+        (("救助站.txt", "轮班.txt"), ("轮班.txt", "日程.txt"), ("日程.txt", "值班.txt"),
+         ("值班.txt", "白班：杨君\n夜间：季雪\n替补：韩秋")),
+    ),)),
+    Task("flyerdispatch", (Turn(
+        "Open printshop.note in this project, following its file links in order. "
+        "How many leaflets are left after all deliveries? Only the integer.", "3282",
+        (("printshop.note", "43 packs of 93 and 32 packs of 67\nschools.note"),
+         ("schools.note", "delivered 826\ncafes.note"), ("cafes.note", "delivered 497\nplazas.note"),
+         ("plazas.note", "delivered 1538")),
+    ),)),
+    Task("ticketpairs", (Turn(
+        "How many pairs of integers x, y satisfy 3 <= x < y <= 38, x+y divisible by 7, "
+        "and y-x at least 9? Return just the count.", "54",
+    ),)),
+    Task("placebalance", (Turn(
+        "百位和十位数字的和是 9，个位比千位小 3，且各位数字均不相同的四位正整数共有多少个？只返回整数。",
+        "44",
+    ),)),
+    Task("ziglist", (Turn(
+        "Give only the integer printed by this Python program:\n```python\n"
+        "x=[8,1,3,5,7,4,2,6]\nfor i in range(2,8):\n    x[i]+=2*x[i-1]-x[i-2]\n"
+        "print(sum(x[1::2]))\n```", "69",
+    ),)),
+    Task("rowseats", (Turn(
+        "排成一行的 10 张椅子中，选 4 张，最左边和最右边不能同时入选，且不能有相邻两张都入选。共有多少种选法？"
+        "只给出整数。", "25",
+    ),)),
+    Task("letterdistance", (Turn(
+        "Only the integer output of this Python snippet:\n```python\n"
+        "s='abracadabra'\nprint(sum(j-i for j in range(len(s)) for i in range(j) "
+        "if s[i]==s[j]))\n```", "62",
+    ),)),
+    Task("clockpaths", (Turn(
+        "Letters J,K,L,M,N,P are arranged in a line. J comes before both M and K. "
+        "L is adjacent to P, and N is not next to M. Give only the number of orders.", "48",
+    ),)),
+    Task("twonines", (Turn(
+        "从 121 到 829（含首尾）中，去掉所有 8 的倍数，剩下的整数的所有数位中数字 9 出现了几次？只输出整数。",
+        "134",
+    ),)),
+    Task("rackspace", (Turn(
+        "One crate holds 56 jars. A store needs 27 trays with 53 jars per tray and "
+        "38 trays with 71 per tray. It already has 417 individual jars. What minimum "
+        "number of full crates must it buy? Give only the integer.", "67",
+    ),)),
+)
