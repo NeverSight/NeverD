@@ -8221,6 +8221,81 @@ TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
       }
 }
 
+TEST(X86LinuxKernelSource, PublishedSelfLinkIsReadBackBeforeWarning) {
+  for (auto A : {Arch::X86, Arch::X64})
+    for (bool Reverse : {false, true})
+      for (bool Same : {true, false}) {
+        SCOPED_TRACE(unsigned(A));
+        SCOPED_TRACE(Same);
+        SCOPED_TRACE(Reverse);
+        const bool Wide = A == Arch::X64;
+        // *link = link; if (enabled && *link != link) WARN_ON(1);
+        // A comparison with another value is not a self-link check.
+        std::vector<uint8_t> Code;
+        if (Wide)
+          Code.push_back(0x48);
+        Code.insert(Code.end(),
+                    {0x89, uint8_t(Wide ? 0x3f : 0), 0x85,
+                     uint8_t(Wide ? 0xf6 : 0xd2), 0x74, uint8_t(Wide ? 7 : 6)});
+        if (Wide)
+          Code.push_back(0x48);
+        Code.insert(Code.end(),
+                    {uint8_t(Reverse ? 0x39 : 0x3b),
+                     uint8_t(Wide ? (Same ? 0x3f : 0x37) : (Same ? 0 : 0x10)),
+                     0x74, 2, 0x0f, 0x0b, 0xc3});
+        const va_t Site = Entry + Code.size() - 3;
+        auto I = linkedSiteImage(A, std::move(Code), "__bug_table", 12);
+        bugRecord(I, 0, Site, true, 1);
+        readX86LinuxPatchSites(I);
+        checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+          unsigned Observed = 0;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (!Op.Dead && Op.SourceObservedLoad)
+                ++Observed;
+          EXPECT_EQ(Observed, Same ? 1u : 0u) << Text.str();
+          EXPECT_EQ(Text.count("661: ud2"), 1u) << Text.str();
+          EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+        });
+      }
+}
+
+TEST(X86LinuxKernelSource, PausedReaderComparesItsOwnSequenceWord) {
+  enum class Path { Retry, OtherWord, OtherValue, NoPause };
+  for (auto A : {Arch::X86, Arch::X64})
+    for (auto P :
+         {Path::Retry, Path::OtherWord, Path::OtherValue, Path::NoPause}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(unsigned(P));
+      // jmp poll; spin: pause; poll: mov eax,[seq]; test al,1; jnz spin
+      // mov ecx,[seq]; cmp eax,ecx; jne poll; ret
+      std::vector<uint8_t> Code = {0xeb, 2,    0xf3, 0x90, 0x8b, 0x05, 0,
+                                   0,    0,    0,    0xa8, 1,    0x75, 0xf4,
+                                   0x8b, 0x0d, 0,    0,    0,    0,    0x39,
+                                   0xc8, 0x75, 0xec, 0xc3};
+      if (P == Path::NoPause)
+        Code[2] = 0x90;
+      if (P == Path::OtherValue)
+        Code[21] = 0xca;
+      for (unsigned Pos : {6u, 16u}) {
+        va_t Address = SiteData + (Pos == 16 && P == Path::OtherWord ? 4 : 0);
+        if (A == Arch::X64)
+          Address -= Entry + Pos + 4;
+        llvm::support::endian::write32le(Code.data() + Pos, Address);
+      }
+      auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+      I.addSymbol("poll_state", SiteData, 8).Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        unsigned Observed = 0;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.SourceObservedLoad)
+              ++Observed;
+        EXPECT_EQ(Observed, P == Path::Retry ? 2u : 0u) << Text.str();
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, RecomputedFieldGuardRequiresTheSameDisplacement) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (bool Same : {true, false}) {
@@ -11608,6 +11683,38 @@ TEST(X86LinuxKernelSource, SelectedVoidDefinitionUsesTheBoundRegisterPrefix) {
       EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
     });
   }
+}
+
+TEST(X86LinuxKernelSource, IncomingParameterComparedWithCallStackBoundary) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Reverse : {false, true})
+      for (bool Adjust : {false, true}) {
+        SCOPED_TRACE(unsigned(A));
+        SCOPED_TRACE(Reverse);
+        SCOPED_TRACE(Adjust);
+        // A push before CMP changes the boundary. Never substitute the
+        // original incoming SP for the new version.
+        std::vector<uint8_t> Code;
+        if (Adjust)
+          Code.push_back(0x53);
+        if (A == Arch::X64)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), {uint8_t(Reverse ? 0x3b : 0x39),
+                                 uint8_t(A == Arch::X64 ? 0xe7 : 0xe0), 0x19,
+                                 0xc0, 0x83, 0xc8, 2});
+        if (Adjust)
+          Code.push_back(0x5b);
+        Code.push_back(0xc3);
+        auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+        checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef Text) {
+          EXPECT_EQ(Text.contains("llvm.addressofreturnaddress"), !Adjust)
+              << Text.str();
+          if (!Adjust) {
+            EXPECT_TRUE(Text.contains("noinline")) << Text.str();
+            EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
+          }
+        });
+      }
 }
 
 TEST(X86LinuxKernelSource, SysenterReadsTheIncomingStackNotAFrameLocal) {

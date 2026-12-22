@@ -54,6 +54,43 @@ bool isI386LinuxSysenter(const BinaryImage &Image, va_t Entry) {
          !Image.functionHasBytePatch(Entry);
 }
 
+std::optional<unsigned> x86LinuxEntryStackBound(const BinaryImage &Image,
+                                                const MedFunc &Func,
+                                                const MedOp &Op) {
+  if (Op.NumInputs != 2 ||
+      (Op.Opcode != NdOp::INT_LESS && Op.Opcode != NdOp::INT_LESSEQUAL))
+    return std::nullopt;
+  const auto IsStack = [](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == x86reg::RSP;
+  };
+  const unsigned Side = IsStack(Op.Inputs[0]) ? 0 : 1;
+  const auto &SP = Op.Inputs[Side], &Arg = Op.Inputs[1 - Side];
+  if (!IsStack(SP) || SP.SSAVer || Arg.Kind != MedVar::Reg ||
+      Arg.RegOff == x86reg::RSP || Arg.SSAVer ||
+      SP.Size != Image.getPointerSize() || Arg.Size != SP.Size ||
+      (Image.Arch != Arch::X64 && Image.Arch != Arch::X86) || Func.SkippedSSA ||
+      Func.EntryKind != StackEntryKind::Call || Func.DoesNotReturn ||
+      Func.Blocks.empty() || !Image.isELF() || !isLinuxKernelTypeImage(Image))
+    return std::nullopt;
+  const auto &Entry = Func.Blocks.front();
+  if (!Entry.isFunctionEntry(Func.Entry) || !Entry.Preds.empty() ||
+      !Entry.ExceptionalPreds.empty() ||
+      !llvm::any_of(Func.Params, [&](const MedVar &P) {
+        return P.Id == Arg.Id && P.Size == Arg.Size && P.RegOff == Arg.RegOff;
+      }))
+    return std::nullopt;
+  // Check the original value, not merely a register number. A stack
+  // switch, post-call version or local stack object is not this bound.
+  for (const auto &Seed : Entry.Ops) {
+    if (Seed.Opcode != NdOp::COPY)
+      break;
+    if (Seed.Output == SP && Seed.Output.Size == SP.Size &&
+        med_calling_conv_detail::isEntryLiveInCopy(Seed, SP.RegOff))
+      return Side;
+  }
+  return std::nullopt;
+}
+
 std::optional<uint32_t> i386LinuxEntryStackRead(const BinaryImage &Image,
                                                 const MedFunc &Func,
                                                 const MedOp &Load) {

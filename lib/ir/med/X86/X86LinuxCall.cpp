@@ -52,6 +52,7 @@
 #include <iterator>
 #include <map>
 #include <mutex>
+#include <utility>
 
 namespace neverd {
 
@@ -4825,6 +4826,7 @@ struct GuardRead {
   MedOp *Load;
   const MedVar *Pointer;
   uint64_t Displacement;
+  const MedVar *Compared = nullptr;
 };
 
 // Follow the branch predicate back to its own load, not merely to the
@@ -4837,11 +4839,20 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
   if (Term.Opcode != NdOp::COND_BR || Term.NumInputs != 2)
     return std::nullopt;
   const MedVar *Need = &Term.Inputs[1];
+  const MedVar *Other = nullptr;
   for (size_t I = B.Ops.size() - 1; I-- > 0;) {
     MedOp &Op = B.Ops[I];
     if (Op.Dead)
       continue;
+    if (Other && Op.Output == *Other)
+      std::swap(Need, Other);
     switch (Op.Opcode) {
+    case NdOp::INT_SUB:
+      // A parallel flags calculation for the very same compare.
+      if (!Other || Op.NumInputs != 2 || Op.Inputs[0] != *Need ||
+          Op.Inputs[1] != *Other)
+        return std::nullopt;
+      continue;
     case NdOp::COPY:
     case NdOp::INT_ZEXT:
     case NdOp::INT_NOT:
@@ -4852,8 +4863,23 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
     case NdOp::INT_NOTEQUAL:
       if (Op.Output != *Need)
         continue;
-      if (!Op.NumInputs || (Op.NumInputs == 2 && !Op.Inputs[1].isConst()))
+      if (!Op.NumInputs)
         return std::nullopt;
+      if (Other) {
+        // Follow a full word through the zero extension and low
+        // subregister reads of an x86-64 general register.
+        const bool LowPart = Op.Opcode == NdOp::SUBBYTES && Op.NumInputs == 2 &&
+                             Op.Inputs[1].isConst() && !Op.Inputs[1].ConstVal;
+        if (Op.Inputs[0].Size < Other->Size ||
+            (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT &&
+             !LowPart))
+          return std::nullopt;
+      } else if (Op.NumInputs == 2 && !Op.Inputs[1].isConst()) {
+        if ((Op.Opcode != NdOp::INT_EQUAL && Op.Opcode != NdOp::INT_NOTEQUAL) ||
+            Op.Inputs[0].Size != Op.Inputs[1].Size)
+          return std::nullopt;
+        Other = &Op.Inputs[1];
+      }
       Need = &Op.Inputs[0];
       break;
     case NdOp::LOAD: {
@@ -4866,6 +4892,15 @@ std::optional<GuardRead> guardRead(MedBlock &B) {
       if (I && B.Ops[I - 1].Opcode == NdOp::INT_ZEXT &&
           B.Ops[I - 1].Output == *Pointer && B.Ops[I - 1].NumInputs == 1)
         Pointer = &B.Ops[--I].Inputs[0];
+      // A RIP-relative absolute target can still be behind a COPY.
+      if (I && B.Ops[I - 1].Opcode == NdOp::COPY &&
+          B.Ops[I - 1].Output == *Pointer && B.Ops[I - 1].NumInputs == 1 &&
+          B.Ops[I - 1].Inputs[0].isConst())
+        Pointer = &B.Ops[--I].Inputs[0];
+      if (Other && Other->Size != Op.Output.Size)
+        return std::nullopt;
+      if (Pointer->isConst() || Other)
+        return GuardRead{&Op, Pointer, 0, Other};
       // A field address can be computed afresh for each load. Compare
       // the same-width SSA base and displacement, not the address temps.
       uint64_t Displacement = 0;
@@ -4995,9 +5030,38 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
     const auto Site =
         llvm::find_if(Exit.Ops, [](const MedOp &Op) { return !Op.Dead; });
     if (Site == Exit.Ops.end() || Site->Opcode != NdOp::INTRINSIC ||
-        !Site->NumInputs || !Site->Inputs[0].isConst() ||
-        (Site->Inputs[0].ConstVal != unsigned(Intrinsic::Ud2) &&
-         Site->Inputs[0].ConstVal != unsigned(Intrinsic::X86LinuxWarn)))
+        !Site->NumInputs || !Site->Inputs[0].isConst())
+      continue;
+    const auto Kind = Site->Inputs[0].ConstVal;
+    // A lockless reader need not call a lock helper at all. Require a
+    // PAUSE backedge and a distinct retry edge comparing the same global
+    // word with the exact SSA value tested by the polling loop.
+    if (Kind == unsigned(Intrinsic::Pause) && Exit.Preds.size() == 1 &&
+        Exit.Succs.size() == 1 && Exit.Preds.front() == Exit.Succs.front()) {
+      auto *Header = block(Exit.Preds.front());
+      if (!Header || !Header->ExceptionalPreds.empty())
+        continue;
+      auto Start = guardRead(*Header);
+      if (!Start || Start->Compared || !Start->Pointer->isConst() ||
+          Start->Load->Output.Size != sizeof(uint32_t))
+        continue;
+      for (int Id : Header->Preds) {
+        auto *P = block(Id);
+        if (!P || P == &Exit || P == Header)
+          continue;
+        auto Retry = guardRead(*P);
+        if (Retry && Retry->Compared &&
+            Retry->Compared->Size == Start->Load->Output.Size &&
+            *Retry->Compared == Start->Load->Output &&
+            *Retry->Pointer == *Start->Pointer) {
+          Start->Load->SourceObservedLoad = true;
+          Retry->Load->SourceObservedLoad = true;
+        }
+      }
+      continue;
+    }
+    if (Kind != unsigned(Intrinsic::Ud2) &&
+        Kind != unsigned(Intrinsic::X86LinuxWarn))
       continue;
     for (int Id : Exit.Preds) {
       auto *B = block(Id);
@@ -5005,13 +5069,24 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
           B->isFunctionEntry(Func.Entry))
         continue;
       auto Second = guardRead(*B);
-      if (!Second)
+      if (!Second || Second->Pointer->isConst())
         continue;
+      if (Second->Compared) {
+        // A published self-link may be checked by WARN_ON(*link != link).
+        // Forwarding the prior store would erase the fault and continuation.
+        if (Kind == unsigned(Intrinsic::X86LinuxWarn) &&
+            Second->Pointer->Size == Second->Compared->Size &&
+            *Second->Compared == *Second->Pointer &&
+            Second->Load->Output.Size == getTargetRegInfo(TheArch).PointerSize)
+          Second->Load->SourceObservedLoad = true;
+        continue;
+      }
       auto *P = block(B->Preds.front());
       if (!P || P == B)
         continue;
       auto First = guardRead(*P);
-      if (!First || First->Load->Addr == Second->Load->Addr ||
+      if (!First || First->Compared ||
+          First->Load->Addr == Second->Load->Addr ||
           First->Load->Output.Size != Second->Load->Output.Size ||
           First->Pointer->Size != Second->Pointer->Size ||
           First->Displacement != Second->Displacement ||

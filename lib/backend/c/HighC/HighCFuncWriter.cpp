@@ -54,7 +54,6 @@
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/MedCallConvention.h"
-#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -7049,10 +7048,12 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     MemoryIdentifiers.allocate(Param.Name);
   for (const auto &Local : Func.Locals)
     MemoryIdentifiers.allocate(Local.Name);
+  bool UsesEntryStack = false;
   HighExprSet MemorySeen;
   std::function<void(const ExprPtr &)> ReserveNames = [&](const ExprPtr &E) {
     if (!E || !MemorySeen.insert(E.get()).second)
       return;
+    UsesEntryStack |= E->Kind == ExprKind::IncomingStack;
     if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
       if (E->Type && Opts.VariableTypes && !Opts.VariableTypes->Locals.empty())
         SourceLocalClasses[{Func.Entry, highSourceVariableId(E->Var)}] |=
@@ -7584,9 +7585,8 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     if (!TargetFeatures.empty())
       OS << "__attribute__((target(\"" << TargetFeatures << "\")))\n";
 
-    const bool EntryStack = Opts.TheArch == Arch::X86 && Opts.Image &&
-                            Func.Name == "entry_SYSENTER_32" &&
-                            isI386LinuxSysenter(*Opts.Image, Func.Entry);
+    const bool EntryStack = UsesEntryStack && (Opts.TheArch == Arch::X86 ||
+                                               Opts.TheArch == Arch::X64);
     const bool NativeEntry =
         Func.UsesNativeVariadicStack && Opts.TheArch == Arch::AArch64;
     if (NativeEntry || EntryStack)

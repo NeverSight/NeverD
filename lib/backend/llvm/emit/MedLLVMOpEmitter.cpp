@@ -252,6 +252,21 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return GetInput(Idx);
   };
 
+  auto UnsignedBounds = [&]() {
+    if (PreserveUnknownSourceValues && Img && CurMedFunc)
+      if (auto Side = x86LinuxEntryStackBound(*Img, *CurMedFunc, Op)) {
+        CurFunc->addFnAttr(llvm::Attribute::NoInline);
+        auto *Slot = Builder.CreateIntrinsic(
+            llvm::Intrinsic::addressofreturnaddress, {Builder.getPtrTy()}, {});
+        auto *SP =
+            Builder.CreatePtrToInt(Slot, sizeToType(Op.Inputs[*Side].Size));
+        auto *Arg = GetRelocatableIdentityInput(1 - *Side);
+        return *Side ? std::make_pair(Arg, SP) : std::make_pair(SP, Arg);
+      }
+    return std::make_pair(GetRelocatableIdentityInput(0),
+                          GetRelocatableIdentityInput(1));
+  };
+
   auto Coerce = [&](llvm::Value *A,
                     llvm::Value *B) -> std::pair<llvm::Value *, llvm::Value *> {
     if (A->getType() == B->getType())
@@ -637,8 +652,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     break;
   }
   case NdOp::INT_LESS: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
+    auto [A, B] = UnsignedBounds();
+    auto [L, R] = Coerce(A, B);
     Result = Builder.CreateZExt(Builder.CreateICmpULT(L, R, "ult"),
                                 llvm::Type::getInt8Ty(*Ctx));
     break;
@@ -651,8 +666,8 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     break;
   }
   case NdOp::INT_LESSEQUAL: {
-    auto [L, R] =
-        Coerce(GetRelocatableIdentityInput(0), GetRelocatableIdentityInput(1));
+    auto [A, B] = UnsignedBounds();
+    auto [L, R] = Coerce(A, B);
     Result = Builder.CreateZExt(Builder.CreateICmpULE(L, R, "ule"),
                                 llvm::Type::getInt8Ty(*Ctx));
     break;

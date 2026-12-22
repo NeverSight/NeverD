@@ -19672,6 +19672,17 @@ that keep their operands on the operation. For a two-word sequence lock,
 preserve each actual sequence read as one volatile word through both
 named storage and LLVM's byte image. A check after a traversal must see
 a possible change; neither duplicate the read nor split it into bytes.
+For a reader without a lock call, require both a PAUSE loop and a
+second edge that compares a fresh read of the same global word with
+the polled SSA value. A WARN checking a pointer against its own
+pointer-sized contents also observes the reload: a preceding store
+must not let the C compiler remove the warning and its continuation.
+
+An unsigned range check may compare a full-width incoming argument
+directly with the original x86 Linux call-entry SP. Use the address
+of the return slot and keep that function out of line. An adjusted
+SP, a hardware stack switch and a reconstructed local array do not
+establish this bound.
 
 In i386 `d_walk`, both the parent and child visitor calls under the
 dentry lock pass data in EAX and the current dentry in EDX. Distinguish

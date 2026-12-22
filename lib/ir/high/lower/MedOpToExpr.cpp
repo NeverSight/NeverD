@@ -261,6 +261,16 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       if ((Op.Opcode == NdOp::INT_AND || Op.Opcode == NdOp::INT_OR) &&
           Op.Inputs[0] == Op.Inputs[1])
         return medvarToExpr(Op.Inputs[0]);
+      if ((Op.Opcode == NdOp::INT_LESS || Op.Opcode == NdOp::INT_LESSEQUAL) &&
+          Image && CurMed)
+        if (auto Side = x86LinuxEntryStackBound(*Image, *CurMed, Op)) {
+          auto SP = std::make_shared<HighExpr>();
+          SP->Kind = ExprKind::IncomingStack;
+          SP->Type = NdType::makeInt(Op.Inputs[*Side].Size, false);
+          auto Arg = medvarToExpr(Op.Inputs[1 - *Side]);
+          return *Side ? HighExpr::makeBinop(Op.Opcode, Arg, SP)
+                       : HighExpr::makeBinop(Op.Opcode, SP, Arg);
+        }
       ExprPtr Left = medvarToExpr(Op.Inputs[0]);
       ExprPtr Right = medvarToExpr(Op.Inputs[1]);
       // `setcc al` after `xor eax, eax` merges its byte into a register
