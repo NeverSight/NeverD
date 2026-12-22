@@ -1085,6 +1085,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>新しいチャットに引用</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>選択したテキストだけを未送信の下書きに入れます。添付ファイル、推論、操作、権限はコピーしません。</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>下書きは作成されませんでした。チャットの処理終了後にプレビューを開き直してください。</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>下書きのプレビュー · %1 件のメッセージを省略</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>下書きを作成</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>返信を省略しました・原文を確認してください</translation>
     </message>

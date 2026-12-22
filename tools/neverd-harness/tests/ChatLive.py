@@ -109,6 +109,40 @@ def effort_bands(service, levels):
     )
 
 
+def evidence_scope(gate):
+    """Identity of one observed contract, not a model or provider default."""
+    if not gate or not gate["passed"]:
+        return None
+    return dict(
+        contract=CONTRACT,
+        build=gate["build"],
+        service=gate["service"],
+        protocol=gate["protocol"],
+        endpoint=gate["route"],
+        alias=gate["model"],
+        revision=gate["reportedModelHashes"][0],
+        tools=False,  # measured_post requires a numeric zero on every POST
+        effort=gate["effort"],
+        context=WINDOW,
+        timeoutSeconds=TIMEOUT,
+        maxFollowups=MAX_FOLLOWUPS,
+        outputCaps={case: budget(case)[0] for case in CASES},
+    )
+
+
+def matches_scope(samples, target, build):
+    """Require a fresh, exact deployment description before reusing evidence."""
+    if len(samples) != len(CASES) or not isinstance(target, dict) or target.get("build") != build:
+        return False
+    # Compare typed JSON, not Python's equality between False and zero.
+    wanted = json.dumps(target, sort_keys=True)
+    return any(
+        item["evidenceScope"] is not None
+        and json.dumps(item["evidenceScope"], sort_keys=True) == wanted
+        for item in capabilities(samples)
+    )
+
+
 def capabilities(samples=()):
     # Each supplied file is a campaign. Never pool missing cases from
     # different runs, models, routes or builds to qualify a capability.
@@ -127,6 +161,7 @@ def capabilities(samples=()):
             # configured IDs as independent models or share their gates.
             revision = gate["reportedModelHashes"][0] if gate and gate["passed"] else None
             yield dict(
+                evidenceScope=evidence_scope(gate),
                 revisionGroup=f"{service}:{revision}" if revision else None,
                 service=service,
                 contract=CONTRACT,
@@ -1477,6 +1512,11 @@ def main():
         action="store_true",
         help="review matched cold input receipts offline; never send requests",
     )
+    parser.add_argument(
+        "--verify-scope",
+        type=Path,
+        help="offline: match a current deployment JSON against one text-only campaign and this CLI",
+    )
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--report", type=Path)
     parser.add_argument(
@@ -1488,6 +1528,8 @@ def main():
         "--usd-per-million", type=float, nargs=3, metavar=("CACHED", "UNCACHED", "OUTPUT")
     )
     args = parser.parse_args()
+    if args.verify_scope and not (args.capabilities and args.samples):
+        parser.error("--verify-scope requires --capabilities and --samples")
     if args.workspace_recovery and (not args.live or args.report):
         parser.error("--workspace-recovery requires --live and --samples, without --report")
     if args.calibration:
@@ -1502,6 +1544,11 @@ def main():
             if args.samples
             else []
         )
+        if args.verify_scope:
+            target = json.loads(args.verify_scope.read_bytes())
+            matched = matches_scope(rows, target, hashlib.sha256(args.cli.read_bytes()).hexdigest())
+            print(json.dumps(dict(evidence="verified" if matched else "unknown")))
+            return 0 if matched else 1
         print(json.dumps(list(capabilities(rows)), indent=2))
         return 0
     cli = args.cli.resolve()

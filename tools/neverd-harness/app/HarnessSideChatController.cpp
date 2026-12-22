@@ -400,6 +400,82 @@ QVariantMap HarnessController::branchHistory(const QString &id, bool side,
           {"excerpt", kept.last().toObject()["text"].toString().left(160)}};
 }
 
+QVariantMap HarnessController::previewPublicDraft(bool side) {
+  const auto *chat = side ? sideChat() : nullptr;
+  if (!findProject(ActiveId) || (side && !chat) ||
+      !WorkbenchAttachment.isEmpty() || reviewBusy() ||
+      sessionBusy(activeSession(), true) ||
+      !(chat ? chat->contextUsage() : contextUsage())
+           .value("textOnlyHistory")
+           .toBool())
+    return {};
+  const auto source =
+      chat ? chat->transcript() : activeConversation()["messages"].toArray();
+  QJsonArray choices;
+  QSet<QString> seen;
+  for (const auto &entry : source) {
+    const auto m = entry.toObject();
+    const auto id = m["id"].toString();
+    auto text = m["text"].toString();
+    if (id.isEmpty() || text.trimmed().isEmpty() || m["inherited"].toBool() ||
+        !m["objectId"].toString().isEmpty() ||
+        !m["goalId"].toString().isEmpty() ||
+        !((m["role"] == "user" && m["status"] == "saved") ||
+          (m["role"] == "assistant" && m["status"] == "succeeded")))
+      continue;
+    if (seen.contains(id))
+      return {};
+    seen.insert(id);
+    // Never seed a command, execution record, or provider history.
+    choices.append(QJsonObject{{"id", id},
+                               {"role", m["role"]},
+                               {"quote", "> " + text.replace("\n", "\n> ")}});
+  }
+  const auto stamp =
+      QJsonDocument(QJsonArray{ActiveId, activeSession().Id, side,
+                               chat ? chat->id() : QString{},
+                               Profile.identity(), source.size(), choices})
+          .toJson(QJsonDocument::Compact);
+  return {{"revision",
+           QString::fromLatin1(
+               QCryptographicHash::hash(stamp, QCryptographicHash::Sha256)
+                   .toHex())},
+          {"total", source.size()},
+          {"choices", choices.toVariantList()}};
+}
+
+bool HarnessController::createPublicDraft(bool side,
+                                          const QVariantMap &selection) {
+  // Re-read on confirmation. Only selectors cross back from the preview;
+  // the client cannot inject draft text, change source or reorder history.
+  const auto request = QJsonObject::fromVariantMap(selection);
+  const auto ids = request["ids"].toArray();
+  if (request.size() != 2 || ids.isEmpty())
+    return false;
+  const auto preview = previewPublicDraft(side);
+  if (preview.isEmpty() ||
+      request["revision"] != preview["revision"].toString())
+    return false;
+  QSet<QString> selected;
+  for (const auto &id : ids)
+    selected.insert(id.toString());
+  QStringList quotes;
+  for (const auto &v : preview["choices"].toList()) {
+    const auto item = v.toMap();
+    if (selected.contains(item["id"].toString()))
+      quotes.append(item["quote"].toString());
+  }
+  if (quotes.size() != ids.size())
+    return false;
+  const QJsonObject seed{{"draft", quotes.join("\n\n")}};
+  if (!side)
+    return createSessionWithHistory(ActiveId, seed, {});
+  if (!createBranch(*findProject(ActiveId), seed, {}, true))
+    return false;
+  emit sideChatOpened();
+  return true;
+}
+
 QVariantMap HarnessController::previewBranch(const QString &id, bool side) {
   QJsonArray kept;
   return branchHistory(id, side, kept);
