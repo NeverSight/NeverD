@@ -7416,6 +7416,43 @@ TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
   Has("small", "    return (uint32_t)(local_9 + 1);\n");
 }
 
+// A function that widens its result by the sign of a narrower value gives
+// back the whole register, which its heading declares: a caller that reads
+// the upper half reads the sign, as C converts `int32_t` to `int64_t`. One
+// that gives back the low half alone, which the machine zero-extends,
+// keeps the narrow unsigned type.
+//   widened: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp);
+//            mov -4(%rbp), %eax; cltq; pop %rbp; ret
+//   low:     endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -4(%rbp);
+//            mov -4(%rbp), %eax; pop %rbp; ret
+TEST(FastDecompile, AResultWidenedByItsSignIsDeclaredWhole) {
+  static constexpr uint8_t Code[] = {
+      0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0x8b,
+      0x45, 0xfc, 0x48, 0x98, 0x5d, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+      0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xf3, 0x0f, 0x1e, 0xfa,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xfc, 0x8b, 0x45, 0xfc, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "widened"}, {0x401020, "low"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("widened", "int64_t widened(int32_t local_c /* rdi */)\n");
+  Has("widened", "    return (int32_t)local_c;\n");
+  Has("low", "uint32_t low(uint32_t local_c /* rdi */)\n");
+  Has("low", "    return local_c;\n");
+}
+
 // A routine of the library declares some of its parameters pointers: a
 // pointer read from memory is passed to one as a pointer read, as C passes
 // a pointer field, `strcmp(local_10, *(void **)local_18)`. A number the

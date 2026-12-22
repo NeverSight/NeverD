@@ -13,15 +13,18 @@
 #include <utility>
 
 namespace neverd::harness {
-namespace {
 // Exclude quantities, approximations, leading zero identifiers and prose.
 // An unrecognized spelling is not a conflicting integer.
-bool integer(const QString &text, int &value) {
+bool ReadCheck::integer(const QString &text, int &value) {
   bool ok = false;
   value = text.toInt(&ok);
   return ok && text == QString::number(value);
 }
-} // namespace
+bool ReadCheck::token(const QString &text) {
+  static const QRegularExpression pattern(
+      R"(\A[\p{L}\p{N}][\p{L}\p{N}_.-]*\z)");
+  return pattern.match(text).hasMatch();
+}
 
 std::unique_ptr<ReadCheck> ReadCheck::parse(QStringView prompt) {
   // Match the entire request. A keyword in a quotation, an extra filter,
@@ -85,12 +88,11 @@ bool ReadCheck::readObject(const QString &text) {
   // contradiction. Arbitrary prose or a refusal is not.
   if (!selected->is_string())
     return false;
-  static const QRegularExpression token(R"(\A[\p{L}\p{N}][\p{L}\p{N}_.-]*\z)");
   for (const auto &entry : object) {
     if (!entry.is_string())
       continue;
     const auto value = QString::fromStdString(entry.get<std::string>());
-    if (token.match(value).hasMatch())
+    if (token(value))
       Alternatives.insert(value);
   }
   Expected = QString::fromStdString(selected->get<std::string>());
@@ -104,11 +106,14 @@ bool ReadCheck::observe(const QString &id, const QString &path,
     return false;
   Calls.insert(id);
   Paths.insert(path);
+  if (!Column.isEmpty())
+    return observeTable(text);
   const auto body = text.trimmed();
   try {
     if (Op == Operation::Key && body.startsWith(u'{'))
       return readObject(body);
-    if (Op != Operation::Key && body.startsWith(u'[')) {
+    if (Op != Operation::Key && Op != Operation::Previous &&
+        body.startsWith(u'[')) {
       const auto data = parseUniqueJson(body);
       if (!data.is_array() || data.empty())
         return false;
@@ -117,7 +122,8 @@ bool ReadCheck::observe(const QString &id, const QString &path,
         if (!v.is_number_integer() ||
             !integer(QString::fromStdString(v.dump()), n))
           return false;
-        Values.append(n);
+        if (matches(n))
+          Values.append(n);
       }
       return aggregate();
     }
@@ -131,7 +137,8 @@ bool ReadCheck::observe(const QString &id, const QString &path,
     const auto line = lines[i].trimmed();
     int value;
     if (Op != Operation::Key && integer(line, value)) {
-      Values.append(value);
+      if (matches(value))
+        Values.append(value);
       continue;
     }
     // A malformed or out-of-range number must not become a link just
@@ -139,7 +146,8 @@ bool ReadCheck::observe(const QString &id, const QString &path,
     static const QRegularExpression reference(
         R"(\A[\p{L}_][\p{L}\p{N}_./-]*\z)");
     if (!Follow || i + 1 != lines.size() || !reference.match(line).hasMatch() ||
-        (Op == Operation::Key && lines.size() != 1))
+        ((Op == Operation::Key || Op == Operation::Previous) &&
+         lines.size() != 1))
       return false;
     Next = line;
     return true;
@@ -162,6 +170,7 @@ bool ReadCheck::aggregate() {
     value = *std::max_element(Values.cbegin(), Values.cend());
     break;
   case Operation::Sum:
+    value = Offset;
     for (const auto n : std::as_const(Values))
       if (qAddOverflow(value, qint64(n), &value))
         return false;
@@ -175,6 +184,14 @@ bool ReadCheck::aggregate() {
     value = center / 2;
     break;
   }
+  case Operation::Previous:
+    if (Values.size() != 1 ||
+        qAddOverflow(Offset, (Subtract ? -1LL : 1LL) * Values.first(), &value))
+      return false;
+    break;
+  case Operation::Order:
+  case Operation::Lookup:
+  case Operation::Rank:
   case Operation::Key:
     return false;
   }
@@ -188,6 +205,18 @@ ReadCheck::Verdict ReadCheck::check(const QString &answer) const {
     return Verdict::Unknown;
   if (Expected == text)
     return Verdict::Match;
+  if (Op == Operation::Order) {
+    // For a list, prove that it really is a permutation before comparing
+    // its order. A partial list or a change of format is not a contradiction.
+    auto items = text.split(u',');
+    if (items.size() != Alternatives.size())
+      return Verdict::Unknown;
+    for (auto &item : items)
+      item = item.trimmed();
+    if (QSet<QString>(items.begin(), items.end()) != Alternatives)
+      return Verdict::Unknown;
+    return items.join(u',') == Expected ? Verdict::Match : Verdict::Conflict;
+  }
   if (!Alternatives.isEmpty())
     return Alternatives.contains(text) ? Verdict::Conflict : Verdict::Unknown;
   bool ok = false;

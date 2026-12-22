@@ -6,6 +6,7 @@
 #include "ChatDelivery.h"
 
 #include "AnswerSchema.h"
+#include "CsvRows.h"
 #include "UniqueJson.h"
 
 #include <QJsonDocument>
@@ -27,53 +28,6 @@ QString string(const Json &v) {
   return QString::fromStdString(v.get<std::string>());
 }
 
-// RFC-style headerless records. Keep cell contents verbatim, including
-// doubled quotes and embedded line breaks. Never pad or discard a column.
-bool csv(QStringView text, int width, QJsonArray &rows) {
-  QJsonArray row;
-  QString cell;
-  bool quoted = false, closed = false;
-  for (qsizetype i = 0; i < text.size(); ++i) {
-    const auto c = text[i];
-    if (quoted) {
-      if (c != u'"')
-        cell += c;
-      else if (i + 1 < text.size() && text[i + 1] == u'"') {
-        cell += c;
-        ++i;
-      } else {
-        quoted = false;
-        closed = true;
-      }
-    } else if (c == u',' || c == u'\n' || c == u'\r') {
-      row.append(cell);
-      cell.clear();
-      closed = false;
-      if (c == u',')
-        continue;
-      if (c == u'\r' && (++i == text.size() || text[i] != u'\n'))
-        return false;
-      if (row.size() != width)
-        return false;
-      rows.append(row);
-      row = {};
-    } else if (closed || (c == u'"' && !cell.isEmpty()))
-      return false;
-    else if (c == u'"')
-      quoted = true;
-    else
-      cell += c;
-  }
-  if (quoted)
-    return false;
-  if (!text.endsWith(u'\n')) {
-    row.append(cell);
-    if (row.size() != width)
-      return false;
-    rows.append(row);
-  }
-  return !rows.isEmpty();
-}
 } // namespace
 
 std::optional<ChatDelivery> ChatDelivery::parse(QStringView prompt) {
@@ -176,7 +130,7 @@ bool ChatDelivery::accepts(const QString &text) const {
     }
   } else {
     if (Format == Kind::Csv) {
-      if (!csv(text, Columns, values))
+      if (!parseCsvRows(text, values, Columns))
         return false;
     } else {
       auto fields = text.split(Separator);

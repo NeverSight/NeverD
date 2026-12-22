@@ -92,6 +92,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Cuatro rondas y 256 intentos: mantener desactivada la opción.** Las respuestas visibles correctas pasaron de 114/128 a 118/128 y los aciertos estrictos de 112/128 a 115/128. De 52 comprobaciones locales, 51 coincidieron y una no fue concluyente. No se corrigió ninguna respuesta real, así que no cabe atribuir la mejora a la revisión. Se perdieron siete aciertos de referencia. Faltaron datos de consumo en un intento de referencia. En los 127 pares completos, el P90 aumentó un 3,66 % y el consumo de tokens un 0,47 %.
 
+**Cálculos entre turnos y tablas (desactivados por defecto).** [`--relational-read-study`](../../tools/neverd-harness/README.md#checking-follow-ups-filters-order-and-lookups) compara la lectura secuencial sola con la misma lectura más comprobaciones locales de operaciones sobre la última respuesta visible, agregaciones condicionales, orden numérico y correspondencias únicas entre columnas. La respuesta anterior es un operando, no una prueba. Ante empates, coincidencias ambiguas, enlaces ausentes o peticiones imprecisas, se mantiene la respuesta original. Solo una contradicción demostrada permite una revisión de pago sin herramientas. El modelo no tiene que generar datos de verificación adicionales.
+
+**Cuatro rondas y 256 intentos: mantener desactivada la opción.** Las respuestas visibles correctas pasaron de 102/128 a 110/128 y los aciertos estrictos de 102/128 a 106/128, pero se perdieron cinco aciertos de referencia. Ninguna respuesta real pasó a revisión, por lo que la mejora no puede atribuirse a correcciones. Faltaron datos de consumo en un intento de referencia. En los 127 pares completos, el P90 aumentó un 1,98 % y el consumo de tokens un 1,84 %.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

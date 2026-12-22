@@ -12,6 +12,7 @@ add_neverd_component_library(NeverDFast
   FastPrint.cpp
   FastRegisters.cpp
   FastStructure.cpp
+  FastTextStore.cpp
   FastValue.cpp
   AArch64/FastAArch64Intrinsics.cpp
   AArch64/FastAArch64JumpTables.cpp

@@ -92,6 +92,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Vier Runden, 256 Versuche: deaktiviert lassen.** Richtige sichtbare Antworten stiegen von 114/128 auf 118/128, bestandene strenge Prüfungen von 112/128 auf 115/128. Von 52 lokalen Prüfungen ergaben 51 eine Übereinstimmung, eine blieb offen. Keine Live-Antwort wurde korrigiert. Der Zuwachs ist also nicht der Nachprüfung zuzuschreiben. Sieben zuvor richtige Antworten gingen verloren. Für einen Referenzversuch fehlten Verbrauchsdaten. Bei 127 vollständigen Paaren stiegen die P90-Latenz um 3,66 % und der Tokenverbrauch um 0,47 %.
 
+**Folgerechnungen und Tabellen (standardmäßig aus).** [`--relational-read-study`](../../tools/neverd-harness/README.md#checking-follow-ups-filters-order-and-lookups) vergleicht das sequenzielle Lesen allein mit einer zusätzlichen lokalen Prüfung von Rechnungen mit der letzten angezeigten Antwort, bedingten Aggregaten, numerischen Sortierungen und eindeutigen Zuordnungen zwischen Spalten. Die vorige Antwort ist ein Operand, kein Beweis. Bei Gleichstand, Mehrdeutigkeit, fehlendem Verweis oder unklarer Aufgabe bleibt die Antwort unverändert. Nur ein nachgewiesener Widerspruch erlaubt eine einzige kostenpflichtige Nachprüfung ohne Werkzeuge. Das Modell muss keine zusätzlichen Prüfdaten liefern.
+
+**Vier Runden, 256 Versuche: deaktiviert lassen.** Richtige sichtbare Antworten stiegen von 102/128 auf 110/128, bestandene strenge Prüfungen von 102/128 auf 106/128. Fünf zuvor richtige Antworten gingen verloren. Es gab keine Live-Nachprüfung, der Zuwachs ist also nicht auf Korrekturen zurückzuführen. Für einen Referenzversuch fehlten Verbrauchsdaten. Bei 127 vollständigen Paaren stiegen die P90-Latenz um 1,98 % und der Tokenverbrauch um 1,84 %.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

@@ -90,6 +90,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds, 256 attempts: keep off.** Visible answers correct rose from 114/128 to 118/128 and strict passes from 112/128 to 115/128. Of 52 local checks, 51 matched and one was inconclusive. No live reply was corrected, so the gain cannot be credited to rechecking. Seven previously correct answers were lost. One baseline turn lacked usage; across 127 metered pairs, P90 rose 3.66% and tokens rose 0.47%.
 
+**Follow-ups and tables (off by default).** [`--relational-read-study`](../tools/neverd-harness/README.md#checking-follow-ups-filters-order-and-lookups) compares serial reads alone against the same reader with local checks for arithmetic on the last displayed answer, conditional aggregates, numeric ordering and unique column lookups. A previous answer is an operand, not proof. A tie, ambiguous mapping, missing link or unsupported request leaves the reply unchanged. Only a proven conflict permits one paid, tool-free recheck. The model need not supply a verification packet.
+
+**Four rounds, 256 attempts: keep off.** Correct visible answers rose from 102/128 to 110/128 and strict passes from 102/128 to 106/128, but five previously correct answers were lost. No live recheck occurred, so the gain cannot be attributed to correction. One baseline turn lacked usage. Across 127 metered pairs, P90 rose 1.98% and tokens rose 1.84%.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing
