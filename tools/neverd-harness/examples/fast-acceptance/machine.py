@@ -143,39 +143,54 @@ def command(args, root):
     return run.stdout
 
 
-def build(tools, source, root, arch, entry, opt):
-    (root / "program.c").write_text(source)
+def build(tools, source, root, arch, entry, opt, *, compile_flags=(), link_flags=()):
+    # A Path names a trusted in-tree source. Otherwise compile the generated C.
+    if not isinstance(source, Path):
+        (root / "program.c").write_text(source)
+        source = "program.c"
     command(
         [
             tools["cc"],
             *flags(arch),
             *STRICT,
+            *compile_flags,
             "-fwrapv",
             "-fno-strict-aliasing",
             "-" + opt,
             "-c",
-            "program.c",
+            str(source),
             "-o",
             "program.o",
         ],
         root,
     )
     command(
-        [tools["ld"], "-static", "--entry", entry, "program.o", "-o", "program.elf"],
+        [
+            tools["ld"],
+            "-static",
+            *link_flags,
+            "--entry",
+            entry,
+            "program.o",
+            "-o",
+            "program.elf",
+        ],
         root,
     )
     return root / "program.elf"
 
 
-def adapter(entries, target):
-    # Calls on the rewritten side stay on that side, including nested calls.
+def adapter(entries, target, *, declarations="", cases=""):
+    # Nested calls stay on the rewritten side unless the fixture explicitly
+    # binds a sibling at an ABI boundary (see records.py).
     arguments = ", ".join(f"slots[{i}]" for i in range(target.slots))
     dispatch = "\n".join(
         f"    case {pc}ULL: result = def_{pc:x}({arguments}, zeros); break;"
         for pc in entries
     )
     return (
-        """
+        declarations
+        + """
 uint64_t BASE_;
 int has_result_, wide_result_;
 void *memset(void *p, int c, __SIZE_TYPE__ size) {
@@ -190,6 +205,7 @@ uint64_t call_machine_(uint64_t pc, uint64_t *slots) {
     uint64_t result;
     switch (pc) {
 """
+        + cases
         + dispatch
         + """
     default: __builtin_trap();

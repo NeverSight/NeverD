@@ -16,6 +16,7 @@ import contract as k
 import fast_text_check as fast
 import machine
 import probes
+import records
 
 HERE = Path(__file__).resolve().parent
 PRIMARY = {
@@ -52,16 +53,22 @@ def executable(name):
 def image(spec):
     tools, directory, family, arch, opt, seed = spec
     tag = f"{family}-{arch}-{opt}"
-    text = (
-        "typedef unsigned long long u64;\n"
-        "#define FN __attribute__((noinline, used)) u64\n"
-        f"#define RATE {seed * 2 + 3}ULL\n"
-        + (HERE / "cases" / (family + ".c")).read_text()
-    )
-    names = re.findall(r"^FN (\w+)\(", text, re.M)
     with tempfile.TemporaryDirectory(prefix="nd-owned-") as tmp:
         root = Path(tmp)
-        elf = machine.build(tools, text, root, arch, names[0], opt)
+        if family == "records":
+            path = HERE.parents[3] / "unittests/lift/x86_64/test_debug_records.c"
+            text = path.read_text()
+            names = [*records.SUBJECTS, records.LEAF]
+            elf = records.build_fixture(tools, path, root, arch, opt)
+        else:
+            text = (
+                "typedef unsigned long long u64;\n"
+                "#define FN __attribute__((noinline, used)) u64\n"
+                f"#define RATE {seed * 2 + 3}ULL\n"
+                + (HERE / "cases" / (family + ".c")).read_text()
+            )
+            names = re.findall(r"^FN (\w+)\(", text, re.M)
+            elf = machine.build(tools, text, root, arch, names[0], opt)
         functions = machine.Fixture(elf, arch).functions
         machine.require(
             sorted(functions.values()) == sorted(names), "Lost fixture function: " + tag
@@ -123,6 +130,51 @@ def make_batch(project, filename, suites, tools, script, nonce):
             )
         )
         print(filename, item, len(images), "ELFs;", checks, flush=True)
+    manifest(project, filename, items, TASK)
+    return nonce
+
+
+def make_records(project, tools, script, nonce):
+    """Use only original listings of the in-tree record fixture."""
+    relative = Path("inputs/records")
+    directory = project / relative
+    directory.mkdir(parents=True)
+    variants = [
+        ("x86_64", "O0"),
+        ("riscv64", "O0"),
+        ("aarch64", "O1"),
+        ("riscv64", "O1"),
+        ("aarch64", "O2"),
+        ("riscv64", "O2"),
+    ]
+    images = [
+        image((tools, directory, "records", arch, opt, nonce + i))
+        for i, (arch, opt) in enumerate(variants)
+    ]
+    item = "word-copies"
+    k.save(
+        directory / "job.json",
+        dict(
+            item=item,
+            profile="records",
+            images=images,
+            initial=script.code[k.ITEMS[item]],
+        ),
+    )
+    checks = records.counts(len(images))
+    manifest(
+        project,
+        "records.json",
+        [dict(id=item, input=relative.as_posix(), expert=EXPERTS[item], checks=checks)],
+        TASK + "\nA typed pointer expression can also be a complete frame address "
+        "token (such as &local_40) in pointers. Match the entire token. A lost "
+        "call argument is a Fast producer issue: never invent arguments or change "
+        "the checker.",
+    )
+    print("records.json", item, len(images), "ELFs;", checks, flush=True)
+
+
+def manifest(project, filename, items, task):
     k.save(
         project / filename,
         dict(
@@ -133,17 +185,24 @@ def make_batch(project, filename, suites, tools, script, nonce):
             runner="runner.py",
             checker="checker.py",
             updater="update.py",
-            task=TASK,
+            task=task,
             items=items,
         ),
     )
-    return nonce
 
 
 def install(project, tools):
     impl = project / "impl"
     impl.mkdir()
-    for name in ("contract", "machine", "probes", "runner", "checker", "update"):
+    for name in (
+        "contract",
+        "machine",
+        "probes",
+        "records",
+        "runner",
+        "checker",
+        "update",
+    ):
         shutil.copyfile(HERE / f"{name}.py", impl / f"{name}.py")
     shutil.copyfile(fast.__file__, impl / k.SCRIPT)
     k.save(
@@ -170,7 +229,13 @@ def main():
     parser.add_argument("--ld", default="ld.lld")
     parser.add_argument("--guest", default="neverd-harness-python")
     parser.add_argument("--nonce", type=int, default=101)
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--records",
+        action="store_true",
+        help="Gate the real struct-return and list traversal fixture only.",
+    )
+    modes.add_argument(
         "--combined",
         action="store_true",
         help="Gate one release on every family instead of reserving two holdouts.",
@@ -187,6 +252,9 @@ def main():
     (project / "seed").mkdir()
     (project / "seed" / k.SCRIPT).write_text(seed)
     install(project, tools)
+    if args.records:
+        make_records(project, tools, script, args.nonce)
+        return
     if args.combined:
         families = {item: PRIMARY[item] + FRESH[item] + POST[item] for item in EXPERTS}
         make_batch(project, "all.json", families, tools, script, args.nonce)

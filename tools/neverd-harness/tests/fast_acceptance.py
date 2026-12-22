@@ -99,6 +99,28 @@ class FastAcceptance(unittest.TestCase):
             else:
                 self.assertEqual(counts["abi"], 10)
 
+    def test_original_record_calls_and_machine_returns(self):
+        # Use the unchanged in-tree C fixture. Its aggregate constructor
+        # returns the payload in the second register on all three targets.
+        prepare.make_records(
+            self.project,
+            self.tools,
+            contract.Script(self.reference, self.reference),
+            703,
+        )
+        (item,) = contract.load(self.project / "records.json")["items"]
+        source = self.project / item["input"]
+        job = contract.load(source / "job.json")
+        self.assertEqual({row["arch"] for row in job["images"]}, set(machine.TARGETS))
+        out = self.project / "checked-records"
+        out.mkdir()
+        self.invoke("runner", source, self.chain, out)
+        receipt = json.loads(self.invoke("checker", source, out))
+        self.assertEqual(receipt, item["checks"])
+        self.assertEqual(
+            receipt, dict(types=6, listings=12, functions=18, machine=576, calls=576)
+        )
+
     def test_loop_preserves_record_pointer_in_word(self):
         source, out, job = self.cases["word-copies"]
         rows = [d for d in job["images"] if d["id"].startswith("stocktake-")]

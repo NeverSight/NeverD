@@ -64,6 +64,9 @@ def run(source, chain, out, changes, job):
         rows[tag] = dict(sha256=k.digest(c.encode()), status=status, audit=audit)
 
     result = dict(script_sha256=k.digest(script.text().encode()), images=rows)
+    if job.get("profile") == "records":
+        k.save(out / "results.json", result)
+        return
     if job["item"] == "word-copies":
         result["copies"] = guest(
             "word_copies", [r[1:] for r in probes.BOUNDARY + probes.COPIES]

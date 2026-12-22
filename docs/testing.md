@@ -17091,7 +17091,17 @@ whole register and reads the low bytes of it. A parameter the heading names as
 the frame slot the function keeps it in, with its register after the name, is
 that slot of the rewrite's frame, given the register's value before the body
 runs. A parameter the heading declares a pointer is a variable of that
-type, so the rewrite computes on it as C does.
+type, so the rewrite computes on it as C does. A direct copy of a frame
+address into a known integer word needs an explicit conversion. Neither
+a pointer destination nor arithmetic on the pointer warrants that cast.
+
+The [Harness record batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-a-real-aggregate-return)
+checks the unmodified `test_debug_records.c` fixture on three target
+architectures. It can catch both a heading and a call losing the same
+arguments: it compares constructor visits and the return value against the
+source, not just against each other. The native Fast regression
+`FastAArch64.KeepsInputsUsedOnlyByTheObservedSecondResult` uses the same
+loop and checks both the whole listing and the bounded view.
 
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c

@@ -60,7 +60,45 @@ There are no unseen holdouts in this mode. The type and ABI probes run once
 per group, rather than once in each of three batches. Seeds are assigned in
 group order; keep the same mode and nonce to reproduce a given cohort.
 
-## What is checked
+## Check a real aggregate return
+
+In another empty project use the unchanged
+[record fixture](../../../../unittests/lift/x86_64/test_debug_records.c).
+This mode does not remove instructions, corrupt a script, fabricate a
+listing or inject a candidate. It uses the same runner, updater, publication
+and rollback rules as the batches above.
+
+```sh
+P="$HOME/nd-fast-records"
+python3 -I -B tools/neverd-harness/examples/fast-acceptance/prepare.py "$P" \
+  --records --nd "$(command -v neverd)" --guest "$(command -v neverd-harness-python)"
+neverd-harness run --project "$P" --batch records.json \
+  --attempts 6 --expert-tokens 320000 --check-timeout-ms 150000
+```
+
+Six builds cover x86-64 and RV64IM at `-O0`, and AArch64 and RV64IM at
+`-O1` and `-O2`. Each full listing must cover all four functions. The
+selected `flags_walk` listing must also pass the argument check against
+the other functions. The checker strictly compiles the full output and
+tests three rewritten functions: `flags_walk`, `flags_sum` and `flags_mode`.
+For the aggregate-return dependency `flags_make` only, both sides use
+the original leaf instructions. The rebuilt side maps those bytes alone,
+not the original loop or consumers. This tests the calling convention,
+not reconstruction of the leaf's second result.
+
+The checker compares the low 32 bits of the return, return PC, stack and
+4 KiB data page. It also computes the expected answer from the input
+independently. For count `x`, the walk must pass `(x+i, i)` to the
+constructor for `i = 0, 1, 2` and return `6*x + 15`. A call and a heading
+that both lost two arguments can agree with each other and compile but
+still fail this check. A successful receipt has `types=6`, `listings=12`,
+`functions=18`, `machine=576` execution pairs and `calls=576` checked
+constructor visits. The `typed-copies` expert may fix direct word copies,
+including typed frame addresses. The project cannot rebuild the native
+producer or invent arguments. If the producer loses them, publication
+must fail; fix and rebuild Fast, then prepare a fresh project.
+
+## What is checked in the default and combined batches
 
 - Each input group has its own stable item and expert: `typed-copies` and
   `call-layout`. A proposal is a JSON object with a single `source` string

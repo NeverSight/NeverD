@@ -13,6 +13,7 @@ import fast_text_check as fast
 import machine
 from machine import require
 import probes
+import records
 
 PROBE = """#include <stdint.h>
 typedef uint64_t word_t;
@@ -97,8 +98,8 @@ def slot_checks(cc, results):
     return count
 
 
-def listing_checks(image, full, single, entries):
-    """Valid listings plus six damaged transfers. Never accept a valid prefix."""
+def listing_checks(image, full, single, entries, *, real_only=False):
+    """Check the two original listings; also exercise damaged transfers outside records."""
     # The requested --func is the link entry, not necessarily the first
     # function in address order.
     with image.open("rb") as stream:
@@ -110,6 +111,22 @@ def listing_checks(image, full, single, entries):
         len(markers) == n >= 3 and full.rstrip().endswith("}"),
         "Incomplete Fast source.",
     )
+    if real_only:
+        functions = fast.parse(full)
+        selected = fast.parse(single)
+        require(
+            f"{n} functions, 0 left out;" in full
+            and sorted(f.addr for f in functions) == entries
+            and [f.addr for f in selected] == [entry],
+            "Incomplete record listing or selection.",
+        )
+        # Check --func against the actual callees. In isolation it has no
+        # prototype evidence and an empty call could look valid.
+        short = fast.argument_check(
+            [selected[0] if f.addr == entry else f for f in functions]
+        )
+        require(not short, f"Selected function lost arguments: {short[:2]}")
+        return 2
     last = markers[-1].start()
     opening = full.index("\n{", last)
     end = full.index("\n}\n")
@@ -151,7 +168,10 @@ def accept(source, out, job, tools):
         "Missing, duplicate or extra output.",
     )
     checks = dict(types=0, listings=0, functions=0, machine=0)
-    if job["item"] == "word-copies":
+    record_batch = job.get("profile") == "records"
+    if record_batch:
+        checks["calls"] = 0
+    elif job["item"] == "word-copies":
         checks["types"] += copy_checks(tools["cc"], results)
     evidence = []
     for d in job["images"]:
@@ -164,6 +184,7 @@ def accept(source, out, job, tools):
             (source / (tag + ".fast.c")).read_text(),
             (source / (tag + ".single.c")).read_text(),
             entries,
+            real_only=record_batch,
         )
         text = (out / (tag + ".c")).read_text()
         row = results["images"][tag]
@@ -183,15 +204,19 @@ def accept(source, out, job, tools):
             tag + ": Fast compile/arity/coverage failed: " + audit[:500],
         )
         # Compile the actual outputs with strict target types, then execute both sides.
-        record = machine.compare(tools, image, text, d["arch"], entries, d["seed"])
+        compare = records.compare if record_batch else machine.compare
+        record = compare(tools, image, text, d["arch"], entries, d["seed"])
+        if record_batch:
+            checks["calls"] += record["calls"]
         checks["types"] += 1
         checks["functions"] += record["functions"]
         checks["machine"] += record["pairs"]
         evidence.append(dict(id=tag, **record))
-    require(
-        any(row["changed_pages"] for row in evidence),
-        "No observable record write exercised.",
-    )
+    if not record_batch:
+        require(
+            any(row["changed_pages"] for row in evidence),
+            "No observable record write exercised.",
+        )
     if job["item"] == "call-slots":
         checks["abi"] = slot_checks(tools["cc"], results)
     return checks, evidence

@@ -80,7 +80,7 @@ def same_calls(original, actual, mod):
 
 
 COPY_LINE = re.compile(
-    r"^(\s*(?:(?:(?:const|volatile)\s+)*(u?int64_t|word_t|uintptr_t)\s+)?([a-zA-Z_]\w*)\s*=\s*)([a-zA-Z_]\w*)(\s*;\s*)$"
+    r"^(\s*(?:(?:(?:const|volatile)\s+)*(u?int64_t|word_t|uintptr_t)\s+)?([a-zA-Z_]\w*)\s*=\s*)([a-zA-Z_]\w*|&local_[0-9a-f]+)(\s*;\s*)$"
 )
 
 
