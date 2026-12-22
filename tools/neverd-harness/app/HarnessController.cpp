@@ -425,12 +425,10 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
     return false;
   if (QFileInfo::exists(QDir(ProjectStore::sessionDirectory(project, id))
                             .filePath("router/experts.json"))) {
-    auto *runtime = new ResearchRuntime(this);
-    if (!runtime->openConversation(project, id, error)) {
-      delete runtime;
+    if (!ensureRuntime(session)->openConversation(project, id, error)) {
+      delete Runtimes.take(session);
       return false;
     }
-    Runtimes.insert(session, runtime);
   }
   Goals.insert(session, goal);
   Conversations.insert(session, conversation);

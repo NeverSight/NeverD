@@ -79,6 +79,7 @@ bool ResearchRuntime::openConversation(const Project &project,
   ExpertInbox = inbox;
   ContextDirectory = directory;
   SessionId = session;
+  ProjectValue = project;
   SessionTotals.open(directory);
   PreviewTotals = savedPreviewTotals(directory);
   return true;
@@ -100,19 +101,24 @@ bool ResearchRuntime::recordExpert(const QJsonObject &entry, QString &error) {
   return true;
 }
 
-bool ResearchRuntime::armExpertCheck(const Project &project,
-                                     const QJsonObject &settings,
-                                     QString &error) {
+std::shared_ptr<ExpertCheck> ResearchRuntime::approveCheck(
+    const Project &project, const QJsonObject &settings, QString &error) const {
   const auto name = settings["taskName"].toString();
   if (!ProjectStore::validSubagentName(name) || Experts.contains(name) ||
       ArmedChecks.contains(name) || BusySubagents.contains(name)) {
     error = "Use a valid, idle task name without another pending check.";
-    return false;
+    return {};
   }
-  auto check = ExpertCheck::approve(project, settings, error);
+  return ExpertCheck::approve(project, settings, error);
+}
+
+bool ResearchRuntime::armExpertCheck(const Project &project,
+                                     const QJsonObject &settings,
+                                     QString &error) {
+  auto check = approveCheck(project, settings, error);
   if (!check)
     return false;
-  ArmedChecks.insert(name, std::move(check));
+  ArmedChecks.insert(settings["taskName"].toString(), std::move(check));
   emit expertChanged();
   return true;
 }
@@ -167,36 +173,21 @@ QJsonObject ResearchRuntime::expertRecord(const QString &name) const {
 
 class ResearchRuntime::ExpertJob final : public QObject {
 public:
-  ExpertJob(ResearchRuntime &owner, Task task)
+  ExpertJob(ResearchRuntime &owner, Task task,
+            std::shared_ptr<ExpertCheck> check)
       : QObject(&owner), Owner(owner), Work(std::move(task)) {
-    // Capture at admission, not when a slot becomes free. In particular
-    // never pick up a different key, project, scope or tool grant later.
-    Worker.ProjectValue = owner.ProjectValue;
-    Worker.Profile = owner.Profile;
-    Worker.Key = owner.Key;
-    Worker.McpPath = owner.McpPath;
-    Worker.WorkerPath = owner.WorkerPath;
-    Worker.SelectedId = owner.SelectedId;
-    Worker.DependencyObjects = owner.DependencyObjects;
     Worker.ContextDirectory = owner.ContextDirectory;
     Worker.SessionId = owner.SessionId;
-    Worker.SideConversation = owner.SideConversation;
-    Worker.SharedMemory = owner.SharedMemory;
-    Worker.UseMemory = owner.UseMemory;
-    Worker.UseAnalysisRole = owner.UseAnalysisRole;
-    Worker.EagerTools = owner.EagerTools;
-    Worker.ReviewAllGaps = owner.ReviewAllGaps;
     Worker.Budget = std::make_shared<RunBudget>();
     connect(&Worker, &ResearchRuntime::artifactsChanged, &owner,
             &ResearchRuntime::artifactsChanged);
     Entry = {{"task_name", Work.Name},
              {"job_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
-             {"parent_run_id", owner.RunId},
              {"background", true},
              {"active", true},
              {"attempt", 0},
              {"status", "queued"}};
-    Worker.Delivery = owner.ArmedChecks.value(Work.Name);
+    Worker.Delivery = std::move(check);
     if (Worker.Delivery) {
       const auto description = Worker.Delivery->description();
       for (auto it = description.begin(); it != description.end(); ++it)
@@ -204,6 +195,25 @@ public:
       Worker.Budget->TokenLimit = Worker.Delivery->tokenBudget();
     }
     setScope();
+  }
+
+  void inheritParent() {
+    Entry["parent_run_id"] = Owner.RunId;
+    // Capture at admission, not when a slot becomes free. In particular
+    // never pick up a different key, project, scope or tool grant later.
+    Worker.ProjectValue = Owner.ProjectValue;
+    Worker.Profile = Owner.Profile;
+    Worker.Key = Owner.Key;
+    Worker.McpPath = Owner.McpPath;
+    Worker.WorkerPath = Owner.WorkerPath;
+    Worker.SelectedId = Owner.SelectedId;
+    Worker.DependencyObjects = Owner.DependencyObjects;
+    Worker.SideConversation = Owner.SideConversation;
+    Worker.SharedMemory = Owner.SharedMemory;
+    Worker.UseMemory = Owner.UseMemory;
+    Worker.UseAnalysisRole = Owner.UseAnalysisRole;
+    Worker.EagerTools = Owner.EagerTools;
+    Worker.ReviewAllGaps = Owner.ReviewAllGaps;
   }
 
   void setScope() {
@@ -292,7 +302,7 @@ private:
                        {"result", result}},
                       error))
       return finish("failed", error);
-    if (Stopped || result["cancelled"].toBool())
+    if (Stopped || result.value("cancelled").toBool())
       return finish("cancelled");
     if (result.contains("error"))
       return finish("blocked", result["error"].toString());
@@ -303,7 +313,7 @@ private:
       note(result, key, text);
     }
     Entry["check"] = result;
-    if (result["exit_code"] == 0) {
+    if (result.value("exit_code") == 0) {
       // A model answer (including submit_result) never takes this edge.
       // Save the candidate's digest before committing. An interrupted intent
       // is not a command to re-run the script or overwrite the file on open.
@@ -361,21 +371,74 @@ private:
   }
 };
 
-void ResearchRuntime::dispatchExpert(Task task, Call call) {
-  auto *job = new ExpertJob(*this, std::move(task));
-  QString error;
+bool ResearchRuntime::enqueueExpert(ExpertJob *job, QString &error) {
   if (!recordExpert(job->Entry, error)) {
     delete job;
-    return reply(call, {{"error", error}});
+    return false;
   }
   ArmedChecks.remove(job->Work.Name);
   Experts.insert(job->Work.Name, job);
   WaitingExperts.append(job);
+  QTimer::singleShot(0, this, &ResearchRuntime::drainSubtasks);
+  emit expertChanged();
+  return true;
+}
+
+void ResearchRuntime::dispatchExpert(Task task, Call call) {
+  auto check = ArmedChecks.value(task.Name);
+  auto *job = new ExpertJob(*this, std::move(task), std::move(check));
+  job->inheritParent();
+  QString error;
+  if (!enqueueExpert(job, error))
+    return reply(call, {{"error", error}});
   // Do not attach the call's cancellation handler to this job. The foreground
   // model may close its tools immediately after reading this receipt.
   reply(call, job->Entry);
-  emit expertChanged();
-  QTimer::singleShot(0, this, &ResearchRuntime::drainSubtasks);
+}
+
+bool ResearchRuntime::startExpert(const Project &project,
+                                  const ModelProfile &profile,
+                                  const QString &key, const QString &mcp,
+                                  const QString &worker,
+                                  const QJsonObject &settings,
+                                  const QJsonArray &history, QString &error) {
+  Task task;
+  task.Name = settings["taskName"].toString();
+  task.Prompt = settings["task"].toString().trimmed();
+  task.Depth = 1;
+  if (task.Prompt.isEmpty()) {
+    error = "Provide an assignment for the expert.";
+    return false;
+  }
+  if (const auto issue = validateMember(task, true); !issue.isEmpty()) {
+    error = issue;
+    return false;
+  }
+  auto check = approveCheck(project, settings, error);
+  if (!check)
+    return false;
+
+  // A direct assignment has no parent run. Use only completed public text
+  // on first dispatch, never a stale object selection, a draft or another
+  // expert's transcript. Later assignments resume the original expert.
+  auto effective = profile;
+  if (project.Objects.isEmpty())
+    effective.OutputTokens = profile.chatOutputLimit();
+  if (!task.Resume) {
+    if (project.Objects.size() == 1)
+      task.Object = project.Objects.first();
+    const auto past = HarnessLoop::publicHistory(effective, history);
+    task.Seed =
+        HarnessLoop::subagentSeed(effective, {}, past["groups"].toArray());
+  }
+  auto *job = new ExpertJob(*this, std::move(task), std::move(check));
+  job->Worker.ProjectValue = project;
+  job->Worker.Profile = std::move(effective);
+  job->Worker.Key = key;
+  job->Worker.McpPath = mcp;
+  job->Worker.WorkerPath = worker;
+  job->Worker.UseMemory = false;
+  return enqueueExpert(job, error);
 }
 
 int ResearchRuntime::occupiedSlots() const {

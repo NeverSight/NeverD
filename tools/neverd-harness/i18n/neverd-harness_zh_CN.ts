@@ -4105,6 +4105,34 @@ Notes, scripts and reports appear here.</source>
         <source>Output schema exceeds the document size limit.</source>
         <translation>输出架构超过文档大小限制。</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>把提示直接交给指定专家。同名专家会继续上次的任务。</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>可信本地脚本的绝对路径。脚本接收候选文件路径。</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>项目内 UTF-8 文件的相对路径。仅在退出码为 0 时替换。</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>最多尝试次数（0：反复尝试，直到通过或停止）。</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>所有尝试共用的词元预算（0：不限）。</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>脚本单次运行的超时时间（毫秒）。</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>无法启动专家。请检查模型、工具权限和智能体上限。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

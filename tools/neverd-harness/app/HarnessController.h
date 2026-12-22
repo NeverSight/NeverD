@@ -92,6 +92,7 @@ public:
   QVariantList expertTeam() const;
   bool hasExperts() const;
   bool armExpertCheck(bool side, const QVariantMap &settings);
+  bool startExpert(bool side, const QVariantMap &settings);
   bool cancelExpert(bool side, const QString &name, const QString &job);
   QVariantMap contextUsage() const;
   SideChat *sideChat() const;
@@ -299,6 +300,9 @@ private:
     return {ActiveId, SessionIndexes.value(ActiveId).Active};
   }
   ResearchRuntime *chatRuntime(bool side) const;
+  ResearchRuntime *ensureRuntime(const SessionKey &session);
+  bool prepareExpert(bool side, const QVariantMap &settings, bool direct);
+  QJsonArray completedHistory(bool side) const;
   void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {
     return Conversations.value(activeSession());

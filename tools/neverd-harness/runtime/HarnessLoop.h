@@ -85,6 +85,10 @@ public:
   // A new delegate receives public history as data, never a parent's
   // provider continuation, pending effects, or usage measurements.
   QJsonObject subagentContext(bool inherit);
+  static QJsonObject subagentSeed(const ModelProfile &profile,
+                                  const QString &checkpoint,
+                                  const QJsonArray &past,
+                                  const QString &current = {});
   QJsonObject SubagentIdentity;
   static QString protectedText(const QJsonObject &group);
   static QString historicalRequest(const QString &prompt, bool edited = false,

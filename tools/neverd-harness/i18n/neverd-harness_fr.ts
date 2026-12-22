@@ -4105,6 +4105,34 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Output schema exceeds the document size limit.</source>
         <translation>Le schéma de sortie dépasse la taille maximale du document.</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Confier la demande à un expert. Réutiliser le nom pour reprendre.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Chemin absolu du script local de confiance. Il reçoit le chemin du fichier proposé.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>Fichier UTF-8 relatif au projet. Remplacement uniquement si le code de sortie est 0.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Nombre maximal d’essais (0 : jusqu’à validation ou arrêt).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Budget de jetons pour tous les essais (0 : illimité).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Délai maximal de chaque exécution du script, en millisecondes.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>Démarrage impossible. Vérifiez le modèle, les accès aux outils et les limites des agents.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

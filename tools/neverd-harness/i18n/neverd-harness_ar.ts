@@ -4105,6 +4105,34 @@ Notes, scripts and reports appear here.</source>
         <source>Output schema exceeds the document size limit.</source>
         <translation>مخطط المخرجات يتجاوز حد حجم المستند.</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>أسند الطلب إلى خبير مباشرة. استخدم الاسم نفسه للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>المسار المطلق لبرنامج نصي محلي موثوق. يتلقى مسار الملف المرشح.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>مسار ملف UTF-8 بالنسبة إلى المشروع. يُستبدل عند رمز خروج 0 فقط.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>الحد الأقصى للمحاولات (0: حتى القبول أو الإيقاف).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>ميزانية الرموز لجميع المحاولات (0: بلا حد).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>مهلة كل تشغيل للبرنامج النصي بالملّي ثانية.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

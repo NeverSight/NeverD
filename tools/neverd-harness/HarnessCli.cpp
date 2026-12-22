@@ -20,6 +20,8 @@
 #include "platform/WorkbenchSettings.h"
 #include "runtime/AnswerSchema.h"
 
+#include "neverd/plugin/Config.h"
+
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDebug>
@@ -212,6 +214,33 @@ void configureOptions(QCommandLineParser &parser) {
                     "id"});
   parser.addOption(
       {"prompt", HarnessServer::tr("Question to analyze with run."), "text"});
+  parser.addOption(
+      {"expert",
+       HarnessServer::tr(
+           "Assign the prompt directly to a named expert. Resume by name."),
+       "name"});
+  parser.addOption({"check-script",
+                    HarnessServer::tr("Absolute path to a trusted local "
+                                      "script. Receives the candidate path."),
+                    "file"});
+  parser.addOption(
+      {"deliver",
+       HarnessServer::tr(
+           "Project-relative UTF-8 file. Replace only after exit code 0."),
+       "file"});
+  parser.addOption(
+      {"attempts",
+       HarnessServer::tr(
+           "Maximum attempts (0: retry until accepted or stopped)."),
+       "count", "0"});
+  parser.addOption(
+      {"expert-tokens",
+       HarnessServer::tr("Token budget across all attempts (0: no limit)."),
+       "count", "0"});
+  parser.addOption(
+      {"check-timeout-ms",
+       HarnessServer::tr("Timeout for each script invocation in milliseconds."),
+       "ms", QString::number(plugin::limits::kDefaultActionTimeoutMs)});
   parser.addOption({"language",
                     HarnessServer::tr("Interface language for messages "
                                       "(default: the NeverD workbench's)."),
@@ -234,7 +263,25 @@ void configureOptions(QCommandLineParser &parser) {
        "file"});
 }
 
-int run(const QString &home, const QCommandLineParser &parser) {
+int run(const QString &home, QCommandLineParser &parser) {
+  const bool direct = parser.isSet("expert");
+  QVariantMap assignment;
+  if (direct) {
+    bool attemptsOk, timeoutOk, tokensOk;
+    const int attempts = parser.value("attempts").toInt(&attemptsOk);
+    const int timeout = parser.value("check-timeout-ms").toInt(&timeoutOk);
+    const auto tokens = parser.value("expert-tokens").toLongLong(&tokensOk);
+    if (!attemptsOk || !timeoutOk || !tokensOk || attempts < 0 ||
+        timeout <= 0 || tokens < 0)
+      parser.showHelp(2);
+    assignment = {{"taskName", parser.value("expert")},
+                  {"task", parser.value("prompt")},
+                  {"target", parser.value("deliver")},
+                  {"script", parser.value("check-script")},
+                  {"attempts", attempts},
+                  {"timeoutMs", timeout},
+                  {"tokenBudget", tokens}};
+  }
   const auto project = parser.value("project");
   const auto object = parser.value("object");
   const auto prompt = parser.value("prompt");
@@ -272,7 +319,7 @@ int run(const QString &home, const QCommandLineParser &parser) {
       [](const auto &message) { qCritical().noquote() << message; });
   // A terminal has no persistent workspace server after exit. Flush the
   // answer immediately, then drain only the accepted background jobs.
-  bool answered = false;
+  bool answered = direct;
   int exitCode = 0;
   const auto finish = [&] {
     if (answered && !controller.hasExperts())
@@ -281,10 +328,13 @@ int run(const QString &home, const QCommandLineParser &parser) {
   QObject::connect(
       &controller, &HarnessController::expertFinished, &controller,
       [&](const QJsonObject &receipt) {
-        QTextStream(stderr)
+        QTextStream(direct ? stdout : stderr)
             << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
             << Qt::endl;
-        if (receipt["status"] != "succeeded" && receipt["status"] != "passed")
+        if (direct
+                ? receipt["status"] != "passed" || !receipt["accepted"].toBool()
+                : receipt["status"] != "succeeded" &&
+                      receipt["status"] != "passed")
           exitCode = 1;
         finish();
       });
@@ -312,6 +362,17 @@ int run(const QString &home, const QCommandLineParser &parser) {
     if (started || controller.credentialBusy())
       return;
     started = true;
+    if (direct) {
+      assignment["projectId"] = controller.activeId();
+      assignment["sessionId"] = controller.activeProject().value("sessionId");
+      if (!controller.startExpert(false, assignment)) {
+        qCritical().noquote()
+            << HarnessServer::tr("Cannot start the expert. Check the model, "
+                                 "tool access and agent limits.");
+        QCoreApplication::exit(1);
+      }
+      return;
+    }
     controller.setDraft(prompt);
     if (!controller.submitRequest(object, "queue", true))
       QCoreApplication::exit(1);
@@ -368,6 +429,18 @@ int main(int argc, char **argv) {
   neverd::harness::configureOptions(parser);
   parser.process(app);
   const auto commands = parser.positionalArguments();
+  const bool direct = parser.isSet("expert");
+  if (direct || parser.isSet("check-script") || parser.isSet("deliver") ||
+      parser.isSet("attempts") || parser.isSet("expert-tokens") ||
+      parser.isSet("check-timeout-ms")) {
+    if (commands.size() != 1 || commands.front() != "run" ||
+        parser.value("expert").isEmpty() ||
+        parser.value("check-script").isEmpty() ||
+        parser.value("deliver").isEmpty() || parser.isSet("object") ||
+        parser.isSet("output-schema") || parser.isSet("empty-analysis-role") ||
+        parser.isSet("eager-tools") || parser.isSet("review-all-gaps"))
+      parser.showHelp(2);
+  }
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
   if (commands.size() == 1 &&
       (commands.front() == "serve" || commands.front() == "gateway") &&

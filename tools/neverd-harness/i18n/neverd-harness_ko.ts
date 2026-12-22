@@ -4105,6 +4105,34 @@ Notes, scripts and reports appear here.</source>
         <source>Output schema exceeds the document size limit.</source>
         <translation>출력 스키마가 문서 크기 한도를 초과합니다.</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>지정한 전문가에게 직접 요청합니다. 같은 이름으로 재개합니다.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>신뢰할 수 있는 로컬 스크립트의 절대 경로입니다. 후보 파일 경로가 전달됩니다.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>프로젝트 기준 UTF-8 파일입니다. 종료 코드가 0일 때만 교체합니다.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>최대 시도 횟수(0: 통과하거나 중지할 때까지 재시도).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>모든 시도에 사용할 총 토큰 한도(0: 무제한).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>스크립트 실행별 제한 시간(밀리초).</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>전문가를 시작할 수 없습니다. 모델, 도구 권한 및 에이전트 한도를 확인하세요.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

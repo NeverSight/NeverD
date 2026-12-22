@@ -1860,22 +1860,8 @@ void ResearchRuntime::queueSubtask(HarnessLoop *loop, const QString &bound,
     return reply(
         call, {{"error", "Use fork_turns=none when narrowing object scope."}});
   if (resume || !task.Name.isEmpty()) {
-    task.Path = ProjectStore::subagentPath(ContextDirectory, task.Name);
-    if (task.Path.isEmpty())
-      return reply(call, {{"error", "Use a valid non-empty task_name."}});
-    if (BusySubagents.contains(task.Name) || Experts.contains(task.Name))
-      return reply(call,
-                   {{"error", "That subagent is already queued or running."}});
-    const QFileInfo file(task.Path), router(file.absolutePath());
-    if (router.isSymLink() || router.isJunction() || file.isSymLink() ||
-        file.isJunction() || (file.exists() && !file.isFile()))
-      return reply(call, {{"error", "Invalid subagent storage."}});
-    if (resume && !file.exists())
-      return reply(
-          call, {{"error", "No saved subagent with that name in this chat."}});
-    if (!resume && file.exists())
-      return reply(call,
-                   {{"error", "Name already saved. Use followup_subagent."}});
+    if (const auto issue = validateMember(task); !issue.isEmpty())
+      return reply(call, {{"error", issue}});
     // Reserve the name before queueing: two calls in one batch can overlap
     // before either child has written its first checkpoint.
     if (!background)
@@ -1912,6 +1898,25 @@ void ResearchRuntime::drainSubtasks() {
     node(next);
   }
   drainExperts();
+}
+
+QString ResearchRuntime::validateMember(Task &task, bool autoResume) const {
+  task.Path = ProjectStore::subagentPath(ContextDirectory, task.Name);
+  if (task.Path.isEmpty())
+    return "Use a valid non-empty task_name.";
+  if (BusySubagents.contains(task.Name) || Experts.contains(task.Name))
+    return "That subagent is already queued or running.";
+  const QFileInfo file(task.Path), router(file.absolutePath());
+  if (router.isSymLink() || router.isJunction() || file.isSymLink() ||
+      file.isJunction() || (file.exists() && !file.isFile()))
+    return "Invalid subagent storage.";
+  if (autoResume)
+    task.Resume = file.exists();
+  if (task.Resume && !file.exists())
+    return "No saved subagent with that name in this chat.";
+  if (!task.Resume && file.exists())
+    return "Name already saved. Use followup_subagent.";
+  return {};
 }
 
 bool ResearchRuntime::prepareSubtask(Task &next, QString &issue) {

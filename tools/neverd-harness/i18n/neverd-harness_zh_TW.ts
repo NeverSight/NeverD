@@ -4105,6 +4105,34 @@ Notes, scripts and reports appear here.</source>
         <source>Output schema exceeds the document size limit.</source>
         <translation>輸出結構描述超過文件大小限制。</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>將提示直接交給指定專家。以同名繼續上次的工作。</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>受信任本機指令碼的絕對路徑。指令碼接收候選檔案路徑。</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>專案內 UTF-8 檔案的相對路徑。僅在結束碼為 0 時取代。</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>嘗試次數上限（0：持續嘗試，直到通過或停止）。</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>所有嘗試共用的詞元預算（0：無限制）。</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>每次執行指令碼的逾時時間（毫秒）。</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

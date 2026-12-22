@@ -51,7 +51,40 @@ QVariantList HarnessController::expertTeam() const {
   return runtime ? runtime->expertTeam() : QVariantList{};
 }
 
+ResearchRuntime *HarnessController::ensureRuntime(const SessionKey &session) {
+  if (auto *existing = Runtimes.value(session))
+    return existing;
+  auto *runtime = new ResearchRuntime(this);
+  Runtimes.insert(session, runtime);
+  // Turn-specific controller connections are replaced at every start and
+  // compaction. These belong to the session, not to any one of its turns.
+  connect(runtime, &ResearchRuntime::expertChanged, runtime, [this, session] {
+    emit workspaceChanged();
+    if (session == activeSession())
+      emit runChanged();
+  });
+  connect(runtime, &ResearchRuntime::expertFinished, runtime,
+          [this, session](const QJsonObject &receipt) {
+            if (session == activeSession())
+              emit expertFinished(receipt);
+            if (session.ProjectId == ActiveId)
+              refreshFiles();
+          });
+  connect(runtime, &ResearchRuntime::previewStorageError, runtime,
+          [this](const QString &error) { emit operationError(error); });
+  return runtime;
+}
+
 bool HarnessController::armExpertCheck(bool side, const QVariantMap &settings) {
+  return prepareExpert(side, settings, false);
+}
+
+bool HarnessController::startExpert(bool side, const QVariantMap &settings) {
+  return prepareExpert(side, settings, true);
+}
+
+bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
+                                      bool direct) {
   const auto *project = findProject(ActiveId);
   auto *chat = side ? sideChat() : nullptr;
   if (!project || (side && !chat) || Access != ToolAccess::Full ||
@@ -65,30 +98,27 @@ bool HarnessController::armExpertCheck(bool side, const QVariantMap &settings) {
   const auto spec = QJsonObject::fromVariantMap(settings);
   if (spec["projectId"] != project->Id || spec["sessionId"] != session)
     return false;
-  auto *runtime = chatRuntime(side);
-  if (!runtime) {
-    runtime = new ResearchRuntime(this);
-    Runtimes.insert(activeSession(), runtime);
+  auto *runtime = chat ? chat->chatRuntime() : ensureRuntime(activeSession());
+  QString key, error;
+  if (runtime->openConversation(*project, session, error)) {
+    if (direct) {
+      if (Profile.validate(error) && readModelKey(key, error) &&
+          runtime->startExpert(*project, Profile, key, resolveMcp(),
+                               resolveWorker(), spec, completedHistory(side),
+                               error))
+        return true;
+    } else if (runtime->armExpertCheck(*project, spec, error)) {
+      return true;
+    }
   }
-  QString error;
-  if (!runtime->openConversation(*project, session, error) ||
-      !runtime->armExpertCheck(*project, spec, error)) {
-    emit operationError(error);
-    return false;
-  }
-  if (!side)
-    emit runChanged();
-  return true;
+  emit operationError(error);
+  return false;
 }
 
 bool HarnessController::cancelExpert(bool side, const QString &name,
                                      const QString &job) {
   auto *runtime = chatRuntime(side);
-  if (!runtime || !runtime->cancelExpert(name, job))
-    return false;
-  if (!side)
-    emit runChanged();
-  return true;
+  return runtime && runtime->cancelExpert(name, job);
 }
 
 QVariantMap HarnessController::contextUsage() const {
@@ -706,13 +736,8 @@ bool HarnessController::startCompaction(bool side,
   } else {
     // No synthetic user turn or assistant placeholder: only context.json
     // changes. Keep the normal busy/cancel and input queue plumbing.
-    if (!runtime) {
-      runtime = new ResearchRuntime(this);
-      Runtimes.insert(session, runtime);
-    }
+    runtime = ensureRuntime(session);
     runtime->disconnect(this);
-    connect(runtime, &ResearchRuntime::previewStorageError, this,
-            &HarnessController::operationError);
     connect(runtime, &ResearchRuntime::changed, this, [this, session] {
       if (session == activeSession())
         emit runChanged();
@@ -799,14 +824,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
   conversation["messages"] = messages;
   if (!commitConversation(session, conversation))
     return false;
-  auto *runtime = Runtimes.value(session);
-  if (!runtime) {
-    runtime = new ResearchRuntime(this);
-    Runtimes.insert(session, runtime);
-  }
+  auto *runtime = ensureRuntime(session);
   runtime->disconnect(this);
-  connect(runtime, &ResearchRuntime::previewStorageError, this,
-          &HarnessController::operationError);
   connect(runtime, &ResearchRuntime::memorySource, this,
           [this, session](const QJsonObject &source) {
             queueMemory(session.ProjectId, source);
@@ -819,18 +838,6 @@ bool HarnessController::beginRequest(const SessionKey &session,
             if (session == activeSession())
               emit executionRow(runId, index, record);
           });
-  connect(runtime, &ResearchRuntime::expertFinished, this,
-          [this, session](const QJsonObject &receipt) {
-            if (session == activeSession()) {
-              emit expertFinished(receipt);
-              refreshFiles();
-            }
-          });
-  connect(runtime, &ResearchRuntime::expertChanged, this, [this, session] {
-    emit workspaceChanged();
-    if (session == activeSession())
-      emit runChanged();
-  });
   connect(runtime, &ResearchRuntime::changed, this, [this, session, goalId] {
     if (!goalId.isEmpty())
       goalRunChanged(session, goalId);

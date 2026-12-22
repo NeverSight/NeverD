@@ -51,6 +51,11 @@ void HarnessController::connectSideChat(SideChat *chat,
           [this, projectId](const QJsonObject &source) {
             queueMemory(projectId, source);
           });
+  connect(chat->chatRuntime(), &ResearchRuntime::expertFinished, chat,
+          [this, projectId] {
+            if (projectId == ActiveId)
+              refreshFiles();
+          });
   connect(chat, &SideChat::artifactsChanged, this,
           &HarnessController::reviewChanged);
   connect(chat, &SideChat::nextInputRequested, this, [this, chat, projectId] {
@@ -230,6 +235,16 @@ QVariantMap threadPrefix(const QString &project, const QString &session,
                    .toHex())}};
 }
 } // namespace
+
+QJsonArray HarnessController::completedHistory(bool side) const {
+  const auto *chat = side ? sideChat() : nullptr;
+  QJsonArray kept;
+  threadPrefix(ActiveId, chat ? chat->id() : activeSession().Id,
+               chat ? chat->transcript()
+                    : activeConversation()["messages"].toArray(),
+               {}, kept);
+  return kept;
+}
 
 QVariantMap HarnessController::previewThread(const QString &id, bool side) {
   const auto *chat = side ? sideChat() : nullptr;

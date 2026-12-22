@@ -4105,6 +4105,34 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Output schema exceeds the document size limit.</source>
         <translation>Das Ausgabeschema überschreitet die maximale Dokumentgröße.</translation>
     </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Auftrag direkt einem Experten erteilen. Mit demselben Namen fortsetzen.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Absoluter Pfad zum vertrauenswürdigen lokalen Skript. Es erhält den Pfad des Entwurfs.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>UTF-8-Datei relativ zum Projekt. Nur bei Exitcode 0 ersetzen.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Maximale Versuche (0: bis zur Abnahme oder zum Stopp).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Tokenbudget für alle Versuche (0: unbegrenzt).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Zeitlimit pro Skriptaufruf in Millisekunden.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>Experte kann nicht starten. Modell, Werkzeuge und Agentenlimits prüfen.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>

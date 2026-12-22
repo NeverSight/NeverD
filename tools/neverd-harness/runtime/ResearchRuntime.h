@@ -99,6 +99,10 @@ public:
   bool hasExperts() const { return !Experts.isEmpty(); }
   bool armExpertCheck(const Project &project, const QJsonObject &settings,
                       QString &error);
+  bool startExpert(const Project &project, const ModelProfile &profile,
+                   const QString &key, const QString &mcp,
+                   const QString &worker, const QJsonObject &settings,
+                   const QJsonArray &history, QString &error);
   void clearExpertChecks();
   QVariantList expertTeam() const;
   bool cancelExpert(const QString &name, const QString &job);
@@ -156,6 +160,7 @@ private:
   };
   HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
   bool openRun(QString &error);
+  QString validateMember(Task &task, bool autoResume = false) const;
   bool prepareSubtask(Task &task, QString &error);
   // An expert owns a private runtime and audit. Only per-chat admission,
   // usage and the result inbox live across foreground turns.
@@ -168,7 +173,11 @@ private:
   // its own staged-file interface, never the parent's set of grants.
   QMap<QString, std::shared_ptr<ExpertCheck>> ArmedChecks;
   std::shared_ptr<ExpertCheck> Delivery;
+  std::shared_ptr<ExpertCheck> approveCheck(const Project &project,
+                                            const QJsonObject &settings,
+                                            QString &error) const;
   bool recordExpert(const QJsonObject &entry, QString &error);
+  bool enqueueExpert(ExpertJob *job, QString &error);
   void dispatchExpert(Task task, Call call);
   void drainExperts();
   int occupiedSlots() const;

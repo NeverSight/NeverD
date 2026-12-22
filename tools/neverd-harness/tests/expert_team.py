@@ -464,6 +464,111 @@ def guarded_delivery(workspace, server):
         workspace.close()
 
 
+def direct(workspace, server):
+    # A direct assignment needs no intermediate decision by a parent model.
+    answers = ["first\n", "second\n", "wrong\n"]
+    workers = []
+    release = threading.Event()
+
+    def respond(body):
+        if "write_candidate" not in tools(body):
+            return chat("Main remains free.")
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Check this revision.")
+        workers.append(body)
+        if len(workers) == 1:
+            assert release.wait(8)
+        return tool_reply(
+            ("offer", "write_candidate", dict(content=answers[len(workers) - 1]))
+        )
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    script = workspace.root / "check rows.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.exit(0 if Path(sys.argv[1]).read_bytes() in (b'first\\n',b'second\\n') else 1)\n",
+        encoding="utf-8",
+    )
+    try:
+        workspace.ask("Remember NOTE-39.")
+        workspace.invoke("setDraft", "Keep draft")
+        args = policy(workspace, "direct", task="Prepare first.", attempts=0)
+        assert workspace.invoke("startExpert", False, args), workspace.notices
+        live = wait_for(workspace, "direct", {"working"})
+        assert (
+            not workspace.state["running"] and workspace.state["draft"] == "Keep draft"
+        )
+        assert not workspace.invoke("startExpert", False, args)
+        workspace.ask("A later message.")
+        release.set()
+        ok = wait_for(workspace, "direct", {"passed"})
+        assert ok["job_id"] == live["job_id"]
+        assert len(workspace.rows) == 4 and len(server.requests) == 4
+        assert "NOTE-39" in str(workers[0]["messages"])
+        assert "A later message" not in str(workers[0]["messages"])
+        assert (workspace.book / "deliver.txt").read_bytes() == b"first\n"
+    finally:
+        release.set()
+        workspace.close()
+    base = [
+        workspace.cli,
+        "run",
+        "--project",
+        str(workspace.book),
+        "--data-dir",
+        str(workspace.root / "home"),
+    ]
+    direct_args = [
+        "--expert",
+        "direct",
+        "--check-script",
+        str(script),
+        "--deliver",
+        "deliver.txt",
+    ]
+    for invalid in (
+        ["--attempts", "0"],
+        ["--expert", "direct"],
+        [*direct_args, "--expert-tokens", "-1"],
+        [*direct_args, "--attempts", "not-a-number"],
+        [*direct_args, "--object", "other"],
+        [*direct_args, "--output-schema", "test.json"],
+    ):
+        run = subprocess.run(
+            [*base, "--prompt", "Never dispatch", *invalid],
+            capture_output=True,
+            timeout=8,
+        )
+        assert run.returncode == 2, (run.returncode, run.stderr)
+    for attempt, code in (("Prepare second.", 0), ("Give a bad example.", 1)):
+        run = subprocess.run(
+            [
+                *base,
+                "--prompt",
+                attempt,
+                *direct_args,
+                "--attempts",
+                "1",
+                "--check-timeout-ms",
+                "8000",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=16,
+        )
+        assert run.returncode == code, (run.returncode, run.stderr)
+        receipt = json.loads(run.stdout)
+        assert receipt["accepted"] == (code == 0)
+        assert receipt["timeout_ms"] == 8000
+        assert receipt["task_name"] == "direct"
+        assert "Prepare first." in str(workers[-1]["messages"])
+        assert "A later message" not in str(workers[-1]["messages"])
+        assert last_user(workers[-1]) == attempt
+        assert (workspace.book / "deliver.txt").read_bytes() == b"second\n"
+    assert len(server.requests) == 8 and len(workers) == 3
+
+
 def main():
     with (
         tempfile.TemporaryDirectory() as directory,
@@ -472,6 +577,7 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for scenario in (
+                direct,
                 guarded_delivery,
                 verified_delivery,
                 one_shot,
