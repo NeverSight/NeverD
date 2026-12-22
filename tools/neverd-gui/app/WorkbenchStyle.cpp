@@ -437,9 +437,9 @@ DeviceBox fieldFace(const QWidget &field) {
   return face;
 }
 
-/// Only the primary action has a fill at rest. A standalone button keeps
-/// an edge. Flat commands need one only in high contrast. None of these
-/// choices changes Return or keyboard focus.
+/// A standalone action keeps an edge. Flat commands need one only in high
+/// contrast. A copy action beside Close has a quiet face, not a second
+/// primary action. None of these choices changes Return or keyboard focus.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -469,6 +469,11 @@ DeviceBox pushButtonFace(const QPushButton &button) {
   const bool pressed = option.state & (QStyle::State_Sunken | QStyle::State_On);
   if (!flat)
     face.border = chrome("ButtonBorder");
+  else if (qobject_cast<const QDialogButtonBox *>(button.parentWidget()) &&
+           button.property("copyCommand").toBool()) {
+    face.fill = chrome("ChoiceField");
+    face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  }
   if (hover || pressed) {
     face.fill = chrome(pressed ? "ButtonPressed" : "ButtonHover");
     face.border = chromeOr("ButtonHoverBorder", face.border);
@@ -531,7 +536,7 @@ DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
     }
   } else if ((option.state & QStyle::State_HasFocus) &&
              (option.state & QStyle::State_KeyboardFocusChange)) {
-    face.border = chrome(compact ? "QuietFocus" : "Focus");
+    face.border = chrome("QuietFocus");
   } else if (hover) {
     face.border = chrome("ToolBarHoverBorder");
   }
@@ -781,7 +786,14 @@ void paintSearchLens(QPainter &painter, qreal left, qreal middle,
 QLineEdit *makeFilterEdit(QWidget *parent) { return new FilterEdit(parent); }
 
 void styleCommandButton(QPushButton &button, const QString &iconName) {
-  button.setIcon(icon(iconName));
+  const bool copy = iconName == QLatin1String("copy");
+  button.setIcon(copy ? rowIcon(iconName) : icon(iconName));
+  if (copy) {
+    button.setProperty("copyCommand", true);
+    constexpr int side =
+        ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize - 2;
+    button.setIconSize(QSize(side, side));
+  }
   button.setFlat(true);
 }
 
@@ -940,7 +952,10 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
     DevicePixels device(*painter);
     painter->setRenderHint(QPainter::Antialiasing);
     const qreal width = device.width(config::kWorkbenchStyleFocusFrameWidth);
-    QPen pen(Theme::instance().chrome(QStringLiteral("Focus")));
+    const auto *push = qobject_cast<const QPushButton *>(widget);
+    const bool tool =
+        qobject_cast<const QToolButton *>(widget) || (push && push->isFlat());
+    QPen pen(chrome(tool ? "QuietFocus" : "Focus"));
     pen.setWidthF(width);
     painter->setPen(pen);
     painter->setBrush(Qt::NoBrush);
@@ -952,7 +967,7 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
     // A push button keeps a line of the surface it stands on between the
     // frame and its face, as Visual Studio Code sets its focus border off a
     // button, so the frame shows on a primary button's accent too.
-    if (qobject_cast<const QPushButton *>(widget)) {
+    if (push) {
       const qreal gap = device.width(config::kWorkbenchStyleFocusFrameGap);
       pen.setColor(surfaceBehind(widget));
       painter->setPen(pen);

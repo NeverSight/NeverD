@@ -43,6 +43,7 @@ ScrollList {
              : Theme.fileGlyph(modelData.name)
         elideMode: Text.ElideMiddle
         glyphColor: Theme.fileInk(glyph)
+        glyphSize: Theme.iconSize - 2
         clipGlyph: Theme.clipsGlyph(fileRow, fileList)
         hint: modelData.path
         readonly property var change: modelData.directory ? null : fileList.status?.get(modelData.path)

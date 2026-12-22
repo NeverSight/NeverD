@@ -134,9 +134,13 @@ ColumnLayout {
             Layout.minimumWidth: 0
             Layout.minimumHeight: Theme.rowHeight
             spacing: Theme.spaceTiny
+            // During setup the path below already identifies the folder.
+            // Align its title with the path instead of repeating Files.
+            Layout.leftMargin: panel.hasTree ? 0 : Theme.spaceSmall
             Icon {
-                name: panel.hasTree ? "git" : "folder"
-                color: panel.hasTree ? Theme.activityInk : Theme.folderInk
+                visible: panel.hasTree
+                name: "git"
+                color: Theme.resultInk
             }
             Label {
                 id: branchName

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.96"
+  version: "1.97"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Review comparison setup separately from results, distinguish writing surfaces, and size Harness choices and destination icons by context."
+  changelog: "Keep colored actions stable through hover and selection; check file tools, Git entry focus, contextual Copy and the Jump preview."
 ---
 # Qt UI Design
 
@@ -35,10 +35,15 @@ choose an icon. Check About and Quick Start on both sides of a theme change.
 Drag the first Functions divider both ways, then narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
-Compare the project, object and add-view menus side by side. Color the
-destinations, not every toolbar command. Confirm disabled and high-contrast
-selections. Open object approval at a large font and in a mirrored layout;
-measure both labels inside the expanded list, not just the collapsed field.
+Compare the project, object, conversation and add-view menus side by side.
+Keep the identity of explicit icon colors through hover, press and selection.
+Inspect the painted glyph, not just its configured color. Check a disabled
+command, both contrast themes and the keyboard path. Compare Git opened
+from Files with Ctrl+Shift+G: only the latter starts with a keyboard ring.
+Check the compact Files strip without shrinking its hit targets. Keep Copy
+beside the build in About, and separate Jump's history from its preview.
+Open object approval at a large font and in a mirrored layout; measure
+both labels inside the expanded list, not just the collapsed field.
 Check Binary comparison with one path, expanded settings, a failed attempt
 and a result. The empty form should not resemble a report with zero rows.
 Resize the command center with a long filename and a reassigned shortcut.

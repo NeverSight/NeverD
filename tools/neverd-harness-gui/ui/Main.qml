@@ -156,10 +156,10 @@ ApplicationWindow {
         if (initialSidePanel) openSide(initialSidePanel, "")
     }
     readonly property bool editingFiles: !!editorHost.item?.visible
-    function beginEditing(path, location, git) {
+    function beginEditing(path, location, git, reason = Qt.ShortcutFocusReason) {
         if (!backend.activeProject.directory || editingFiles) return
         editorHost.active = true
-        editorHost.item.begin(path, location, git)
+        editorHost.item.begin(path, location, git, reason)
     }
     onClosing: close => {
         if (editingFiles) {
@@ -765,7 +765,7 @@ ApplicationWindow {
         views: window.sideViews
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
         onSearchFilesRequested: filePicker.browse()
-        onEditorRequested: git => window.beginEditing(git ? "" : backend.previewPath, 1, git)
+        onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
@@ -804,19 +804,23 @@ ApplicationWindow {
         objectName: "projectAction-" + glyph
         ink: {
             switch (glyph) {
+            case "pin":
             case "comment": return Theme.activityInk
+            case "edit": return Theme.chrome("IconEdit")
+            case "close_small": return Theme.error
+            case "refresh":
             case "sync": return Theme.resultInk
             case "bookmark": return Theme.draftInk
             default: return Theme.isFolderGlyph(glyph) ? Theme.folderInk : Theme.secondary
             }
         }
-        highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
     }
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
     ThemedMenu {
         id: sessionMenu
+        objectName: "sessionContextMenu"
         property string projectId
         property string sessionId
         property string sessionTitle
@@ -825,7 +829,6 @@ ApplicationWindow {
         WorkspaceMenuItem {
             objectName: "pinSession"
             glyph: "pin"
-            ink: sessionMenu.pinned ? Theme.activityInk : Theme.secondary
             text: sessionMenu.pinned ? qsTr("Unpin conversation") : qsTr("Pin conversation")
             onTriggered: backend.setSessionPinned(sessionMenu.projectId, sessionMenu.sessionId, !sessionMenu.pinned)
         }

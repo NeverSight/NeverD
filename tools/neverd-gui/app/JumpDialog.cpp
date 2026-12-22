@@ -13,6 +13,7 @@
 #include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QDialogButtonBox>
 #include <QFontInfo>
@@ -91,7 +92,7 @@ void JumpDialog::remember(const QString &text) {
 
 JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
                        std::optional<Address> here, QWidget *parent)
-    : QDialog(parent), session_(session), input_(new QLineEdit(this)),
+    : QDialog(parent), session_(session), input_(makeFilterEdit(this)),
       matches_(new QListWidget(this)), hint_(new QLabel(this)),
       preview_(new ListingView(session, space, this)), here_(here) {
   setWindowTitle(tr("Jump anywhere"));
@@ -106,12 +107,13 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   input_->setToolTip(
       tr("Enter jumps to the expression; arrows choose a match."));
   input_->setAccessibleDescription(input_->toolTip());
-  input_->setClearButtonEnabled(true);
+  input_->setObjectName(QStringLiteral("jumpInput"));
   input_->setFont(Theme::instance().codeFont());
   input_->installEventFilter(this);
   layout->addWidget(input_);
   // Keep history and search results at the same scale as chooser rows.
   const int side = ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  matches_->setObjectName(QStringLiteral("jumpMatches"));
   matches_->setIconSize(QSize(side, side));
   matches_->setUniformItemSizes(true);
   // Names read in the list's font; their addresses line up at the right.
@@ -122,7 +124,10 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   // The preview shows where Enter goes while the typing stays in the field.
   preview_->setObjectName(QStringLiteral("jumpPreview"));
   preview_->setFocusPolicy(Qt::NoFocus);
-  previewHint_ = emptyStateLabel(*preview_, {}, windowIcon());
+  // The target marks the destination. The empty pane describes a preview,
+  // not a second destination.
+  previewHint_ =
+      emptyStateLabel(*preview_, {}, icon(QStringLiteral("subviews")));
   previewHint_->setObjectName(QStringLiteral("jumpPreviewHint"));
   // Keep the initial list width side by side. When stacked, share the
   // height rather than reserving the same pixel count for the list.

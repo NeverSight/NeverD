@@ -50,7 +50,7 @@ Popup {
     Overlay.modal: Item {}
     background: Rectangle { color: Theme.content }
 
-    function begin(path, location, git) {
+    function begin(path, location, git, reason) {
         root = backend.activeProject.directory
         projectName = backend.activeProject.name
         projectId = backend.activeId
@@ -59,6 +59,9 @@ Popup {
         backend.refreshFiles()
         open()
         if (path) openFile(path, location)
+        // A click selects the Git tab, not the Trust command. Give the
+        // shortcut a real focus change even when the tab is already open.
+        else if (git && !Theme.keyboardFocus(reason)) gitMode.forceActiveFocus(reason)
         else if (git) gitPanel.focusEntry()
         else openButton.forceActiveFocus()
     }
@@ -666,6 +669,7 @@ Popup {
                         spacing: Theme.spaceTiny
                         ActionButton {
                             objectName: "editorFiles"
+                            glyphSize: Theme.iconSize - 2
                             glyph: "folder"
                             glyphColor: Theme.folderInk
                             checked: !workspace.showGit
@@ -677,8 +681,9 @@ Popup {
                         ActionButton {
                             id: gitMode
                             objectName: "editorGit"
+                            glyphSize: Theme.iconSize - 2
                             glyph: "git"
-                            glyphColor: Theme.activityInk
+                            glyphColor: Theme.resultInk
                             checked: workspace.showGit
                             text: "Git"
                             hint: qsTr("Source control") + " · " + workspace.backend.shortcutText("Ctrl+Shift+G")

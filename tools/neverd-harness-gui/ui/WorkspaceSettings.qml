@@ -134,8 +134,6 @@ Popup {
         Layout.fillWidth: true
         text: settings.names[number]
         implicitHeight: Theme.navigationHeight
-        // The icon identifies the section. The plate and label show selection.
-        activeGlyphColor: glyphColor
         font.weight: Font.Normal
         checked: settings.page === number
         visible: settings.matches(number, keywords)

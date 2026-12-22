@@ -50,7 +50,7 @@ Item {
              : pointer.hovered ? Theme.chip : "transparent"
         Behavior on color { enabled: !Theme.highContrast; ColorAnimation { duration: 105 } }
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0
-        border.color: nameButton.visualFocus ? Theme.focusBorder : Theme.toolHoverBorder
+        border.color: nameButton.visualFocus ? Theme.quietFocus : Theme.toolHoverBorder
     }
     RowLayout {
         anchors.fill: parent
@@ -88,9 +88,7 @@ Item {
                 name: row.glyph
                 layer.enabled: row.clipped
                 color: row.selected && Theme.highContrast ? Theme.rowSelectedText
-                     : Theme.isFolderGlyph(row.glyph) ? row.glyphColor
-                     : row.selected ? Theme.link : row.dimmed ? Theme.quiet
-                     : pointer.hovered ? Theme.text : row.glyphColor
+                     : row.dimmed ? Theme.quiet : row.glyphColor
             }
             Accessible.name: row.text
             // What the tool tip says, for a reader that cannot hover: where

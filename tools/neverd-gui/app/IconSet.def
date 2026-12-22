@@ -371,6 +371,8 @@ NEVERD_ICON_TONE("extensions_tasks", Edit)
 NEVERD_ICON_TONE("extensions_menus", Navigation)
 NEVERD_ICON_TONE("palette", Navigation)
 NEVERD_ICON_TONE("palette_repeat", Navigation)
+// History in Jump reads separately from the blue destination.
+NEVERD_ICON_ROW_TONE("palette_repeat", Transform)
 NEVERD_ICON_TONE("colors", File)
 NEVERD_ICON_TONE("font", List)
 NEVERD_ICON_TONE("language", List)

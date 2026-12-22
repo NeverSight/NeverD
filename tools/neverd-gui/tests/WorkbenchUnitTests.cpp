@@ -2062,6 +2062,7 @@ private slots:
                  {"functions", "List", "List"},
                  {"imports", "Navigation", "Navigation"},
                  {"exports", "Transform", "Transform"},
+                 {"palette_repeat", "Navigation", "Transform"},
                  {"segment", "List", "Library"},
                  {"data_item", "Library", "Library"},
                  {"strings", "Search", "Search"},

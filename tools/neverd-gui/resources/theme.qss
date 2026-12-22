@@ -13,9 +13,10 @@ QMainWindow, QDialog { background: ${Window}; }
 QDialog#commandPalette { background: transparent; border: 1px solid transparent; }
 QDialog#commandPalette QListWidget { background: ${Window}; }
 /* Give native shortcut glyphs headroom, including at larger UI fonts. */
-QDialog#commandPalette QListWidget::item { border-radius: 5px; padding: 5px 6px; }
+QListWidget#jumpMatches { padding: 4px; }
+QDialog#commandPalette QListWidget::item, QListWidget#jumpMatches::item { border-radius: 5px; padding: 5px 6px; }
 QTreeWidget#shortcutsList::item { padding: 3px 0; }
-QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 6px 7px; }
+QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter, QLineEdit#jumpInput { padding: 6px 7px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }
@@ -156,6 +157,7 @@ QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
    button, 75 pixels with their padding and border, so OK and Cancel, or Yes
    and No, line up as a row of equals. */
 QDialogButtonBox QPushButton { min-width: 45px; }
+QDialogButtonBox QPushButton[copyCommand="true"] { padding: 4px 12px; }
 QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }

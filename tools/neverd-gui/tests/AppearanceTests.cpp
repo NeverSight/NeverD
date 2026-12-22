@@ -1615,6 +1615,7 @@ private slots:
     for (const auto *name : {"copyInstructionInspector", "copyInstructionIR"}) {
       const auto *copy = dialog.findChild<QPushButton *>(name);
       QVERIFY(copy && copy->isFlat() && !copy->icon().isNull());
+      QCOMPARE(copy->iconSize(), QSize(14, 14));
       QVERIFY(!copy->text().isEmpty());
       QVERIFY(!copy->property("mainAction").toBool());
     }

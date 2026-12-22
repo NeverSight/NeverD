@@ -4008,6 +4008,30 @@ private:
     QTRY_VERIFY(tree->property("atYBeginning").toBool());
     QVERIFY(body->hasActiveFocus());
     QCOMPARE(composer->property("text").toString(), "Unsent draft");
+
+    // Opening source control with a mouse is not a shortcut. Keep a
+    // full-sized hit target and the keyboard route to the trust action.
+    auto *git = find("openSourceControl");
+    QVERIFY(git);
+    auto *bodyItem = git->property("contentItem").value<QQuickItem *>();
+    QVERIFY(bodyItem && !bodyItem->childItems().isEmpty());
+    QCOMPARE(bodyItem->childItems().first()->width(), 14);
+    QVERIFY(git->width() >= 32 && git->height() >= 32);
+    QTest::mouseClick(window, Qt::LeftButton, {},
+                      git->mapToScene(git->boundingRect().center()).toPoint());
+    QTRY_VERIFY(find("trustProjectGit"));
+    auto *trust = find("trustProjectGit");
+    QVERIFY(!trust->property("visualFocus").toBool());
+    auto *mode = find("editorGit");
+    QVERIFY(mode && mode->property("checked").toBool());
+    auto *label = mode->property("contentItem").value<QQuickItem *>();
+    QVERIFY(label && !label->childItems().isEmpty());
+    if (!appearance.highContrast())
+      QCOMPARE(label->childItems().first()->property("paint"),
+               mode->property("glyphColor"));
+    QTest::keyClick(window, Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(trust->property("visualFocus").toBool());
+    QVERIFY(!find("gitInitialize"));
   }
 
   static void checkChangedFiles(QQuickWindow *window, const QDir &root) {
@@ -6549,6 +6573,16 @@ private:
       checkInk("projectAction-comment", "IconNavigation");
       QTest::keyClick(window, Qt::Key_Escape);
       window->setProperty("menuObject", "");
+      QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+      QTRY_VERIFY(find("projectAction-close_small"));
+      checkInk("projectAction-close_small", "IconError");
+      QTest::keyClick(window, Qt::Key_Escape);
+      auto *sessions = window->findChild<QObject *>("sessionContextMenu");
+      QVERIFY(sessions && QMetaObject::invokeMethod(sessions, "open"));
+      QTRY_VERIFY(find("pinSession"));
+      checkInk("pinSession", "IconNavigation");
+      checkInk("renameSession", "IconEdit");
+      QTest::keyClick(window, Qt::Key_Escape);
       window->resize(800, 560);
       auto prefs = appearance.preferences();
       prefs["sidebarWidth"] = 350;
@@ -10158,6 +10192,26 @@ ProjectSidebar {
     };
     checkHeading("objects:p", 1);
     checkHeading("sessions:p", 2);
+    // Inspect the rendered child: the button used to replace explicit
+    // colors with the label color only while the pointer was over it.
+    const auto hoverTool = [&](const char *name, const char *role) {
+      auto *button = find(name);
+      QVERIFY2(button, name);
+      auto *body = button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(body && !body->childItems().isEmpty());
+      const auto *icon = body->childItems().first();
+      const auto ink = appearance.chromeColor(role, appearance.themeMode());
+      QCOMPARE(icon->property("paint").value<QColor>(), ink);
+      button->setProperty("hoverEnabled", true);
+      const auto center = button->mapToScene(button->boundingRect().center());
+      QTest::mouseMove(&window, center.toPoint());
+      QTRY_VERIFY(button->property("hovered").toBool());
+      QCOMPARE(icon->property("paint").value<QColor>(), ink);
+    };
+    hoverTool("sidebarNewProject", "IconFolder");
+    hoverTool("sidebarOpenProject", "IconFolder");
+    hoverTool("addObject:p", "IconFile");
+    hoverTool("newSession:p", "IconNavigation");
     QVERIFY(find("addObject:p") && find("newSession:p"));
     QCOMPARE(find("addObject:p")->mapToScene(QPointF()).x(),
              find("newSession:p")->mapToScene(QPointF()).x());

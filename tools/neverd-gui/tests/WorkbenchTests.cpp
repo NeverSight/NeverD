@@ -15983,6 +15983,10 @@ private slots:
     QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
     auto *logo = dialog->findChild<QLabel *>("aboutLogo");
     QVERIFY(logo && !logo->pixmap().isNull());
+    // A wider dialog must not separate the button from the build lines.
+    const int distance = qAbs(copy->x() - logo->x());
+    dialog->resize(dialog->width() + 160, dialog->height());
+    QTRY_COMPARE(qAbs(copy->x() - logo->x()), distance);
     QVERIFY(logo->pixmap().deviceIndependentSize().width() >
             dialog->fontMetrics().height());
     auto &theme = Theme::instance();
@@ -21713,6 +21717,9 @@ private slots:
     auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
     auto *target = dialog.findChild<QLabel *>("jumpTarget");
     QVERIFY(hint && target && hint->isVisible() && matches->isVisible());
+    QVERIFY(input->textMargins().left() + input->textMargins().right() > 0);
+    QVERIFY(matches->visualItemRect(matches->item(0)).height() >
+            matches->fontMetrics().height());
     QTest::keyClick(input, Qt::Key_Down);
     QTRY_COMPARE(target->text(), displayAddress(Base + 0x40, 16));
     QVERIFY(!hint->isVisible());

@@ -45,7 +45,7 @@ states").
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
 | `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
 | `Focus` | `#007FD4` | `#0090F1` | Standard keyboard focus frames |
-| `QuietFocus` | `#9B9CA2` | `#6F7177` | Keyboard focus on compact icon tools and Quick Start actions |
+| `QuietFocus` | `#9B9CA2` | `#6F7177` | Keyboard focus on tool buttons, flat commands and Quick Start actions |
 | `ListSelection`, `ListSelectionText` | `#373739`, `#FFFFFF` | `#DFE1E4`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
 | `ComboBoxSelection` | `#373739` | `#DFE1E4` | The candidate in a combo box popup, with `MenuSelectionText` |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
@@ -696,7 +696,10 @@ rules below do, not from taste.
   the main action, keep its solid fill. In Instruction inspector, **Copy**
   and **Copy JSON** are flat commands with a copy icon and translated text.
   The same applies to **Copy** in IR reference and **Refresh** in Unwind
-  information. Keep the role and Return behavior of Close.
+  information. Keep the role and Return behavior of Close. For Copy in a
+  dialog button box use a 14 px row glyph, the translated verb and a soft
+  borderless fill at rest. Keep the stronger edge in high contrast. Check
+  both disabled and available states next to Close.
 - Give a secondary button its icon and flat style **before** inserting
   it into a `QDialogButtonBox`. The box can measure a text button with
   regular padding, then lose ten pixels on the first theme change. Check
@@ -1465,9 +1468,11 @@ replacement and deletion with Cancel as the default.
   and text slots in RTL; keep paths readable left to right.
 - Keep the About build lines distinct from attribution and links. Copy only
   the displayed public build facts, not the window title, current file or
-  user environment. Reserve space for translated feedback. Check a live
-  change to a taller language: the frame must fit the wrapped credits,
-  repository link and default OK without truncation.
+  user environment. Put Copy next to the version block before the stretch.
+  Reserve space **after** it for translated feedback so the target never
+  moves when clicked. On a live switch to a taller language the frame
+  must fit the wrapped credits, repository link and default OK without
+  truncation.
 
 ### Single-line command prompts
 
@@ -1567,6 +1572,9 @@ replacement and deletion with Cancel as the default.
   otherwise the text. A typed address need not match a name. Invalidate old
   responses before the typing delay, including on clear. Check ↓ then ↑,
   both arrival orders of name and preview replies, and a saved jump.
+  Use the command lens and padded matches. Keep the blue target on the
+  title, use a muted history clock on saved rows and a teal split-view mark
+  in the empty pane. Retain the chooser icon size and address priority.
   A quiet ↓ hint belongs in the empty preview, not on top of a valid result.
   Do not repeat it below a history list. Keep the full key help on the field
   (tooltip and accessible description) and in the footer when history is
@@ -2283,6 +2291,13 @@ the workbench.
   the drawing (`folder` to `open`), not the hue. Check collapsed, expanded
   and selected rows on both rails and in the picker. Keep text ink in
   high contrast. Leave draft markers, alerts and Git status alone.
+- In Files use 14 px glyphs for the editor, Git, search, refresh and
+  tree entries; keep the full tool targets and the tree's row height.
+  In the editor use one wheat folder for Files and teal for Git. On the
+  setup page align the project title with the path, without a second
+  folder. A click selects the Git tab rather than focusing Trust. Check
+  that Ctrl+Shift+G still places visible keyboard focus on Trust even
+  immediately after a click. Neither route grants trust.
 - Use the bundled Seti file icons in Harness. Pass the original path to
   `Theme.fileGlyph`, not an elided title, a path with a line number or
   a label with a dirty marker. Match names before compound suffixes
@@ -3033,10 +3048,14 @@ dense tool window; a window that holds a conversation takes these instead
   or for as long as it works.
 - Give the side list rows a list's behavior: the whole row answers the pointer
   with a quiet fill, and the open row takes `Theme.rowSelected` rather than
-  the selection blue. One row carries the fill: the open project's, until one
-  of its objects is chosen. A project's folder turns into the chevron that
-  folds it while the pointer or keyboard is on its row, and the row's menu
-  button shows then too. The same quiet fill marks a toggle that is on and the
+  the selection blue. Keep the disclosure and folder distinct. Show the menu
+  on engagement without replacing the row's icon. Carry explicit colors
+  through hover, press and selection: blue for conversation and pin, green
+  for rename, cyan for adding files, soft rose for removing a project.
+  Check the pin in both states and Remove on unavailable projects too.
+  Keep overflow, search, refresh and disclosure quiet. Color the glyph,
+  not the whole label. Primary, disabled and inverted states must retain
+  their own readable foreground. The same quiet fill marks a toggle and the
   panel's current tab, whose accent underline went. High contrast fills
   nothing with `ToolBarHover`, so there these take `ToolButtonChecked`.
 - Paint one quiet selection behind a side tab and its close button, but

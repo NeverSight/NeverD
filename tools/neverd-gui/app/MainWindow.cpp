@@ -5094,7 +5094,6 @@ void MainWindow::showAbout() {
   logo->setObjectName(QStringLiteral("aboutLogo"));
   header->addWidget(logo);
   header->addLayout(build);
-  header->addStretch();
 
   auto *copied = new QLabel(dialog);
   copied->setProperty("statusLine", true);
@@ -5104,7 +5103,7 @@ void MainWindow::showAbout() {
   copied->hide();
   auto *copy = new QToolButton(dialog);
   copy->setObjectName(QStringLiteral("aboutCopyVersion"));
-  copy->setIcon(icon(QStringLiteral("copy")));
+  copy->setIcon(rowIcon(QStringLiteral("copy")));
   copy->setAutoRaise(true);
   copy->setFocusPolicy(Qt::StrongFocus);
   auto *reset = new QTimer(dialog);
@@ -5116,8 +5115,11 @@ void MainWindow::showAbout() {
             copied->show();
             reset->start(std::chrono::seconds(2));
           });
-  header->addWidget(copied);
+  // Copy belongs to the build, not the far edge of a resizable dialog.
+  // Place the reserved feedback after it so the target never moves.
   header->addWidget(copy);
+  header->addWidget(copied);
+  header->addStretch();
   layout->addLayout(header);
 
   auto *description = new QLabel(dialog);

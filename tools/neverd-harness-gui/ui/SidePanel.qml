@@ -20,7 +20,7 @@ Surface {
     readonly property bool browsingFiles: activeView.kind === "files"
     readonly property string directory: backend.activeProject.directory || ""
     signal searchFilesRequested()
-    signal editorRequested(bool git)
+    signal editorRequested(bool git, int reason)
     signal closeRequested()
     signal newViewRequested(var origin)
     signal addObjectRequested()
@@ -109,6 +109,12 @@ Surface {
         }
     }
 
+    // A compact drawing, not a smaller click target, beside the project.
+    component FileTool: ActionButton {
+        visible: panel.browsingFiles
+        glyphSize: Theme.iconSize - 2
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.spaceMedium - Theme.spaceTiny
@@ -128,8 +134,12 @@ Surface {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.spaceSmall
-            Icon { name: "folder"; color: Theme.folderInk }
+            spacing: Theme.spaceTiny
+            Icon {
+                name: "folder"
+                color: Theme.folderInk
+                Layout.rightMargin: Theme.spaceTiny
+            }
             Label {
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
@@ -143,32 +153,29 @@ Surface {
                 HoverHandler { id: projectHover }
                 ThemedToolTip { visible: projectHover.hovered && parent.truncated; text: parent.text }
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "openCodeEditor"
                 glyph: "edit"
                 glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Code editor")
                 enabled: !!panel.directory
-                onClicked: panel.editorRequested(false)
+                onClicked: panel.editorRequested(false, focusReason)
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "openSourceControl"
                 glyph: "git"
+                glyphColor: Theme.resultInk
                 hint: qsTranslate("EditorWorkspace", "Source control") + " · " + panel.backend.shortcutText("Ctrl+Shift+G")
                 enabled: !!panel.directory
-                onClicked: panel.editorRequested(true)
+                onClicked: panel.editorRequested(true, focusReason)
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "searchProjectFiles"
                 glyph: "search"
                 hint: panel.fileSearchHint
                 onClicked: panel.searchFilesRequested()
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 glyph: "refresh"
                 hint: qsTr("Refresh files")
                 onClicked: panel.backend.refreshFiles()

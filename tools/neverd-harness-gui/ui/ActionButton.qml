@@ -10,8 +10,10 @@ import NeverD.Harness
 ToolButton {
     id: control
     property string glyph: ""
-    property color glyphColor: Theme.secondary
-    property color activeGlyphColor: checked ? foreground : Theme.text
+    // Neutral tools follow the label. An explicit ink identifies the
+    // command, so hover and selection change the face, not that ink.
+    property color glyphColor: checked ? foreground : hovered ? Theme.text : Theme.secondary
+    property int glyphSize: Theme.iconSize
     // Software Shapes may paint through an empty viewport clip. In
     // scrolling rows isolate just the glyph, never the full-width button.
     property bool clipGlyph: false
@@ -75,10 +77,9 @@ ToolButton {
             layer.enabled: control.clipGlyph && visible && control.opacity > 0
                            && GraphicsInfo.api === GraphicsInfo.Software
             name: control.glyph
-            color: control.primary || !control.enabled ? control.foreground
-                 : control.checked || control.hovered ? control.activeGlyphColor : control.glyphColor
-            Layout.preferredWidth: Theme.iconSize
-            Layout.preferredHeight: Theme.iconSize
+            color: control.primary || !control.enabled ? control.foreground : control.glyphColor
+            Layout.preferredWidth: control.glyphSize
+            Layout.preferredHeight: control.glyphSize
             Layout.alignment: Qt.AlignCenter
         }
         Text {
@@ -115,8 +116,7 @@ ToolButton {
         // Composite the keyboard ring against the page, not the reversed
         // primary face. The two compact actions need the same visible edge.
         border.color: control.visualFocus && control.push && control.labelled ? Theme.buttonFocus
-                    : control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
-                    : control.visualFocus ? Theme.focusBorder
+                    : control.visualFocus ? Theme.quietFocus
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder
