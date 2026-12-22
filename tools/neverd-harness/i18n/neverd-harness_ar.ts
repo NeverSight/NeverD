@@ -851,6 +851,10 @@
         <translation>تم التوليد · لم يتم التحقق</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>لا تحديث منذ %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>إجراءات الرسالة</translation>
     </message>
@@ -1041,6 +1045,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>جارٍ اختيار جهد الاستدلال…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>تفريع إلى محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>تُنسخ التبادلات المكتملة إلى محادثة مستقلة دون المهام أو الموافقات. لن يُرسل أي طلب.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>تفريع المحادثة</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
     </message>
 </context>
 <context>
@@ -1631,6 +1651,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>في قائمة الانتظار: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>جارٍ تلقّي مخرجات النموذج…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>المهام الفرعية المنتهية: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>متابعة في المسودة</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>المتابعة باستخدام %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>عرض الكل · %1</translation>
@@ -3802,6 +3842,10 @@ Notes, scripts and reports appear here.</source>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>تحقق من التحديد وأعد فتح معاينة الضغط.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>فرع · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4134,6 +4178,46 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>مخطط المخرجات يتجاوز حد حجم المستند.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>أسند الطلب إلى خبير مباشرة. استخدم الاسم نفسه للمتابعة.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>المسار المطلق لبرنامج نصي محلي موثوق. يتلقى مسار الملف المرشح.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>مسار ملف UTF-8 بالنسبة إلى المشروع. يُستبدل عند رمز خروج 0 فقط.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>الحد الأقصى للمحاولات (0: حتى القبول أو الإيقاف).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>ميزانية الرموز لجميع المحاولات (0: بلا حد).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>مهلة كل تشغيل للبرنامج النصي بالملّي ثانية.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
+    </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>تشغيل ملف دفعة موثوق للمشروع وعدم النشر إلا بعد اجتياز إعادة التحقق من الدفعة بأكملها.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>تعذر بدء الدفعة. راجع ملف الدفعة والنموذج وصلاحيات الوصول إلى الأدوات.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>استعادة الإصدار السابق للدفعة فقط إذا كان معرّف الإصدار هذا هو المعرّف الحالي.</translation>
     </message>
 </context>
 <context>
@@ -6766,6 +6850,237 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Open full diff</source>
         <translation>فتح الفروق كاملة</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>فريق الخبراء</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>نشطة: %1</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>بانتظار التفويض</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>جارٍ التحقق</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>جارٍ النشر</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>جارٍ التصحيح</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>مقبول</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>اكتمل دون تحقق</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>بلغ الحد</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>المحاولة %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>عدد الرموز: %1</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>رمز الخروج: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>آخر رفض</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>إلغاء التفويض</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>اسم الخبير · استخدم الاسم نفسه للمتابعة</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>أحرف لاتينية صغيرة أو أرقام أو - أو _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>انتظر التفويض التالي لهذا الاسم بدلًا من البدء الآن</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>صِف المهمة والملف المتوقع…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>الوجهة · مسار ملف UTF-8 بالنسبة إلى المشروع</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>برنامج تحقق محلي موثوق · مسار مطلق</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>المحاولات</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>المهلة (ملّي ثانية)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>استخدم محادثة غير نشطة بوصول كامل ووكيلين على الأقل ومستوى تفويض واحد.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>تحقق من اسم الخبير والمسارات والحدود.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>يتلقّى البرنامج مسار الملف المرشح ويعمل بصلاحياتك. لا يُستبدل الملف إلا برمز خروج 0. عند تحديد 0 للمحاولات، تتكرر حتى القبول أو الإيقاف. تُطبق رسوم النموذج.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>مهمة جديدة</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>السماح بالتحقق</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>بدء الخبير</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>تشغيل البرامج النصية على دفعات</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>ملف الدفعة · ملف JSON في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>عدد العناصر: %1</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>جارٍ تحضير الدفعة</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>جارٍ تشغيل البرامج النصية</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>قيد الإصلاح: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>جارٍ إعداد سلسلة الأدوات الجديدة</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>جارٍ إعادة فحص جميع العناصر</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>اجتاز العنصر الفحص</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>جارٍ الإيقاف</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>تم تحديث سلسلة الأدوات</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>الجولة %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>التشغيل: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>التحقق: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>التحديث: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>النشر في: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>راجع ملف الدفعة والبرامج النصية والحدود مجددًا.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>مراجعة البرامج النصية</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>تشغيل الدفعة</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>تعمل البرامج النصية بصلاحياتك. تُرسل الإخفاقات فقط إلى النموذج وقد تترتب رسوم. تنطبق الحدود على كل عنصر، وتعني 0 محاولات تكرارًا بلا حدود. لن يتم النشر إلا بعد نجاح جميع العناصر.</translation>
+    </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>نجح من أول مرة: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>محاولات الإصلاح: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>الملفات: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>الإصدار: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>التقرير: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>سلسلة الأدوات: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>تم التحقق: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>لم ينجح: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>لا تتوفر بيانات الاستخدام لبعض الطلبات.</translation>
     </message>
 </context>
 </TS>

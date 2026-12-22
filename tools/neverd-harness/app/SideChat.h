@@ -53,13 +53,19 @@ public:
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }
   bool running() const { return Runtime.running(); }
+  bool hasExperts() const { return Runtime.hasExperts(); }
+  QVariantList expertTeam() const { return Runtime.expertTeam(); }
+  QVariantMap expertBatch() const { return Runtime.expertBatch(); }
+  QVariantMap expertActivity() const { return Runtime.expertActivity(); }
   ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
+  QVariantList progress() const { return Runtime.progress(); }
   QVariantMap contextUsage() const;
   ToolAccess Access = ToolAccess::Full;
   QString ToolHome, WorkerPath;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   bool UseMemory = true, GenerateMemory = false;
   bool AutomaticTitles = false;
   void retireEngines() { Runtime.retireEngines(); }

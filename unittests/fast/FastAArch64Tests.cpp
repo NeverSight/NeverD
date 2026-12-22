@@ -272,6 +272,105 @@ TEST(FastAArch64, ExactViewUsesTheTransitiveCalleeArgumentShape) {
   EXPECT_EQ((**Page).Instructions, Reference.Instructions);
 }
 
+TEST(FastAArch64, KeepsInputsUsedOnlyByTheObservedSecondResult) {
+  // Complete .text from unittests/lift/x86_64/test_debug_records.c built
+  // for AArch64 at -O1, with flags_walk as the link entry. flags_make sets
+  // x0 to zero. Only the x1 field of its record needs both arguments.
+  constexpr uint8_t Code[] = {
+      0xe8, 0x03, 0x1f, 0x2a, // flags_sum: mov w8, wzr
+      0x00, 0x01, 0x00, 0xb4, // cbz x0, 0x210144
+      0x09, 0x08, 0x40, 0xb9, // ldr w9, [x0, #8]
+      0x0a, 0x30, 0x40, 0x39, // ldrb w10, [x0, #12]
+      0x00, 0x00, 0x40, 0xf9, // ldr x0, [x0]
+      0x4a, 0x09, 0x00, 0x12, // and w10, w10, #0x7
+      0x28, 0x01, 0x08, 0x0b, // add w8, w9, w8
+      0x08, 0x01, 0x0a, 0x0b, // add w8, w8, w10
+      0x40, 0xff, 0xff, 0xb5, // cbnz x0, 0x210128
+      0xe0, 0x03, 0x08, 0x2a, // mov w0, w8
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x08, 0x01, 0x80, 0x52, // flags_make: mov w8, #8
+      0xe9, 0x03, 0x00, 0x2a, // mov w9, w0
+      0xe0, 0x03, 0x1f, 0xaa, // mov x0, xzr
+      0x28, 0x08, 0x00, 0x33, // bfxil w8, w1, #0, #3
+      0x21, 0x81, 0x08, 0xaa, // orr x1, x9, x8, lsl #32
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x28, 0x9c, 0x63, 0xd3, // flags_mode: ubfx x8, x1, #35, #5
+      0x00, 0x01, 0x01, 0x0b, // add w0, w8, w1
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xff, 0xc3, 0x01, 0xd1, // flags_walk: sub sp, sp, #112
+      0xfd, 0x7b, 0x03, 0xa9, // stp x29, x30, [sp, #48]
+      0xf7, 0x23, 0x00, 0xf9, // str x23, [sp, #64]
+      0xf6, 0x57, 0x05, 0xa9, // stp x22, x21, [sp, #80]
+      0xf4, 0x4f, 0x06, 0xa9, // stp x20, x19, [sp, #96]
+      0xfd, 0xc3, 0x00, 0x91, // add x29, sp, #48
+      0xf3, 0x03, 0x00, 0x2a, // mov w19, w0
+      0xf5, 0x03, 0x1f, 0xaa, // mov x21, xzr
+      0xf4, 0x03, 0x1f, 0x2a, // mov w20, wzr
+      0xf6, 0x03, 0x00, 0x91, // mov x22, sp
+      0x60, 0x02, 0x14, 0x0b, // add w0, w19, w20
+      0xe1, 0x03, 0x14, 0x2a, // mov w1, w20
+      0xd7, 0x02, 0x15, 0x8b, // add x23, x22, x21
+      0xea, 0xff, 0xff, 0x97, // bl flags_make
+      0xe8, 0x42, 0x00, 0x91, // add x8, x23, #16
+      0xbf, 0x82, 0x00, 0xf1, // cmp x21, #32
+      0xb5, 0x42, 0x00, 0x91, // add x21, x21, #16
+      0xe8, 0x03, 0x88, 0x9a, // csel x8, xzr, x8, eq
+      0xbf, 0xc2, 0x00, 0xf1, // cmp x21, #48
+      0x94, 0x06, 0x00, 0x11, // add w20, w20, #1
+      0xe8, 0x06, 0x00, 0xa9, // stp x8, x1, [x23]
+      0xa1, 0xfe, 0xff, 0x54, // b.ne 0x210198
+      0xe0, 0x03, 0x00, 0x91, // mov x0, sp
+      0xf4, 0x03, 0x00, 0x91, // mov x20, sp
+      0xd4, 0xff, 0xff, 0x97, // bl flags_sum
+      0xf3, 0x03, 0x00, 0x2a, // mov w19, w0
+      0x80, 0x42, 0x00, 0x91, // add x0, x20, #16
+      0xd1, 0xff, 0xff, 0x97, // bl flags_sum
+      0xe8, 0x07, 0x42, 0xa9, // ldp x8, x1, [sp, #32]
+      0x13, 0x00, 0x13, 0x0b, // add w19, w0, w19
+      0xe0, 0x03, 0x08, 0xaa, // mov x0, x8
+      0xde, 0xff, 0xff, 0x97, // bl flags_mode
+      0x60, 0x02, 0x00, 0x0b, // add w0, w19, w0
+      0xf4, 0x4f, 0x46, 0xa9, // ldp x20, x19, [sp, #96]
+      0xf6, 0x57, 0x45, 0xa9, // ldp x22, x21, [sp, #80]
+      0xf7, 0x23, 0x40, 0xf9, // ldr x23, [sp, #64]
+      0xfd, 0x7b, 0x43, 0xa9, // ldp x29, x30, [sp, #48]
+      0xff, 0xc3, 0x01, 0x91, // add sp, sp, #112
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  BinaryImage Image;
+  Image.Arch = Arch::AArch64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x200000;
+  Image.Entry = 0x210170;
+  fasttest::mapBytes(Image, ".text", 0x210120,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::vector<std::pair<va_t, std::string>> Listed = {
+      {0x210120, "flags_sum"},
+      {0x21014c, "flags_make"},
+      {0x210164, "flags_mode"},
+      {Image.Entry, "flags_walk"}};
+  fast::FastDecompileOutput Whole;
+  auto Error = fast::fastDecompileFunctions(Image, Listed, Whole);
+  ASSERT_FALSE(static_cast<bool>(Error)) << llvm::toString(std::move(Error));
+  ASSERT_EQ(Whole.Functions.size(), Listed.size());
+  const std::string &Make = Whole.Functions[1].Text;
+  const std::string &Caller = Whole.Functions.back().Text;
+  EXPECT_NE(Make.find(" x0,"), std::string::npos) << Make;
+  EXPECT_NE(Make.find(" x1)"), std::string::npos) << Make;
+  EXPECT_NE(Caller.find(" x0)"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("flags_make("), std::string::npos) << Caller;
+  EXPECT_EQ(Caller.find("flags_make()"), std::string::npos) << Caller;
+  EXPECT_NE(Caller.find("__second_result()"), std::string::npos) << Caller;
+  auto Page = fast::fastDecompileViewFunction(Image, Listed, Image.Entry);
+  ASSERT_TRUE(bool(Page)) << llvm::toString(Page.takeError());
+  ASSERT_TRUE(Page->has_value());
+  EXPECT_EQ((**Page).Text, Caller);
+  EXPECT_EQ((**Page).Lines, Whole.Functions.back().Lines);
+  EXPECT_EQ((**Page).Instructions, Whole.Functions.back().Instructions);
+}
+
 TEST(FastAArch64, ExactViewRereadsACallerWhenItsCalleeCannotReturn) {
   auto Image = fixtureImage();
   auto Listed = fixtureFunctions();

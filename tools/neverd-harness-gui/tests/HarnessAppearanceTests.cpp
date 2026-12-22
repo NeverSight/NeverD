@@ -607,6 +607,178 @@ private slots:
     QVERIFY(label->property("text").toString().contains('/'));
   }
 
+  void expertTeamDispatchesInTheSelectedChat() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQuickWindow window;
+    window.resize(800, 650);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto path = QFINDTESTDATA("../ui/Conversation.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ExpertTeam {
+    id: team
+    width: 360
+    property string record: ""
+    backend: QtObject {
+        property string activeId: "project"
+        property var activeProject: ({sessionId:"main"})
+        property var modelSettings: ({maxAgents: 3, maxDepth: 1})
+        property var expertLimits: ({nameLength:64, timeout:60000, minTimeout:100, maxTimeout:3600000,
+                                     attempts:0, maxAttempts:2147483647, tokens:0})
+        property var goal: ({})
+        property string toolAccess: "full"
+        property bool running: false
+        property var pendingInputs: []
+        property var expertTeam: []
+        property var expertBatch: ({})
+        property var sideChat: ({id:"side", running:false, pendingInputs:[], expertTeam:[]})
+        function previewBatch(path) {
+            team.record = "preview/" + path
+            return {revision:"approved", name:"stock", count:3, root:"/project", base:"/project/seed",
+                    runner:"/project/convert.py", checker:"/project/check.py",
+                    updater:"/project/update.py", publish:"/project/delivery"}
+        }
+        function startBatch(side, spec) {
+            team.record = ["batch",side,spec.projectId,spec.sessionId,spec.manifest,
+                           spec.revision,spec.attempts,spec.tokenBudget,spec.timeoutMs].join("/")
+            return true
+        }
+        function startExpert(side, spec) {
+            team.record = [side, spec.projectId, spec.sessionId, spec.taskName, spec.task,
+                           spec.attempts, spec.tokenBudget, spec.timeoutMs].join("/")
+            return true
+        }
+        function armExpertCheck(side, spec) {
+            team.record = "arm/" + side + "/" + spec.sessionId + "/" + spec.taskName
+            return true
+        }
+        function cancelExpert(side, name, job) {
+            team.record = "stop/" + side + "/" + name + "/" + job
+            return true
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ExpertTest.qml")));
+    std::unique_ptr<QObject> panel(component.createWithInitialProperties(
+        {{"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    auto *backend = panel->property("backend").value<QObject *>();
+    QVERIFY(backend);
+    auto *root = window.contentItem();
+    const auto item = [root](const QString &name) {
+      return visibleItem(root, name);
+    };
+    QVERIFY(!panel->property("visible").toBool());
+    // Even without a receipt strip, the slash command can open the form.
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertName") && item("expertScript") &&
+                item("expertTarget") && item("expertAssignment"));
+    item("expertName")->setProperty("text", "rows");
+    item("expertScript")->setProperty("text", "/path with spaces/check.py");
+    item("expertTarget")->setProperty("text", "rows.txt");
+    auto *submit = item("submitExpert");
+    QVERIFY(submit && !submit->isEnabled());
+    item("expertAssignment")->setProperty("text", "Prepare rows");
+    QVERIFY(item("expertAttempts") && item("expertTokens"));
+    for (auto bad : {"-1", "3.5", "9007199254740992"}) {
+      item("expertAttempts")->setProperty("text", bad);
+      QVERIFY(!submit->isEnabled());
+    }
+    item("expertAttempts")->setProperty("text", "0");
+    item("expertTokens")->setProperty("text", "x");
+    QVERIFY(!submit->isEnabled());
+    item("expertTokens")->setProperty("text", "12500");
+    backend->setProperty("toolAccess", "read-only");
+    QVERIFY(!submit->isEnabled());
+    backend->setProperty("toolAccess", "full");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "false/project/main/rows/Prepare rows/0/12500/60000");
+    QTRY_VERIFY(!item("submitExpert"));
+    backend->setProperty("expertTeam",
+                         QVariantList{QVariantMap{{"task_name", "rows"},
+                                                  {"job_id", "instance-1"},
+                                                  {"status", "checking"},
+                                                  {"attempt", 2},
+                                                  {"attempt_limit", 4},
+                                                  {"active", true},
+                                                  {"target", "rows.txt"}}});
+    QTRY_VERIFY(panel->property("visible").toBool());
+    QVERIFY(panel->property("text").toString().contains("rows"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
+    QTRY_VERIFY(item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "stop/false/rows/instance-1");
+    // Never transfer an open editor or the last script to another chat.
+    panel->setProperty("side", true);
+    QTRY_VERIFY(!item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertName") && item("expertScript") &&
+                item("expertTarget") && item("armNextExpert"));
+    QCOMPARE(item("expertScript")->property("text").toString(), "");
+    item("expertName")->setProperty("text", "rows");
+    item("expertScript")->setProperty("text", "/tmp/test.py");
+    item("expertTarget")->setProperty("text", "copy.txt");
+    QVERIFY(QMetaObject::invokeMethod(item("armNextExpert"), "click"));
+    submit = item("submitExpert");
+    QVERIFY(submit && submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "arm/true/side/rows");
+    QTRY_VERIFY(!item("submitExpert"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openBatch"));
+    QTRY_VERIFY(item("batchManifest") && !item("expertName") &&
+                !item("expertAssignment") && !item("armNextExpert"));
+    submit = item("submitExpert");
+    QVERIFY(submit);
+    item("batchManifest")->setProperty("text", "test input.json");
+    item("expertAttempts")->setProperty("text", "3");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "preview/test input.json");
+    QTRY_VERIFY(item("batchReview"));
+    for (auto part :
+         {"stock", "convert.py", "check.py", "update.py", "delivery"})
+      QVERIFY(item("batchReview")->property("text").toString().contains(part));
+    // A changed path always requires a new preview before dispatch.
+    item("batchManifest")->setProperty("text", "batch.json");
+    QTRY_VERIFY(!item("batchReview"));
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "preview/batch.json");
+    backend->setProperty("toolAccess", "read-only");
+    QVERIFY(!submit->isEnabled());
+    backend->setProperty("toolAccess", "full");
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "batch/true/project/side/batch.json/approved/3/0/60000");
+    QTRY_VERIFY(!item("submitExpert"));
+    panel->setProperty("side", false);
+    backend->setProperty("expertTeam", QVariantList{});
+    backend->setProperty("expertBatch", QVariantMap{{"batch_id", "batch-1"},
+                                                    {"name", "stock"},
+                                                    {"active", true},
+                                                    {"status", "replaying"},
+                                                    {"passed", 2},
+                                                    {"count", 3},
+                                                    {"round", 2}});
+    QTRY_VERIFY(panel->property("text").toString().contains("2/3"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
+    QTRY_VERIFY(item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
+  }
+
   void goalEditorKeepsRoundsIndependentOfTheBudget() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -6507,9 +6679,16 @@ private:
       editor->forceActiveFocus();
       QTRY_VERIFY(editor->hasActiveFocus());
       QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      // Preserve the old shorthand even with /experts in both menus.
       editor->setProperty("text", "/exp");
       QTest::keyClick(window, Qt::Key_Tab);
       QCOMPARE(editor->property("text").toString(), "/export ");
+      editor->setProperty("text", "/expe");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/experts");
+      editor->setProperty("text", "/bat");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/batch");
       editor->setProperty("text", "/export" + argument);
       QVERIFY(!editor->property("canSubmit").toBool());
       QTest::keyClick(window, Qt::Key_Return);
@@ -6689,13 +6868,35 @@ private slots:
                     {"steps", 1},
                     {"finishedTools", 0},
                     {"activeTools", 0}};
-    bool judging = false;
+    bool judging = false, delegating = false;
+    qint64 workerOutputAtMs = -1;
     const auto publish = [&] {
+      const auto children = [&](const QString &name) {
+        if (!delegating)
+          return QVariantList{};
+        QVariantList tasks{QVariantMap{{"runId", "live"},
+                                       {"depth", 1},
+                                       {"label", "first"},
+                                       {"state", "succeeded"}}};
+        if (workerOutputAtMs >= 0)
+          tasks.append(QVariantMap{{"runId", "live"},
+                                   {"depth", 1},
+                                   {"label", "batch_check"},
+                                   {"state", "running"},
+                                   {"modelOutputAtMs", workerOutputAtMs},
+                                   {"steps", 1}});
+        tasks.append(QVariantMap{{"runId", "live"},
+                                 {"depth", 1},
+                                 {"label", name},
+                                 {"state", "queued"}});
+        return tasks;
+      };
       const QVariantMap side{
+          {"progress", children("side_check")},
           {"contextUsage",
            QVariantMap{{"run", run}, {"judgingEffort", judging}}}};
       auto backend = side;
-      backend["progress"] = QVariantList{};
+      backend["progress"] = children(QString(64, 'm'));
       backend["sideChat"] = side;
       list->setProperty("backend", backend);
       list->setProperty("messages", QVariantList{entry});
@@ -6711,6 +6912,16 @@ private slots:
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
     QVERIFY(effort().isEmpty());
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
+    run["quietAfterMs"] = 15000;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for 1m "));
+    run["receiving"] = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_COMPARE(progress(), "Receiving model output…");
     judging = true;
     publish();
     QTRY_COMPARE(effort(), "Choosing reasoning effort…");
@@ -6759,11 +6970,10 @@ private slots:
     entry["text"] = "Hello";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
-    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
-        Qt::ISODateWithMs);
     run["revision"] = 1;
-    run["activeTools"] = 2;
+    run["activeTools"] = 3;
     run["tool"] = "read_project_file";
+    delegating = true;
     auto prefs = appearance.preferences();
     for (auto *name : {"dark", "hc-dark", "light", "hc-light"}) {
       prefs["theme"] = name;
@@ -6772,6 +6982,13 @@ private slots:
       publish();
       QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
       QTRY_VERIFY(progress().contains("× 2"));
+      QVERIFY(progress().contains("Subtasks finished: 1/2"));
+      QTRY_VERIFY(visibleItem(list, "subagentName"));
+      const auto *child = visibleItem(list, "subagentName");
+      QTRY_COMPARE(child->property("text").toString(),
+                   appearance.light() ? QString("side_check")
+                                      : QString(64, 'm'));
+      QTRY_VERIFY(child->width() <= 0.4 * list->width());
       QVERIFY(progress().contains("Steps: 1"));
       QTRY_VERIFY(visibleItem(list, "runElapsed") &&
                   visibleItem(list, "runElapsed")
@@ -6780,8 +6997,38 @@ private slots:
                       .startsWith("2m "));
       QVERIFY(visibleItem(list, "executionToggle"));
     }
+    // Two pending delegations, but only one is executing. The active
+    // worker has not received model output until its first decoded delta.
+    run["activeTools"] = 2;
+    run["tool"] = "spawn_subagent";
+    workerOutputAtMs = 0;
+    publish();
+    QTRY_VERIFY(progress().contains("Subtasks finished: 1/3"));
+    QVERIFY(progress().contains("Queued: 1"));
+    QVERIFY(!progress().contains("× 2"));
+    const auto childActivity = [&] {
+      auto *item = visibleItem(list, "subagentActivity");
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    workerOutputAtMs = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_COMPARE(childActivity(), "Receiving model output…");
+    // Another worker still sends deltas. Its output must not keep this
+    // worker in the receiving phase, or mark the entire run as silent.
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    workerOutputAtMs -= 65000;
+    publish();
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    QVERIFY(!progress().contains("No update for"));
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for"));
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    workerOutputAtMs = -1;
     // A streaming side answer owns its Copy button. No orphan tools row
     // below the execution log, even when the effort description wraps.
+    delegating = false;
     entry["text"] = "A reply in progress";
     list->setProperty("sideContext", true);
     publish();
@@ -6815,8 +7062,11 @@ private slots:
     QTRY_VERIFY(progress().contains("Failed: 1"));
     QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     run["id"] = "other";
+    delegating = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QVERIFY(!visibleItem(list, "subagentName"));
     QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
@@ -6871,6 +7121,80 @@ private slots:
     publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
     QTRY_VERIFY(effort().isEmpty());
+
+    // The same clock should reach a reader above the tail without a second
+    // status bar or a jump back to the streaming text.
+    entry["status"] = "running";
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    entry["text"] = QString("Earlier paragraph.\n\n").repeated(70);
+    run["id"] = "live";
+    delegating = false;
+    publish();
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+    list->setProperty("followTail", false);
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    QTRY_VERIFY(visibleItem(list, "jumpToLatest"));
+    const auto activity = [&] {
+      return list->findChild<QQuickItem *>("jumpToLatest")
+          ->property("activity")
+          .toString();
+    };
+    QTRY_VERIFY(activity().contains("No update for"));
+    QVERIFY(activity().contains("Steps: 1"));
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_VERIFY(!activity().contains("No update for"));
+    QVERIFY(list->property("atYBeginning").toBool());
+    QVERIFY(!list->property("followTail").toBool());
+  }
+
+  void expandedDelegationsTrackTheLiveQueue() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ExecutionView.qml");
+    component.setData(
+        R"(
+import QtQuick
+ExecutionView {
+    width: 420; columnWidth: width
+    property bool admitted: false
+    property int reads: 0
+    active: true; runId: "live"
+    usage: ({run: {id: runId, revision: 1}})
+    progress: [{runId, depth: 1, label: "check", taskName: "check", state: admitted ? "running" : "queued"},
+               {runId: "old", depth: 1, label: "check", taskName: "check", state: "running"}]
+    backend: QtObject {
+        property string toolAccess: "full"
+        function execution(id) {
+            reads++
+            return [{id:"a", tool:"followup_subagent", name:"followup_subagent",
+                     arguments:{task_name:"check"}, state:"running"}]
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("QueueTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickItem *>(root.get());
+    QCOMPARE(view->property("reads").toInt(), 0);
+    view->setProperty("expanded", true);
+    const auto text = [view](const char *id) {
+      const auto *item = visibleItem(view, id);
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(text("executionRow:a"), "Subtask · check");
+    QTRY_COMPARE(text("executionState:a"), "Queued");
+    view->setProperty("detailId", "a");
+    QVERIFY(!visibleItem(view, "followupSubagent:a"));
+    view->setProperty("admitted", true);
+    QTRY_COMPARE(text("executionState:a"), "Running");
+    QCOMPARE(view->property("reads").toInt(), 1);
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {
@@ -7811,10 +8135,14 @@ ChatTranscript {
     width: 480; height: 420
     property color neutral: Theme.secondary
     property string attached: ""
+    property string draft: ""
+    onReuseRequested: prompt => draft = prompt
     property int reads: 0
     backend: QtObject {
         property bool running: false
         property bool reviewBusy: false
+        property string toolAccess: "full"
+        property var activeProject: ({sessionId: "main"})
         function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
         function execution(id) {
             list.reads++
@@ -7823,6 +8151,9 @@ ChatTranscript {
                 rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded",
                     elapsedMs: i * 100, arguments: {query:"item " + i}, extra:"internal",
                     result: i === 1 ? {error:"Not found"} : {truncated:true, preview:"OK"}})
+            rows[7].taskName = "batch_check"
+            rows[7].taskSessionId = "main"
+            rows[7].name = "spawn_subagent"
             return rows
         }
     }
@@ -7870,6 +8201,18 @@ ChatTranscript {
     QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
     QVERIFY(!find("executionRow:r0"));
     QCOMPARE(list->property("reads").toInt(), 1);
+    click("executionRow:r7");
+    QTRY_VERIFY(find("followupSubagent:r7"));
+    QCOMPARE(list->property("draft").toString(), "");
+    click("followupSubagent:r7");
+    const auto draft = list->property("draft").toString();
+    QVERIFY(draft.contains("followup_subagent"));
+    QVERIFY(draft.contains("batch_check"));
+    QVERIFY(!draft.contains("object_id"));
+    QVERIFY(!draft.contains("item 7"));
+    eval("backend.activeProject = ({sessionId:'other'})");
+    QTRY_VERIFY(!find("followupSubagent:r7"));
+    click("executionRow:r7");
     // Copy exactly one displayed call or the failed subset, not other
     // history, non-public fields or a second synchronous read.
     const auto copied = [] {
@@ -8272,6 +8615,12 @@ ChatTranscript {
         function branchFromMessage(id, side, revision) {
             list.selected = id + ":" + side + ":" + revision
         }
+        function previewThread(id, side) {
+            return {revision:"fork", kept:2, omitted:1, excerpt:"Hello 你好"}
+        }
+        function forkThread(id, side, revision) {
+            list.selected = id + ":" + side + ":" + revision
+        }
     }
     messages: [
         {id:"q",role:"user",text:"Question",status:"saved"},
@@ -8344,6 +8693,16 @@ ChatTranscript {
       QVERIFY(QMetaObject::invokeMethod(confirm(), "click"));
       QTRY_COMPARE(root->property("selected").toString(),
                    side ? "a:true:stamp" : "a:false:stamp");
+      QTRY_VERIFY(!confirm());
+      QVERIFY(click("messageActions:a"));
+      QTRY_VERIFY(action("forkThread:a"));
+      QVERIFY(click("forkThread:a"));
+      QTRY_VERIFY(confirm());
+      QCOMPARE(confirm()->property("text").toString(), "Fork chat");
+      QVERIFY(root->property("selected").toString().endsWith(":stamp"));
+      QVERIFY(QMetaObject::invokeMethod(confirm(), "click"));
+      QTRY_COMPARE(root->property("selected").toString(),
+                   side ? "a:true:fork" : "a:false:fork");
     }
   }
 

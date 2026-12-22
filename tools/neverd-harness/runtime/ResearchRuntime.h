@@ -24,6 +24,8 @@
 #include <optional>
 
 namespace neverd::harness {
+class ExpertCheck;
+class ExpertBatch;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
   QString Scope;
@@ -39,6 +41,10 @@ struct RequestObjectImport {
       Resume;
 };
 
+// Bound by the desktop to its source session, not the current selection.
+using RequestThreadFork =
+    std::function<QJsonObject(const QString &title, const QString &through)>;
+
 struct ResearchRunOptions {
   QString SessionId;
   bool CompactOnly = false;
@@ -51,6 +57,7 @@ struct ResearchRunOptions {
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool UseAnalysisRole = true;
   ToolAccess Access = ToolAccess::Full;
@@ -86,6 +93,29 @@ public:
              QJsonArray sharedMemory, QString &error,
              ResearchRunOptions options = {});
   void cancel();
+  // Foreground and background have different lifetimes. A fresh prompt,
+  // including a side-chat prompt, must not retire a dispatched worker.
+  bool openConversation(const Project &project, const QString &session,
+                        QString &error);
+  bool hasExperts() const { return ActiveBatch || !Experts.isEmpty(); }
+  bool startBatch(const Project &project, const ModelProfile &profile,
+                  const QString &key, const QJsonObject &settings,
+                  QString &error);
+  QVariantMap expertBatch() const { return LastBatch.toVariantMap(); }
+  bool acceptsExpert() const {
+    return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
+  }
+  bool armExpertCheck(const Project &project, const QJsonObject &settings,
+                      QString &error);
+  bool startExpert(const Project &project, const ModelProfile &profile,
+                   const QString &key, const QString &mcp,
+                   const QString &worker, const QJsonObject &settings,
+                   const QJsonArray &history, QString &error);
+  void clearExpertChecks();
+  QVariantList expertTeam() const;
+  QVariantMap expertActivity() const;
+  bool cancelExpert(const QString &name, const QString &job);
+  void stopExperts();
   void retireEngines();
   bool ownsAttachedSession(const QString &objectId,
                            const QString &identity) const;
@@ -115,6 +145,10 @@ public:
   }
 signals:
   void changed();
+  void expertChanged();
+  void expertProgress();
+  void expertFinished(const QJsonObject &receipt);
+  void batchFinished(const QJsonObject &receipt);
   void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
@@ -126,14 +160,58 @@ signals:
 
 private:
   using Call = std::shared_ptr<plugin::ActionCall>;
-  HarnessLoop *node(const AnalysisObject *object, int depth, QString label,
-                    const QString &prompt, Call parent = {});
+  struct Task {
+    std::optional<AnalysisObject> Object;
+    QString Prompt;
+    int Depth = 0;
+    Call Parent;
+    QString Name, Path, Brief;
+    bool Resume = false;
+    QJsonObject Seed;
+  };
+  HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
+  bool openRun(QString &error);
+  QString validateMember(Task &task, bool autoResume = false,
+                         bool batch = false) const;
+  bool prepareSubtask(Task &task, QString &error);
+  // An expert owns a private runtime and audit. Only per-chat admission,
+  // usage and the result inbox live across foreground turns.
+  friend class ExpertBatch;
+  ExpertBatch *ActiveBatch = nullptr;
+  QJsonObject LastBatch;
+  QSet<QString> BatchNames;
+  bool loadBatch(const QString &directory, const QString &project,
+                 const QString &session, QString &error);
+  QString launchExpert(Task task, const Project &project,
+                       const ModelProfile &profile, const QString &key,
+                       const QString &mcp, const QString &worker,
+                       std::shared_ptr<ExpertCheck> check, QString &error);
+  class ExpertJob;
+  bool AsyncAllowed = false, ExpertRefreshPending = false;
+  QMap<QString, ExpertJob *> Experts;
+  QList<ExpertJob *> WaitingExperts;
+  QJsonArray ExpertInbox;
+  // Approvals are user input in this process only. A child receives exactly
+  // its own staged-file interface, never the parent's set of grants.
+  QMap<QString, std::shared_ptr<ExpertCheck>> ArmedChecks;
+  std::shared_ptr<ExpertCheck> Delivery;
+  std::shared_ptr<ExpertCheck> approveCheck(const Project &project,
+                                            const QJsonObject &settings,
+                                            QString &error) const;
+  bool recordExpert(const QJsonObject &entry, QString &error);
+  bool enqueueExpert(ExpertJob *job, QString &error);
+  void dispatchExpert(Task task, Call call);
+  void drainExperts();
+  int occupiedSlots() const;
+  QJsonObject expertRecord(const QString &name) const;
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
   bool AdvisorUsed = false;
   void consultAdvisor(Call call, const QString &question);
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
+  void queueSubtask(HarnessLoop *loop, const QString &bound, int depth,
+                    Call call, bool resume);
   void drainSubtasks();
   void configureBuiltins(HarnessLoop *loop, const QString &bound,
                          bool hostTools, QString &error);
@@ -178,6 +256,7 @@ private:
   QString Key, McpPath, WorkerPath, RunId, SelectedId;
   QString ToolHome, GuiAttachment;
   RequestObjectImport ImportObject;
+  RequestThreadFork ForkThread;
   QString SessionId, ContextDirectory, UserPrompt;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
@@ -191,8 +270,11 @@ private:
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   std::shared_ptr<RunBudget> Budget;
-  QList<HarnessLoop *> Nodes;
-  QHash<HarnessLoop *, QVariantMap> Labels;
+  // Rows stay in creation order. Only live workers need a model, tools and
+  // history. The root also owns the conversation after a run finishes.
+  QMap<qsizetype, HarnessLoop *> Nodes;
+  QVariantList ProgressRows;
+  QVariantMap progressRow(qsizetype index, const HarnessLoop &loop) const;
   QHash<QString, AnalysisSession *> Engines;
   QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
   QHash<QString, QList<Call>> EngineCalls;
@@ -207,13 +289,8 @@ private:
   /// a mode: only they are offered assumed modes.
   QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
-  struct Subtask {
-    std::optional<AnalysisObject> Object;
-    QString Task;
-    int Depth;
-    Call Parent;
-  };
-  QList<Subtask> Subtasks;
+  QList<Task> Subtasks;
+  QSet<QString> BusySubagents;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
   bool PlainTurn = false, CompactIntent = false;
@@ -231,6 +308,7 @@ private:
   QString LastTool;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
+  qint64 LastActivityAtMs = 0;
   QJsonObject TurnUsage;
   bool Running = false;
   bool Cancelling = false;

@@ -34,6 +34,9 @@ ListView {
     readonly property double started: liveRun ? Date.parse(messages[messages.length - 1].createdAt) : NaN
     readonly property string elapsed: Number.isFinite(started) && clock.now >= started
                                       ? Theme.duration(clock.now - started) : ""
+    readonly property double quietCutoff: liveRun?.quietAfterMs ? Math.max(0, clock.now - liveRun.quietAfterMs) : 0
+    readonly property string quiet: liveRun?.lastActivityAtMs && liveRun.lastActivityAtMs <= quietCutoff
+                                    ? qsTr("No update for %1").arg(Theme.duration(clock.now - liveRun.lastActivityAtMs)) : ""
     Timer {
         id: clock
         property double now: 0
@@ -53,10 +56,11 @@ ListView {
     signal focusComposerRequested()
     signal quoteRequested(string messageId)
     signal reuseRequested(string prompt)
-    function previewBranch(id, rewind = false) {
-        const preview = backend.previewBranch(id, sideContext)
+    function previewBranch(id, rewind = false, thread = false) {
+        const preview = thread ? backend.previewThread(id, sideContext) : backend.previewBranch(id, sideContext)
         if (!preview?.revision || (rewind && !preview.canRewind)) return
         branch.rewinding = rewind
+        branch.thread = thread
         branch.selector = id
         branch.preview = preview
         branch.open()
@@ -66,6 +70,7 @@ ListView {
         objectName: "branchPreview"
         property string selector: ""
         property bool rewinding: false
+        property bool thread: false
         property var preview: ({})
         parent: Overlay.overlay
         moveHandle: branchTitle
@@ -77,6 +82,7 @@ ListView {
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onAccepted: {
             if (rewinding) messageList.backend.rewindSession(selector, messageList.sideContext, preview.revision)
+            else if (thread) messageList.backend.forkThread(selector, messageList.sideContext, preview.revision)
             else messageList.backend.branchFromMessage(selector, messageList.sideContext, preview.revision)
         }
         contentItem: ColumnLayout {
@@ -87,6 +93,7 @@ ListView {
                 padding: 0
                 Layout.fillWidth: true
                 text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
+                     : branch.thread ? qsTr("Fork into a new chat")
                      : branch.selector ? qsTr("Branch from this message")
                                       : qsTr("Branch before last compaction")
             }
@@ -103,6 +110,8 @@ ListView {
                 color: Theme.text; wrapMode: Text.Wrap
                 text: branch.rewinding ? qsTr("Earlier messages: %1 · Later messages: %2")
                     .arg((branch.preview.kept || 1) - 1).arg(branch.preview.later || 0)
+                    : branch.thread ? qsTr("Completed turns: %1 · Messages not copied: %2")
+                    .arg(branch.preview.turns || 0).arg(branch.preview.omitted || 0)
                     : qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
                     .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
                     .arg(branch.preview.later || 0)
@@ -113,6 +122,7 @@ ListView {
                 color: Theme.secondary; wrapMode: Text.Wrap
                 text: branch.rewinding
                       ? qsTr("Only earlier public text is copied. This question becomes an unsent draft in a new chat. The original chat and project files stay unchanged.")
+                      : branch.thread ? qsTr("Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.")
                       : qsTr("Only public text through this message is copied. No model request is sent and no actions are undone.")
             }
             GridLayout {
@@ -127,7 +137,7 @@ ListView {
                 ActionButton {
                     id: acceptButton
                     objectName: "confirmBranch"
-                    text: branch.rewinding ? qsTr("Rewind") : qsTr("Create branch")
+                    text: branch.rewinding ? qsTr("Rewind") : branch.thread ? qsTr("Fork chat") : qsTr("Create branch")
                     primary: true
                     onClicked: branch.accept()
                 }
@@ -194,6 +204,13 @@ ListView {
             glyph: "graph"
             ink: Theme.resultInk
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
+        }
+        MessageCommand {
+            objectName: "forkThread:" + messageMenu.messageId
+            visible: messageMenu.assistant && messageMenu.entry.status === "succeeded"
+            text: qsTr("Fork into a new chat")
+            glyph: "graph"
+            onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId, false, true)
         }
         MessageCommand {
             objectName: "rewindMessage"
@@ -675,6 +692,7 @@ ListView {
                 if (messageList.elapsed) parts.push(messageList.elapsed)
                 if (run.steps > 0) parts.push(qsTranslate("ExecutionView", "Steps: %1").arg(run.steps))
                 if (run.failedTools) parts.push(qsTranslate("ExecutionView", "Failed") + ": " + run.failedTools)
+                if (messageList.quiet) parts.push(messageList.quiet)
                 return parts.join(" · ")
             }
             glyphColor: messageList.liveRun || messageList.newReply ? Theme.activityInk : Theme.secondary
@@ -683,7 +701,7 @@ ListView {
             leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
             rightPadding: labelled ? Theme.spaceMedium : 7
             width: Math.min(implicitWidth, Math.max(height, jumpStrip.available - (backButton.visible ? backButton.width + Theme.spaceSmall : 0)))
-            hint: jumpStrip.compact && update ? qsTr("Jump to latest") + " · " + update : qsTr("Jump to latest")
+            hint: (jumpStrip.compact || messageList.quiet) && update ? qsTr("Jump to latest") + " · " + update : qsTr("Jump to latest")
             Accessible.description: update
             onClicked: {
                 messageList.destination = null
@@ -1081,6 +1099,7 @@ ListView {
                     Layout.column: 0
                     Layout.columnSpan: footer.sideLive ? 2 : 1
                     onCopyRequested: text => messageText.documentModel.copyText(text)
+                    onFollowupRequested: text => messageList.reuseRequested(text)
                     viewport: messageList
                     // Old conversations predate hasExecution. Keep their
                     // logs accessible without opening each one to count it.
@@ -1093,11 +1112,11 @@ ListView {
                     runId: messageRow.entry.runId || ""
                     active: messageRow.entry.status === "running"
                     elapsed: active && runId === messageList.liveRun?.id ? messageList.elapsed : ""
-                    usage: {
-                        if (!active || !backend) return {}
-                        const owner = messageList.sideContext ? backend.sideChat : backend
-                        return owner ? owner.contextUsage : {}
-                    }
+                    quiet: active && runId === messageList.liveRun?.id ? messageList.quiet : ""
+                    quietCutoff: active && runId === messageList.liveRun?.id ? messageList.quietCutoff : 0
+                    usage: active ? messageList.owner?.contextUsage || ({}) : ({})
+                    progress: active ? messageList.owner?.progress || [] : []
+                    sessionId: messageList.sideContext ? messageList.owner?.id : backend?.activeProject?.sessionId
                     onOpened: {
                         if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                     }

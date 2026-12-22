@@ -21,10 +21,22 @@ inline constexpr int kCountTermVisits = 1'000'000;
 
 // Tool names are shared by the model adapters and the stdio gateway.
 inline constexpr int kPublicToolNameCharacters = 64;
+// Local, model-chosen names in one conversation, not provider call IDs.
+inline constexpr int kSubagentNameCharacters = 64;
+inline constexpr int kSubagentBriefCharacters = 512;
+inline constexpr int kSubagentListPage = 40;
+// Only the latest delivery per expert goes in the chat's compact inbox.
+// The run audit and named transcript retain the full result.
+inline constexpr int kExpertNoteCharacters = 4096;
+// Zero means no cumulative cap. Per-request and script timeouts still apply.
+inline constexpr int kDefaultExpertAttempts = 0;
+inline constexpr qint64 kDefaultExpertTokens = 0;
 inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
 // Claude and Copilot report pending while a stdio server starts.
 inline constexpr int kClientStatusPollMs = 250;
+// Presentation only. Silence is not a timeout or a reason to retry.
+inline constexpr int kQuietRunMs = 15000;
 inline constexpr int kStorageVersion = 1;
 inline constexpr qint64 kMaxStateBytes = 8 * 1024 * 1024;
 // Base64 client file plus restore metadata, optionally sealed and Base64

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "stock",
+  "runner": "convert.py",
+  "checker": "accept.py",
+  "updater": "update.py",
+  "seed": "seed",
+  "publish": "delivery",
+  "task": "Fix the inventory conversion rule, not a row. For a split error infer the single separator from the raw record and propose {\"field\":\"separator\",\"value\":\"<one character>\"}. For a code mismatch infer the number of digits of the expected code including its leading zeroes and propose {\"field\":\"width\",\"value\":<integer>}. Submit exactly one such JSON object as the content string of write_candidate. The runtime binds it to the affected source.",
+  "items": [
+    {"id": "already-good", "input": "inputs/north.json"},
+    {"id": "separator", "input": "inputs/west.json", "expert": "delimiters"},
+    {"id": "padding", "input": "inputs/south.json"}
+  ]
+}

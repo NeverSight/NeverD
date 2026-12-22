@@ -851,6 +851,10 @@
         <translation>Generado · sin verificar</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>Sin novedades desde hace %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Acciones del mensaje</translation>
     </message>
@@ -1041,6 +1045,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>Eligiendo esfuerzo de razonamiento…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Bifurcar en un chat nuevo</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copia los intercambios completos a un chat independiente, sin tareas ni autorizaciones. No se envía nada.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Bifurcar chat</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Turnos completos: %1 · Mensajes no copiados: %2</translation>
     </message>
 </context>
 <context>
@@ -1631,6 +1651,26 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>En cola: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Recibiendo la respuesta del modelo…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Subtareas finalizadas: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Continuar en borrador</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Continuar con %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Ver todo · %1</translation>
@@ -3802,6 +3842,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Comprueba la selección y vuelve a abrir la vista previa de la compresión.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Rama · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4134,6 +4178,46 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>El esquema de salida supera el tamaño máximo del documento.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Enviar la solicitud a un experto. Usar el mismo nombre para continuar.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Ruta absoluta al script local de confianza. Recibe la ruta del archivo candidato.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>Archivo UTF-8 relativo al proyecto. Sustituir solo si el código de salida es 0.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Intentos máximos (0: hasta que se acepte o se detenga).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Presupuesto de tokens para todos los intentos (0: sin límite).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Tiempo límite por ejecución del script, en milisegundos.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>No se puede iniciar el experto. Revisa el modelo, los permisos de herramientas y los límites de agentes.</translation>
+    </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Ejecutar un manifiesto de lote de confianza del proyecto y publicar solo tras volver a validar todo el lote.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>No se puede iniciar el lote. Revisa el manifiesto, el modelo y el acceso a las herramientas.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Restaurar la versión anterior del lote solo si este ID de versión sigue activo.</translation>
     </message>
 </context>
 <context>
@@ -6766,6 +6850,237 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     <message>
         <source>Open full diff</source>
         <translation>Abrir diferencias completas</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Equipo de expertos</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 activos</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>En espera de asignación</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Validando</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Publicando</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Corrigiendo</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Aceptado</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Finalizado sin validación</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Límite alcanzado</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Intento %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 tokens</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Código de salida: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Último rechazo</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Revocar</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Nombre del experto · repítelo para continuar</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Minúsculas, dígitos, - o _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Esperar la próxima delegación a este nombre</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Describe la tarea y el archivo esperado…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Destino · archivo UTF-8 relativo al proyecto</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Script de validación local de confianza · ruta absoluta</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Intentos</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Tiempo límite (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Usa un chat inactivo con acceso completo, al menos dos agentes y un nivel de delegación.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Comprueba el nombre, las rutas y los límites.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>El script se ejecuta con tus permisos y recibe la ruta del archivo candidato. Solo el código 0 reemplaza el archivo. Con 0 intentos, se reintenta hasta la aceptación o la detención. Se aplican cargos del modelo.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Nueva tarea</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Autorizar validación</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Iniciar experto</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Scripts por lotes</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Manifiesto del lote · JSON del proyecto</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 elementos</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Preparando lote</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Ejecutando scripts</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>Corrigiendo: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Preparando las herramientas nuevas</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Revalidando todo el lote</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Elemento aprobado</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Deteniendo</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Herramientas actualizadas</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Ronda %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Ejecución: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Verificación: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Actualización: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Publicar en: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Vuelve a revisar el manifiesto, los scripts y los límites.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Revisar scripts</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Ejecutar lote</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Los scripts se ejecutan con tus permisos. Solo se envían los fallos al modelo, lo que puede generar costes. Los límites son por elemento; 0 intentos permite reintentos ilimitados. Solo se publica si todo el lote pasa la verificación.</translation>
+    </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>Primera pasada: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>Intentos de corrección: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>Archivos: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>Versión: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>Informe: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>Herramientas: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>Revisados: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>Fallidos: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>Algunas solicitudes no tienen datos de uso.</translation>
     </message>
 </context>
 </TS>

@@ -62,6 +62,7 @@ public:
     return running() && Streaming && Codec->progressEvents() == 0;
   }
   double liveTps() const { return LiveTps; }
+  qint64 lastProgressAtMs() const { return LastProgressAtMs; }
 signals:
   // Only actual POSTs have a local ID. Settle before finished() can
   // start the next request, even on failure or cancellation.
@@ -86,6 +87,7 @@ private:
   QTimer RateTimer;
   QElapsedTimer RequestClock;
   qint64 FirstProgressMs = -1, FirstTextMs = -1;
+  qint64 LastProgressAtMs = 0;
   struct Sample {
     qint64 Bytes = 0, Ms = 0;
   } Previous, Latest;

@@ -89,6 +89,18 @@ public:
   void reloadCredential();
   bool running() const;
   QVariantList progress() const;
+  QVariantList expertTeam() const;
+  QVariantMap expertBatch() const;
+  QVariantMap previewBatch(const QString &manifest);
+  bool startBatch(bool side, const QVariantMap &settings);
+  QJsonObject rollbackBatch(const QString &manifest, const QString &expected,
+                            QString &error) const;
+  QVariantMap expertActivity() const;
+  QVariantMap expertLimits() const;
+  bool hasExperts() const;
+  bool armExpertCheck(bool side, const QVariantMap &settings);
+  bool startExpert(bool side, const QVariantMap &settings);
+  bool cancelExpert(bool side, const QString &name, const QString &job);
   QVariantMap contextUsage() const;
   SideChat *sideChat() const;
   QVariantList sideChats() const;
@@ -226,6 +238,8 @@ public:
   bool createSideChat();
   QVariantMap previewNextContext(bool side);
   QVariantMap previewBranch(const QString &id, bool side);
+  QVariantMap previewThread(const QString &id, bool side);
+  bool forkThread(const QString &id, bool side, const QString &revision);
   bool prepareReplyRecovery(const QString &id, bool side, bool repair);
   bool rewindSession(const QString &id, bool side, const QString &revision);
   bool branchFromMessage(const QString &id, bool side, const QString &revision);
@@ -263,6 +277,8 @@ signals:
   void notice(const QString &message);
   void desktopUrlRequested(const QString &url, const QString &error);
   void runChanged();
+  void expertFinished(const QJsonObject &receipt);
+  void batchFinished(const QJsonObject &receipt);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
   void sideChatChanged();
@@ -292,6 +308,10 @@ private:
     return {ActiveId, SessionIndexes.value(ActiveId).Active};
   }
   ResearchRuntime *chatRuntime(bool side) const;
+  ResearchRuntime *ensureRuntime(const SessionKey &session);
+  enum class Assignment { Arm, Direct, Batch };
+  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode);
+  QJsonArray completedHistory(bool side) const;
   void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {
     return Conversations.value(activeSession());
@@ -299,7 +319,13 @@ private:
   bool loadSession(const Project &project, const QString &id, QString &error);
   bool createSessionWithHistory(const QString &projectId,
                                 const QJsonObject &seed,
-                                const QJsonObject &context);
+                                const QJsonObject &context,
+                                QString *detachedId = nullptr);
+  RequestThreadFork threadForkFor(const SessionKey &session,
+                                  const QString &sideId = {});
+  QJsonObject forkFrom(const SessionKey &session, const QString &sideId,
+                       const QString &title, const QString &id,
+                       const QString &revision);
   bool activateSession(const Project &project, SessionIndex index);
   enum class SessionAction { Archive, Restore, Delete };
   bool changeSession(const SessionKey &session, SessionAction action);

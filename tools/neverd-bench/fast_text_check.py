@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Adapted 2026-12-22: validate Fast records and convert pointer values in C call slots and integer copies.
 """Check the text of `neverd fast-decompile` as C and against the machine code.
 
     fast_text_check.py IMAGE TEXT [--work DIR] [--run] [--trials N]
@@ -524,15 +525,36 @@ class Function:
 def parse(text):
     """The functions of the text: a `// 0x<entry>` line, a heading, a body."""
     lines = text.split("\n")
-    funcs, i = [], 0
-    while i < len(lines):
+    expected = None
+    if lines:
+        banner = re.match(
+            r"^// NeverD fast decompile: ([0-9]+) functions?, ([0-9]+) left out;",
+            lines[0])
+        if banner:
+            expected = int(banner.group(1)) - int(banner.group(2))
+            if expected < 0:
+                return []
+        elif lines[0].startswith("// NeverD fast decompile:"):
+            return []
+    funcs, seen, i = [], set(), 0
+    n = len(lines)
+    while i < n:
         m = re.match(r"^// 0x([0-9A-Fa-f]+)$", lines[i])
-        if not m or i + 2 >= len(lines) or lines[i + 2] != "{":
+        if not m:
             i += 1
             continue
+        # Once a function marker is found, any incomplete transfer invalidates
+        # the entire listing rather than returning an already-parsed prefix.
+        if i + 2 >= n or lines[i + 2] != "{":
+            return []
+        entry = int(m.group(1), 16)
+        if entry in seen:
+            return []
         header = lines[i + 1]
+        if not header.endswith(")"):
+            return []
         # The parameter list is the heading's last parenthesized group.
-        depth, cut = 0, 0
+        depth, cut = 0, -1
         for k in range(len(header) - 1, -1, -1):
             if header[k] == ")":
                 depth += 1
@@ -541,15 +563,27 @@ def parse(text):
                 if depth == 0:
                     cut = k
                     break
-        j = i + 3
-        while j < len(lines) and lines[j] != "}":
-            j += 1
-        # The heading opens with the type the function returns, which may
-        # be more than one word; its name is the last word before the list.
+                if depth < 0:
+                    return []
+        if cut < 0:
+            return []
         name = header[:cut].rpartition(" ")[2]
-        funcs.append(Function(int(m.group(1), 16), name,
+        if not name:
+            return []
+        j = i + 3
+        while j < n and lines[j] != "}":
+            # An unindented function marker means this body was truncated.
+            if re.match(r"^// 0x[0-9A-Fa-f]+$", lines[j]):
+                return []
+            j += 1
+        if j >= n:
+            return []
+        seen.add(entry)
+        funcs.append(Function(entry, name,
                               header[cut + 1:-1], lines[i + 3:j]))
         i = j + 1
+    if expected is not None and len(funcs) != expected:
+        return []
     return funcs
 
 
@@ -662,7 +696,7 @@ def place_arguments(body, takes, machine, registers=None):
             for index, part in enumerate(parts[1:]):
                 text = re.sub("^\x02\\d+\x02", "", part.strip())
                 if text:
-                    placed.append(" [%d] = (%s)" % (
+                    placed.append(" [%d] = (uint64_t)(%s)" % (
                         named[index] if index < len(named) else
                         len(machine.arguments) + index - len(named), text))
             body = body[:opened + 1] + ",".join(placed) + body[closed:]
@@ -676,16 +710,43 @@ def place_arguments(body, takes, machine, registers=None):
             elif index == 0 and takes_address:
                 place = result
             if place is not None:
-                placed.append(" [%d] = (%s)" % (place, text))
+                placed.append(" [%d] = (uint64_t)(%s)" % (place, text))
                 changed, restart = True, place == result
             elif restart:
-                placed.append(" [0] = (%s)" % text)
+                placed.append(" [0] = (uint64_t)(%s)" % text)
                 restart = False
+                changed = True
+            elif text:
+                placed.append(" (uint64_t)(%s)" % text)
+                changed = True
             else:
                 placed.append(part)
         if changed:
             body = body[:opened + 1] + ",".join(placed) + body[closed:]
     return body
+
+
+def word_copies(body, pointers, words):
+    """Add an explicit full-width cast to direct pointer-to-word copies."""
+    copy = re.compile(
+        r"^([ \t]*(?:(?:(?:const|volatile)[ \t]+)*"
+        r"(word_t|u?int64_t|uintptr_t)[ \t]+)?"
+        r"([A-Za-z_]\w*)[ \t]*=[ \t]*)"
+        r"([A-Za-z_]\w*|&[A-Za-z_]\w*)"
+        r"([ \t]*;[ \t]*\r?\n?)$"
+    )
+    out = []
+    for line in body.splitlines(True):
+        m = copy.match(line)
+        if not m:
+            out.append(line)
+            continue
+        prefix, kind, dest, source, ending = m.groups()
+        if source not in pointers or dest in pointers or not (kind or dest in words):
+            out.append(line)
+        else:
+            out.append(prefix + "(" + (kind or "word_t") + ")" + source + ending)
+    return "".join(out)
 
 
 def transform(f, names, imports, machine, import_slots, takes,
@@ -937,6 +998,21 @@ def transform(f, names, imports, machine, import_slots, takes,
             elif words[0].endswith("*"):
                 # A pointer the heading declares: C computes on it as one.
                 narrow[words[1]] = words[0][:-1] + " *"
+
+    # Keep pointer arithmetic typed. Only simple copies to integer words
+    # need conversion. A slot's address is a pointer regardless of the
+    # slot's own type. Its destination may be another, word-sized slot.
+    pointers = {name for name, kind in narrow.items() if kind.endswith("*")}
+    pointers.update(name for name, kind in slots.items() if kind.endswith("*"))
+    if "&local_" in body:
+        pointers.update("&" + name for name in slots if name.startswith("local_"))
+    if pointers:
+        words = {reg for reg in regs if reg not in narrow and
+                 reg not in floating and reg not in machine.flags and
+                 not machine.is_vector(reg)}
+        words.update(name for name, kind in slots.items()
+                     if kind in (machine.word, "int%d_t" % machine.bits, "word_t"))
+        body = word_copies(body, pointers, words)
 
     def incoming(reg):
         if reg in floating:

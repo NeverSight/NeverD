@@ -208,8 +208,8 @@ struct Summary {
   bool ReturnsOnlyThroughItself = false;
 };
 
-/// Only register models with a two-register integer result need this
-/// evidence. Keep it separate from the hot summary on other targets.
+/// Evidence for a second integer result, including a separate word of a
+/// returned record. Keep it out of the hot summary on other targets.
 struct PairSummary {
   /// Where a function may return a value of two registers: the calls
   /// whose second integer result it reads, by the function or stub called
@@ -3707,9 +3707,19 @@ llvm::Error run(const BinaryImage &Image,
     Dependencies.Slots.clear();
     return Selected.size() <= fast::limits::kMaxViewDependencies;
   };
+  // A caller can observe a second result without the printer joining
+  // the registers into one integer. Track the inputs to that result too.
+  const bool TrackSecond =
+      (Registers.returnsPairs() ||
+       (Registers.IntegerResult != UINT32_MAX &&
+        Registers.IntegerResultHigh != UINT32_MAX &&
+        Registers.cellBytes(Registers.IntegerResult) ==
+            Registers.cellBytes(Registers.IntegerResultHigh) &&
+        Registers.cellBytes(Registers.IntegerResult) == 8));
   struct FirstSummary {
     va_t Entry;
     Summary Result;
+    PairSummary High;
     std::unique_ptr<Worker::Refused> Refused;
   };
   std::vector<FirstSummary> FirstSummaries;
@@ -3728,7 +3738,7 @@ llvm::Error run(const BinaryImage &Image,
       auto &First = FirstSummaries.emplace_back();
       First.Entry = Selected[I];
       Summary &S = First.Result;
-      W.readSummary(First.Entry, Facts, S, nullptr);
+      W.readSummary(First.Entry, Facts, S, TrackSecond ? &First.High : nullptr);
       First.Refused = W.refused();
       // A partial walk can still name dependencies for the closure.
       if (S.WalkFailed)
@@ -3785,7 +3795,7 @@ llvm::Error run(const BinaryImage &Image,
   // are read again, until no more are found.
   if (Only)
     Summaries.resize(Count);
-  std::vector<PairSummary> High(Registers.returnsPairs() ? Count : 0);
+  std::vector<PairSummary> High(TrackSecond ? Count : 0);
   // What each function's last reading here assumed for a computed jump and
   // found not to hold: the second pass does not try it again, so it reads
   // no function this pass left out for it.
@@ -3795,6 +3805,8 @@ llvm::Error run(const BinaryImage &Image,
   for (FirstSummary &First : FirstSummaries) {
     const size_t I = IndexOf.find(First.Entry)->second;
     Summaries[I] = std::move(First.Result);
+    if (TrackSecond)
+      High[I] = std::move(First.High);
     NotHeld[I] = std::move(First.Refused);
   }
   llvm::DenseSet<va_t> NeverReturns;
@@ -4738,8 +4750,9 @@ llvm::Error run(const BinaryImage &Image,
         Facts.Functions[Stub].Parameters = Settled(Own);
   }
 
-  // Where a function may return a value of two registers: which do.
-  if (Registers.returnsPairs()) {
+  // Retain inputs needed only for a second result when the callee
+  // sets it on every returning path and a caller observes it.
+  if (TrackSecond) {
     llvm::DenseSet<va_t> Read, SlotRead;
     for (size_t I = 0; I < Count; ++I) {
       const PairSummary &S = High[I];
@@ -4873,10 +4886,8 @@ llvm::Error run(const BinaryImage &Image,
     for (const auto &[Slot, Own] : SlotOwner)
       if (Pair[Own])
         Facts.SlotPairResults.insert(Slot);
-    // Returning both halves, such a function may read more of what it is
-    // passed than its first reading showed, as one that returns an
-    // argument of two registers does: its callers are told so before they
-    // are written.
+    // A function can use an argument only for its second result. Tell
+    // its callers about those inputs before writing their listings.
     for (size_t I = 0; I < Count; ++I) {
       if (!Pair[I] || SavesAll[I] || Declared[I] || !High[I].HighArguments)
         continue;

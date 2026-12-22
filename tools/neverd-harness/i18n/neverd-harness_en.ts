@@ -851,6 +851,10 @@
         <translation>Generated · not verified</translation>
     </message>
     <message>
+        <source>No update for %1</source>
+        <translation>No update for %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Message actions</translation>
     </message>
@@ -1041,6 +1045,22 @@
     <message>
         <source>Choosing reasoning effort…</source>
         <translation>Choosing reasoning effort…</translation>
+    </message>
+    <message>
+        <source>Fork into a new chat</source>
+        <translation>Fork into a new chat</translation>
+    </message>
+    <message>
+        <source>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</source>
+        <translation>Copy completed exchanges into an independent chat. No jobs or approvals are copied. Nothing is sent.</translation>
+    </message>
+    <message>
+        <source>Fork chat</source>
+        <translation>Fork chat</translation>
+    </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Completed turns: %1 · Messages not copied: %2</translation>
     </message>
 </context>
 <context>
@@ -1631,6 +1651,26 @@ Analysis revision %3 · %4</translation>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>Queued: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Receiving model output…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Subtasks finished: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Follow up in draft</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Continue with %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Show all · %1</translation>
@@ -3802,6 +3842,10 @@ Notes, scripts and reports appear here.</translation>
         <source>Check the selection and reopen the compaction preview.</source>
         <translation>Check the selection and reopen the compaction preview.</translation>
     </message>
+    <message>
+        <source>Fork · %1</source>
+        <translation>Fork · %1</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessLoop</name>
@@ -4134,6 +4178,46 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Output schema exceeds the document size limit.</source>
         <translation>Output schema exceeds the document size limit.</translation>
+    </message>
+    <message>
+        <source>Assign the prompt directly to a named expert. Resume by name.</source>
+        <translation>Assign the prompt directly to a named expert. Resume by name.</translation>
+    </message>
+    <message>
+        <source>Absolute path to a trusted local script. Receives the candidate path.</source>
+        <translation>Absolute path to a trusted local script. Receives the candidate path.</translation>
+    </message>
+    <message>
+        <source>Project-relative UTF-8 file. Replace only after exit code 0.</source>
+        <translation>Project-relative UTF-8 file. Replace only after exit code 0.</translation>
+    </message>
+    <message>
+        <source>Maximum attempts (0: retry until accepted or stopped).</source>
+        <translation>Maximum attempts (0: retry until accepted or stopped).</translation>
+    </message>
+    <message>
+        <source>Token budget across all attempts (0: no limit).</source>
+        <translation>Token budget across all attempts (0: no limit).</translation>
+    </message>
+    <message>
+        <source>Timeout for each script invocation in milliseconds.</source>
+        <translation>Timeout for each script invocation in milliseconds.</translation>
+    </message>
+    <message>
+        <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
+        <translation>Cannot start the expert. Check the model, tool access and agent limits.</translation>
+    </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Run a trusted project batch manifest and publish only after full replay.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Cannot start the batch. Review the manifest, model and tool access.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Restore the previous batch release only if this release ID is current.</translation>
     </message>
 </context>
 <context>
@@ -6766,6 +6850,237 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Open full diff</source>
         <translation>Open full diff</translation>
+    </message>
+</context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Expert team</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 active</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>Awaiting delegation</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Checking</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Publishing</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Reworking</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Accepted</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Done without a check</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Limit reached</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Attempt %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 tokens</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Exit code: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Last rejection</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Revoke</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Expert name · reuse a name to continue</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Lowercase letters, digits, - or _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Wait for the next delegation to this name instead</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Describe the assignment and the expected file…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Deliver to · UTF-8 path relative to the project</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Trusted local checker · absolute path</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Attempts</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Timeout (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Use an idle chat with full access, at least two agents and one level of delegation.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Check the expert name, paths and limits.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>New assignment</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Arm check</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Start expert</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Batch scripts</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Batch manifest · JSON in this project</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 items</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Preparing batch</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Running scripts</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>Repairing %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Staging toolchain</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Rechecking all items</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Item accepted</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Stopping</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Toolchain updated</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Round %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Runner: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Checker: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Updater: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Publish to: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Review the manifest, scripts and limits again.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Review scripts</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Run batch</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</translation>
+    </message>
+    <message>
+        <source>First pass: %1</source>
+        <translation>First pass: %1</translation>
+    </message>
+    <message>
+        <source>Repair attempts: %1</source>
+        <translation>Repair attempts: %1</translation>
+    </message>
+    <message>
+        <source>Files: %1</source>
+        <translation>Files: %1</translation>
+    </message>
+    <message>
+        <source>Release: %1</source>
+        <translation>Release: %1</translation>
+    </message>
+    <message>
+        <source>Report: %1</source>
+        <translation>Report: %1</translation>
+    </message>
+    <message>
+        <source>Toolchain: %1</source>
+        <translation>Toolchain: %1</translation>
+    </message>
+    <message>
+        <source>Checked: %1</source>
+        <translation>Checked: %1</translation>
+    </message>
+    <message>
+        <source>Failed: %1</source>
+        <translation>Failed: %1</translation>
+    </message>
+    <message>
+        <source>Some requests have no usage data.</source>
+        <translation>Some requests have no usage data.</translation>
     </message>
 </context>
 </TS>
