@@ -6943,6 +6943,118 @@ step counts, operation categories and effort levels. Token use **rose
 proof inputs passed separate post-run scripted fault tests; they are
 not extra live attempts.
 
+### Independent reading of file claims
+
+`--semantic-read-study` is a **billable, opt-in experiment**, not a GUI
+preference. The baseline is serial reading alone. The experimental arm
+adds `readSemantic` to the [local checks across sentences](#linking-evidence-across-sentences).
+It uses a separate, stateless request on the same Responses model. It is
+an independent reading of the draft, **not** an independent source of
+truth or a second provider. No change to ordinary Auto or manual effort.
+
+1. Collect and verify ordered file receipts with the original parser.
+   Keep literal matches and existing deterministic decisions on their
+   usual path. Do not ask another model to interpret incomplete evidence.
+2. For an unresolved multi-clause draft only, look for one locally
+   verifiable statement. For a directed lookup, require the exact source
+   and destination roles. Explicit assignments to the two fields can
+   disambiguate overlapping domains. Do not reverse a bare arrow.
+   Competing values, residual numbers or other row identifiers block the
+   extra request. An unrelated substring may conservatively block it too.
+3. Send **only the question and the draft split into statements** to a
+   tool-free reader, not the file payloads, prior messages, local choice
+   or expected answer. The draft itself can quote data. The reader must
+   identify the endorsed statement and copy its value, including the
+   source for a lookup, or abstain. Only this private classification has
+   a fixed format. The original answer prompt and delivery format do not
+   change.
+4. An index alone cannot authorize anything. The index, source and value
+   must agree exactly with the local evidence check. A missing receipt,
+   unsupported reply, timeout or disagreement cannot authorize a repair.
+   Agreement on a correct value preserves the entire draft, **without**
+   upgrading either score. Only a confirmed factual contradiction allows
+   the existing single tool-free recheck. It gets the original input, not
+   the discarded draft or the correct value. No second repair, even on
+   another wrong answer.
+
+For example, given a unique row for tag `J8`, “I checked the ledger.
+The dye for J8 is Amber.” contains one directed assertion. If the reader
+selects the first sentence, changes the value or reverses the direction,
+the reply stays untouched. If both checks identify the second sentence
+as J8 → Amber and the verified table maps J8 to a different dye in that
+domain, a recheck is possible. Two competing claims about J8 do not
+qualify, even if one of them matches the table.
+
+**Cost controls.** The reader shares the single classification slot with
+effort routing. No new tool step, fallback reader, or change of account.
+Skip it if local-only effort is requested, a goal budget is in use, a
+cooldown is active, metering is incomplete, the input would not fit, or
+the complete question and draft together exceed 2,048 UTF-16 units.
+Do not truncate. The shared limits are 128 output tokens and eight
+seconds at most. The `read_judge_request` and `read_judge_response`
+events record metadata, not the reader's label or request body.
+`interpretationTokens` and `interpretationMs` are subsets of the judge
+phase, **not** additional costs to add to the totals. Rechecks are counted
+in the answer phase.
+
+To run a new paid study, choose a new receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --semantic-read-study --paired-rounds 4 \
+  --samples semantic-read.jsonl
+```
+
+**Offline calibration.** The previous ten multi-clause abstentions had
+complete evidence: six mappings, two filters and two orderings. Their
+original wording was not retained. Scripted drafts on those inputs
+tested matching, competing statements, abstention, wrong sentence,
+wrong extraction, corrected and repeated errors. All ten sets passed;
+this does not mean ten real answers were repaired. With correct scripted
+replies, the old file panel made 86 requests per arm and the new panel
+94, identical across arms including content.
+
+**Protocol.** On dev `40cc384110`, both arms used one Release executable
+and `morph-dsv41flash-1214`. Each round repeated 32 fresh turns (24 file
+turns with four follow-ups and eight direct lookups, plus eight text
+controls). First position was balanced and reversed each round. Four
+rounds are not 128 independent tasks per arm. Measure visible answers by
+the original digest; a strict pass also requires the exact ordered
+contents, unique calls, next-step forwarding, no extra operations and
+a verified recheck if triggered. A classification is never a grade.
+Report nearest-rank P90 and provider input plus output including all
+assessments and repairs. Never price missing usage at zero.
+
+**Decision: keep off.** All 256 scheduled turns have complete receipts;
+each was attempted once. Per-arm totals, serial reading → experiment:
+
+| Scope | Pairs | Visible correct | Strict passes | P90 seconds | Input + output tokens |
+|---|---:|---:|---:|---:|---:|
+| All | 128 | 101 → 101 | 97 → 99 | 8.490 → 8.580 | 311,704 → 302,178 |
+| Files | 96 | 70 → 71 | 66 → 69 | 7.272 → 7.759 | 279,656 → 270,281 |
+| Local proof opportunities | 84 | 60 → 61 | 60 → 61 | 7.031 → 7.135 | 204,152 → 204,432 |
+| Direct lookups | 32 | 21 → 22 | 21 → 22 | 7.777 → 6.659 | 81,973 → 81,723 |
+
+**The live trial did not exercise the independent reader.** Of 84 local
+checks, 61 matched literally and two were formatting equivalents, with
+no extra credit. All 21 multi-clause drafts remained unresolved: 15
+unparsed and six with overlapping roles. They comprised ten lookups,
+seven filters and four ranking or ordering answers. None passed the
+admission checks for a reader request. No real semantic assessment or
+answer repair occurred. Both arms still had 24 ordinary routing
+assessments each. The earlier ten abstentions and these 21 are on
+different inputs and must not be subtracted to estimate a change.
+
+Lookups gained four passes but lost three. Overall eight correct answers
+and seven strict passes were lost on individual pairs. Overall P90
+increased 1.06% and file P90 increased 6.70%. The 3.06% overall token
+drop was outside the treatment: the 88 explicitly serial file turns per
+arm used **290 more** tokens, while the other 40 turns used 9,816 fewer.
+None of these differences demonstrates a benefit from interpretation.
+The reader's effect, metered cost when invoked and reliability with real
+drafts remain unmeasured. Do not loosen the evidence checks to increase
+coverage.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

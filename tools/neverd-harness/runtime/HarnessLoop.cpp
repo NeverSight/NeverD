@@ -1161,7 +1161,9 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
           QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
                                    QCryptographicHash::Sha256)
               .toHex());
-    if (!audit(response))
+    // The reader has its own metering-only receipt. Never append its
+    // classification, provider output or errors to the answer transcript.
+    if (!ReadingDraft && !audit(response))
       return;
     if (Usage.Compacting) {
       acceptCompaction(turn);
@@ -2875,6 +2877,10 @@ QString HarnessLoop::previousReadAnswer() const {
 }
 
 bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
+  ReadCheck::Comparison comparison{ReadCheck::Verdict::Unknown, "incomplete"};
+  const bool interpreted = ReadingDraft.has_value();
+  if (interpreted && !finishReadJudge(turn, comparison))
+    return false;
   // Do not extend an interrupted stream or allow an unsolicited tool,
   // argument repair or transport retry on the single recheck.
   const bool clean = turn.Error.isEmpty() && !turn.UnfinishedTextStream &&
@@ -2897,12 +2903,15 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
   }
   // Never promote an extracted value into the answer or into the scoring
   // key. A paid correction still has to satisfy the original strict check.
-  ReadCheck::Comparison comparison{ReadCheck::Verdict::Unknown, "incomplete"};
-  if (clean) {
-    if (ReadConclusions && !RecheckingRead)
+  if (clean && !interpreted) {
+    if (ReadConclusions && !RecheckingRead) {
       comparison = LocalRead->conclusion(turn.Text);
-    else
+      if (ReadSemantic && comparison.Status == ReadCheck::Verdict::Unknown &&
+          comparison.Clauses > 1 && startReadJudge(turn))
+        return false;
+    } else {
       comparison.Status = LocalRead->check(turn.Text);
+    }
   }
   const auto verdict = comparison.Status;
   const auto status = verdict == ReadCheck::Verdict::Match      ? "match"
@@ -4368,10 +4377,10 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
     return;
   ContextUsage measured;
   measured.observe(Profile.Protocol, turn.Usage, {});
-  if (!JudgingEffort && (AllowTextContinuation || RecoveringOverflow) &&
-      !RequestedShorterReply && !Usage.Compacting &&
-      (turn.OutputLimited || turn.EmptyReply) && !turn.UsageIncomplete &&
-      measured.Measured && measured.Input > 0 &&
+  if (!JudgingEffort && !ReadingDraft &&
+      (AllowTextContinuation || RecoveringOverflow) && !RequestedShorterReply &&
+      !Usage.Compacting && (turn.OutputLimited || turn.EmptyReply) &&
+      !turn.UsageIncomplete && measured.Measured && measured.Input > 0 &&
       measured.Input <= Profile.ContextTokens - Profile.OutputTokens)
     FullChatInput = measured.Input;
   auto &totals = Budget->Turn;
@@ -5008,7 +5017,7 @@ QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
 }
 
 QString HarnessLoop::requestPhase() const {
-  if (JudgingEffort)
+  if (JudgingEffort || ReadingDraft)
     return "judge";
   if (Retry.value("attempt").toInt() > 0 ||
       (Usage.Compacting ? !CompactRetryReason.isEmpty()
