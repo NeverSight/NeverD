@@ -8557,10 +8557,22 @@ std::optional<std::string> mergedStringLiteral(
 // object and used for a call. Prove a dereference feeding the indirect
 // callee, not just an inttoptr or a store of the same numeric bits.
 bool storedDispatchTable(const llvm::Instruction &Merge) {
+  // The optimizer can split one register join into a select and/or
+  // several PHIs. Trace a single-use chain; do not rebase a scalar
+  // also consumed independently of the dispatch.
+  const llvm::Value *Table = &Merge;
+  llvm::SmallPtrSet<const llvm::Value *, 4> Seen;
+  while (Table->hasOneUse()) {
+    const auto *Next = *Table->user_begin();
+    if (!llvm::isa<llvm::PHINode, llvm::SelectInst>(Next) ||
+        Next->getType() != Merge.getType() || !Seen.insert(Next).second)
+      return false;
+    Table = Next;
+  }
   bool Stored = false, Called = false;
-  for (const auto *User : Merge.users()) {
+  for (const auto *User : Table->users()) {
     if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User)) {
-      if (Store->getValueOperand() != &Merge)
+      if (Store->getValueOperand() != Table)
         return false;
       Stored = true;
       continue;
@@ -8568,6 +8580,13 @@ bool storedDispatchTable(const llvm::Instruction &Merge) {
     // O0 can retain a dead register join after the call.
     if (llvm::isa<llvm::PHINode>(User) && User->use_empty())
       continue;
+    // LowIR represents i386 effective addresses in a 64-bit carrier.
+    if (const auto *Wide = llvm::dyn_cast<llvm::ZExtInst>(User)) {
+      if (!Table->getType()->isIntegerTy(32) ||
+          !Wide->getType()->isIntegerTy(64) || !Wide->hasOneUse())
+        return false;
+      User = *Wide->user_begin();
+    }
     const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(User);
     if (!Cast || Cast->getAddressSpace() || !Cast->hasOneUse())
       return false;

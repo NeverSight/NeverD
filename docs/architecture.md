@@ -19471,6 +19471,12 @@ entry in any visited block; an address-taken label on a disjoint successor
 does not invalidate the proof. A local method saved across RCU entry is
 the stored value, not a new read of the field. Overlapping stores, a stack
 adjustment or an unknown call break that proof.
+Without i386 BTF, check a scheduling method at the same offset in the
+linked fair, real-time and deadline tables. Their names must identify
+the same operation, not just methods of the same arity. Check the actual
+runqueue and task setup; a saved flags word is not another stack argument.
+The separate balance callback takes only the runqueue. Verify the
+method load and next link belong to the same node being detached.
 Keep a fixed operation table distinct from a mutable global pointer slot
 and the record returned by a call. Check every reaching type, including
 a default implementation chosen by a conditional move. LLVMC preserves

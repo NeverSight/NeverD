@@ -154,6 +154,12 @@ struct X86LinuxCalls {
   // identity of the method selected at runtime.
   va_t ApicPointer = InvalidVA;
   llvm::DenseMap<uint32_t, X86LinuxCall> ApicMethods;
+  // i386 regparm widths by member offset, only where the linked
+  // sched_class implementations agree on the actual method.
+  llvm::DenseMap<uint32_t, unsigned> SchedulerMethods;
+  // A caller-specific member proof can apply to both CALL *reg and a
+  // retpoline even in kernels without an APIC method table.
+  static bool i386MemberCaller(llvm::StringRef Owner);
   // x86_platform.is_untracked_pat_range has two u64 inputs on i386.
   struct PlatformMethod {
     va_t Slot;

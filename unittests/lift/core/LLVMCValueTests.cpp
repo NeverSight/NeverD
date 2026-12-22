@@ -8110,6 +8110,58 @@ TEST(LLVMCValues, KernelLevelIsLiteralOnlyInAnImmutableKernelImage) {
   EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
 }
 
+TEST(LLVMCValues, KernelTableMergesKeepNestedI386InputsAndLiftedAddressWidth) {
+  using namespace neverd;
+  constexpr auto IR = R"ir(
+@__nd_data_2000 = external global [64 x i8], !neverd.source.image-storage !0
+!0 = !{}
+define void @dispatch(i1 %first, i1 %skip, ptr %slot) {
+entry:
+  br i1 %skip, label %call, label %select
+select:
+  %inner = select i1 %first, i32 8208, i32 8224
+  br label %call
+call:
+  %table = phi i32 [ 8240, %entry ], [ %inner, %select ]
+  store i32 %table, ptr %slot
+  %wide = zext i32 %table to i64
+  %address = inttoptr i64 %wide to ptr
+  %bits = load i32, ptr %address
+  %target = inttoptr i32 %bits to ptr
+  call void %target()
+  ret void
+}
+)ir";
+  BinaryImage Image;
+  Image.Arch = Arch::X86;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits32;
+  Image.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable;
+  Data.Data.resize(64);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Image.Segments.push_back(std::move(Data));
+  Image.addSymbol("left", 8208, 16, false).Origin = NameOrigin::Stated;
+  Image.addSymbol("right", 8224, 16, false).Origin = NameOrigin::Stated;
+  Image.addSymbol("other", 8240, 16, false).Origin = NameOrigin::Stated;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto M = llvm::parseAssemblyString(IR, Diagnostic, Context);
+  ASSERT_TRUE(M) << Diagnostic.getMessage().str();
+  ASSERT_FALSE(llvm::verifyModule(*M));
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.PreserveLLVMFunctionTypes = true;
+  std::string Source;
+  llvm::raw_string_ostream Out(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+  for (const auto *Offset : {"unk_2000 + 16", "unk_2000 + 32", "unk_2000 + 48"})
+    EXPECT_NE(Source.find(Offset), std::string::npos) << Source;
+}
+
 TEST(LLVMCValues, KernelTableMergeInstallsTheSameAddressItDispatchesThrough) {
   using namespace neverd;
   constexpr auto IR = R"ir(

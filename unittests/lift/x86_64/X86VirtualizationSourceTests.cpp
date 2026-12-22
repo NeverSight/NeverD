@@ -9544,6 +9544,90 @@ TEST(X86LinuxKernelSource, RetpolineTailPreservesCallerContinuation) {
       }
 }
 
+TEST(X86LinuxKernelSource, I386SchedulerBalanceDetachesTheLoadedNode) {
+  for (bool Clear : {false, true}) {
+    SCOPED_TRACE(Clear);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x89, 0xf0,    // eax = current
+                    0x8b, 0x56, 4, // edx = current->func
+                    0x8b, 0x36,    // esi = current->next
+                    0xc7, 0, uint8_t(!Clear), 0, 0, 0, 0x89, 0xd8, // eax = rq
+                    0xff, 0xd2, 0xc3});
+    I.Symbols.front().Name = "rt_mutex_setprio";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Clear) << C.str();
+      if (Clear) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386SchedulerRequiresMatchingLinkedMethods) {
+  // The class layout varies with the configuration. Neither the
+  // caller nor a field displacement alone determines the callback.
+  for (bool Agree : {false, true}) {
+    SCOPED_TRACE(Agree);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x8b, 0x78, 0x0c,       // edi = [eax+12]
+                    0x89, 0xf2, 0x89, 0xd8, // edx = esi; eax = ebx
+                    0xff, 0xd7, 0xc3, 0xc3, 0xc3, 0xc3});
+    I.Symbols.front().Size = 10;
+    I.Symbols.front().Name = "rt_mutex_setprio";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    Segment Classes;
+    Classes.VA = Entry + 0x400;
+    Classes.Flags = SegmentFlags::Readable;
+    Classes.Size = Classes.FileSz = 48;
+    Classes.Data.resize(Classes.Size);
+    unsigned N = 0;
+    for (std::string Name : {"fair", "rt", "dl"}) {
+      auto Address = Entry + 10 + N;
+      I.addSymbol(Name + "_sched_class", Classes.VA + N * 16, 16, false)
+          .Origin = NameOrigin::Stated;
+      I.addSymbol((!Agree && N == 2 ? "switched_to_" : "put_prev_task_") + Name,
+                  Address, 1, true)
+          .Origin = NameOrigin::Stated;
+      llvm::support::endian::write32le(Classes.Data.data() + 16 * N + 12,
+                                       Address);
+      ++N;
+    }
+    I.Segments.push_back(std::move(Classes));
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Agree) << C.str();
+      if (Agree) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386IRQMethodDoesNotRequireARetpolineOrAPIC) {
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x8b, 0x50, 0x30, 0x8b, 0x52, 0x20, // chip and method
+                  0x8d, 0x40, 0x18, 0xff, 0xd2, 0xc3});
+  I.Symbols.front().Name = "handle_level_irq";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &CI = F.CallInfos.front();
+    const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+    ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
+    EXPECT_EQ(CI.Args.size(), 1u);
+    EXPECT_FALSE(Op.Output.Size);
+    EXPECT_TRUE(C.contains("void (*)(")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, I386IRQMethodsTakeThePreparedDescriptorWord) {
   // A method loaded before a lock and one reloaded afterwards need
   // the same ABI. The saved receiver is a spill, not a stack argument.
