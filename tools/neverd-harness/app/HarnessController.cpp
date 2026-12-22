@@ -423,6 +423,15 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   if (!GoalState::load(project, goal, error, id) ||
       !loadSideChats(project, session, error))
     return false;
+  if (QFileInfo::exists(QDir(ProjectStore::sessionDirectory(project, id))
+                            .filePath("router/experts.json"))) {
+    auto *runtime = new ResearchRuntime(this);
+    if (!runtime->openConversation(project, id, error)) {
+      delete runtime;
+      return false;
+    }
+    Runtimes.insert(session, runtime);
+  }
   Goals.insert(session, goal);
   Conversations.insert(session, conversation);
   return true;
@@ -557,6 +566,10 @@ ShutdownStatus HarnessController::prepareShutdown() {
   for (const auto &session : Goals.keys())
     pauseSessionGoal(session);
   for (auto *chat : std::as_const(SideChats)) {
+    if (chat->hasExperts()) {
+      hasRuns = true;
+      chat->chatRuntime()->stopExperts();
+    }
     if (chat->running()) {
       hasRuns = true;
       chat->cancel();
@@ -568,6 +581,10 @@ ShutdownStatus HarnessController::prepareShutdown() {
     }
   }
   for (auto *runtime : std::as_const(Runtimes)) {
+    if (runtime->hasExperts()) {
+      hasRuns = true;
+      runtime->stopExperts();
+    }
     if (runtime->running()) {
       hasRuns = true;
       runtime->cancel();
@@ -955,14 +972,15 @@ bool HarnessController::sessionBusy(const SessionKey &session,
                                     bool includePaused) const {
   const auto *runtime = Runtimes.value(session);
   const auto conversation = Conversations.value(session);
-  if ((runtime && (runtime->running() || runtime->reviewPending())) ||
+  if ((runtime && (runtime->running() || runtime->hasExperts() ||
+                   runtime->reviewPending())) ||
       Goals.value(session).Status == "active" ||
       ((includePaused || !conversation["queuePaused"].toBool()) &&
        !conversation["pendingInputs"].toArray().isEmpty()))
     return true;
   for (const auto &id : SideChatIds.value(session)) {
     const auto *chat = SideChats.value(session.ProjectId + '/' + id);
-    if (chat->running() || chat->reviewPending() ||
+    if (chat->running() || chat->hasExperts() || chat->reviewPending() ||
         ((includePaused || !chat->queuePaused()) &&
          !chat->pendingInputs().isEmpty()))
       return true;

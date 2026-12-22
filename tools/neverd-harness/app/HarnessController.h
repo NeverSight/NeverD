@@ -89,6 +89,9 @@ public:
   void reloadCredential();
   bool running() const;
   QVariantList progress() const;
+  QVariantList expertTeam() const;
+  bool hasExperts() const;
+  bool cancelExpert(bool side, const QString &name, const QString &job);
   QVariantMap contextUsage() const;
   SideChat *sideChat() const;
   QVariantList sideChats() const;
@@ -263,6 +266,7 @@ signals:
   void notice(const QString &message);
   void desktopUrlRequested(const QString &url, const QString &error);
   void runChanged();
+  void expertFinished(const QJsonObject &receipt);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
   void sideChatChanged();

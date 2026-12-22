@@ -33,6 +33,8 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
     }
   });
   connect(&Runtime, &ResearchRuntime::changed, this, &SideChat::runChanged);
+  connect(&Runtime, &ResearchRuntime::expertChanged, this,
+          &SideChat::runChanged);
   connect(&Runtime, &ResearchRuntime::previewStorageError, this,
           &SideChat::operationError);
   connect(&Runtime, &ResearchRuntime::memorySource, this,
@@ -108,6 +110,8 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
 }
 bool SideChat::load(QString &error) {
   if (!ProjectStore::readConversation(ProjectValue, Conversation, error, Id))
+    return false;
+  if (!Runtime.openConversation(ProjectValue, Id, error))
     return false;
   QString recoveryError;
   if (!ResearchRuntime::recoverChat(ProjectValue, Id, Conversation,

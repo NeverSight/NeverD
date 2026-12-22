@@ -24,6 +24,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QJsonDocument>
 #include <QTextStream>
 #include <QTimer>
 #include <cstdio>
@@ -269,11 +270,29 @@ int run(const QString &home, const QCommandLineParser &parser) {
   QObject::connect(
       &controller, &HarnessController::operationError, &controller,
       [](const auto &message) { qCritical().noquote() << message; });
+  // A terminal has no persistent workspace server after exit. Flush the
+  // answer immediately, then drain only the accepted background jobs.
+  bool answered = false;
+  int exitCode = 0;
+  const auto finish = [&] {
+    if (answered && !controller.hasExperts())
+      QCoreApplication::exit(exitCode);
+  };
+  QObject::connect(
+      &controller, &HarnessController::expertFinished, &controller,
+      [&](const QJsonObject &receipt) {
+        QTextStream(stderr)
+            << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
+            << Qt::endl;
+        if (receipt["status"] != "succeeded" && receipt["status"] != "passed")
+          exitCode = 1;
+        finish();
+      });
   QObject::connect(
       &controller, &HarnessController::runFinished, &controller,
-      [structured = !schemaPath.isNull()](const QString &, const QString &text,
-                                          const QString &error, bool cancelled,
-                                          const QString &reviewError) {
+      [&, structured = !schemaPath.isNull()](
+          const QString &, const QString &text, const QString &error,
+          bool cancelled, const QString &reviewError) {
         if (!text.isEmpty() && (!structured || (!cancelled && error.isEmpty())))
           QTextStream(stdout) << text << Qt::endl;
         if (!error.isEmpty())
@@ -283,7 +302,10 @@ int run(const QString &home, const QCommandLineParser &parser) {
               << HarnessServer::tr(
                      "Partial result. Evidence review interrupted: %1")
                      .arg(reviewError);
-        QCoreApplication::exit(cancelled || !error.isEmpty() ? 1 : 0);
+        answered = true;
+        if (cancelled || !error.isEmpty())
+          exitCode = 1;
+        finish();
       });
   bool started = false;
   const auto start = [&] {

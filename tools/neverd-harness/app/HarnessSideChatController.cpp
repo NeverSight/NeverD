@@ -32,8 +32,10 @@ QVariantList HarnessController::sideChats() const {
   QVariantList result;
   for (const auto &id : SideChatIds.value(activeSession())) {
     const auto *chat = SideChats.value(ActiveId + '/' + id);
-    result.append(QVariantMap{
-        {"id", id}, {"title", chat->title()}, {"running", chat->running()}});
+    result.append(
+        QVariantMap{{"id", id},
+                    {"title", chat->title()},
+                    {"running", chat->running() || chat->hasExperts()}});
   }
   return result;
 }
@@ -85,7 +87,8 @@ void HarnessController::connectSideChat(SideChat *chat,
   });
   connect(chat, &SideChat::runChanged, this,
           [this, session, chat, busy = false]() mutable {
-            const bool working = chat->running() || chat->reviewPending();
+            const bool working =
+                chat->running() || chat->hasExperts() || chat->reviewPending();
             if (working != busy) {
               busy = working;
               emit workspaceChanged();

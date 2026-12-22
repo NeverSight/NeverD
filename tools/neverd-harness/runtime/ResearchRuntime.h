@@ -86,6 +86,14 @@ public:
              QJsonArray sharedMemory, QString &error,
              ResearchRunOptions options = {});
   void cancel();
+  // Foreground and background have different lifetimes. A fresh prompt,
+  // including a side-chat prompt, must not retire a dispatched worker.
+  bool openConversation(const Project &project, const QString &session,
+                        QString &error);
+  bool hasExperts() const { return !Experts.isEmpty(); }
+  QVariantList expertTeam() const;
+  bool cancelExpert(const QString &name, const QString &job);
+  void stopExperts();
   void retireEngines();
   bool ownsAttachedSession(const QString &objectId,
                            const QString &identity) const;
@@ -115,6 +123,8 @@ public:
   }
 signals:
   void changed();
+  void expertChanged();
+  void expertFinished(const QJsonObject &receipt);
   void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
@@ -135,7 +145,21 @@ private:
     bool Resume = false;
     QJsonObject Seed;
   };
-  HarnessLoop *node(const Task &task);
+  HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
+  bool openRun(QString &error);
+  bool prepareSubtask(Task &task, QString &error);
+  // An expert owns a private runtime and audit. Only per-chat admission,
+  // usage and the result inbox live across foreground turns.
+  class ExpertJob;
+  bool AsyncAllowed = false;
+  QMap<QString, ExpertJob *> Experts;
+  QList<ExpertJob *> WaitingExperts;
+  QJsonArray ExpertInbox;
+  bool recordExpert(const QJsonObject &entry, QString &error);
+  void dispatchExpert(Task task, Call call);
+  void drainExperts();
+  int occupiedSlots() const;
+  QJsonObject expertRecord(const QString &name) const;
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
   bool AdvisorUsed = false;

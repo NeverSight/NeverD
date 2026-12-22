@@ -60,7 +60,7 @@ set(NEVERD_HARNESS_SOURCES
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp
-  runtime/HostTools.cpp
+  runtime/HostTools.cpp runtime/ExpertTeam.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
@@ -171,7 +171,7 @@ if(BUILD_TESTING)
     add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests)
   endif()
   set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
-  foreach(test gateway_protocol tool_hub client_registration host_access subagent_threads)
+  foreach(test gateway_protocol tool_hub client_registration host_access subagent_threads expert_team)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)

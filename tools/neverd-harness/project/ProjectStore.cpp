@@ -542,8 +542,8 @@ bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
          {"router/conversation.json", "router/context.json", "router/goal.json",
           "router/context.json.before-request-only-v2",
           "router/preview-usage.json", "router/session-usage.json",
-          "router/usage-receipts.jsonl", "research-plan.json",
-          "side-chats.json"})
+          "router/experts.json", "router/usage-receipts.jsonl",
+          "research-plan.json", "side-chats.json"})
       files.append(dir.filePath(name));
     const QDir router(dir.filePath("router"));
     for (const auto &name : ProjectStore::subagentNames(root))

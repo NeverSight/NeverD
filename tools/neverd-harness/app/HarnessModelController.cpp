@@ -41,8 +41,25 @@ QVariantList HarnessController::progress() const {
   const auto *runtime = Runtimes.value(activeSession());
   return runtime ? runtime->progress() : QVariantList{};
 }
+bool HarnessController::hasExperts() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime && runtime->hasExperts();
+}
+
+QVariantList HarnessController::expertTeam() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime ? runtime->expertTeam() : QVariantList{};
+}
+
+bool HarnessController::cancelExpert(bool side, const QString &name,
+                                     const QString &job) {
+  auto *runtime = chatRuntime(side);
+  return runtime && runtime->cancelExpert(name, job);
+}
+
 QVariantMap HarnessController::contextUsage() const {
-  if (const auto *runtime = Runtimes.value(activeSession()))
+  if (const auto *runtime = Runtimes.value(activeSession());
+      runtime && !runtime->runId().isEmpty())
     return runtime->contextUsage();
   const auto *project = findProject(ActiveId);
   if (!project)
@@ -768,6 +785,18 @@ bool HarnessController::beginRequest(const SessionKey &session,
             if (session == activeSession())
               emit executionRow(runId, index, record);
           });
+  connect(runtime, &ResearchRuntime::expertFinished, this,
+          [this, session](const QJsonObject &receipt) {
+            if (session == activeSession()) {
+              emit expertFinished(receipt);
+              refreshFiles();
+            }
+          });
+  connect(runtime, &ResearchRuntime::expertChanged, this, [this, session] {
+    emit workspaceChanged();
+    if (session == activeSession())
+      emit runChanged();
+  });
   connect(runtime, &ResearchRuntime::changed, this, [this, session, goalId] {
     if (!goalId.isEmpty())
       goalRunChanged(session, goalId);

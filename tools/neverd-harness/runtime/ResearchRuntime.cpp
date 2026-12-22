@@ -620,20 +620,11 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     discardCompaction();
   }
   PlainTurn = plainChat;
-  const auto sessionDirectory =
-      ProjectStore::sessionDirectory(project, options.SessionId);
-  if (sessionDirectory != ContextDirectory) {
-    ContextDirectory = sessionDirectory;
-    SessionTotals.open(ContextDirectory);
-    PreviewTotals = ContextDirectory.isEmpty()
-                        ? QVariantMap{}
-                        : savedPreviewTotals(ContextDirectory);
-  }
-  if (ContextDirectory.isEmpty()) {
-    error = tr("Invalid analysis conversation identity.");
+  if (!openConversation(project, options.SessionId, error))
     return false;
-  }
-  SessionId = options.SessionId;
+  AsyncAllowed = options.GuiAttachment.isEmpty() &&
+                 options.Access == ToolAccess::Full && options.Goal.isEmpty() &&
+                 !options.OutputSchema && !options.Budget;
   SideConversation = options.SideConversation;
   UserPrompt = options.UserPrompt.isNull() ? prompt : options.UserPrompt;
   Goal = options.Goal;
@@ -676,30 +667,13 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   ImportObject = std::move(options.ImportObject);
   SelectedId = objectId;
   SharedMemory = std::move(sharedMemory);
-  RunId = uid();
-  Trace = {};
-  ActiveTools.clear();
-  LastTool.clear();
-  TraceRevision = FinishedTools = FailedTools = EvidenceCount = 0;
-  Clock.start();
-  LastActivityAtMs = QDateTime::currentMSecsSinceEpoch();
   Budget = options.Budget ? std::move(options.Budget)
                           : std::make_shared<RunBudget>();
   Budget->Steps = 0;
   Budget->Turn = {};
   TurnUsage = {};
-  const auto directory =
-      QDir(ProjectStore::stateDirectory(project)).filePath("runs/" + RunId);
-  if (!QDir().mkpath(directory)) {
-    error = tr("Unable to create run evidence directory.");
+  if (!openRun(error))
     return false;
-  }
-  AuditFile.close();
-  AuditFile.setFileName(QDir(directory).filePath("events.jsonl"));
-  if (!AuditFile.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
-    error = AuditFile.errorString();
-    return false;
-  }
   Running = true;
   ModeRefusals.clear();
   AssumedModes.clear();
@@ -822,7 +796,29 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   emit changed();
   return true;
 }
-HarnessLoop *ResearchRuntime::node(const Task &task) {
+bool ResearchRuntime::openRun(QString &error) {
+  RunId = uid();
+  Trace = {};
+  ActiveTools.clear();
+  LastTool.clear();
+  TraceRevision = FinishedTools = FailedTools = EvidenceCount = 0;
+  Clock.start();
+  LastActivityAtMs = QDateTime::currentMSecsSinceEpoch();
+  const auto directory = QDir(ProjectStore::stateDirectory(ProjectValue))
+                             .filePath("runs/" + RunId);
+  if (!QDir().mkpath(directory)) {
+    error = tr("Unable to create run evidence directory.");
+    return false;
+  }
+  AuditFile.close();
+  AuditFile.setFileName(QDir(directory).filePath("events.jsonl"));
+  if (!AuditFile.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+    error = AuditFile.errorString();
+    return false;
+  }
+  return true;
+}
+HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
   const auto *object = task.Object ? &*task.Object : nullptr;
   const auto depth = task.Depth;
   const auto &prompt = task.Prompt;
@@ -843,9 +839,12 @@ HarnessLoop *ResearchRuntime::node(const Task &task) {
                               {"sha256", object ? object->Sha256 : QString{}}};
   if (!task.Brief.isEmpty())
     loop->SubagentIdentity["brief"] = task.Brief;
-  SessionTotals.track(loop->modelClient(), RunId,
-                      depth ? "child" : "foreground",
-                      [loop] { return loop->requestPhase(); });
+  (account ? *account : SessionTotals)
+      .track(loop->modelClient(), RunId,
+             account ? "expert"
+             : depth ? "child"
+                     : "foreground",
+             [loop] { return loop->requestPhase(); });
   loop->tools().setAccess(Access);
   loop->tools().setEager(EagerTools);
   loop->ReviewAllGaps = ReviewAllGaps;
@@ -990,6 +989,13 @@ HarnessLoop *ResearchRuntime::node(const Task &task) {
                   "with its specialty and acceptance criteria. Use "
                   "followup_subagent with that name for corrections and "
                   "verification; list_subagents recalls saved names.\n";
+      if (AsyncAllowed)
+        system +=
+            "For independent background work set background=true on a "
+            "named spawn or follow-up. It returns a dispatch receipt, "
+            "not a result. Continue your own work without waiting or "
+            "polling. Use read_subagent for the latest result on request. "
+            "Never claim a queued job finished or passed a check.\n";
     }
     if (!SelectedId.isEmpty())
       system += "Only analyze object " + SelectedId + ".\n";
@@ -1669,6 +1675,13 @@ void ResearchRuntime::configureSubtasks(HarnessLoop *loop, const QString &bound,
         "Stable name in this chat: lowercase letters, digits, "
         "hyphens and underscores. Start with a letter or digit.",
         kSubagentNameCharacters));
+  if (standalone && AsyncAllowed)
+    parameters.append(QJsonObject{
+        {"id", "background"},
+        {"type", "boolean"},
+        {"default", false},
+        {"title", "Return immediately and send the named task's result to "
+                  "this chat's inbox, even across foreground turns."}});
   auto spawn = parameters;
   if (standalone) {
     spawn.append(NphTools::stringParameter(
@@ -1712,13 +1725,46 @@ void ResearchRuntime::configureSubtasks(HarnessLoop *loop, const QString &bound,
                    {"minimum", 0},
                    {"maximum", std::numeric_limits<int>::max()}}},
       [this](Call call) {
-        const auto names = ProjectStore::subagentNames(ContextDirectory);
+        auto names = ProjectStore::subagentNames(ContextDirectory);
+        if (!Experts.isEmpty()) {
+          for (auto it = Experts.cbegin(); it != Experts.cend(); ++it)
+            if (!names.contains(it.key()))
+              names.append(it.key());
+          names.sort();
+        }
         const auto start = call->request().Parameters.value("offset", 0);
         const auto page = names.mid(start, kSubagentListPage);
         QJsonObject result{{"task_names", QJsonArray::fromStringList(page)}};
+        QJsonArray jobs;
+        for (const auto &name : page) {
+          const auto record = expertRecord(name);
+          if (!record.isEmpty())
+            jobs.append(QJsonObject{{"task_name", name},
+                                    {"job_id", record["job_id"]},
+                                    {"status", record["status"]}});
+        }
+        if (!jobs.isEmpty())
+          result["jobs"] = jobs;
         if (start + page.size() < names.size())
           result["next_offset"] = start + page.size();
         reply(call, result);
+      },
+      error);
+  if (!error.isEmpty())
+    return;
+  loop->tools().add(
+      "read_subagent",
+      "Read the latest background job or receipt for a task_name, without "
+      "waiting, sending a message or starting a turn. Output is data.",
+      {NphTools::stringParameter("task_name", "Expert name",
+                                 kSubagentNameCharacters)},
+      [this](Call call) {
+        const auto record = expertRecord(argument(this, call, "task_name"));
+        if (record.isEmpty())
+          return reply(
+              call,
+              {{"error", "No background task here with that name in scope."}});
+        reply(call, record);
       },
       error);
 }
@@ -1740,12 +1786,17 @@ void ResearchRuntime::queueSubtask(HarnessLoop *loop, const QString &bound,
     task.Object = *target;
   }
   // A child cannot queue behind siblings waiting for their own children.
-  if (depth > 0 && Budget->Active + StartingNodes >= Profile.MaxAgents)
+  if (depth > 0 && occupiedSlots() >= Profile.MaxAgents)
     return reply(
         call,
         {{"error", "All subtask slots are occupied. Continue directly."}});
 
   task.Name = argument(this, call, "task_name");
+  const bool background = call->request().Parameters.value("background", false);
+  if (background && (!AsyncAllowed || depth != 0 || task.Name.isEmpty()))
+    return reply(
+        call,
+        {{"error", "A background task needs a task_name in standalone chat."}});
   task.Brief = argument(this, call, "brief").trimmed();
   if (!task.Brief.isEmpty() && task.Name.isEmpty())
     return reply(call, {{"error", "A standing brief needs a task_name."}});
@@ -1763,7 +1814,7 @@ void ResearchRuntime::queueSubtask(HarnessLoop *loop, const QString &bound,
     task.Path = ProjectStore::subagentPath(ContextDirectory, task.Name);
     if (task.Path.isEmpty())
       return reply(call, {{"error", "Use a valid non-empty task_name."}});
-    if (BusySubagents.contains(task.Name))
+    if (BusySubagents.contains(task.Name) || Experts.contains(task.Name))
       return reply(call,
                    {{"error", "That subagent is already queued or running."}});
     const QFileInfo file(task.Path), router(file.absolutePath());
@@ -1778,11 +1829,14 @@ void ResearchRuntime::queueSubtask(HarnessLoop *loop, const QString &bound,
                    {{"error", "Name already saved. Use followup_subagent."}});
     // Reserve the name before queueing: two calls in one batch can overlap
     // before either child has written its first checkpoint.
-    BusySubagents.insert(task.Name);
+    if (!background)
+      BusySubagents.insert(task.Name);
   }
   if (!resume && (!task.Name.isEmpty() || fork == "all"))
     task.Seed = loop->subagentContext(!narrowed && fork != "none");
   task.Depth = depth + 1;
+  if (background)
+    return dispatchExpert(std::move(task), call);
   task.Parent = call;
   call->onCancel([call] {
     reply(call, {{"error", "Subtask cancelled."}, {"cancelled", true}});
@@ -1794,41 +1848,48 @@ void ResearchRuntime::queueSubtask(HarnessLoop *loop, const QString &bound,
 
 void ResearchRuntime::drainSubtasks() {
   while (Running && !Cancelling && !Subtasks.isEmpty() &&
-         Budget->Active + StartingNodes < Profile.MaxAgents) {
+         occupiedSlots() < Profile.MaxAgents) {
     auto next = Subtasks.takeFirst();
     if (plugin::terminal(next.Parent->snapshot().Phase)) {
       BusySubagents.remove(next.Name);
       continue;
     }
-    // Only load a stored transcript once the child owns a slot. Rebind its
-    // original object under today's scope, never guess a new sole object.
-    if (next.Resume) {
-      QString issue;
-      if (!ProjectStore::readJson(next.Path, next.Seed, issue) ||
-          !next.Seed.value("subagent").isObject()) {
-        issue = "Cannot read saved subagent state. Check the original "
-                "conversation.";
-      } else {
-        const auto identity = next.Seed["subagent"].toObject();
-        next.Brief = identity["brief"].toString();
-        const auto id = identity["objectId"].toString();
-        if (!next.Object && !id.isEmpty())
-          if (const auto *target = objectForTool({}, id, issue))
-            next.Object = *target;
-      }
-      if (!issue.isEmpty()) {
-        BusySubagents.remove(next.Name);
-        reply(next.Parent, {{"error", issue}});
-        continue;
-      }
-    }
-    if (next.Brief.size() > kSubagentBriefCharacters) {
+    QString issue;
+    if (!prepareSubtask(next, issue)) {
       BusySubagents.remove(next.Name);
-      reply(next.Parent, {{"error", "The subagent brief is too long."}});
+      reply(next.Parent, {{"error", issue}});
       continue;
     }
     node(next);
   }
+  drainExperts();
+}
+
+bool ResearchRuntime::prepareSubtask(Task &next, QString &issue) {
+  // Only load a stored transcript once the child owns a slot. Rebind its
+  // original object under today's scope, never guess a new sole object.
+  if (next.Resume) {
+    if (!ProjectStore::readJson(next.Path, next.Seed, issue) ||
+        !next.Seed.value("subagent").isObject()) {
+      issue =
+          "Cannot read saved subagent state. Check the original conversation.";
+      return false;
+    }
+    const auto identity = next.Seed["subagent"].toObject();
+    next.Brief = identity["brief"].toString();
+    const auto id = identity["objectId"].toString();
+    if (!next.Object && !id.isEmpty()) {
+      const auto *target = objectForTool({}, id, issue);
+      if (!target)
+        return false;
+      next.Object = *target;
+    }
+  }
+  if (next.Brief.size() > kSubagentBriefCharacters) {
+    issue = "The subagent brief is too long.";
+    return false;
+  }
+  return true;
 }
 
 void ResearchRuntime::queryObject(const AnalysisObject &target, Call call,

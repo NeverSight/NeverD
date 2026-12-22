@@ -25,6 +25,9 @@ inline constexpr int kPublicToolNameCharacters = 64;
 inline constexpr int kSubagentNameCharacters = 64;
 inline constexpr int kSubagentBriefCharacters = 512;
 inline constexpr int kSubagentListPage = 40;
+// Only the latest delivery per expert goes in the chat's compact inbox.
+// The run audit and named transcript retain the full result.
+inline constexpr int kExpertNoteCharacters = 4096;
 inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
 // Claude and Copilot report pending while a stdio server starts.

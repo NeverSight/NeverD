@@ -53,6 +53,8 @@ public:
   QVariantList inheritedMessages() const;
   QString forkedAt() const { return Conversation["forkedAt"].toString(); }
   bool running() const { return Runtime.running(); }
+  bool hasExperts() const { return Runtime.hasExperts(); }
+  QVariantList expertTeam() const { return Runtime.expertTeam(); }
   ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
   QVariantList execution() const { return Runtime.execution(); }
