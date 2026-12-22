@@ -275,17 +275,25 @@ bool ReadCheck::listsSelection(QString value) const {
   return true;
 }
 
-// A discourse is a set of compatible claims about one projection, not a
-// search for a sentence that looks like an answer. Consume every clause.
-// Unrelated assertions can be evidence only if the table proves them.
-ReadCheck::Comparison ReadCheck::discourse(const QString &text) const {
-  if (text == Expected)
-    return {Verdict::Match, "literal", 1};
+static QStringList clauses(const QString &text) {
   // Keep decimal points and dots within identifiers. Retain terminal
   // punctuation for compareValue's check of ambiguous identifier endings.
   static const QRegularExpression boundary(R"((?<=。)|(?<=\.)(?=\s)|[\n;；])");
   auto parts = text.split(boundary, Qt::SkipEmptyParts);
   parts.removeIf([](const QString &s) { return s.trimmed().isEmpty(); });
+  for (auto &part : parts)
+    part = part.trimmed();
+  return parts;
+}
+
+// A discourse is a set of compatible claims about one projection, not a
+// search for a sentence that looks like an answer. Consume every clause.
+// Unrelated assertions can be evidence only if the table proves them.
+ReadCheck::Comparison ReadCheck::discourse(const QString &text,
+                                           QString *claim) const {
+  if (!claim && text == Expected)
+    return {Verdict::Match, "literal", 1};
+  const auto parts = clauses(text);
   const auto count = std::max<qsizetype>(1, parts.size());
   const auto abstain = [count](const char *reason) -> Comparison {
     return {Verdict::Unknown, reason, count};
@@ -310,8 +318,7 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text) const {
       return claim;
     }
   }
-  for (const auto &part : parts) {
-    const auto clause = part.trimmed();
+  for (const auto &clause : parts) {
     bool labelled = false;
     auto value = assertion(clause, labelled);
     if (value.isEmpty())
@@ -413,9 +420,111 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text) const {
   if (!subject.isEmpty() || asserted.isEmpty() ||
       (lookup && context && !targetRow))
     return abstain("unresolved_reference");
+  if (claim) {
+    // A detached field can refer to a different row in surrounding prose.
+    if (lookup && !targetRow)
+      return abstain("unresolved_reference");
+    *claim = asserted;
+  }
   decision.Clauses = count;
   if (count > 1)
     decision.Form = context ? "linked" : "consensus";
   return decision;
+}
+
+// The local proof establishes what a complete assertion would mean, not
+// whether the author endorses it. Do not pay a reader to pick between
+// competing values, to fill in missing data, or to solve a problem.
+ReadCheck::Witness ReadCheck::witness(const QString &answer) const {
+  Witness result;
+  result.Clauses = clauses(answer);
+  const auto &parts = result.Clauses;
+  const bool lookup = Op == Operation::Lookup;
+  QString residue;
+  // Field names come from the query, not a list of answer cues. Two
+  // explicit, delimited assignments can be embedded in prose. Do not
+  // detach a bare identifier or infer direction from mention order.
+  auto assignment = [](const QString &field) {
+    return QRegularExpression(
+        QStringLiteral(R"re((?<![\p{L}\p{N}_.-])%1\s*[:：=]\s*)re"
+                       R"re(([\x60"“「][\p{L}\p{N}_.-]+[\x60"”」]))re")
+            .arg(QRegularExpression::escape(field)));
+  };
+  const auto sourceField = lookup ? assignment(Where) : QRegularExpression{};
+  const auto targetField = lookup ? assignment(Column) : QRegularExpression{};
+  for (qsizetype i = 0; i < parts.size(); ++i) {
+    auto statement = parts.at(i);
+    if (lookup) {
+      // Bind an adjacent topic and its property as one assertion. For
+      // overlapping domains a typed edge can prove both roles; an
+      // untyped or reversed arrow still cannot.
+      const auto topic = member(statement);
+      if (topic.hasMatch() && inlineValue(topic.captured(1)) == Where &&
+          topicId(topic.captured(2), Bindings) == Equal &&
+          i + 1 < parts.size()) {
+        statement += u'\n' + parts.at(++i);
+      } else {
+        static const QRegularExpression edge(R"(\s*(?:->|→)\s*)");
+        const auto ends = statement.split(edge);
+        if (ends.size() == 2) {
+          const auto from = member(ends.first());
+          const auto to = member(ends.last());
+          if (from.hasMatch() && to.hasMatch() &&
+              inlineValue(from.captured(1)) == Where &&
+              inlineValue(from.captured(2)) == Equal &&
+              inlineValue(to.captured(1)) == Column)
+            statement = Where + "=" + Equal + ", " + ends.last();
+        }
+      }
+    }
+    QString claim;
+    auto check = discourse(statement, &claim);
+    if (lookup && claim.isEmpty() && i + 1 < parts.size() &&
+        statement == parts.at(i)) {
+      const auto source = sourceField.match(statement);
+      const auto target = targetField.match(parts.at(i + 1));
+      if (source.hasMatch() && target.hasMatch() &&
+          inlineValue(source.captured(1)) == Equal) {
+        const auto field = inlineValue(target.captured(1));
+        if (!token(field) || !Alternatives.contains(field))
+          return {};
+        residue +=
+            statement.remove(source.capturedStart(), source.capturedLength()) +
+            u'\n';
+        auto next = parts.at(++i);
+        residue +=
+            next.remove(target.capturedStart(), target.capturedLength()) +
+            u'\n';
+        claim = field;
+        check.Status = this->check(field);
+      }
+    }
+    if (!claim.isEmpty()) {
+      // No inferred operands, omitted list items or normalized guesses.
+      if (!result.Label.isEmpty() || !parts.at(i).contains(claim))
+        return {};
+      result.Label = QString::number(i + 1) + u'|';
+      if (lookup)
+        result.Label += Equal + u'|';
+      result.Label += claim;
+      result.Status = check.Status;
+      continue;
+    }
+    // Unparsed text may be connective prose, never another number,
+    // mapping, or member of either evidence domain. Check substrings
+    // conservatively: a false overlap only forgoes the optional request.
+    residue += statement + u'\n';
+  }
+  static const QRegularExpression fact(R"([\p{N}=→←]|->|<-)");
+  if (result.Label.isEmpty() || residue.contains(fact))
+    return {};
+  for (const auto &value : Alternatives)
+    if (residue.contains(value))
+      return {};
+  if (lookup)
+    for (auto it = Bindings.cbegin(); it != Bindings.cend(); ++it)
+      if (residue.contains(it.key()))
+        return {};
+  return result;
 }
 } // namespace neverd::harness

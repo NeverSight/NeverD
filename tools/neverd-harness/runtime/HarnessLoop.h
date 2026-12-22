@@ -222,6 +222,8 @@ private:
     return SerialReadTrial && LocalRead && LocalRead->ready();
   }
   bool acceptReadAnswer(ModelTurn &turn);
+  bool startReadJudge(ModelTurn &turn);
+  bool finishReadJudge(ModelTurn &turn, ReadCheck::Comparison &comparison);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
@@ -338,6 +340,12 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
+  bool ReadSemantic = false;
+  struct ReadJudgment {
+    ModelTurn Draft;
+    ReadCheck::Witness Witness;
+  };
+  std::optional<ReadJudgment> ReadingDraft;
   QStringList ReadSources;
   bool ReadIdle = false, ReadStalled = false, CompactRead = false;
   std::shared_ptr<RunBudget> Budget;
