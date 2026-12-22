@@ -1,5 +1,12 @@
 # NeverD Daily Progress
 
+## Current snapshot — 2026-12-22T01:00:00Z
+
+- Sampled the FAST printf format guard and checker accounting, DWARF frame-program storage, and the registered XBE and PS-X EXE loader fixtures. A stack-passed float falls outside the new x86-64 printf recovery path; fallback output still needs validation. Checker exclusions can leave zero completed trials without a failing exit. DWARF vector trimming lowers retained capacity, not necessarily wall time. The commit query was capped at 100; this was not an exhaustive review.
+- Indexed 61 open issues and zero open PRs. Since 2026-12-21T01:05:59Z, no indexed issue opened, [#3097](https://github.com/NeverSight/NeverD/issues/3097) closed, eight non-snapshot PRs opened and nine merged, with no unmerged closure. Snapshot #3113 was excluded. The latest dev `567e2b42` listed Dependabot activity, not product CI. Candidate evidence for [#3114](https://github.com/NeverSight/NeverD/pull/3114) and [#3120](https://github.com/NeverSight/NeverD/pull/3120) does not cover exact integrated dev. No pending review on an open PR was visible.
+- Suggested priorities: (1) exact-head native matrix including XBE and PS-X EXE; (2) a completed-case gate and printf boundary fixtures; (3) exception-heavy and sparse paired performance with output equality before timing.
+- No product patch, build, test, benchmark or manual CI in this static review.
+
 ## Current snapshot — 2026-12-21T01:05:59Z
 
 - Static review sampled the FAST [full-width branch comparison](https://github.com/NeverSight/NeverD/commit/408a531cbc61ee6f322c24050dd4f70ced947c93), [parameter-home display and text checker](https://github.com/NeverSight/NeverD/commit/5f0363644529f614e35de565ae6770fc955d3a51), and the linked Harness handoff review. A branch comparing a full register must not substitute a narrowed parameter. The new text regression expresses that case; checker rewriting is not an equivalence guarantee for untouched output. No product patch from this review. The comparison from the prior snapshot returned 399 commits and a capped 300-path list; coverage is limited to the named samples.
@@ -3115,3 +3122,7 @@ See the 2026-12-06T01:03:10Z static review and existing CI snapshot above. No pr
 ## 2026-12-21 — static review
 
 - Reviewed FAST width and frame-slot output changes. Full native acceptance and exception-path comparison remain pending.
+
+## 2026-12-22 — static review
+
+- See the snapshot above for the scoped findings, existing CI, and pending validation.
