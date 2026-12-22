@@ -15765,7 +15765,7 @@
         "The other multimedia instructions, the shift-amount register, sync.p, ei and di are refused by name.",
         "The floating-point unit, whose arithmetic is not IEEE's, and the vector unit's macro instructions are refused by name.",
         "Instructions of MIPS I-IV are taken to leave the high halves of the 128-bit registers as they were.",
-        "An o32 function that saves a callee-saved register with a word store is not yet read as its prologue: the default route leaves the register's incoming value undefined."
+        "o32 functions that save the return address or callee-saved registers with word stores are refused for an unproven return target, or leave the saved register undefined; EABI and n32 functions save whole registers."
       ],
       "tests": [
         {

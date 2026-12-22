@@ -3450,11 +3450,15 @@ of words, halfwords and bytes without saturation, the signed `pcgt` and
 `pextlw`, `pextuw`, `pextlh`, `pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and
 `prot3w`. The other multimedia instructions, the shift-amount register,
 `sync.p`, `ei` and `di`, the floating-point unit, whose arithmetic is not
-IEEE's, and the vector unit's macro instructions are refused by name. The default route
-does not yet take an o32 function's word saves of the callee-saved
-registers, whose low halves o32 preserves on the 64-bit registers, as its
-prologue: their incoming values are left undefined, so such a function
-traps where it would store them; EABI and n32 code saves whole registers.
+IEEE's, and the vector unit's macro instructions are refused by name.
+
+o32 code on the 64-bit registers saves the return address and the
+callee-saved registers with word stores and restores them with
+sign-extending word loads; the default route does not yet take those as
+the prologue and epilogue, so it refuses such a function for a return
+target it cannot prove, or leaves a saved register's incoming value
+undefined and traps where it is stored. EABI and n32 code saves and
+restores whole registers, which the default route reads as it reads n64's.
 
 ### Historical MIPS IV and V
 
