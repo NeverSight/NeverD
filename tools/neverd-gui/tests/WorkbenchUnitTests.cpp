@@ -490,6 +490,29 @@ private slots:
              QSize(1280, 800));
   }
 
+  void paneBrowsersStayOnTheirDisplay() {
+    const QRect display(-1680, 26, 1680, 990);
+    const QRect workbench(-1530, 130, 1300, 760);
+    const QSize browser(720, 480);
+    const QPoint center(-715, 460);
+    const auto top = paneDialogPosition(center, browser, workbench, display);
+    // Compare in display coordinates. With an even width, QRect::center()
+    // rounds half pixels toward zero on both sides of the primary screen.
+    QCOMPARE(QRect(top - display.topLeft(), browser).center(),
+             center - display.topLeft());
+    // A thin pane cannot contain the browser; constrain it to the owner.
+    QCOMPARE(paneDialogPosition(workbench.bottomRight(), browser, workbench,
+                                display),
+             QPoint(-950, 410));
+    // Overflow a small owner, not the available work area. Width and
+    // height are independent, including on the monitor left of primary.
+    const QRect narrow(-240, 100, 400, 860);
+    QCOMPARE(paneDialogPosition(QPoint(-10, 120), browser, narrow, display),
+             QPoint(-720, 100));
+    QCOMPARE(paneDialogPosition(center, QSize(1800, 1100), narrow, display),
+             display.topLeft());
+  }
+
   void comparisonPanesOfControlsStandAGutterApart() {
     // The windows' layouts alone; no comparison runs.
     ComparisonSession session(QString{});
@@ -1972,6 +1995,10 @@ private slots:
                  {"patch_nop", "IconSearch"},
                  {"patch_assemble", "IconNavigation"},
                  {"patch_revert", "IconEdit"},
+                 {"hex", "IconLibrary"},
+                 {"jump_function", "IconList"},
+                 {"jump_segment", "IconLibrary"},
+                 {"jump_name", "IconTransform"},
                  {"ir_low", "IconLibrary"},
                  {"ir_med", "IconList"},
                  {"ir_high", "IconTransform"},

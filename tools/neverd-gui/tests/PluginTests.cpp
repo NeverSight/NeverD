@@ -125,6 +125,7 @@ private slots:
       GuiSessionBroker broker;
       MainWindow window(session, mcp, broker);
       window.setLayoutPath(layout);
+      window.resize(1030, 600);
       window.initializeLayout();
       window.show();
       QCoreApplication::processEvents();
@@ -135,8 +136,19 @@ private slots:
       QVERIFY(!pane->isVisible());
       auto *show = pane->findChild<QAction *>("pluginShowTasks");
       QVERIFY(show);
+      // An empty inspector has no report that warrants enlarging the
+      // main window or pushing the status bar off a short display.
+      const QSize size = window.size();
+      const QSize slot = window.disassembly()->size();
       show->trigger();
       QTRY_VERIFY(pane->isVisible());
+      QCoreApplication::processEvents();
+      QCOMPARE(window.size(), size);
+      QCOMPARE(pane->size(), slot);
+      auto *hint = pane->findChild<QLabel *>("pluginTaskHint");
+      auto *results = pane->findChild<QWidget *>("pluginTaskResultPane");
+      QVERIFY(hint && hint->isVisible() && !hint->text().isEmpty());
+      QVERIFY(results && !results->isVisible());
       window.actions().action(ActionId::WindowsSaveDesktop)->trigger();
       QVERIFY(QFileInfo::exists(layout));
       QVERIFY(window.close());
@@ -164,6 +176,10 @@ private slots:
       const auto id = pane->jobs().jobs().last().id;
       QTRY_VERIFY_WITH_TIMEOUT(pane->jobs().job(id)->terminal(), 7000);
       QCOMPARE(pane->jobs().job(id)->state, QStringLiteral("succeeded"));
+      auto *hint = pane->findChild<QLabel *>("pluginTaskHint");
+      auto *results = pane->findChild<QWidget *>("pluginTaskResultPane");
+      QVERIFY(hint && results);
+      QTRY_VERIFY(results->isVisible() && !hint->isVisible());
     }
   }
 

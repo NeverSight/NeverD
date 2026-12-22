@@ -9,6 +9,7 @@
 
 #include "../Config.h"
 #include "AddressSpace.h"
+#include "AnalysisPlugins.h"
 #include "ChooserView.h"
 #include "CodeTextTestAccess.h"
 #include "CodeView.h"
@@ -37,6 +38,7 @@
 #include "MainWindow.h"
 #include "MapPromptDialog.h"
 #include "ModelScanDialog.h"
+#include "ModelessDialog.h"
 #include "NativeWindowStates.h"
 #include "NavigationBand.h"
 #include "ObjectInspectorView.h"
@@ -2328,6 +2330,152 @@ private slots:
     }
   }
 
+  void subviewsKeepTheListingSlot_data() {
+    QTest::addColumn<int>("command");
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("queries") << int(ActionId::ViewExtensions) << false;
+    QTest::newRow("pathfinder") << int(ActionId::ViewPathfinder) << false;
+    QTest::newRow("closed-listing") << int(ActionId::ViewLocalTypes) << true;
+  }
+
+  void subviewsKeepTheListingSlot() {
+    QFETCH(int, command);
+    QFETCH(bool, closed);
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "subviews.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *assembly = bench.dockFor(bench.window->disassembly());
+    auto *hex = bench.dockFor(bench.window->findChild<HexView *>());
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(assembly && hex && output);
+    if (closed)
+      assembly->forceClose();
+    // A background tab still describes the listing's slot.
+    bench.action(ActionId::ViewHex)->trigger();
+    QTRY_VERIFY(hex->widget()->isVisible());
+    const auto outputSize = output->size();
+    const auto slot = hex->widget()->mapToGlobal(QPoint());
+    auto *action = bench.action(ActionId(command));
+    QVERIFY(action->isEnabled());
+    action->trigger();
+    QWidget *view = nullptr;
+    if (ActionId(command) == ActionId::ViewExtensions)
+      view = bench.window->findChild<ExtensionsView *>();
+    else if (ActionId(command) == ActionId::ViewPathfinder)
+      view = bench.window->findChild<PathfinderView *>();
+    else
+      view = bench.window->findChild<LocalTypesView *>();
+    QVERIFY(view && view->isVisible());
+    QCOMPARE(view->mapToGlobal(QPoint()), slot);
+    QVERIFY(!hex->widget()->isVisible());
+    QCOMPARE(output->size(), outputSize);
+    QCOMPARE(assembly->isOpen(), !closed);
+  }
+
+  void pluginTasksUseTheReadingArea() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "task-pane.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *pane = bench.window->analysisPlugins();
+    auto *tasks = pane->findChild<QAction *>("pluginShowTasks");
+    QVERIFY(tasks);
+    auto *listing = bench.window->disassembly();
+    QTRY_VERIFY(listing->isVisible());
+    const auto slot = listing->mapToGlobal(QPoint());
+    tasks->trigger();
+    QTRY_VERIFY(pane->isVisible());
+    QCOMPARE(pane->mapToGlobal(QPoint()), slot);
+    QVERIFY(!listing->isVisible());
+    auto *back = bench.action(ActionId::ViewDisassembly);
+    QVERIFY(back->isEnabled());
+    back->trigger();
+    QTRY_VERIFY(listing->isVisible());
+    QVERIFY(!pane->isVisible());
+  }
+
+  void subviewsRecoverAnEmptyGroup_data() {
+    QTest::addColumn<bool>("sidebar");
+    QTest::newRow("functions-and-output") << true;
+    QTest::newRow("output-only") << false;
+  }
+
+  void subviewsRecoverAnEmptyGroup() {
+    QFETCH(bool, sidebar);
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "last-tab.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.window->disassembly();
+    auto *assembly = bench.dockFor(listing);
+    auto *functions = bench.dockFor(bench.functions());
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(assembly && functions && output);
+    if (!sidebar)
+      functions->forceClose();
+    QTRY_VERIFY(listing->isVisible());
+    auto *bottom = bench.dockFor(output);
+    const auto slot = listing->mapToGlobal(QPoint());
+    const auto outputSize = output->size();
+    for (auto *dock :
+         bench.window->findChildren<KDDockWidgets::QtWidgets::DockWidget *>())
+      if (dock != bottom && dock != functions && dock->isOpen())
+        dock->forceClose();
+    QTRY_VERIFY(!assembly->isOpen());
+
+    bench.action(ActionId::ViewLocalTypes)->trigger();
+    auto *types = bench.window->findChild<LocalTypesView *>();
+    QVERIFY(types && types->isVisible());
+    QVERIFY(!assembly->isOpen());
+    QCOMPARE(types->mapToGlobal(QPoint()), slot);
+    QCOMPARE(output->size(), outputSize);
+
+    // Reopening the original tab must not split the group a second time.
+    bench.action(ActionId::ViewDisassembly)->trigger();
+    QTRY_VERIFY(listing->isVisible());
+    QCOMPARE(listing->mapToGlobal(QPoint()), slot);
+    QVERIFY(!types->isVisible());
+    QCOMPARE(functions->isOpen(), sidebar);
+    QCOMPARE(output->size(), outputSize);
+  }
+
+  void subviewsFollowTheWorkingListing() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "new-window.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *first = bench.window->disassembly();
+    first->navigate(Base + 8);
+    first->focusContent();
+    QTRY_COMPARE(first->operandTarget(), std::optional<Address>(Base));
+    bench.action(ActionId::JumpNewWindow)->trigger();
+    auto *second = bench.window->disassembly();
+    QVERIFY(first != second && second->isVisible());
+    bench.action(ActionId::ViewTypeLibraries)->trigger();
+    auto *view = bench.window->findChild<TypeLibrariesView *>();
+    QVERIFY(view && view->isVisible());
+    QVERIFY(first->isVisible());
+    QVERIFY(!second->isVisible());
+
+    // After an explicit split a reopen belongs to the user's split.
+    auto *libraries = bench.dockFor(view);
+    auto *listing = bench.dockFor(first);
+    bench.window->addDockWidget(libraries, KDDockWidgets::Location_OnBottom,
+                                listing);
+    QTRY_VERIFY(first->isVisible() && second->isVisible() && view->isVisible());
+    libraries->forceClose();
+    QVERIFY(!libraries->isOpen());
+    bench.action(ActionId::ViewTypeLibraries)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QVERIFY(first->isVisible() && second->isVisible());
+    QVERIFY(view->mapToGlobal(QPoint()).y() > first->mapToGlobal(QPoint()).y());
+  }
+
   void reopeningPaneDoesNotFollowFloatingAssembly() {
     QTemporaryDir directory;
     Workbench bench;
@@ -2791,6 +2939,140 @@ private slots:
         QTest::newRow(qPrintable(QString(hex ? "hex" : "listing") +
                                  (floating ? "-floating" : "-docked")))
             << hex << floating;
+  }
+
+  void browsersOpenOverTheirPane_data() {
+    QTest::addColumn<int>("command");
+    QTest::newRow("jump") << int(ActionId::JumpAnywhere);
+    QTest::newRow("references") << int(ActionId::ViewCrossReferences);
+    QTest::newRow("find") << int(ActionId::SearchInView);
+    QTest::newRow("calculator") << int(ActionId::ViewCalculator);
+    QTest::newRow("by-name") << int(ActionId::JumpByName);
+  }
+
+  void browsersOpenOverTheirPane() {
+    QFETCH(int, command);
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+      QSKIP("The compositor places top-level windows on Wayland.");
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "position.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *source = bench.window->disassembly();
+    // Exercise the action, not keyboard delivery. The window can have a
+    // focus child before the desktop grants it native keyboard activation.
+    source->focusContent();
+    QTRY_COMPARE(bench.window->focusWidget(), source->listing());
+    QTRY_VERIFY(source->currentAddress().has_value());
+    auto *action = bench.action(ActionId(command));
+    action->trigger();
+    QTRY_VERIFY(visibleDialog());
+    auto *dialog = visibleDialog();
+    QCOMPARE(dialog->parentWidget(), source);
+    const QPoint center = source->mapToGlobal(source->rect().center());
+    QRect expected(QPoint(), dialog->frameGeometry().size());
+    expected.moveCenter(center);
+    if (source->screen()->availableGeometry().contains(expected) &&
+        bench.window->frameGeometry().contains(expected)) {
+      // Allow a device pixel of rounding on a scaled display.
+      const auto offset = dialog->frameGeometry().center() - center;
+      QVERIFY2(offset.manhattanLength() <= 2,
+               qPrintable(QStringLiteral("Offset from listing: %1, %2")
+                              .arg(offset.x())
+                              .arg(offset.y())));
+    } else {
+      QVERIFY(source->screen()->availableGeometry().contains(
+          dialog->frameGeometry().topLeft()));
+    }
+    if (ActionId(command) == ActionId::SearchInView) {
+      dialog->move(bench.window->mapToGlobal(QPoint(36, 100)));
+      const QPoint placed = dialog->pos();
+      source->focusContent();
+      QTRY_COMPARE(bench.window->focusWidget(), source->listing());
+      action->trigger();
+      QCOMPARE(visibleDialog(), dialog);
+      QCOMPARE(dialog->pos(), placed);
+    }
+    dialog->reject();
+  }
+
+  void navigationUsesTheReadingArea() {
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "comparison.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *source = bench.window->disassembly();
+    QVERIFY(bench.functions());
+    auto *functions = bench.functions()->table();
+    functions->setFocus();
+    QTRY_COMPARE(bench.window->focusWidget(), functions);
+    bench.action(ActionId::JumpAnywhere)->trigger();
+    QTRY_VERIFY(visibleDialog("jumpDialog"));
+    auto *jump = visibleDialog("jumpDialog");
+    QCOMPARE(jump->parentWidget(), source);
+    jump->reject();
+
+    bench.action(ActionId::WindowsLayoutCompare)->trigger();
+    source->focusContent();
+    QTRY_COMPARE(bench.window->focusWidget(), source->listing());
+    auto *hex = bench.window->findChild<HexView *>();
+    QVERIFY(hex && hex->isVisible());
+    bench.action(ActionId::JumpAnywhere)->trigger();
+    QTRY_VERIFY(visibleDialog("jumpDialog"));
+    jump = visibleDialog("jumpDialog");
+    QCOMPARE(jump->parentWidget(), source);
+    // Compare without assuming an OS-specific frame or desktop size.
+    QVERIFY(jump->width() <=
+            std::max(source->width(), jump->sizeHint().width()));
+    QVERIFY(jump->height() <=
+            std::max(source->height(), jump->sizeHint().height()));
+    QVERIFY(hex->isVisible());
+    jump->reject();
+  }
+
+  void navigationFollowsTheVisibleTab_data() {
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("background-listing") << false;
+    QTest::newRow("closed-listing") << true;
+  }
+
+  void navigationFollowsTheVisibleTab() {
+    QFETCH(bool, closed);
+    QTemporaryDir directory;
+    Workbench bench;
+    LoadDialogAcceptor loads;
+    bench.window->openFile(writeFixture(directory, "other-tab.bin"));
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.dockFor(bench.window->disassembly());
+    auto *hex = bench.window->findChild<HexView *>();
+    QVERIFY(listing && hex && bench.functions());
+    bench.action(ActionId::ViewHex)->trigger();
+    QTRY_VERIFY(hex->isVisible());
+    if (closed)
+      listing->forceClose();
+    auto *sidebar = bench.functions()->table();
+    sidebar->setFocus();
+    QTRY_COMPARE(bench.window->focusWidget(), sidebar);
+    bench.action(ActionId::JumpAnywhere)->trigger();
+    QTRY_VERIFY(visibleDialog("jumpDialog"));
+    auto *dialog = visibleDialog("jumpDialog");
+    QCOMPARE(dialog->parentWidget(), hex);
+    QCOMPARE(listing->isOpen(), !closed);
+    QVERIFY(hex->isVisible());
+    dialog->reject();
+  }
+
+  void paneBrowsersRespectExplicitPlacement() {
+    Workbench bench;
+    auto *source = bench.window->disassembly();
+    QPointer<QDialog> dialog = new QDialog(source);
+    dialog->move(bench.window->mapToGlobal(QPoint(54, 138)));
+    const QPoint placed = dialog->pos();
+    showModelessDialog(dialog, source);
+    QCOMPARE(dialog->pos(), placed);
+    dialog->reject();
   }
 
   void analysisBrowsersStayInteractive_data() {
@@ -4663,6 +4945,7 @@ private slots:
     FindInViewDialog dialog(&view);
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     dialog.search(code, nullptr);
+    dialog.show();
     auto *edit = dialog.findChild<QLineEdit *>("findInViewText");
     auto *status = dialog.findChild<QLabel *>("findInViewStatus");
     QElapsedTimer latency;
@@ -20317,6 +20600,7 @@ private slots:
     QTRY_COMPARE(disassembly->currentFunction(), std::optional<Address>(Base));
     QTRY_VERIFY(bench.action(ActionId::PathfinderNewPath)->isEnabled());
     bench.action(ActionId::PathfinderNewPath)->trigger();
+    QVERIFY(disassembly->isVisible());
     auto *view = bench.window->findChild<PathfinderView *>();
     QVERIFY(view);
     QTRY_COMPARE_WITH_TIMEOUT(view->waypoints(), QVector<Address>{Base},
@@ -20326,10 +20610,20 @@ private slots:
     QVERIFY(status);
     QVERIFY(
         status->text().startsWith(QStringLiteral("Add two waypoints or more")));
+    // Restoring an existing tab uses a different path through the docking
+    // library than adding it for the first time.
+    auto *pathfinder = bench.dockFor(view);
+    QVERIFY(pathfinder && pathfinder->isOpen());
+    pathfinder->forceClose();
+    QTRY_VERIFY(!pathfinder->isOpen());
+    disassembly->focusContent();
     disassembly->navigate(Base + 0x42);
     QTRY_COMPARE(disassembly->currentFunction(),
                  std::optional<Address>(Base + 0x40));
     bench.action(ActionId::PathfinderAddWaypoint)->trigger();
+    QVERIFY(pathfinder->isOpen());
+    QVERIFY(disassembly->isVisible());
+    QTRY_COMPARE(bench.window->focusWidget(), disassembly->listing());
     QTRY_COMPARE_WITH_TIMEOUT(view->waypoints(),
                               (QVector<Address>{Base, Base + 0x40}),
                               OpenTimeoutMs);
@@ -22982,6 +23276,23 @@ private slots:
       QVERIFY(results());
       auto *dock = bench.dockFor(results());
       QVERIFY(dock);
+      // Keep the matches in the document column so Functions and Output
+      // remain readable. Commands there still belong over the listing.
+      auto *listing = bench.window->disassembly();
+      QTRY_VERIFY(listing->isVisible());
+      QCOMPARE(results()->mapToGlobal(QPoint()).x(),
+               listing->mapToGlobal(QPoint()).x());
+      QVERIFY(results()->height() < listing->height());
+      QVERIFY(results()->mapToGlobal(QPoint()).y() >
+              listing->mapToGlobal(listing->rect().bottomLeft()).y());
+      bench.window->activateWindow();
+      results()->table()->setFocus();
+      QTRY_COMPARE(bench.window->focusWidget(), results()->table());
+      bench.action(ActionId::JumpAnywhere)->trigger();
+      QTRY_VERIFY(visibleDialog("jumpDialog"));
+      auto *jump = visibleDialog("jumpDialog");
+      QCOMPARE(jump->parentWidget(), listing);
+      jump->reject();
       if (floating)
         dock->setFloating(true);
       bench.action(ActionId::WindowsSaveDesktop)->trigger();
@@ -23077,6 +23388,16 @@ private slots:
     view.resize(960, 180);
     view.show();
     QCOMPARE(bar->actions().size(), 3);
+    auto *result = view.findChild<QPlainTextEdit *>();
+    QVERIFY(result);
+    auto *empty = result->findChild<QLabel *>("queryResultHint");
+    QVERIFY(empty && empty->isVisible());
+    QCOMPARE(empty->text(), result->accessibleDescription());
+    QVERIFY(result->toPlainText().isEmpty());
+    result->setPlainText(QStringLiteral("{}"));
+    QVERIFY(!empty->isVisible());
+    result->clear();
+    QVERIFY(empty->isVisible());
     splitter->setSizes({160, 800});
     QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
     for (auto *action : bar->actions()) {

@@ -12,7 +12,9 @@
 
 #include "../Config.h"
 
+#include <QRect>
 #include <QSize>
+#include <algorithm>
 
 namespace neverd::gui {
 
@@ -24,6 +26,23 @@ namespace neverd::gui {
 inline QSize fitToScreen(const QSize &wanted, const QSize &available) {
   return wanted.boundedTo(available -
                           ::neverd::limits::gui_config::kScreenRoomMargin);
+}
+
+/// Center a browser over its pane. Keep it inside the visible workspace
+/// on each axis that fits; a small floating window need not shrink a useful
+/// dialog to its own size. Use global logical coordinates throughout.
+inline QPoint paneDialogPosition(QPoint center, QSize size, QRect window,
+                                 QRect screen) {
+  const QRect room = window.intersected(screen);
+  const auto &horizontal = room.width() >= size.width() ? room : screen;
+  const auto &vertical = room.height() >= size.height() ? room : screen;
+  const auto origin = center - QRect(QPoint(), size).center();
+  return {std::clamp(origin.x(), horizontal.left(),
+                     std::max(horizontal.left(),
+                              horizontal.right() + 1 - size.width())),
+          std::clamp(
+              origin.y(), vertical.top(),
+              std::max(vertical.top(), vertical.bottom() + 1 - size.height()))};
 }
 
 } // namespace neverd::gui

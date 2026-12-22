@@ -85,6 +85,8 @@ private:
   QPointer<GuiPluginUiHost> nativeUi_;
   QMenu *menu_;
   QTreeWidget *tasks_;
+  QLabel *emptyTasks_;
+  QWidget *results_;
   QTabWidget *views_;
   QPlainTextEdit *log_;
   QLabel *status_, *resultTitle_, *resultOwner_;

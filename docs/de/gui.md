@@ -68,6 +68,10 @@ Ein Start ohne Datei zeigt nur den Schnellstart, und **Beim Start anzeigen** ent
 
 Das Öffnen einer Datei blockiert die Arbeitsumgebung nie mit einem Wartedialog: Eine Karte über **NeverD-Ansicht-A** nennt die Datei, den aktuellen Schritt der Engine, die verstrichenen Sekunden und einen schmalen Balken, und **Ausgabe** hält fest, wie lange die erste Analyse gedauert hat. Jedes Fenster ist ein Dock: Ziehen Sie Registerkarten, um sie zu teilen, zu stapeln oder schweben zu lassen, und ziehen Sie die innere Titelleiste eines schwebenden Fensters auf ein Andockziel, um es zurückzusetzen. **Fenster → Desktop speichern** merkt sich eine Anordnung, und **Desktop zurücksetzen** kehrt zum Standard zurück.
 
+Neue Unteransichten wie Zeichenketten und lokale Typen öffnen sich als Tabs in der zuletzt verwendeten Disassemblierungsgruppe. Ist die Disassemblierung geschlossen, wird nach Möglichkeit eine andere Dokumentgruppe genutzt. Die Dialoge für Sprünge, Querverweise und Suche erscheinen über dem Bereich, aus dem Sie sie aufrufen, sofern die Fensterverwaltung das zulässt.
+
+Die Pluginaufgaben öffnen sich als Tab in derselben Gruppe. Die Suchergebnisse erscheinen unter dem Dokument, damit die Disassemblierung beim Durchgehen der Treffer sichtbar bleibt.
+
 ## Ansichten
 
 Den [Objektinspektor](object-inspector.md) über **Datei → Objektdatei untersuchen…** oder **Ansicht → Unteransichten öffnen** aufrufen. Datei-, Mitglieds- und virtuelle Bereiche sind vor der Analyse verfügbar. Das Menü für Bearbeitungspläne bietet Vorschau und Export.

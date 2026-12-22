@@ -68,6 +68,10 @@ Un démarrage sans fichier n’affiche que le démarrage rapide, et **Afficher a
 
 L’ouverture d’un fichier ne bloque jamais l’atelier avec une boîte d’attente : une carte au-dessus de **Vue NeverD-A** nomme le fichier, l’étape en cours du moteur, les secondes écoulées et une fine barre, et **Sortie** consigne la durée de l’analyse initiale. Chaque fenêtre est ancrable : faites glisser les onglets pour les scinder, les empiler ou les détacher, et faites glisser la barre de titre interne d’une fenêtre flottante sur une cible d’ancrage pour la remettre en place. **Fenêtres → Enregistrer le bureau** mémorise une disposition et **Réinitialiser le bureau** revient à celle par défaut.
 
+Les nouvelles sous-vues, comme celles des chaînes et des types locaux, s’ouvrent dans le groupe d’onglets du désassemblage en cours. Si vous avez fermé cette vue, un autre groupe de documents est réutilisé dans la mesure du possible. Les fenêtres de saut, de références croisées et de recherche apparaissent au-dessus du volet d’origine si le bureau le permet.
+
+Les tâches des plugins s’ouvrent dans un onglet du même groupe. Les résultats de la recherche s’affichent sous le document pour que le désassemblage reste visible quand vous parcourez les correspondances.
+
 ## Vues
 
 Ouvrez l’[inspecteur d’objets](object-inspector.md) depuis **Fichier → Inspecter un fichier objet…** ou **Affichage → Ouvrir les sous-vues**. Les plages du fichier, des membres et de l’espace virtuel sont disponibles avant l’analyse. Le menu du plan d’édition permet de prévisualiser et d’exporter.

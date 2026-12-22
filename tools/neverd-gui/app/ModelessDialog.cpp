@@ -9,6 +9,7 @@
 
 #include "ModelessDialog.h"
 
+#include "ScreenRoom.h"
 #include "Session.h"
 
 #include <QApplication>
@@ -16,6 +17,7 @@
 #include <QDialog>
 #include <QEvent>
 #include <QObject>
+#include <QScreen>
 #include <QTimer>
 #include <QWidget>
 #include <QWindow>
@@ -48,6 +50,47 @@ void setTransientOwner(QWindow *window, QWindow *parent) {
   }
 #endif
 }
+
+// Qt otherwise centers on the whole top level, even with a pane as
+// parent. A dialog-local Show filter runs after the application's input
+// sizing rules, but before the window appears. Never follow later resizes.
+class PanePlacement final : public QObject {
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if (event->type() != QEvent::Show)
+      return false;
+    auto *dialog = static_cast<QDialog *>(object);
+    auto *pane = dialog->parentWidget();
+    if (!pane || pane->isWindow() || !pane->isVisible() ||
+        (dialog->windowType() != Qt::Dialog &&
+         dialog->windowType() != Qt::Tool) ||
+        dialog->testAttribute(Qt::WA_Moved))
+      return false;
+    const QPoint center = pane->mapToGlobal(pane->rect().center());
+    auto *screen = QGuiApplication::screenAt(center);
+    if (!screen)
+      screen = pane->screen();
+    if (!screen)
+      return false;
+    const auto area = screen->availableGeometry();
+    // In a comparison layout leave the other column readable. Keep the
+    // layout's preferred room for controls when the source is very small.
+    const auto room = pane->size().expandedTo(dialog->sizeHint());
+    const auto size = fitToScreen(dialog->size().boundedTo(room), area.size());
+    if (dialog->size() != size)
+      dialog->resize(size);
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+      return false;
+    // The workbench draws its own title. On Cocoa the native frame may
+    // still include space for a system caption while the dialog is hidden.
+    const auto bounds = dialog->windowFlags().testFlag(Qt::FramelessWindowHint)
+                            ? dialog->geometry()
+                            : dialog->frameGeometry();
+    const QPoint origin = paneDialogPosition(center, bounds.size(),
+                                             pane->window()->geometry(), area);
+    dialog->move(dialog->pos() + (origin - bounds.topLeft()));
+    return false;
+  }
+};
 
 class DialogOwner final : public QObject {
 public:
@@ -114,7 +157,14 @@ void showModelessDialog(QDialog *dialog, QWidget *source, Session *session) {
   dialog->setWindowModality(Qt::NonModal);
   dialog->setAttribute(Qt::WA_DeleteOnClose);
   new DialogOwner(dialog, source, session);
+  // When the caller already placed the frame, attach our caption before
+  // Qt adds the native one to the requested position on first show.
+  if (dialog->testAttribute(Qt::WA_Moved))
+    dialog->ensurePolished();
+  PanePlacement placement;
+  dialog->installEventFilter(&placement);
   dialog->show();
+  dialog->removeEventFilter(&placement);
   dialog->raise();
   dialog->activateWindow();
 }

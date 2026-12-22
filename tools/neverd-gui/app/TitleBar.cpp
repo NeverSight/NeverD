@@ -22,7 +22,8 @@
 namespace neverd::gui {
 namespace {
 /// An inactive window's icon fades as its text dims.
-constexpr double InactiveOpacity = 0.6;
+// Keep thin action strokes legible on inactive light and dark captions.
+constexpr double InactiveOpacity = 0.8;
 /// The style sheet dims the menus of an inactive window by this property.
 constexpr char ActiveProperty[] = "active";
 
@@ -413,7 +414,8 @@ bool TitleBar::eventFilter(QObject *object, QEvent *event) {
       updateActive();
     else if (event->type() == QEvent::WindowStateChange)
       updateWindowState();
-    else if (event->type() == QEvent::WindowTitleChange)
+    else if (event->type() == QEvent::WindowTitleChange ||
+             event->type() == QEvent::WindowIconChange)
       update();
   }
   return QWidget::eventFilter(object, event);
@@ -474,15 +476,32 @@ void TitleBar::paintEvent(QPaintEvent *) {
     const QString title =
         fontMetrics().elidedText(window_.windowTitle(), Qt::ElideRight, room);
     const int titleWidth = fontMetrics().horizontalAdvance(title);
-    const int x = std::clamp(
-        (width() - titleWidth) / 2, start,
-        std::max(start,
-                 buttonsLeft_ -
-                     ::neverd::limits::gui_config::kTitleBarTitlePadding -
-                     titleWidth));
+    // Only show the dialog's own action, never the inherited app icon.
+    // Fit the text first: a glyph mustn't cost a character or widen a form.
+    const QIcon mark = window_.testAttribute(Qt::WA_SetWindowIcon)
+                           ? window_.windowIcon()
+                           : QIcon{};
+    constexpr int side = ::neverd::limits::gui_config::kTitleBarIconSize;
+    constexpr int slot = side + ::neverd::limits::gui_config::kTitleBarGap;
+    const bool showMark =
+        !mark.isNull() && !title.isEmpty() && title == window_.windowTitle() &&
+        mark.cacheKey() != icon(QStringLiteral("app")).cacheKey() &&
+        titleWidth + slot <= room;
+    const int content = titleWidth + (showMark ? slot : 0);
+    const int x = std::clamp((width() - content) / 2, start,
+                             start + std::max(0, room - content));
+    if (showMark) {
+      painter.save();
+      if (!window_.isActiveWindow())
+        painter.setOpacity(InactiveOpacity);
+      mark.paint(&painter, QStyle::visualRect(
+                               layoutDirection(), rect(),
+                               QRect(x, (height() - side) / 2, side, side)));
+      painter.restore();
+    }
+    const QRect label(x + (showMark ? slot : 0), 0, titleWidth, height());
     painter.setPen(titleText(window_));
-    painter.drawText(QStyle::visualRect(layoutDirection(), rect(),
-                                        QRect(x, 0, titleWidth, height())),
+    painter.drawText(QStyle::visualRect(layoutDirection(), rect(), label),
                      Qt::AlignAbsolute | Qt::AlignLeft | Qt::AlignVCenter,
                      title);
     return;

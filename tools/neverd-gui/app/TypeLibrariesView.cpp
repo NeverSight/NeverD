@@ -123,7 +123,7 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   table_->header()->setSectionResizeMode(LibraryColumn,
                                          QHeaderView::ResizeToContents);
   layout->addWidget(table_, 1);
-  empty_ = emptyStateLabel(*table_, {});
+  empty_ = emptyStateLabel(*table_, {}, icon(QStringLiteral("type_libraries")));
   status_ = new QLabel(this);
   status_->setObjectName(QStringLiteral("typeLibrariesStatus"));
   status_->setProperty("statusLine", true);
