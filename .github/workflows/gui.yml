@@ -1,4 +1,5 @@
 name: Desktop GUI
+run-name: ${{ inputs.handoff_only && 'Harness handoff' || inputs.harness_chat_only && 'Harness chat' || 'Desktop GUI' }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -11,12 +12,20 @@ on:
         description: Run linked Harness with the real engine on Windows, Linux and macOS
         type: boolean
         default: false
+      handoff_head:
+        description: Expected commit for an automatic PR handoff (leave empty for manual runs)
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.harness_chat_only && 'desktop-chat' || 'desktop-gui' }}-${{ github.event.pull_request.number || github.ref }}
+  # A branch can move between the PR check and dispatch. A stale request must
+  # neither build the wrong commit nor cancel the new head's qualification.
+  group: >-
+    ${{ inputs.handoff_only && 'desktop-handoff' || inputs.harness_chat_only && 'desktop-chat' || 'desktop-gui' }}-${{
+       inputs.handoff_head && inputs.handoff_head != github.sha && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -441,7 +450,7 @@ jobs:
 
   handoff:
     name: Harness handoff (${{ matrix.runner }})
-    if: ${{ inputs.handoff_only }}
+    if: ${{ inputs.handoff_only && (!inputs.handoff_head || inputs.handoff_head == github.sha) }}
     runs-on: ${{ matrix.runner }}
     # A cold MSVC build reaches the SDK after two hours. Keep the
     # individual CTest timeouts independent of this build allowance.

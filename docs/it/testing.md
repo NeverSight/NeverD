@@ -2291,6 +2291,12 @@ barra di scorrimento riceve i clic sulla propria traccia. Per ridimensionare la 
 trascinare un tratto libero dello stesso bordo. Usare `handoff_only` separatamente per
 verificare il passaggio con il motore reale su Windows, Linux e macOS.
 
+Per le PR da questo repository verso `dev`, le modifiche ai
+[percorsi indicati](../../.github/workflows/harness-handoff-pr.yml)
+richiedono automaticamente il test del passaggio. Verificare tutti e tre i
+job per l’ultimo commit della PR, non solo la richiesta. Lasciare vuoto
+`handoff_head` nelle esecuzioni manuali.
+
 Su Linux, `run_x11_desktop.py` attende il segnale `--startup` di Openbox e
 verifica che il gestore controlli lo schermo X11 prima di avviare entrambi i
 test nativi. Openbox può identificarsi prima di essere pronto a gestire la

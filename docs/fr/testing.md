@@ -2310,6 +2310,12 @@ sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du m�
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
 Windows, Linux et macOS.
 
+Pour les PR de ce dépôt vers `dev`, toute modification des
+[chemins indiqués](../../.github/workflows/harness-handoff-pr.yml)
+déclenche automatiquement la demande de test du transfert. Vérifiez les
+trois tâches du dernier commit de la PR, pas seulement la demande. Laissez
+`handoff_head` vide lors d’une exécution manuelle.
+
 Sous Linux, `run_x11_desktop.py` attend le signal `--startup` d’Openbox et
 vérifie que le gestionnaire contrôle l’écran X11 avant de lancer les deux
 tests natifs. Openbox peut annoncer son identité avant de pouvoir afficher la

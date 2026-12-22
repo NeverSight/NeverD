@@ -31,6 +31,31 @@ macOS jobs. Workflow cancellation does not limit the jobs inside a matrix.
   non-cancelling policy. Other manual diagnostics and release-only reusable
   workflows keep their existing policies.
 
+## Harness handoff
+
+[Request Harness handoff](workflows/harness-handoff-pr.yml) uses GitHub's
+ordered path filters on the whole PR diff against `dev`. It covers Harness
+and its GUI, the workbench plugin and its integration points, MCP and the
+shared tools layer, plus the handoff workflows themselves. The workflow is
+the path list: do not duplicate it in a second selector. A documentation-only
+or unrelated PR does not request a build. A mixed PR still qualifies on each
+new head, even when the last commit only edits documentation.
+
+Opening (including as a draft), updating the head, reopening or retargeting
+a same-repository PR to `dev` can request the matrix. Changing the description
+or marking the PR ready does not restart it. The default-branch
+`pull_request_target` job only reads metadata and dispatches a workflow.
+It never checks out code or dispatches a fork branch. For a fork, review the
+changes and qualify them on a trusted branch in this repository.
+
+The request summary links to [Desktop GUI](workflows/gui.yml). Check that
+run, not the request job, for the current PR commit. The receiving workflow
+checks the expected SHA before scheduling any handoff runner. New handoffs
+supersede old ones on that branch without cancelling the fixture SDK or chat
+suite. If GitHub's path filter misses a large diff, an older branch lacks the
+new inputs, or a change affects the handoff indirectly, follow the
+[manual qualification procedure](../tools/neverd-harness/README.md#qualifying-the-desktop-handoff).
+
 ## Optional GitHub scanning
 
 CodeQL default setup and Code Quality analysis are disabled in this repository's

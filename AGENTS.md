@@ -99,20 +99,21 @@ if the suite misses the behavior. Fix failures caused by the change and rerun
 affected checks. Broaden coverage for shared semantics, ISA/format changes,
 or PR review.
 
-For changes to Harness (including its GUI), the `neverd-harness-ui`
-workbench plugin or ToolHub/MCP, use one
-[Desktop GUI run](docs/testing.md#desktop-gui-checks-on-windows-linux-and-macos)
-to test the handoff with the real engine and worker. Replace `BRANCH` with
-the PR branch:
+Changes to Harness (including its GUI), the `neverd-harness-ui` workbench
+plugin or ToolHub/MCP require a [real-engine handoff](docs/testing.md#desktop-gui-checks-on-windows-linux-and-macos).
+[Matching PRs](.github/ci-policy.md#harness-handoff) from this repository to
+`dev` request it automatically. Check for a Desktop GUI handoff at the PR
+head first. If missing, replace `BRANCH` with the reviewed branch in this
+repository and run:
 
 ```bash
 gh workflow run gui.yml --ref BRANCH -f handoff_only=true
 ```
 
-Link the run in the PR. Merge only when `Handoff`, `HandoffStudy`,
-`ChangeReview` and `gateway_protocol` pass without skips on Windows, Linux
-and macOS for the current PR head. The default fixture SDK and chat-only
-runs are not substitutes.
+Link the test run, not the request, in the PR. Merge only when `Handoff`,
+`HandoffStudy`, `ChangeReview` and `gateway_protocol` pass without skips on
+Windows, Linux and macOS for the current PR head. The default fixture SDK
+and chat-only runs are not substitutes.
 
 Local builds and fixtures are disposable and have no production access.
 Before the next attempt and after each successful, failed or abandoned attempt,

@@ -2311,6 +2311,12 @@ Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
 unter Windows, Linux und macOS.
 
+Bei PRs aus diesem Repository nach `dev` lösen Änderungen an den
+[aufgeführten Pfaden](../../.github/workflows/harness-handoff-pr.yml)
+die Übergabeprüfung automatisch aus. Prüfen Sie alle drei Jobs für den
+neuesten PR-Commit, nicht nur die Anforderung. Lassen Sie `handoff_head`
+bei manuellen Läufen leer.
+
 Unter Linux startet `run_x11_desktop.py` beide nativen Tests erst nach dem
 `--startup`-Signal von Openbox und der Prüfung, wer den X11-Bildschirm
 verwaltet. Openbox kann seine Kennung schon veröffentlichen, bevor es das
