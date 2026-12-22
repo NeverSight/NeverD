@@ -1199,6 +1199,9 @@ void MedLLVMEmitter::emitOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     }
     if (IsGlobalData || Op.SourceObservedLoad)
       LI->setVolatile(true);
+    if (IsGlobalData && Op.SourceObservedLoad)
+      LI->setMetadata(llvm_value_provenance::ObservedLoadAttachment,
+                      llvm::MDNode::get(LI->getContext(), {}));
     Result = LI;
     break;
   }

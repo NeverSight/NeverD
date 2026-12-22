@@ -55,6 +55,7 @@
 #include "neverd/backend/IntegerMemorySource.h"
 #include "neverd/backend/LLVMControlFlowFailure.h"
 #include "neverd/backend/LLVMOriginalImageStorage.h"
+#include "neverd/backend/LLVMValueProvenance.h"
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/MIPS/MIPSBarrierSource.h"
 #include "neverd/backend/MIPS/MIPSDSPSource.h"
@@ -1946,6 +1947,17 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
                                Name);
   }
 
+  // Keep a single volatile read without assuming alignment or giving
+  // the backing byte array an unrelated scalar effective type.
+  auto EmitObservedRead = [&](const llvm::LoadInst &Load,
+                              llvm::StringRef Address) {
+    emitIndent(Indent);
+    OS << getName(&Load)
+       << " = ((const volatile struct __attribute__((packed, may_alias)) { "
+       << typeToCLLVM(Load.getType()) << " value; } *)(" << Address
+       << "))->value;\n";
+  };
+
   // A synthesized image byte array can be accessed at several overlapping
   // widths.  Copy through its original base+offset so a scalar access never
   // creates a separate C object or assumes alignment at an interior offset.
@@ -1955,6 +1967,11 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     if (Size)
       if (auto Pointer =
               imageByteArrayPointer(Load->getPointerOperand(), Size)) {
+        if (Load->isVolatile() &&
+            Load->getMetadata(llvm_value_provenance::ObservedLoadAttachment)) {
+          EmitObservedRead(*Load, *Pointer);
+          return;
+        }
         const std::string Name = getName(Load);
         emitIndent(Indent);
         OS << Name << " = 0;\n";
@@ -2139,13 +2156,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
               llvm::getUnderlyingObject(Address));
           Global && Global->hasInitializer() &&
           parseNdCodePtrSymbol(Global->getName())) {
-        // Relocated pointer mirrors have a packed byte layout. Keep one
-        // volatile scalar access without claiming its original alignment or
-        // a separate scalar object's C effective type.
-        emitIndent(Indent);
-        OS << getName(Load)
-           << " = ((const volatile struct __attribute__((packed, may_alias)) { "
-           << Type << " value; } *)(" << AddressText << "))->value;\n";
+        EmitObservedRead(*Load, AddressText);
         return;
       }
     const std::string Pointer = "(" + Type +

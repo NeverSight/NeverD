@@ -403,6 +403,26 @@ class BTFIntegerCallIndex final : private TableIndex {
         if (Field || Bits > Start || Bits % 8)
           return nullptr;
         Field = unqualified(ID);
+        // An anonymous union may promote a callback from an anonymous
+        // struct (sk_buff.destructor). Only an independently named method
+        // can select that arm. Do not infer a type from the offset alone.
+        if (Field && Field->Kind == BTF_KIND_UNION && !Member.empty() &&
+            !Record->word(At) && Field->Name.empty()) {
+          const Entry *Arm = nullptr;
+          if (Field->Value > Record->Value - Bits / 8)
+            return nullptr;
+          for (unsigned J = 0; J < Field->Count; ++J) {
+            const unsigned Pos = J * BTFMemberSize;
+            if (Field->word(Pos))
+              continue;
+            const auto *T = unqualified(Field->word(Pos + 4));
+            if (Arm || Field->word(Pos + 8) || !T || !T->Name.empty() ||
+                T->Kind != BTF_KIND_STRUCT || T->Value > Field->Value)
+              return nullptr;
+            Arm = T;
+          }
+          Field = Arm;
+        }
         if (Field && Field->Kind == BTF_KIND_PTR && !Member.empty()) {
           // Compare a bounded literal including its terminator. Index
           // queries must not consume the reader's mutable string budget.

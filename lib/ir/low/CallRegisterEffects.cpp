@@ -913,6 +913,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     int64_t Slot;
     size_t Register;
     bool Read = false;
+    bool Overwritten = false;
     std::set<std::pair<va_t, int>> Observers;
   };
   std::vector<PushedArgument> Pushed;
@@ -972,6 +973,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
   auto Run = [&](const LowBlock &Block, StackState &S) {
     EntryRun = !EntryDone && &Block == &F.Blocks.front();
     EntryDone |= EntryRun;
+    const bool SingleEntry = EntryRun && Block.Preds.empty() &&
+                             Block.ExceptionalPreds.empty() &&
+                             Block.ExceptionalSuccs.empty();
+    bool PendingPush = false;
     llvm::ArrayRef<LowInstructionBoundary> Boundaries(
         Block.InstructionBoundaries);
     auto Set = [&](const NdVar &V, StackValue Value) {
@@ -1069,6 +1074,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         // register pushed there is read only where a call may read the slot
         // (the pushes below).
         const StackValue Address = In(0);
+        if (Op.Opcode != NdOp::LOAD || Address.K != StackValue::Unrelated)
+          PendingPush = false;
         const bool HandedBack =
             Op.Opcode == NdOp::LOAD && Address.K == StackValue::Range &&
             Address.Lo == Address.Hi &&
@@ -1091,6 +1098,19 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         Unknown |= Escapes(In(1));
         FrameEscapes(In(1));
         const StackValue A = In(0);
+        // GCC can reserve a local with push reg and immediately fill it
+        // with another argument. Only the new value reaches later loads,
+        // calls or frame escapes. Limit this kill to the first plain store
+        // at the exact slot in a straight-line prefix with no observer.
+        if (PendingPush) {
+          Pushed.back().Overwritten =
+              A.K == StackValue::Range && A.Lo == A.Hi &&
+              A.Lo == Pushed.back().Slot && Op.NumInputs == 2 &&
+              Op.Inputs[1].Size == TRI.PointerSize &&
+              Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+              Op.MemoryOrdering == NdMemoryOrdering::None;
+          PendingPush = false;
+        }
         // A push of an argument register: a whole-register store at the new
         // stack pointer, below the entry one, at the same slot whenever its
         // block runs.
@@ -1111,10 +1131,14 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
                   return P.Block == BlockIndex && P.Op == I;
                 });
             if (Known == Pushed.end()) {
-              if (Exact && !Collecting)
+              if (Exact && !Collecting) {
+                PendingPush = SingleEntry &&
+                              Op.Inputs[0] ==
+                                  NdVar::reg(TRI.StackPointer, TRI.PointerSize);
                 Pushed.push_back(
                     {BlockIndex, I, A.Lo,
                      static_cast<size_t>(Register - Layout.Registers.begin())});
+              }
             } else if (!Exact || Known->Slot != A.Lo)
               Known->Read = true;
           }
@@ -1165,6 +1189,8 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       case NdOp::INDIR_BR:
         break;
       default: {
+        if (Op.Opcode == NdOp::INTRINSIC)
+          PendingPush = false;
         // An x86 floating-point memory form (`addsd 8(%rsp), %xmm1`) reads
         // its operand at the address its second input holds, as many bytes
         // as its shape says: a read bounded like a load's.
@@ -1204,6 +1230,7 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
       }
       }
       // Control transfer.
+      PendingPush = false;
       const bool LeavesFunction =
           (Op.Opcode == NdOp::BRANCH || Op.Opcode == NdOp::COND_BR)
               ? DirectTarget && !BlockStarts.count(Op.Inputs[0].Offset)
@@ -1424,22 +1451,23 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
         Run(F.Blocks[BI], S);
       }
   }
-  if (!Unknown && !ReturnsIncomingAddress && !FrameEscaped)
-    for (PushedArgument &P : Pushed) {
-      const auto Family = gprFamilyOf(Img.Arch, Layout.Registers[P.Register]);
-      if (P.Read || !Family)
-        continue;
-      RegisterStep &Step = Effect.Blocks[P.Block].Steps[P.Op];
-      if (!Step.Reads[*Family] || Step.SlotRead >= 0)
-        continue;
-      StackSlotArgumentRead Read;
-      Read.Family = static_cast<uint8_t>(*Family);
-      Read.Width = Step.Reads[*Family];
+  const bool FrameObserved = Unknown || ReturnsIncomingAddress || FrameEscaped;
+  for (PushedArgument &P : Pushed) {
+    const auto Family = gprFamilyOf(Img.Arch, Layout.Registers[P.Register]);
+    if (!Family || (!P.Overwritten && (P.Read || FrameObserved)))
+      continue;
+    RegisterStep &Step = Effect.Blocks[P.Block].Steps[P.Op];
+    if (!Step.Reads[*Family] || Step.SlotRead >= 0)
+      continue;
+    StackSlotArgumentRead Read;
+    Read.Family = static_cast<uint8_t>(*Family);
+    Read.Width = Step.Reads[*Family];
+    if (!P.Overwritten)
       Read.Observers.assign(P.Observers.begin(), P.Observers.end());
-      Step.Reads[*Family] = 0;
-      Step.SlotRead = static_cast<int32_t>(Effect.SlotReads.size());
-      Effect.SlotReads.push_back(std::move(Read));
-    }
+    Step.Reads[*Family] = 0;
+    Step.SlotRead = static_cast<int32_t>(Effect.SlotReads.size());
+    Effect.SlotReads.push_back(std::move(Read));
+  }
   Effect.VariadicFrom = VariadicFrom;
   Effect.UnknownStackReads |= Unknown;
   Effect.StackArgs = StackArgs;

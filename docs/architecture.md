@@ -19666,6 +19666,25 @@ address is not the lock's extent. Bind at the final call use, not by
 numeric value; a PHI requires the same constant on every incoming edge. A
 signature-owned operand and the recovered argument must agree before
 either gains pointer provenance. Do not reinterpret per-CPU offsets.
+An interior lock needs a complete word inside a stated object and its
+section. Resolve these uses together, including direct-only HighC calls
+that keep their operands on the operation. For a two-word sequence lock,
+preserve each actual sequence read as one volatile word through both
+named storage and LLVM's byte image. A check after a traversal must see
+a possible change; neither duplicate the read nor split it into bytes.
+
+In i386 `d_walk`, both the parent and child visitor calls under the
+dentry lock pass data in EAX and the current dentry in EDX. Distinguish
+the visitor and context by their separate reloads before dispatch.
+For the amd64 `ip_rcv_core` destructor, require the forwarded receiver
+and named BTF callback. Only a unique anonymous struct in an anonymous
+union can promote such a member; an offset-only query cannot pick an arm.
+
+A SysV alignment push does not supply a parameter if a full-width
+store replaces its slot before any possible observation in the entry
+block. The subsequent load or call reads the replacement. Partial
+stores, intervening frame reads and ambiguous control flow must not
+discharge the original register read.
 
 A guarded i386 call through `__fib6_flush_trees` takes the live network
 pointer in EAX. Follow the actual mutable slot load across the guard,

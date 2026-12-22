@@ -30,6 +30,10 @@ inline constexpr llvm::StringLiteral
 inline constexpr llvm::StringLiteral
     ExplicitSourceReturnAttachment("neverd.return.explicit-source-value");
 
+/// The original scalar read must remain one access through byte storage.
+inline constexpr llvm::StringLiteral
+    ObservedLoadAttachment("neverd.load.observed");
+
 inline void markSemanticProducer(llvm::Instruction &Instruction) {
   Instruction.setMetadata(SemanticProducerAttachment,
                           llvm::MDNode::get(Instruction.getContext(), {}));
