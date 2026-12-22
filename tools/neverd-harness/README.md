@@ -6786,6 +6786,56 @@ File P90 fell 3.36%, but P90 on the 127 metered pairs rose 1.98% and
 tokens rose 1.84%. The score difference cannot be attributed to a
 repair. Neither the per-pair outcomes nor the costs support deployment.
 
+### Checking conclusions in ordinary replies
+
+`--conclusion-read-study` is **off by default and billable**. It compares
+the serial reader alone with the [relational checks](#checking-follow-ups-filters-order-and-lookups)
+plus `readConclusion: true` in the candidate's study policy. It does not
+ask the model to emit a second answer, a proof packet or a specific
+response format. Use a new output file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --conclusion-read-study --paired-rounds 4 \
+  --samples conclusion-read.jsonl
+```
+
+Harness first requires the same complete file evidence. It compares a
+whole, short assertion in English or Chinese, not the last number in a
+paragraph. Inline emphasis, a final-answer label or spacing in a complete
+permutation can change presentation without changing the fact. A preceding
+arithmetic line must state the same result; its presence does not prove
+the calculation. For a follow-up, only a single value from the previous
+public answer can supply the requested input.
+
+For example, if the requested row maps `J` to `blue` in the `shade`
+column:
+
+| Reply | Action |
+| --- | --- |
+| The final answer is **blue**. | Keep the reply. Do not convert it to the bare identifier for scoring. |
+| The shade for J is red. | If `red` is another value in that column, request one tool-free recheck without supplying the draft or expected answer. |
+| K → red, or a statement giving two possible results | Keep the reply as indeterminate. Do not infer a conflict about J. |
+
+An unrecognized label, incomplete ranking or ambiguous numeric separator
+cannot authorize a recheck. A recheck must pass the original comparison;
+otherwise Harness withholds the unverified correction. The study records
+`localForm` and `localVerdict`, not the text of the draft. A local match
+never upgrades visible correctness or strict evidence credit.
+
+**Calibration and evaluation.** The previous panel had 14 incomparable
+answers with intact evidence: seven direct lookups, six filters and one
+ranking. Direct lookups scored 1/8 in the candidate arm. Only digests
+remained, so the offline replay used scripted variants of those inputs;
+it neither diagnosed the lost wording nor rescored any answer. The new
+panel has 24 file turns (including eight direct lookups) and eight text
+controls per arm in each of four paired rounds. Repeating those 32 turns
+gives 256 attempts, not 256 distinct tasks. The
+[run report and deployment decision](https://github.com/NeverSight/NeverD/pull/3125)
+compare visible and strict scores, nearest-rank P90 and matched provider
+tokens, including assessments and rechecks. The study does not change
+GUI, manual effort or ordinary Auto settings.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

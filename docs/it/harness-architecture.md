@@ -96,6 +96,8 @@ In tre cicli sono stati completati 82 confronti su 84. Nel riferimento, una valu
 
 **Quattro cicli, 256 tentativi: lasciare l’opzione disattivata.** Le risposte visibili corrette sono passate da 102/128 a 110/128 e i successi nella valutazione rigorosa da 102/128 a 106/128, ma cinque risposte prima corrette sono risultate errate. Non si è attivato alcun riesame reale, quindi il guadagno non è attribuibile a correzioni. Per un tentativo di riferimento mancano i dati di consumo. Nelle 127 coppie complete il P90 è aumentato dell’1,98% e il consumo di token dell’1,84%.
 
+**Conclusioni in linguaggio naturale (opzione disattivata per impostazione predefinita).** [`--conclusion-read-study`](../../tools/neverd-harness/README.md#checking-conclusions-in-ordinary-replies) confronta l’intera affermazione con i dati dei file. Conserva il formato senza imporre un output strutturato. Nelle tabelle controlla riga, colonna e verso della corrispondenza. Solo una contraddizione certa consente un’unica revisione a pagamento. Le risposte ambigue restano invariate e la concordanza locale non aumenta il punteggio. [Confronto con la lettura sequenziale in quattro turni e decisione](https://github.com/NeverSight/NeverD/pull/3125).
+
 Nella chat principale e in quella laterale, sotto la risposta compaiono il livello inviato con l’ultima richiesta e il motivo. Se la prima scelta era diversa, fai clic sull’orologio per confrontarle. Il valore predefinito del fornitore indica che non è stato specificato un livello. Non è una misura del ragionamento interno del modello.
 
 ## Condividere gli strumenti non significa condividere il progetto

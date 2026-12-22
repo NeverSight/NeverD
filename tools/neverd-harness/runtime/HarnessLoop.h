@@ -337,6 +337,7 @@ private:
   bool ReadReview = false;
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
+  bool ReadConclusions = false;
   QStringList ReadSources;
   bool ReadIdle = false, ReadStalled = false, CompactRead = false;
   std::shared_ptr<RunBudget> Budget;

@@ -60,7 +60,7 @@ set(NEVERD_HARNESS_SOURCES
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
   runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp
-  runtime/ReadCheck.cpp runtime/ReadRelations.cpp
+  runtime/ReadCheck.cpp runtime/ReadRelations.cpp runtime/ReadConclusion.cpp
   runtime/HostTools.cpp runtime/ExpertTeam.cpp runtime/ExpertCheck.cpp
   runtime/BatchPlan.cpp runtime/BatchTrial.cpp runtime/ExpertBatch.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp

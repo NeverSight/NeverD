@@ -2895,14 +2895,25 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
     complete({}, turn.Error);
     return false;
   }
-  const auto verdict =
-      clean ? LocalRead->check(turn.Text) : ReadCheck::Verdict::Unknown;
+  // Never promote an extracted value into the answer or into the scoring
+  // key. A paid correction still has to satisfy the original strict check.
+  ReadCheck::Comparison comparison{ReadCheck::Verdict::Unknown, "incomplete"};
+  if (clean) {
+    if (ReadConclusions && !RecheckingRead)
+      comparison = LocalRead->conclusion(turn.Text);
+    else
+      comparison.Status = LocalRead->check(turn.Text);
+  }
+  const auto verdict = comparison.Status;
   const auto status = verdict == ReadCheck::Verdict::Match      ? "match"
                       : verdict == ReadCheck::Verdict::Conflict ? "conflict"
                                                                 : "unknown";
-  if (!audit({{"kind", "local_read_check"},
-              {"status", status},
-              {"recheck", RecheckingRead}}))
+  QJsonObject receipt{{"kind", "local_read_check"},
+                      {"status", status},
+                      {"recheck", RecheckingRead}};
+  if (ReadConclusions && !RecheckingRead)
+    receipt["form"] = comparison.Form;
+  if (!audit(receipt))
     return false;
   if (verdict == ReadCheck::Verdict::Match)
     return true;

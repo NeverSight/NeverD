@@ -18,6 +18,10 @@ namespace neverd::harness {
 class ReadCheck {
 public:
   enum class Verdict { Unknown, Match, Conflict };
+  struct Comparison {
+    Verdict Status;
+    const char *Form;
+  };
   static std::unique_ptr<ReadCheck> parse(QStringView prompt);
   static std::unique_ptr<ReadCheck> parseRelation(QStringView prompt,
                                                   const QString &previous);
@@ -25,6 +29,9 @@ public:
   bool observe(const QString &id, const QString &path, const QString &text);
   bool ready() const { return !Expected.isEmpty(); }
   Verdict check(const QString &answer) const;
+  /// Compare a single unambiguous conclusion, without rewriting the reply.
+  Comparison conclusion(const QString &answer) const;
+  static QString previousValue(const QString &answer);
 
 private:
   enum class Operation {
