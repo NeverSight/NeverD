@@ -17151,10 +17151,12 @@ cells and live selections of a supported width.
 
 The text of a whole image is written in entry order once every function is
 done, and a later round may write a caller again, so each finished text is
-kept until then. Memory keeps them up to `kHeldTextBytes`; the rest wait in
-a temporary file, read back in order at the end (`FastTextStore`). A file on
-tmpfs or ramfs would spare no memory, so there, and where no temporary file
-can be made or written, memory keeps them all.
+kept until then. Memory keeps them up to `kHeldTextBytes`; the rest are
+gathered a megabyte at a time into a temporary file, read back in order at
+the end (`FastTextStore`). A file on tmpfs or ramfs would spare no memory:
+the system's temporary directory is tried, then `/var/tmp`, and where
+neither is on disk, or no file can be made, memory keeps the texts, as it
+keeps a gathered buffer whose write failed and every text after it.
 
 The x86 lifter rejects PadLock instructions whose implicit memory and
 register effects it cannot model. Discovery can follow their decoded
