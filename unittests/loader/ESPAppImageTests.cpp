@@ -262,6 +262,28 @@ TEST(ESPAppImage, ReadsTheImageOfARISCVChip) {
   EXPECT_NE(Text.find("return a0 + 1;"), std::string::npos) << Text;
 }
 
+TEST(ESPAppImage, ChecksumsPaddingWithoutLoadingIt) {
+  // esptool pads before a segment the chip maps from flash, so that the
+  // segment starts on the MMU's page: the padding's load address is 0.
+  constexpr uint32_t Code = 0x42010020;
+  const Bytes B = imageOf(5, Code,
+                          {{0x3C000020, description()},
+                           {0, Bytes(0xFEF0, 0)},
+                           {0, Bytes(8, 0xA5)},
+                           {Code, riscvCode()}},
+                          true);
+  llvm::Expected<AppImage> I = readAppImage(B);
+  ASSERT_TRUE(static_cast<bool>(I)) << llvm::toString(I.takeError());
+  ASSERT_EQ(I->Segments.size(), 2u);
+  EXPECT_EQ(I->Segments[0].Address, 0x3C000020u);
+  EXPECT_EQ(I->Segments[1].Address, Code);
+  // The padding's bytes count in the checksum.
+  Bytes Changed = B;
+  Changed[24 + 8 + 256 + 8 + 16] ^= 1;
+  EXPECT_NE(failureOf(Changed).find("checksum"), std::string::npos)
+      << failureOf(Changed);
+}
+
 TEST(ESPAppImage, SharedFlashHoldsTheDescriptionsConstantsAndCode) {
   // The ESP32-C6 maps its flash for code and for constants at the same
   // addresses: the segment the app's description starts holds constants,

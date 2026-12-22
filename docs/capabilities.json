@@ -15945,6 +15945,17 @@
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",
           "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.ChecksumsPaddingWithoutLoadingIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
           "filter": "ESPAppImage.SharedFlashHoldsTheDescriptionsConstantsAndCode",
           "platforms": [
             "darwin",
