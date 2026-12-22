@@ -69,6 +69,7 @@ add_neverd_component_library(NeverDLoader
   ESP/ESPImageLoader.cpp
   XBE/XBELoader.cpp
   XBE/XBEModule.cpp
+  XBE/XboxDisc.cpp
   Wasm/WasmCode.cpp
   Wasm/WasmModule.cpp
   COFF/COFFLoader.cpp

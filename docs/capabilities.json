@@ -15818,6 +15818,76 @@
       }
     },
     {
+      "id": "analysis.xbox-disc",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Original Xbox disc images: the default.xbe of the root of the XDVDFS volume, loaded as the XBE loader loads it",
+        "Images of the game partition, and images of the whole disc with the volume where the game partition lies"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "Only the root's default.xbe is read: other files of the volume are not listed or extracted.",
+        "The video partition of a whole disc's image and Xbox 360 discs' default.xex are not read.",
+        "A volume whose directory links form a cycle or run past their table, or whose game runs past the image, does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.ReadsTheGameItsRootLinksTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.RefusesWhatTheVolumeDoesNotHold",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.IdentifyAndALoadReadTheGame",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.AnImageOfTheWholeDiscHoldsTheVolumeAtTheGamePartition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.esp-app-image",
       "kind": "analysis",
       "status": "experimental",

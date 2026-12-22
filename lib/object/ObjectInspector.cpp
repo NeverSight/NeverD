@@ -20,6 +20,7 @@
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
+#include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/LoadProgress.h"
@@ -952,6 +953,10 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                    "A PlayStation executable (PS-X EXE): neverd decompile "
                    "loads its program; the object inspector does not read "
                    "it");
+  if (xbe::hasXboxDisc(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "An original Xbox disc image: neverd decompile loads its "
+                   "default.xbe; the object inspector does not read it");
   if (psx::hasPlayStationDisc(arrayRefFromStringRef(File)))
     return failure("unsupported_input",
                    "A PlayStation disc image: neverd decompile loads the "

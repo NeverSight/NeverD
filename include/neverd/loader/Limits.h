@@ -315,6 +315,11 @@ inline constexpr uint32_t kMaxISOPathDepth = 32;
 inline constexpr uint32_t kMaxDiscBootFileBytes = 32u << 20;
 inline constexpr uint32_t kMaxDiscConfigBytes = 64u << 10;
 
+// lib/loader/XBE/XboxDisc.cpp
+/// The largest default.xbe read from an Xbox disc: the console has 64 MiB
+/// of RAM.
+inline constexpr uint32_t kMaxXboxGameFileBytes = 64u << 20;
+
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.
 inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;

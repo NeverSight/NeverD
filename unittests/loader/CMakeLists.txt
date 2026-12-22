@@ -70,6 +70,7 @@ add_neverd_unittest(NeverDXBEModuleTests
   PSXExecutableTests.cpp
   ESPAppImageTests.cpp
   XBEModuleTests.cpp
+  XboxDiscTests.cpp
   LINK_COMPONENTS Fast Loader Support
 )
 

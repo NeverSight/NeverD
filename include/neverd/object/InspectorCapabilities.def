@@ -81,6 +81,9 @@ NEVERD_OBJECT_PROFILE("native", "esp",
 NEVERD_OBJECT_PROFILE("native", "psx-disc", "iso9660,raw-mode1,raw-mode2",
                       "mipsel", "image", false, false, false, false,
                       "Boot file loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "image", false,
+                      false, false, false,
+                      "default.xbe loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")

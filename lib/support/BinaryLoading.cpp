@@ -22,6 +22,7 @@
 #include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
+#include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/TextEncoding.h"
 
@@ -197,6 +198,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   else if (psx::hasPlayStationDisc(
                llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<psx::PSXDiscLoader>();
+  else if (xbe::hasXboxDisc(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<xbe::XboxDiscLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
   else

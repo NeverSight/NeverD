@@ -24998,6 +24998,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | XBE (original Xbox) | `lib/loader/XBE` | none |
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
 | PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
+| Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
@@ -25012,6 +25013,18 @@ the table a table of ordinals that a zero ends, and refuses an image that no
 key, or more than one, reads so. The image's code is 32-bit x86 under the
 Windows conventions (`ConventionFormat` COFF), and `identify` names the title
 its certificate gives.
+
+An original Xbox disc image loads its game (`xbe::XboxDiscLoader`), the
+`default.xbe` of the root of its XDVDFS volume, as the XBE loader loads it.
+The volume starts at the image's start, as an image of the game partition
+holds it, or where the game partition lies on an image of the whole disc
+(0x18300000 on the original Xbox's discs). Its descriptor in the volume's
+sector 32 starts and ends with `MICROSOFT*XBOX*MEDIA` and names the root's
+directory table, whose entries link to the entries before and after each by
+name, in words of four bytes from the table's start; a link to the word
+0xFFFF goes on at the next sector. `xbe::readXboxDisc` follows every link
+from the first entry, and refuses a table whose links form a cycle or run
+past it; `identify` names the title the game's certificate gives.
 
 A PS-X EXE, the executable of the original PlayStation, loads as the console
 loads it (`PSXLoader`): the program's bytes from past the 0x800-byte header

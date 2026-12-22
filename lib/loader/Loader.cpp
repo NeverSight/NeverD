@@ -33,6 +33,7 @@
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
+#include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/support/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -251,6 +252,35 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                 .str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               xbe::hasXboxDisc(Bytes)) {
+      // The game partition's volume holds the game the console starts, an
+      // XBE image, which its own row reads.
+      LoadCandidate Row;
+      Row.Row = LoadRow::XboxDisc;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::X86;
+      Row.Bits = 32;
+      Row.First = true;
+      std::string Game;
+      llvm::Expected<xbe::XboxDisc> Disc = xbe::readXboxDisc(Bytes);
+      llvm::Expected<xbe::Module> Module =
+          Disc ? xbe::readXBE(Disc->Game) : Disc.takeError();
+      Row.Loadable = static_cast<bool>(Module);
+      if (Module)
+        Game = llvm::formatv(getLoadRowText(LoadRow::XBE).data(),
+                             Module->TitleName.empty()
+                                 ? std::string()
+                                 : " of " + Module->TitleName)
+                   .str();
+      else
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Module.takeError()))
+                .str();
+      Row.Description =
+          llvm::formatv(getLoadRowText(LoadRow::XboxDisc).data(), Game).str();
+      Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                psx::hasPlayStationDisc(Bytes)) {
       // The volume's system names the console; the boot file its
       // SYSTEM.CNF names is the program, a PS-X EXE on a PlayStation disc
@@ -452,6 +482,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<PSXLoader>();
     if (psx::hasPlayStationDisc(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<psx::PSXDiscLoader>();
+    if (xbe::hasXboxDisc(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<xbe::XboxDiscLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
