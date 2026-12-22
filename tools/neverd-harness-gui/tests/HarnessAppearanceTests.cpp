@@ -6141,9 +6141,13 @@ private:
       editor->forceActiveFocus();
       QTRY_VERIFY(editor->hasActiveFocus());
       QSignalSpy sends(editor, SIGNAL(submitRequested()));
+      // Preserve the old shorthand even with /experts in both menus.
       editor->setProperty("text", "/exp");
       QTest::keyClick(window, Qt::Key_Tab);
       QCOMPARE(editor->property("text").toString(), "/export ");
+      editor->setProperty("text", "/expe");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QCOMPARE(editor->property("text").toString(), "/experts");
       editor->setProperty("text", "/export" + argument);
       QVERIFY(!editor->property("canSubmit").toBool());
       QTest::keyClick(window, Qt::Key_Return);
