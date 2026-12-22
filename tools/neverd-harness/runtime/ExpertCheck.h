@@ -15,17 +15,36 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QPointer>
 #include <memory>
 
 namespace neverd::harness {
+class ExpertBatch;
+
+struct ExpertScript {
+  QString Path;
+  QByteArray Hash;
+  QJsonArray Command;
+  bool bind(const QString &file, QString &error);
+  bool unchanged(QString &error) const;
+};
+
+struct ExpertLimits {
+  int Attempts = 0, TimeoutMs = 0;
+  qint64 TokenBudget = 0;
+  bool read(const QJsonObject &settings, QString &error);
+};
+
 class ExpertCheck {
 public:
   static std::shared_ptr<ExpertCheck>
   approve(const Project &project, const QJsonObject &settings, QString &error);
   const QString &id() const { return Id; }
   bool unchanged(QString &error) const;
-  int attempts() const { return Attempts; }
-  qint64 tokenBudget() const { return TokenBudget; }
+  bool batch() const { return !BatchId.isEmpty(); }
+  const QString &batchScope() const { return BatchScope; }
+  int attempts() const { return Limits.Attempts; }
+  qint64 tokenBudget() const { return Limits.TokenBudget; }
   QJsonObject description() const;
   QJsonObject readCandidate() const;
   QJsonObject writeCandidate(const QString &text);
@@ -36,11 +55,13 @@ public:
 
 private:
   bool verifyStage(QString &error) const;
-  QString Id, Directory, Target, Script, Stage;
-  QJsonArray Command;
-  QByteArray ScriptHash, Original, Candidate;
-  int Attempts = 0, TimeoutMs = 0;
-  qint64 TokenBudget = 0;
+  friend class ExpertBatch;
+  QString Id, Directory, Target, Stage, BatchId, BatchScope;
+  ExpertScript Script;
+  ExpertLimits Limits;
+  QPointer<ExpertBatch> Batch;
+  qsizetype Item = 0;
+  QByteArray Original, Candidate;
   bool Existed = false, Submitted = false;
 };
 } // namespace neverd::harness

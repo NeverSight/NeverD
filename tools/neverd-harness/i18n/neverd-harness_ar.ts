@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>تشغيل ملف دفعة موثوق للمشروع وعدم النشر إلا بعد اجتياز إعادة التحقق من الدفعة بأكملها.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>تعذر بدء الدفعة. راجع ملف الدفعة والنموذج وصلاحيات الوصول إلى الأدوات.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>استعادة الإصدار السابق للدفعة فقط إذا كان معرّف الإصدار هذا هو المعرّف الحالي.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>بدء الخبير</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>تشغيل البرامج النصية على دفعات</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>ملف الدفعة · ملف JSON في هذا المشروع</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>عدد العناصر: %1</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>جارٍ تحضير الدفعة</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>جارٍ تشغيل البرامج النصية</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>قيد الإصلاح: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>جارٍ إعداد سلسلة الأدوات الجديدة</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>جارٍ إعادة فحص جميع العناصر</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>اجتاز العنصر الفحص</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>جارٍ الإيقاف</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>تم تحديث سلسلة الأدوات</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>الجولة %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>التشغيل: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>التحقق: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>التحديث: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>النشر في: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>راجع ملف الدفعة والبرامج النصية والحدود مجددًا.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>مراجعة البرامج النصية</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>تشغيل الدفعة</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>تعمل البرامج النصية بصلاحياتك. تُرسل الإخفاقات فقط إلى النموذج وقد تترتب رسوم. تنطبق الحدود على كل عنصر، وتعني 0 محاولات تكرارًا بلا حدود. لن يتم النشر إلا بعد نجاح جميع العناصر.</translation>
     </message>
 </context>
 </TS>

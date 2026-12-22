@@ -12,7 +12,16 @@ ActionButton {
     readonly property var chat: side ? backend?.sideChat : backend
     readonly property string projectId: backend?.activeId ?? ""
     readonly property string sessionId: (side ? chat?.id : backend?.activeProject?.sessionId) ?? ""
-    readonly property var jobs: chat?.expertTeam ?? []
+    readonly property var batch: chat?.expertBatch ?? ({})
+    readonly property var jobs: {
+        const experts = chat?.expertTeam ?? []
+        if (!batch.batch_id) return experts
+        const receipt = Object.assign({}, batch, {isBatch: true, task_name: batch.name,
+                                                   job_id: batch.batch_id, target: batch.publish})
+        if (batch.active) return [receipt, ...experts]
+        const ended = (job) => (job.started_at_ms ?? 0) + (job.elapsed_ms ?? 0)
+        return [receipt, ...experts].sort((a, b) => ended(b) - ended(a))
+    }
     readonly property var limits: backend?.expertLimits ?? ({})
     readonly property var live: jobs.filter(job => job.active)
     readonly property var latest: live[0] ?? jobs[0]
@@ -24,6 +33,8 @@ ActionButton {
     }
     readonly property var command: ({key: "experts", icon: "graph",
                                     label: qsTr("Expert team"), run: () => team.openTeam()})
+    readonly property var batchCommand: ({key: "batch", icon: "graph",
+                                         label: qsTr("Batch scripts"), run: () => team.openBatch()})
     readonly property bool available: !!chat && !!projectId && backend?.toolAccess === "full"
         && backend?.modelSettings?.maxAgents > 1 && backend?.modelSettings?.maxDepth > 0
         && (!chat.running || !arm.checked) && !chat.pendingInputs?.length
@@ -32,7 +43,8 @@ ActionButton {
     visible: jobs.length > 0
     glyph: latest?.status === "passed" ? "check" : "graph"
     glyphColor: latest && problem(latest) ? Theme.attention : Theme.activityInk
-    text: latest ? (live.length > 1 ? qsTr("%1 active").arg(live.length) : command.label)
+    text: latest?.isBatch ? caption(latest)
+          : latest ? (live.length > 1 ? qsTr("%1 active").arg(live.length) : command.label)
                    + " · " + caption(latest) : command.label
     hint: text
     onClicked: openTeam()
@@ -41,7 +53,13 @@ ActionButton {
     onSessionIdChanged: if (sheet.visible) sheet.close()
     onSideChanged: if (sheet.visible) sheet.close()
 
+    function openBatch() {
+        sheet.batchMode = !batch.active
+        sheet.editing = sheet.batchMode
+        sheet.open()
+    }
     function openTeam() {
+        sheet.batchMode = false
         sheet.editing = jobs.length === 0
         sheet.open()
     }
@@ -64,10 +82,17 @@ ActionButton {
         case "queued": return qsTranslate("ExecutionView", "Queued")
         case "working": return job.last_failure ? qsTr("Reworking")
                                   : progress(job) || qsTranslate("ExecutionView", "Running")
+        case "preparing": return qsTr("Preparing batch")
+        case "scanning": return qsTr("Running scripts")
+        case "repairing": return qsTr("Repairing %1").arg(job.pending)
+        case "updating": return qsTr("Staging toolchain")
+        case "replaying": return qsTr("Rechecking all items")
+        case "staged": return qsTr("Item accepted")
+        case "stopping": return qsTr("Stopping")
         case "checking": return qsTr("Checking")
         case "publishing": return qsTr("Publishing")
         case "retrying": return qsTranslate("ExecutionView", "Queued")
-        case "passed": return qsTr("Accepted")
+        case "passed": return job.updated ? qsTr("Toolchain updated") : qsTr("Accepted")
         case "succeeded": return qsTr("Done without a check")
         case "cancelled": return qsTranslate("ExecutionView", "Stopped")
         case "interrupted": return qsTranslate("GoalStrip", "Last run interrupted")
@@ -78,6 +103,11 @@ ActionButton {
     }
     function caption(job) {
         let label = job.task_name + " · " + status(job)
+        if (job.isBatch) {
+            label += " · " + job.passed + "/" + job.count
+            if (job.round > 1) label += " · " + qsTr("Round %1").arg(job.round)
+            if (job.item) label += " · " + job.item
+        }
         if (job.target && job.attempt)
             label += " · " + qsTr("Attempt %1").arg(job.attempt
                      + (job.attempt_limit ? "/" + job.attempt_limit : ""))
@@ -97,6 +127,11 @@ ActionButton {
             lines.push(qsTr("%1 tokens").arg(((info?.estimated ?? job.estimated) ? "≈ " : "")
                        + Number(used).toLocaleString(Qt.locale(), "f", 0)))
         if (job.issue) lines.push(job.issue)
+        if (job.isBatch) {
+            if (job.release) lines.push(job.release)
+            if (job.toolchain_sha256) lines.push("SHA-256 · " + job.toolchain_sha256)
+            if (job.report) lines.push(job.report)
+        }
         if (job.answer) lines.push(job.answer)
         const check = job.check
         if (job.active && job.last_failure) lines.push(qsTr("Last rejection"))
@@ -120,16 +155,23 @@ ActionButton {
         property bool editing: false
         property string expanded: ""
         property bool rejectedInput: false
-        readonly property bool valid: team.available && /^[a-z0-9][a-z0-9_-]*$/.test(taskName.text)
+        property bool batchMode: false
+        property var review: ({})
+        readonly property bool singleValid: /^[a-z0-9][a-z0-9_-]*$/.test(taskName.text)
             && taskName.length <= team.limits.nameLength
             && !team.jobs.some(job => job.task_name === taskName.text && (job.active || job.status === "armed"))
             && !!script.text.trim() && !!target.text.trim() && (arm.checked || !!task.text.trim())
+        readonly property bool valid: team.available
+            && (batchMode ? !!manifest.text.trim() && !team.batch.active : singleValid)
             && /^(0|[1-9][0-9]*)$/.test(attempts.text) && Number(attempts.text) <= team.limits.maxAttempts
             && (!tokens.length || (/^[1-9][0-9]*$/.test(tokens.text) && Number.isSafeInteger(Number(tokens.text))))
             && /^[1-9][0-9]*$/.test(timeout.text)
             && Number(timeout.text) >= team.limits.minTimeout && Number(timeout.text) <= team.limits.maxTimeout
-        function edit(job) {
+        function edit(job, batch = false) {
+            batchMode = batch
             rejectedInput = false
+            review = ({})
+            manifest.text = batch ? "batch.json" : ""
             taskName.text = job?.task_name ?? ""
             target.text = job?.target ?? ""
             script.clear()
@@ -141,14 +183,32 @@ ActionButton {
             arm.checked = false
             editing = true
             form.scrollToStart()
-            if (job) script.forceActiveFocus()
+            if (batch) manifest.forceActiveFocus()
+            else if (job) script.forceActiveFocus()
             else taskName.forceActiveFocus()
         }
         function submit() {
             if (!valid) return
-            const spec = {projectId: team.projectId, sessionId: team.sessionId, taskName: taskName.text,
-                          script: script.text.trim(), target: target.text.trim(), attempts: Number(attempts.text),
+            const spec = {projectId: team.projectId, sessionId: team.sessionId, attempts: Number(attempts.text),
                           timeoutMs: Number(timeout.text), tokenBudget: Number(tokens.text)}
+            if (batchMode) {
+                spec.manifest = manifest.text.trim()
+                if (!review.revision) {
+                    review = team.backend.previewBatch(spec.manifest) ?? ({})
+                    rejectedInput = !review.revision
+                    return
+                }
+                spec.revision = review.revision
+                if (team.backend.startBatch(team.side, spec)) close()
+                else {
+                    review = ({})
+                    rejectedInput = true
+                }
+                return
+            }
+            spec.taskName = taskName.text
+            spec.script = script.text.trim()
+            spec.target = target.text.trim()
             if (!arm.checked) spec.task = task.text.trim()
             const ok = arm.checked ? team.backend.armExpertCheck(team.side, spec)
                                    : team.backend.startExpert(team.side, spec)
@@ -158,11 +218,12 @@ ActionButton {
         onOpened: {
             expanded = team.latest?.job_id ?? ""
             form.scrollToStart()
-            if (editing) edit(null)
+            if (editing) edit(null, batchMode)
         }
         onClosed: {
             task.clear()
             script.clear()
+            manifest.clear()
             arm.checked = false
         }
         modal: true
@@ -173,12 +234,20 @@ ActionButton {
         bottomPadding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-        header: SheetHeading { glyph: "graph"; text: team.command.label }
+        header: SheetHeading { glyph: "graph"; text: sheet.editing && sheet.batchMode ? team.batchCommand.label : team.command.label }
         contentItem: FormScrollView {
             id: form
             ColumnLayout {
                 width: parent.width
                 spacing: Theme.spaceSmall
+                ActionButton {
+                    objectName: "switchExpertMode"
+                    Layout.maximumWidth: parent.width
+                    visible: !team.batch.active && (!sheet.editing || !sheet.review.revision)
+                    text: sheet.editing && sheet.batchMode ? qsTr("New assignment") : team.batchCommand.label
+                    glyph: "graph"; quiet: true
+                    onClicked: sheet.edit(null, !(sheet.editing && sheet.batchMode))
+                }
                 ColumnLayout {
                     visible: !sheet.editing
                     Layout.fillWidth: true
@@ -203,6 +272,7 @@ ActionButton {
                                 }
                                 ActionButton {
                                     objectName: row.pending ? "stopExpert" : "resumeExpert"
+                                    visible: !row.modelData.batch_id || (row.modelData.isBatch === true && row.pending)
                                     compactFace: true
                                     enabled: row.pending || team.available
                                     text: !row.pending ? qsTranslate("GoalStrip", "Resume")
@@ -248,10 +318,41 @@ ActionButton {
                     Layout.fillWidth: true
                     visible: sheet.editing
                     spacing: Theme.spaceSmall
-                    FormLabel { id: nameLabel; text: qsTr("Expert name · reuse a name to continue") }
+                    FormLabel {
+                        id: manifestLabel
+                        visible: sheet.batchMode
+                        text: qsTr("Batch manifest · JSON in this project")
+                    }
+                    Field {
+                        id: manifest
+                        objectName: "batchManifest"
+                        visible: sheet.batchMode
+                        Layout.fillWidth: true
+                        Accessible.name: manifestLabel.text
+                        onTextChanged: {
+                            sheet.review = ({})
+                            sheet.rejectedInput = false
+                        }
+                    }
+                    Label {
+                        objectName: "batchReview"
+                        visible: sheet.batchMode && !!sheet.review.revision
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        textFormat: Text.PlainText; wrapMode: Text.Wrap
+                        color: Theme.prose
+                        text: !visible ? "" : [
+                            sheet.review.name + " · " + qsTr("%1 items").arg(sheet.review.count),
+                            qsTr("Runner: %1").arg(sheet.review.runner),
+                            qsTr("Checker: %1").arg(sheet.review.checker),
+                            qsTr("Updater: %1").arg(sheet.review.updater),
+                            qsTr("Publish to: %1").arg(sheet.review.publish),
+                        ].join("\n")
+                    }
+                    FormLabel { id: nameLabel; visible: !sheet.batchMode; text: qsTr("Expert name · reuse a name to continue") }
                     Field {
                         id: taskName
                         objectName: "expertName"
+                        visible: !sheet.batchMode
                         Layout.fillWidth: true
                         Accessible.name: nameLabel.text
                         placeholderText: qsTr("Lowercase letters, digits, - or _")
@@ -259,11 +360,12 @@ ActionButton {
                     CheckField {
                         id: arm
                         objectName: "armNextExpert"
+                        visible: !sheet.batchMode
                         Layout.fillWidth: true
                         text: qsTr("Wait for the next delegation to this name instead")
                     }
                     ScrollPane {
-                        visible: !arm.checked
+                        visible: !sheet.batchMode && !arm.checked
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.max(90, 4 * Theme.baseMetrics.height)
                         wheelInput.outerWheel: form.wheelInput
@@ -278,17 +380,19 @@ ActionButton {
                             background: InputSurface { focused: task.activeFocus; hovered: task.hovered }
                         }
                     }
-                    FormLabel { id: targetLabel; text: qsTr("Deliver to · UTF-8 path relative to the project") }
+                    FormLabel { id: targetLabel; visible: !sheet.batchMode; text: qsTr("Deliver to · UTF-8 path relative to the project") }
                     Field {
                         id: target
                         objectName: "expertTarget"
+                        visible: !sheet.batchMode
                         Layout.fillWidth: true
                         Accessible.name: targetLabel.text
                     }
-                    FormLabel { id: scriptLabel; text: qsTr("Trusted local checker · absolute path") }
+                    FormLabel { id: scriptLabel; visible: !sheet.batchMode; text: qsTr("Trusted local checker · absolute path") }
                     Field {
                         id: script
                         objectName: "expertScript"
+                        visible: !sheet.batchMode
                         Layout.fillWidth: true
                         Accessible.name: scriptLabel.text
                     }
@@ -327,6 +431,8 @@ ActionButton {
                         color: !team.available || sheet.rejectedInput ? Theme.attention : Theme.secondary
                         textFormat: Text.PlainText; wrapMode: Text.Wrap
                         text: !team.available ? qsTr("Use an idle chat with full access, at least two agents and one level of delegation.")
+                              : sheet.batchMode && sheet.rejectedInput ? qsTr("Review the manifest, scripts and limits again.")
+                              : sheet.batchMode ? qsTr("Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.")
                               : sheet.rejectedInput ? qsTr("Check the expert name, paths and limits.")
                               : qsTr("The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.")
                     }
@@ -353,6 +459,7 @@ ActionButton {
                 Layout.rightMargin: Theme.dialogPadding; Layout.bottomMargin: Theme.dialogPadding - 4
                 Layout.maximumWidth: sheet.width - 2 * Theme.dialogPadding - 90
                 text: !sheet.editing ? qsTr("New assignment")
+                      : sheet.batchMode ? (sheet.review.revision ? qsTr("Run batch") : qsTr("Review scripts"))
                       : arm.checked ? qsTr("Arm check") : qsTr("Start expert")
                 compactFace: true; primary: true
                 enabled: !sheet.editing || sheet.valid

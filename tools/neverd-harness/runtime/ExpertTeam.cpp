@@ -9,6 +9,7 @@
 /// another turn or change the foreground object while it is still working.
 //===----------------------------------------------------------------------===//
 #include "Config.h"
+#include "ExpertBatch.h"
 #include "ExpertCheck.h"
 #include "ResearchRuntime.h"
 #include "project/ProjectStore.h"
@@ -38,12 +39,18 @@ void note(QJsonObject &entry, const QString &key, const QString &text) {
 // record must never appear as a verified delivery in the desktop or tools.
 bool validReceipt(const QJsonObject &item) {
   const auto status = item["status"].toString();
+  const bool batch = item.contains("batch_id");
+  if ((batch && (QUuid(item["batch_id"].toString()).isNull() ||
+                 !item.contains("target") || status == "passed")) ||
+      (!batch && status == "staged"))
+    return false;
   const bool live = status == "queued" || status == "working" ||
                     status == "checking" || status == "retrying" ||
                     status == "publishing";
   if ((!live && status != "passed" && status != "succeeded" &&
        status != "exhausted" && status != "blocked" && status != "failed" &&
-       status != "interrupted" && status != "cancelled") ||
+       status != "interrupted" && status != "cancelled" &&
+       status != "staged") ||
       item["background"] != true || item["active"] != live ||
       QUuid(item["job_id"].toString()).isNull() ||
       item["attempt"].toInteger(-1) < 0)
@@ -56,7 +63,7 @@ bool validReceipt(const QJsonObject &item) {
       !ProjectStore::validHash(item["script_sha256"]) ||
       item["accepted"] != (status == "passed") || status == "succeeded")
     return false;
-  if (status != "passed" && status != "publishing")
+  if (status != "passed" && status != "publishing" && status != "staged")
     return true;
   const auto check = item["check"].toObject();
   return check["exit_code"] == 0 && !check.contains("error") &&
@@ -109,6 +116,8 @@ bool ResearchRuntime::openConversation(const Project &project,
       inbox.append(item);
     }
   }
+  if (!loadBatch(directory, project.Id, session, error))
+    return false;
   ArmedChecks.clear();
   ExpertInbox = inbox;
   ContextDirectory = directory;
@@ -139,7 +148,8 @@ std::shared_ptr<ExpertCheck> ResearchRuntime::approveCheck(
     const Project &project, const QJsonObject &settings, QString &error) const {
   const auto name = settings["taskName"].toString();
   if (!ProjectStore::validSubagentName(name) || Experts.contains(name) ||
-      ArmedChecks.contains(name) || BusySubagents.contains(name)) {
+      ArmedChecks.contains(name) || BatchNames.contains(name) ||
+      BusySubagents.contains(name)) {
     error = "Use a valid, idle task name without another pending check.";
     return {};
   }
@@ -376,8 +386,12 @@ private:
       Entry["status"] = "publishing";
       if (!Owner.recordExpert(Entry, error) || !Worker.Delivery->publish(error))
         return finish("blocked", error);
-      Entry["accepted"] = true;
       note(Entry, "answer", answer);
+      // A passing item is only a proposal until the batch has rebuilt
+      // the toolchain and re-run every input without any proposals.
+      if (Worker.Delivery->batch())
+        return finish("staged");
+      Entry["accepted"] = true;
       return finish("passed");
     }
     Entry["last_failure"] = result;
@@ -520,9 +534,25 @@ bool ResearchRuntime::startExpert(const Project &project,
     task.Seed =
         HarnessLoop::subagentSeed(effective, {}, past["groups"].toArray());
   }
+  return launchExpert(std::move(task), project, effective, key, mcp, worker,
+                      std::move(check), error);
+}
+
+bool ResearchRuntime::launchExpert(Task task, const Project &project,
+                                   const ModelProfile &profile,
+                                   const QString &key, const QString &mcp,
+                                   const QString &worker,
+                                   std::shared_ptr<ExpertCheck> check,
+                                   QString &error) {
+  // A batch has no originating chat turn. Create the normal empty history
+  // envelope so node() can bind the new expert's identity. Never copy an
+  // unrelated foreground transcript into a failed item.
+  if (!task.Resume && task.Seed.isEmpty())
+    task.Seed = HarnessLoop::subagentSeed(profile, {}, {});
   auto *job = new ExpertJob(*this, std::move(task), std::move(check));
   job->Worker.ProjectValue = project;
-  job->Worker.Profile = std::move(effective);
+  job->Worker.Profile = profile;
+  job->Worker.EagerTools = job->Entry.contains("batch_id");
   job->Worker.Key = key;
   job->Worker.McpPath = mcp;
   job->Worker.WorkerPath = worker;
@@ -550,6 +580,11 @@ bool ResearchRuntime::cancelExpert(const QString &name, const QString &job) {
     emit expertChanged();
     return true;
   }
+  if (ActiveBatch && LastBatch["batch_id"] == job &&
+      LastBatch["name"] == name) {
+    ActiveBatch->cancel();
+    return true;
+  }
   auto *expert = Experts.value(name);
   if (!expert || expert->Entry["job_id"] != job)
     return false;
@@ -558,6 +593,8 @@ bool ResearchRuntime::cancelExpert(const QString &name, const QString &job) {
 }
 
 void ResearchRuntime::stopExperts() {
+  if (ActiveBatch)
+    ActiveBatch->cancel();
   for (auto *job : Experts.values())
     job->cancel();
 }

@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>Не удалось запустить эксперта. Проверьте модель, доступ к инструментам и лимиты агентов.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Запустить доверенный манифест пакета проекта и опубликовать результат только после полной повторной проверки.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Не удалось запустить пакет. Проверьте манифест, модель и доступ к инструментам.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Вернуть предыдущую версию пакета, только если указанная версия всё ещё активна.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>Запустить эксперта</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Пакетный запуск скриптов</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Манифест пакета · JSON в проекте</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>Элементов: %1</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Подготовка пакета</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Выполнение скриптов</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>На исправлении: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Подготовка набора инструментов</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Повторная проверка всех элементов</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Элемент прошёл проверку</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Остановка</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Набор инструментов обновлён</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Раунд %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Обработка: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Проверка: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Обновление: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Каталог публикации: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Ещё раз проверьте манифест, скрипты и ограничения.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Проверить скрипты</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Запустить пакет</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Скрипты запускаются с вашими правами. Модели отправляются только ошибки, возможна оплата. Ограничения действуют на каждый элемент; 0 попыток означает неограниченные повторы. Публикация только после проверки всех элементов.</translation>
     </message>
 </context>
 </TS>

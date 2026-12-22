@@ -10,6 +10,7 @@
 #include "ExpertCheck.h"
 
 #include "Config.h"
+#include "ExpertBatch.h"
 #include "platform/AppPaths.h"
 
 #include "neverd/plugin/Config.h"
@@ -106,48 +107,72 @@ std::shared_ptr<ExpertCheck> ExpertCheck::approve(const Project &project,
   if (!targetFile(grant->Directory, target, grant->Original, grant->Existed,
                   error))
     return {};
-  grant->Script = scriptInfo.canonicalFilePath();
-  QByteArray source;
-  if (!readLocal(grant->Script, source, error))
+  if (!grant->Script.bind(script, error) ||
+      !grant->Limits.read(settings, error))
     return {};
-  grant->ScriptHash = digest(source);
+  grant->Candidate = grant->Original;
+  return grant;
+}
+
+bool ExpertScript::bind(const QString &file, QString &error) {
+  const QFileInfo scriptInfo(file);
+  Path = scriptInfo.canonicalFilePath();
+  QByteArray source;
+  if (!readLocal(Path, source, error))
+    return false;
+  Hash = digest(source);
   if (scriptInfo.suffix().compare("py", Qt::CaseInsensitive) == 0) {
     auto python = QStandardPaths::findExecutable("python3");
     if (python.isEmpty())
       python = QStandardPaths::findExecutable("python");
     if (python.isEmpty()) {
       error = "Python 3 is required for a Python acceptance script.";
-      return {};
+      return false;
     }
-    grant->Command = {python, "-I", "-B", grant->Script};
+    Command = {python, "-I", "-B", Path};
   } else if (scriptInfo.isExecutable() && source.startsWith("#!")) {
-    grant->Command = {grant->Script};
+    Command = {Path};
   } else {
     error =
         "Select a Python script or an executable text script with a shebang.";
-    return {};
+    return false;
   }
-  grant->Attempts = settings["attempts"].toInt(-1);
-  grant->TimeoutMs = settings["timeoutMs"].toInt(-1);
-  grant->TokenBudget = settings["tokenBudget"].toInteger(-1);
-  if (grant->Attempts < 0 ||
-      grant->TimeoutMs < plugin::limits::kMinActionTimeoutMs ||
-      grant->TimeoutMs > plugin::limits::kMaxActionTimeoutMs ||
-      grant->TokenBudget < 0 || grant->TokenBudget > kMaxGoalCounter) {
+  return true;
+}
+
+bool ExpertScript::unchanged(QString &error) const {
+  QByteArray source;
+  if (!readLocal(Path, source, error))
+    return false;
+  if (digest(source) == Hash && QFileInfo(Path).canonicalFilePath() == Path)
+    return true;
+  error = "The approved acceptance script changed.";
+  return false;
+}
+
+bool ExpertLimits::read(const QJsonObject &settings, QString &error) {
+  Attempts = settings["attempts"].toInt(-1);
+  TimeoutMs = settings["timeoutMs"].toInt(-1);
+  TokenBudget = settings["tokenBudget"].toInteger(-1);
+  if (Attempts < 0 || TimeoutMs < plugin::limits::kMinActionTimeoutMs ||
+      TimeoutMs > plugin::limits::kMaxActionTimeoutMs || TokenBudget < 0 ||
+      TokenBudget > kMaxGoalCounter) {
     error = "Check the attempt, timeout and token limits.";
-    return {};
+    return false;
   }
-  grant->Candidate = grant->Original;
-  return grant;
+  return true;
 }
 
 QJsonObject ExpertCheck::description() const {
-  return {{"target", Target},
-          {"script_sha256", QString::fromLatin1(ScriptHash)},
-          {"attempt_limit", Attempts},
-          {"token_budget", TokenBudget},
-          {"timeout_ms", TimeoutMs},
-          {"accepted", false}};
+  QJsonObject result{{"target", Target},
+                     {"script_sha256", QString::fromLatin1(Script.Hash)},
+                     {"attempt_limit", Limits.Attempts},
+                     {"token_budget", Limits.TokenBudget},
+                     {"timeout_ms", Limits.TimeoutMs},
+                     {"accepted", false}};
+  if (batch())
+    result["batch_id"] = BatchId;
+  return result;
 }
 
 QJsonObject ExpertCheck::readCandidate() const {
@@ -170,14 +195,18 @@ QJsonObject ExpertCheck::writeCandidate(const QString &text) {
 }
 
 bool ExpertCheck::unchanged(QString &error) const {
-  QByteArray script, current;
+  if (batch()) {
+    if (Batch)
+      return Batch->current(error);
+    error = "Batch is no longer active.";
+    return false;
+  }
+  QByteArray current;
   bool exists = false;
-  if (!readLocal(Script, script, error) ||
+  if (!Script.unchanged(error) ||
       !targetFile(Directory, Target, current, exists, error))
     return false;
-  if (digest(script) != ScriptHash)
-    error = "The approved acceptance script changed.";
-  else if (exists != Existed || current != Original)
+  if (exists != Existed || current != Original)
     error = "The delivery file changed outside the expert.";
   return error.isEmpty();
 }
@@ -204,20 +233,22 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
     done({{"error", "Cannot stage the candidate: " + error}});
     return {};
   }
-  auto argv = Command;
+  auto completed = [this, done = std::move(done)](QJsonObject result) {
+    result["candidate_sha256"] = QString::fromLatin1(digest(Candidate));
+    // A rejection is actionable only if it concerns this candidate
+    // and the approved input files are still current.
+    QString error;
+    if (!result.contains("error") && result.value("exit_code") != 0 &&
+        !verifyStage(error))
+      result["error"] = error;
+    done(std::move(result));
+  };
+  if (batch())
+    return Batch->testRepair(owner, Item, Stage, std::move(completed));
+  auto argv = Script.Command;
   argv.append(Stage);
-  return builtin::runCommand(
-      owner, Directory, argv, TimeoutMs,
-      [this, done = std::move(done)](QJsonObject result) {
-        result["candidate_sha256"] = QString::fromLatin1(digest(Candidate));
-        // A rejection is actionable only if it concerns this candidate
-        // and the approved input files are still current.
-        QString error;
-        if (!result.contains("error") && result.value("exit_code") != 0 &&
-            !verifyStage(error))
-          result["error"] = error;
-        done(std::move(result));
-      });
+  return builtin::runCommand(owner, Directory, argv, Limits.TimeoutMs,
+                             std::move(completed));
 }
 
 bool ExpertCheck::verifyStage(QString &error) const {
@@ -234,6 +265,8 @@ bool ExpertCheck::verifyStage(QString &error) const {
 bool ExpertCheck::publish(QString &error) {
   if (!verifyStage(error))
     return false;
+  if (batch())
+    return true; // The batch owns the only publication point.
   if (Existed) {
     const auto before =
         QFileInfo(Stage).dir().absoluteFilePath("../before.txt");

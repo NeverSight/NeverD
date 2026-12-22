@@ -25,6 +25,7 @@
 
 namespace neverd::harness {
 class ExpertCheck;
+class ExpertBatch;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
   QString Scope;
@@ -96,7 +97,11 @@ public:
   // including a side-chat prompt, must not retire a dispatched worker.
   bool openConversation(const Project &project, const QString &session,
                         QString &error);
-  bool hasExperts() const { return !Experts.isEmpty(); }
+  bool hasExperts() const { return ActiveBatch || !Experts.isEmpty(); }
+  bool startBatch(const Project &project, const ModelProfile &profile,
+                  const QString &key, const QJsonObject &settings,
+                  QString &error);
+  QVariantMap expertBatch() const { return LastBatch.toVariantMap(); }
   bool acceptsExpert() const {
     return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
   }
@@ -143,6 +148,7 @@ signals:
   void expertChanged();
   void expertProgress();
   void expertFinished(const QJsonObject &receipt);
+  void batchFinished(const QJsonObject &receipt);
   void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
@@ -165,10 +171,21 @@ private:
   };
   HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
   bool openRun(QString &error);
-  QString validateMember(Task &task, bool autoResume = false) const;
+  QString validateMember(Task &task, bool autoResume = false,
+                         bool batch = false) const;
   bool prepareSubtask(Task &task, QString &error);
   // An expert owns a private runtime and audit. Only per-chat admission,
   // usage and the result inbox live across foreground turns.
+  friend class ExpertBatch;
+  ExpertBatch *ActiveBatch = nullptr;
+  QJsonObject LastBatch;
+  QSet<QString> BatchNames;
+  bool loadBatch(const QString &directory, const QString &project,
+                 const QString &session, QString &error);
+  bool launchExpert(Task task, const Project &project,
+                    const ModelProfile &profile, const QString &key,
+                    const QString &mcp, const QString &worker,
+                    std::shared_ptr<ExpertCheck> check, QString &error);
   class ExpertJob;
   bool AsyncAllowed = false, ExpertRefreshPending = false;
   QMap<QString, ExpertJob *> Experts;

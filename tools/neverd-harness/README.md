@@ -1226,6 +1226,29 @@ foreground answer is flushed immediately to stdout. Since the one-shot
 process owns its workers, it then drains outstanding jobs, reports each on
 stderr and fails if any failed. See [expert checks](#expert-checks) for limits.
 
+For a **directory of results per item** and a reusable toolchain, use
+[`--batch`](#batch-scripts) instead of `--expert` or `--prompt`. From the
+repository root, set `P` to a fresh, **existing Harness test project** with
+a configured model, close the desktop and run:
+
+```sh
+: "${P:?Set P to a fresh Harness test project}"
+cp -Rn tools/neverd-harness/examples/batch/. "$P/"
+neverd-harness run --project "$P" --batch batch.json \
+  --attempts 3 --expert-tokens 24000 --check-timeout-ms 30000
+neverd-harness run --project "$P" --batch next.json \
+  --attempts 3 --expert-tokens 24000 --check-timeout-ms 30000
+```
+
+The [inventory example](examples/batch/batch.json) starts with one passing
+record, a split failure and a wrong code width. A successful repair produces
+six files; the two new records in [next.json](examples/batch/next.json)
+should then need no model calls. Each command waits for the entire batch
+and prints one JSON receipt, not one per expert. Exit 0 for a batch run
+requires `status: "passed"` and `accepted: true`. Inspect `initial_passed`,
+`passed`, `count`, `round`, `items`, `updated` and `report`. A failed run
+exits nonzero. Setup errors may have only stderr, not a receipt.
+
 The standalone Harness, the workbench plugin and headless `run` share the same
 research and delivery rules. NeverD writes its role instructions, goal
 continuations, memory guidance and built-in tool descriptions in English.
@@ -2208,6 +2231,95 @@ For workspace clients, `toolAccess` is `full`, `read-only` or `chat-only`.
 Call `updateToolAccess(mode)` and display the value returned in workspace
 state, not an optimistic change. An absent setting retains the default; an
 unknown value is a configuration error.
+
+### Batch scripts
+
+Open **`/batch`** in the standalone main or side chat, or choose **Batch
+scripts** from **`/experts`**. This uses the same Full access, agent and
+depth requirements as [expert checks](#expert-checks). Choose a manifest
+in the open project. **Review scripts** resolves the paths and shows the
+item count, three programs and publication directory without running them.
+**Run batch** approves that revision for this run only. You can keep talking
+while the batch runs. The status strip shows passes, total items, current
+stage, replay round and elapsed time. Expand the team for worker progress,
+diagnostics and the final report path. Stop the batch there. A batch cannot
+be started by a model, a saved receipt or a workbench tool grant.
+
+**Only approve scripts and manifests you trust.** Scripts run as your OS
+user, with the project as working directory, not in a sandbox. Review their
+dependencies too. Use a dedicated output directory; scripts must never edit
+inputs, the live toolchain or the release pointer themselves. Do not print
+secrets: the task, item ID and bounded failure diagnostics can go to the
+configured provider. Per-item workers receive a private JSON proposal,
+not arbitrary project access or a copy of the foreground conversation.
+Their only data tools are `read_candidate` and `write_candidate`. A proposal
+is untrusted input. Validate it in the runner and updater; never evaluate
+it as code or a command.
+
+**Manifest version 1.** See [batch.json](examples/batch/batch.json). All
+paths *in* it are relative to the project root, even for a nested manifest.
+The manifest itself may also be given as an absolute path inside the project.
+Use local paths without links or Harness/Git metadata. `name` identifies the
+pipeline. `seed` is a nonempty initial toolchain directory. `publish` is a
+separate directory with an existing parent. `task` tells an expert the JSON
+schema and the definition of a good repair. Each entry of the nonempty
+`items` array has an `id`, an `input` file or directory and optionally an
+`expert` (default `<name>-<id>`). IDs and expert names must each be unique
+within the batch and, like the pipeline name, follow the named-worker rules.
+Keep the same pipeline, item ID, conversation and expert name for rework.
+Use a distinct name for a different assignment.
+
+**Script contract.** Use Python 3 `.py` scripts (run with `-I -B`) or
+executable text scripts with a shebang. Arguments are separate absolute
+paths, not interpolated shell strings.
+
+| Program | Arguments | Contract |
+| --- | --- | --- |
+| [runner](examples/batch/convert.py) | `INPUT TOOLCHAIN OUT [PROPOSAL_JSON]` | Convert one item into an empty output directory. The fourth argument exists only for an expert trial. Write one or more files, including binary files or subdirectories. |
+| [checker](examples/batch/accept.py) | `INPUT OUT` | Independently inspect the output without modifying it. Exit 0 only for a complete result. The checker never receives a proposal. |
+| [updater](examples/batch/update.py) | `BASE VERIFIED_FIXES_JSON NEXT` | Read the base directory and `{"version":1,"fixes":[{"id":…,"input":…,"expert":…,"proposal":{…}}]}`. Build a complete, changed toolchain in the empty private directory `NEXT`. Do not install it. |
+
+1. The runtime snapshots the last published toolchain, or the seed on the
+   first run. It runs the converter and checker for each item. **Only failures**
+   go to named experts. A nonzero runner exit skips that item's checker.
+   Emit actionable diagnostics: a failing example, the expected format and
+   the observed result. An ordinary failure differs from a timeout, missing
+   program, changed input or changed script, which blocks publication.
+2. Repairs share the normal worker slots. Each attempt stages one nonempty
+   JSON object using `write_candidate` and reruns that item's scripts. Rejection
+   goes to the same expert, including its history. A worker marked `staged`
+   passed the individual check, not the final batch. Limits apply per item,
+   including later replay rounds. Zero attempts or tokens removes that limit.
+   Set finite limits to bound retries and model charges.
+3. Once every repair passes individually, the trusted updater builds a
+   candidate toolchain. The runtime reruns **all** inputs, including previous
+   successes, without proposals, into new directories. Regressions go back
+   through repair. An empty or unchanged update, failed updater, cancellation
+   or exhausted budget cannot activate a candidate. If all inputs passed
+   initially, no expert or updater is needed.
+4. The runtime rechecks the source, toolchain and output digests, then commits
+   the version with one atomic switch of `<publish>/current.json`. Consumers
+   read this pointer once, resolving its `toolchain` and `outputs` relative
+   to `publish`; each output directory is named for the item ID. An older
+   competing run cannot overwrite a newer pointer. `updated` means a rebuilt
+   toolchain passed replay; a clean run still publishes its own outputs.
+   This does **not** change system installations or overwrite the seed.
+
+Inspect `<project>/.nd-harness/runs/<batch_id>/` for `scan-N.json` snapshots,
+`fixes-N.json` and `batch.json` (legacy projects may use `.nd-agent`).
+Reopening an interrupted session never restarts a script or pays for a new
+attempt. If interrupted during publication, check `current.json` first.
+To restore the previous generation, close the desktop, read the **current**
+`release` from that pointer and explicitly supply it:
+
+```sh
+neverd-harness run --project "$P" --batch batch.json --rollback-release "$RELEASE_ID"
+```
+
+A stale ID or a changed previous release blocks rollback. Success prints
+`status: "rolled_back"` and the restored `release`. Rolling back the first
+release withdraws the pointer and returns to the seed. No scripts or model
+requests run, and release directories remain available for inspection.
 
 ### Export a conversation
 
@@ -6517,8 +6629,11 @@ process exits both before the first reply and after a report write.
 `NeverDHarness.expert_team` exercises the real CLI and local scripts, including
 parallel workers, foreground independence, queued cancellation, same-name
 rework, file conflicts, forged model claims and interrupted jobs.
+`NeverDHarness.expert_batch` checks multi-file conversions, per-failure
+dispatch, same-expert retries, full replay, held-out reuse, rollback,
+mutation detection and crash recovery in disposable projects.
 `NeverDHarness.fork_thread` verifies the cut, selection, isolation and
-reopening after source deletion. Both use temporary projects and loopback
+reopening after source deletion. These tests use temporary projects and loopback
 model fixtures; no provider credentials are required.
 Tests cover bounded cross-object reads and ordering barriers between groups.
 Audit-write failure prevents

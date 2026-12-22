@@ -16,6 +16,7 @@
 #include "platform/AppPaths.h"
 #include "project/MemoryStore.h"
 #include "runtime/Advisor.h"
+#include "runtime/BatchPlan.h"
 
 #include "neverd/plugin/Config.h"
 
@@ -65,6 +66,41 @@ QVariantList HarnessController::expertTeam() const {
   return runtime ? runtime->expertTeam() : QVariantList{};
 }
 
+QVariantMap HarnessController::expertBatch() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime ? runtime->expertBatch() : QVariantMap{};
+}
+
+QVariantMap HarnessController::previewBatch(const QString &manifest) {
+  const auto *project = findProject(ActiveId);
+  if (!project || Access != ToolAccess::Full || !WorkbenchAttachment.isEmpty())
+    return {};
+  BatchPlan plan;
+  QString error;
+  if (!plan.load(*project, manifest, error)) {
+    emit operationError(error);
+    return {};
+  }
+  return plan.preview().toVariantMap();
+}
+
+QJsonObject HarnessController::rollbackBatch(const QString &manifest,
+                                             const QString &expected,
+                                             QString &error) const {
+  // CLI only: the project and workspace locks have already been acquired.
+  const auto *project = findProject(ActiveId);
+  if (!project || Access != ToolAccess::Full ||
+      !WorkbenchAttachment.isEmpty() || WritingProjects.contains(ActiveId) ||
+      hasExperts()) {
+    error = "Rollback requires an idle standalone project with full access.";
+    return {};
+  }
+  BatchPlan plan;
+  if (!plan.load(*project, manifest, error))
+    return {};
+  return plan.rollback(expected, error);
+}
+
 QVariantMap HarnessController::expertActivity() const {
   const auto *runtime = Runtimes.value(activeSession());
   return runtime ? runtime->expertActivity() : QVariantMap{};
@@ -86,6 +122,13 @@ ResearchRuntime *HarnessController::ensureRuntime(const SessionKey &session) {
     if (session == activeSession())
       emit runChanged();
   });
+  connect(runtime, &ResearchRuntime::batchFinished, runtime,
+          [this, session](const QJsonObject &receipt) {
+            if (session == activeSession())
+              emit batchFinished(receipt);
+            if (session.ProjectId == ActiveId)
+              refreshFiles();
+          });
   connect(runtime, &ResearchRuntime::expertFinished, runtime,
           [this, session](const QJsonObject &receipt) {
             if (session == activeSession())
@@ -99,15 +142,19 @@ ResearchRuntime *HarnessController::ensureRuntime(const SessionKey &session) {
 }
 
 bool HarnessController::armExpertCheck(bool side, const QVariantMap &settings) {
-  return prepareExpert(side, settings, false);
+  return prepareExpert(side, settings, Assignment::Arm);
 }
 
 bool HarnessController::startExpert(bool side, const QVariantMap &settings) {
-  return prepareExpert(side, settings, true);
+  return prepareExpert(side, settings, Assignment::Direct);
+}
+
+bool HarnessController::startBatch(bool side, const QVariantMap &settings) {
+  return prepareExpert(side, settings, Assignment::Batch);
 }
 
 bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
-                                      bool direct) {
+                                      Assignment mode) {
   const auto *project = findProject(ActiveId);
   auto *chat = side ? sideChat() : nullptr;
   if (!project || (side && !chat) || Access != ToolAccess::Full ||
@@ -124,18 +171,22 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
   auto *runtime = chat ? chat->chatRuntime() : ensureRuntime(activeSession());
   // A direct assignment has a separate run and no authority in the active
   // turn. Never add an approval to a model request already on the wire.
-  if (runtime->running() && (!direct || !runtime->acceptsExpert()))
+  if (runtime->running() &&
+      (mode == Assignment::Arm || !runtime->acceptsExpert()))
     return false;
   QString key, error;
   if (runtime->openConversation(*project, session, error)) {
-    if (direct) {
-      if (Profile.validate(error) && readModelKey(key, error) &&
-          runtime->startExpert(*project, Profile, key, resolveMcp(),
-                               resolveWorker(), spec, completedHistory(side),
-                               error))
+    if (mode == Assignment::Arm) {
+      if (runtime->armExpertCheck(*project, spec, error))
         return true;
-    } else if (runtime->armExpertCheck(*project, spec, error)) {
-      return true;
+    } else if (Profile.validate(error) && readModelKey(key, error)) {
+      if (mode == Assignment::Batch) {
+        if (runtime->startBatch(*project, Profile, key, spec, error))
+          return true;
+      } else if (runtime->startExpert(*project, Profile, key, resolveMcp(),
+                                      resolveWorker(), spec,
+                                      completedHistory(side), error))
+        return true;
     }
   }
   emit operationError(error);

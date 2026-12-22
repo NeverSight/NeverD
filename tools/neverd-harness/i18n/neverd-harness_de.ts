@@ -4199,6 +4199,18 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>Experte kann nicht starten. Modell, Werkzeuge und Agentenlimits prüfen.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Ein vertrauenswürdiges Stapelmanifest des Projekts ausführen und erst nach erfolgreichem Gesamtdurchlauf veröffentlichen.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Stapel kann nicht gestartet werden. Manifest, Modell und Werkzeugzugriff prüfen.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Die vorherige Stapelversion nur wiederherstellen, wenn diese Versions-ID aktuell ist.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Start expert</source>
         <translation>Experten starten</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Stapelverarbeitung</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Stapelmanifest · JSON im Projekt</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 Elemente</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Stapel wird vorbereitet</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Skripte laufen</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>In Korrektur: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Neue Werkzeugkette wird vorbereitet</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Erneute Prüfung aller Elemente</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Einzelprüfung bestanden</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Wird beendet</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Werkzeugkette aktualisiert</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Runde %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Verarbeitung: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Prüfung: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Aktualisierung: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Zielordner: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Manifest, Skripte und Grenzen erneut prüfen.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Skripte prüfen</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Stapel starten</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Skripte laufen mit deinen Rechten. Nur Fehler gehen an das Modell, was Kosten verursachen kann. Grenzen gelten je Element, 0 Versuche bedeutet unbegrenzte Wiederholungen. Veröffentlichung erst nach bestandener Gesamtprüfung.</translation>
     </message>
 </context>
 </TS>

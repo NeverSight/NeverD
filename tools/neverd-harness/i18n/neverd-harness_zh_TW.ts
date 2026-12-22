@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>執行可信任的專案批次清單，僅在整批複驗通過後發佈。</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>無法啟動批次作業。請檢查清單、模型和工具權限。</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>僅當此版本 ID 仍在使用時，復原上一個批次版本。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>指派給專家</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>批次執行指令碼</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>批次清單 · 專案中的 JSON 檔案</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 項</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>正在準備批次</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>正在執行指令碼</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>正在修復 %1 項</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>正在建立候選工具鏈</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>正在複驗整批項目</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>單項已通過</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>正在停止</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>工具鏈已更新</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>第 %1 輪</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>執行指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>驗收指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>更新指令碼：%1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>發佈目錄：%1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>請重新核對清單、指令碼和限制。</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>核對指令碼</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>執行批次</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>指令碼以你的權限執行。僅將失敗項目的診斷傳給模型，可能產生費用。每項各有限額，次數為 0 表示不限重試。整批通過後才發佈。</translation>
     </message>
 </context>
 </TS>

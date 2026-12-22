@@ -219,6 +219,14 @@ void configureOptions(QCommandLineParser &parser) {
        HarnessServer::tr(
            "Assign the prompt directly to a named expert. Resume by name."),
        "name"});
+  parser.addOption({"batch",
+                    HarnessServer::tr("Run a trusted project batch manifest "
+                                      "and publish only after full replay."),
+                    "manifest"});
+  parser.addOption({"rollback-release",
+                    HarnessServer::tr("Restore the previous batch release only "
+                                      "if this release ID is current."),
+                    "id"});
   parser.addOption({"check-script",
                     HarnessServer::tr("Absolute path to a trusted local "
                                       "script. Receives the candidate path."),
@@ -265,8 +273,9 @@ void configureOptions(QCommandLineParser &parser) {
 
 int run(const QString &home, QCommandLineParser &parser) {
   const bool direct = parser.isSet("expert");
+  const bool batch = parser.isSet("batch");
   QVariantMap assignment;
-  if (direct) {
+  if (direct || batch) {
     bool attemptsOk, timeoutOk, tokensOk;
     const int attempts = parser.value("attempts").toInt(&attemptsOk);
     const int timeout = parser.value("check-timeout-ms").toInt(&timeoutOk);
@@ -307,6 +316,17 @@ int run(const QString &home, QCommandLineParser &parser) {
     qCritical().noquote() << error;
     return 1;
   }
+  if (parser.isSet("rollback-release")) {
+    const auto result = controller.rollbackBatch(
+        parser.value("batch"), parser.value("rollback-release"), error);
+    if (result.isEmpty()) {
+      qCritical().noquote() << error;
+      return 1;
+    }
+    QTextStream(stdout) << QJsonDocument(result).toJson(QJsonDocument::Compact)
+                        << Qt::endl;
+    return 0;
+  }
   // A one-shot run cannot wait for a user to resume a saved queue.
   if (controller.queuePaused() && !controller.pendingInputs().isEmpty()) {
     qCritical().noquote() << HarnessServer::tr(
@@ -326,8 +346,20 @@ int run(const QString &home, QCommandLineParser &parser) {
       QCoreApplication::exit(exitCode);
   };
   QObject::connect(
+      &controller, &HarnessController::batchFinished, &controller,
+      [&](const QJsonObject &receipt) {
+        QTextStream(stdout)
+            << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
+            << Qt::endl;
+        QCoreApplication::exit(
+            receipt["status"] == "passed" && receipt["accepted"] == true ? 0
+                                                                         : 1);
+      });
+  QObject::connect(
       &controller, &HarnessController::expertFinished, &controller,
       [&](const QJsonObject &receipt) {
+        if (batch)
+          return; // A staged proposal is never the batch result.
         QTextStream(direct ? stdout : stderr)
             << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
             << Qt::endl;
@@ -362,9 +394,22 @@ int run(const QString &home, QCommandLineParser &parser) {
     if (started || controller.credentialBusy())
       return;
     started = true;
-    if (direct) {
+    if (direct || batch) {
       assignment["projectId"] = controller.activeId();
       assignment["sessionId"] = controller.activeProject().value("sessionId");
+      if (batch) {
+        const auto manifest = parser.value("batch");
+        const auto preview = controller.previewBatch(manifest);
+        assignment["manifest"] = manifest;
+        assignment["revision"] = preview.value("revision");
+        if (preview.isEmpty() || !controller.startBatch(false, assignment)) {
+          qCritical().noquote()
+              << HarnessServer::tr("Cannot start the batch. Review the "
+                                   "manifest, model and tool access.");
+          QCoreApplication::exit(1);
+        }
+        return;
+      }
       if (!controller.startExpert(false, assignment)) {
         qCritical().noquote()
             << HarnessServer::tr("Cannot start the expert. Check the model, "
@@ -430,15 +475,26 @@ int main(int argc, char **argv) {
   parser.process(app);
   const auto commands = parser.positionalArguments();
   const bool direct = parser.isSet("expert");
-  if (direct || parser.isSet("check-script") || parser.isSet("deliver") ||
-      parser.isSet("attempts") || parser.isSet("expert-tokens") ||
-      parser.isSet("check-timeout-ms")) {
-    if (commands.size() != 1 || commands.front() != "run" ||
-        parser.value("expert").isEmpty() ||
-        parser.value("check-script").isEmpty() ||
-        parser.value("deliver").isEmpty() || parser.isSet("object") ||
-        parser.isSet("output-schema") || parser.isSet("empty-analysis-role") ||
-        parser.isSet("eager-tools") || parser.isSet("review-all-gaps"))
+  const bool batch = parser.isSet("batch");
+  if (parser.isSet("rollback-release") &&
+      (!batch || parser.value("rollback-release").isEmpty() ||
+       parser.isSet("attempts") || parser.isSet("expert-tokens") ||
+       parser.isSet("check-timeout-ms")))
+    parser.showHelp(2);
+  if (direct || batch || parser.isSet("check-script") ||
+      parser.isSet("deliver") || parser.isSet("attempts") ||
+      parser.isSet("expert-tokens") || parser.isSet("check-timeout-ms")) {
+    const bool invalid =
+        batch ? (direct || parser.isSet("prompt") || parser.isSet("deliver") ||
+                 parser.isSet("check-script") ||
+                 parser.value("batch").trimmed().isEmpty())
+              : (parser.value("expert").isEmpty() ||
+                 parser.value("check-script").isEmpty() ||
+                 parser.value("deliver").isEmpty());
+    if (commands.size() != 1 || commands.front() != "run" || invalid ||
+        parser.isSet("object") || parser.isSet("output-schema") ||
+        parser.isSet("empty-analysis-role") || parser.isSet("eager-tools") ||
+        parser.isSet("review-all-gaps"))
       parser.showHelp(2);
   }
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
@@ -452,7 +508,7 @@ int main(int argc, char **argv) {
                                          : neverd::harness::serve(home);
   if (commands.size() == 1 && commands.front() == "run" &&
       !parser.isSet("stdio") && !parser.value("project").isEmpty() &&
-      !parser.value("prompt").trimmed().isEmpty())
+      (batch || !parser.value("prompt").trimmed().isEmpty()))
     return neverd::harness::run(home, parser);
   parser.showHelp(2);
 }

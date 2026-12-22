@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>専門家を開始できません。モデル、ツールの権限、エージェント上限を確認してください。</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>信頼できるプロジェクトのバッチマニフェストを実行し、全件の再検証に合格した場合のみ公開します。</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>バッチを開始できません。マニフェスト、モデル、ツールのアクセス権を確認してください。</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>このリリース ID が現行の場合のみ、前のバッチリリースに戻します。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>専門家に依頼</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>一括スクリプト実行</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>バッチマニフェスト · プロジェクト内の JSON</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 件</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>バッチを準備中</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>スクリプトを実行中</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>%1 件を修正中</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>ツールチェーンの候補を作成中</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>全件を再検証中</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>個別検証に合格</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>停止中</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>ツールチェーンを更新済み</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>第 %1 回</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>実行スクリプト：%1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>検証スクリプト：%1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>更新スクリプト：%1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>公開先：%1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>マニフェスト、スクリプト、上限をもう一度確認してください。</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>スクリプトを確認</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>バッチ実行</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>スクリプトはユーザー権限で実行されます。失敗した項目のみモデルに送られ、料金が発生する場合があります。上限は項目ごとで、試行回数 0 は無制限です。全件合格後にのみ公開します。</translation>
     </message>
 </context>
 </TS>

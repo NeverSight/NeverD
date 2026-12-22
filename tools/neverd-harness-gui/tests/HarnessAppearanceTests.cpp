@@ -639,7 +639,18 @@ ExpertTeam {
         property bool running: false
         property var pendingInputs: []
         property var expertTeam: []
+        property var expertBatch: ({})
         property var sideChat: ({id:"side", running:false, pendingInputs:[], expertTeam:[]})
+        function previewBatch(path) {
+            team.record = "preview/" + path
+            return {revision:"approved", name:"stock", count:3, runner:"convert.py",
+                    checker:"check.py", updater:"update.py", publish:"delivery"}
+        }
+        function startBatch(side, spec) {
+            team.record = ["batch",side,spec.projectId,spec.sessionId,spec.manifest,
+                           spec.revision,spec.attempts,spec.tokenBudget,spec.timeoutMs].join("/")
+            return true
+        }
         function startExpert(side, spec) {
             team.record = [side, spec.projectId, spec.sessionId, spec.taskName, spec.task,
                            spec.attempts, spec.tokenBudget, spec.timeoutMs].join("/")
@@ -724,6 +735,47 @@ ExpertTeam {
     QVERIFY(submit && submit->isEnabled());
     QVERIFY(QMetaObject::invokeMethod(submit, "click"));
     QCOMPARE(panel->property("record").toString(), "arm/true/side/rows");
+    QTRY_VERIFY(!item("submitExpert"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openBatch"));
+    QTRY_VERIFY(item("batchManifest") && !item("expertName") &&
+                !item("expertAssignment") && !item("armNextExpert"));
+    submit = item("submitExpert");
+    QVERIFY(submit);
+    item("batchManifest")->setProperty("text", "test input.json");
+    item("expertAttempts")->setProperty("text", "3");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "preview/test input.json");
+    QTRY_VERIFY(item("batchReview"));
+    for (auto part :
+         {"stock", "convert.py", "check.py", "update.py", "delivery"})
+      QVERIFY(item("batchReview")->property("text").toString().contains(part));
+    // A changed path always requires a new preview before dispatch.
+    item("batchManifest")->setProperty("text", "batch.json");
+    QTRY_VERIFY(!item("batchReview"));
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "preview/batch.json");
+    backend->setProperty("toolAccess", "read-only");
+    QVERIFY(!submit->isEnabled());
+    backend->setProperty("toolAccess", "full");
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "batch/true/project/side/batch.json/approved/3/0/60000");
+    QTRY_VERIFY(!item("submitExpert"));
+    panel->setProperty("side", false);
+    backend->setProperty("expertTeam", QVariantList{});
+    backend->setProperty("expertBatch", QVariantMap{{"batch_id", "batch-1"},
+                                                    {"name", "stock"},
+                                                    {"active", true},
+                                                    {"status", "replaying"},
+                                                    {"passed", 2},
+                                                    {"count", 3},
+                                                    {"round", 2}});
+    QTRY_VERIFY(panel->property("text").toString().contains("2/3"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
+    QTRY_VERIFY(item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(), "stop/false/stock/batch-1");
   }
 
   void goalEditorKeepsRoundsIndependentOfTheBudget() {

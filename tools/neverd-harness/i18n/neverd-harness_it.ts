@@ -4199,6 +4199,18 @@ Qui compaiono note, script e rapporti.</translation>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>Impossibile avviare l’esperto. Controlla modello, accesso agli strumenti e limiti degli agenti.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Esegui un manifesto batch attendibile del progetto e pubblica solo dopo la verifica dell’intero lotto.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Impossibile avviare il lotto. Controlla il manifesto, il modello e l’accesso agli strumenti.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Ripristina la versione precedente del lotto solo se questo ID è ancora quello attivo.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Qui compaiono note, script e rapporti.</translation>
     <message>
         <source>Start expert</source>
         <translation>Avvia esperto</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Script in batch</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Manifesto batch · JSON del progetto</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 elementi</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Preparazione del lotto</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Esecuzione degli script</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>Correzioni in corso: %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Preparazione della nuova toolchain</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Nuova verifica di tutto il lotto</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Elemento approvato</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Arresto in corso</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Toolchain aggiornata</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Ciclo %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Esecuzione: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Verifica: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Aggiornamento: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Pubblica in: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Ricontrolla manifesto, script e limiti.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Controlla script</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Avvia lotto</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Gli script usano i tuoi permessi. Al modello vengono inviati solo gli errori, con possibili costi. I limiti sono per elemento; 0 tentativi consente di riprovare senza limiti. Si pubblica solo quando tutti gli elementi superano la verifica.</translation>
     </message>
 </context>
 </TS>

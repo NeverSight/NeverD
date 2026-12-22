@@ -36,6 +36,7 @@ class SideChatClient final : public QObject {
   Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
   Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
   Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertBatch READ expertBatch NOTIFY runChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
 
 public:
@@ -120,6 +121,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
   Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
   Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY workspaceChanged)
+  Q_PROPERTY(QVariantMap expertBatch READ expertBatch NOTIFY workspaceChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
   Q_PROPERTY(neverd::harness::SideChatClient *sideChat READ sideChat NOTIFY
                  sideChatChanged)
@@ -160,6 +162,8 @@ public:
   Q_INVOKABLE void reloadCredential();
   Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool startExpert(bool side, const QVariantMap &settings);
+  Q_INVOKABLE QVariantMap previewBatch(const QString &manifest);
+  Q_INVOKABLE bool startBatch(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool cancelExpert(bool side, const QString &name,
                                 const QString &job);
   // Closing the sidebar also dismisses navigation events still in transit.

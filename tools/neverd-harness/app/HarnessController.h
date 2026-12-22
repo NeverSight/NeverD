@@ -90,6 +90,11 @@ public:
   bool running() const;
   QVariantList progress() const;
   QVariantList expertTeam() const;
+  QVariantMap expertBatch() const;
+  QVariantMap previewBatch(const QString &manifest);
+  bool startBatch(bool side, const QVariantMap &settings);
+  QJsonObject rollbackBatch(const QString &manifest, const QString &expected,
+                            QString &error) const;
   QVariantMap expertActivity() const;
   QVariantMap expertLimits() const;
   bool hasExperts() const;
@@ -273,6 +278,7 @@ signals:
   void desktopUrlRequested(const QString &url, const QString &error);
   void runChanged();
   void expertFinished(const QJsonObject &receipt);
+  void batchFinished(const QJsonObject &receipt);
   void executionRow(const QString &runId, qsizetype index,
                     const QJsonObject &record);
   void sideChatChanged();
@@ -303,7 +309,8 @@ private:
   }
   ResearchRuntime *chatRuntime(bool side) const;
   ResearchRuntime *ensureRuntime(const SessionKey &session);
-  bool prepareExpert(bool side, const QVariantMap &settings, bool direct);
+  enum class Assignment { Arm, Direct, Batch };
+  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode);
   QJsonArray completedHistory(bool side) const;
   void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {

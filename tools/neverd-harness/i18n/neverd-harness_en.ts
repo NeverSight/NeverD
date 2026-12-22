@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</translation>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>Cannot start the expert. Check the model, tool access and agent limits.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Run a trusted project batch manifest and publish only after full replay.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Cannot start the batch. Review the manifest, model and tool access.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Restore the previous batch release only if this release ID is current.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</translation>
     <message>
         <source>Start expert</source>
         <translation>Start expert</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Batch scripts</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Batch manifest · JSON in this project</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 items</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Preparing batch</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Running scripts</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>Repairing %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Staging toolchain</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Rechecking all items</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Item accepted</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Stopping</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Toolchain updated</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Round %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Runner: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Checker: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Updater: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Publish to: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Review the manifest, scripts and limits again.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Review scripts</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Run batch</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</translation>
     </message>
 </context>
 </TS>

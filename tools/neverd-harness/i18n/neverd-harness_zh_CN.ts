@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>无法启动专家。请检查模型、工具权限和智能体上限。</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>运行受信任的项目批处理清单，仅在整批复验通过后发布。</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>无法启动批处理。请检查清单、模型和工具权限。</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>仅当此版本 ID 仍在使用时，回滚到上一批次版本。</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>派给专家</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>批量跑脚本</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>批处理清单 · 项目内的 JSON 文件</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 项</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>正在准备批次</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>正在跑脚本</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>正在修复 %1 项</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>正在生成候选工具链</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>正在整批复验</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>单项已通过</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>正在停止</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>工具链已更新</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>第 %1 轮</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>执行脚本：%1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>验收脚本：%1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>更新脚本：%1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>发布目录：%1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>请重新核对清单、脚本和限额。</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>核对脚本</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>运行批次</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>脚本以你的权限运行。仅将失败项的诊断交给模型，可能产生费用。每项独立计算用量和尝试次数，次数为 0 时不限重试。整批通过后才发布。</translation>
     </message>
 </context>
 </TS>

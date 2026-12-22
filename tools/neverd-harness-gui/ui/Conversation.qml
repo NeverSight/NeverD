@@ -441,7 +441,7 @@ Surface {
                             composer.renameCommand, composer.rewindCommand, composer.advisorCommand,
                             {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
                              acceptsText: true, run: query => conversation.resumeRequested(query)},
-                            composer.exportCommand, experts.command, composer.compactCommand, composer.copyCommand, composer.helpCommand,
+                            composer.exportCommand, experts.command, experts.batchCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
                             {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
                             {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),

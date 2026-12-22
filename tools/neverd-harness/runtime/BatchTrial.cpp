@@ -1,0 +1,139 @@
+//===- BatchTrial.cpp - Check a directory of candidate files --------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Both ordinary conversion and an expert's trial go through this path. A
+/// proposal is a separate JSON input. The verifier never receives it.
+//===----------------------------------------------------------------------===//
+#include "ExpertBatch.h"
+
+#include <QDir>
+#include <QPointer>
+#include <QTimer>
+#include <QtConcurrentRun>
+
+namespace neverd::harness {
+namespace {
+class TrialProcess final : public QObject {
+public:
+  TrialProcess(QObject *owner, BatchTrial trial, const BatchPlan &plan,
+               builtin::Done done)
+      : QObject(owner), Trial(std::move(trial)), Plan(plan),
+        Done(std::move(done)) {}
+
+  void start() {
+    QString error;
+    if (!createBatchDirectory(Trial.Output, error))
+      return fail(error);
+    inspect(false, [this](const BatchTree &) {
+      auto argv = Plan.Runner.Command;
+      argv.append(Trial.Input);
+      argv.append(Trial.Toolchain);
+      argv.append(Trial.Output);
+      if (!Trial.Proposal.isEmpty())
+        argv.append(Trial.Proposal);
+      command(argv, false);
+    });
+  }
+
+  void cancel() {
+    Cancelled = true;
+    if (Stop)
+      Stop();
+  }
+
+private:
+  BatchTrial Trial;
+  const BatchPlan &Plan;
+  builtin::Done Done;
+  builtin::Cancel Stop;
+  bool Cancelled = false;
+  QString Checked;
+
+  void finish(QJsonObject result) {
+    deleteLater();
+    Done(std::move(result));
+  }
+
+  void fail(const QString &issue) { finish({{"error", issue}}); }
+
+  // Never hash large assets on the foreground event loop. The pool task
+  // only owns path/data copies; all state transitions stay on the owner.
+  void inspect(bool output, std::function<void(const BatchTree &)> next) {
+    QtConcurrent::run([task = Trial, output] {
+      auto input = batchTree(task.Input);
+      if (!input.Error.isEmpty())
+        return input;
+      if (input.Digest != task.InputHash)
+        return BatchTree{{}, "Batch input changed: " + task.Input};
+      auto chain = batchTree(task.Toolchain);
+      if (!chain.Error.isEmpty())
+        return chain;
+      if (chain.Digest != task.ChainHash)
+        return BatchTree{{}, "The staged toolchain changed during a trial."};
+      return output ? batchTree(task.Output) : BatchTree{};
+    }).then(this, [this, next = std::move(next)](const BatchTree &files) {
+      if (Cancelled)
+        return finish({{"cancelled", true}});
+      QString error;
+      if (!files.Error.isEmpty())
+        return fail(files.Error);
+      if (!Plan.unchanged(error))
+        return fail(error);
+      next(files);
+    });
+  }
+
+  void command(const QJsonArray &argv, bool checking) {
+    Stop = builtin::runCommand(
+        this, Plan.ProjectRoot, argv, Trial.TimeoutMs,
+        [this, checking](QJsonObject result) {
+          Stop = {};
+          result["stage"] = checking ? "checker" : "runner";
+          if (Cancelled || result.contains("error") ||
+              result["cancelled"].toBool())
+            return finish(std::move(result));
+          const bool success = result["exit_code"] == 0;
+          inspect(checking || success,
+                  [this, checking, success,
+                   result = std::move(result)](const BatchTree &files) mutable {
+                    if (checking) {
+                      if (files.Digest != Checked)
+                        return fail("The checker changed a candidate file.");
+                      if (success && !files.Files) {
+                        // A checker that forgot to require an output cannot
+                        // certify an empty folder. Route this like a rejection.
+                        result["missing_output"] = true;
+                        result["exit_code"] = 1;
+                        result["stderr"] = "The runner produced no files.";
+                      }
+                      result["files_sha256"] = files.Digest;
+                      result["files"] = files.Files;
+                      return finish(std::move(result));
+                    }
+                    if (!success)
+                      return finish(std::move(result));
+                    Checked = files.Digest;
+                    auto args = Plan.Checker.Command;
+                    args.append(Trial.Input);
+                    args.append(Trial.Output);
+                    command(args, true);
+                  });
+        });
+  }
+};
+} // namespace
+
+builtin::Cancel BatchTrial::run(QObject *owner, const BatchPlan &plan,
+                                builtin::Done done) {
+  QPointer<TrialProcess> process =
+      new TrialProcess(owner, *this, plan, std::move(done));
+  QTimer::singleShot(0, process, &TrialProcess::start);
+  return [process] {
+    if (process)
+      process->cancel();
+  };
+}
+} // namespace neverd::harness

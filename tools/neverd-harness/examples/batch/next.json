@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "stock",
+  "runner": "convert.py",
+  "checker": "accept.py",
+  "updater": "update.py",
+  "seed": "seed",
+  "publish": "delivery",
+  "task": "Use the previously verified inventory rules. If a regression occurs, propose a width or separator correction.",
+  "items": [
+    {"id": "new-west", "input": "inputs/next-west.json"},
+    {"id": "new-south", "input": "inputs/next-south.json"}
+  ]
+}

@@ -4199,6 +4199,18 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>Démarrage impossible. Vérifiez le modèle, les accès aux outils et les limites des agents.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>Exécuter un manifeste de lot approuvé du projet et ne publier qu’après avoir revalidé tout le lot.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>Impossible de lancer le lot. Vérifiez le manifeste, le modèle et l’accès aux outils.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>Restaurer la version précédente du lot uniquement si cet identifiant correspond à la version actuelle.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Les notes, scripts et rapports s’affichent ici.</translation>
     <message>
         <source>Start expert</source>
         <translation>Lancer l’expert</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>Scripts par lots</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>Manifeste du lot · JSON de ce projet</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>%1 éléments</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>Préparation du lot</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>Exécution des scripts</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>Corrections en cours : %1</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>Préparation de la chaîne d’outils</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>Nouvelle vérification du lot</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>Élément validé</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>Arrêt en cours</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>Chaîne d’outils mise à jour</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>Tour %1</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>Exécution : %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>Vérification : %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>Mise à jour : %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>Publication dans : %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>Revérifiez le manifeste, les scripts et les limites.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>Vérifier les scripts</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>Lancer le lot</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>Les scripts utilisent vos droits. Seuls les échecs sont transmis au modèle, ce qui peut être facturé. Les limites sont par élément ; 0 tentative autorise des essais illimités. Le lot n’est publié qu’une fois tous les éléments validés.</translation>
     </message>
 </context>
 </TS>

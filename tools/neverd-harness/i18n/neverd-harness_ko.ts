@@ -4199,6 +4199,18 @@ Notes, scripts and reports appear here.</source>
         <source>Cannot start the expert. Check the model, tool access and agent limits.</source>
         <translation>전문가를 시작할 수 없습니다. 모델, 도구 권한 및 에이전트 한도를 확인하세요.</translation>
     </message>
+    <message>
+        <source>Run a trusted project batch manifest and publish only after full replay.</source>
+        <translation>신뢰할 수 있는 프로젝트 일괄 작업 매니페스트를 실행하고 전체 재검증에 성공한 후에만 게시합니다.</translation>
+    </message>
+    <message>
+        <source>Cannot start the batch. Review the manifest, model and tool access.</source>
+        <translation>일괄 작업을 시작할 수 없습니다. 매니페스트, 모델 및 도구 접근 권한을 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Restore the previous batch release only if this release ID is current.</source>
+        <translation>이 릴리스 ID가 현재 버전인 경우에만 이전 일괄 릴리스를 복원합니다.</translation>
+    </message>
 </context>
 <context>
     <name>neverd::harness::HarnessWorkbench</name>
@@ -6945,6 +6957,86 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Start expert</source>
         <translation>전문가 시작</translation>
+    </message>
+    <message>
+        <source>Batch scripts</source>
+        <translation>스크립트 일괄 실행</translation>
+    </message>
+    <message>
+        <source>Batch manifest · JSON in this project</source>
+        <translation>일괄 작업 매니페스트 · 프로젝트 내 JSON</translation>
+    </message>
+    <message>
+        <source>%1 items</source>
+        <translation>항목 %1개</translation>
+    </message>
+    <message>
+        <source>Preparing batch</source>
+        <translation>일괄 작업 준비 중</translation>
+    </message>
+    <message>
+        <source>Running scripts</source>
+        <translation>스크립트 실행 중</translation>
+    </message>
+    <message>
+        <source>Repairing %1</source>
+        <translation>%1개 수정 중</translation>
+    </message>
+    <message>
+        <source>Staging toolchain</source>
+        <translation>도구 체인 후보 준비 중</translation>
+    </message>
+    <message>
+        <source>Rechecking all items</source>
+        <translation>모든 항목 재검증 중</translation>
+    </message>
+    <message>
+        <source>Item accepted</source>
+        <translation>개별 항목 통과</translation>
+    </message>
+    <message>
+        <source>Stopping</source>
+        <translation>중지 중</translation>
+    </message>
+    <message>
+        <source>Toolchain updated</source>
+        <translation>도구 체인 업데이트 완료</translation>
+    </message>
+    <message>
+        <source>Round %1</source>
+        <translation>%1회차</translation>
+    </message>
+    <message>
+        <source>Runner: %1</source>
+        <translation>실행 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Checker: %1</source>
+        <translation>검증 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Updater: %1</source>
+        <translation>업데이트 스크립트: %1</translation>
+    </message>
+    <message>
+        <source>Publish to: %1</source>
+        <translation>게시 위치: %1</translation>
+    </message>
+    <message>
+        <source>Review the manifest, scripts and limits again.</source>
+        <translation>매니페스트, 스크립트 및 제한을 다시 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Review scripts</source>
+        <translation>스크립트 확인</translation>
+    </message>
+    <message>
+        <source>Run batch</source>
+        <translation>일괄 실행</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.</source>
+        <translation>스크립트는 내 권한으로 실행됩니다. 실패한 항목만 모델에 전송되며 요금이 발생할 수 있습니다. 제한은 항목별로 적용되며 시도 횟수 0은 무제한입니다. 모든 항목이 통과해야 게시합니다.</translation>
     </message>
 </context>
 </TS>

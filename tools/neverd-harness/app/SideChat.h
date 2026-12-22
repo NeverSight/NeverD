@@ -55,6 +55,7 @@ public:
   bool running() const { return Runtime.running(); }
   bool hasExperts() const { return Runtime.hasExperts(); }
   QVariantList expertTeam() const { return Runtime.expertTeam(); }
+  QVariantMap expertBatch() const { return Runtime.expertBatch(); }
   QVariantMap expertActivity() const { return Runtime.expertActivity(); }
   ResearchRuntime *chatRuntime() { return &Runtime; }
   QString runId() const { return Runtime.runId(); }
