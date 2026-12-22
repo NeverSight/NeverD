@@ -1,4 +1,4 @@
-name: Apple signing credential smoke test
+name: Apple notarization - standalone smoke
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   sign-and-notarize-hello:
     if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'push' }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
       - name: Verify credentials using a harmless standalone executable
@@ -18,12 +18,12 @@ jobs:
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_NOTARIZATION_PASSWORD: ${{ secrets.APPLE_NOTARIZATION_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
-          for key in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_NOTARIZATION_PASSWORD APPLE_TEAM_ID; do
+          for key in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID APPLE_ID APPLE_NOTARIZATION_PASSWORD; do
             if [[ -z "${!key}" ]]; then
               echo "::error::Required secret is missing: $key"
               exit 1
@@ -36,7 +36,15 @@ jobs:
           umask 077
           tmp=$(mktemp -d)
           keychain="$tmp/signing.keychain-db"
-          cleanup() { security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+          old_keychains=()
+          while IFS= read -r line; do
+            [[ -n "$line" ]] && old_keychains+=("$line")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')
+          cleanup() {
+            if (( ${#old_keychains[@]} )); then security list-keychains -d user -s "${old_keychains[@]}" >/dev/null 2>&1 || true; fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
           trap cleanup EXIT
           keypass=$(openssl rand -hex 32)
           echo "::add-mask::$keypass"
@@ -47,6 +55,7 @@ jobs:
           security create-keychain -p "$keypass" "$keychain" >/dev/null
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keypass" "$keychain"
+          security list-keychains -d user -s "$keychain"
           if ! security import "$tmp/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null 2>&1; then
             echo '::error::PKCS#12 import failed. Check certificate file and export password.'
             exit 1
@@ -58,14 +67,23 @@ jobs:
             echo '::error::Expected one valid Developer ID Application identity for the configured team.'
             exit 1
           fi
+          echo "::add-mask::$identity"
           echo 'Certificate and private key import: PASS'
           printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("Hello, signing smoke test!"); return 0; }' > "$tmp/hello.c"
-          xcrun clang -arch arm64 -o "$tmp/hello" "$tmp/hello.c"
-          codesign --force --timestamp --options runtime --keychain "$keychain" --sign "$identity" "$tmp/hello"
+          [[ "$(uname -m)" == x86_64 ]]
+          xcrun clang -arch x86_64 -o "$tmp/hello" "$tmp/hello.c"
+          echo 'Standalone program compiled: PASS'
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello"
+          echo 'Developer ID signature applied: PASS'
           codesign --verify --strict "$tmp/hello"
+          echo 'Strict signature verification: PASS'
           "$tmp/hello"
           echo 'Developer ID signing and local verification: PASS'
-          ditto -c -k --keepParent "$tmp/hello" "$tmp/hello.zip"
+          xcrun clang -arch arm64 -o "$tmp/hello-arm64" "$tmp/hello.c"
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello-arm64"
+          codesign --verify --strict "$tmp/hello-arm64"
+          echo 'ARM64 Mach-O signing and strict verification: PASS'
+          ditto -c -k --keepParent "$tmp/hello-arm64" "$tmp/hello.zip"
           if ! xcrun notarytool submit "$tmp/hello.zip" --apple-id "$APPLE_ID" --password "$APPLE_NOTARIZATION_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 20m --output-format json > "$tmp/notary.json" 2> "$tmp/notary.err"; then
             echo '::error::Apple notarization request failed (credentials, network, or notarization service).'
             exit 1
