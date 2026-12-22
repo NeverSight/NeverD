@@ -727,21 +727,26 @@ def place_arguments(body, takes, machine, registers=None):
 
 
 def word_copies(body, pointers, words):
-    """A direct copy needs a cast only with positive integer type evidence."""
+    """Add an explicit full-width cast to direct pointer-to-word copies."""
     copy = re.compile(
         r"^([ \t]*(?:(?:(?:const|volatile)[ \t]+)*"
         r"(word_t|u?int64_t|uintptr_t)[ \t]+)?"
-        r"([A-Za-z_]\w*)[ \t]*=[ \t]*)([A-Za-z_]\w*)([ \t]*;[ \t]*\r?)$",
-        re.M)
-
-    def converted(m):
+        r"([A-Za-z_]\w*)[ \t]*=[ \t]*)"
+        r"([A-Za-z_]\w*|&[A-Za-z_]\w*)"
+        r"([ \t]*;[ \t]*\r?\n?)$"
+    )
+    out = []
+    for line in body.splitlines(True):
+        m = copy.match(line)
+        if not m:
+            out.append(line)
+            continue
         prefix, kind, dest, source, ending = m.groups()
-        if source not in pointers or dest in pointers or not (
-                kind or dest in words):
-            return m.group(0)
-        return prefix + "(" + (kind or "word_t") + ")" + source + ending
-
-    return copy.sub(converted, body)
+        if source not in pointers or dest in pointers or not (kind or dest in words):
+            out.append(line)
+        else:
+            out.append(prefix + "(" + (kind or "word_t") + ")" + source + ending)
+    return "".join(out)
 
 
 def transform(f, names, imports, machine, import_slots, takes,
@@ -995,13 +1000,18 @@ def transform(f, names, imports, machine, import_slots, takes,
                 narrow[words[1]] = words[0][:-1] + " *"
 
     # Keep pointer arithmetic typed. Only simple copies to integer words
-    # need conversion; typed frame homes may also hold incoming pointers.
+    # need conversion. A slot's address is a pointer regardless of the
+    # slot's own type. Its destination may be another, word-sized slot.
     pointers = {name for name, kind in narrow.items() if kind.endswith("*")}
     pointers.update(name for name, kind in slots.items() if kind.endswith("*"))
+    if "&local_" in body:
+        pointers.update("&" + name for name in slots if name.startswith("local_"))
     if pointers:
         words = {reg for reg in regs if reg not in narrow and
                  reg not in floating and reg not in machine.flags and
                  not machine.is_vector(reg)}
+        words.update(name for name, kind in slots.items()
+                     if kind in (machine.word, "int%d_t" % machine.bits, "word_t"))
         body = word_copies(body, pointers, words)
 
     def incoming(reg):
