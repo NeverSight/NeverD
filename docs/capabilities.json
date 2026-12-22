@@ -15755,14 +15755,14 @@
       "targets": [
         "Little-endian ELF32 files of the PlayStation 2's R5900 for EABI with 64-bit registers, for n32 and for o32 in 32-bit mode",
         "The R5900's MIPS III subset with MOVN, MOVZ and PREF, without marks of timing",
-        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline and the 128-bit lq and sq"
+        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline, the 128-bit lq and sq, and the multimedia instructions QEMU's TX79 translator defines (padd/psub, pcgt/pceq, pand/por/pxor/pnor, ppacw, pextlw/pextuw/pextlh/pextlb, pcpyld/pcpyud/pcpyh, prot3w)"
       ],
       "docs": [
         "docs/mips.md",
         "docs/architecture.md"
       ],
       "limitations": [
-        "The multimedia instructions, the shift-amount register, sync.p, ei and di are refused by name.",
+        "The other multimedia instructions, the shift-amount register, sync.p, ei and di are refused by name.",
         "The floating-point unit, whose arithmetic is not IEEE's, and the vector unit's macro instructions are refused by name.",
         "Instructions of MIPS I-IV are taken to leave the high halves of the 128-bit registers as they were.",
         "An o32 function that saves a callee-saved register with a word store is not yet read as its prologue: the default route leaves the register's incoming value undefined."
@@ -15827,7 +15827,18 @@
           "runner": "gtest",
           "target": "NeverDMIPSPipelineTests",
           "source": "unittests/lift/mips/R5900Tests.cpp",
-          "filter": "R5900Pipeline.AMultimediaInstructionIsRefusedByName",
+          "filter": "R5900Pipeline.MultimediaLanesAreComputedFromBothHalves",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AMultimediaInstructionNoSourceDefinesIsRefusedByName",
           "platforms": [
             "darwin",
             "linux",

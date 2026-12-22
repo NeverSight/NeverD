@@ -3443,9 +3443,14 @@ which also write it, the second multiply/divide pipeline (`mult1`,
 hold their low halves and `mipsreg::upper` their high halves, which
 `lq` and `sq` move with the low ones from the address without its low four
 bits; instructions of MIPS I–IV leave the high halves as they were. The
-multimedia instructions, the shift-amount register, `sync.p`, `ei` and
-`di`, the floating-point unit, whose arithmetic is not IEEE's, and the
-vector unit's macro instructions are refused by name. The default route
+multimedia instructions whose lanes QEMU's TX79 translator defines are
+lifted lane by lane on the two halves: `psub` and, symmetric to it, `padd`
+of words, halfwords and bytes without saturation, the signed `pcgt` and
+`pceq` that set a true lane's bits, `pand`, `por`, `pxor`, `pnor`, `ppacw`,
+`pextlw`, `pextuw`, `pextlh`, `pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and
+`prot3w`. The other multimedia instructions, the shift-amount register,
+`sync.p`, `ei` and `di`, the floating-point unit, whose arithmetic is not
+IEEE's, and the vector unit's macro instructions are refused by name. The default route
 does not yet take an o32 function's word saves of the callee-saved
 registers, whose low halves o32 preserves on the 64-bit registers, as its
 prologue: their incoming values are left undefined, so such a function

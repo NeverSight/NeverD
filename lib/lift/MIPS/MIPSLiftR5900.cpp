@@ -6,7 +6,9 @@
 /// \file
 /// The R5900's instructions beyond MIPS IV that the lifter models: multiply
 /// and multiply-add that also write a GPR, the second multiply/divide
-/// pipeline with its own HI and LO, and the 128-bit loads and stores. The
+/// pipeline with its own HI and LO, the 128-bit loads and stores, and the
+/// multimedia instructions whose lanes QEMU's TX79 translator defines, with
+/// the additions symmetric to its subtractions. The
 /// processor's registers are 128 bits wide; the GPRs hold their low halves
 /// and mipsreg::upper their high halves, which instructions of MIPS I-IV
 /// leave as they were. Its other instructions are refused by name.
@@ -15,6 +17,9 @@
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
 
 namespace neverd {
 
@@ -55,6 +60,85 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       S.write(RD, LowWord);
     return true;
   };
+  // A 128-bit register as its low half, the GPR, and its high half.
+  const auto Half = [&](unsigned Register, bool HighHalf) {
+    if (!Register)
+      return NdVar::cst(0, 8);
+    return HighHalf ? NdVar::reg(mipsreg::upper(Register), 8)
+                    : S.read(Register, 8);
+  };
+  const auto Lane = [&](NdVar Value, unsigned Bytes, unsigned Index) {
+    const NdVar Out = S.makeTemp(Bytes);
+    S.emit(NdOp::SUBBYTES, Out, {Value, NdVar::cst(Index * Bytes, 4)});
+    return Out;
+  };
+  // Lanes of \p Bytes each, the least significant first, as one value.
+  const auto Join = [&](llvm::ArrayRef<NdVar> Lanes, unsigned Bytes) {
+    NdVar Out = Lanes.front();
+    for (unsigned I = 1; I < Lanes.size(); ++I)
+      Out = S.binary(NdOp::CONCAT, Lanes[I], Out, (I + 1) * Bytes);
+    return Out;
+  };
+  const auto WriteRD = [&](NdVar Low128, NdVar High128) {
+    if (!RD)
+      return true;
+    S.write(RD, Low128);
+    S.emit(NdOp::COPY, NdVar::reg(mipsreg::upper(RD), 8), {High128});
+    return true;
+  };
+  // Each lane of rs and rt, \p Bytes wide, combined by \p Combine.
+  const auto Lanewise = [&](unsigned Bytes, auto Combine) {
+    NdVar Halves[2];
+    for (bool HighHalf : {false, true}) {
+      const NdVar A = Half(RS, HighHalf), B = Half(RT, HighHalf);
+      llvm::SmallVector<NdVar, 8> Lanes;
+      for (unsigned I = 0; I < 8 / Bytes; ++I)
+        Lanes.push_back(Combine(Lane(A, Bytes, I), Lane(B, Bytes, I), Bytes));
+      Halves[HighHalf] = Join(Lanes, Bytes);
+    }
+    return WriteRD(Halves[0], Halves[1]);
+  };
+  const auto Arithmetic = [&](NdOp Opcode) {
+    return [&, Opcode](NdVar A, NdVar B, unsigned Bytes) {
+      return S.binary(Opcode, A, B, Bytes);
+    };
+  };
+  // A true comparison sets every bit of its lane.
+  const auto Compare = [&](bool Greater) {
+    return [&, Greater](NdVar A, NdVar B, unsigned Bytes) {
+      const NdVar Holds = Greater ? S.binary(NdOp::INT_SLESS, B, A, 1)
+                                  : S.binary(NdOp::INT_EQUAL, A, B, 1);
+      return S.select(Holds,
+                      NdVar::cst(~uint64_t{0} >> (64 - 8 * Bytes), Bytes),
+                      NdVar::cst(0, Bytes));
+    };
+  };
+  const auto Bitwise = [&](NdOp Opcode, bool Invert) {
+    NdVar Halves[2];
+    for (bool HighHalf : {false, true}) {
+      NdVar V = S.binary(Opcode, Half(RS, HighHalf), Half(RT, HighHalf), 8);
+      if (Invert) {
+        const NdVar Not = S.makeTemp(8);
+        S.emit(NdOp::INT_NOT, Not, {V});
+        V = Not;
+      }
+      Halves[HighHalf] = V;
+    }
+    return WriteRD(Halves[0], Halves[1]);
+  };
+  // The interleaving of rs's and rt's lanes of \p Bytes from one half of
+  // each: rt's first.
+  const auto Interleave = [&](unsigned Bytes, bool HighHalves) {
+    const NdVar A = Half(RS, HighHalves), B = Half(RT, HighHalves);
+    llvm::SmallVector<NdVar, 16> Lanes;
+    for (unsigned I = 0; I < 8 / Bytes; ++I) {
+      Lanes.push_back(Lane(B, Bytes, I));
+      Lanes.push_back(Lane(A, Bytes, I));
+    }
+    const unsigned PerHalf = 8 / Bytes;
+    return WriteRD(Join(llvm::ArrayRef(Lanes).take_front(PerHalf), Bytes),
+                   Join(llvm::ArrayRef(Lanes).drop_front(PerHalf), Bytes));
+  };
   switch (Op) {
   case SPECIAL:
     // MULT and MULTU that name rd also write it, with LO.
@@ -63,6 +147,94 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
     return false;
   case MMI:
     switch (Fn) {
+    case 8: // MMI0
+      switch (SA) {
+      case 0:
+      case 4:
+      case 8:
+        return Lanewise(SA == 0   ? 4
+                        : SA == 4 ? 2
+                                  : 1,
+                        Arithmetic(NdOp::INT_ADD));
+      case 1:
+      case 5:
+      case 9:
+        return Lanewise(SA == 1   ? 4
+                        : SA == 5 ? 2
+                                  : 1,
+                        Arithmetic(NdOp::INT_SUB));
+      case 2:
+      case 6:
+      case 10:
+        return Lanewise(SA == 2 ? 4 : SA == 6 ? 2 : 1, Compare(true));
+      case 18:
+        return Interleave(4, false); // PEXTLW
+      case 19: {                     // PPACW
+        const NdVar Low128 = S.binary(NdOp::CONCAT, Lane(Half(RT, true), 4, 0),
+                                      Lane(Half(RT, false), 4, 0), 8);
+        const NdVar High128 = S.binary(NdOp::CONCAT, Lane(Half(RS, true), 4, 0),
+                                       Lane(Half(RS, false), 4, 0), 8);
+        return WriteRD(Low128, High128);
+      }
+      case 22:
+        return Interleave(2, false); // PEXTLH
+      case 26:
+        return Interleave(1, false); // PEXTLB
+      default:
+        return false;
+      }
+    case 40: // MMI1
+      switch (SA) {
+      case 2:
+      case 6:
+      case 10:
+        return Lanewise(SA == 2 ? 4 : SA == 6 ? 2 : 1, Compare(false));
+      case 18:
+        return Interleave(4, true); // PEXTUW
+      default:
+        return false;
+      }
+    case 9: // MMI2
+      switch (SA) {
+      case 14: // PCPYLD
+        return WriteRD(Half(RT, false), Half(RS, false));
+      case 18:
+        return Bitwise(NdOp::INT_AND, false);
+      case 19:
+        return Bitwise(NdOp::INT_XOR, false);
+      case 31: { // PROT3W
+        if (RS)
+          return false;
+        const NdVar Low = Half(RT, false), High = Half(RT, true);
+        return WriteRD(
+            S.binary(NdOp::CONCAT, Lane(High, 4, 0), Lane(Low, 4, 1), 8),
+            S.binary(NdOp::CONCAT, Lane(High, 4, 1), Lane(Low, 4, 0), 8));
+      }
+      default:
+        return false;
+      }
+    case 41: // MMI3
+      switch (SA) {
+      case 14: // PCPYUD
+        return WriteRD(Half(RS, true), Half(RT, true));
+      case 18:
+        return Bitwise(NdOp::INT_OR, false);
+      case 19:
+        return Bitwise(NdOp::INT_OR, true);
+      case 27: { // PCPYH
+        if (RS)
+          return false;
+        NdVar Halves[2];
+        for (bool HighHalf : {false, true}) {
+          const NdVar First = Lane(Half(RT, HighHalf), 2, 0);
+          const NdVar Lanes[4] = {First, First, First, First};
+          Halves[HighHalf] = Join(Lanes, 2);
+        }
+        return WriteRD(Halves[0], Halves[1]);
+      }
+      default:
+        return false;
+      }
     case 0:
     case 1:
       return !SA && Multiply(false, Fn == 0, true);

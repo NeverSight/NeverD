@@ -215,9 +215,21 @@ TEST(R5900Pipeline, AQuadwordCopyMovesBothHalvesFromAnAlignedAddress) {
   EXPECT_NE(L.Text.find(") + 8)"), std::string::npos) << L.Text;
 }
 
-TEST(R5900Pipeline, AMultimediaInstructionIsRefusedByName) {
-  // paddw v0, a0, a1; jr ra; nop
-  const auto L = lift(kEABI64, {0x70851008, 0x03e00008, 0});
+TEST(R5900Pipeline, MultimediaLanesAreComputedFromBothHalves) {
+  // pcpyld v0, a0, a1: v0's high half takes a0's low half and its low half
+  // a1's; paddw v1, v0, a2 adds each word; sq v1, 0(a3); jr ra; nop
+  const auto L =
+      lift(kEABI64, {0x70851389, 0x70461808, 0x7ce30000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  EXPECT_NE(L.Text.find("arg3 & -16"), std::string::npos) << L.Text;
+  // pextlw v0, a0, a1 interleaves the low words, rt's first.
+  const auto P = lift(kEABI64, {0x70851488, 0x7ce20000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(P)) << P.Result.Error << P.Text;
+}
+
+TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
+  // pmaxw v0, a0, a1; jr ra; nop
+  const auto L = lift(kEABI64, {0x708510c8, 0x03e00008, 0});
   ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;
   const auto &Unsupported =
       L.Result.FunctionAudits.front().UnsupportedInstructions;
