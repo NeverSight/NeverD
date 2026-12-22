@@ -6139,9 +6139,11 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
       << Text;
   // The low bytes of a variable that a choice both tests and gives keep a
   // name: the choice holds two names, not a computation.
-  EXPECT_TRUE(Has("pick", "    uint32_t v1 = (uint32_t)local_20;\n"
-                          "    return (int32_t)v1 <= (int32_t)local_c ? v1 : "
-                          "local_c;\n"))
+  // A variable only read as a signed number is declared signed.
+  EXPECT_TRUE(Has("pick", "    int32_t local_c;\n"));
+  EXPECT_TRUE(Has("pick",
+                  "    uint32_t v1 = (uint32_t)local_20;\n"
+                  "    return (int32_t)v1 <= local_c ? v1 : local_c;\n"))
       << Text;
   // A floating value read from a slot keeps a name: the slot is declared
   // a whole number, and each read of it goes through a pointer.
@@ -6163,8 +6165,12 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
   // fails: the variable read first stands on the left.
   EXPECT_TRUE(Has("above", "    if (rdx == 0 || local_8 <= local_c) {\n"))
       << Text;
-  EXPECT_TRUE(Has("least", "    if (rdx == 0 || "
-                           "(int32_t)local_8 >= (int32_t)local_c) {\n"))
+  // Parameters kept in slots that are only read as signed numbers are
+  // declared signed.
+  EXPECT_TRUE(Has("least", "least(int32_t local_8 /* rdi */, int32_t "
+                           "local_c /* rsi */, uint32_t rdx)\n"))
+      << Text;
+  EXPECT_TRUE(Has("least", "    if (rdx == 0 || local_8 >= local_c) {\n"))
       << Text;
   EXPECT_TRUE(Has("over", "    if (rdx == 0 || local_8 <= local_c) {\n"))
       << Text;
@@ -7308,6 +7314,59 @@ TEST(FastDecompile, AFunctionWithoutTheBranchTargetMarkIsNoBranchTarget) {
   // Only the feature property says what the code was built with.
   const std::string Shadow = Text(true, ShadowStackOnly);
   EXPECT_EQ(Shadow.find("nocf_check"), std::string::npos) << Shadow;
+}
+
+// A frame variable the code only reads as a signed number, in signed
+// comparisons, is declared signed, and read without a cast: as the source's
+// int, which a compiler compares where it lies. One read as an unsigned
+// number, or both ways, stays unsigned.
+//   sloop: push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          movl $0, -4(%rbp); movl $0, -8(%rbp); jmp 2f;
+//          1: mov -8(%rbp), %eax; add %eax, -4(%rbp); addl $1, -8(%rbp);
+//          2: mov -8(%rbp), %eax; cmp -0x14(%rbp), %eax; jl 1b;
+//          mov -4(%rbp), %eax; pop %rbp; ret
+//   uloop: as sloop, with jb
+//   mixed: push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          mov -0x14(%rbp), %eax; mov %eax, -4(%rbp);
+//          cmpl $0x7f, -4(%rbp); jg 1f; cmpl $0x40, -4(%rbp); jae 1f;
+//          mov $0, %eax; pop %rbp; ret; 1: mov $1, %eax; pop %rbp; ret
+TEST(FastDecompile, AVariableOnlyReadAsASignedNumberIsDeclaredSigned) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0xc7, 0x45, 0xfc, 0x00, 0x00,
+      0x00, 0x00, 0xc7, 0x45, 0xf8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x0a, 0x8b,
+      0x45, 0xf8, 0x01, 0x45, 0xfc, 0x83, 0x45, 0xf8, 0x01, 0x8b, 0x45, 0xf8,
+      0x3b, 0x45, 0xec, 0x7c, 0xee, 0x8b, 0x45, 0xfc, 0x5d, 0xc3, 0x66, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0xc7, 0x45, 0xfc, 0x00, 0x00,
+      0x00, 0x00, 0xc7, 0x45, 0xf8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x0a, 0x8b,
+      0x45, 0xf8, 0x01, 0x45, 0xfc, 0x83, 0x45, 0xf8, 0x01, 0x8b, 0x45, 0xf8,
+      0x3b, 0x45, 0xec, 0x72, 0xee, 0x8b, 0x45, 0xfc, 0x5d, 0xc3, 0x66, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0x8b, 0x45, 0xec, 0x89, 0x45,
+      0xfc, 0x83, 0x7d, 0xfc, 0x7f, 0x7f, 0x0d, 0x83, 0x7d, 0xfc, 0x40, 0x73,
+      0x07, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x5d, 0xc3, 0xb8, 0x01, 0x00, 0x00,
+      0x00, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "sloop"}, {0x401030, "uloop"}, {0x401060, "mixed"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("sloop", "    int32_t local_10;\n    uint32_t local_c;\n");
+  Has("sloop", "uint32_t sloop(int32_t local_1c /* rdi */)\n");
+  Has("sloop", "    while (local_10 < local_1c) {\n");
+  Has("uloop", "    uint32_t local_10;\n");
+  Has("uloop", "    while (local_10 < local_1c) {\n");
+  Has("mixed", "    uint32_t local_c;\n");
+  Has("mixed", "    if ((int32_t)local_c > 0x7f || local_c >= 0x40) {\n");
 }
 
 // A routine of the library declares some of its parameters pointers: a

@@ -18409,7 +18409,15 @@ where a routine of the library declares a pointer parameter (`strcmp`'s
 strings), is read as a pointer, `local_18 = *(void **)(local_18 + 0x18)`
 and `strcmp(local_10, *(void **)local_18)`, which C passes as it is and a
 compiler reads at a displacement from the pointer, as the field the source
-read; a number cast to a pointer would first be added to. The text checker
+read; a number cast to a pointer would first be added to. A variable of the
+frame below the entry stack pointer that the text's operations read as a
+number only as a signed one (a signed comparison, a sign extension, a signed
+division or an arithmetic shift, of its value or of one stored in it) and
+never as an unsigned one is declared signed, `int32_t local_10;`, and read
+without a cast, `while (local_10 < (int32_t)local_1c)`, as the source's
+`int` is: a compiler compares such a variable where it lies, where a cast
+first loads it. A parameter the function keeps in such a slot is declared
+signed in the heading, as the slot; one passed on the stack keeps its type. The text checker
 (`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
 slot's type.
 
