@@ -449,6 +449,37 @@ TEST(FastMIPS, ReadsWideRegistersWith32BitPointers) {
   }
 }
 
+// The R5900's multimedia lanes are joined one lane at a time, through
+// values of 3, 5, 6 and 7 bytes, which C names no type of: the text holds
+// such a value in the type C computes it in, with nothing above its bytes.
+TEST(FastMIPS, HoldsAValueOfAWidthCHasNoTypeOfInTheTypeItIsComputedIn) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EABIEL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = MIPSABI::EABI64;
+  Image.MIPS->ISARevision = 0;
+  Image.MIPS->HistoricalISA = 3;
+  Image.MIPS->R5900 = true;
+  // pcpyld v0, a0, a1; pcpyld v1, a2, a3; paddb t1, v0, v1; sq t1, 0(t0);
+  // jr ra; nop
+  constexpr uint8_t Bytes[] = {0x89, 0x13, 0x85, 0x70, 0x89, 0x1b, 0xc7, 0x70,
+                               0x08, 0x4a, 0x43, 0x70, 0x00, 0x00, 0x09, 0x7d,
+                               0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00};
+  fasttest::mapBytes(Image, ".text", AddOne,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  ASSERT_EQ(fast::fastDecompileRefusal(Image), std::nullopt);
+  const auto Text = fasttest::decompile(Image, {{AddOne, "bytes"}});
+  const std::string Body = functionText(Text, "bytes");
+  ASSERT_NE(Body.find("+ (uint8_t)(a3 >> 48)"), std::string::npos) << Text;
+  for (const char *Missing : {"int24_t", "int40_t", "int48_t", "int56_t"})
+    EXPECT_EQ(Body.find(Missing), std::string::npos) << Missing << Text;
+}
+
 TEST(FastMIPS, N32ReturnsItsFullWidthFifthArgument) {
   BinaryImage Image;
   Image.Arch = Arch::MIPS64N32EL;
