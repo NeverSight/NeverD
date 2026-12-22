@@ -1261,7 +1261,7 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
               Read = NdVar::codeAddress(Next, Read.Size);
       // A call of code that only gives back the address it was called
       // from is the register written with the address of the next
-      // instruction, and no call.
+      // instruction, or that address added to it, and no call.
       if (ReturnsCallAddress)
         for (uint32_t I = Insn.First; I != Ops.size(); ++I) {
           LowOp &Op = Ops[I];
@@ -1272,9 +1272,15 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
             continue;
           const uint16_t Bytes = Op.Inputs[0].Size;
           Op = LowOp();
-          Op.Opcode = NdOp::COPY;
           Op.Output = NdVar::reg(Register, Bytes);
-          Op.addInput(NdVar::codeAddress(Next, Bytes));
+          if (CallAddressAdds) {
+            Op.Opcode = NdOp::INT_ADD;
+            Op.addInput(NdVar::reg(Register, Bytes));
+            Op.addInput(NdVar::reg(LinkRegister, Bytes));
+          } else {
+            Op.Opcode = NdOp::COPY;
+            Op.addInput(NdVar::codeAddress(Next, Bytes));
+          }
           Op.Addr = Cur;
         }
       // A direct call or jump goes where the machine's linkage says.

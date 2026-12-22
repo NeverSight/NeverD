@@ -7,6 +7,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastMIPSTests.cpp
   FastPowerPCTests.cpp
   FastRISCVTests.cpp
+  FastSPARCTests.cpp
   FastTextStoreTests.cpp
   FastX86Tests.cpp
   FastX86WindowsTests.cpp

@@ -1,6 +1,6 @@
 **Langues**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 3ceae8a7ac21630a480afe696c44e078e193f1ebcc74458011ddf45353fe1eae -->
+<!-- i18n-source: 98e741cc7d7c3a4a045d5fbe9917f8a40f4e2ae65a4188121fbaa654383f3f93 -->
 
 <div align="center">
 
@@ -67,11 +67,12 @@ Les autres cibles ont chacune leur propre guide :
 | **MIPS** ELF | Désassemblage, reconstruction du CFG, sortie C et LLVM. Les fonctions admises se recompilent en ELF relogeable, et `neverd patch --relink` reconstruit des exécutables à adresse fixe, des PIE et des bibliothèques partagées. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE | Expérimental. ELF prend en charge RV32 (ILP32, ILP32D) et RV64 (LP64, LP64D) little-endian avec les extensions M, A, C et certaines fonctions Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm et Zicsr. Les images EFI liées pour RV32 et RV64 utilisent l’ABI pour les entiers avec M, A, C et Zicsr. | [RISC-V et PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Expérimental. PPC32 System V et PPC64 ELFv1 / ELFv2, big-endian et little-endian : un sous-ensemble d’instructions entières scalaires, les instructions préfixées POWER10 et une partie de VMX. | [RISC-V et PowerPC](riscv-powerpc.md) |
+| **SPARC** ELF | Expérimental. SPARC32 (V8, V8+) et SPARC64 (V9), big-endian : un sous-ensemble d’instructions entières avec créneaux de délai, fenêtres de registres, imports PLT et code indépendant de la position de GCC. | [SPARC](../sparc.md) |
 | **EVM** | Les 150 opcodes attribués jusqu’à Fusaka → LLVM `i256`, C23 `_BitInt(256)` et Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programmes ELF v0–v4 → LLVM, C11 portable et Rust sûr. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` expérimental : APK, DEX et smali → Java ; IPA, `.app` et Mach-O → C, Objective-C et Swift ; rapports JSON. | [Présentation](mobile.md), [Android](android.md), [iOS](ios.md) |
 
-RISC-V et PowerPC prennent en charge le lifting strict, la reconstruction du CFG et la sortie en C structuré et en LLVM ; la réécriture native n’est pas encore disponible pour eux.
+RISC-V, PowerPC et SPARC prennent en charge le lifting strict, la reconstruction du CFG et la sortie en C structuré et en LLVM ; la réécriture native n’est pas encore disponible pour eux.
 
 <!-- i18n-section: how-it-works -->
 

@@ -12,7 +12,10 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
+#include "neverd/lift/SPARC/SPARCLifter.h"
 #include "neverd/lift/X86/X86PadLock.h"
+
+#include "llvm/Support/Endian.h"
 
 #include <cstddef>
 #include <cstring>
@@ -40,6 +43,14 @@ void snapshotMIPS(DecodedInsn &Insn, cs_insn &Storage, cs_detail &Detail,
   Insn.Raw = &Storage;
 }
 
+/// A SPARC instruction is read from its word alone: keep the decoded bytes
+/// past the next decode into the shared buffer.
+void snapshotWord(DecodedInsn &Insn, cs_insn &Storage) {
+  Storage = *Insn.Raw;
+  Storage.detail = nullptr;
+  Insn.Raw = &Storage;
+}
+
 } // namespace
 
 int Decoder::decodeUnitForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
@@ -52,6 +63,23 @@ int Decoder::decodeUnitForLift(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (Size <= 0) {
     Out.Head = {};
     return Size;
+  }
+  if (isSPARC(TargetArch)) {
+    // Every SPARC transfer is followed by one instruction in its delay slot.
+    if (Size != 4 || !sparc::hasDelaySlot(
+                         llvm::support::endian::read32be(Out.Head.Raw->bytes)))
+      return Size;
+    if (Len < 8 || Addr > InvalidVA - 8 ||
+        (TargetArch == Arch::SPARC32 && Addr > UINT32_MAX - 7))
+      return 0;
+    snapshotWord(Out.Head, Out.HeadStorage);
+    if (decodeOneForLift(Bytes + 4, Len - 4, Addr + 4, Out.Slot) != 4) {
+      Out.Slot = {};
+      return 0;
+    }
+    snapshotWord(Out.Slot, Out.SlotStorage);
+    Out.HasDelaySlot = true;
+    return Out.spanBytes();
   }
   if (!MIPS)
     return Size;
@@ -86,6 +114,8 @@ Decoder::liftUnitToLow(const DecodedExecutionUnit &Unit,
     liftToLow(Unit.Head, Ops, Relocs, ScalarRelocs);
     return std::nullopt;
   }
+  if (isSPARC(TargetArch))
+    return sparc::liftUnit(TargetArch, *Unit.Head.Raw, *Unit.Slot.Raw, Ops);
   return MIPS->liftUnit(*Unit.Head.Raw, *Unit.Slot.Raw, Ops);
 }
 

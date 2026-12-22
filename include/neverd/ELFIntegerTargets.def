@@ -1,4 +1,4 @@
-//===- ELFIntegerTargets.def - RISC-V and PowerPC ELF targets ---------===//
+//===- ELFIntegerTargets.def - RISC-V, PowerPC and SPARC ELF targets --===//
 //
 // NeverD Decompiler
 //
@@ -25,4 +25,7 @@ NEVERD_ELF_INTEGER_ABI_TARGET(PPC64LEELFv1, ppc64le, "powerpc64le", "-elfv1")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV32D, riscv32, "riscv32", "-ilp32d")
 NEVERD_ELF_INTEGER_ABI_TARGET(RISCV64D, riscv64, "riscv64", "-lp64d")
 #undef NEVERD_ELF_INTEGER_ABI_TARGET
+// Appended, so that the numbers of the targets before them stay as they were.
+NEVERD_ELF_INTEGER_TARGET(SPARC32, sparc, "sparc")
+NEVERD_ELF_INTEGER_TARGET(SPARC64, sparcv9, "sparcv9")
 #undef NEVERD_ELF_INTEGER_TARGET

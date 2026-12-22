@@ -28,6 +28,9 @@ NEVERD_INTEGER_MEMORY_INTRINSIC(RISCVAtomic, 18000, "neverd_riscv_atomic")
 NEVERD_INTEGER_MEMORY_INTRINSIC(RISCVFence, 18001, "neverd_riscv_fence")
 NEVERD_INTEGER_MEMORY_INTRINSIC(PPCReservation, 18002, "neverd_ppc_reservation")
 NEVERD_INTEGER_MEMORY_INTRINSIC(PPCBarrier, 18003, "neverd_ppc_barrier")
+// SPARC's MEMBAR, its seven mask bits the selector; STBAR is MEMBAR
+// #StoreStore. Appended after the last number the enumeration gives.
+NEVERD_INTEGER_MEMORY_INTRINSIC(SPARCBarrier, 18123, "neverd_sparc_barrier")
 
 NEVERD_RISCV_ATOMIC(0, Add, "amoadd")
 NEVERD_RISCV_ATOMIC(1, Swap, "amoswap")

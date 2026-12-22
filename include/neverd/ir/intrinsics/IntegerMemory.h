@@ -62,6 +62,8 @@ inline std::optional<Form> form(Arch A, Intrinsic Id, uint64_t Key) {
   using O = Operation;
   if (Id == Intrinsic::RISCVFence && isRISCV(A) && Key <= 255)
     return Form{O::Fence, "fence", 0};
+  if (Id == Intrinsic::SPARCBarrier && isSPARC(A) && Key <= 0x7f)
+    return Form{O::Fence, "membar", 0};
   if (Id == Intrinsic::PPCBarrier && isPowerPC(A)) {
     switch (Key) {
 #define NEVERD_PPC_BARRIER(Word, Selector, Mnemonic)                           \

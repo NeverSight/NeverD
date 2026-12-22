@@ -25,6 +25,7 @@
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
 #include "neverd/lift/RISCV/RISCVLifter.h"
+#include "neverd/lift/SPARC/SPARCLifter.h"
 #include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/support/ARM/ARMTrap.h"
 #include "neverd/support/BinaryEncoding.h"
@@ -54,7 +55,8 @@ va_t mipsInvalidAddressBits(Arch Target, InstructionMode Mode) {
 va_t integerInvalidAddressBits(Arch Target, const RISCVProfile &RV) {
   const bool HalfwordAligned = isRISCV(Target) && RV.hasCompressed();
   const va_t Alignment = HalfwordAligned ? sizeof(uint16_t) : sizeof(uint32_t);
-  const bool Wide = isRISCV64(Target) || isPowerPC64(Target);
+  const bool Wide =
+      isRISCV64(Target) || isPowerPC64(Target) || Target == Arch::SPARC64;
   return (Alignment - 1) | (Wide ? 0 : ~va_t(UINT32_MAX));
 }
 
@@ -78,6 +80,8 @@ IntegerControl integerControl(Arch A, const RISCVProfile &RV,
     return riscv::control(A, RV, I);
   if (isPowerPC(A))
     return ppc::control(A, I);
+  if (isSPARC(A))
+    return sparc::control(A, I);
   return {};
 }
 
@@ -215,6 +219,14 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                      (archLittleEndian(TheArch) ? CS_MODE_LITTLE_ENDIAN
                                                 : CS_MODE_BIG_ENDIAN));
     break;
+  case Arch::SPARC32:
+  case Arch::SPARC64:
+    // V9 decodes V8 too, and 32-bit code may use V9's moves and branches.
+    if (Mode != InstructionMode::Default)
+      return false;
+    CsArch = CS_ARCH_SPARC;
+    CsMode = cs_mode(CS_MODE_BIG_ENDIAN | CS_MODE_V9);
+    break;
   case Arch::MIPS32:
   case Arch::MIPS32EL:
   case Arch::MIPS64O32:
@@ -315,7 +327,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   MIPS = std::move(NewMIPS);
   RISCV = {};
   InvalidInstructionAddressBits =
-      isRISCV(TheArch) || isPowerPC(TheArch)
+      isRISCV(TheArch) || isPowerPC(TheArch) || isSPARC(TheArch)
           ? integerInvalidAddressBits(TheArch, RISCV)
           : mipsInvalidAddressBits(TheArch, Mode);
   GoModule = nullptr;
@@ -597,7 +609,7 @@ template <bool X64Lift>
 int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
-    if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+    if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
@@ -640,7 +652,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
                             DecodedInsn &Out) {
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
@@ -711,6 +723,10 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     riscv::lift(TargetArch, RISCV, *Insn.Raw, Ops);
   } else if (isPowerPC(TargetArch) && Insn.Raw) {
     ppc::lift(TargetArch, *Insn.Raw, Ops, UndefinedEffects);
+  } else if (isSPARC(TargetArch) && Insn.Raw) {
+    if (!sparc::lift(TargetArch, *Insn.Raw, Ops))
+      throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
+                                Insn.Raw->op_str);
   } else {
     throw UnliftedInstruction(Insn.Addr, "no active native lifter", nullptr);
   }
@@ -790,7 +806,7 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
     return ARMLifter::isReturn(Insn.Raw);
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
-  if (isRISCV(TargetArch) || isPowerPC(TargetArch))
+  if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch))
     return integerControl(TargetArch, RISCV, *Insn.Raw).Opcode == NdOp::RETURN;
   return std::nullopt;
 }

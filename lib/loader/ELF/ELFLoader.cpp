@@ -125,7 +125,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     Img.MIPS = *Profile;
     if (Profile->HasMicroMIPS || Profile->HasMIPS16)
       Img.Mode = InstructionMode::MixedMIPS;
-  } else if (isRISCV(Img.Arch) || isPowerPC(Img.Arch)) {
+  } else if (isRISCV(Img.Arch) || isPowerPC(Img.Arch) || isSPARC(Img.Arch)) {
     if (auto E =
             elf_loader::readIntegerProfile(Obj, Img.Arch, Img.RISCV, &Linkage))
       return E;
@@ -246,12 +246,20 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
       return Table.takeError();
     PPC32PLT = *Table;
   }
+  elf_loader::SPARCPLTTable SPARCPLT;
+  if (isSPARC(Img.Arch) && !IsRelocatable) {
+    auto Table = elf_loader::readSPARCPLTTable(Img);
+    if (!Table)
+      return Table.takeError();
+    SPARCPLT = *Table;
+  }
   const bool RISCVRuntime =
       isRISCV(Img.Arch) &&
       llvm::any_of(Img.ELFMetadata->ProgramHeaders,
                    [](const auto &P) { return P.Type == PT_DYNAMIC; });
   const bool RuntimeTables = RISCVRuntime || isMIPS(Img.Arch) ||
-                             PPC32PLT.Count || Linkage.JumpRelocationSize;
+                             PPC32PLT.Count || SPARCPLT.Count ||
+                             Linkage.JumpRelocationSize;
   if (!IsRelocatable && (SectionsOr->empty() || RuntimeTables)) {
     const size_t DiagnosticsBefore = Img.LoadDiagnostics.size();
     Reconstructed =
@@ -265,6 +273,7 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
               RISCVRuntime       ? "RISC-V"
               : isMIPS(Img.Arch) ? "MIPS"
               : PPC32            ? "PPC32"
+              : SPARCPLT.Count   ? "SPARC"
                                  : "PPC64",
               Img.LoadDiagnostics[I].Message.c_str());
       if (!SectionsOr->empty()) {
@@ -344,6 +353,9 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
   }
   if (PPC32PLT.Count)
     if (auto E = elf_loader::readPPC32Linkage(Img, PPC32PLT))
+      return E;
+  if (SPARCPLT.Count)
+    if (auto E = elf_loader::readSPARCLinkage(Img, SPARCPLT))
       return E;
   if (isPowerPC64(Img.Arch))
     if (auto E = elf_loader::readPPC64Linkage(Img, Linkage))
@@ -653,7 +665,8 @@ void ELFLoader::identify(llvm::MemoryBufferRef Buffer,
       } else {
         Row.TheArch = Profile->architecture(!Row.BigEndian);
       }
-    } else if (isRISCV(Row.TheArch) || isPowerPC(Row.TheArch)) {
+    } else if (isRISCV(Row.TheArch) || isPowerPC(Row.TheArch) ||
+               isSPARC(Row.TheArch)) {
       RISCVProfile Profile;
       auto E = elf_loader::readIntegerProfile(**Obj, Row.TheArch, Profile);
       if (E) {

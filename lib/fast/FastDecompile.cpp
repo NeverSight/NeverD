@@ -374,7 +374,9 @@ public:
     Explorer.setFollowsInferredEnds(Registers.FollowsInferredEnds);
     Evaluator.setImportSlots(&Names);
     Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
-                           Registers.ReturnsCallAddress);
+                           Registers.ReturnsCallAddress,
+                           Registers.CallAddressAdds,
+                           Registers.CallAddressLink);
     Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
                          Registers.StackRegisterAt, Registers.ModuleSaveOffset,
                          Registers.ModuleSave != UINT32_MAX
@@ -963,8 +965,11 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       Registers.ReturnsCallAddress(Image, Entry, Register)) {
     Function.clear();
     Function.Entry = Entry;
-    Function.Refusal = "it only gives its caller the address it was called "
-                       "from, in a register";
+    Function.Refusal =
+        Registers.CallAddressAdds
+            ? "it only adds the address it was called from to a register"
+            : "it only gives its caller the address it was called from, in "
+              "a register";
     WalkFailed = false;
     return false;
   }

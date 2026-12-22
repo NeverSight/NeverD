@@ -19,7 +19,8 @@ namespace neverd {
 
 inline bool archLiftSupported(Arch A) {
   return A == Arch::X64 || A == Arch::AArch64 || A == Arch::X86 ||
-         A == Arch::ARM || isMIPS(A) || isRISCV(A) || isPowerPC(A);
+         A == Arch::ARM || isMIPS(A) || isRISCV(A) || isPowerPC(A) ||
+         isSPARC(A);
 }
 
 /// Installing code in an existing image needs its fixups and layout writer.
@@ -95,8 +96,10 @@ guaranteedEntryStackAlignment(Arch A, BinaryFormat Fmt,
                               StackEntryKind Kind = StackEntryKind::Call) {
   if (A == Arch::ARM || isMIPSO32(A))
     return 8;
-  if (isMIPS64(A) || isRISCV(A) || isPowerPC(A))
+  if (isMIPS64(A) || isRISCV(A) || isPowerPC(A) || A == Arch::SPARC64)
     return 16;
+  if (A == Arch::SPARC32)
+    return 8;
   if (A == Arch::AArch64 || A == Arch::X64)
     return 16;
   if (A == Arch::X86 &&

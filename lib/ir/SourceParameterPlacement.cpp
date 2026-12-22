@@ -171,7 +171,7 @@ neverd::placeSourceParameters(Arch A, BinaryFormat F, const TypeRef &ReturnType,
   if (Variadic && !isMIPS(A) && (A != Arch::AArch64 || F != BinaryFormat::COFF))
     return std::nullopt;
   const TargetRegInfo &TRI = getTargetRegInfo(A);
-  if (F == BinaryFormat::ELF && (isRISCV(A) || isPowerPC(A)))
+  if (F == BinaryFormat::ELF && (isRISCV(A) || isPowerPC(A) || isSPARC(A)))
     return placeELFIntegers(TRI, ReturnType, ParamTypes);
   switch (A) {
   case Arch::X64:

@@ -370,6 +370,10 @@ constexpr bool isPowerPC(Arch A) {
   return A == Arch::PPC32 || A == Arch::PPC32LE || isPowerPC64(A);
 }
 
+constexpr bool isSPARC(Arch A) {
+  return A == Arch::SPARC32 || A == Arch::SPARC64;
+}
+
 constexpr bool isMIPSN32(Arch A) {
   return A == Arch::MIPS64N32 || A == Arch::MIPS64N32EL;
 }

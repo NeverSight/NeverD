@@ -65,11 +65,12 @@ The other targets each have their own guide:
 | **MIPS** ELF | Disassembly, CFG recovery, C and LLVM output. Admitted functions recompile to relocatable ELF, and `neverd patch --relink` rebuilds fixed-address executables, PIEs and shared libraries. | [MIPS](docs/mips.md) |
 | **RISC-V** ELF, UEFI PE | Experimental. ELF supports little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D) with M, A, C and selected Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm and Zicsr features. Linked RV32 and RV64 EFI images use the integer ABI with M, A, C and Zicsr. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **PowerPC** ELF | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
+| **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **EVM** | All 150 assigned opcodes through Fusaka → LLVM `i256`, C23 `_BitInt(256)` and Solidity. | [EVM](docs/evm.md) |
 | **Solana SBF** | v0–v4 ELF programs → LLVM, portable C11 and safe Rust. | [Solana SBF](docs/sbf.md) |
 | **Android / iOS** | Experimental `neverd mobile`: APK, DEX and smali → Java; IPA, `.app` and Mach-O → C, Objective-C and Swift; JSON reports. | [Overview](docs/mobile.md), [Android](docs/android.md), [iOS](docs/ios.md) |
 
-RISC-V and PowerPC support strict lifting, CFG recovery, structured C and LLVM output; native rewriting is not available for them yet.
+RISC-V, PowerPC and SPARC support strict lifting, CFG recovery, structured C and LLVM output; native rewriting is not available for them yet.
 
 <!-- i18n-section: how-it-works -->
 

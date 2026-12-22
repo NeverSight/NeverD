@@ -1161,7 +1161,9 @@ void checkDirectTransfers(Arch Machine, va_t Entry) {
     const auto Registers = fast::registerModel(Image);
     for (auto *Explorer : {&Cached, &Plain})
       Explorer->setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
-                              Registers.ReturnsCallAddress);
+                              Registers.ReturnsCallAddress,
+                              Registers.CallAddressAdds,
+                              Registers.CallAddressLink);
     fast::X64Templates::Table Table;
     if (Shared)
       Cached.shareTemplates(Table);

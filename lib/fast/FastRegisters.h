@@ -484,6 +484,11 @@ struct RegisterModel {
   /// \p Register is the register's place in the register file.
   bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
                              uint64_t &Register) = nullptr;
+  /// The code ReturnsCallAddress names adds the address of the call, which
+  /// the call leaves in the register at CallAddressLink, to the register
+  /// instead: a call of it is that addition.
+  bool CallAddressAdds = false;
+  uint64_t CallAddressLink = 0;
   /// The convention has each frame start with the address of the frame
   /// of the caller, which a function stores as it makes its own: the
   /// convention's own bookkeeping, as a saved register is.
@@ -605,6 +610,7 @@ RegisterModel powerPCRegisterModel(const BinaryImage &Image);
 unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
                                  unsigned Size);
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
+RegisterModel sparcRegisterModel(const BinaryImage &Image);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,

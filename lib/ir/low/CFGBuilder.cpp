@@ -3043,6 +3043,8 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGetPcThunkCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
+        rewriteSPARCGetPcThunkCall(Img, Rec);
+      if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteGoInlinedRoutineCall(Img, Rec, Next);
       if (Rec.IsCall && !Rec.IsIndirect && Rec.Immediate)
         rewriteMachineOutlinedCall(Img, Rec, Next);
