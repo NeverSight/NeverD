@@ -9408,6 +9408,42 @@ TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, RetpolineFrameOutputDistinguishesCLFromECX) {
+  // A successor shifts by CL. Its low-byte view also gets synchronized
+  // after the incoming ECX copy. Only a real byte write breaks the setup.
+  for (bool Partial : {false, true}) {
+    SCOPED_TRACE(Partial);
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x57,
+                              0x83, 0xec, 4,    // frame, save EDI
+                              0x89, 0xc7,       // function pointer
+                              0x8d, 0x45, 0xf8, // eax = &local
+                              0x89, 0xd1};      // ecx = incoming edx
+    if (Partial)
+      Code.insert(Code.end(), {0xb1, 0x02}); // mov cl, 2
+    Code.insert(Code.end(),
+                {0xba, 2,    0,    0,    0,    0xe8, 16,
+                 0,    0,    0,    0x85, 0xc0, 0x74, 7, // zero skips the shift
+                 0x8b, 0x4d, 0xf8, 0xeb, 0,    0xd3, 0xe0,
+                 0x8b, 0x7d, 0xfc, 0xc9, 0xc3});
+    const auto Stub = Code.size();
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x3c, 0x24, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.addSymbol("dispatch", Entry + Stub, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      EXPECT_EQ(CI.Args.size(), Partial ? 0u : 3u) << C.str();
+      if (!Partial) {
+        ASSERT_EQ(CI.IntegerRegisterArgCount, 3);
+        EXPECT_EQ(CI.Args[2].Size, 4u);
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RawPciRetpolineForwardsSixPhysicalArguments) {
   for (Arch A : {Arch::X64, Arch::X86})
     for (bool Read : {true, false})

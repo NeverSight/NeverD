@@ -117,6 +117,15 @@ i386FrameCallback(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
         continue;
       const auto &V = Prev.Output;
       if (V.Kind == MedVar::Reg && V.Size && V.RegOff == R) {
+        // A later CL read can synchronize a low-byte view immediately
+        // after the ECX setup. Skip only a proved view of the same word;
+        // the scan still has to reach the actual COPY and frame address.
+        if (V.Size < 4 && Prev.Opcode == NdOp::SUBBYTES && Prev.OriginSeq < 0 &&
+            argRegSourceValueInBlock(B, static_cast<int>(J),
+                                     getTargetRegInfo(Arch::X86),
+                                     IntegerArgumentLayout{Registers})
+                    .Size == 4)
+          continue;
         if (V.Size != 4 || Prev.Opcode != NdOp::COPY || Prev.NumInputs != 1 ||
             Prev.Inputs[0] == V)
           return {};

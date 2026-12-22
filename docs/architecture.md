@@ -19167,6 +19167,11 @@ in DL and forwards it as the fourth, stacked word of both calls to
 boundary: reading an ambient EDX in its definition would let selected
 callers omit the flag.
 
+When recovering i386 register arguments to a frame-output callback,
+a synchronized CL observation does not replace the reaching ECX setup.
+Verify it against the whole word and keep looking for the full copy.
+A real byte write is still a barrier.
+
 On i386 `netif_skb_features` returns the entire device feature mask in
 EDX:EAX. The two VLAN protocols test bits in different words. At the
 netpoll transmit dispatch require both incoming pointers and the method
