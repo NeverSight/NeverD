@@ -33,5 +33,14 @@ constexpr uint64_t crBit(unsigned BI) { return XER + 8 + BI; }
 constexpr unsigned crShift(unsigned BI) { return 31 - BI; }
 constexpr uint32_t CR0ComparisonMask = UINT32_C(7) << crShift(CREQ);
 } // namespace ppc
+namespace sparc {
+/// The multiply and divide register.
+constexpr uint64_t Y = PC + 8;
+/// The integer condition codes of a 32-bit result (icc) and, on V9, of a
+/// 64-bit one (xcc): one byte each for negative, zero, overflow and carry.
+constexpr uint64_t ICC = Y + 8;
+constexpr uint64_t XCC = ICC + 4;
+constexpr uint64_t N = 0, Z = 1, V = 2, C = 3;
+} // namespace sparc
 } // namespace neverd::integerreg
 #endif // NEVERD_LIFT_INTEGERREGISTERS_H

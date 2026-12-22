@@ -448,13 +448,18 @@ public:
   /// one after it, and \p Gives whether the code at an address only
   /// gives its caller the address it was called from, in a register;
   /// null where nothing does.
+  /// \p Adds says that code adds the address of its call, which the call
+  /// leaves in the register at \p Link, to the register instead.
   void setReturnPops(unsigned (*Pops)(const uint8_t *Bytes, unsigned Size),
                      bool (*Next)(const uint8_t *Bytes, unsigned Size),
                      bool (*Gives)(const BinaryImage &Image, va_t Target,
-                                   uint64_t &Register)) {
+                                   uint64_t &Register),
+                     bool Adds, uint64_t Link) {
     ReturnPops = Pops;
     TakesNextAddress = Next;
     ReturnsCallAddress = Gives;
+    CallAddressAdds = Adds;
+    LinkRegister = Link;
   }
 
   /// Says where a direct call or jump to an address goes, for a machine
@@ -633,6 +638,8 @@ private:
   bool (*TakesNextAddress)(const uint8_t *Bytes, unsigned Size) = nullptr;
   bool (*ReturnsCallAddress)(const BinaryImage &Image, va_t Target,
                              uint64_t &Register) = nullptr;
+  bool CallAddressAdds = false;
+  uint64_t LinkRegister = 0;
   unsigned (*InstructionFollowers)(InstructionMode Mode, const uint8_t *Bytes,
                                    unsigned Size) = nullptr;
   uint64_t FlagBegin = 0;

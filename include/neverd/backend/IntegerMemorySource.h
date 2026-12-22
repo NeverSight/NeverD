@@ -27,6 +27,17 @@ inline std::string assembly(Arch A, Form F, unsigned Key, char Operand) {
                     Address = std::string(1, Operand) + "1",
                     Value = std::string(1, Operand) + "2";
   if (F.Op == Operation::Fence) {
+    if (isSPARC(A)) {
+      // The ordering bits, then the completion ones.
+      static constexpr const char *Masks[] = {
+          "#LoadLoad",  "#StoreLoad", "#LoadStore", "#StoreStore",
+          "#Lookaside", "#MemIssue",  "#Sync"};
+      std::string Spelled;
+      for (unsigned I = 0; I < 7; ++I)
+        if (Key & (1u << I))
+          Spelled += (Spelled.empty() ? "" : "|") + std::string(Masks[I]);
+      return Name + " " + (Spelled.empty() ? "0" : Spelled);
+    }
     if (!isRISCV(A))
       return Name;
     // Encode even the empty predecessor/successor sets (architectural hints).

@@ -1500,6 +1500,10 @@ private:
   /// that register (CFGBuilderX86GetPc.cpp).
   void rewriteGetPcThunkCall(const BinaryImage &Img, InsnRecord &Rec,
                              va_t Next);
+  /// A direct SPARC call to GCC's get-PC helper, whose body is `retl; add
+  /// %o7, %reg, %reg`, is lifted as that addition after the call's delay
+  /// slot (CFGBuilderSPARCGetPc.cpp).
+  void rewriteSPARCGetPcThunkCall(const BinaryImage &Img, InsnRecord &Rec);
   /// A direct call into one of the Go routines that run in their caller's
   /// place, Duff's device and the register argument transfers, is lifted as
   /// that routine's body from the entry to its return (goInlinedRoutineBody):

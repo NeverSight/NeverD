@@ -16855,7 +16855,14 @@ returns although what follows it is no instruction, beside the same function
 left out where the call comes back, a floating argument of 32-bit code
 read from its floating register, and a save of the condition register left
 out beside one kept where the slot's address is returned, and one of a
-single field of it, which 64-bit code stores as a word. `FastX86Tests.cpp` covers an image of
+single field of it, which 64-bit code stores as a word. `FastSPARCTests.cpp`
+covers an image of SPARC64 code: the delay slot of a return, an annulled
+branch whose slot runs only where it is taken, an argument a call's delay
+slot sets, V9's RETURN running its slot in the caller's window, a call of
+GCC's get-PC helper finding the GOT, whose slot shares a segment with the
+PLT entry the call of an import reaches, a call whose slot is `restore` read
+as a tail call, and a barrier kept.
+`FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
 kept where the word is read back, where the call only shows the word and a
@@ -16971,7 +16978,7 @@ calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|X86|X86Windows)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

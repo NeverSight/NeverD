@@ -51,6 +51,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <algorithm>
@@ -3281,6 +3282,54 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
       Gives.IsVariadic = Body.IsVariadic;
       Gives.SourceParametersBound = Body.SourceParametersBound;
       Memo->keepSecondPass(*Callee.Holder, *Callee.Kept, std::move(Gives));
+    }
+    // The second pass can itself promote a forwarded register. A wrapper
+    // pushing incoming ECX for a downstream call then has three incoming
+    // registers, not two followed by the first stack word. Revisit the
+    // callers of such a wrapper, not every function for a third time.
+    if (Img.Arch == Arch::X86 && isLinuxKernelTypeImage(Img)) {
+      const llvm::ArrayRef<uint64_t> Order = Convention->AlternateRegisterOrder;
+      std::vector<va_t> Changed;
+      const auto Update = [&](const MedFunc &F) {
+        if (!F.CompleteLiftCoverage || F.Params.size() <= Order.size() ||
+            !hasRegparmPrefix(F, Order, Order.size()))
+          return;
+        auto &Registers = CRA2.at(F.Entry);
+        if (Registers >= static_cast<int>(Order.size()))
+          return;
+        const auto [Reg, Total] = secondPassArities(F);
+        auto &Words = CTA2.at(F.Entry);
+        if (Reg == static_cast<int>(Order.size()) && Words > Registers &&
+            Total - Reg == Words - Registers) {
+          Registers = Reg;
+          Words = Total;
+          Changed.push_back(F.Entry);
+        }
+      };
+      for (const auto &F : Result.MedFuncs)
+        Update(F);
+      if (!Changed.empty()) {
+        llvm::DenseMap<va_t, llvm::SmallVector<MedFunc *, 1>> Callers;
+        for (auto &F : Result.MedFuncs)
+          for (const auto &Call : F.CallInfos) {
+            if (Call.IsIndirect ||
+                Call.IntegerRegisterArgCount >= int(Order.size()))
+              continue;
+            auto &Readers = Callers[Call.TargetAddr];
+            if (Readers.empty() || Readers.back() != &F)
+              Readers.push_back(&F);
+          }
+        // Each callee can reach the full register bank at most once.
+        for (size_t I = 0; I < Changed.size(); ++I) {
+          const auto Found = Callers.find(Changed[I]);
+          if (Found == Callers.end())
+            continue;
+          for (auto *F : Found->second) {
+            recoverAgain(*F, nullptr);
+            Update(*F);
+          }
+        }
+      }
     }
   }
   // Forwarder promotion can insert ordinary parameters before the explicit

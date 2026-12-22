@@ -83,7 +83,9 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
                                                      const LowFunc &Low) {
   const bool PPC = isPowerPC(TargetArch);
   const bool AArch64 = TargetArch == Arch::AArch64;
-  if ((TargetArch != Arch::ARM && !isMIPS(TargetArch) && !PPC && !AArch64) ||
+  // MIPS's likely branches and SPARC's annulled ones guard their slots.
+  const bool Delayed = isMIPS(TargetArch) || isSPARC(TargetArch);
+  if ((TargetArch != Arch::ARM && !Delayed && !PPC && !AArch64) ||
       Func.Blocks.empty())
     return;
 
@@ -130,7 +132,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
   // return to the head address after the slot. Do not infer units from nearby
   // addresses: the slot can also be an independent CFG entry.
   std::map<va_t, va_t> GuardedSlots;
-  if (isMIPS(TargetArch))
+  if (Delayed)
     for (const auto &Block : Low.Blocks)
       for (const auto &Boundary : Block.InstructionBoundaries)
         if (Boundary.DelaySlot &&
@@ -186,7 +188,7 @@ void LowToMedConverter::materializePredicatedEffects(MedFunc &Func,
                GuardBlock.Ops[GuardIndex - 2].Inputs[0].ConstVal) !=
                Intrinsic::A64_LinuxAlternativeApplied))
         continue;
-      if ((isMIPS(TargetArch) && Slot == GuardedSlots.end()) ||
+      if ((Delayed && Slot == GuardedSlots.end()) ||
           (PPC && !PPCTransfers.contains(Guard.Addr)))
         continue;
       size_t EffectEnd = GuardIndex + 1;

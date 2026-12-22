@@ -5,7 +5,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// RISC-V ILP32/LP64 and classic PowerPC System V integer carriers.
+/// RISC-V ILP32/LP64, classic PowerPC System V and SPARC integer carriers.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -107,7 +107,61 @@ const char *ppcName(uint64_t Off, uint16_t) {
                                                         : "unknown";
 }
 
+// SPARC: r0-r31 are %g0-%g7, %o0-%o7, %l0-%l7 and %i0-%i7. Arguments go in
+// %o0-%o5 and the result comes back in %o0 (and %o1 for a pair); a callee's
+// `save` gives it new %l and %o registers, so the caller's %l and %i stay.
+constexpr auto SPARCArgs = registers<8, 6>();
+// A call's arguments past the sixth lie above the window's save area: on
+// SPARC32 past its 16 words, the hidden result word and the six argument
+// words; on SPARC64 past 16 doublewords and six more, from the stack
+// pointer, which that ABI biases by 2047.
+constexpr int64_t SPARC32StackArgumentBase = 16 * 4 + 4 + 6 * 4;
+constexpr int64_t SPARC64StackArgumentBase = 2047 + 16 * 8 + 6 * 8;
+constexpr auto SPARCSaved = registers<16, 16>();
+constexpr const char *SPARCNames[] = {
+    "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o0", "o1", "o2",
+    "o3", "o4", "o5", "sp", "o7", "l0", "l1", "l2", "l3", "l4", "l5",
+    "l6", "l7", "i0", "i1", "i2", "i3", "i4", "i5", "fp", "i7"};
+const char *sparcName(uint64_t Off, uint16_t) {
+  using namespace integerreg::sparc;
+  if (Off == integerreg::PC)
+    return "pc";
+  if (Off == Y)
+    return "y";
+  static constexpr const char *Codes[] = {"icc_n", "icc_z", "icc_v", "icc_c",
+                                          "xcc_n", "xcc_z", "xcc_v", "xcc_c"};
+  if (Off >= ICC && Off < XCC + 4)
+    return Codes[Off - ICC];
+  return Off >= gpr(0) && Off < gpr(32) && Off % 8 == 0
+             ? SPARCNames[Off / 8 - 1]
+             : "unknown";
+}
+
+TargetRegInfo sparcInfo(Arch A) {
+  TargetRegInfo Info;
+  Info.TheArch = A;
+  Info.FullRegWidth = Info.PointerSize = A == Arch::SPARC64 ? 8 : 4;
+  Info.MinInsnAlign = 4;
+  Info.IntParamRegs = SPARCArgs;
+  Info.IntReturnRegs = Info.IntParamRegs.take_front(2);
+  Info.IntReturnReg = Info.IntReturnRegs[0];
+  Info.IntReturnReg2 = Info.IntReturnRegs[1];
+  Info.IntegerReturnPairHighFirst = true;
+  Info.StackPointer = gpr(14);
+  Info.FramePointer = gpr(30);
+  Info.ProgramCounter = integerreg::PC;
+  Info.LinkRegister = gpr(15);
+  Info.CalleeSaveRegs = SPARCSaved;
+  Info.GeneralRegs = llvm::ArrayRef(GPRs).drop_front();
+  Info.GetRegName = sparcName;
+  Info.CallStackArgumentBase =
+      A == Arch::SPARC64 ? SPARC64StackArgumentBase : SPARC32StackArgumentBase;
+  return Info;
+}
+
 TargetRegInfo integerInfo(Arch A) {
+  if (isSPARC(A))
+    return sparcInfo(A);
   TargetRegInfo Info;
   const bool RV = isRISCV(A);
   Info.TheArch = A;

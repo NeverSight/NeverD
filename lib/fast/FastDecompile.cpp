@@ -374,7 +374,9 @@ public:
     Explorer.setFollowsInferredEnds(Registers.FollowsInferredEnds);
     Evaluator.setImportSlots(&Names);
     Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
-                           Registers.ReturnsCallAddress);
+                           Registers.ReturnsCallAddress,
+                           Registers.CallAddressAdds,
+                           Registers.CallAddressLink);
     Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
                          Registers.StackRegisterAt, Registers.ModuleSaveOffset,
                          Registers.ModuleSave != UINT32_MAX
@@ -963,8 +965,11 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
       Registers.ReturnsCallAddress(Image, Entry, Register)) {
     Function.clear();
     Function.Entry = Entry;
-    Function.Refusal = "it only gives its caller the address it was called "
-                       "from, in a register";
+    Function.Refusal =
+        Registers.CallAddressAdds
+            ? "it only adds the address it was called from to a register"
+            : "it only gives its caller the address it was called from, in "
+              "a register";
     WalkFailed = false;
     return false;
   }
@@ -3370,10 +3375,10 @@ llvm::Error run(const BinaryImage &Image,
     for (const auto &[Address, Stub] : Image.PPC64LinkageStubs)
       if (descriptorImportTOC(Image, Address))
         Names.Imports.erase(Address);
-  // The stubs among them: the addresses that are code.
+  // The stubs among them: the addresses that are code. A slot may lie in a
+  // segment that also holds code, as SPARC's GOT does beside its PLT.
   for (const auto &[Address, Name] : Names.Imports)
-    if (const Segment *Seg = Image.getSegmentFor(Address);
-        Seg && Seg->isExecutable())
+    if (Image.isCodeAddress(Address))
       Names.ImportStubs.push_back(Address);
   llvm::sort(Names.ImportStubs);
   // Where the loader's reads of immutable memory do not take the image's
@@ -4951,13 +4956,30 @@ llvm::Error run(const BinaryImage &Image,
       size_t End;
     };
     std::vector<DataPiece> Pieces;
+    const auto AddPieces = [&](const Segment &Seg, size_t Begin, size_t End) {
+      for (size_t Off = Begin; Off + Word <= End;
+           Off += fast::limits::kDataScanPieceBytes)
+        Pieces.push_back(
+            {&Seg, Off,
+             std::min(End, Off + fast::limits::kDataScanPieceBytes)});
+    };
     for (const Segment &Seg : Image.Segments)
       if (!Seg.isExecutable())
-        for (size_t Off = 0; Off + Word <= Seg.Data.size();
-             Off += fast::limits::kDataScanPieceBytes)
-          Pieces.push_back({&Seg, Off,
-                            std::min(Seg.Data.size(),
-                                     Off + fast::limits::kDataScanPieceBytes)});
+        AddPieces(Seg, 0, Seg.Data.size());
+    // The sections of data in a segment that also holds code, as .rodata
+    // beside .text, or SPARC's GOT and .data beside its writable PLT.
+    for (const Section &Sec : Image.Sections) {
+      if (!Sec.isReadable() || Sec.isExecutable() || Sec.Size == 0)
+        continue;
+      const Segment *Seg = Image.getSegmentFor(Sec.VA);
+      if (!Seg || !Seg->isExecutable() || Image.isCodeAddress(Sec.VA) ||
+          Sec.VA - Seg->VA >= Seg->Data.size())
+        continue;
+      const size_t Begin = Sec.VA - Seg->VA;
+      AddPieces(*Seg, Begin,
+                static_cast<size_t>(
+                    std::min<uint64_t>(Seg->Data.size(), Begin + Sec.Size)));
+    }
     std::vector<std::vector<size_t>> InData(Pieces.size());
     parallelForEach(Pieces.size(), [&](auto Claim, size_t Total) {
       for (size_t P = Claim(); P < Total; P = Claim()) {

@@ -1538,7 +1538,8 @@ int run() {
   const RegisterModel Registers = registerModel(Image);
   FunctionExplorer Explorer(Image, Entries, Owners, NoReturn);
   Explorer.setReturnPops(Registers.ReturnPops, Registers.TakesNextAddress,
-                         Registers.ReturnsCallAddress);
+                         Registers.ReturnsCallAddress,
+                         Registers.CallAddressAdds, Registers.CallAddressLink);
   Explorer.setResolver(Registers.ResolveTarget, Registers.ModuleRegisterAt,
                        Registers.StackRegisterAt, Registers.ModuleSaveOffset,
                        Registers.ModuleSave != UINT32_MAX

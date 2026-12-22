@@ -81,6 +81,57 @@ namespace neverd {
 namespace {
 using EntrySpKey = std::tuple<uint8_t, int, int, uint64_t, uint16_t>;
 
+// A partial PHI does not invalidate a later, independently prepared
+// argument. For a kernel dispatch, distinguish actual setup from the
+// scratch words used to select the method and prepare its operands.
+// Only inspect the local SSA producers; do not follow PHIs or calls.
+bool dispatchScratch(MedDefSiteIndex &Defs, const MedVar &Word,
+                     const MedVar &Base, llvm::ArrayRef<MedVar> Prefix,
+                     const MedBlock *Pred) {
+  if (Word.isConst())
+    return false;
+  const auto Producer = [&](const MedVar &V) -> const MedOp * {
+    const auto Site = Defs.find(V);
+    return Site.Ambiguous ? nullptr : Site.Op;
+  };
+  if (Word == Base)
+    return true;
+  // A scaled index into an array of methods.
+  if (const auto *Scale = Producer(Base);
+      Scale && Scale->Opcode == NdOp::INT_MULT && Scale->NumInputs == 2 &&
+      Scale->Inputs[0] == Word && Scale->Inputs[1].isConst())
+    return true;
+  for (const auto &Arg : Prefix) {
+    const auto *Op = Producer(Arg);
+    if (!Op)
+      continue;
+    if (Op->Opcode == NdOp::INT_SUB && Op->NumInputs == 2 &&
+        Op->Inputs[1] == Word)
+      return true;
+    if (Op->Opcode == NdOp::SELECT && Op->NumInputs == 3 &&
+        (Op->Inputs[1] == Word || Op->Inputs[2] == Word))
+      return true;
+  }
+  // The bypass edge tests the whole register or its low view.
+  if (!Pred || Pred->Ops.empty())
+    return false;
+  const auto &Branch = Pred->Ops.back();
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2)
+    return false;
+  const auto *Test = Producer(Branch.Inputs[1]);
+  if (!Test ||
+      (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
+      Test->NumInputs != 2 || !Test->Inputs[1].isConst() ||
+      Test->Inputs[1].ConstVal)
+    return false;
+  if (Test->Inputs[0] == Word)
+    return true;
+  const auto *View = Producer(Test->Inputs[0]);
+  return View && View->Opcode == NdOp::SUBBYTES && View->NumInputs == 2 &&
+         View->Inputs[0] == Word && View->Inputs[1].isConst() &&
+         !View->Inputs[1].ConstVal;
+}
+
 // A call through an i386 dispatch thunk normally has no register summary.
 // A complete, explicit regparm prefix ending at the dispatch register (or
 // filling the bank), with a pointer into the current frame, is different:
@@ -95,7 +146,7 @@ i386FrameCallback(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
       Call.IsTailCall || Call.NumInputs != 1 || Call.Inputs[0].isConst() ||
       Registers.size() != 3 || Image.functionHasBytePatch(F.Entry))
     return {};
-  const auto Target = i386LinuxDispatchRegister(Image, Call);
+  const auto Target = x86LinuxDispatchRegister(Image, Call);
   if (!Target)
     return {};
   const auto Prefix =
@@ -5514,13 +5565,59 @@ void recoverCallAbi(
         size_t PartialTail = IntPart.size();
         if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
             TargetLoadBase && Op.NumInputs == 1 && LocalTarget()) {
-          while (PartialTail) {
-            const int Slot = IntPartSlots[PartialTail - 1];
-            if (Slot <= 0 || Slot < Known || SetInBlock[Slot] ||
-                !PartialCallbackRegister(IntPart[PartialTail - 1],
-                                         IntParamRegs[Slot]))
+          for (size_t J = PartialTail; J; --J) {
+            const int Slot = IntPartSlots[J - 1];
+            if (Slot <= 0 || Slot < Known)
               break;
-            --PartialTail;
+            if (SetInBlock[Slot] ||
+                !PartialCallbackRegister(IntPart[J - 1], IntParamRegs[Slot]))
+              continue;
+            if (J != PartialTail) {
+              if (!Img || Func.SkippedSSA || !Func.CompleteLiftCoverage ||
+                  Op.IsTailCall || Op.IntegerCallSignature ||
+                  Op.CalleeStackArgs >= 0 ||
+                  CI.ArgumentsInCalleeRegisterOrder || !FoundFP.empty() ||
+                  !isLinuxKernelTypeImage(*Img) ||
+                  Img->functionHasBytePatch(Func.Entry) ||
+                  !x86LinuxDispatchRegister(*Img, Op))
+                break;
+              // A word at the call SP can be a save of the trailing GPR.
+              // Require the same value and an immediate reload into that GPR.
+              size_t End = PartialTail;
+              if (!StackPart.empty()) {
+                if (StackPart.size() != 1 || StackPartOffsets.front() != 0 ||
+                    End != IntPart.size() || StackPart.front().isConst() ||
+                    StackPart.front() != IntPart.back() ||
+                    StackPart.front().Size != TRI.PointerSize ||
+                    OI + 2 >= Blk.Ops.size())
+                  break;
+                const auto &Load = Blk.Ops[OI + 1];
+                const auto &Copy = Blk.Ops[OI + 2];
+                if (Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+                    Load.Output.Size != TRI.PointerSize ||
+                    CallRelativeStackOffset(Load.Inputs[0]) != 0 ||
+                    Copy.Opcode != NdOp::COPY || Copy.NumInputs != 1 ||
+                    Copy.Inputs[0] != Load.Output ||
+                    Copy.Output.Kind != MedVar::Reg ||
+                    Copy.Output.RegOff != IntParamRegs[IntPartSlots.back()] ||
+                    Copy.Output.Size != TRI.PointerSize)
+                  break;
+                --End;
+              }
+              const auto *Pred = BlockIds.unique() &&
+                                         Blk.ExceptionalPreds.empty() &&
+                                         Blk.Preds.size() == 1
+                                     ? BlockIds.first(Blk.Preds.front())
+                                     : nullptr;
+              auto Args = llvm::ArrayRef(IntPart);
+              if (!llvm::all_of(
+                      Args.slice(J, End - J), [&](const MedVar &Word) {
+                        return dispatchScratch(DefSites, Word, *TargetLoadBase,
+                                               Args.take_front(J - 1), Pred);
+                      }))
+                break;
+            }
+            PartialTail = J - 1;
           }
         }
         for (size_t I = 0; I < IntPart.size(); ++I) {

@@ -30,9 +30,9 @@ struct LowBlock;
 struct X86LinuxCalls;
 struct NdVar;
 
-/// Dispatch register of a verified direct call to an i386 kernel thunk.
-std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
-                                                  const MedOp &Call);
+/// Dispatch register of a verified direct call to an x86 kernel thunk.
+std::optional<uint64_t> x86LinuxDispatchRegister(const BinaryImage &Image,
+                                                 const MedOp &Call);
 
 /// Recover the stack cursor used by a linked cdecl logger.
 void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image);

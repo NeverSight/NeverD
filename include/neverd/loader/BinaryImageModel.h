@@ -2170,7 +2170,7 @@ struct BinaryImage {
     }
     if (isRISCV(Arch))
       return Normalized % (RISCV.hasCompressed() ? 2 : 4) == 0;
-    if (Arch == neverd::Arch::AArch64 || isPowerPC(Arch))
+    if (Arch == neverd::Arch::AArch64 || isPowerPC(Arch) || isSPARC(Arch))
       return Normalized % 4 == 0;
     if (Arch == neverd::Arch::ARM) {
       const auto LocalMode = instructionModeAt(Normalized);
@@ -2411,14 +2411,19 @@ struct BinaryImage {
 
   /// True only for a complete pointer-width slot in a mapped, non-executable
   /// segment.  Exact storage identity deliberately does not accept executable
-  /// import veneers or a coarse stub range.
+  /// import veneers or a coarse stub range.  SPARC's ABI alone puts the PLT,
+  /// whose instructions the dynamic linker writes, in the segment of the GOT:
+  /// there a slot in a section that holds no code is storage.
   bool isValidImportStorageSlot(va_t SlotVA, llvm::StringRef Name) const {
     const uint32_t PointerSize = getPointerSize();
     if (PointerSize == 0 || SlotVA % PointerSize != 0 || Name.empty() ||
         hasMachOAuthenticatedPointerIn(SlotVA, PointerSize))
       return false;
     const Segment *Seg = getSegmentFor(SlotVA);
-    return Seg && !Seg->isExecutable() && readVA(SlotVA, PointerSize);
+    const bool BesideSPARCPLT = Seg && isELF() && isSPARC(Arch) &&
+                                Seg->isWritable() && !isCodeAddress(SlotVA);
+    return Seg && (!Seg->isExecutable() || BesideSPARCPLT) &&
+           readVA(SlotVA, PointerSize);
   }
 
   /// Merge one already-validated record into an import-storage view.  Keeping

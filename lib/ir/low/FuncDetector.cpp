@@ -998,6 +998,15 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     return DirectCallTargets.count(Addr) != 0 && Img.isImportStubAt(Addr) &&
            Img.findImportStubAt(Addr) != nullptr;
   };
+  // A veneer the dynamic linker writes itself, as SPARC's PLT entries and
+  // PPC32's BSS-PLT ones are, binds no slot and holds no code of the image:
+  // its callers call the import, and it is no function.
+  auto IsLoaderWrittenVeneer = [&](va_t Addr) {
+    if (!Img.isImportStubAt(Addr))
+      return false;
+    const Import *Bound = Img.findImportStubAt(Addr);
+    return Bound && Bound->IATAddr == 0;
+  };
   auto IsX86LinkedCallOrRelocTarget = [&](va_t Addr) {
     return IsX86LinkedCOFF && (DirectCallTargets.count(Addr) != 0 ||
                                RelocationCodeTargets.count(Addr) != 0);
@@ -1076,6 +1085,8 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
     for (size_t I = 0; I < N; ++I) {
       func_detect_detail::checkCancellation(Cancellation);
       va_t Addr = Results[I].first;
+      if (IsLoaderWrittenVeneer(Addr))
+        continue;
       if ((RelocationsOnly && !RelocationCodeTargets.count(Addr)) ||
           Img.VerifiedFunctionEntries.count(
               normalizeCodeAddress(Addr, Img.Arch, Img.Mode)) ||
@@ -1978,11 +1989,12 @@ void FuncDetector::scanCallTargets(
     }
   }
 
-  // x86 uses decoded sizes and IDs. PowerPC and RISC-V classify control
-  // from the instruction bytes at the physical boundaries the decoder found.
-  const bool SweepWithoutDetail = Img.Arch == Arch::X86 ||
-                                  Img.Arch == Arch::X64 ||
-                                  isPowerPC(Img.Arch) || isRISCV(Img.Arch);
+  // x86 uses decoded sizes and IDs. PowerPC, RISC-V and SPARC classify
+  // control from the instruction bytes at the physical boundaries the
+  // decoder found.
+  const bool SweepWithoutDetail =
+      Img.Arch == Arch::X86 || Img.Arch == Arch::X64 || isPowerPC(Img.Arch) ||
+      isRISCV(Img.Arch) || isSPARC(Img.Arch);
   const bool PreviousDetail = Dec.detailEnabled();
   const bool PreviousText = Dec.textEnabled();
   if (SweepWithoutDetail) {

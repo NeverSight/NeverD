@@ -53,13 +53,13 @@
 
 namespace neverd {
 
-std::optional<uint64_t> i386LinuxDispatchRegister(const BinaryImage &Image,
-                                                  const MedOp &Call) {
-  const auto Size = getDirectBranchLength(Arch::X86);
+std::optional<uint64_t> x86LinuxDispatchRegister(const BinaryImage &Image,
+                                                 const MedOp &Call) {
+  const auto Size = getDirectBranchLength(Image.Arch);
   const auto *Code = Image.readVA(Call.Addr, Size);
   if (!Code || Image.hasBytePatchIn(Call.Addr, Size))
     return {};
-  const auto Branch = decodeDirectBranch(Arch::X86, Image.Mode, Code, Size,
+  const auto Branch = decodeDirectBranch(Image.Arch, Image.Mode, Code, Size,
                                          Call.Addr, {.Calls = true});
   if (!Branch || !Branch->target())
     return {};
@@ -2496,14 +2496,17 @@ hotplugCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
 // Some Linux interfaces obtain the receiver from private data, a container
 // or an iterator, not from the enclosing function's parameters. Identify
 // that local type at its use: a linked implementation, a named BTF method,
-// and the exact object forwarded as the first argument must all agree.
+// and the exact object forwarded in the receiver register must all agree.
 struct LocalMethod {
   llvm::StringRef Record, Member;
   unsigned Loads = 2;
+  uint64_t Receiver = RDI;
 };
 
 LocalMethod localMethod(llvm::StringRef Owner) {
   return llvm::StringSwitch<LocalMethod>(Owner)
+      // pipe_buf_release(pipe, buf) loads buf->ops before clearing it.
+      .Case("iov_iter_advance", {"pipe_buffer", "release", 2, RSI})
       .Case("perf_event_mmap", {"vm_area_struct", "name"})
       .Case("regmap_irq_sync_unlock",
             {"regmap_irq_chip_data", "get_irq_reg", 1})
@@ -2526,12 +2529,12 @@ localReceiverMethod(const BinaryImage &Image,
   const auto Method = localMethod(Func.Name);
   if (Method.Record.empty() || Image.IsRelocatable || !Target.isReg() ||
       Target.Size != 8 || Target.Offset > R15 || Target.Offset % 8 ||
-      Target.Offset == RSP || Target.Offset == RDI ||
+      Target.Offset == RSP || Target.Offset == Method.Receiver ||
       Index.lookup(Image, Func.Entry) != Func.Name ||
       !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
     return std::nullopt;
 
-  auto Receiver = NdVar::reg(RDI, 8);
+  auto Receiver = NdVar::reg(Method.Receiver, 8);
   llvm::SmallVector<uint32_t, 2> Offsets;
   std::optional<uint32_t> SavedReceiver;
   auto *B = &Block;

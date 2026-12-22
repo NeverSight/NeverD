@@ -152,7 +152,7 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
   using namespace llvm::ELF;
   const auto &File = Obj.getELFFile();
   const auto &Header = File.getHeader();
-  if ((isRISCV64(A) || isPowerPC64(A)) != ELFT::Is64Bits)
+  if ((isRISCV64(A) || isPowerPC64(A) || A == Arch::SPARC64) != ELFT::Is64Bits)
     return llvm::createStringError("elf: machine and ELF class disagree");
   if (Header.e_type != ET_EXEC && Header.e_type != ET_DYN &&
       Header.e_type != ET_REL)
@@ -170,6 +170,16 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
       return llvm::createStringError("elf: unsupported RISC-V ABI flags");
     if (ABI == EF_RISCV_FLOAT_ABI_DOUBLE)
       A = ELFT::Is64Bits ? Arch::RISCV64D : Arch::RISCV32D;
+  } else if (isSPARC(A)) {
+    if constexpr (ELFT::Endianness != llvm::endianness::big)
+      return llvm::createStringError("elf: unsupported little-endian SPARC");
+    // The memory model and the processor extensions the code needs; data of
+    // the other byte order is no image this reads.
+    constexpr uint32_t Known = EF_SPARCV9_MM | EF_SPARC_32PLUS |
+                               EF_SPARC_SUN_US1 | EF_SPARC_HAL_R1 |
+                               EF_SPARC_SUN_US3;
+    if (Header.e_flags & ~Known)
+      return llvm::createStringError("elf: unsupported SPARC ABI flags");
   } else {
     if (isPowerPC64(A) ? Header.e_flags > ppc_elf::ELFv2 : Header.e_flags != 0)
       return llvm::createStringError("elf: unsupported PowerPC ABI flags");
@@ -267,8 +277,9 @@ llvm::Error readProfile(const llvm::object::ELFObjectFile<ELFT> &Obj, Arch &A,
         return llvm::createStringError(
             "elf: invalid relocation target section");
       if ((*Sections)[S.sh_info].sh_flags & SHF_ALLOC)
-        return llvm::createStringError("elf: link RISC-V/PowerPC allocated "
-                                       "relocations before native analysis");
+        return llvm::createStringError(
+            "elf: link %s allocated relocations before native analysis",
+            getArchName(A));
     }
   }
   if (isPowerPC64(A))

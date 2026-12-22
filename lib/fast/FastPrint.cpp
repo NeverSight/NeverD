@@ -476,8 +476,11 @@ const std::string &FunctionPrinter::quoted(uint64_t Address) {
   std::string &Text = Known->second;
   if (!New)
     return Text;
+  // Read-only data may share a segment with code, as it does where the
+  // linker keeps .rodata beside .text: its section says it holds no code.
   const Segment *Seg = Image.getSegmentFor(Address);
-  if (!Seg || Seg->isExecutable() || Address - Seg->VA >= Seg->Data.size() ||
+  if (!Seg || Image.isCodeAddress(Address) ||
+      Address - Seg->VA >= Seg->Data.size() ||
       !Image.readOnlyAfterRelocations(Address, 1))
     return Text;
   const uint8_t *Bytes = Seg->Data.data() + (Address - Seg->VA);
@@ -562,8 +565,7 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
 }
 
 bool FunctionPrinter::isImportSlot(uint64_t Address) const {
-  const Segment *Seg = Image.getSegmentFor(Address);
-  return Seg && !Seg->isExecutable();
+  return Image.getSegmentFor(Address) && !Image.isCodeAddress(Address);
 }
 
 const std::string *FunctionPrinter::importReadAt(const ValueNode &Read) const {

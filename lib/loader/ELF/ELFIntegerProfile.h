@@ -1,4 +1,4 @@
-//===- ELFIntegerProfile.h - RISC-V and PowerPC ELF profile admission -===//
+//===- ELFIntegerProfile.h - Integer ELF target profiles --------*- C++ -*-===//
 //
 // NeverD Decompiler
 //
@@ -54,6 +54,13 @@ struct PPC32PLTTable {
 };
 llvm::Expected<PPC32PLTTable> readPPC32PLTTable(const BinaryImage &Image);
 llvm::Error readPPC32Linkage(BinaryImage &Image, const PPC32PLTTable &Table);
+struct SPARCPLTTable {
+  va_t Address = 0;
+  va_t Relocations = 0;
+  uint64_t Count = 0;
+};
+llvm::Expected<SPARCPLTTable> readSPARCPLTTable(const BinaryImage &Image);
+llvm::Error readSPARCLinkage(BinaryImage &Image, const SPARCPLTTable &Table);
 } // namespace elf_loader
 } // namespace neverd
 #endif // NEVERD_LIB_LOADER_ELF_ELFINTEGERPROFILE_H
