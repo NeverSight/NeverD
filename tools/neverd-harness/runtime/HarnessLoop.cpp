@@ -35,6 +35,7 @@ constexpr QStringView kCompletionPrefix = u"[done-";
 constexpr QStringView kVerbatimPrefix = u"[verbatim-";
 constexpr QStringView kOmitPrefix = u"[omit-";
 constexpr QStringView kKeepPrefix = u"[keep-";
+constexpr QStringView kRepeatPrefix = u"[repeat-";
 constexpr QStringView kExceptionPrefix = u"[exception-";
 
 // Estimate only complete prose sentences. Do not infer the language from
@@ -1611,6 +1612,13 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     const QStringView raw(StreamedText);
     // A source selection must be the entire completed response. Never
     // stream a partial, stale, clipped or mixed control frame as text.
+    // On a disputed run only the exact checked remainder can also be
+    // reissued literally. Leave every other reply private for selection.
+    if (!ExceptionChoice.RepeatField.isEmpty() &&
+        (!raw.startsWith(JoinMarker) ||
+         raw.sliced(JoinMarker.size()) != DisputedSuffix ||
+         final->OutputLimited))
+      return;
     if (!ExceptionChoice.OmitField.isEmpty() ||
         raw.contains(kExceptionPrefix) || kExceptionPrefix.startsWith(raw))
       return;
@@ -1643,12 +1651,28 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             !candidate->startsWith(last) && !candidate->startsWith(pair) &&
             !candidate->startsWith(ContinuationPrefix) &&
             !candidate->contains(u"[join-") &&
+            !candidate->contains(kKeepPrefix) &&
+            !candidate->contains(kRepeatPrefix) &&
             (!CheckFieldSpacing ||
              !conflictsWithFieldSpacing(ContinuationPrefix, *candidate,
                                         false)) &&
             (!run || run->accepts(*candidate, false)) &&
-            !Prompt.contains(ContinuationPrefix))
+            !Prompt.contains(ContinuationPrefix)) {
           DisputedSuffix = candidate->toString();
+          // Only an actual extra field (not a padded or doubled pair)
+          // offers two possible readings. Keep both spans as received.
+          // An ordinary join marker says nothing about user intent.
+          if (run && final->TextOnly && final->Error.isEmpty() &&
+              (raw.size() == last.size() + candidate->size() ||
+               (raw.startsWith(pair) &&
+                raw.size() == pair.size() + last.size() + candidate->size()))) {
+            ExceptionChoice.Suffix = DisputedSuffix;
+            ExceptionChoice.Receipt = boundaryMarker(kKeepPrefix);
+            ExceptionChoice.RepeatField = boundaryMarker(kRepeatPrefix);
+            ExceptionChoice.WithRepeat =
+                raw.right(last.size() + candidate->size()).toString();
+          }
+        }
         return;
       }
     } else if (!AlternateMarker.isEmpty() && raw.startsWith(AlternateMarker)) {
@@ -1704,15 +1728,7 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
                                  {}};
           }
         }
-        // The existing literal-repeat contract needs a disputed echo
-        // followed by an explicit replay of that same field and the
-        // independently checked remainder. A marker alone proves nothing.
-        const auto pair = decimalTail(ContinuationPrefix);
-        if (!literalEnd &&
-            (!marked || !RetryingBoundary || final->OutputLimited ||
-             pair.isEmpty() || DisputedSuffix.isEmpty() ||
-             suffix != pair.sliced(pair.indexOf(u' ') + 1).toString() +
-                           DisputedSuffix))
+        if (!literalEnd)
           return;
       }
     }
@@ -2064,7 +2080,23 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (AlternateMarker.isEmpty())
         AlternateMarker = boundaryMarker(u"[join-");
       JoinMarker = AlternateMarker;
-      if (!ExceptionChoice.OmitField.isEmpty()) {
+      if (!ExceptionChoice.RepeatField.isEmpty()) {
+        // Ask independently: neither the draft nor a proposed value can
+        // prime the answer. Reuse the single existing boundary retry.
+        input.removeLast();
+        input.append(ProviderCodec::message(
+            "user", "Resolve join " + JoinMarker +
+                        " from the original user request only. Do not write "
+                        "the list. If it explicitly requires one integer "
+                        "twice in succession, reply ONLY with " +
+                        ExceptionChoice.RepeatField +
+                        " immediately followed by that integer in ASCII "
+                        "digits. If it requests the ordinary sequence with "
+                        "each integer once, reply ONLY with " +
+                        ExceptionChoice.Receipt +
+                        ". For any other exception or uncertainty reply ?. "
+                        "No spaces or explanation."));
+      } else if (!ExceptionChoice.OmitField.isEmpty()) {
         // Do not prime the decision with either the draft or a proposed
         // exception. Even an exact echo is not an instruction receipt.
         input.removeLast();
@@ -2504,6 +2536,10 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     QString selected;
     if (turn.Text == choice.Receipt) {
       selected = choice.Suffix;
+    } else if (!choice.RepeatField.isEmpty() &&
+               turn.Text ==
+                   choice.RepeatField + choice.WithRepeat.section(u' ', 0, 0)) {
+      selected = choice.WithRepeat;
     } else if (!choice.OmitField.isEmpty() &&
                turn.Text.startsWith(choice.OmitField)) {
       selected = omitPrivateField(
@@ -2524,10 +2560,13 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     }
     if (!selected.isEmpty()) {
       StreamedText = std::move(selected);
-      const auto kind =
-          choice.OmitField.isEmpty()    ? "continuation_exception_selected"
-          : turn.Text == choice.Receipt ? "continuation_range_kept"
-                                        : "continuation_field_omitted";
+      const bool keep = turn.Text == choice.Receipt;
+      const char *kind = "continuation_exception_selected";
+      if (!choice.RepeatField.isEmpty())
+        kind =
+            keep ? "continuation_echo_skipped" : "continuation_repeat_selected";
+      else if (!choice.OmitField.isEmpty())
+        kind = keep ? "continuation_range_kept" : "continuation_field_omitted";
       if (!audit({{"kind", kind}, {"characters", StreamedText.size()}}))
         return false;
       MatchingLength = 0;

@@ -346,6 +346,8 @@ private:
     QString Suffix, MissingNumber, PossibleEnding, Receipt;
     // Only a complete, still private run offers this second selector.
     QString OmitField;
+    // Only for a single echoed field followed by a checked remainder.
+    QString RepeatField = {}, WithRepeat = {};
   } ExceptionChoice;
   struct {
     qsizetype Space = -1;

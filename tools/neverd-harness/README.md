@@ -3521,7 +3521,8 @@ cursor. A single repeated field also needs confirmation if it conflicts
 with a unique source position, or if a generated list continues with a
 full 24-character cursor of digits and spaces starting with that field.
 A shorter partial echo alone is not enough to remove a number. A repetition
-present in the source or confirmed by a literal marker is preserved.
+present in the source is preserved. A literal marker can distinguish
+an edit to quoted text, but cannot override a bounded run check.
 
 For generated decimal fields only, a complete correction can corroborate
 an earlier ambiguous echo without a marker. The first reply remains
@@ -3559,6 +3560,20 @@ Short or irregular drafts, quoted source rows and ambiguous bounds do
 not establish such a run. Harness never fills in missing numbers. A
 failed check uses the same single boundary retry; a second conflict
 keeps the earlier draft and reports an interruption.
+
+If the first complete reply echoes the last field before an otherwise
+valid remainder, Harness holds both readings privately. On the same
+boundary retry it asks about the original request without showing the
+draft or suggesting a number. A fresh selector can keep the checked
+remainder. Repetition also requires the repeat selector followed by
+the exact field in canonical decimal digits. Only the corresponding
+model-written span is released. A literal reissue of the checked
+remainder still works. A join marker followed by the duplicate, a
+stale or clipped selector or a different number keeps the draft
+interrupted and the queue paused. The choice is recorded as
+`continuation_echo_skipped` or `continuation_repeat_selected`; neither
+constitutes independent verification. The rules do not depend on Auto,
+the output limit, the language or whether the history was compacted.
 
 A complete uninterrupted run of numbers can itself be wrong: a user
 may have written an exclusion in words. For a plain, worded range with
