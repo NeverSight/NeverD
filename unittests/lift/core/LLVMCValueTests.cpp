@@ -7574,6 +7574,52 @@ int main(void) {
   }
 }
 
+TEST(LLVMCValues, IndirectCallsReadEachPointerAtItsOriginalLoad) {
+  llvm::LLVMContext C;
+  llvm::SMDiagnostic Diag;
+  auto M = llvm::parseAssemblyString(R"(
+define i64 @saved_table(ptr %object, i64 %replacement, i64 %x) {
+  %base = load i64, ptr %object
+  store i64 %replacement, ptr %object
+  %address = add i64 %base, 8
+  %slot = inttoptr i64 %address to ptr
+  %target = load i64, ptr %slot
+  %callee = inttoptr i64 %target to ptr
+  %result = call i64 %callee(i64 %x)
+  ret i64 %result
+}
+define i64 @saved_method(ptr %object, i64 %replacement, i64 %x) {
+  %base = load i64, ptr %object
+  %address = add i64 %base, 8
+  %slot = inttoptr i64 %address to ptr
+  %target = load i64, ptr %slot
+  store i64 %replacement, ptr %slot
+  %callee = inttoptr i64 %target to ptr
+  %result = call i64 %callee(i64 %x)
+  ret i64 %result
+}
+)",
+                                     Diag, C);
+  ASSERT_TRUE(M);
+  M->setDataLayout("e-p:64:64");
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(neverd::LLVMCEmitter().emit(*M, OS, {}));
+  Source += R"(
+static uint64_t first(uint64_t x) { return x+7; }
+static uint64_t second(uint64_t x) { return x+9; }
+int main(void) {
+  uint64_t a[2] = {0,(uintptr_t)first}, b[2] = {0,(uintptr_t)second};
+  uint64_t obj = (uintptr_t)a;
+  if (saved_table(&obj,(uintptr_t)b,1)!=8 || obj!=(uintptr_t)b) return 1;
+  if (saved_method(&obj,(uintptr_t)first,1)!=10 || b[1]!=(uintptr_t)first) return 2;
+  return 0;
+}
+)";
+  for (auto Level : {"-O0", "-O2"})
+    compileAndRun(Source, Level, {}, true);
+}
+
 TEST(LLVMCValues, PreservedIndirectChainsKeepLoadsStoresAndCapturedTargets) {
   llvm::LLVMContext C;
   llvm::SMDiagnostic Diag;
