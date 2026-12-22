@@ -294,6 +294,15 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   if (!PlainChat || OutputSchema)
     return choose(Task::Analysis, "analysis");
 
+  // The declaration is parsed from this user turn, not classified by
+  // language. It also excludes tools. Never spend a judge request here.
+  if (AllowTextContinuation && Current.size() == 1 && !BeforeHandoff &&
+      Delivery.fixedSequence() && turn.Request.useTightTextEffort()) {
+    turn.Preferred = "low";
+    turn.Reason = "sequence";
+    return turn;
+  }
+
   const auto intent = promptIntent(prompt);
   if (complexIntent(intent)) {
     auto result = choose(Task::Analysis, "complex");

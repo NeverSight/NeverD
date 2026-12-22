@@ -822,6 +822,72 @@ GoalStrip {
     QVERIFY(!reason->isVisible());
   }
 
+  void publicDraftConfirmation() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ContextMeter {
+    id: meter
+    property int reads: 0
+    property int writes: 0
+    usage: ({textOnlyHistory:true})
+    sideContext: true
+    sessionBackend: QtObject {
+        property var sideChat: ({id:"source", running:false})
+        function previewPublicDraft(side) {
+            if (!side) return {}
+            ++meter.reads
+            return {total:3, revision:"v", choices:[
+                {id:"q", role:"user", quote:"> /compact"},
+                {id:"a", role:"assistant", quote:"> <b>答</b>"}]}
+        }
+        function createPublicDraft(side, selection) {
+            if (side && selection.revision === "v" && selection.ids.join() === "a,q")
+                ++meter.writes
+            return true
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ContextMeter.qml"))
+            .resolved(QUrl("DraftTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *meter = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(410, 590);
+    meter->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto find = [&](const char *name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+    QTRY_VERIFY(find("previewPublicDraft"));
+    QCOMPARE(meter->property("reads").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(find("previewPublicDraft"), "click"));
+    QTRY_VERIFY(find("publicText1"));
+    QCOMPARE(meter->property("reads").toInt(), 1);
+    QVERIFY(find("confirmPublicDraft"));
+    QVERIFY(!find("confirmPublicDraft")->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(find("publicText1"), "click"));
+    QVERIFY(QMetaObject::invokeMethod(find("publicText0"), "click"));
+    QVERIFY(find("publicDraftPreview"));
+    QCOMPARE(find("publicDraftPreview")->property("text").toString(),
+             "> /compact\n\n> <b>答</b>");
+    QCOMPARE(meter->property("writes").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(find("confirmPublicDraft"), "click"));
+    QCOMPARE(meter->property("writes").toInt(), 1);
+  }
+
   void contextReviewIsOnDemand() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

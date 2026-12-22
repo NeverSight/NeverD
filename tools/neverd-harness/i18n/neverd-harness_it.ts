@@ -1065,6 +1065,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>Cita in una nuova chat</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>Solo il testo selezionato viene inserito in una bozza non inviata. Allegati, ragionamenti, azioni e autorizzazioni non vengono copiati.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>Bozza non creata. Riapri l’anteprima quando la chat è inattiva.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>Anteprima bozza · %1 messaggi omessi</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>Crea bozza</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>Risposta omessa · controlla l’originale</translation>
     </message>

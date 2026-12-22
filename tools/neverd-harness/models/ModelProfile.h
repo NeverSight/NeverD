@@ -48,6 +48,7 @@ struct ModelProfile {
   enum class EffortTask { Quick, Conversation, Analysis, Deep };
   // Return the preferred level; the request may need a supported alternative.
   QString useAutomaticEffort(EffortTask task, bool compactedText = false);
+  bool useTightTextEffort();
   void useShortReplyEffort(bool plainChat);
   // For isolated, tool-free goal or difficulty reviews.
   void useReviewEffort();
@@ -68,7 +69,7 @@ struct ModelProfile {
   int MaxDepth = 3;
 
   // Process-local text replay arm; not part of profile storage or identity.
-  enum class ChatTrial { Control, Earlier, Retention };
+  enum class ChatTrial { Control, Earlier, Retention, RequestsOnly };
   ChatTrial Trial = ChatTrial::Control;
   QString protocolName() const;
   QUrl endpoint() const;

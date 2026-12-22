@@ -3569,6 +3569,12 @@ not establish such a run. Harness never fills in missing numbers. A
 failed check uses the same single boundary retry; a second conflict
 keeps the earlier draft and reports an interruption.
 
+For a single gap in an otherwise complete continuation, the existing
+retry asks about the original instruction, not about a replay of the
+draft. Only the end of the cut is quoted for a possible correction.
+A fresh, standalone confirmation can select the private suffix, but
+cannot certify it. A replacement must pass the same boundary checks.
+
 If the first complete reply echoes the last field before an otherwise
 valid remainder, Harness holds both readings privately. On the same
 boundary retry it asks about the original request without showing the
@@ -3725,6 +3731,15 @@ response. For example:
 Return the integers from 5 down to 1 except 3, separated by single spaces.
 ````
 
+With **Auto** and at most 128 available output tokens, a declared range
+that determines every value can start with thinking disabled. This applies
+only to a tool-free first answer on the supported DeepSeek or Morph route.
+It covers fields, JSON arrays and one-column CSV without an additional
+schema. It never edits the configured profile, increases the output budget
+or sends a separate routing request. Other schemas, extra columns, manual
+effort and ordinary questions keep their existing policies. Delivery still
+has to pass the same check.
+
 - `fields` splits on the exact nonempty separator, without trimming. An
   optional `ending` is one required final field, outside the sequence and schema.
 - `json` checks a single JSON value with unique object keys. Example:
@@ -3813,6 +3828,15 @@ uses a text-only exchange rather than inventing reasoning or replaying a
 partial operation. The context meter explains when this affects the current
 history. Choose **New conversation** there to start with clean history; the
 original chat remains available.
+
+Alternatively, choose **Quote in a new chat** in the context meter of
+an idle standalone main or side chat. Select public questions or completed
+replies and check the exact draft and omitted count before choosing
+**Create draft**. The new chat is of the same kind. Nothing is sent.
+Only the selected text is quoted in transcript order. No hidden reasoning,
+inherited messages, attachments, queued actions, history or grants transfer.
+The project’s normal settings still apply. If the source changes, reopen
+the preview. This is not a handoff to another application or project.
 
 For other requests that reach the output limit, Harness asks
 once for a shorter reply instead. That path uses the short-reply
@@ -4968,6 +4992,24 @@ reported revisions within a service without combining alias scores.
 Compare [model metadata](https://api-docs.deepseek.com/api/list-models/)
 and [effective effort](https://api-docs.deepseek.com/guides/thinking_mode/)
 on that service only. Do not infer native capability from a Morph profile.
+
+A passed campaign exports an **evidenceScope**. For offline reuse add
+**--verify-scope deployment.json** to **--capabilities --samples FILE**.
+Supply the current scope object, not a provider name. The report checks
+the CLI digest, contract, observed revision, route, protocol, alias,
+tool-free status, effort, window, timeout, caps and continuation budget.
+A missing or changed dimension, an incomplete campaign or an unmeasured
+route returns unknown (nonzero). A verified scope never enables tools or
+grants access. Historical observations remain available without this flag.
+
+**ChatDeepSeekPolicy.py CLI --self-test** checks the three wire formats,
+retention and draft recovery locally. Its separate, billable **--live morph
+--samples NEW_FILE** mode compares four 128-token tasks (a fixed sequence
+and a reasoning control, each on Auto and high) in isolated chats. It
+reports first visible text, correctness and all requests per arm. Missing
+usage suppresses tokens per correct delivery. The local fixture exercises
+measurement, not provider performance; a proxy does not inherit Morph’s
+effort switch. This optional comparison is outside the release gate.
 
 The fixed-request `ChatLive.py` campaigns disable extra effort checks.
 For a separate **billable** comparison on the selected Morph profile, run
@@ -6602,6 +6644,22 @@ for line in sys.stdin:
   even if the stored answer passed. `compactionEvidence` reports link status
   separately. Automatic comparisons exclude unqualified samples from the
   count of correct answers used to compute cost, without editing the input.
+- Before a discretionary DeepSeek summary, if the full measured request
+  fits, all turns are retained intact, no earlier checkpoint needs work
+  and even the minimum checkpoint cannot shrink the request enough,
+  Harness keeps the history without a summary POST. A retained request
+  or excerpt without its answer is not an intact turn.
+  A prepared summary must match the source, prefix and retained cut before
+  adding short public answers. The final combined input is checked again.
+- Accepted foreground segments record UTF-16 ranges and distinct literal
+  fact counts (incoming, added, carried and dropped), not per-fact text or
+  fingerprints. The synthetic correction report checks the replacement
+  chain and installed checkpoint and reports old/new signals per segment.
+  A literal change is not proof of a semantic loss. A prepared summary has
+  a separate ledger, not a fabricated foreground trace. Estimated input
+  reduction is not a billing result. Cache bands include failed, cancelled,
+  preparatory, routing and retry spend; absent receipts are not free.
+
 - `origin` distinguishes manual, foreground and reused preparation.
   `summary`, `retained`, `incoming` and `answer` track exact old/new literals
   in different places. `previous` means only the old value occurred;

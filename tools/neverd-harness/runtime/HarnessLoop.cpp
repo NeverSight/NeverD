@@ -703,6 +703,29 @@ QString stateHash(const QJsonObject &state) {
           .toHex());
 }
 
+// Count distinct literal facts, not semantic equivalence. Never persist
+// individual fact text or per-fact fingerprints in the transfer receipt.
+QJsonObject factTransfer(const QString &previous, const QString &candidate) {
+  const auto facts = [](const QString &text) {
+    QSet<QString> values;
+    const auto list =
+        QJsonDocument::fromJson(text.toUtf8()).object()["facts"].toArray();
+    for (const auto &v : list)
+      values.insert(v.toString());
+    return values;
+  };
+  const auto before = facts(previous);
+  const auto after = facts(candidate);
+  qsizetype carried = 0;
+  for (const auto &value : before)
+    carried += after.contains(value);
+  return {{"in", before.size()},
+          {"out", after.size()},
+          {"carried", carried},
+          {"dropped", before.size() - carried},
+          {"added", after.size() - carried}};
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -2125,19 +2148,24 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                 " followed by one space and that label. Do not repeat the "
                 "numbers or explain."));
       } else if (!ExceptionChoice.Receipt.isEmpty()) {
-        // A single isolated decision, with no echoed answer or forward hint.
+        // Do not invite another list completion by replaying the draft.
+        // Only a replacement needs the cut; the candidate stays private.
+        input.removeLast();
         input.append(ProviderCodec::message(
             "user",
-            "The previous complete continuation omits the number " +
+            "Read the original request only. Interpret number words "
+            "in the user's language. Does it explicitly exclude the "
+            "integer " +
                 ExceptionChoice.MissingNumber +
-                ". If and only if the original user request calls for that "
-                "exception, "
-                "return ONLY " +
+                "? If yes, the answer is already complete: reply ONLY "
+                "with " +
                 ExceptionChoice.Receipt +
-                " to keep it unchanged. Otherwise correct it: start with " +
+                ". Do not write any numbers after it. If unclear reply "
+                "?. Only if that integer must be included, reply with " +
                 JoinMarker +
-                " and write the entire missing suffix from the cut, "
-                "preserving the exact spacing. No commentary."));
+                " and the entire corrected suffix after "
+                "this cut, preserving spaces. The cut ends with: \"" +
+                end.toString() + "\"."));
       } else {
         if (RetryingBoundary)
           resume += "The previous join was not verified. Check the start "
@@ -3924,6 +3952,8 @@ void HarnessLoop::start(QString system, QString prompt, QString sessionPath,
       Profile.Trial = ModelProfile::ChatTrial::Earlier;
     else if (arm == "retention")
       Profile.Trial = ModelProfile::ChatTrial::Retention;
+    else if (arm == "requests-only")
+      Profile.Trial = ModelProfile::ChatTrial::RequestsOnly;
   }
   if (AllowTextContinuation && Profile.deepSeekChat()) {
     const auto arm = qEnvironmentVariable("NEVERD_HARNESS_CHAT_PREFIX");
@@ -5463,10 +5493,13 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   const bool reserveRequests = !shrink && !forReplay && groupsFrom > 0 &&
                                RetainedGroups.isEmpty() &&
                                RetainedCurrent.size() == 1;
-  const auto requestCost = [&](QJsonArray earlier) {
+  const auto withRecent = [&](QJsonArray earlier) {
     for (const auto &group : RetainedGroups)
       earlier.append(group);
-    return retainedCost(earlier, RetainedCurrent);
+    return earlier;
+  };
+  const auto requestCost = [&](const QJsonArray &earlier) {
+    return retainedCost(withRecent(earlier), RetainedCurrent);
   };
   const auto fixed = (skipLong || reserveRequests) ? requestCost(requests) : 0;
   const auto requestBudget =
@@ -5522,6 +5555,13 @@ void HarnessLoop::beginCompaction(bool forReplay) {
         break;
     }
   }
+  // A preview stores the original request-only cut. Compare it before
+  // buying back short answers from that same verified snapshot. The
+  // prefix, requests, excerpts and contiguous suffix must still match
+  // exactly. compactNext rechecks the final wire including bought-back pairs.
+  const bool sameCut = (PreviewPending || !Prepared.Summary.isEmpty()) &&
+                       Prepared.Summarized == groupsFrom && groupsFrom > 0 &&
+                       Prepared.Retained == withRecent(requests);
   qsizetype restoredPairs = 0;
   // A short reply can put an entire previous checkpoint back on the
   // wire. Protect explicit retention cuts and reserve the replacement
@@ -5529,7 +5569,8 @@ void HarnessLoop::beginCompaction(bool forReplay) {
   const auto pairBudget = std::min(
       requestBudget, CompactBeforeEstimate - Profile.compactionOutputTokens());
   if (skipLong && !shrink && !forReplay && required.isEmpty() &&
-      CompactSelection.isEmpty()) {
+      CompactSelection.isEmpty() &&
+      Profile.Trial != ModelProfile::ChatTrial::RequestsOnly) {
     for (qsizetype n = requests.size(); n > 0; --n) {
       const auto index = pairSources[n - 1];
       if (index < 0)
@@ -5577,6 +5618,22 @@ void HarnessLoop::beginCompaction(bool forReplay) {
                   "request was sent."));
     return;
   }
+  // Skip a discretionary POST only if the entire transcript is retained
+  // verbatim and even a minimal checkpoint cannot save space. A request
+  // excerpt is not an intact turn: the omitted answer still needs a summary.
+  const auto allowance = Profile.ContextTokens - Profile.OutputTokens;
+  if (AllowTextContinuation && Profile.deepSeekFamily() && !shrink &&
+      !forReplay && !BeforeHandoff && !PreviewPending && !PrepareOnly &&
+      Prepared.Summary.isEmpty() && PendingSteers.isEmpty() && Usage.Measured &&
+      groupsFrom == 0 && Current.size() == 1 && Checkpoint.isEmpty() &&
+      ModelCheckpoint.isEmpty() && CompactBeforeEstimate <= allowance &&
+      Usage.Tokens + model_limits::kContextEnvelopeTokens <= allowance &&
+      retainedCost(RetainedGroups, RetainedCurrent, minimumCheckpoint()) >=
+          std::min(CompactBeforeEstimate, Profile.compactionThreshold())) {
+    deferCheckpoint("no_savings");
+    keepHistory("no_savings");
+    return;
+  }
   SummarizedGroups = groupsFrom;
   Usage.Before = shrink ? CompactBeforeEstimate : Usage.Tokens;
   // Reuse only for the very same history cut. In particular a larger
@@ -5585,11 +5642,9 @@ void HarnessLoop::beginCompaction(bool forReplay) {
     // Publish the cut, not a partially streamed summary.
     Prepared.Retained = RetainedGroups;
     Prepared.Summarized = SummarizedGroups;
-  } else if ((PreviewPending || !Prepared.Summary.isEmpty()) && !forReplay &&
-             CompactSelection.isEmpty() && !RecoveringOverflow &&
-             (CompactOnly || AllowTextContinuation) &&
-             PendingSteers.isEmpty() && Prepared.Summarized == groupsFrom &&
-             Prepared.Retained == RetainedGroups && groupsFrom > 0) {
+  } else if (sameCut && !forReplay && CompactSelection.isEmpty() &&
+             !RecoveringOverflow && (CompactOnly || AllowTextContinuation) &&
+             PendingSteers.isEmpty()) {
     if (PreviewPending) {
       PreviewWait.start();
       checkPreviewDeadline();
@@ -5843,6 +5898,7 @@ void HarnessLoop::compactNext() {
                 {"checkpointBytes", CompactSummary.toUtf8().size()},
                 {"result", stateHash(QJsonObject{{"summary", CompactSummary}})},
                 {"beforeTokens", Usage.Before},
+                {"beforeEstimate", CompactBeforeEstimate},
                 {"afterEstimate", after}}))
       return;
     // Prepare the new state, then atomically save it before continuing. No
@@ -6158,6 +6214,8 @@ void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
               {"offset", CompactOffset},
               {"end", CompactEnd},
               {"part", CompactRequests},
+              {"sourceCharacters", CompactSource.size()},
+              {"facts", factTransfer(CompactSummary, candidate)},
               {"replaces", stateHash(QJsonObject{{"summary", CompactSummary}})},
               {"result", stateHash(QJsonObject{{"summary", candidate}})}}))
     return;
