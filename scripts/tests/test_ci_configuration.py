@@ -9,6 +9,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
@@ -657,6 +658,126 @@ find() { return 0; }
                 self.assertIn("xvfb-run -a", step)
                 self.assertIn("python tools/neverd-gui/tests/run_x11_desktop.py", step)
 
+    def test_handoff_pr_path_filter_selects_code_not_documentation(self):
+        source = WORKFLOW.with_name("harness-handoff-pr.yml").read_text(encoding="utf-8")
+        triggers = source.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertEqual(re.findall(r"(?m)^  (\w+):", triggers), ["pull_request_target"])
+        self.assertIn("branches: [dev]", triggers)
+        self.assertIn("types: [opened, reopened, synchronize, edited]", triggers)
+        self.assertIn("github.event.changes.base", source)
+        # Apply the actual ordered include/exclude list. These globs only use
+        # trailing directory /** or simple filename patterns, not brace expansion.
+        patterns = re.findall(r"(?m)^      - '([^']+)'$", triggers.split("    paths:\n")[1])
+
+        def selected(path):
+            match = False
+            for pattern in patterns:
+                if fnmatchcase(path, pattern.removeprefix("!")):
+                    match = not pattern.startswith("!")
+            return match
+
+        related = (
+            "tools/neverd-harness/CMakeLists.txt",
+            "tools/neverd-harness/runtime/ToolHub.cpp",
+            "tools/neverd-harness/gateway/Gateway.cpp",
+            "tools/neverd-harness/tests/fixtures/message_codec.c",
+            "tools/neverd-harness-gui/ui/Main.qml",
+            "cmake/NeverDHarness.cmake",
+            "cmake/NeverDMacHarnessDeploy.cmake",
+            "plugins/neverd-harness-ui/plugin.json.in",
+            "plugins/neverd-harness-ui/HarnessUiPlugin.cpp",
+            "pluginsdk/gui/GuiPluginUi.h",
+            "tools/neverd-gui/CMakeLists.txt",
+            "tools/neverd-gui/app/MainWindow.cpp",
+            "tools/neverd-gui/app/Investigation.cpp",
+            "tools/neverd-gui/app/InstanceServer.h",
+            "tools/neverd-gui/app/GuiPluginUiHost.cpp",
+            "tools/neverd-gui/tests/HandoffTests.cpp",
+            "tools/neverd-gui/mcp/GuiSessionBroker.cpp",
+            "tools/neverd-mcp/Server.cpp",
+            "tools/neverd-web-mcp/Server.cpp",
+            "tools/common/CMakeLists.txt",
+            "tools/common/binary/Backend.cpp",
+            "tools/common/reading/Reading.cpp",
+            "tools/common/transport/McpProtocol.h",
+            "tools/common/web/Backend.cpp",
+            "lib/tools/ToolRegistry.cpp",
+            ".github/workflows/gui.yml",
+            ".github/workflows/harness-handoff-pr.yml",
+        )
+        unrelated = (
+            "AGENTS.md", "docs/harness-architecture.md", "docs/zh-CN/testing.md",
+            "tools/neverd-harness/README.md", "tools/neverd-mcp/README.md",
+            "tools/neverd-harness/runtime/notes.md", "tools/neverd-harness-gui/guide.MD",
+            "plugins/neverd-harness-ui/docs/example.cpp", "tools/neverd-harness-gui/guide.rst",
+            "tools/neverd-harness/runtime/Monty-LICENSE.txt", "tools/neverd-gui/app/ChromeColors.def",
+            "tools/neverd-gui/app/MainWindowAppearance.cpp", "tools/neverd-gui/tests/DockingTests.cpp",
+            "tools/neverd-harness-other/main.cpp", "plugins/example/example_plugin.c",
+            "tools/common/symbols/ResourceLimits.h", "tools/common/web/README.md",
+            "scripts/tests/fixtures/mobile/ObjCEqualityHarness.m", "lib/fast/FastPrint.cpp",
+            ".github/workflows/llvm-style.yml",
+        )
+        self.assertEqual([path for path in related if not selected(path)], [])
+        self.assertEqual([path for path in unrelated if selected(path)], [])
+        self.assertTrue(any(map(selected, [*unrelated, related[1]])))
+
+    def test_handoff_request_dispatches_only_the_live_internal_pr(self):
+        source = WORKFLOW.with_name("harness-handoff-pr.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", source)
+        self.assertIn("HEAD_REF: ${{ github.event.pull_request.head.ref }}", source)
+        self.assertIn("GH_REPO: ${{ github.repository }}", source)
+        self.assertIn("permissions: {}", source)
+        self.assertEqual(re.findall(r"(?m)^ +([\w-]+): write$", source), ["actions"])
+        self.assertNotIn("uses:", source)
+        self.assertNotIn("actions/checkout", source)
+        script = textwrap.dedent(source.split("        run: |\n", 1)[1])
+        self.assertNotIn("${{", script)
+        shell = shutil.which("bash")
+        if shell is None or not shutil.which("jq"):
+            self.skipTest("the metadata-only dispatcher uses bash and jq on Ubuntu")
+        # Exercise the workflow's real filter without a checkout or network.
+        stub = r'''
+            gh() {
+              case "$1" in
+                api) test "$2" = "repos/$GH_REPO/pulls/$PR_NUMBER" || return 1
+                     printf '%s\n' "$LIVE_PR" ;;
+                workflow) printf '%s\n' "$@" >> dispatched
+                          echo "https://github.com/example/project/actions/runs/42" ;;
+                *) return 1 ;;
+              esac
+            }
+        '''
+        repo = "example/project"
+        ref = "codex/owner's-branch+1"
+        sha = "a" * 40
+        head = {"repo": {"full_name": repo}, "ref": ref, "sha": sha}
+        pr = {"state": "open", "base": {"ref": "dev"}, "head": head}
+        for case, change in (
+            ("current", {}),
+            ("closed", {"state": "closed"}),
+            ("retargeted", {"base": {"ref": "other"}}),
+            ("superseded", {"head": {**head, "sha": "b" * 40}}),
+            ("other branch", {"head": {**head, "ref": "other"}}),
+            ("fork with same branch", {"head": {**head, "repo": {"full_name": "other/project"}}}),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "event").write_text(json.dumps({"pull_request": pr}))
+                env = dict(os.environ, GH_REPO=repo, HEAD_REF=ref, PR_NUMBER="7",
+                           GITHUB_EVENT_PATH="event", GITHUB_STEP_SUMMARY="summary",
+                           LIVE_PR=json.dumps({**pr, **change}))
+                result = subprocess.run([shell, "--noprofile", "--norc", "-c", stub + script],
+                                        env=env, cwd=tmp, text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                calls = root / "dispatched"
+                if change:
+                    self.assertFalse(calls.exists())
+                else:
+                    self.assertEqual(calls.read_text().splitlines(), [
+                        "workflow", "run", "gui.yml", "--ref", ref, "-f", "handoff_only=true",
+                        "-f", "handoff_head=" + sha])
+                    self.assertIn("/actions/runs/42", (root / "summary").read_text())
+
     def test_harness_handoff_checks_the_real_engine_on_all_three_desktops(self):
         gui = WORKFLOW.with_name("gui.yml").read_text(encoding="utf-8")
         # The fixture SDK matrix already includes macOS. Check the linked job itself.
@@ -666,7 +787,12 @@ find() { return 0; }
             re.findall(r"(?m)^ +- \{runner: ([^,]+), host: ([^,]+),", strategy),
             [("ubuntu-24.04", "linux"), ("windows-2025", "windows"), ("macos-15", "mac")],
         )
-        self.assertIn("if: ${{ inputs.handoff_only }}", strategy)
+        self.assertIn("if: ${{ inputs.handoff_only && (!inputs.handoff_head || "
+                      "inputs.handoff_head == github.sha) }}", strategy)
+        concurrency = gui.split("\nconcurrency:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.assertIn("inputs.handoff_only && 'desktop-handoff'", concurrency)
+        self.assertIn("inputs.handoff_head != github.sha && github.run_id || github.ref", concurrency)
+        self.assertIn("cancel-in-progress: true", concurrency)
         self.assertIn("max-parallel: 2", strategy)
         self.assertIn("fail-fast: false", strategy)
         self.assertIn("-DNEVERD_WORKER_REAL_ENGINE_TESTS=ON", handoff)

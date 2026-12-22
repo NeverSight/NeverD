@@ -4214,16 +4214,24 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 ### Qualifying the desktop handoff
 
-Run [Desktop GUI](../../.github/workflows/gui.yml) once with `handoff_only=true`
-on the branch being qualified:
+[Matching pull requests](../../.github/workflows/harness-handoff-pr.yml)
+from this repository to `dev` automatically request the real-engine matrix,
+including on draft PRs. Open the test link in the request summary or find
+**Harness handoff** under [Desktop GUI](../../.github/workflows/gui.yml)
+for the PR's latest commit. A successful request is not a test result.
+
+If the run is missing, or for a [manual qualification](../../.github/ci-policy.md#harness-handoff),
+replace `BRANCH` with the reviewed branch in this repository. Leave the
+automatic commit guard (`handoff_head`) empty:
 
 ```sh
 gh workflow run gui.yml --ref BRANCH -f handoff_only=true
 ```
 
-This tests the real engine and worker on Windows, Linux and macOS instead
+One run tests the real engine and worker on Windows, Linux and macOS instead
 of the default fixture SDK. Each host builds the same PE input without
-executing it. No model, key or paid request is required.
+executing it. No model, key or paid request is required. Link the run in
+the PR and check all three hosts before merging.
 
 For a local Release desktop build with Harness and
 `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and
