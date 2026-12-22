@@ -188,6 +188,23 @@ neverd_stage_notices(neverd_shared nlohmann-json "${CMAKE_SOURCE_DIR}/LICENSES/n
 if(BUILD_TESTING)
     target_sources(neverd_shared PRIVATE capi/SessionTestAccess.cpp)
 endif()
+# The fast route's libraries come first. A template instance that many
+# objects define stays where the linker first loads it, so the instances
+# the fast route runs sit beside its own code, and a run maps fewer of the
+# 64 KiB windows of code the kernel maps around each page it touches.
+target_link_libraries(neverd_shared PRIVATE
+    NeverDFast
+    NeverDLoader
+    capstone_static
+    NeverDDecode
+    NeverDLift
+    NeverDIRLow
+    NeverDIR
+    NeverDSigs
+    NeverDLibC
+    NeverDSupport
+    NeverDDebugInfo
+    NeverDPipeline)
 if(NEVERD_ENABLE_WEB_ANALYSIS)
     target_sources(neverd_shared PRIVATE capi/TauriInitializer.cpp)
     target_link_libraries(neverd_shared PRIVATE NeverDWeb)
@@ -221,36 +238,27 @@ target_compile_features(neverd_shared PUBLIC cxx_std_20)
 # resolve those symbols from libneverd.dylib at link time.
 target_link_libraries(neverd_shared PRIVATE
     NeverDProjectDatabase
-    NeverDPipeline
     NeverDPatch
     NeverDBackendC
     NeverDBackendSwift
     NeverDBackendLLVM
     NeverDCodeGen
-    NeverDDecode
     NeverDAArch64UnwindRecovery
-    NeverDLift
-    NeverDLoader
     NeverDObjectInspector
     NeverDJVMRecovery
     NeverDModel
     NeverDPythonRecovery
     NeverDDalvik
     NeverDLuaRecovery
-    NeverDSupport
     NeverDPassIR
     NeverDPassMIR
-    NeverDLibC
-    NeverDDebugInfo
     NeverDModules
     NeverDSolver
     NeverDSymbolic
     NeverDConcolic
     NeverDSafety
     NeverDTranslate
-    NeverDSigs
     NeverDDiff
-    NeverDFast
     NeverDSBF
     NeverDTypes
     NeverDUnpack
