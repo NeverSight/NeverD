@@ -20,6 +20,9 @@ FocusScope {
     signal leavingLocation()
     signal revealChange(int row)
     signal applyChange(int row)
+    signal listChanges()
+    readonly property var changeSet: canPeek ? reviewed : showHunks && !searching ? revision : null
+    readonly property int markedBlock: canPeek ? reviewed.hunkAt(reviewed.changeAt(line).x) : currentHunk
     readonly property int currentHunk: showHunks ? revision.hunkAt(line) : 0
     readonly property bool diff: !!revision
     readonly property bool showHunks: diff && revision.hunkCount > 0
@@ -75,7 +78,10 @@ FocusScope {
     }
     onLanguageChanged: restyle()
     onSyntaxPaletteChanged: restyle()
-    onVisibleChanged: if (visible && ready) Qt.callLater(updateRows)
+    onVisibleChanged: {
+        if (!visible && mode === "line") closeSearch()
+        if (visible && ready) Qt.callLater(updateRows)
+    }
     function showDiff(name, content) {
         const keepSplit = sideBySide
         sideBySide = false
@@ -94,6 +100,7 @@ FocusScope {
         if (!enabled) Qt.callLater(reveal)
     }
     function reset(first = 1) {
+        departure = null
         editor.cursorPosition = 0
         scroller.contentY = scroller.contentX = 0
         closeSearch()
@@ -106,7 +113,8 @@ FocusScope {
     // A closed file leaves a location, not an undo stack, selection or
     // copy of its contents. Reopen always reads the project file afresh.
     function location() {
-        return { path: buffer.path, line, column, wrapped, left: scroller.contentX, top: scroller.contentY }
+        return { path: buffer.path, line, column, wrapped, left: departure?.x ?? scroller.contentX,
+                 top: departure?.y ?? scroller.contentY }
     }
     function restore(point) {
         wrapped = point.wrapped
@@ -127,8 +135,8 @@ FocusScope {
     }
     function visit() {
         const rect = editor.cursorRectangle
-        const x = rect.x - scroller.contentX
-        const y = rect.y - scroller.contentY
+        const x = rect.x - (departure?.x ?? scroller.contentX)
+        const y = rect.y - (departure?.y ?? scroller.contentY)
         const inView = x >= 0 && y >= 0 && x < scroller.width && y < scroller.height
         return { page, mark: buffer.mark(selectionAnchor(), editor.cursorPosition), x, y, inView }
     }
@@ -157,14 +165,16 @@ FocusScope {
         const location = last > first ? first + "-" + last : first + ":" + (start - buffer.lineStart(first) + 1)
         tools.copyText(title + ":" + location)
     }
+    function destination(address) {
+        return SourceLocation.parse(address, buffer.lineAt(editor.length), editor.length, buffer)
+    }
     function jump(address, remember = false) {
-        const count = buffer.lineAt(editor.length)
-        const target = SourceLocation.parse(address, count, editor.length, buffer)
+        const target = destination(address)
         note = target ? "" : qsTr("No such line or column")
         if (!target) return false
         const start = target.start
         const end = target.first === target.last ? start
-            : target.last === count ? editor.length : buffer.lineStart(target.last + 1) - 1
+            : target.last === buffer.lineAt(editor.length) ? editor.length : buffer.lineStart(target.last + 1) - 1
         if (remember && !diff && (editor.cursorPosition !== start || editor.selectionStart !== start
                                   || editor.selectionEnd !== end))
             leavingLocation()
@@ -229,8 +239,42 @@ FocusScope {
         scoped.checked = false
         buffer.clearFind()
     }
+    // A tentative location moves only the viewport. Keep even a backwards
+    // selection live; a committed jump records the view before the preview.
+    property var departure: null
+    property var preview: null
+    function leavePreview() {
+        preview = null
+        if (departure) pan(departure.x, departure.y)
+        departure = null
+    }
+    // Resizing a wrapped document changes both the first displayed
+    // baseline and the height of a preview, even without any edits.
+    function textLayoutChanged() {
+        if (preview) previewLine()
+        else updateRows()
+    }
+    function previewLine() {
+        if (!departure) return
+        note = ""
+        const target = destination(term.text)
+        if (!target) {
+            preview = null
+            pan(departure.x, departure.y)
+            return
+        }
+        const first = editor.positionToRectangle(target.start)
+        const end = buffer.lineStart(target.last + 1)
+        const last = editor.positionToRectangle(end < 0 ? editor.length : end - 1)
+        const height = last.y + last.height - first.y
+        preview = {top: first.y, height, first: target.first, last: target.last,
+                   column: target.hasColumn ? first : null}
+        const inset = Math.max(0, (scroller.height - height) / 2)
+        pan(first.x - scroller.width / 2, first.y - inset)
+    }
     function search(action) {
         if (!visible) return
+        leavePreview()
         // Search the full patch, including headers and both sides.
         if (sideBySide) setSplit(false)
         note = ""
@@ -238,6 +282,7 @@ FocusScope {
         if (action === "line") {
             clearScope()
             term.text = String(line)
+            departure = Qt.point(scroller.contentX, scroller.contentY)
         } else if (!scoped.checked && editor.selectedText && !editor.selectedText.includes("\n")) {
             term.text = editor.selectedText
         } else if (term.lastMode === "line") {
@@ -249,6 +294,7 @@ FocusScope {
         term.selectAll()
     }
     function closeSearch() {
+        leavePreview()
         mode = ""
         clearScope()
         note = ""
@@ -256,7 +302,9 @@ FocusScope {
     }
     function next(previous, from = -1) {
         if (mode === "line") {
+            leavePreview()
             if (jump(term.text, true)) closeSearch()
+            else departure = Qt.point(scroller.contentX, scroller.contentY)
             return
         }
         if (!term.length) return
@@ -354,7 +402,8 @@ FocusScope {
     function toggleWrap() {
         if (sideBySide) setSplit(false)
         wrapped = !wrapped
-        Qt.callLater(reveal)
+        if (preview) Qt.callLater(previewLine)
+        else Qt.callLater(reveal)
     }
     // A selection ending at column one does not include the next line.
     // Replace one span so the operation has a single native undo step.
@@ -502,6 +551,13 @@ FocusScope {
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "F3"; onActivated: page.next(false) }
     Shortcut { enabled: page.visible && page.acceptShortcuts && page.searching; sequence: "Shift+F3"; onActivated: page.next(true) }
     Shortcut {
+        id: listChangesKey
+        enabled: page.visible && page.acceptShortcuts && changes.visible && changes.enabled
+        sequence: "Ctrl+Shift+J"
+        autoRepeat: false
+        onActivated: page.listChanges()
+    }
+    Shortcut {
         enabled: page.acceptShortcuts && editor.activeFocus && page.canPeek
         sequence: "Alt+F5"
         onActivated: page.previewChange(page.reviewed.workingHunk(page.line, false))
@@ -549,7 +605,10 @@ FocusScope {
                 glyph: page.mode === "line" ? "go_to" : "search"
                 placeholderText: page.mode === "line"
                     ? qsTranslate("SourceBar", "Line, line:column or range, e.g. 12, 12:4 or 12-18") : qsTr("Find")
-                onTextChanged: page.refreshMatches()
+                onTextChanged: {
+                    if (page.mode === "line") page.previewLine()
+                    else page.refreshMatches()
+                }
                 onAccepted: page.next(false)
                 Keys.onPressed: event => {
                     if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) &&
@@ -563,6 +622,22 @@ FocusScope {
                 id: options
                 spacing: 0
                 Layout.alignment: Qt.AlignRight
+                Label {
+                    visible: page.mode === "line" && page.width > 470
+                    Layout.maximumWidth: page.width / 3
+                    Layout.rightMargin: Theme.spaceSmall
+                    elide: Text.ElideMiddle
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    font.pointSize: Theme.smallPointSize
+                    text: {
+                        if (!visible) return ""
+                        const count = buffer.lineAt(editor.length)
+                        if (!page.preview) return "1 – " + count
+                        const {first, last} = page.preview
+                        return qsTranslate("SourceBar", "Line %1 / %2").arg(first === last ? first : first + "–" + last).arg(count)
+                    }
+                }
                 Label {
                     objectName: "editorMatches"
                     textFormat: Text.PlainText
@@ -713,6 +788,16 @@ FocusScope {
                 readonly property real digitsWidth: Math.ceil(metrics.advanceWidth(
                     String(Math.max(99, page.diff ? page.revision.lastLine : editor.lineCount))))
                 Layout.preferredWidth: Theme.spaceMedium + digitsWidth + (page.diff ? digitsWidth + Theme.spaceSmall : 0)
+                Rectangle {
+                    objectName: "editorLinePreview"
+                    visible: !!page.preview
+                    y: (page.preview?.top ?? 0) - scroller.contentY
+                    width: gutter.width + Theme.spaceMedium + pane.availableWidth
+                    height: page.preview?.height ?? 0
+                    color: Theme.highContrast ? "transparent" : Theme.tint(Theme.emphasis, Theme.light ? 0.06 : 0.075)
+                    border.width: Theme.highContrast ? 1 : 0
+                    border.color: Theme.focusBorder
+                }
                 Repeater {
                     model: page.rows.length
                     delegate: Text {
@@ -734,7 +819,10 @@ FocusScope {
                         text: page.diff ? (pair.y || "") : entry?.number ?? ""
                         textFormat: Text.PlainText
                         font: editor.font
-                        color: changed ? Theme.replySyntax.added : page.line === entry?.number ? Theme.emphasis : Theme.lineNumber
+                        readonly property bool destination: page.preview
+                            ? entry?.number >= page.preview.first && entry.number <= page.preview.last
+                            : entry?.number === page.line
+                        color: changed ? Theme.replySyntax.added : destination ? Theme.emphasis : Theme.lineNumber
                         Text {
                             visible: page.diff
                             width: gutter.digitsWidth
@@ -892,6 +980,12 @@ FocusScope {
                                 onTriggered: page.deleteLines()
                             }
                         }
+                        // Clicking into the preview commits the click, not the typed
+                        // address. Don't pull the viewport back out from under it.
+                        onActiveFocusChanged: if (activeFocus && page.mode === "line") {
+                            page.departure = null
+                            page.closeSearch()
+                        }
                         Keys.onPressed: event => page.editKey(event)
                         onSelectionStartChanged: if (page.finding) recount.restart()
                         onSelectionEndChanged: if (page.finding) recount.restart()
@@ -901,8 +995,16 @@ FocusScope {
                             Qt.callLater(page.updateRows)
                         }
                         onCursorPositionChanged: page.trackCursor()
-                        onWidthChanged: Qt.callLater(page.updateRows)
-                        onHeightChanged: Qt.callLater(page.updateRows)
+                        onWidthChanged: Qt.callLater(page.textLayoutChanged)
+                        onHeightChanged: Qt.callLater(page.textLayoutChanged)
+                        Rectangle {
+                            visible: !!page.preview?.column
+                            x: page.preview?.column?.x ?? 0
+                            y: page.preview?.column?.y ?? 0
+                            width: 2
+                            height: page.preview?.column?.height ?? 0
+                            color: Theme.activityInk
+                        }
                         Rectangle {
                             // The active line is quieter than a real selection.
                             visible: editor.activeFocus && !page.diff && editor.selectionStart === editor.selectionEnd
@@ -956,12 +1058,19 @@ FocusScope {
                 glyph: "latest"; hint: qsTr("Next change") + " · F7"
                 onClicked: page.change(false)
             }
-            Label {
-                visible: page.showHunks && !page.selecting && page.width > 440
-                text: page.currentHunk + " / " + (page.revision?.hunkCount ?? 0)
-                textFormat: Text.PlainText
-                color: Theme.secondary
+            ActionButton {
+                id: changes
+                objectName: "gitChangeList"
+                visible: !!page.changeSet
+                enabled: visible && !page.changeSet.busy && !page.peeking
+                readonly property int total: page.changeSet?.hunkCount ?? 0
+                readonly property string position: (page.markedBlock ? page.markedBlock + " / " : "") + total
+                compactFace: true
+                glyph: "outline"
+                text: page.width > 440 && !page.selecting ? position : ""
                 font.pointSize: Theme.smallPointSize
+                hint: qsTr("Search changes in this file") + " · " + position + " · " + listChangesKey.nativeText
+                onClicked: page.listChanges()
             }
             ActionButton {
                 id: stageBlock

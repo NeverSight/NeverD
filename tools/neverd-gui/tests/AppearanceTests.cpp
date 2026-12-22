@@ -2067,12 +2067,15 @@ private slots:
     QVERIFY(contrast(theme.chrome("IconNavigation"), fill) >= 3.0);
     // Adjacent subviews must stand out from the quiet Functions column
     // without competing with the names in their own rows.
-    for (const auto *role :
-         {"RowIconNavigation", "RowIconLibrary", "RowIconSearch", "RowIconEdit",
-          "RowIconTransform"}) {
-      const QColor ink = theme.chrome(QLatin1String(role));
+    for (const auto *role : {"IconNavigation", "IconLibrary", "IconSearch",
+                             "IconEdit", "IconTransform"}) {
+      const QColor ink =
+          theme.chrome(QStringLiteral("Row") + QLatin1String(role));
       QVERIFY2(contrast(ink, fill) >= 3.0, role);
       QVERIFY2(contrast(ink, base) > contrast(cube, base), role);
+      // Keep repeated glyphs quieter than the corresponding command.
+      const auto command = theme.chrome(QLatin1String(role));
+      QVERIFY2(contrast(ink, base) < contrast(command, base), role);
       QVERIFY2(contrast(ink, base) < contrast(theme.chrome("Text"), base),
                role);
     }
@@ -2189,6 +2192,30 @@ private slots:
     QCOMPARE(commandTitle("R&&D (F)"), QString("R&D (F)"));
   }
 
+  void workbenchCommandsHaveQuietDistinctTones() {
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, choice = theme.choice()] { theme.setChoice(choice); });
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      const auto file = theme.chrome("IconFile");
+      const auto search = theme.chrome("IconSearch");
+      const auto view = theme.chrome("IconView");
+      QVERIFY(file != view && view != search && file != search);
+      QVERIFY(file.saturation() < theme.chrome("IconWarning").saturation());
+      for (const auto *role :
+           {"IconFile", "IconSearch", "IconSettings", "IconNavigation",
+            "IconView", "IconTransform", "IconEdit", "IconAnalysis",
+            "IconLibrary", "IconList"}) {
+        const auto color = theme.chrome(role);
+        // Thin strokes must still read as colored next to neutral labels.
+        QVERIFY2(color.hsvSaturationF() >= 0.22, role);
+        QVERIFY2(contrast(color, theme.chrome("ToolBar")) >= 4.0, role);
+        QVERIFY2(contrast(color, theme.chrome("ListSelection")) >= 3.0, role);
+      }
+    }
+  }
+
   void fieldsAndCheckedOptionsStayDistinctFromCommands() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
@@ -2196,6 +2223,7 @@ private slots:
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);
       const auto input = theme.chrome("TextField");
+      QVERIFY(theme.chrome("FieldFocus").saturationF() < 0.10);
       const auto checked = theme.chrome("CheckboxChecked");
       QVERIFY(input != theme.chrome("Button"));
       QVERIFY(checked != theme.chrome("ButtonPrimary"));

@@ -122,11 +122,14 @@ private:
   const Kind kind_;
 };
 
+} // namespace
+
 /// The command center: a quiet field with a magnifier and the open file's
 /// name, which runs a command when clicked.
-class CommandCenter final : public HoverButton {
+class TitleBar::CommandCenter final : public HoverButton {
 public:
   using HoverButton::HoverButton;
+  QPointer<QAction> action;
 
 protected:
   void paintEvent(QPaintEvent *) override {
@@ -175,9 +178,25 @@ protected:
     painter.drawText(QRectF(nameLeft, 0, nameWidth, height()),
                      Qt::AlignAbsolute | Qt::AlignLeft | Qt::AlignVCenter,
                      name);
+
+    // Keep the filename centered. The key only uses spare trailing room;
+    // never take a character from the name to make it fit.
+    if (!action || action->shortcut().isEmpty() || name != text())
+      return;
+    const auto key = action->shortcut().toString(QKeySequence::NativeText);
+    const int keyWidth = metrics.horizontalAdvance(key);
+    constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
+    if (start < keyWidth + 2 * inset)
+      return;
+    if (window_.isActiveWindow() && !lit())
+      painter.setPen(chrome("SecondaryText"));
+    painter.drawText(QRect(reversed ? inset : width() - inset - keyWidth, 0,
+                           keyWidth, height()),
+                     Qt::AlignCenter, key);
   }
 };
 
+namespace {
 // Fit the 16-unit caption Codicon to the other controls' stroke weight.
 // Tint the cached SVG's alpha mask to follow the window's state.
 void paintClose(QPainter &painter, QPoint origin, const QColor &glyph) {
@@ -307,11 +326,11 @@ TitleBar::TitleBar(QWidget &window, QMenuBar *menuBar)
     commandCenter_ = new CommandCenter(window, this);
     commandCenter_->setObjectName(QStringLiteral("commandCenter"));
     connect(commandCenter_, &QAbstractButton::clicked, this, [this] {
-      if (!command_)
+      if (!commandCenter_->action)
         return;
       const QScopedValueRollback<QPointer<QWidget>> clicked(clicked_,
                                                             commandCenter_);
-      command_->trigger();
+      commandCenter_->action->trigger();
     });
   }
   minimize_->setObjectName(QStringLiteral("minimizeButton"));
@@ -340,18 +359,21 @@ void TitleBar::setCommandCenterText(const QString &text,
 }
 
 void TitleBar::setCommandCenterAction(QAction *action) {
-  if (command_ && commandCenter_)
-    disconnect(command_, nullptr, commandCenter_, nullptr);
-  command_ = action;
   if (!commandCenter_)
     return;
-  const auto updateDescription = [this] {
-    commandCenter_->setAccessibleDescription(command_ ? command_->toolTip()
-                                                      : QString());
+  if (commandCenter_->action)
+    disconnect(commandCenter_->action, nullptr, commandCenter_, nullptr);
+  commandCenter_->action = action;
+  const auto refresh = [center = commandCenter_] {
+    center->setAccessibleDescription(center->action ? center->action->toolTip()
+                                                    : QString());
+    center->update();
   };
-  if (action)
-    connect(action, &QAction::changed, commandCenter_, updateDescription);
-  updateDescription();
+  if (action) {
+    connect(action, &QAction::changed, commandCenter_, refresh);
+    connect(action, &QObject::destroyed, commandCenter_, refresh);
+  }
+  refresh();
 }
 
 QSize TitleBar::sizeHint() const {

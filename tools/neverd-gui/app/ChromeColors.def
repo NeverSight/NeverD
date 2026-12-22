@@ -47,46 +47,39 @@ NEVERD_CHROME_COLOR(DisabledText, "#A0A0A0", "#6E6E6E", "#7F7F7F", "#A5A5A5")
 
 // The colors of the workbench icons, one solid color per icon, named for the
 // IconSet.def group whose icons take it.  An icon draws its glyph in
-// currentColor and the icon engine fills it with the role of its group.  Roles
-// of one kind share a color, except for the quieter diagnostic ink below.
-// Each color holds its contrast on every surface an icon rests
-// on in its theme.  On the resting surfaces (windows, toolbars, menus, lists,
-// tabs) that is 4:1 on Light, 5.8:1 on Dark and 7:1 on the high contrast
-// themes; on the hover, selected and checked fills, 3.1:1 on Light, 4.2:1 on
-// Dark and 5.5:1 or more on the high contrast themes.  The colors of a theme
-// weigh the same to the eye: each is solved in OKLCH to one lightness corrected
-// for the Helmholtz-Kohlrausch effect (L** of Fairchild and Pirrotta), because
-// one OKLab lightness leaves a saturated blue or red looking lighter than a
-// teal or amber.  No hue lies beyond blue: violet and lavender read as another
-// product's style.
+// currentColor and the icon engine fills it with the role of its group.
+// Related commands keep one hue, including Back, Copy, Save and Zoom.
+// Keep ordinary command colors close in perceived lightness instead of
+// turning them gray. Leave the stronger amber for actual warnings.
+// Resting contrast: 4:1 light, 5.8:1 dark, 7:1 high contrast. On hover,
+// selection and checked fills: 3.1:1, 4.2:1 and 5.5:1 respectively.
 // IconForeground is Visual Studio Code's icon.foreground, for an icon that no
 // group colors.
 NEVERD_CHROME_COLOR(IconForeground, "#424242", "#C5C5C5", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(IconFile, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
-NEVERD_CHROME_COLOR(IconTransform, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
-NEVERD_CHROME_COLOR(IconNavigation, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
-NEVERD_CHROME_COLOR(IconView, "#0C6ABB", "#74B6FF", "#004E8F", "#BCDBFF")
-NEVERD_CHROME_COLOR(IconSearch, "#AA5200", "#FC9B56", "#803C00", "#FFD0B3")
-NEVERD_CHROME_COLOR(IconList, "#008270", "#43CEB4", "#006052", "#73EAD1")
-NEVERD_CHROME_COLOR(IconEdit, "#278031", "#7DCB80", "#005F15", "#9FE7A0")
-NEVERD_CHROME_COLOR(IconAnalysis, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
-NEVERD_CHROME_COLOR(IconLibrary, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
-NEVERD_CHROME_COLOR(IconSettings, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
+NEVERD_CHROME_COLOR(IconFile, "#186983", "#7FC8E4", "#6D5000", "#F8D375")
+NEVERD_CHROME_COLOR(IconTransform, "#795920", "#D8B683", "#6D5000", "#F8D375")
+NEVERD_CHROME_COLOR(IconNavigation, "#23629B", "#85C1FD", "#004E8F", "#BCDBFF")
+NEVERD_CHROME_COLOR(IconView, "#276398", "#89C1F9", "#004E8F", "#BCDBFF")
+NEVERD_CHROME_COLOR(IconSearch, "#8B4D13", "#EBAC7D", "#803C00", "#FFD0B3")
+NEVERD_CHROME_COLOR(IconList, "#0A6B5D", "#79CAB9", "#006052", "#73EAD1")
+NEVERD_CHROME_COLOR(IconEdit, "#336A44", "#90C89E", "#005F15", "#9FE7A0")
+NEVERD_CHROME_COLOR(IconAnalysis, "#924643", "#F5A49F", "#8F091A", "#FFCFC9")
+NEVERD_CHROME_COLOR(IconLibrary, "#236670", "#7CC6D2", "#005B73", "#6DE2FF")
+NEVERD_CHROME_COLOR(IconSettings, "#25668B", "#8CC4E8", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconWarning, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
-// Errors also color whole lines in Output and Harness. Share the final
-// ink, not the stronger red used by analysis and removal commands.
+// Long diagnostics in Output and Harness stay quieter than a stop or removal.
 NEVERD_CHROME_COLOR(IconError, "#904546", "#DBA49F", "#8F091A", "#FFCFC9")
 
 // Keep the persistent Functions column quiet. Other row icons stand out
 // beside it but stay below the text. Selection preserves the hue; high
 // contrast uses the full color of the row's group.
 NEVERD_CHROME_COLOR(RowIconList, "#49786F", "#7BA9A0", "#006052", "#73EAD1")
-NEVERD_CHROME_COLOR(RowIconNavigation, "#22669F", "#82BAF2", "#004E8F",
+NEVERD_CHROME_COLOR(RowIconNavigation, "#336693", "#86B1DA", "#004E8F",
                     "#BCDBFF")
-NEVERD_CHROME_COLOR(RowIconLibrary, "#026D83", "#7DC5DC", "#005B73", "#6DE2FF")
-NEVERD_CHROME_COLOR(RowIconSearch, "#994F1F", "#EFA979", "#803C00", "#FFD0B3")
-NEVERD_CHROME_COLOR(RowIconEdit, "#3D7134", "#93C987", "#005F15", "#9FE7A0")
-NEVERD_CHROME_COLOR(RowIconTransform, "#856111", "#E1B467", "#6D5000",
+NEVERD_CHROME_COLOR(RowIconLibrary, "#366B74", "#83AFBB", "#005B73", "#6DE2FF")
+NEVERD_CHROME_COLOR(RowIconSearch, "#8C532B", "#D59E7F", "#803C00", "#FFD0B3")
+NEVERD_CHROME_COLOR(RowIconEdit, "#4E704C", "#8FB28D", "#005F15", "#9FE7A0")
+NEVERD_CHROME_COLOR(RowIconTransform, "#7D6637", "#C0A97E", "#6D5000",
                     "#F8D375")
 
 // Workbench surfaces.
@@ -153,13 +146,16 @@ NEVERD_CHROME_COLOR(WindowCloseHover, "#F1DFDF", "#50393E", "#902A3D",
 NEVERD_CHROME_COLOR(WindowClosePressed, "#E9CBCD", "#684249", "#711E30",
                     "#E99B9E")
 NEVERD_CHROME_COLOR(WindowCloseText, "#853544", "#FFC7C6", "#FFFFFF", "#2A0E13")
-NEVERD_CHROME_COLOR(CommandCenter, "#E7E7E7", "#383838", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(CommandCenterBorder, "#CDCDCD", "#4D4D4D", "#0F4A85",
+NEVERD_CHROME_COLOR(CommandCenter, "#E5E5E6", "#3B3B3C", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(CommandCenterBorder, "#00000000", "#00000000", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(CommandCenterHover, "#E0E0E0", "#3E3E3E", "#FFFFFF",
+NEVERD_CHROME_COLOR(CommandCenterHover, "#DCDCDD", "#444445", "#FFFFFF",
                     "#000000")
-NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#B9B9B9", "#5D5D5D", "#006BBD",
+NEVERD_CHROME_COLOR(CommandCenterHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
+// Key hints are not buttons. Only the contrast themes outline them.
+NEVERD_CHROME_COLOR(KeyHint, "#0D000000", "#14FFFFFF", "#00000000", "#00000000")
+NEVERD_CHROME_COLOR(KeyHintBorder, "#00000000", "#00000000", "#0F4A85", "#6FC3DF")
 // Under Wayland GNOME draws no shadow for such a window, so it draws its own:
 // a hairline at its visible edge over a shadow that fades outward (#AARRGGBB).
 NEVERD_CHROME_COLOR(WindowEdge, "#38000000", "#B3000000", "#0F4A85", "#6FC3DF")
@@ -207,7 +203,7 @@ NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#1C1C1D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(FieldHover, "#7F8389", "#606063", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(FieldFocus, "#426F94", "#739FC0", "#006BBD", "#F38518")
+NEVERD_CHROME_COLOR(FieldFocus, "#646669", "#858688", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
 // button gray at 40%, as Visual Studio Code fades a disabled button whole and

@@ -291,6 +291,8 @@ NEVERD_ICON("patched_bytes", Transform, "Codicons: diff-multiple")
 NEVERD_ICON("app", Brand, "NeverD: the NeverD logo")
 
 // Tones that differ from the group's.
+// Starting work is not a warning. Keep rose for stopping and removing.
+NEVERD_ICON_TONE("analyze", View)
 NEVERD_ICON_TONE("function_create", Edit)
 NEVERD_ICON_TONE("function_edit", Edit)
 NEVERD_ICON_TONE("function_delete", Analysis)

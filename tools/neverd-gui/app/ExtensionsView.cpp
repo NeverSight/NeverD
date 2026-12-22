@@ -100,7 +100,7 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
   list_->setIconSize(QSize(side, side));
   list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   list_->setItemDelegate(new SecondaryTextDelegate(
-      std::nullopt, list_, SecondaryTextDelegate::SelectedHint::FullContrast,
+      std::nullopt, list_, SecondaryTextDelegate::Hint::FullContrast,
       SecondaryTextDelegate::Priority::Title));
   activateOnReturn(*list_);
   leftLayout->addWidget(list_, 1);

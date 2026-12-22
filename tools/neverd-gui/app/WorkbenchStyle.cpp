@@ -726,6 +726,21 @@ QRect iconButtonFaceRect(const QRect &target, int side) {
                size.width(), size.height());
 }
 
+QSize keyHintSize(const QFontMetrics &metrics, const QString &keys) {
+  namespace config = ::neverd::limits::gui_config;
+  return {metrics.horizontalAdvance(keys) + 2 * config::kKeyHintInset,
+          metrics.height() + 2 * config::kKeyHintVerticalInset};
+}
+
+void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
+                  const QColor &ink) {
+  DeviceBox face{chrome("KeyHint"), chrome("KeyHintBorder")};
+  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
+  paintDeviceBox(painter, bounds, face);
+  painter.setPen(ink);
+  painter.drawText(bounds, Qt::AlignCenter, keys);
+}
+
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
                      const QColor &ink) {
   painter.save();

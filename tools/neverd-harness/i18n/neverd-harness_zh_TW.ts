@@ -115,6 +115,10 @@
         <translation>行 %1，欄 %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>搜尋目前檔案的變更</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>暫存此區塊</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>編輯檔案</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>第 %1 行</translation>
     </message>
     <message>
         <source>New file</source>

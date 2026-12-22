@@ -10,6 +10,11 @@ namespace neverd::gui {
 /// Inset the paint and focus outline without shrinking the button.
 QRect iconButtonFaceRect(const QRect &target, int side);
 
+/// Non-interactive native shortcuts in the command palette and shortcut list.
+QSize keyHintSize(const QFontMetrics &metrics, const QString &keys);
+void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
+                  const QColor &ink);
+
 /// The same magnifier leads the command center and list filters.
 void paintSearchLens(QPainter &painter, qreal left, qreal middle,
                      const QColor &ink);

@@ -57,7 +57,7 @@ states").
 | `Input` | `#303031` | `#FFFFFF` | Output command line and progress track |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
 | `TextField` | `#1C1C1D` | `#FFFFFF` | Typing surface, unchanged under focus |
-| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#606063`, `#739FC0` | `#C4C9CE`, `#7F8389`, `#426F94` | Form field edges at rest, hovered and focused |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#606063`, `#858688` | `#C4C9CE`, `#7F8389`, `#646669` | Form field edges at rest, hovered and focused |
 | `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
@@ -99,7 +99,7 @@ In logical pixels, which Qt scales for the screen.
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
 | Keyboard focus frame | 1 pixel with corners of 2; 1 off a push button's face; 2 around a check box's box and label | `kWorkbenchStyleFocusFrameWidth` and its neighbors |
-| Title bar | 36 high; window controls 36 wide; the command center 22 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
+| Title bar | 36 high; window controls 36 wide; the command center 24 high and 38% of the bar, between 120 and 600 | `kTitleBarHeight` and its neighbors |
 | Menu | Inset 4; items padded 8 before, 24 after, 4 above and below; icon 4 in from the start, check mark 16 in the trailing slot; submenu chevron 10; separators 6 in from the sides; shortcut and chevron at 70% until highlighted | `kWorkbenchStyleMenuItemPaddingLeft` and its neighbors; `theme.qss` |
 | Tab | Padding 10 by 5; no horizontal underline | `kWorkbenchStyleTabPadding` |
 | List | Items padded 1 above and below, none at the sides; headings padded 3 by 6; a quick filter 4 below its list | `theme.qss`; `kChooserViewFilterMargins` |
@@ -155,10 +155,11 @@ In logical pixels, which Qt scales for the screen.
   grid; operand formats outlined from JetBrains Mono NL; custom controls, quick
   start glyphs and the logo NeverD's. Each Codicon and outlined glyph takes
   one solid color for its group of commands from the `Icon...` roles of
-  `ChromeColors.def`, set for every theme: amber for files and
-  transformations, blue for navigation and views, orange for search, teal for
-  lists and windows, green for edit, red for analysis, cyan for the library
-  and settings. No color is violet or lavender ("Icon family"). `IconSet.def`
+  `ChromeColors.def`. On Light+ and Dark+, use cyan-blue for files,
+  blue for navigation and views, teal for lists, green for edits and
+  apricot for search. Keep removals and warnings distinct. Use the
+  stronger inks in high contrast. No violet or lavender for workbench
+  commands ("Icon family"). `IconSet.def`
   records every icon, whose it is and its group.
   A command that varies another keeps its icon and marks the difference;
   judge a draft on the dark menu first ("Icon family").
@@ -275,6 +276,10 @@ judge each change in the real window.
   row family. In standard themes give these strokes more
   contrast than the function cubes and less than names; in high contrast
   use the row group's full tone. Check both resting and selected rows.
+  Navigation, search and library row inks double as PE, ELF and DEX/WASM
+  badge text. Check `recentFileBadgesStayDistinctOnSelection` on the
+  list, hover and selection too. The 3:1 icon check alone misses faded
+  text on a light selection; small text needs 4.5:1.
   Use `icon()` for commands, tabs, library functions, thunks and entry
   points. Let `ChooserMetadata` put addresses, segment labels, lengths and
   ordinals behind names in emphasis, without dimming selected text.
@@ -394,6 +399,10 @@ judge each change in the real window.
   and at least as wide (`TitleBar::clickedCommandCenter`), as in Visual Studio
   Code. Its key and menu item keep opening it over the pane its commands act
   on; focus mode, whose caption has no command center, relies on that.
+  Without a file, name the action, not the application. Center the lens
+  and filename together. Show the action's native shortcut only in spare
+  trailing space. Rebind it, clear it, mirror the title and try a long
+  filename. The hint must never cause an extra character to disappear.
 - Draw every glyph from `IconSet.def`. Arrows are its chevrons; message boxes,
   file dialogs and their tool buttons take its icons through
   `WorkbenchStyle::standardIcon` and `fileIcons()`, not the platform icon
@@ -442,8 +451,9 @@ judge each change in the real window.
 - Keep the signature elements. The toolbar's colored icons stay: the user
   rejected all-gray icons as lifeless, and found Codicons in one neutral color
   monotonous too, asking for solid colors suited to each theme ("Icon
-  family"). Refine spacing, weight, and states around them instead of
-  recoloring them.
+  family"). Keep the hue consistent between menus, tools and tabs.
+  Compare an enabled toolbar with the same window empty. Disabled controls
+  should be dimmer; ordinary actions must not look disabled.
 
 Use Visual Studio Code as a reference for technique, not as a palette to copy
 wholesale. The installed build keeps its themes in
@@ -780,6 +790,8 @@ rules below do, not from taste.
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
 - Frame keyboard focus around the whole control in the `Focus` color. Input
   fields change their own edge to `FieldFocus` instead of adding a frame.
+  Use a neutral edge, not an accent stripe, in standard themes. Verify
+  3:1 against the input and preserve high-contrast focus colors.
   `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
   button's face, a check box's or radio button's box with its label, a tab,
   a dock's tab. A push button keeps a line of the surface it stands on between
@@ -1183,10 +1195,17 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   slot to Cancel or Retry during a read. Check both a dock and a nested
   jump dialog, including clearing a zero-match filter. Size Jump to segment
   from its eight sections, not the width of the function list.
-- In the command palette, let Up and Down move the selection without taking
-  focus from the query. Use the selected action's own status tip and a quiet
-  position count. Search translated and source names and both native and
-  portable keys. Do not change shortcut routing or command ownership.
+- In the command palette and Shortcuts, page through visible results
+  without moving the text caret. Up and Down wrap in the palette. Leave
+  modified selection keys to the field. Keep native key labels compact,
+  non-interactive and distinct from a button. Drop the key before eliding
+  a command name in the palette; keep the key column in shortcut help.
+  Polish the view before it can cache the first row. Open on whole rows,
+  including at large type. Compare the row height before the first query,
+  after filtering and after clearing it. Do not resize on filtering.
+  Use the selected action's own status tip and a quiet position count.
+  Search translated and source names and both native and portable keys.
+  Do not change shortcut routing or command ownership.
 - Bound the File menu by eliding **display** paths on the left, escaping
   mnemonics after elision and keeping the full path available on hover.
   The original path belongs in action data, never reconstructed from text.
@@ -1425,7 +1444,7 @@ replacement and deletion with Cancel as the default.
   toolbar labels as a group before moving commands into the overflow menu.
   Widen it again to check the translated labels return.
   Check an imported group, the built-in rows, a long title, Return and RTL.
-  Jump addresses and shortcut hints keep their space. Use `SecondaryText`
+  Jump addresses keep their space. A shortcut hint yields to the name. Use `SecondaryText`
   for descriptions, not a fixed opacity on the foreground: 60% text on
   white falls to 3.5:1 in Light+ and 4:1 in Light High Contrast.
 - Jump anywhere must preview what Return would use: an explicit selection,
@@ -1619,14 +1638,23 @@ under the current theme. The copies are byte for byte upstream's, and
 `resources/icons/README.md` names the release and its hashes. The license
 ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
 
-The colors are the `Icon...` roles of `ChromeColors.def`: one solid color per
-group and theme, one for groups that share a kind (a warning is the files'
-amber), and `NEVERD_ICON_TONE` in `IconSet.def` for
-icons that take another group's color (an addition green, a removal
-red, a message its severity's). Each theme's colors are solved in OKLCH to one
-perceived lightness, corrected for the Helmholtz-Kohlrausch effect, so that no
-saturated blue or red outweighs a teal or an amber, and each holds its
-contrast on every surface it rests on: 4:1 on Light, 5.8:1 on Dark and 7:1 on
+Use `Icon...` roles in `ChromeColors.def`. Assign exceptions once with
+`NEVERD_ICON_TONE` in `IconSet.def`. On 2026-12-22 the user rejected both
+a scatter of bright colors and a strip of gray-white controls. Back and
+Forward keep navigation blue. Open and Save share the file tone, Copy and
+Refresh use edit green, and the Zoom family shares the settings tone.
+Do not assign `IconForeground` to a known command to quiet it. Leave the
+neutral fallback for unclassified art. Keep file types distinguishable in
+the Harness tree, tabs and pickers. In standard themes an ordinary folder
+must not look like a warning. Reserve rose for stopping or removing, not
+for the action that starts work.
+
+In the standard themes, lower chroma in OKLCH rather than fading strokes.
+Use similar perceived lightness for the colored commands. In a dense list,
+keep a repeated symbol a step quieter than the corresponding command without
+changing its meaning. Keep language glyphs distinguishable. Check thin stems
+on the actual fill, including hover and selection. Minimum contrast for
+command icons: 4:1 on Light, 5.8:1 on Dark and 7:1 on
 the high contrast themes on windows, toolbars, menus, lists and tabs, and 3.1:1,
 4.2:1 and 5.5:1 on hover, selected and checked fills. Judge a change of color on
 all four themes in a capture, the dark menu first, not by its hex value.
@@ -2261,6 +2289,18 @@ the workbench.
   rows. Track the path **and** the side of the index; if that row vanishes,
   do not redirect Enter to its neighbour. Reveal the row on a selection
   change or reflow, not on every scroll. Test a jump past uncreated rows.
+- In the editor, preview a line or range by moving the viewport only.
+  Preserve an existing selection, even a backwards one. Restore both axes
+  on Escape or invalid input. Click into the source during preview: keep
+  the clicked position. Recheck the band after resizing with wrap on,
+  at large type and in high contrast. Record only confirmed jumps.
+- Distinguish files above a diff from blocks within it. Derive a searchable
+  block list from the reviewed rows, not a fresh Git command. Skip context
+  and missing-newline markers. Label a search hit with the matched side
+  and its line number. Pair the small +/− with Before/After so color is
+  optional. Jump to the exact row, not the header of the block. In a clean
+  working file show a read-only peek. Never project a stale diff on edits.
+  Check Escape, no matches, filtered staging and read-only history.
 - Keep file arrows in place when an action disappears or the counter
   changes digit count. Stay within the filtered side or the selected
   commit. Keep hunk navigation separate. In a narrow strip, offer a
@@ -2830,7 +2870,7 @@ dense tool window; a window that holds a conversation takes these instead
   document. Open a configured advisor, Tab back and forth to the model,
   then confirm that a click does not pull the scroll position back.
 - Use the workbench icon roles, not hand-picked RGBs. Navigation blue
-  marks activity, amber file ink identifies a draft and teal list ink
+  marks activity, warm `IconTransform` ink identifies a draft and teal list ink
   marks a result or copy confirmation. Keep
   Save and Send on the same scale, including hover and press. Preserve
   both high-contrast surface/ink pairs and edges. Mirror the menu content

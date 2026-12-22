@@ -3275,6 +3275,65 @@ private slots:
     dialog->reject();
   }
 
+  void commandFiltersNavigateWithoutMovingTheCaret() {
+    Workbench bench;
+    if (auto *center =
+            bench.window->findChild<QAbstractButton *>("commandCenter"))
+      QCOMPARE(center->text(), QStringLiteral("Command palette"));
+    bench.action(ActionId::OptionsPalette)->trigger();
+    QPointer<QDialog> palette = visibleDialog("commandPalette");
+    QVERIFY(palette);
+    auto *filter = palette->findChild<QLineEdit *>();
+    auto *commands = palette->findChild<QListWidget *>();
+    QVERIFY(filter && commands && commands->count() > 2);
+    QTRY_VERIFY(filter->hasFocus());
+    const int row = commands->visualItemRect(commands->item(0)).height();
+    QVERIFY(row > 0);
+    QCOMPARE(commands->visualItemRect(commands->item(1)).top(), row);
+    QCOMPARE(commands->viewport()->height() % row, 0);
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(commands->currentRow(), commands->count() - 1);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QCOMPARE(commands->currentRow(), 0);
+    QTest::keyClick(filter, Qt::Key_PageDown);
+    QVERIFY(commands->currentRow() > 1);
+    QTest::keyClick(filter, Qt::Key_PageUp);
+    QCOMPARE(commands->currentRow(), 0);
+    QVERIFY(filter->hasFocus());
+    palette->reject();
+    QTRY_VERIFY(!palette);
+
+    bench.action(ActionId::OptionsShortcuts)->trigger();
+    QPointer<QDialog> dialog = visibleDialog("shortcutsDialog");
+    QVERIFY(dialog);
+    filter = dialog->findChild<QLineEdit *>("shortcutsFilter");
+    auto *tree = dialog->findChild<QTreeWidget *>("shortcutsList");
+    QVERIFY(filter && tree);
+    QTRY_VERIFY(filter->hasFocus());
+    const int initial = tree->visualItemRect(tree->currentItem()).height();
+    QVERIFY(initial > 0);
+    QCOMPARE(tree->viewport()->height() % initial, 0);
+    filter->setText("Ctrl+E");
+    filter->setCursorPosition(2);
+    const auto *first = tree->currentItem();
+    QVERIFY(first && !first->isHidden());
+    QCOMPARE(tree->visualItemRect(first).height(), initial);
+    QTest::keyClick(filter, Qt::Key_Down);
+    QVERIFY(tree->currentItem() && tree->currentItem() != first);
+    QVERIFY(!tree->currentItem()->isHidden());
+    QCOMPARE(filter->cursorPosition(), 2);
+    QTest::keyClick(filter, Qt::Key_Up);
+    QCOMPARE(tree->currentItem(), first);
+    filter->setText("never-match-a-shortcut");
+    QTest::keyClick(filter, Qt::Key_PageDown);
+    QVERIFY(!tree->currentItem());
+    filter->clear();
+    QTest::keyClick(filter, Qt::Key_PageDown);
+    QVERIFY(tree->indexOfTopLevelItem(tree->currentItem()) > 1);
+    QVERIFY(filter->hasFocus());
+    dialog->reject();
+  }
+
   void commandPaletteUsesListSelection_data() {
     QTest::addColumn<bool>("dark");
     QTest::newRow("dark") << true;

@@ -111,6 +111,8 @@ Los comandos siguen de forma predeterminada el esquema clásico de IDA más F5, 
 | Ctrl+W | Guardar el proyecto |
 | Ctrl+Shift+P | Paleta de comandos |
 
+El centro de comandos muestra «Paleta de comandos» hasta que se abre un archivo. Después muestra su nombre y, si hay espacio, el atajo de teclado. En la paleta y en la lista de atajos, use ↑, ↓, **Re Pág** y **Av Pág** para recorrer los resultados sin salir del campo de búsqueda.
+
 `;` y `/` abren el mismo editor de comentarios. En un cuadro de diálogo, Return pulsa el botón predeterminado, normalmente **OK**, como en IDA y en Windows. **Editar → Copiar** (Ctrl+C) copia la selección de la ventana enfocada y, en una ventana de desensamblado o de código sin selección, la palabra bajo el cursor. **Editar → Exportar datos** (Shift+E) exporta los elementos seleccionados o los bytes de la vista hexadecimal como texto hexadecimal, una cadena C o arrays de C. `scripts/compare_gui_with_ida.py --ida <installation>` comprueba la tabla de atajos contra una instalación de IDA.
 
 ## Carga de un archivo nuevo

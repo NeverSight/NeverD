@@ -606,7 +606,7 @@ macOS, except for tab cycling and the location shortcuts below).
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches open files, known Git changes and listed paths. Press it again to move down the results. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
-| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** previews `42`, `42:7` or `42-48` as you type. **Enter** jumps there. **Esc** restores the view and keeps the selection. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
@@ -695,6 +695,14 @@ files on the same side of the filter. In history, the list stays within
 the chosen commit. There is no file counter for a single file or a
 comparison with a pinned revision. On narrow screens use the counter or
 the shortcuts instead of the arrows.
+
+To find a change **within** the file, click the outline button in the
+status bar or press **Ctrl+Shift+J** (**⇧⌘J** on macOS). The list shows
+one row per change block. Type part of an added or removed line to find
+that edit. A match shows **Before** (−) or **After** (+) and the line
+number on that side. Unchanged lines do not match. **Enter** jumps in
+the diff or opens a read-only preview in the clean file. **Esc** closes the
+list without moving. Searching does not run Git or stage anything.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
