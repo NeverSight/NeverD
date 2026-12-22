@@ -26,6 +26,9 @@
 #include <QTimer>
 #include <QUuid>
 #include <algorithm>
+#include <cstddef>
+#include <nlohmann/json.hpp>
+#include <string>
 #include <utility>
 
 namespace neverd::harness {
@@ -418,6 +421,46 @@ bool conflictsWithLine(QStringView draft, QStringView next, QStringView suffix,
   // A spacing edit may preserve every digit. Other changes need an
   // explicit confirmation, not a guess based on the user's language.
   return next.toString().remove(u' ') != suffix.toString().remove(u' ');
+}
+
+// A length stop may split a literal, escape or number. Use the same JSON
+// grammar as the final check, without building a DOM. Only a failure at
+// end-of-input can still be repaired by appending more bytes.
+class JsonCut final : public nlohmann::json_sax<plugin::Json> {
+  using Json = plugin::Json;
+
+public:
+  std::size_t ErrorAt = 0;
+  bool null() override { return true; }
+  bool boolean(bool) override { return true; }
+  bool number_integer(Json::number_integer_t) override { return true; }
+  bool number_unsigned(Json::number_unsigned_t) override { return true; }
+  bool number_float(Json::number_float_t, const Json::string_t &) override {
+    return true;
+  }
+  bool string(Json::string_t &) override { return true; }
+  bool binary(Json::binary_t &) override { return true; }
+  bool start_object(std::size_t) override { return true; }
+  bool key(Json::string_t &) override { return true; }
+  bool end_object() override { return true; }
+  bool start_array(std::size_t) override { return true; }
+  bool end_array() override { return true; }
+  bool parse_error(std::size_t at, const std::string &,
+                   const Json::exception &) override {
+    ErrorAt = at;
+    return false;
+  }
+};
+
+bool acceptsJsonCut(const QString &text, bool limited) {
+  const auto bytes = text.toUtf8();
+  if (bytes.contains('\0'))
+    return false;
+  if (!limited)
+    return plugin::Json::accept(bytes.begin(), bytes.end());
+  JsonCut cut;
+  return plugin::Json::sax_parse(bytes.begin(), bytes.end(), &cut) ||
+         cut.ErrorAt > static_cast<std::size_t>(bytes.size());
 }
 
 // A text continuation may restart the whole draft or replay its final
@@ -1900,7 +1943,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   // echo if we include it as an anchor. Re-ask the original question
   // without showing the draft, within the same tool-free follow-up.
   constexpr auto size = model_limits::kContinuationTailCharacters;
-  const QStringView draft(ContinuationPrefix);
+  const QStringView draft(continuationDraft());
   const bool shortLine = draft.size() <= size;
   ReissuingWord = Profile.deepSeekFamily() && shortLine && !draft.isEmpty() &&
                   !Delivery.active() && !structured() &&
@@ -1932,7 +1975,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         "user", "The previous reply reached the output limit. Reason briefly "
                 "and give a shorter reply in plain text."));
   } else if (!ReissuingWord) {
-    input.append(ProviderCodec::message("assistant", ContinuationPrefix));
+    input.append(ProviderCodec::message("assistant", continuationDraft()));
     // The tail locates the join; it is not the whole task. In long chats
     // a model can finish a list but omit or paraphrase a requested ending.
     QString resume = "Continue exactly where the text stopped. ";
@@ -1987,6 +2030,9 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     if (Format == TextFormat::Json)
       resume += "Complete the original JSON document. Keep the exact element "
                 "order, delimiters and nesting. No Markdown. ";
+    if (!JsonRestart.isEmpty())
+      resume += "The assistant message is the current JSON cursor. Do not "
+                "restart the document. Finish the requested nesting. ";
     // Preserve a complete Markdown heading as a section anchor.
     const bool literal =
         (shortLine && (draft.endsWith(u'\n') || draft.endsWith(u'\r')) &&
@@ -2481,37 +2527,64 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   PairedFrom = groups.size();
   return minimal;
 }
+// Only a bare, exact replay of the whole public cursor can be a restart.
+// An explicit marker is literal, and a lone opening bracket proves nothing.
+// Keep both readings until the closing delimiters distinguish them.
+bool HarnessLoop::jsonRestart(QStringView suffix, qsizetype skip) const {
+  return !JsonRestart.isEmpty() ||
+         (!skip && !RequestedOverlap && !RetryingStructure &&
+          QStringView(ContinuationPrefix).trimmed().size() > 1 &&
+          suffix.startsWith(ContinuationPrefix));
+}
+
 bool HarnessLoop::ambiguousJoin(QStringView reply, qsizetype skip) const {
   if (!structured())
     return false;
   if (RequestedOverlap)
     return skip < RequestedOverlap;
   // E.g. a missing comma turns 41 and 42 into 4142, still valid JSON.
-  return (skip < reply.size() && ContinuationPrefix.back().isDigit() &&
+  return (skip < reply.size() && continuationDraft().back().isDigit() &&
           reply.at(skip).isDigit()) ||
          JoinMarker.startsWith(reply);
 }
 
 bool HarnessLoop::continueText(const ModelTurn &turn) {
-  if (TextFollowups >= model_limits::kMaxTextFollowups ||
-      Budget->LimitReached ||
+  const bool room =
+      TextFollowups < model_limits::kMaxTextFollowups && !Budget->LimitReached;
+  const bool json = Format == TextFormat::Json && !Delivery.active();
+  if ((!room && !json) ||
       (!turn.Text.isEmpty() && !turn.Text.startsWith(StreamedText)))
     return false;
   if (turn.Text.size() > StreamedText.size())
     appendText(turn.Text.mid(StreamedText.size()));
   // A delta-only cutoff is also a usable draft. Never spend another
   // request on a replay of the prefix, a heading or whitespace alone.
-  const auto skip = replayLength(ContinuationPrefix, StreamedText,
+  const auto skip = replayLength(continuationDraft(), StreamedText,
                                  RequestedOverlap, JoinMarker);
   const auto suffix = QStringView(StreamedText).mid(skip);
   if (MatchingLength || suffix.trimmed().isEmpty() ||
       ambiguousJoin(StreamedText, skip))
     return false;
-  if (structured() && !Delivery.active())
-    emit textDelta(suffix.toString());
-  ContinuationPrefix += suffix;
+  const bool restart = json && jsonRestart(suffix, skip);
+  if (json) {
+    const auto next = (restart ? JsonRestart : ContinuationPrefix) + suffix;
+    if (!acceptsJsonCut(next, true) &&
+        !(restart && acceptsJsonCut(ContinuationPrefix + next, true))) {
+      retryStructure();
+      return true;
+    }
+    if (restart)
+      JsonRestart = next;
+  }
+  if (!room)
+    return false;
+  if (!restart) {
+    if (structured() && !Delivery.active())
+      emit textDelta(suffix.toString());
+    ContinuationPrefix += suffix;
+  }
   StreamedText.clear();
-  // Once public text advances, continue that draft, not the operation
+  // Once the cursor advances, continue that draft, not the operation
   // which produced it (blank recovery or the smaller post-overflow input).
   RecoveringOverflow = RetryingEmpty = RequestedShorterReply = false;
   JoinMarker.clear();
@@ -2525,6 +2598,25 @@ bool HarnessLoop::continueText(const ModelTurn &turn) {
           {{"kind", "output_limit_continue_text"}, {"attempt", TextFollowups}}))
     QTimer::singleShot(0, this, &HarnessLoop::next);
   return true;
+}
+
+void HarnessLoop::retryStructure() {
+  JsonRestart.clear();
+  StreamedText.clear();
+  if (!RetryingStructure && TextFollowups < model_limits::kMaxTextFollowups &&
+      !Budget->LimitReached) {
+    RetryingStructure = true;
+    ++TextFollowups;
+    if (audit(
+            {{"kind", "structured_suffix_retry"}, {"attempt", TextFollowups}}))
+      QTimer::singleShot(0, this, &HarnessLoop::next);
+  } else {
+    StopReason = Format == TextFormat::Json ? "invalid_json" : "ambiguous_csv";
+    complete({},
+             tr("The continuation could not be verified. The earlier "
+                "draft was kept."),
+             true, ContinuationPrefix);
+  }
 }
 
 bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
@@ -2689,8 +2781,8 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
       return false;
     }
   }
-  const auto skip =
-      replayLength(ContinuationPrefix, turn.Text, RequestedOverlap, JoinMarker);
+  const auto skip = replayLength(continuationDraft(), turn.Text,
+                                 RequestedOverlap, JoinMarker);
   const auto suffix = QStringView(turn.Text).mid(skip);
   if (turn.OutputLimited || !turn.TextOnly || suffix.trimmed().isEmpty()) {
     // A shorter retry can end with public prose and an incomplete call.
@@ -2700,33 +2792,28 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     finishOutputLimit(show ? turn.Text : QString{}, turn.TextOnly);
     return false;
   }
-  const bool ambiguous = ambiguousJoin(turn.Text, skip);
-  turn.Text.replace(0, skip, ContinuationPrefix);
-  if (structured()) {
-    // A successful terminal event says nothing about a document spanning
-    // two responses. Never invent a missing comma or delete a value.
-    const auto bytes = turn.Text.toUtf8();
-    if (ambiguous || (!Delivery.active() && Format == TextFormat::Json &&
-                      !plugin::Json::accept(bytes.begin(), bytes.end()))) {
-      StreamedText.clear();
-      if (!RetryingStructure &&
-          TextFollowups < model_limits::kMaxTextFollowups &&
-          !Budget->LimitReached) {
-        RetryingStructure = true;
-        ++TextFollowups;
-        if (audit({{"kind", "structured_suffix_retry"},
-                   {"attempt", TextFollowups}}))
-          QTimer::singleShot(0, this, &HarnessLoop::next);
-      } else {
-        StopReason =
-            Format == TextFormat::Json ? "invalid_json" : "ambiguous_csv";
-        complete({},
-                 tr("The continuation could not be verified. The earlier "
-                    "draft was kept."),
-                 true, ContinuationPrefix);
+  if (ambiguousJoin(turn.Text, skip)) {
+    retryStructure();
+    return false;
+  }
+  if (Format == TextFormat::Json && !Delivery.active()) {
+    // Prefer the literal join: identical starts can be real nested data.
+    // The alternative is model text too, never generated punctuation.
+    const bool restart = jsonRestart(suffix, skip);
+    const auto tail = JsonRestart + suffix;
+    auto joined = ContinuationPrefix + tail;
+    if (!acceptsJsonCut(joined, false)) {
+      if (!restart || !acceptsJsonCut(tail, false)) {
+        retryStructure();
+        return false;
       }
-      return false;
+      joined = tail;
     }
+    turn.Text = std::move(joined);
+  } else {
+    turn.Text.replace(0, skip, ContinuationPrefix);
+  }
+  if (structured()) {
     if (!Delivery.active())
       emit textDelta(turn.Text.mid(ContinuationPrefix.size()));
   }
@@ -3844,7 +3931,8 @@ void HarnessLoop::finishOutputLimit(const QString &text, bool plainText) {
   // Some providers send the last text in the terminal event, not a delta.
   if (text.startsWith(StreamedText) && text.size() > StreamedText.size())
     appendText(text.mid(StreamedText.size()));
-  if (!Delivery.active() && structured() && plainText) {
+  if (!Delivery.active() && structured() && plainText &&
+      JsonRestart.isEmpty()) {
     const auto skip = replayLength(ContinuationPrefix, StreamedText,
                                    RequestedOverlap, JoinMarker);
     if (!ambiguousJoin(StreamedText, skip)) {
@@ -7003,6 +7091,7 @@ bool HarnessLoop::applySteering() {
     RebuiltThinkingReply = false;
     FullChatInput = 0;
     ContinuationPrefix.clear();
+    JsonRestart.clear();
     RequestedOverlap = 0;
     JoinMarker.clear();
     AlternateMarker.clear();

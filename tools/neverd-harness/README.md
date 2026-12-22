@@ -3690,7 +3690,18 @@ draft interrupted. Numbers and fragments of longer words do not qualify.
 
 For DeepSeek chats asking for JSON where the draft begins with an array
 or object, Harness buffers the final suffix and checks the joined JSON
-before reporting success. For both JSON and multiline CSV, adjacent
+before reporting success. At each additional length stop in an undeclared
+JSON reply, a syntax error before the cut rejects the fragment; an unfinished
+token can still continue. If a bare fragment repeats the entire draft with
+more than an opening delimiter, Harness keeps it private. The next request
+uses that cursor once. A complete literal join takes priority (the repetition
+may be a nested value). Only when that fails can the exact restarted document
+itself be used, and it must pass the same complete JSON check. Neither a
+common substring nor a partial match authorizes trimming. A failed repair
+retains only the last public draft. Explicit output contracts still require
+their own checks.
+
+For both JSON and multiline CSV, adjacent
 digits at the join may indicate a lost separator. An invalid document or
 ambiguous join can use one correction within the same three-follow-up
 limit. For a long tail without a repetition request, Harness moves the

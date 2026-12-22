@@ -364,6 +364,13 @@ private:
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;
   bool structured() const { return Format != TextFormat::Plain; }
+  // May be used on the wire, never as a visible or recoverable draft.
+  QString JsonRestart;
+  const QString &continuationDraft() const {
+    return JsonRestart.isEmpty() ? ContinuationPrefix : JsonRestart;
+  }
+  bool jsonRestart(QStringView suffix, qsizetype skip) const;
+  void retryStructure();
   bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;
