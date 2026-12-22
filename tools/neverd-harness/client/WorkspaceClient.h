@@ -34,6 +34,7 @@ class SideChatClient final : public QObject {
   Q_PROPERTY(QVariantList draftContext READ draftContext NOTIFY draftChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
   Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
   Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY runChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
 
@@ -117,6 +118,7 @@ class WorkspaceClient final : public QObject {
       QString credentialStatus READ credentialStatus NOTIFY credentialChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
   Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
+  Q_PROPERTY(QVariantMap expertActivity READ expertActivity NOTIFY runChanged)
   Q_PROPERTY(QVariantList expertTeam READ expertTeam NOTIFY workspaceChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
   Q_PROPERTY(neverd::harness::SideChatClient *sideChat READ sideChat NOTIFY

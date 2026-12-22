@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>Crea diramazione</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Scambi completati: %1 · Messaggi non copiati: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Qui compaiono note, script e rapporti.</translation>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>In attesa di correzione</translation>
+        <translation>Correzione</translation>
     </message>
     <message>
         <source>Accepted</source>

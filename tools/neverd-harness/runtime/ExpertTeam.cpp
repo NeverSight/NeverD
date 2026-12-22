@@ -210,11 +210,25 @@ public:
   ExpertJob(ResearchRuntime &owner, Task task,
             std::shared_ptr<ExpertCheck> check)
       : QObject(&owner), Owner(owner), Work(std::move(task)) {
+    Assignment = Work.Prompt.left(kExpertNoteCharacters);
     Worker.ContextDirectory = owner.ContextDirectory;
     Worker.SessionId = owner.SessionId;
     Worker.Budget = std::make_shared<RunBudget>();
     connect(&Worker, &ResearchRuntime::artifactsChanged, &owner,
             &ResearchRuntime::artifactsChanged);
+    // A stream of deltas should not rewrite the inbox, rebuild the roster,
+    // or consume one UI update per worker per token. Coalesce at the same
+    // cadence as public output-rate samples across this conversation.
+    connect(&Worker, &ResearchRuntime::changed, &owner, [&owner] {
+      if (owner.ExpertRefreshPending)
+        return;
+      owner.ExpertRefreshPending = true;
+      QTimer::singleShot(model_limits::kOutputRateSampleMs, &owner, [&owner] {
+        owner.ExpertRefreshPending = false;
+        if (owner.hasExperts())
+          emit owner.expertProgress();
+      });
+    });
     Total.start();
     Entry = {{"task_name", Work.Name},
              {"started_at_ms", QDateTime::currentMSecsSinceEpoch()},
@@ -312,6 +326,7 @@ public:
   ResearchRuntime &Owner;
   ResearchRuntime Worker;
   Task Work;
+  QString Assignment;
   QJsonObject Entry;
   bool Stopped = false;
 
@@ -418,6 +433,32 @@ private:
     emit Owner.expertChanged();
   }
 };
+
+QVariantMap ResearchRuntime::expertActivity() const {
+  // Only the desktop needs this volatile projection. Do not persist drafts
+  // of a worker's answer or forward streaming content to a parent model.
+  QVariantMap result;
+  for (const auto *job : Experts) {
+    const auto &worker = job->Worker;
+    QVariantMap live{{"assignment", job->Assignment}};
+    if (worker.Running && !worker.Nodes.isEmpty()) {
+      // Background jobs are leaves. Their single model client can be quiet
+      // while a different expert or the foreground streams at full speed.
+      const auto *loop = worker.Nodes.cbegin().value();
+      const auto &client = loop->modelClient();
+      live["activity"] = loop->activity();
+      live["tokens"] = worker.Budget->Tokens;
+      live["estimated"] = worker.Budget->Estimated;
+      live["lastActivityAtMs"] =
+          qMax(worker.LastActivityAtMs, client.lastProgressAtMs());
+      live["quietAfterMs"] = kQuietRunMs;
+      if (client.running())
+        live["modelOutputAtMs"] = client.lastProgressAtMs();
+    }
+    result.insert(job->Entry["job_id"].toString(), live);
+  }
+  return result;
+}
 
 bool ResearchRuntime::enqueueExpert(ExpertJob *job, QString &error) {
   if (!recordExpert(job->Entry, error)) {

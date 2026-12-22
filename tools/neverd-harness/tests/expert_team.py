@@ -117,6 +117,21 @@ def asynchronous(workspace, server):
         first = wait_for(workspace, "first", {"working"})
         second = wait_for(workspace, "second", {"queued"})
         assert not workspace.state["running"]
+        assert "expertActivity" in workspace.state, "missing live expert activity"
+
+        def activity():
+            return workspace.state["expertActivity"].get(first["job_id"], {})
+
+        while "modelOutputAtMs" not in activity():
+            assert record(workspace, "first")["active"]
+            workspace.read()
+        assert activity()["modelOutputAtMs"] == 0  # waiting, no model text
+        assert activity()["assignment"] == "Check the first file."
+        assert activity()["lastActivityAtMs"] > 0 and activity()["quietAfterMs"] > 0
+        assert (
+            workspace.state["expertActivity"][second["job_id"]]["assignment"]
+            == "Check the second file."
+        )
         assert not workspace.invoke("updateToolAccess", "chat-only")
         assert not workspace.invoke("cancelExpert", False, "first", second["job_id"])
         workspace.ask("Ask now.")
@@ -130,6 +145,7 @@ def asynchronous(workspace, server):
         )
         release.set()
         assert "ID-740" in wait_for(workspace, "first", {"succeeded"})["answer"]
+        assert first["job_id"] not in workspace.state["expertActivity"]
         wait_for(workspace, "second", {"succeeded"})
         assert "Ask now." not in str(children[-1])
         assert len(workspace.rows) == 4

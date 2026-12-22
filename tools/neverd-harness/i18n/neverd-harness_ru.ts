@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>Создать ветку</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Завершено обменов: %1 · Не скопировано сообщений: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>Ожидает исправления</translation>
+        <translation>Исправление</translation>
     </message>
     <message>
         <source>Accepted</source>

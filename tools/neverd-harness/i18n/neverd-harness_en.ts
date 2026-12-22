@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>Fork chat</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Completed turns: %1 · Messages not copied: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>

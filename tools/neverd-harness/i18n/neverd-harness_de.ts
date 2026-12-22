@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>Chat verzweigen</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Abgeschlossene Runden: %1 · Nicht kopierte Nachrichten: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>Wartet auf Nacharbeit</translation>
+        <translation>Nacharbeit</translation>
     </message>
     <message>
         <source>Accepted</source>

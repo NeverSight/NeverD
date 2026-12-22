@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>채팅 분기</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>완료된 턴: %1 · 복사하지 않은 메시지: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>수정 대기 중</translation>
+        <translation>수정 중</translation>
     </message>
     <message>
         <source>Accepted</source>

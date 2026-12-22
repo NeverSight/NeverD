@@ -32,10 +32,11 @@ ActionButton {
     visible: jobs.length > 0
     glyph: latest?.status === "passed" ? "check" : "graph"
     glyphColor: latest && problem(latest) ? Theme.attention : Theme.activityInk
-    text: latest ? (live.length ? qsTr("%1 active").arg(live.length) : command.label)
+    text: latest ? (live.length > 1 ? qsTr("%1 active").arg(live.length) : command.label)
                    + " · " + caption(latest) : command.label
     hint: text
     onClicked: openTeam()
+    onJobsChanged: if (!jobs.length && sheet.opened && !sheet.editing) sheet.close()
     onProjectIdChanged: if (sheet.visible) sheet.close()
     onSessionIdChanged: if (sheet.visible) sheet.close()
     onSideChanged: if (sheet.visible) sheet.close()
@@ -47,14 +48,25 @@ ActionButton {
     function problem(job) {
         return ["failed", "blocked", "exhausted", "interrupted"].includes(job.status)
     }
+    function progress(job) {
+        const info = chat?.expertActivity?.[job.job_id]
+        if (!info) return ""
+        if (info.lastActivityAtMs && now - info.lastActivityAtMs >= info.quietAfterMs)
+            return qsTranslate("ChatTranscript", "No update for %1").arg(Theme.duration(now - info.lastActivityAtMs))
+        if (info.modelOutputAtMs !== undefined)
+            return info.modelOutputAtMs ? qsTranslate("ExecutionView", "Receiving model output…")
+                                        : qsTranslate("ExecutionView", "Waiting for the model…")
+        return info.activity === "nd_query" ? qsTranslate("ExecutionView", "Querying NeverD") : info.activity || ""
+    }
     function status(job) {
         switch (job.status) {
         case "armed": return qsTr("Awaiting delegation")
         case "queued": return qsTranslate("ExecutionView", "Queued")
-        case "working": return qsTranslate("ExecutionView", "Running")
+        case "working": return job.last_failure ? qsTr("Reworking")
+                                  : progress(job) || qsTranslate("ExecutionView", "Running")
         case "checking": return qsTr("Checking")
         case "publishing": return qsTr("Publishing")
-        case "retrying": return qsTr("Reworking")
+        case "retrying": return qsTranslate("ExecutionView", "Queued")
         case "passed": return qsTr("Accepted")
         case "succeeded": return qsTr("Done without a check")
         case "cancelled": return qsTranslate("ExecutionView", "Stopped")
@@ -69,6 +81,8 @@ ActionButton {
         if (job.target && job.attempt)
             label += " · " + qsTr("Attempt %1").arg(job.attempt
                      + (job.attempt_limit ? "/" + job.attempt_limit : ""))
+        if (job.status === "working" && job.last_failure && progress(job))
+            label += " · " + progress(job)
         if (job.active && job.started_at_ms)
             label += " · " + Theme.duration(Math.max(0, now - job.started_at_ms))
         else if (job.elapsed_ms !== undefined)
@@ -77,12 +91,15 @@ ActionButton {
     }
     function details(job) {
         const lines = []
-        if (job.tokens)
-            lines.push(qsTr("%1 tokens").arg((job.estimated ? "≈ " : "")
-                       + Number(job.tokens).toLocaleString(Qt.locale(), "f", 0)))
+        const info = chat?.expertActivity?.[job.job_id]
+        const used = info?.tokens ?? job.tokens
+        if (used)
+            lines.push(qsTr("%1 tokens").arg(((info?.estimated ?? job.estimated) ? "≈ " : "")
+                       + Number(used).toLocaleString(Qt.locale(), "f", 0)))
         if (job.issue) lines.push(job.issue)
         if (job.answer) lines.push(job.answer)
         const check = job.check
+        if (job.active && job.last_failure) lines.push(qsTr("Last rejection"))
         if (check?.exit_code !== undefined)
             lines.push(qsTr("Exit code: %1").arg(check.exit_code))
         if (check?.stderr) lines.push(check.stderr)
@@ -92,7 +109,7 @@ ActionButton {
             lines.push(qsTr("Last rejection") + "\n" + (failure.stderr || failure.stdout
                        || qsTr("Exit code: %1").arg(failure.exit_code)))
         }
-        if (check?.candidate_sha256) lines.push("SHA-256 · " + check.candidate_sha256)
+        if (!job.active && check?.candidate_sha256) lines.push("SHA-256 · " + check.candidate_sha256)
         return lines.join("\n")
     }
 
@@ -196,6 +213,14 @@ ActionButton {
                                         else team.backend.cancelExpert(team.side, row.modelData.task_name, row.modelData.job_id)
                                     }
                                 }
+                            }
+                            Label {
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                visible: !!text
+                                text: team.chat?.expertActivity?.[row.modelData.job_id]?.assignment ?? ""
+                                maximumLineCount: row.expanded ? 8 : 2
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap; elide: Text.ElideRight
+                                color: Theme.prose
                             }
                             Label {
                                 Layout.fillWidth: true; Layout.minimumWidth: 0

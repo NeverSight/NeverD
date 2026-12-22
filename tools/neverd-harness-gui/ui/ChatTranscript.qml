@@ -110,6 +110,8 @@ ListView {
                 color: Theme.text; wrapMode: Text.Wrap
                 text: branch.rewinding ? qsTr("Earlier messages: %1 · Later messages: %2")
                     .arg((branch.preview.kept || 1) - 1).arg(branch.preview.later || 0)
+                    : branch.thread ? qsTr("Completed turns: %1 · Messages not copied: %2")
+                    .arg(branch.preview.turns || 0).arg(branch.preview.omitted || 0)
                     : qsTr("Original messages: %1 · Summarized: %2 · Omitted: %3 (%4 later)")
                     .arg(branch.preview.kept || 0).arg(branch.preview.summarized || 0).arg(branch.preview.omitted || 0)
                     .arg(branch.preview.later || 0)

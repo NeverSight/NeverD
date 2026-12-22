@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>Bifurcar chat</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>Turnos completos: %1 · Mensajes no copiados: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>Pendiente de corrección</translation>
+        <translation>Corrigiendo</translation>
     </message>
     <message>
         <source>Accepted</source>

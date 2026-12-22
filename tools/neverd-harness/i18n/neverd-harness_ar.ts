@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>تفريع المحادثة</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>الجولات المكتملة: %1 · الرسائل التي لم تُنسخ: %2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>بانتظار التصحيح</translation>
+        <translation>جارٍ التصحيح</translation>
     </message>
     <message>
         <source>Accepted</source>

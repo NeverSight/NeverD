@@ -33,6 +33,8 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
     }
   });
   connect(&Runtime, &ResearchRuntime::changed, this, &SideChat::runChanged);
+  connect(&Runtime, &ResearchRuntime::expertProgress, this,
+          &SideChat::runChanged);
   connect(&Runtime, &ResearchRuntime::expertChanged, this,
           &SideChat::runChanged);
   connect(&Runtime, &ResearchRuntime::previewStorageError, this,

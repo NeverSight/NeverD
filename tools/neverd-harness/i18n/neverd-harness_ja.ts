@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>チャットを分岐</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>完了したターン：%1 · コピーしないメッセージ：%2</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -6813,7 +6817,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>修正待ち</translation>
+        <translation>修正中</translation>
     </message>
     <message>
         <source>Accepted</source>

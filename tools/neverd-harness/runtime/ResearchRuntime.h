@@ -108,6 +108,7 @@ public:
                    const QJsonArray &history, QString &error);
   void clearExpertChecks();
   QVariantList expertTeam() const;
+  QVariantMap expertActivity() const;
   bool cancelExpert(const QString &name, const QString &job);
   void stopExperts();
   void retireEngines();
@@ -140,6 +141,7 @@ public:
 signals:
   void changed();
   void expertChanged();
+  void expertProgress();
   void expertFinished(const QJsonObject &receipt);
   void previewStorageError(const QString &error);
   void executionRow(const QString &runId, qsizetype index,
@@ -168,7 +170,7 @@ private:
   // An expert owns a private runtime and audit. Only per-chat admission,
   // usage and the result inbox live across foreground turns.
   class ExpertJob;
-  bool AsyncAllowed = false;
+  bool AsyncAllowed = false, ExpertRefreshPending = false;
   QMap<QString, ExpertJob *> Experts;
   QList<ExpertJob *> WaitingExperts;
   QJsonArray ExpertInbox;

@@ -65,6 +65,11 @@ QVariantList HarnessController::expertTeam() const {
   return runtime ? runtime->expertTeam() : QVariantList{};
 }
 
+QVariantMap HarnessController::expertActivity() const {
+  const auto *runtime = Runtimes.value(activeSession());
+  return runtime ? runtime->expertActivity() : QVariantMap{};
+}
+
 ResearchRuntime *HarnessController::ensureRuntime(const SessionKey &session) {
   if (auto *existing = Runtimes.value(session))
     return existing;
@@ -72,6 +77,10 @@ ResearchRuntime *HarnessController::ensureRuntime(const SessionKey &session) {
   Runtimes.insert(session, runtime);
   // Turn-specific controller connections are replaced at every start and
   // compaction. These belong to the session, not to any one of its turns.
+  connect(runtime, &ResearchRuntime::expertProgress, runtime, [this, session] {
+    if (session == activeSession())
+      emit runChanged();
+  });
   connect(runtime, &ResearchRuntime::expertChanged, runtime, [this, session] {
     emit workspaceChanged();
     if (session == activeSession())

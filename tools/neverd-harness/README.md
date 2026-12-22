@@ -2104,8 +2104,12 @@ arm a single check. Ask the model to delegate to that exact name. The matching
 dispatch automatically runs in the background. The model cannot specify a
 checker or destination through the delegation tools.
 
-The strip above the composer opens live status, attempts, diagnostics and
-controls to cancel an individual job or revoke an unused check. A job ID
+The strip above the composer shows the active count. Open it for each
+assignment, attempt, elapsed time, usage and last rejection. While a model
+request is in flight, each expert distinguishes waiting for a first event
+from receiving output. After 15 seconds of silence it shows the time since
+its last update, even if other experts are active. Silence alone does not
+trigger a retry. You can stop one job or revoke an unused check. A job ID
 guards against cancelling a later run with the same name. An ordinary
 `succeeded` analysis is not a verified delivery.
 
@@ -2119,6 +2123,9 @@ guards against cancelling a later run with the same name. An ordinary
 - The worker can `read_candidate` and `write_candidate` for that file. Each
   attempt must stage the complete text. Only exit code 0, unchanged script
   and candidate, and an unchanged destination permit an atomic replacement.
+  An existing file's previous contents are saved in the successful run's
+  `before.txt`. A competing delivery that changes the destination while this
+  expert is working blocks this attempt, even if its checker returned zero.
   The destination's parent must already exist. Choose a separate file,
   not a link, analysis input, checker, Git metadata or Harness state.
   Scripts and text files must fit the 256 KiB preview limit and contain no NUL.

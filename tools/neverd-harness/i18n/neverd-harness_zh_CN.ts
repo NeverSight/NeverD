@@ -1031,6 +1031,10 @@
         <source>Fork chat</source>
         <translation>创建独立聊天</translation>
     </message>
+    <message>
+        <source>Completed turns: %1 · Messages not copied: %2</source>
+        <translation>复制 %1 轮完整对话 · 跳过 %2 条消息</translation>
+    </message>
 </context>
 <context>
     <name>ContextChips</name>
@@ -4150,7 +4154,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Token budget across all attempts (0: no limit).</source>
-        <translation>所有尝试共用的词元预算（0：不限）。</translation>
+        <translation>所有尝试共用的 token 预算（0：不限）。</translation>
     </message>
     <message>
         <source>Timeout for each script invocation in milliseconds.</source>
@@ -6813,7 +6817,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Reworking</source>
-        <translation>等待返工</translation>
+        <translation>返工中</translation>
     </message>
     <message>
         <source>Accepted</source>
@@ -6833,7 +6837,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>%1 tokens</source>
-        <translation>%1 词元</translation>
+        <translation>%1 token</translation>
     </message>
     <message>
         <source>Exit code: %1</source>
@@ -6849,7 +6853,7 @@ Notes, scripts and reports appear here.</source>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>
-        <translation>专家名 · 填已有名称即可续做</translation>
+        <translation>专家名 · 沿用名称可继续上次的任务</translation>
     </message>
     <message>
         <source>Lowercase letters, digits, - or _</source>
