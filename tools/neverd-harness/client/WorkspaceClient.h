@@ -109,6 +109,7 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString previewText READ previewText NOTIFY previewChanged)
   Q_PROPERTY(
       QVariantMap modelSettings READ modelSettings NOTIFY settingsChanged)
+  Q_PROPERTY(QVariantMap expertLimits READ expertLimits NOTIFY settingsChanged)
   Q_PROPERTY(QString mcpPath READ mcpPath NOTIFY settingsChanged)
   Q_PROPERTY(bool modelConfigured READ modelConfigured NOTIFY settingsChanged)
   Q_PROPERTY(bool credentialBusy READ credentialBusy NOTIFY credentialChanged)

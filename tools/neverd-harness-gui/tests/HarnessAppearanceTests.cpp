@@ -591,6 +591,125 @@ private slots:
     QVERIFY(label->property("text").toString().contains('/'));
   }
 
+  void expertTeamDispatchesInTheSelectedChat() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQuickWindow window;
+    window.resize(800, 650);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    const auto path = QFINDTESTDATA("../ui/Conversation.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ExpertTeam {
+    id: team
+    width: 360
+    property string record: ""
+    backend: QtObject {
+        property string activeId: "project"
+        property var activeProject: ({sessionId:"main"})
+        property var modelSettings: ({maxAgents: 3, maxDepth: 1})
+        property var expertLimits: ({nameLength:64, timeout:60000, minTimeout:100, maxTimeout:3600000,
+                                     attempts:0, maxAttempts:2147483647, tokens:0})
+        property var goal: ({})
+        property string toolAccess: "full"
+        property bool running: false
+        property var pendingInputs: []
+        property var expertTeam: []
+        property var sideChat: ({id:"side", running:false, pendingInputs:[], expertTeam:[]})
+        function startExpert(side, spec) {
+            team.record = [side, spec.projectId, spec.sessionId, spec.taskName, spec.task,
+                           spec.attempts, spec.tokenBudget, spec.timeoutMs].join("/")
+            return true
+        }
+        function armExpertCheck(side, spec) {
+            team.record = "arm/" + side + "/" + spec.sessionId + "/" + spec.taskName
+            return true
+        }
+        function cancelExpert(side, name, job) {
+            team.record = "stop/" + side + "/" + name + "/" + job
+            return true
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ExpertTest.qml")));
+    std::unique_ptr<QObject> panel(component.createWithInitialProperties(
+        {{"parent", QVariant::fromValue(window.contentItem())}}));
+    QVERIFY2(panel, qPrintable(component.errorString()));
+    auto *backend = panel->property("backend").value<QObject *>();
+    QVERIFY(backend);
+    auto *root = window.contentItem();
+    const auto item = [root](const QString &name) {
+      return visibleItem(root, name);
+    };
+    QVERIFY(!panel->property("visible").toBool());
+    // Even without a receipt strip, the slash command can open the form.
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertName") && item("expertScript") &&
+                item("expertTarget") && item("expertAssignment"));
+    item("expertName")->setProperty("text", "rows");
+    item("expertScript")->setProperty("text", "/path with spaces/check.py");
+    item("expertTarget")->setProperty("text", "rows.txt");
+    auto *submit = item("submitExpert");
+    QVERIFY(submit && !submit->isEnabled());
+    item("expertAssignment")->setProperty("text", "Prepare rows");
+    QVERIFY(item("expertAttempts") && item("expertTokens"));
+    for (auto bad : {"-1", "3.5", "9007199254740992"}) {
+      item("expertAttempts")->setProperty("text", bad);
+      QVERIFY(!submit->isEnabled());
+    }
+    item("expertAttempts")->setProperty("text", "0");
+    item("expertTokens")->setProperty("text", "x");
+    QVERIFY(!submit->isEnabled());
+    item("expertTokens")->setProperty("text", "12500");
+    backend->setProperty("toolAccess", "read-only");
+    QVERIFY(!submit->isEnabled());
+    backend->setProperty("toolAccess", "full");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "false/project/main/rows/Prepare rows/0/12500/60000");
+    QTRY_VERIFY(!item("submitExpert"));
+    backend->setProperty("expertTeam",
+                         QVariantList{QVariantMap{{"task_name", "rows"},
+                                                  {"job_id", "instance-1"},
+                                                  {"status", "checking"},
+                                                  {"attempt", 2},
+                                                  {"attempt_limit", 4},
+                                                  {"active", true},
+                                                  {"target", "rows.txt"}}});
+    QTRY_VERIFY(panel->property("visible").toBool());
+    QVERIFY(panel->property("text").toString().contains("rows"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
+    QTRY_VERIFY(item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "stop/false/rows/instance-1");
+    // Never transfer an open editor or the last script to another chat.
+    panel->setProperty("side", true);
+    QTRY_VERIFY(!item("stopExpert"));
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openTeam"));
+    QTRY_VERIFY(item("expertName") && item("expertScript") &&
+                item("expertTarget") && item("armNextExpert"));
+    QCOMPARE(item("expertScript")->property("text").toString(), "");
+    item("expertName")->setProperty("text", "rows");
+    item("expertScript")->setProperty("text", "/tmp/test.py");
+    item("expertTarget")->setProperty("text", "copy.txt");
+    QVERIFY(QMetaObject::invokeMethod(item("armNextExpert"), "click"));
+    submit = item("submitExpert");
+    QVERIFY(submit && submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(), "arm/true/side/rows");
+  }
+
   void goalEditorKeepsRoundsIndependentOfTheBudget() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

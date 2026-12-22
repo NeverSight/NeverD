@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</translation>
         <translation>Open full diff</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Expert team</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 active</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>Awaiting delegation</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Checking</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Publishing</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Reworking</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Accepted</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Done without a check</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Limit reached</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Attempt %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 tokens</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Exit code: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Last rejection</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Revoke</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Expert name · reuse a name to continue</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Lowercase letters, digits, - or _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Wait for the next delegation to this name instead</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Describe the assignment and the expected file…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Deliver to · UTF-8 path relative to the project</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Trusted local checker · absolute path</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Attempts</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Timeout (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Use an idle chat with full access, at least two agents and one level of delegation.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Check the expert name, paths and limits.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>New assignment</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Arm check</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Start expert</translation>
+    </message>
+</context>
 </TS>

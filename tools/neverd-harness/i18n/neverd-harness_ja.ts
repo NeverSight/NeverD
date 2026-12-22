@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</source>
         <translation>差分全体を開く</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>専門家チーム</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 件実行中</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>割り当て待ち</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>検証中</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>反映中</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>修正待ち</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>合格</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>完了（未検証）</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>上限に到達</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>試行 %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 トークン</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>終了コード：%1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>前回の不合格理由</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>取り消す</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>専門家名 · 同じ名前で再開</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>英小文字、数字、- または _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>今は開始せず、この名前への次の依頼を待つ</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>依頼内容とファイルの要件を入力…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>出力先 · プロジェクト相対の UTF-8 ファイル</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>信頼できるローカル検証スクリプト · 絶対パス</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>試行上限</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>制限時間（ミリ秒）</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>待機中のチャットでフルアクセスを有効にし、エージェントを 2 つ以上、委任を 1 階層以上許可してください。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>専門家名、パス、上限を確認してください。</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>スクリプトは候補ファイルのパスを受け取り、あなたの権限で実行されます。終了コード 0 の場合だけ置換します。試行上限が 0 の場合、合格または停止まで再試行します。モデル利用料がかかります。</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>新しい依頼</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>次の検証を許可</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>専門家に依頼</translation>
+    </message>
+</context>
 </TS>

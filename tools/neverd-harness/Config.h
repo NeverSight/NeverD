@@ -28,6 +28,9 @@ inline constexpr int kSubagentListPage = 40;
 // Only the latest delivery per expert goes in the chat's compact inbox.
 // The run audit and named transcript retain the full result.
 inline constexpr int kExpertNoteCharacters = 4096;
+// Zero means no cumulative cap. Per-request and script timeouts still apply.
+inline constexpr int kDefaultExpertAttempts = 0;
+inline constexpr qint64 kDefaultExpertTokens = 0;
 inline constexpr int kToolNameDigestCharacters = 12;
 inline constexpr int kToolProcessPollMs = 20;
 // Claude and Copilot report pending while a stdio server starts.

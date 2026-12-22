@@ -232,11 +232,11 @@ void configureOptions(QCommandLineParser &parser) {
       {"attempts",
        HarnessServer::tr(
            "Maximum attempts (0: retry until accepted or stopped)."),
-       "count", "0"});
+       "count", QString::number(kDefaultExpertAttempts)});
   parser.addOption(
       {"expert-tokens",
        HarnessServer::tr("Token budget across all attempts (0: no limit)."),
-       "count", "0"});
+       "count", QString::number(kDefaultExpertTokens)});
   parser.addOption(
       {"check-timeout-ms",
        HarnessServer::tr("Timeout for each script invocation in milliseconds."),

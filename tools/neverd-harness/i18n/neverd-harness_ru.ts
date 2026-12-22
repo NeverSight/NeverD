@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</source>
         <translation>Открыть все различия</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Команда экспертов</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>Активно: %1</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>Ожидает назначения</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Проверка</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Сохранение</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Ожидает исправления</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Принято</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Завершено без проверки</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Достигнут лимит</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Попытка %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>Токенов: %1</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Код выхода: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Последний отказ</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Отозвать</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Имя эксперта · то же имя для продолжения</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Строчные латинские буквы, цифры, - или _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Ждать следующего поручения этому эксперту</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Опишите задачу и ожидаемый файл…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Результат · путь к файлу UTF-8 относительно проекта</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Доверенный локальный скрипт проверки · абсолютный путь</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Число попыток</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Тайм-аут (мс)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Нужен свободный чат с полным доступом, минимум двумя агентами и одним уровнем делегирования.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Проверьте имя, пути и лимиты.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>Скрипт получает путь к файлу и работает с вашими правами. Замена только при коде 0. Если число попыток равно 0, повторы идут до приёмки или остановки. За вызовы модели взимается плата.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Новое поручение</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Разрешить проверку</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Запустить эксперта</translation>
+    </message>
+</context>
 </TS>

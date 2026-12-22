@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</source>
         <translation>전체 차이 열기</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>전문가 팀</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1개 활성</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>위임 대기 중</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>검증 중</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>게시 중</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>수정 대기 중</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>검증 통과</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>완료(검증 안 함)</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>한도 도달</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>시도 %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>토큰 %1개</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>종료 코드: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>마지막 거부 이유</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>승인 철회</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>전문가 이름 · 같은 이름으로 계속</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>영문 소문자, 숫자, - 또는 _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>지금 시작하지 않고 이 이름으로 위임할 때까지 대기</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>작업 및 결과 파일의 요건 입력…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>결과 파일 · 프로젝트 기준 UTF-8 파일 경로</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>신뢰할 수 있는 로컬 검증 스크립트 · 절대 경로</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>최대 시도</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>제한 시간(밀리초)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>전체 액세스 권한, 에이전트 2개 이상, 위임 1단계 이상이 허용된 유휴 채팅을 사용하세요.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>전문가 이름, 경로 및 한도를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>스크립트가 내 권한으로 실행되며 후보 파일 경로를 받습니다. 종료 코드가 0일 때만 파일을 교체합니다. 최대 시도가 0이면 통과하거나 중지할 때까지 재시도합니다. 모델 요금이 부과됩니다.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>새 작업</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>다음 검증 승인</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>전문가 시작</translation>
+    </message>
+</context>
 </TS>

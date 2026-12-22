@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</source>
         <translation>開啟完整差異</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>專家團隊</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 個工作進行中</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>等待指派</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>驗收中</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>正在交付</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>等待修正</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>驗收通過</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>已完成，未驗收</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>已達上限</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>第 %1 次</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 詞元</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>結束碼：%1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>上一次未通過的原因</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>撤銷授權</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>專家名稱 · 沿用名稱即可繼續</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>小寫英文字母、數字、- 或 _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>先不啟動，等待主模型下次指派給這位專家</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>說明工作內容與文件應符合的標準…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>交付檔案 · 專案內 UTF-8 文字檔的相對路徑</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>受信任的本機驗收指令碼 · 絕對路徑</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>嘗試上限</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>單次逾時（毫秒）</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>請使用閒置對話並授予完整權限，至少允許兩個代理程式與一層委派。</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>請檢查專家名稱、路徑與上限。</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>指令碼以你的權限執行，接收候選檔案路徑。僅結束碼為 0 時才取代原檔案。嘗試上限設為 0 會持續重試，直到通過或停止。模型呼叫會產生費用。</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>新指派</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>授權下次驗收</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>指派給專家</translation>
+    </message>
+</context>
 </TS>

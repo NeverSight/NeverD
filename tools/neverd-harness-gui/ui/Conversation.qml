@@ -366,6 +366,12 @@ Surface {
             messages: conversation.backend.messages
             onLinkRequested: link => conversation.backend.openTextLink(link)
         }
+        ExpertTeam {
+            id: experts
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            backend: conversation.backend
+        }
         InputQueue {
             id: inputQueue
             backend: conversation.backend
@@ -424,6 +430,7 @@ Surface {
                             effortMenu.command(() => conversation.effortRequested()),
                             {key: "history", icon: "search", label: qsTranslate("PromptHistory", "Search prompts in this chat"),
                              acceptsText: true, run: query => composer.searchPrompts(query)},
+                            experts.command,
                             {key: "goal", icon: "bookmark", label: qsTranslate("GoalEditor", "Persistent goal"),
                              acceptsText: !composer.chatRunning, run: value => conversation.goalRequested(value)},
                             {key: "context", aliases: ["attach"], icon: "link", label: qsTr("Add context… · @"),

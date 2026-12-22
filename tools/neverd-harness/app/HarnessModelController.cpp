@@ -7,6 +7,7 @@
 /// Capture run configuration and route asynchronous updates by project
 /// identity.
 //===----------------------------------------------------------------------===//
+#include "Config.h"
 #include "ConversationTitle.h"
 #include "HarnessController.h"
 #include "models/Credentials.h"
@@ -16,6 +17,8 @@
 #include "project/MemoryStore.h"
 #include "runtime/Advisor.h"
 
+#include "neverd/plugin/Config.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -24,6 +27,7 @@
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <limits>
 #include <utility>
 
 namespace neverd::harness {
@@ -44,6 +48,16 @@ QVariantList HarnessController::progress() const {
 bool HarnessController::hasExperts() const {
   const auto *runtime = Runtimes.value(activeSession());
   return runtime && runtime->hasExperts();
+}
+
+QVariantMap HarnessController::expertLimits() const {
+  return {{"nameLength", kSubagentNameCharacters},
+          {"attempts", kDefaultExpertAttempts},
+          {"maxAttempts", std::numeric_limits<int>::max()},
+          {"tokens", kDefaultExpertTokens},
+          {"timeout", plugin::limits::kDefaultActionTimeoutMs},
+          {"minTimeout", plugin::limits::kMinActionTimeoutMs},
+          {"maxTimeout", plugin::limits::kMaxActionTimeoutMs}};
 }
 
 QVariantList HarnessController::expertTeam() const {

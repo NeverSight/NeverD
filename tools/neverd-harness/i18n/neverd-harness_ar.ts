@@ -6762,4 +6762,119 @@ Notes, scripts and reports appear here.</source>
         <translation>فتح الفروق كاملة</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>فريق الخبراء</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>نشطة: %1</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>بانتظار التفويض</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>جارٍ التحقق</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>جارٍ النشر</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>بانتظار التصحيح</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>مقبول</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>اكتمل دون تحقق</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>بلغ الحد</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>المحاولة %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>عدد الرموز: %1</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>رمز الخروج: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>آخر رفض</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>إلغاء التفويض</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>اسم الخبير · استخدم الاسم نفسه للمتابعة</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>أحرف لاتينية صغيرة أو أرقام أو - أو _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>انتظر التفويض التالي لهذا الاسم بدلًا من البدء الآن</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>صِف المهمة والملف المتوقع…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>الوجهة · مسار ملف UTF-8 بالنسبة إلى المشروع</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>برنامج تحقق محلي موثوق · مسار مطلق</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>المحاولات</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>المهلة (ملّي ثانية)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>استخدم محادثة غير نشطة بوصول كامل ووكيلين على الأقل ومستوى تفويض واحد.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>تحقق من اسم الخبير والمسارات والحدود.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>يتلقّى البرنامج مسار الملف المرشح ويعمل بصلاحياتك. لا يُستبدل الملف إلا برمز خروج 0. عند تحديد 0 للمحاولات، تتكرر حتى القبول أو الإيقاف. تُطبق رسوم النموذج.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>مهمة جديدة</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>السماح بالتحقق</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>بدء الخبير</translation>
+    </message>
+</context>
 </TS>

@@ -6762,4 +6762,119 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Ouvrir le diff complet</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Équipe d’experts</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 en cours</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>En attente de délégation</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Vérification</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Publication</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>En attente de correction</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Validé</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Terminé sans vérification</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Limite atteinte</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Essai %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 jetons</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Code de sortie : %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Dernier refus</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Révoquer</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Nom de l’expert · réutilisez un nom pour reprendre</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Minuscules, chiffres, - ou _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Attendre la prochaine délégation à ce nom</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Décrivez la mission et le fichier attendu…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Destination · fichier UTF-8 relatif au projet</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Script local de confiance · chemin absolu</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Essais</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Délai (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Utilisez une discussion inactive avec accès complet, au moins deux agents et un niveau de délégation.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Vérifiez le nom, les chemins et les limites.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>Le script reçoit le chemin du fichier proposé et utilise vos droits. Seul le code 0 remplace le fichier. Avec 0 essai, les tentatives continuent jusqu’à validation ou arrêt. Le modèle est facturé.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Nouvelle mission</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Autoriser la vérification</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Lancer l’expert</translation>
+    </message>
+</context>
 </TS>

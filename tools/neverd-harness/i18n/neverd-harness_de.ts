@@ -6762,4 +6762,119 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Gesamten Diff öffnen</translation>
     </message>
 </context>
+<context>
+    <name>ExpertTeam</name>
+    <message>
+        <source>Expert team</source>
+        <translation>Expertenteam</translation>
+    </message>
+    <message>
+        <source>%1 active</source>
+        <translation>%1 aktiv</translation>
+    </message>
+    <message>
+        <source>Awaiting delegation</source>
+        <translation>Wartet auf Auftrag</translation>
+    </message>
+    <message>
+        <source>Checking</source>
+        <translation>Wird geprüft</translation>
+    </message>
+    <message>
+        <source>Publishing</source>
+        <translation>Wird übernommen</translation>
+    </message>
+    <message>
+        <source>Reworking</source>
+        <translation>Wartet auf Nacharbeit</translation>
+    </message>
+    <message>
+        <source>Accepted</source>
+        <translation>Abgenommen</translation>
+    </message>
+    <message>
+        <source>Done without a check</source>
+        <translation>Ohne Prüfung fertig</translation>
+    </message>
+    <message>
+        <source>Limit reached</source>
+        <translation>Limit erreicht</translation>
+    </message>
+    <message>
+        <source>Attempt %1</source>
+        <translation>Versuch %1</translation>
+    </message>
+    <message>
+        <source>%1 tokens</source>
+        <translation>%1 Token</translation>
+    </message>
+    <message>
+        <source>Exit code: %1</source>
+        <translation>Exitcode: %1</translation>
+    </message>
+    <message>
+        <source>Last rejection</source>
+        <translation>Letzte Ablehnung</translation>
+    </message>
+    <message>
+        <source>Revoke</source>
+        <translation>Widerrufen</translation>
+    </message>
+    <message>
+        <source>Expert name · reuse a name to continue</source>
+        <translation>Expertenname · zum Fortsetzen denselben Namen verwenden</translation>
+    </message>
+    <message>
+        <source>Lowercase letters, digits, - or _</source>
+        <translation>Kleinbuchstaben, Ziffern, - oder _</translation>
+    </message>
+    <message>
+        <source>Wait for the next delegation to this name instead</source>
+        <translation>Stattdessen auf den nächsten Auftrag für diesen Namen warten</translation>
+    </message>
+    <message>
+        <source>Describe the assignment and the expected file…</source>
+        <translation>Auftrag und erwartete Datei beschreiben…</translation>
+    </message>
+    <message>
+        <source>Deliver to · UTF-8 path relative to the project</source>
+        <translation>Ziel · UTF-8-Datei relativ zum Projekt</translation>
+    </message>
+    <message>
+        <source>Trusted local checker · absolute path</source>
+        <translation>Vertrauenswürdiges lokales Prüfskript · absoluter Pfad</translation>
+    </message>
+    <message>
+        <source>Attempts</source>
+        <translation>Versuche</translation>
+    </message>
+    <message>
+        <source>Timeout (ms)</source>
+        <translation>Zeitlimit (ms)</translation>
+    </message>
+    <message>
+        <source>Use an idle chat with full access, at least two agents and one level of delegation.</source>
+        <translation>Ein inaktiver Chat mit Vollzugriff, mindestens zwei Agenten und einer Delegationsebene ist erforderlich.</translation>
+    </message>
+    <message>
+        <source>Check the expert name, paths and limits.</source>
+        <translation>Namen, Pfade und Limits überprüfen.</translation>
+    </message>
+    <message>
+        <source>The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.</source>
+        <translation>Das Skript läuft mit deinen Rechten und erhält den Pfad zum Entwurf. Nur Exitcode 0 ersetzt die Datei. 0 Versuche bedeutet Wiederholung bis zur Abnahme oder zum Stopp. Modellkosten fallen an.</translation>
+    </message>
+    <message>
+        <source>New assignment</source>
+        <translation>Neuer Auftrag</translation>
+    </message>
+    <message>
+        <source>Arm check</source>
+        <translation>Prüfung freigeben</translation>
+    </message>
+    <message>
+        <source>Start expert</source>
+        <translation>Experten starten</translation>
+    </message>
+</context>
 </TS>

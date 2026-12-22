@@ -1,5 +1,6 @@
 """Drive the real async worker scheduler, file checks and workspace over stdio."""
 
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import tempfile
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ChatReplay import Workspace, chat, tool_reply
+from ChatReplay import Workspace, chat, response_item, tool_reply
 from subagent_threads import result, tools
 
 
@@ -569,6 +570,187 @@ def direct(workspace, server):
     assert len(server.requests) == 8 and len(workers) == 3
 
 
+def fair_team(workspace, server):
+    # Two experts are simultaneously on the wire. A rejected attempt must
+    # yield its slot to a waiting peer. A fork must be usable during both.
+    script = workspace.root / "check rows.py"
+    begin = {key: threading.Event() for key in ("a", "b", "c", "retry")}
+    release = {key: threading.Event() for key in ("a", "b", "c")}
+    calls = []
+
+    def respond(body):
+        if "write_candidate" not in tools(body):
+            return chat("The foreground is independent.")
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Check the file.")
+        name = last_user(body)
+        if "retry-a" in name:
+            assert "side-only" not in str(body["messages"])
+            name = "retry"
+        calls.append(name)
+        if name in begin:
+            begin[name].set()
+        if name in release:
+            assert release[name].wait(timeout=9)
+        assert name in {"a", "b", "c", "retry", "side-only"}
+        return tool_reply(("file", "write_candidate", dict(content=name + "\n")))
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=3))
+    script.write_text(
+        "from pathlib import Path\nimport sys\n"
+        "if Path(sys.argv[1]).read_bytes()==b'a\\n':\n"
+        "    print('retry-a', file=sys.stderr)\n    sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    try:
+        assert workspace.state["expertLimits"]["timeout"] > 0
+        reply = workspace.ask("Save this complete exchange.")
+        project = workspace.state["activeId"]
+        source = workspace.state["activeProject"]["sessionId"]
+        for name in ("a", "b", "c", "cancel"):
+            spec = policy(workspace, name, task=name, target=name + ".txt")
+            assert workspace.invoke("startExpert", False, spec), workspace.notices
+        assert begin["a"].wait(3) and begin["b"].wait(3)
+        assert set(calls) == {"a", "b"}
+        assert record(workspace, "c")["status"] == "queued"
+        cancel = wait_for(workspace, "cancel", {"queued"})
+        assert workspace.invoke("cancelExpert", False, "cancel", cancel["job_id"])
+        wait_for(workspace, "cancel", {"cancelled"})
+        assert not list(workspace.book.rglob("subagent-cancel.json"))
+        # Editing the source, accepting a live write, or losing a worker
+        # because a fork changed the selection are all distinct from copying.
+        approval = policy(workspace, "armed")
+        assert workspace.invoke("armExpertCheck", False, approval)
+        cut = workspace.invoke("previewThread", reply["id"], False)
+        assert workspace.invoke("forkThread", reply["id"], False, cut["revision"])
+        assert not workspace.state["expertTeam"] and len(workspace.rows) == 2
+        assert workspace.state["activeProject"]["sessionId"] != source
+        assert not workspace.invoke("startExpert", False, spec)  # stale chat
+        assert not workspace.invoke("deleteSession", project, source)
+        workspace.ask("New chat while the original is busy.")
+        release["a"].set()
+        assert begin["c"].wait(4)
+        assert not begin["retry"].is_set()
+        assert workspace.invoke("selectSession", project, source)
+        assert len(workspace.rows) == 2 and not workspace.state["running"]
+        assert record(workspace, "a")["status"] == "retrying"
+        assert record(workspace, "armed")["status"] == "armed"
+        assert workspace.invoke("createSideChat")
+        side_spec = policy(
+            workspace,
+            "a",
+            sessionId=workspace.side_id,
+            task="side-only",
+            target="side.txt",
+        )
+        assert workspace.invoke("startExpert", True, side_spec)
+        side = wait_for(workspace, "a", {"passed"}, True)
+        assert side["job_id"] != record(workspace, "a")["job_id"]
+        assert (workspace.book / "side.txt").read_bytes() == b"side-only\n"
+        assert not (workspace.book / "a.txt").exists()
+        release["c"].set()
+        assert begin["retry"].wait(4)
+        assert wait_for(workspace, "a", {"passed"})["attempt"] == 2
+        assert record(workspace, "b")["active"]
+        release["b"].set()
+        for name, content in (("b", "b\n"), ("c", "c\n"), ("a", "retry\n")):
+            assert wait_for(workspace, name, {"passed"})["accepted"]
+            assert (workspace.book / (name + ".txt")).read_bytes() == content.encode()
+        assert calls[2:] == ["c", "side-only", "retry"]
+        assert not (workspace.book / "cancel.txt").exists()
+        assert not server.errors
+    finally:
+        for event in release.values():
+            event.set()
+        workspace.close()
+
+
+def checked_protocols(workspace, server):
+    checker = Path(__file__).resolve().parents[1] / "examples" / "accept_rows.py"
+    for protocol in ("messages", "responses"):
+
+        def answer(text):
+            if protocol == "messages":
+                return dict(
+                    stop_reason="end_turn", content=[dict(type="text", text=text)]
+                )
+            return dict(status="completed", output=[response_item(text)])
+
+        def use(key, name, **args):
+            if protocol == "messages":
+                return dict(
+                    stop_reason="tool_use",
+                    content=[dict(type="tool_use", id=key, name=name, input=args)],
+                )
+            return dict(
+                status="completed",
+                output=[
+                    dict(
+                        type="function_call",
+                        call_id=key,
+                        name=name,
+                        arguments=json.dumps(args),
+                    )
+                ],
+            )
+
+        expected = "id,code\n42,017\n"
+        plan = [
+            answer("ROW-108."),
+            use("read", "read_candidate"),
+            use("try1", "write_candidate", content="id,code\n42,17\n"),
+            answer("Ready."),
+            use("try2", "write_candidate", content=expected),
+            answer("Corrected."),
+        ]
+        server.respond = lambda _: plan.pop(0)
+        start = len(server.requests)
+        w = Workspace(workspace.cli, server, workspace.root / protocol)
+        w.create(
+            dict(
+                model="fixture",
+                protocol=protocol,
+                url=f"http://127.0.0.1:{server.server_port}/{protocol}",
+            )
+        )
+        try:
+            w.ask("What is the batch?")
+            path = w.book / "rows.csv"
+            path.write_bytes(b"old CSV\n")
+            args = policy(
+                w,
+                task="Prepare the CSV.",
+                script=str(checker),
+                attempts=2,
+                target="rows.csv",
+            )
+            assert w.invoke("startExpert", False, args), w.notices
+            checked = wait_for(w, "format", {"passed"})
+            assert not plan and len(server.requests) == start + 6
+            assert "ROW-108" in str(server.requests[start + 1])
+            assert "old CSV" in str(server.requests[start + 2])
+            assert "leading zero" in str(server.requests[start + 4])
+            assert "Prepare the CSV." in str(server.requests[start + 4])
+            assert checked["last_failure"]["exit_code"] == 1
+            assert (
+                checked["check"]["candidate_sha256"]
+                == hashlib.sha256(expected.encode()).hexdigest()
+            )
+            assert checked["attempt"] == 2 and path.read_bytes() == expected.encode()
+            before = next(w.book.rglob("before.txt"))
+            assert before.read_bytes() == b"old CSV\n"
+            assert (
+                before.parent / "delivery" / "rows.csv"
+            ).read_bytes() == expected.encode()
+            assert "script" not in checked
+            assert str(checker) not in str(server.requests[start:])
+            w.reopen()
+            assert record(w, "format")["job_id"] == checked["job_id"]
+        finally:
+            w.close()
+
+
 def main():
     with (
         tempfile.TemporaryDirectory() as directory,
@@ -577,6 +759,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for scenario in (
+                checked_protocols,
+                fair_team,
                 direct,
                 guarded_delivery,
                 verified_delivery,

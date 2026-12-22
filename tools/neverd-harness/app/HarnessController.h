@@ -90,6 +90,7 @@ public:
   bool running() const;
   QVariantList progress() const;
   QVariantList expertTeam() const;
+  QVariantMap expertLimits() const;
   bool hasExperts() const;
   bool armExpertCheck(bool side, const QVariantMap &settings);
   bool startExpert(bool side, const QVariantMap &settings);
