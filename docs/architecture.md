@@ -18578,8 +18578,16 @@ the return its block ends with gives back, read once, where nothing comes
 between: `return f(a) + 1;`. Besides the result the return may read numbers
 and what the function holds in registers, and memory only through the
 result: memory read beside it may be what the call changed, and C leaves
-the order of the two reads open. A call the text writes a note of, as of
-the stack it leaves, keeps its own line in either case.
+the order of the two reads open. So, last, is a call whose integer result
+the call right after it is passed, once and whole, with nothing else of the
+block or a later one reading it: it is written among that call's arguments,
+`g(a, f(b))`. The other arguments may read no memory the call can change:
+none, or only slots of a frame whose address the function gives nothing,
+unless the call is one of the C library's routines that write no memory a
+caller can read, errno included (`include/neverd/libc/LibCNoWrite.h`), as
+`explicit_bzero(p, strlen(p))` reads `p` beside `strlen`. A call the text
+writes a note of, as of the stack it leaves, keeps its own line in every
+case.
 Such a block joins the tests before it as one that only tests does, so the
 call runs only where they send control on: `a != 0 && f(b) != 0`. Its
 arguments are read where the call is written, after the registers the

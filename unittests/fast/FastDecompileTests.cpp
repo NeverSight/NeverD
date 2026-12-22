@@ -7453,6 +7453,73 @@ TEST(FastDecompile, AResultWidenedByItsSignIsDeclaredWhole) {
   Has("low", "    return local_c;\n");
 }
 
+// A call whose result the next call is passed once, and nothing else reads,
+// is written among that call's arguments, as the source wrote it: the call
+// of strlen, which writes no memory, beside a read of a global it cannot
+// change. A call that may write memory keeps its line where the next call
+// also reads memory: C reads the arguments of a call in no fixed order.
+//   wipe: push %rbp; mov %rsp, %rbp; mov G(%rip), %rax; test %rax, %rax;
+//         je 1f; mov G(%rip), %rax; mov %rax, %rdi; call *strlen;
+//         mov %rax, %rdx; mov G(%rip), %rax; mov %rdx, %rsi;
+//         mov %rax, %rdi; call *fputs; 1: pop %rbp; ret
+//   kept: push %rbp; mov %rsp, %rbp; mov G(%rip), %rax; mov %rax, %rdi;
+//         call *getenv; mov %rax, %rdx; mov G(%rip), %rax;
+//         mov %rdx, %rsi; mov %rax, %rdi; call *fputs;
+//         pop %rbp; ret
+//   twice: push %rbx; mov G(%rip), %rdi; call *strlen; mov %rax, %rbx;
+//          mov %rax, %rsi; mov G(%rip), %rdi; call *fputs;
+//          mov %rbx, %rax; pop %rbx; ret
+TEST(FastDecompile, ACallIsWrittenInTheArgumentsOfTheCallItIsPassedTo) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0x05, 0xf5, 0x2f, 0x00, 0x00, 0x48,
+      0x85, 0xc0, 0x74, 0x26, 0x48, 0x8b, 0x05, 0xe9, 0x2f, 0x00, 0x00, 0x48,
+      0x89, 0xc7, 0xff, 0x15, 0xe0, 0x1f, 0x00, 0x00, 0x48, 0x89, 0xc2, 0x48,
+      0x8b, 0x05, 0xd6, 0x2f, 0x00, 0x00, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xc7,
+      0xff, 0x15, 0xd2, 0x1f, 0x00, 0x00, 0x5d, 0xc3, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x8b, 0x05, 0xb5,
+      0x2f, 0x00, 0x00, 0x48, 0x89, 0xc7, 0xff, 0x15, 0xbc, 0x1f, 0x00, 0x00,
+      0x48, 0x89, 0xc2, 0x48, 0x8b, 0x05, 0xa2, 0x2f, 0x00, 0x00, 0x48, 0x89,
+      0xd6, 0x48, 0x89, 0xc7, 0xff, 0x15, 0x9e, 0x1f, 0x00, 0x00, 0x5d, 0xc3,
+      0x0f, 0x1f, 0x40, 0x00, 0x53, 0x48, 0x8b, 0x3d, 0x88, 0x2f, 0x00, 0x00,
+      0xff, 0x15, 0x82, 0x1f, 0x00, 0x00, 0x48, 0x89, 0xc3, 0x48, 0x89, 0xc6,
+      0x48, 0x8b, 0x3d, 0x75, 0x2f, 0x00, 0x00, 0xff, 0x15, 0x77, 0x1f, 0x00,
+      0x00, 0x48, 0x89, 0xd8, 0x5b, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const uint8_t Slots[24] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  const uint8_t Data[8] = {};
+  fasttest::mapBytes(Image, ".data", 0x404000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Data), std::end(Data));
+  fasttest::bindImport(Image, "strlen", 0x403000);
+  fasttest::bindImport(Image, "fputs", 0x403008);
+  fasttest::bindImport(Image, "getenv", 0x403010);
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "wipe"}, {0x401040, "kept"}, {0x401070, "twice"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("wipe",
+      "        uint64_t v2 = fputs(qword_404000, strlen(qword_404000));\n");
+  Has("kept", "    uint64_t v1 = getenv(qword_404000);\n");
+  Has("kept", "    return fputs(qword_404000, v1);\n");
+  // A result read again after the next call keeps its name.
+  Has("twice", "    uint64_t v1 = strlen(qword_404000);\n");
+  Has("twice", "    fputs(qword_404000, v1);\n");
+}
+
 // A routine of the library declares some of its parameters pointers: a
 // pointer read from memory is passed to one as a pointer read, as C passes
 // a pointer field, `strcmp(local_10, *(void **)local_18)`. A number the
@@ -7646,8 +7713,11 @@ TEST(FastDecompile, AFormatNamesWhatACallOfThePrintfFamilyPasses) {
       << Text;
   // The translation of a message has the message's conversions: 7, left
   // in rdx, is no argument. Messages that name different ones say nothing.
-  Has("translated", "    return printf(v1, rdi);\n");
-  Has("plural", "    return printf(v1, rdi, 7);\n");
+  // The lookup is written among the arguments it is passed to.
+  Has("translated",
+      "    return printf(dcgettext(0, \"No user %lu\\n\", 5), rdi);\n");
+  Has("plural", "    return printf(ngettext(\"No user %lu\\n\", \"%d %d %d %d "
+                "%d %d %d\\n\", rdi), rdi, 7);\n");
   // A format a program may write says nothing.
   Has("writable",
       "    return fprintf(rdi, &g_404000, (uint32_t)v1, &g_404000);\n");

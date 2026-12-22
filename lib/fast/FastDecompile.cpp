@@ -42,6 +42,7 @@
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCNoWrite.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
@@ -2871,6 +2872,7 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
     CalleeFacts Known;
     Known.Arguments = {unsigned(Arity->IntArgs), unsigned(Arity->FpArgs)};
     Known.Messages = libc::libintlFormatArguments(Spelling);
+    Known.WritesNoMemory = libc::writesNoMemory(Spelling);
     return Known;
   }
   if (const unsigned Fixed = libc::varArgFixedCount(Spelling, Variant)) {
@@ -3401,6 +3403,8 @@ llvm::Error run(const BinaryImage &Image,
       CalleeFacts Known;
       Known.Arguments = *Declared;
       Known.Declared = true;
+      Known.WritesNoMemory =
+          libc::writesNoMemory(std::string_view(Name.data(), Name.size()));
       return std::optional<CalleeFacts>(Known);
     }
     std::optional<CalleeFacts> Known =

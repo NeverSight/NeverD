@@ -3379,6 +3379,7 @@ bool FunctionPrinter::blockBody(uint32_t Id, uint32_t Tail) {
   CallsInTests.clear();
   if (TestCall != NoStatement)
     CallsInTests.push_back(TestCall);
+  callsInArguments(Id);
   if (!TestAtTop && !Statements.empty() && !Chosen.Tests.empty() &&
       Chosen.Tests.front().Block == Id) {
     for (const JoinedTest &Test : llvm::drop_begin(Chosen.Tests)) {
@@ -4267,6 +4268,86 @@ const Statement *FunctionPrinter::testOf(uint32_t Id) const {
     if (Left != NoStatement && Left != Call)
       return nullptr;
   return &Statements.back();
+}
+
+void FunctionPrinter::callsInArguments(uint32_t Id) {
+  const BlockBody &B = Body->Blocks[Id];
+  const llvm::ArrayRef<Statement> Statements = Body->statements(B);
+  if (Registers.IntegerResult == UINT32_MAX)
+    return;
+  const uint32_t Cells[3] = {Registers.IntegerResult,
+                             Registers.IntegerResultHigh,
+                             Registers.FloatResult};
+  for (uint32_t I = 0; I + 1 < Statements.size(); ++I) {
+    const Statement &Inner = Statements[I];
+    const Statement &Outer = Statements[I + 1];
+    const auto Index = static_cast<uint32_t>(B.FirstStatement + I);
+    // A call the text says something of keeps its line, as one the tests
+    // or the return already write does.
+    if (Inner.Kind != StatementKind::Call ||
+        Outer.Kind != StatementKind::Call || Inner.NeverReturns ||
+        Inner.PrintedCleanup != Statement::Cleanup::Known || Saves[Index] ||
+        Saves[Index + 1] ||
+        Inner.Size > Registers.cellBytes(Registers.IntegerResult) ||
+        llvm::is_contained(CallsInTests, Index))
+      continue;
+    // What the call left is no later block's to read.
+    bool Left = false;
+    for (unsigned K = 0; K < 3; ++K)
+      Left |= B.ResultOf[K] == Index && Cells[K] != UINT32_MAX &&
+              Flow->liveOut(Id, Cells[K]);
+    if (Left)
+      continue;
+    // The call after it is passed its integer result, whole, once; nothing
+    // else reads any of its results. The other arguments read no memory it
+    // may write: none at all, or only slots of a frame whose address
+    // nothing is given, unless it writes no memory a caller can read.
+    const CalleeFacts *Known =
+        Flow->facts() ? Flow->facts()->find(Inner.Target, Inner.ThroughSlot)
+                      : nullptr;
+    const bool WritesNothing =
+        Inner.A == NoValue && Known && Known->WritesNoMemory;
+    unsigned Passed = 0;
+    Value Result = NoValue;
+    bool Refused = false;
+    Flow->forEachUse(
+        *Body, Outer,
+        [&](Value Argument) {
+          if (Refused)
+            return;
+          if (const ValueNode &A = Values.node(Argument);
+              A.Kind == ValueKind::Result && A.A == Index && A.B == 0) {
+            ++Passed;
+            Result = Argument;
+            return;
+          }
+          llvm::SmallVector<Value, 8> Pending{Argument};
+          for (unsigned Seen = 0; !Pending.empty() && !Refused; ++Seen) {
+            const Value V = Pending.pop_back_val();
+            const ValueNode &N = Values.node(V);
+            if (Seen > limits::kMaxCallTestNodes ||
+                (N.Kind == ValueKind::Result && N.A == Index)) {
+              Refused = true;
+            } else if (N.Kind == ValueKind::Load) {
+              Refused = !WritesNothing && (N.Aux != 0 || !Values.isStack(N.A) ||
+                                           takesFrameAddress());
+              Pending.push_back(N.A);
+            } else if (N.Kind == ValueKind::Operation ||
+                       N.Kind == ValueKind::Piece) {
+              Pending.push_back(N.A);
+              if (N.B != NoValue)
+                Pending.push_back(N.B);
+              if (N.Kind == ValueKind::Operation && N.C != NoValue)
+                Pending.push_back(N.C);
+            }
+          }
+        },
+        /*Written=*/true);
+    // Nor does anything else of the block read it.
+    if (Refused || Passed != 1 || Uses[Result] != 1)
+      continue;
+    CallsInTests.push_back(Index);
+  }
 }
 
 uint32_t FunctionPrinter::callInReturn(uint32_t Id) const {

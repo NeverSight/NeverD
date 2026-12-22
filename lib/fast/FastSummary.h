@@ -186,6 +186,10 @@ struct CalleeFacts {
   /// argument positions, from bit 0, of the messages whose conversions its
   /// result has; zero for any other.
   uint8_t Messages = 0;
+  /// A routine of the C library that writes no memory its caller can read
+  /// (libc::writesNoMemory()): a call of it may be written where a read of
+  /// memory is, among the arguments of the call its result is passed to.
+  bool WritesNoMemory = false;
   /// Arguments is what a prototype declares, which outranks what the body
   /// reads: a context capture stores every register, and none of them as
   /// an argument.
