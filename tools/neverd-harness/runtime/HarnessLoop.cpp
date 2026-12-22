@@ -573,14 +573,8 @@ QString requestExcerpt(QStringView text, const QJsonArray &facts,
 
 // Verify the public projection against the current revision. Never take a
 // native action or a reasoning block for the answer to a plain request.
-bool publicPair(const QJsonObject &group, const QString &answer,
-                bool deepSeekChat) {
-  const auto items = group["items"].toArray();
-  if (items.size() != 2 ||
-      items.first() !=
-          ProviderCodec::message("user", group["prompt"].toString()))
-    return false;
-  const auto reply = items.last().toObject();
+bool publicAnswer(const QJsonObject &reply, const QString &answer,
+                  bool deepSeekChat) {
   auto content = reply["content"];
   if (content.isArray() && content.toArray().size() == 1) {
     const auto block = content.toArray().first().toObject();
@@ -590,6 +584,15 @@ bool publicPair(const QJsonObject &group, const QString &answer,
   return reply["role"] == "assistant" && content == answer &&
          !reply.contains("tool_calls") && !reply.contains("function_call") &&
          (!reply.contains("reasoning_content") || deepSeekChat);
+}
+
+bool publicPair(const QJsonObject &group, const QString &answer,
+                bool deepSeekChat) {
+  const auto items = group["items"].toArray();
+  return items.size() == 2 &&
+         items.first() ==
+             ProviderCodec::message("user", group["prompt"].toString()) &&
+         publicAnswer(items.last().toObject(), answer, deepSeekChat);
 }
 
 // A complete old request next to a newer excerpt can look like the only
@@ -2738,6 +2741,21 @@ bool HarnessLoop::reviewReadReply(ModelTurn &turn) {
                              {"role", "assistant"},
                              {"content", QJsonArray{part}}}};
   return true;
+}
+
+QString HarnessLoop::previousReadAnswer() const {
+  // Resolve only a literal reference to the last *delivered* value. Never
+  // search earlier turns, summaries or tool output for a convenient operand.
+  if (PastGroups.isEmpty())
+    return {};
+  const auto group = PastGroups.last().toObject();
+  const auto items = group["items"].toArray();
+  const auto answer = group["answer"].toString();
+  if (group["requestOnly"].toBool() || group.contains("pendingEffect") ||
+      group.contains("pendingReport") || items.isEmpty() ||
+      !publicAnswer(items.last().toObject(), answer, false))
+    return {};
+  return answer.trimmed();
 }
 
 bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {

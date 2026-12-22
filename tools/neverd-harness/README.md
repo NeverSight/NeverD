@@ -6316,6 +6316,93 @@ checkable files, P90 to first text rose from 6.192 to 6.762 seconds.
 Buffering may delay display, and the run does not isolate its cost from
 provider variability. There is no demonstrated latency or quality gain.
 
+### Checking follow-ups, filters, order and lookups
+
+`--relational-read-study` is an **opt-in, billable** extension of the
+[local comparison](#local-checks-without-changing-the-answer-format).
+The control is still the **serial reader alone**. Only the candidate
+adds both `localRead: true` and `relationalRead: true` to the scoped
+policy. This does not change the earlier studies, defaults, GUI settings
+or manual effort levels. Use a fresh sample file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --relational-read-study --paired-rounds 4 \
+  --samples relational-read.jsonl
+```
+
+The first answer is still ordinary model text. Harness recognizes a
+limited set of complete English and Chinese requests, not isolated
+keywords. Examples of what it can check after an explicit read:
+
+| Request after reading | Evidence required |
+| --- | --- |
+| Multiply the previous answer by a factor and add or subtract a file value | The immediately preceding delivered answer must agree with the last assistant message. Use only canonical integers, not a number extracted from prose. A reference to the previous answer does **not** prove that answer was correct. |
+| Sum the integers above a cutoff, or find the largest not divisible by a given number | Validate every integer before filtering. Require a positive divisor, a nonempty selection and an exact integral result. |
+| Sum one column for a named flag, optionally adjusting once by a named amount | Match column names and cell values exactly. An unnamed marker column requires exactly two columns. A referenced adjustment must be bound once in the chain. |
+| Select a rank or return a column in numeric order | Require unique identifiers and an unambiguous numeric order. Compare a list only if it contains every identifier exactly once. A duration ranking requires explicit time units; an excluded entry must be present. |
+| Look up a value by a literal key or by the previous answer | Require the specified source and destination columns, and exactly one matching row. Another identifier in the output column can contradict it; arbitrary prose cannot. |
+
+Table checks reuse the CSV reader for declared outputs. This is a
+constraint on **input data**, not an output schema imposed on the model.
+Intermediate reads may contain a bare link or a named operand followed
+by the link. Headers must be unique and all rows must have the same
+width. Mixed tools, mismatched links, ties, missing operands and unclear
+instructions do not authorize a paid review. Only a proven conflict
+allows one tool-free recomputation from the same inputs. Neither the
+draft nor a proposed solution is sent. The scoring rules and the
+no-regression gate from the local study remain in force.
+
+**Offline calibration.** All seven previously lost visible answers had
+intact file chains. The old receipts contained answer digests, not
+recoverable drafts. On the 24 previous file inputs, 17 could be checked,
+including six of the seven losses. Replaying correct answers produced
+the same 86 requests per arm. Injecting wrong answers on those six
+inputs triggered one review each; a correct response was accepted and
+a repeated contradiction withheld. The remaining loss was an implicit
+read requiring interpretation of prose. Harness did not expand tool
+scope or guess a mapping to cover it. These are not six live rescues.
+
+The new panel contains 24 file turns and eight text controls per arm
+per round. Sixteen file turns target the added checks, two retain the
+previous checks and six are outside their coverage. Four rounds mean
+256 attempted user turns. As in the previous trial, this is an enriched
+panel, not an estimate of coverage in ordinary chats.
+
+**Four-round decision: keep off.** On dev `013c2521a0`, the same Release
+binary used `morph-dsv41flash-1214` (Responses) for both arms. There
+were 407 versus 410 model requests. The baseline text control at attempt
+184 stopped after assessment with no answer. Keep the failure, verify
+the saved prefix and continue at attempt 185, with no resampling.
+Exclude that pair only for matched comparisons; unknown usage is not zero.
+
+| Population (per arm) | Visible correct | Strict passes | P90, seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| All 128 attempts | 102 → 110 | 102 → 106 | 5.898 → 5.963 | not comparable |
+| 127 metered pairs | 102 → 109 | 102 → 105 | 5.847 → 5.963 | 291,369 → 296,718 |
+| 96 file pairs | 71 → 78 | 71 → 74 | 5.923 → 5.724 | 272,314 → 276,919 |
+| 64 targeting new checks | 39 → 46 | 39 → 46 | 5.695 → 5.537 | 151,961 → 152,085 |
+
+The 64 pairs targeting new checks include 16 follow-ups (14 → 14
+strict), 24 filters (13 → 18), 16 order or rank queries (10 → 13)
+and eight direct lookups (2 → 1). These are small, repeated samples.
+All four follow-ups without a local verdict followed a wrong visible
+answer. Of 72 opportunities including the older checks, 54 matched
+locally and 14 replies were incomparable. **No live contradiction
+triggered a recheck.** Two local order matches still failed the visible
+answer key: comparing the sequence ignores whitespace around elements;
+the independent scoring rule does not waive formatting differences.
+No credit was restored. On separate loopback injections all 18 inputs
+accepted a correct recheck and withheld a repeated contradiction.
+
+All 248 required reads per arm were forwarded. All 88 explicit serial
+chains per arm passed the evidence check. Four other file answers in
+the candidate arm lost strict credit for extra operations. Including
+five lost visible answers, nine baseline strict passes were lost.
+File P90 fell 3.36%, but P90 on the 127 metered pairs rose 1.98% and
+tokens rose 1.84%. The score difference cannot be attributed to a
+repair. Neither the per-pair outcomes nor the costs support deployment.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

@@ -205,6 +205,7 @@ private:
     qint64 CalculationCost = 0;
   };
   TurnProfile profileForTurn() const;
+  QString previousReadAnswer() const;
   void configureReadTrial();
   bool reviewingReads() const { return SerialReadTrial && ReadReview; }
   bool reviewReadReply(ModelTurn &turn);

@@ -9,6 +9,7 @@
 #include <QList>
 #include <QSet>
 #include <QString>
+#include <QStringView>
 #include <memory>
 
 namespace neverd::harness {
@@ -18,18 +19,44 @@ class ReadCheck {
 public:
   enum class Verdict { Unknown, Match, Conflict };
   static std::unique_ptr<ReadCheck> parse(QStringView prompt);
+  static std::unique_ptr<ReadCheck> parseRelation(QStringView prompt,
+                                                  const QString &previous);
   // False invalidates the whole proof, never just the current file.
   bool observe(const QString &id, const QString &path, const QString &text);
   bool ready() const { return !Expected.isEmpty(); }
   Verdict check(const QString &answer) const;
 
 private:
-  enum class Operation { Sum, Count, Minimum, Maximum, Median, Key };
-  Operation Op;
+  enum class Operation {
+    Sum,
+    Count,
+    Minimum,
+    Maximum,
+    Median,
+    Key,
+    Previous,
+    Lookup,
+    Rank,
+    Order
+  };
+  enum class Test { All, Divisible, Remainder, Below, Above };
+  Operation Op = Operation::Sum;
+  Test Filter = Test::All;
+  int Threshold = 0;
+  qint64 Offset = 0;
+  bool Subtract = false;
+  QString Column, By, Where, Equal, Parameter, Binding;
+  bool Ascending = true, Duration = false;
+  int Position = 1;
   QString Next, Key, Expected;
   bool Follow = false;
   QSet<QString> Calls, Paths, Alternatives;
   QList<int> Values;
+  static bool integer(const QString &text, int &value);
+  static bool operand(const QString &text, int &value);
+  static bool token(const QString &text);
+  bool observeTable(const QString &text);
+  bool matches(int value) const;
   bool readObject(const QString &text);
   bool aggregate();
 };
