@@ -59,12 +59,33 @@ sign-extension, clamp and normalization options.
   minimum and maximum, `abs`, `neg`, `sext`, `clamps`, `nsa`, `nsau` and the
   conditional moves.
 - **Barriers.** `memw` and `extw`, which order memory and external
-  effects, and `isync`, `rsync`, `esync` and `dsync` become a native
+  effects, and `isync`, `rsync`, `esync`, `dsync` and `excw` become a native
   barrier that C output writes as inline assembly; nothing is dropped.
+- **Special and user registers.** `SAR`, `LCOUNT` and `SCOMPARE1` are
+  registers of the lifter's own, and `LBEG` and `LEND` are read. Any other
+  special register that `rsr`, `wsr` and `xsr` name, the user registers of
+  `rur` and `wur`, as the thread pointer, `rsil` and `waiti` become native
+  operations by the register's number or the level, which C output writes
+  as inline assembly. The Boolean registers as one word, `LITBASE`, MAC16's
+  registers, the window's own registers and a write of `LBEG` or `LEND` are
+  refused.
+- **Atomics.** `s32c1i` compares the word with `SCOMPARE1` and stores where
+  they are equal, in one access that orders memory both ways.
+- **Floating point.** The single-precision registers `f0`–`f15` take
+  arithmetic, `madd.s` and `msub.s` rounded once, moves, the comparisons
+  into Boolean registers, loads and stores, and the conversions: `float.s`
+  and `ufloat.s` divide by the power of two they name, `round.s`,
+  `trunc.s`, `floor.s`, `ceil.s` and `utrunc.s` multiply by it and give the
+  processor's results for NaN and values out of range. Arithmetic rounds
+  to nearest, as `FCR` starts; a write of `FCR` is kept as written.
+- **Booleans.** `b0`–`b15` hold one truth value each: `bt`, `bf`, `andb`,
+  `andbc`, `orb`, `orbc`, `xorb`, `any4`, `all4`, `any8`, `all8` and the
+  moves on them.
 
-Floating-point, Boolean and MAC16 instructions, `s32c1i` and the other
-atomics, special registers other than `SAR`, `ill`, `break`, `syscall` and
-privileged instructions are refused by name.
+The floating division and square-root steps, the update forms of the
+floating loads and stores, MAC16, the other atomics, cache and TLB
+instructions, `ill`, `break`, `syscall`, the returns from exceptions and
+other privileged instructions are refused by name.
 
 ## Routes
 
@@ -79,10 +100,12 @@ names those the function reads.
 `XtensaTests.cpp`, in `NeverDELFIntegerTargetTests`, loads linked windowed
 and CALL0 executables through identification, both output routes and LLVM
 verification, chooses the ABI from the assembler's record and from the
-code, and refuses a call of the other ABI. `FastXtensaTests.cpp`, in
+code, refuses a call of the other ABI, and writes a special register, a
+compare-and-swap and a float addition as C. `FastXtensaTests.cpp`, in
 `NeverDFastDecompileTests`, covers the window rotation of arguments and
 results, calls through literals, loops of two- and three-byte
-instructions, immediate branches and zero-overhead loops in the fast route.
+instructions, immediate branches, zero-overhead loops, words on the stack,
+barriers, special registers, `s32c1i` and floating point in the fast route.
 
 ```sh
 python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests --parallel 4

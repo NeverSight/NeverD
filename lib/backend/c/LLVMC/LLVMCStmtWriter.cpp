@@ -5600,8 +5600,8 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
             integer_memory::assembly(Opts.TheArch, *F, Key, '$') ||
         IA->getConstraintString() !=
             integer_memory::constraints(Opts.TheArch, *F) ||
-        (F->inputs() ? !Call.getType()->isIntegerTy(Bits)
-                     : !Call.getType()->isVoidTy()))
+        (F->hasResult() ? !Call.getType()->isIntegerTy(Bits)
+                        : !Call.getType()->isVoidTy()))
       throw std::invalid_argument("invalid native integer memory assembly");
     llvm::SmallVector<std::string, 2> Args;
     for (const auto &Arg : Call.args()) {

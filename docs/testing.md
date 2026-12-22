@@ -16871,7 +16871,9 @@ the callee's `entry` reads as `a2` and `a3`, a result `retw` brings back in
 `a10`, a call through an address `l32r` reads among the code, loops of two-
 and three-byte instructions, a branch on an unsigned immediate,
 zero-overhead loops that go back from their last instruction, words passed
-on the stack under either ABI, and a barrier kept.
+on the stack under either ABI, a barrier kept, special and user registers
+read and written by number, a compare-and-swap with `SCOMPARE1`, and
+floating arithmetic, comparisons and conversions.
 `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store

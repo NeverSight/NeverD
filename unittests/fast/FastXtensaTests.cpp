@@ -231,4 +231,94 @@ TEST(FastXtensa, ABarrierIsKept) {
   EXPECT_LT(Barrier, Text.find("*(uint32_t *)a10 = a11;")) << Out;
 }
 
+// At 0x400000:
+//
+//   cycles: entry a1, 32; rsr a2, ccount; retw.n
+//   crit:   entry a1, 32; rsil a8, 3; s32i.n a3, a2, 0; wsr a8, ps; rsync;
+//           retw.n
+//   swap:   entry a1, 32; wsr a3, scompare1; s32c1i a4, a2, 0;
+//           mov.n a2, a4; retw.n
+//   tls:    entry a1, 32; rur a8, threadptr; l32i.n a2, a8, 4; retw.n
+//   fadd:   entry a1, 32; wfr f0, a2; wfr f1, a3; add.s f0, f0, f1;
+//           rfr a2, f0; retw.n
+//   fless:  entry a1, 32; wfr f0, a2; wfr f1, a3; olt.s b0, f0, f1;
+//           movi.n a2, 1; bt b0, done; movi.n a2, 0; done: retw.n
+//   fmadd:  entry a1, 32; wfr f0, a2; wfr f1, a3; wfr f2, a4;
+//           madd.s f2, f0, f1; rfr a2, f2; retw.n
+//   ftoi:   entry a1, 32; wfr f0, a2; trunc.s a2, f0, 0; retw.n
+constexpr uint8_t ProcessorCode[] = {
+    0x36, 0x41, 0x00, 0x20, 0xea, 0x03, 0x1d, 0xf0, 0xf0, 0x20, 0x00, 0xf0,
+    0x20, 0x00, 0x3d, 0xf0, 0x36, 0x41, 0x00, 0x80, 0x63, 0x00, 0x39, 0x02,
+    0x80, 0xe6, 0x13, 0x10, 0x20, 0x00, 0x1d, 0xf0, 0x36, 0x41, 0x00, 0x30,
+    0x0c, 0x13, 0x42, 0xe2, 0x00, 0x2d, 0x04, 0x1d, 0xf0, 0xf0, 0x20, 0x00,
+    0x36, 0x41, 0x00, 0x70, 0x8e, 0xe3, 0x28, 0x18, 0x1d, 0xf0, 0xf0, 0x20,
+    0x00, 0xf0, 0x20, 0x00, 0x36, 0x41, 0x00, 0x50, 0x02, 0xfa, 0x50, 0x13,
+    0xfa, 0x10, 0x00, 0x0a, 0x40, 0x20, 0xfa, 0x1d, 0xf0, 0xf0, 0x20, 0x00,
+    0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00,
+    0x36, 0x41, 0x00, 0x50, 0x02, 0xfa, 0x50, 0x13, 0xfa, 0x10, 0x00, 0x4b,
+    0x0c, 0x12, 0x76, 0x10, 0x01, 0x0c, 0x02, 0x1d, 0xf0, 0xf0, 0x20, 0x00,
+    0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00, 0x3d, 0xf0, 0x36, 0x41, 0x00, 0x50,
+    0x02, 0xfa, 0x50, 0x13, 0xfa, 0x50, 0x24, 0xfa, 0x10, 0x20, 0x4a, 0x40,
+    0x22, 0xfa, 0x1d, 0xf0, 0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00, 0xf0, 0x20,
+    0x00, 0xf0, 0x20, 0x00, 0x36, 0x41, 0x00, 0x50, 0x02, 0xfa, 0x00, 0x20,
+    0x9a, 0x1d, 0xf0,
+};
+
+std::string decompileProcessor() {
+  BinaryImage Image;
+  Image.Arch = Arch::XTENSA;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x400000;
+  fasttest::mapBytes(Image, ".text", 0x400000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(ProcessorCode), std::end(ProcessorCode));
+  return fasttest::decompile(Image, {{0x400000, "cycles"},
+                                     {0x400010, "crit"},
+                                     {0x400020, "swap"},
+                                     {0x400030, "tls"},
+                                     {0x400040, "fadd"},
+                                     {0x400060, "fless"},
+                                     {0x400080, "fmadd"},
+                                     {0x4000a0, "ftoi"}});
+}
+
+// A special or user register the lifter keeps no register for is read and
+// written as the instruction does, by its number; SCOMPARE1 is a register.
+TEST(FastXtensa, SpecialRegistersAreReadAndWrittenByNumber) {
+  const std::string Out = decompileProcessor();
+  EXPECT_NE(functionText(Out, "cycles").find("neverd_xtensa_rsr(0xea)"),
+            std::string::npos)
+      << Out;
+  const std::string Crit = functionText(Out, "crit");
+  EXPECT_NE(Crit.find("neverd_xtensa_rsil(3)"), std::string::npos) << Out;
+  EXPECT_NE(Crit.find("neverd_xtensa_wsr(0xe6, "), std::string::npos) << Out;
+  EXPECT_NE(Crit.find("neverd_xtensa_barrier(3)"), std::string::npos) << Out;
+  EXPECT_NE(functionText(Out, "tls").find("neverd_xtensa_rur(0xe7)"),
+            std::string::npos)
+      << Out;
+}
+
+// S32C1I stores where memory holds SCOMPARE1, which WSR wrote: a
+// compare-and-swap of the caller's arguments.
+TEST(FastXtensa, ACompareStoreSwapsWhereMemoryHoldsSCOMPARE1) {
+  const std::string Out = decompileProcessor();
+  const std::string Swap = functionText(Out, "swap");
+  EXPECT_NE(Swap.find("a11"), std::string::npos) << Out;
+  EXPECT_NE(Swap.find("a12"), std::string::npos) << Out;
+  EXPECT_EQ(Swap.find("scompare1"), std::string::npos) << Out;
+}
+
+// The floating registers take floats from the address registers and give
+// them back; a comparison sets a Boolean register a branch reads.
+TEST(FastXtensa, ReadsFloatingArithmeticComparisonsAndConversions) {
+  const std::string Out = decompileProcessor();
+  EXPECT_NE(functionText(Out, "fadd").find("+"), std::string::npos) << Out;
+  EXPECT_NE(functionText(Out, "fless").find("<"), std::string::npos) << Out;
+  EXPECT_NE(functionText(Out, "fmadd").find("fmaf"), std::string::npos) << Out;
+  EXPECT_NE(functionText(Out, "ftoi").find("0x7fffffff"), std::string::npos)
+      << Out;
+}
+
 } // namespace

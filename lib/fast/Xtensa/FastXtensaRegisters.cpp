@@ -35,12 +35,16 @@ RegisterModel neverd::fast::xtensaRegisterModel(const BinaryImage &Image) {
   RegisterModel Model;
   Model.Target = &getTargetRegInfo(Image.Arch);
   Model.Convention = Image.abiFormat();
-  // a0-a15, the program counter, SAR, the loop's registers and the
-  // caller's a0-a7 a windowed callee cannot name lie one after another from
-  // the slot of a0 on, eight bytes apart; each is the first cell of its
-  // slot.
+  // a0-a15, the program counter, SAR, the loop's registers, the caller's
+  // a0-a7 a windowed callee cannot name, SCOMPARE1 and f0-f15 lie one after
+  // another from the slot of a0 on, eight bytes apart; each is the first
+  // cell of its slot.
+  Model.Ranges.push_back({integerreg::gpr(0), integerreg::xtensa::BR, 0, 4});
+  // The Boolean registers, a byte each, after SCOMPARE1 and the floating
+  // registers.
   Model.Ranges.push_back(
-      {integerreg::gpr(0), integerreg::xtensa::CallerEnd, 0, 4});
+      {integerreg::xtensa::BR, integerreg::xtensa::BREnd,
+       uint32_t((integerreg::xtensa::BR - integerreg::gpr(0)) / 4), 1});
   Model.MatchJumpTable = matchXtensaJumpTable;
   // L32R reads addresses and wide constants from pools among the code.
   Model.ReadsLiteralsAmongCode = true;

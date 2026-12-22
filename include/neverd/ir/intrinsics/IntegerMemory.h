@@ -33,27 +33,48 @@ enum class Operation {
   SMin,
   SMax,
   UMin,
-  UMax
+  UMax,
+  /// A register of the processor's own, by the number the selector gives:
+  /// read into a result, written from the one input, or both at once.
+  RegisterRead,
+  RegisterWrite,
+  RegisterExchange
 };
 struct Form {
   Operation Op;
   const char *Name;
   unsigned Bytes;
   unsigned Ordering = 0;
+  /// The selector is the instruction's own number operand, spelled after
+  /// its registers: a register's number, or a level.
+  bool SpellsSelector = false;
   unsigned inputs() const {
-    return Op == Operation::Fence ? 0 : Op == Operation::Reserve ? 1 : 2;
+    switch (Op) {
+    case Operation::Fence:
+    case Operation::RegisterRead:
+      return 0;
+    case Operation::Reserve:
+    case Operation::RegisterWrite:
+    case Operation::RegisterExchange:
+      return 1;
+    default:
+      return 2;
+    }
+  }
+  bool hasResult() const {
+    return Op != Operation::Fence && Op != Operation::RegisterWrite;
   }
   bool matchesSignature(unsigned NumInputs, unsigned OutputBytes,
                         unsigned RegisterBytes) const {
     return NumInputs == 2 + inputs() &&
-           OutputBytes == (inputs() ? RegisterBytes : 0);
+           OutputBytes == (hasResult() ? RegisterBytes : 0);
   }
 };
 /// The Xtensa instructions Intrinsic::XtensaBarrier stands for, by its
 /// selector: MEMW and EXTW order memory and external effects, the others
 /// synchronize the processor's pipeline.
-inline constexpr const char *XtensaBarrierNames[] = {"memw",  "extw",  "isync",
-                                                     "rsync", "esync", "dsync"};
+inline constexpr const char *XtensaBarrierNames[] = {
+    "memw", "extw", "isync", "rsync", "esync", "dsync", "excw"};
 constexpr bool owns(Intrinsic Id) {
   switch (Id) {
 #define NEVERD_INTEGER_MEMORY_INTRINSIC(Name, Value, CName)                    \
@@ -73,6 +94,30 @@ inline std::optional<Form> form(Arch A, Intrinsic Id, uint64_t Key) {
   if (Id == Intrinsic::XtensaBarrier && isXtensa(A) &&
       Key < std::size(XtensaBarrierNames))
     return Form{O::Fence, XtensaBarrierNames[Key], 0};
+  if (isXtensa(A) && Key <= 255) {
+    switch (Id) {
+    case Intrinsic::XtensaReadSpecial:
+      return Form{O::RegisterRead, "rsr", 4, 0, true};
+    case Intrinsic::XtensaWriteSpecial:
+      return Form{O::RegisterWrite, "wsr", 4, 0, true};
+    case Intrinsic::XtensaExchangeSpecial:
+      return Form{O::RegisterExchange, "xsr", 4, 0, true};
+    case Intrinsic::XtensaReadUser:
+      return Form{O::RegisterRead, "rur", 4, 0, true};
+    case Intrinsic::XtensaWriteUser:
+      return Form{O::RegisterWrite, "wur", 4, 0, true};
+    case Intrinsic::XtensaRaiseLevel:
+      if (Key <= 15)
+        return Form{O::RegisterRead, "rsil", 4, 0, true};
+      return std::nullopt;
+    case Intrinsic::XtensaWaitInterrupt:
+      if (Key <= 15)
+        return Form{O::Fence, "waiti", 0, 0, true};
+      return std::nullopt;
+    default:
+      break;
+    }
+  }
   if (Id == Intrinsic::PPCBarrier && isPowerPC(A)) {
     switch (Key) {
 #define NEVERD_PPC_BARRIER(Word, Selector, Mnemonic)                           \
