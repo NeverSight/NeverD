@@ -275,6 +275,13 @@ ApplicationWindow {
         enabled: quickFiles.enabled
         onActivated: window.toggleFiles()
     }
+    Shortcut {
+        // When Find is open, this chord still means Previous match.
+        sequence: "Ctrl+Shift+G"
+        autoRepeat: false
+        enabled: quickFiles.enabled && !mainChat.finding
+        onActivated: window.beginEditing("", 1, true)
+    }
     function toggleFiles() {
         if (sideOpen && details.browsingFiles) {
             sideOpen = false

@@ -632,17 +632,25 @@ edits you want to keep before choosing **Reload from disk**. Edits are
 manual: they give neither the model nor the workbench plugin access to the
 buffers, Git or a new write tool. They do not apply investigation proposals.
 
-**Open or initialize Git.** Open **Git** in **Files** or the editor.
+**Open or initialize Git.** Open **Git** in **Files** or the editor,
+or press **Ctrl+Shift+G** (**⌘⇧G** on macOS). While Find in chat is
+open this shortcut still goes to the previous match.
 Use a Git executable on `PATH` outside the project. Choose **Trust and
 open Git** only for a folder you trust: local filters and hooks can run.
 This choice lasts for the editor session. Git controls are for the user,
 not the model, and opening a project does not contact a remote.
 
-Use the root of the working tree. For a folder not already in a repository,
-choose an initial branch (default `main`) and **Initialize repository**.
-This creates the local Git metadata without staging, committing or
-publishing anything. A subfolder of a repository cannot initialize another
-one here. Configure your Git name and email before the first commit.
+If the project has no repository of its own, choose an initial branch
+(default `main`) and **Initialize repository**. This runs `git init` in
+the project folder. It does not stage, commit or publish files. Configure
+your Git name and email before the first commit.
+
+Inside an existing checkout, Git shows the parent folder. To work in that
+repository, copy its path and open it as a project. To start a separate
+repository here, choose **Initialize repository…** and confirm the project
+folder and branch. Cancel to leave the folder unchanged. Files the parent
+already tracks stay tracked there. The editor does not switch to the
+parent, edit its index or make the new repository a submodule.
 
 After you open Git, **Files** shows a check mark for staged changes and
 a letter or `?` for saved working changes or untracked files. Click a mark
@@ -651,9 +659,11 @@ Clicking the name still opens the file. Refresh the tree to see changes
 made outside the editor.
 
 Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
-focus) to narrow both lists. **Enter** opens the first available match;
-**Esc** clears and closes the filter. This does not change the index:
-the commit review still shows **all** staged paths.
+focus) to narrow both lists. **Enter** shows the first available diff;
+**Shift+Enter** opens that file for editing if it still exists. The pencil
+in either list opens the working file, not an editable copy of the index.
+If the file is open, its unsaved edits are preserved. **Esc** clears and
+closes the filter. Commit review still shows **all** staged paths.
 
 Select a path in **Changes** to compare saved contents with the index,
 or in **Staged** to compare the index with HEAD. Use **+** and **−** to

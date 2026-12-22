@@ -21,6 +21,8 @@ ToolButton {
     property bool round: false
     property bool chip: false
     property int elideMode: Text.ElideRight
+    // Standalone actions in a narrow rail may need a second line.
+    property bool wrapLabel: false
     readonly property bool push: primary || (!quiet && glyph.length === 0 && text.length > 0)
     readonly property color foreground: primary ? (enabled ? Theme.primaryText : Theme.primaryDisabledText)
                                       : !enabled ? Theme.disabledText
@@ -40,7 +42,11 @@ ToolButton {
             : compactFace ? Math.max(0, (height - Math.max(Theme.iconFaceSize,
                                                            implicitContentHeight + 2)) / 2) : 0
     bottomInset: topInset
-    implicitHeight: push && !round ? Theme.controlHeight : Theme.rowHeight
+    // A translated caption can use a taller fallback font even on one
+    // line. The compact face already sits inside the vertical padding.
+    implicitHeight: push && !round
+        ? Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
+        : Theme.rowHeight
     // A glyph alone sits in a square; a push button is never narrower than
     // a short word and its padding.
     implicitWidth: Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
@@ -82,7 +88,8 @@ ToolButton {
             color: control.foreground
             font: control.font
             Layout.fillWidth: true
-            elide: control.elideMode
+            wrapMode: control.wrapLabel ? Text.Wrap : Text.NoWrap
+            elide: control.wrapLabel ? Text.ElideNone : control.elideMode
             horizontalAlignment: control.glyph.length > 0 ? Text.AlignLeft : Text.AlignHCenter
         }
     }
@@ -103,9 +110,10 @@ ToolButton {
         }
         border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
                       || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
-        // A persistent toggle is a grey face. Only keyboard focus gets a
-        // ring; keep it neutral on small glyphs beside an active field.
-        border.color: control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
+        // Composite the keyboard ring against the page, not the reversed
+        // primary face. The two compact actions need the same visible edge.
+        border.color: control.visualFocus && control.compactPush ? Theme.compactFocus
+                    : control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
                     : control.visualFocus ? Theme.focusBorder
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder

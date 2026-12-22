@@ -156,7 +156,7 @@ Surface {
                 visible: panel.browsingFiles
                 objectName: "openSourceControl"
                 glyph: "git"
-                hint: qsTranslate("EditorWorkspace", "Source control")
+                hint: qsTranslate("EditorWorkspace", "Source control") + " · " + panel.backend.shortcutText("Ctrl+Shift+G")
                 enabled: !!panel.directory
                 onClicked: panel.editorRequested(true)
             }

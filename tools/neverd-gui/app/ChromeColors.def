@@ -48,8 +48,8 @@ NEVERD_CHROME_COLOR(DisabledText, "#A0A0A0", "#6E6E6E", "#7F7F7F", "#A5A5A5")
 // The colors of the workbench icons, one solid color per icon, named for the
 // IconSet.def group whose icons take it.  An icon draws its glyph in
 // currentColor and the icon engine fills it with the role of its group.  Roles
-// of one kind share a color: a Warning is File's amber and an Error is
-// Analysis' red.  Each color holds its contrast on every surface an icon rests
+// of one kind share a color, except for the quieter diagnostic ink below.
+// Each color holds its contrast on every surface an icon rests
 // on in its theme.  On the resting surfaces (windows, toolbars, menus, lists,
 // tabs) that is 4:1 on Light, 5.8:1 on Dark and 7:1 on the high contrast
 // themes; on the hover, selected and checked fills, 3.1:1 on Light, 4.2:1 on
@@ -73,7 +73,9 @@ NEVERD_CHROME_COLOR(IconAnalysis, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
 NEVERD_CHROME_COLOR(IconLibrary, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconSettings, "#007B9A", "#24C6E7", "#005B73", "#6DE2FF")
 NEVERD_CHROME_COLOR(IconWarning, "#936D00", "#DEB64D", "#6D5000", "#F8D375")
-NEVERD_CHROME_COLOR(IconError, "#B53839", "#FF948B", "#8F091A", "#FFCFC9")
+// Errors also color whole lines in Output and Harness. Share the final
+// ink, not the stronger red used by analysis and removal commands.
+NEVERD_CHROME_COLOR(IconError, "#904546", "#DBA49F", "#8F091A", "#FFCFC9")
 
 // Keep the persistent Functions column quiet. Other row icons stand out
 // beside it but stay below the text. Selection preserves the hue; high

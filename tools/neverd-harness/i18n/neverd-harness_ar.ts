@@ -265,14 +265,6 @@
         <translation>لا توجد تغييرات نصية.</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>لا تفتح Git إلا في مستودع موثوق. قد تعمل مرشحات وخطافات محلية. تبقى الالتزامات محلية.</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>الوثوق وفتح Git</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>رسالة الالتزام</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>جلب أو دفع…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>اكتمل الدفع إلى المستودع البعيد.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>الوصف (اختياري)</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>استخدم + بجانب الملف لتجهيزه لأول تثبيت.</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>افتح Git لمراجعة التغييرات أو تهيئة مستودع. اختر مجلداً موثوقاً فقط، فقد تُشغَّل عوامل تصفية وخطافات محلية.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>الوثوق وفتح Git</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>الفرع الأولي</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>تهيئة المستودع</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>اكتمل الدفع إلى المستودع البعيد.</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>ينشئ مستودعاً محلياً من دون تجهيز الملفات أو تثبيت التغييرات أو دفعها.</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>الوصف (اختياري)</translation>
+        <source>Parent repository</source>
+        <translation>المستودع الأب</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>لاستخدام المستودع الأب بدلاً من ذلك، افتح مجلده الجذر كمشروع.</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>هل تريد إنشاء مستودع مستقل هنا؟</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>سيستمر المستودع الأب في تتبّع الملفات التي يتتبّعها حالياً. لن تُجهَّز الملفات أو تُثبَّت التغييرات أو تُدفَع.</translation>
     </message>
 </context>
 <context>

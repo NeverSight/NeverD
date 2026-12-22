@@ -11,6 +11,7 @@ ColumnLayout {
     required property string root
     required property var objects
     required property var dirtyPaths
+    required property bool viewingDiff
     property string activeFile
     readonly property alias git: repo
     readonly property bool canBrowse: hasTree && !!repo.head && !repo.busy
@@ -29,13 +30,19 @@ ColumnLayout {
         }
         return rows
     }
-    readonly property bool confirming: review.visible || historyDialog.visible || remoteDialog.visible
+    readonly property bool confirming: setup.confirming || review.visible || historyDialog.visible || remoteDialog.visible
     readonly property bool hasTree: trusted && !!repo.branch
     property bool trusted: false
     property string notice: ""
     property bool filtering: false
     readonly property string pattern: filtering ? query.text.trim().toLowerCase() : ""
     signal returnFocus()
+    function focusEntry() {
+        if (setup.visible) setup.focusEntry()
+        else if (filtering) query.forceActiveFocus(Qt.ShortcutFocusReason)
+        else if (hasTree) filterButton.forceActiveFocus(Qt.ShortcutFocusReason)
+        else refreshButton.forceActiveFocus(Qt.ShortcutFocusReason)
+    }
     function showFilter() {
         filtering = true
         query.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -60,6 +67,7 @@ ColumnLayout {
         font.family: "JetBrains Mono NL"
         font.pointSize: Theme.smallPointSize
     }
+    signal editFile(string path)
     signal showDiff(string path, string text)
     signal changed()
     spacing: Theme.spaceSmall
@@ -91,43 +99,18 @@ ColumnLayout {
         onStatusChanged: {
             if (!branch) panel.filtering = false
             panel.changed()
+            // Do not take focus back if the user returned to the editor
+            // during the initial status check.
+            if (panel.activeFocus) Qt.callLater(() => {
+                if (panel.activeFocus) panel.focusEntry()
+            })
         }
     }
     GitHistoryDialog { id: historyDialog; repo: panel.git }
     GitRemoteDialog { id: remoteDialog; repo: panel.git }
-    ColumnLayout {
-        visible: !panel.trusted
-        Layout.fillWidth: true
-        spacing: Theme.spaceMedium
-        Label {
-            text: panel.root
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            color: Theme.text
-            wrapMode: Text.WrapAnywhere
-        }
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
-            text: qsTr("Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.")
-            color: Theme.secondary
-        }
-        ActionButton {
-            objectName: "trustProjectGit"
-            text: qsTr("Trust and open Git")
-            compactFace: true
-            Layout.maximumWidth: panel.width
-            onClicked: {
-                panel.trusted = true
-                repo.trust(panel.root)
-            }
-        }
-    }
     // Never shrink the branch to an invisible label just to fit four
     // actions. Give the commands a second row when the rail is narrow.
     GridLayout {
-        visible: panel.trusted
         Layout.fillWidth: true
         columns: panel.width >= gitActions.implicitWidth + Theme.baseMetrics.height * 5 ? 2 : 1
         columnSpacing: Theme.spaceTiny
@@ -135,15 +118,20 @@ ColumnLayout {
         RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
+            Layout.minimumHeight: Theme.rowHeight
             spacing: Theme.spaceTiny
-            Icon { name: repo.canInitialize ? "repo" : "git"; color: Theme.activityInk }
+            Icon {
+                name: panel.hasTree ? "git" : "folder"
+                color: panel.hasTree ? Theme.activityInk : Theme.folderInk
+            }
             Label {
                 id: branchName
                 objectName: "gitBranchName"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 horizontalAlignment: Text.AlignLeft
-                text: repo.busy ? qsTranslate("PathDialog", "Loading…") : repo.branch || "Git"
+                text: repo.busy ? qsTranslate("PathDialog", "Loading…")
+                                : repo.branch || panel.root.split("/").pop() || panel.root
                 textFormat: Text.PlainText
                 font.weight: Font.Medium
                 elide: Text.ElideMiddle
@@ -181,7 +169,9 @@ ColumnLayout {
                 onClicked: panel.filtering ? panel.closeFilter() : panel.showFilter()
             }
             ActionButton {
+                id: refreshButton
                 objectName: "refreshGit"
+                visible: panel.trusted
                 glyph: "refresh"
                 hint: qsTranslate("PathDialog", "Refresh")
                 enabled: !repo.busy
@@ -189,42 +179,20 @@ ColumnLayout {
             }
         }
     }
-    ColumnLayout {
-        visible: panel.trusted && repo.canInitialize
+    GitSetup {
+        id: setup
+        visible: !panel.trusted || repo.canInitialize
         Layout.fillWidth: true
-        spacing: Theme.spaceSmall
-        Label {
-            text: panel.root
-            textFormat: Text.PlainText
-            color: Theme.secondary
-            font.pointSize: Theme.smallPointSize
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            wrapMode: Text.WrapAnywhere
-            maximumLineCount: 4
-            elide: Text.ElideRight
-            HoverHandler { id: rootHover }
-            ThemedToolTip { visible: rootHover.hovered && parent.truncated; text: parent.text }
-        }
-        FormLabel { text: qsTr("Initial branch") }
-        Field {
-            id: initialBranch
-            objectName: "gitInitialBranch"
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            text: "main"
-            Accessible.name: qsTr("Initial branch")
-            enabled: !repo.busy
-        }
-        ActionButton {
-            objectName: "gitInitialize"
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            text: qsTr("Initialize repository")
-            primary: true
-            compactFace: true
-            enabled: !repo.busy && !!initialBranch.text.trim()
-            onClicked: repo.initialize(initialBranch.text.trim())
+        Layout.fillHeight: true
+        Layout.minimumWidth: 0
+        Layout.minimumHeight: 0
+        root: repo.directory || panel.root
+        git: panel.git
+        trusted: panel.trusted
+        onTrustRequested: {
+            panel.forceActiveFocus()
+            panel.trusted = true
+            repo.trust(panel.root)
         }
     }
     RowLayout {
@@ -278,7 +246,7 @@ ColumnLayout {
         onClicked: review.open()
     }
     Label {
-        visible: panel.trusted && !!text && !repo.busy
+        visible: panel.trusted && !setup.visible && !!text && !repo.busy
         objectName: "gitStatusNote"
         Layout.fillWidth: true
         font.pointSize: Theme.smallPointSize
@@ -288,6 +256,8 @@ ColumnLayout {
         elide: Text.ElideRight
         text: repo.problem || (repo.staged.length && !repo.canCommit ? qsTr("Protected files are staged. Review them outside Harness.")
               : panel.dirtyPaths.length ? qsTr("Git shows saved files only.")
+              : panel.hasTree && !repo.head && !repo.staged.length && repo.changes.length
+                ? qsTr("Use + to stage files for your first commit.")
               : panel.notice)
         color: repo.problem ? Theme.error : text === panel.notice ? Theme.resultInk : Theme.secondary
         HoverHandler { id: statusHover }
@@ -300,13 +270,17 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         placeholderText: qsTr("Filter by path")
-        onAccepted: {
-            if (!panel.pattern) return
-            const row = changes.model.find(entry => entry.available)
-            if (row) panel.compare(row)
+        readonly property var firstMatch: panel.pattern ? changes.model.find(entry => entry.available) : null
+        onAccepted: if (firstMatch) panel.compare(firstMatch)
+        Keys.onPressed: event => {
+            if ((event.modifiers & ~Qt.KeypadModifier) === Qt.ShiftModifier
+                    && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !inputMethodComposing) {
+                event.accepted = true
+                if (!repo.busy && firstMatch?.canOpen) panel.editFile(firstMatch.path)
+            }
         }
     }
-    Item { visible: !panel.hasTree; Layout.fillHeight: true }
+    Item { visible: !panel.hasTree && !setup.visible; Layout.fillHeight: true }
     ScrollList {
         id: changes
         objectName: "gitEntries"
@@ -330,7 +304,8 @@ ColumnLayout {
                 result.push({header: (stage ? qsTr("Staged") : qsTr("Changes")) + "  ·  " + total,
                              staged: stage, collapsed})
                 if (collapsed) continue
-                for (const item of files) result.push({staged: stage, path: item.path, status: item.status, available: item.available})
+                for (const item of files) result.push({staged: stage, path: item.path, status: item.status,
+                                                       available: item.available, canOpen: item.canOpen})
             }
             return result
         }
@@ -341,7 +316,8 @@ ColumnLayout {
             x: changes.LayoutMirroring.enabled ? changes.bar.width : 0
             height: Theme.navigationHeight
             readonly property bool header: !!modelData.header
-            readonly property bool active: !repo.diffCommit && repo.diffPath === modelData.path && repo.diffStaged === modelData.staged
+            readonly property bool active: panel.viewingDiff && !repo.diffCommit
+                                           && repo.diffPath === modelData.path && repo.diffStaged === modelData.staged
             ActionButton {
                 objectName: row.modelData.staged ? "foldStaged" : "foldChanges"
                 visible: row.header && !panel.pattern
@@ -385,8 +361,7 @@ ColumnLayout {
                         Layout.minimumWidth: 0
                         objectName: (row.modelData.staged ? "stagedDiff:" : "workingDiff:") + text
                         glyph: Theme.fileGlyph(text)
-                        glyphColor: row.active ? (Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(glyph))
-                                               : Theme.secondary
+                        glyphColor: row.active && Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(glyph)
                         text: row.modelData.path || ""
                         hint: row.modelData.available ? qsTr("View diff") + " · " + text
                                                        : qsTr("Protected or unsupported file") + " · " + text
@@ -395,6 +370,15 @@ ColumnLayout {
                         onClicked: panel.compare(row.modelData)
                     }
                     FileStatus { entry: row.modelData }
+                    ActionButton {
+                        visible: !!row.modelData.canOpen
+                        objectName: (row.modelData.staged ? "editStaged:" : "editWorking:") + (row.modelData.path || "")
+                        Layout.fillHeight: true
+                        glyph: "edit"
+                        clipGlyph: Theme.clipsGlyph(this, changes)
+                        hint: qsTranslate("EditorWorkspace", "Edit file") + " · " + (row.modelData.path || "")
+                        onClicked: panel.editFile(row.modelData.path)
+                    }
                     ActionButton {
                         objectName: (row.modelData.staged ? "unstage:" : "stage:") + (row.modelData.path || "")
                         Layout.fillHeight: true

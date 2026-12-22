@@ -265,14 +265,6 @@
         <translation>No text changes.</translation>
     </message>
     <message>
-        <source>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</source>
-        <translation>Only open Git in a trusted repository. Local filters and hooks may run. Commits stay local.</translation>
-    </message>
-    <message>
-        <source>Trust and open Git</source>
-        <translation>Trust and open Git</translation>
-    </message>
-    <message>
         <source>Commit message</source>
         <translation>Commit message</translation>
     </message>
@@ -337,6 +329,29 @@
         <translation>Fetch or push…</translation>
     </message>
     <message>
+        <source>Pushed to remote.</source>
+        <translation>Pushed to remote.</translation>
+    </message>
+    <message>
+        <source>Description (optional)</source>
+        <translation>Description (optional)</translation>
+    </message>
+    <message>
+        <source>Use + to stage files for your first commit.</source>
+        <translation>Use + to stage files for your first commit.</translation>
+    </message>
+</context>
+<context>
+    <name>GitSetup</name>
+    <message>
+        <source>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</source>
+        <translation>Open Git to review changes or initialize a repository. Only trust folders you know. Local filters and hooks can run.</translation>
+    </message>
+    <message>
+        <source>Trust and open Git</source>
+        <translation>Trust and open Git</translation>
+    </message>
+    <message>
         <source>Initial branch</source>
         <translation>Initial branch</translation>
     </message>
@@ -345,12 +360,24 @@
         <translation>Initialize repository</translation>
     </message>
     <message>
-        <source>Pushed to remote.</source>
-        <translation>Pushed to remote.</translation>
+        <source>Creates a local repository without staging, committing or pushing files.</source>
+        <translation>Creates a local repository without staging, committing or pushing files.</translation>
     </message>
     <message>
-        <source>Description (optional)</source>
-        <translation>Description (optional)</translation>
+        <source>Parent repository</source>
+        <translation>Parent repository</translation>
+    </message>
+    <message>
+        <source>To use the parent repository instead, open its root as a project.</source>
+        <translation>To use the parent repository instead, open its root as a project.</translation>
+    </message>
+    <message>
+        <source>Create an independent repository?</source>
+        <translation>Create an independent repository?</translation>
+    </message>
+    <message>
+        <source>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</source>
+        <translation>Files already tracked by the parent will stay tracked there. No files will be staged, committed or pushed.</translation>
     </message>
 </context>
 <context>
