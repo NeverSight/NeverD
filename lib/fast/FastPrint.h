@@ -478,6 +478,10 @@ private:
   /// where its text is a number, to bytes or, with \p Record, to nothing
   /// told.
   void pointerValue(Value V, bool Record = false);
+  /// Writes \p V, where it is a read of a pointer from memory that nothing
+  /// else names, as that read through \p Read, `*(void **)`, and says
+  /// whether it did.
+  bool pointerLoad(Value V, const char *Read);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put

@@ -1036,8 +1036,29 @@ void FunctionPrinter::pointerValue(Value V, bool Record) {
     operand(Count, PrecAdditive + 1, Need::Signed);
     return;
   }
+  if (pointerLoad(V, Record ? "*(void **)" : "*(uint8_t **)"))
+    return;
   Out->append(Record ? "(void *)" : "(uint8_t *)");
   value(V, PrecUnary);
+}
+
+bool FunctionPrinter::pointerLoad(Value V, const char *Read) {
+  // A pointer read from memory that nothing else names is read as one,
+  // `*(void **)(p + 0x18)`: a compiler reads it at a displacement from the
+  // pointer, as it reads the field the address names, where a number read
+  // and then cast is first added to.
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+      N.Size != Registers.AddressBytes || TempOf[V] != 0 ||
+      (UseAssigned && Assigned.count(V)) || Values.isStack(N.A) ||
+      (Values.isConstant(N.A) && Values.node(N.A).Aux == ValueGraph::IsAddress))
+    return false;
+  Out->append(Read);
+  const bool WasAddress = AsAddress;
+  AsAddress = true;
+  value(N.A, PrecUnary);
+  AsAddress = WasAddress;
+  return true;
 }
 
 FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec) {
@@ -2676,8 +2697,8 @@ void FunctionPrinter::arguments(const Statement &S) {
   bool First = true;
   // \p In is the cell an argument is passed in where the ones before it
   // do not say so.
-  auto Argument = [&](Value V, uint32_t In = UINT32_MAX,
-                      bool FloatCell = false) {
+  auto Argument = [&](Value V, uint32_t In = UINT32_MAX, bool FloatCell = false,
+                      bool Pointer = false) {
     if (!First)
       Out->append(", ");
     First = false;
@@ -2686,12 +2707,24 @@ void FunctionPrinter::arguments(const Statement &S) {
       cellName(In);
       Out->append(" */ ");
     }
-    // A floating cell passes a floating value as it is.
+    // A floating cell passes a floating value as it is, and a parameter
+    // the library declares a pointer is passed a pointer read as one.
     if (FloatCell && V < FloatOf.size() && FloatOf[V])
       floatValue(V, PrecLowest, FloatOf[V]);
-    else
+    else if (!Pointer || !pointerLoad(V, "*(void **)"))
       value(V, PrecLowest);
   };
+  // The integer argument positions a routine of the library takes a
+  // pointer at.
+  uint8_t LibraryPointers = 0;
+  if (const CalleeFacts *Callee =
+          Flow->facts() && !importCalled(S).empty()
+              ? Flow->facts()->find(S.Target, S.ThroughSlot)
+              : nullptr)
+    for (unsigned K = 0; K < kParameterFacts; ++K)
+      if (Callee->Parameters[K].Uses &
+          (ParameterFact::IsString | ParameterFact::IsPointer))
+        LibraryPointers |= uint8_t(1) << K;
   if (Shape.ResultAddress) {
     // The address the result goes to comes first. Where the callee has no
     // heading that says which register it is, the call does.
@@ -2747,7 +2780,9 @@ void FunctionPrinter::arguments(const Statement &S) {
       LeftOut = true;
       continue;
     }
-    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX);
+    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX,
+             /*FloatCell=*/false,
+             I < kParameterFacts && ((LibraryPointers >> I) & 1));
     LeftOut = false;
   }
   for (unsigned I = 0; I < Shape.Floats; ++I)

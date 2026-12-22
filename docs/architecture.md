@@ -18404,7 +18404,12 @@ parameter in a register does on a 64-bit image: the slot is declared
 `void *local_18;` (a kept parameter `void *local_18 /* rdi */`), given a
 number as `(void *)n`, and read as a number where C does not compute on a
 pointer, `(uint64_t)local_18 * 3`; an index is a number whatever else is
-read through it. The text checker
+read through it. A pointer such a slot is given from memory, and one passed
+where a routine of the library declares a pointer parameter (`strcmp`'s
+strings), is read as a pointer, `local_18 = *(void **)(local_18 + 0x18)`
+and `strcmp(local_10, *(void **)local_18)`, which C passes as it is and a
+compiler reads at a displacement from the pointer, as the field the source
+read; a number cast to a pointer would first be added to. The text checker
 (`tools/neverd-bench/fast_text_check.py`) reads such a declaration as the
 slot's type.
 
