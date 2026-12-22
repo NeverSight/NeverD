@@ -19173,6 +19173,8 @@ netpoll transmit dispatch require both incoming pointers and the method
 loaded through the same device; the offsets of the tables are not ABI.
 Conversely, `nh_dump_filtered` consumes a byte family in CL and returns
 a boolean in AL. Copying EDX to EAX after SETcc does not return two words.
+A returned subregister is not the low word of a register pair, even when
+a caller carries it around a loop and the callee also writes EDX.
 
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
