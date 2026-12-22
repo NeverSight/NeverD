@@ -24957,6 +24957,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 | XBE (original Xbox) | `lib/loader/XBE` | none |
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
+| ESP app image (ESP32, ESP32-S2, ESP32-S3) | `lib/loader/ESP` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each
@@ -24982,6 +24983,19 @@ processor's timing. `psx::readPSX` refuses an executable whose program the
 file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
+
+An app image of an ESP32, ESP32-S2 or ESP32-S3 loads as the chip's
+bootloader loads it (`ESPImageLoader`): each segment at the address its
+header names, as code where the chip's instruction bus reads it, constants
+where the chip maps its flash for data, and data elsewhere, and the entry
+the header gives. The cores are Xtensa LX6 and LX7, whose code ESP-IDF
+builds for the windowed ABI. `esp::readAppImage` takes the chips by the ID
+of the extended header and refuses an image with a segment outside the
+chip's memory or over another, a checksum or SHA-256 digest that does not
+hold, or an entry in no segment of code; `identify` names the chip and the
+project and version of the app's description. Only an image that passes
+every check is one, as an x86 jump at the start of a raw file can look like
+its header.
 
 Architecture lifters live in `lib/lift/X86`, `lib/lift/AArch64`, and
 `lib/lift/ARM`. The corresponding public lifter/register declarations live in

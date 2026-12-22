@@ -23,6 +23,15 @@ reads through a `LITBASE` the image does not give. The loader accepts the
 machine-configuration field and the `XT_INSN` and `XT_LIT` flags of the ELF
 header and refuses any other flag, and any big-endian Xtensa file, by name.
 
+An app image of an ESP32, ESP32-S2 or ESP32-S3, the `.bin` file ESP-IDF
+flashes, loads as the chip's bootloader loads it: each segment at its
+address, as code, constants or data by the chip's memory map, and the entry
+the header names. The image is read under the windowed ABI. Its segments,
+checksum and SHA-256 digest must hold; `identify` names the chip and the
+project and version of the app's description. The images of chips whose
+cores are RISC-V, the ESP8266's and whole flash dumps are not read as app
+images.
+
 Instructions are two or three bytes long and start at any byte. The
 decoder reads the ESP32 configuration: the core instructions with the
 density, windowed, loop, multiply, division, minimum and maximum,
@@ -59,12 +68,33 @@ sign-extension, clamp and normalization options.
   minimum and maximum, `abs`, `neg`, `sext`, `clamps`, `nsa`, `nsau` and the
   conditional moves.
 - **Barriers.** `memw` and `extw`, which order memory and external
-  effects, and `isync`, `rsync`, `esync` and `dsync` become a native
+  effects, and `isync`, `rsync`, `esync`, `dsync` and `excw` become a native
   barrier that C output writes as inline assembly; nothing is dropped.
+- **Special and user registers.** `SAR`, `LCOUNT` and `SCOMPARE1` are
+  registers of the lifter's own, and `LBEG` and `LEND` are read. Any other
+  special register that `rsr`, `wsr` and `xsr` name, the user registers of
+  `rur` and `wur`, as the thread pointer, `rsil` and `waiti` become native
+  operations by the register's number or the level, which C output writes
+  as inline assembly. The Boolean registers as one word, `LITBASE`, MAC16's
+  registers, the window's own registers and a write of `LBEG` or `LEND` are
+  refused.
+- **Atomics.** `s32c1i` compares the word with `SCOMPARE1` and stores where
+  they are equal, in one access that orders memory both ways.
+- **Floating point.** The single-precision registers `f0`–`f15` take
+  arithmetic, `madd.s` and `msub.s` rounded once, moves, the comparisons
+  into Boolean registers, loads and stores, and the conversions: `float.s`
+  and `ufloat.s` divide by the power of two they name, `round.s`,
+  `trunc.s`, `floor.s`, `ceil.s` and `utrunc.s` multiply by it and give the
+  processor's results for NaN and values out of range. Arithmetic rounds
+  to nearest, as `FCR` starts; a write of `FCR` is kept as written.
+- **Booleans.** `b0`–`b15` hold one truth value each: `bt`, `bf`, `andb`,
+  `andbc`, `orb`, `orbc`, `xorb`, `any4`, `all4`, `any8`, `all8` and the
+  moves on them.
 
-Floating-point, Boolean and MAC16 instructions, `s32c1i` and the other
-atomics, special registers other than `SAR`, `ill`, `break`, `syscall` and
-privileged instructions are refused by name.
+The floating division and square-root steps, the update forms of the
+floating loads and stores, MAC16, the other atomics, cache and TLB
+instructions, `ill`, `break`, `syscall`, the returns from exceptions and
+other privileged instructions are refused by name.
 
 ## Routes
 
@@ -79,12 +109,17 @@ names those the function reads.
 `XtensaTests.cpp`, in `NeverDELFIntegerTargetTests`, loads linked windowed
 and CALL0 executables through identification, both output routes and LLVM
 verification, chooses the ABI from the assembler's record and from the
-code, and refuses a call of the other ABI. `FastXtensaTests.cpp`, in
+code, refuses a call of the other ABI, and writes a special register, a
+compare-and-swap and a float addition as C. `FastXtensaTests.cpp`, in
 `NeverDFastDecompileTests`, covers the window rotation of arguments and
 results, calls through literals, loops of two- and three-byte
-instructions, immediate branches and zero-overhead loops in the fast route.
+instructions, immediate branches, zero-overhead loops, words on the stack,
+barriers, special registers, `s32c1i` and floating point in the fast route.
+`ESPAppImageTests.cpp`, in `NeverDXBEModuleTests`, reads app images the
+tests lay out, refuses those that fail a check, and identifies, loads and
+reads one in the fast route.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests --parallel 4
-ctest --test-dir build-release -R '^(Xtensa|Targets/XtensaTarget|FastXtensa)' --output-on-failure
+python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests NeverDXBEModuleTests --parallel 4
+ctest --test-dir build-release -R '^(Xtensa|Targets/XtensaTarget|FastXtensa|ESP)' --output-on-failure
 ```

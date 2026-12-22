@@ -174,6 +174,12 @@ std::optional<NdVar> branchCondition(State &S, unsigned Id, uint32_t W) {
     return S.op(NdOp::INT_EQUAL, Bit(At), Zero, 1);
   case XTENSA_INS_BBS:
     return S.op(NdOp::INT_NOTEQUAL, Bit(At), Zero, 1);
+  case XTENSA_INS_BT:
+  case XTENSA_INS_BF: {
+    // BT bs, label and BF: a Boolean register's truth.
+    const NdVar Bit = NdVar::reg(xr::br(fieldS(W)), 1);
+    return Id == XTENSA_INS_BT ? Bit : S.op(NdOp::BOOL_NOT, Bit);
+  }
   case XTENSA_INS_BBCI:
   case XTENSA_INS_BBSI: {
     // The bit's number: r's low bit above t.
@@ -230,6 +236,8 @@ bool isBranch(unsigned Id) {
   case XTENSA_INS_BBS:
   case XTENSA_INS_BBCI:
   case XTENSA_INS_BBSI:
+  case XTENSA_INS_BT:
+  case XTENSA_INS_BF:
     return true;
   default:
     return false;
@@ -536,27 +544,368 @@ bool constants(State &S, const cs_insn &I, unsigned Id, uint32_t W) {
   }
 }
 
+/// The special registers the lifter keeps as registers of its own, by
+/// their number, and the bits a write keeps.
+struct ModeledSpecial {
+  uint64_t Offset;
+  uint32_t Bits;
+  bool Writable;
+};
+std::optional<ModeledSpecial> modeledSpecial(unsigned Number) {
+  switch (Number) {
+  // A write of LBEG or LEND moves a loop the lifter reads from its LOOP.
+  case 0:
+    return ModeledSpecial{xr::LBEG, ~0u, false};
+  case 1:
+    return ModeledSpecial{xr::LEND, ~0u, false};
+  case 2:
+    return ModeledSpecial{xr::LCOUNT, ~0u, true};
+  case 3:
+    return ModeledSpecial{xr::SAR, 63, true};
+  case 12:
+    return ModeledSpecial{xr::SCOMPARE1, ~0u, true};
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Special registers whose access no single function's reading takes:
+/// the Boolean registers as one word, LITBASE, which moves every literal,
+/// MAC16's accumulator and data registers, and the window's own state.
+bool refusedSpecial(unsigned Number) {
+  return Number == 4 || Number == 5 || Number == 16 || Number == 17 ||
+         (Number >= 32 && Number <= 35) || Number == 72 || Number == 73;
+}
+
 bool special(State &S, unsigned Id, uint32_t W) {
-  // RSR, WSR and XSR name the special register by r and s; SAR is 3.
-  constexpr unsigned SARNumber = 3;
-  const unsigned Number = fieldR(W) << 4 | fieldS(W);
-  if (Number != SARNumber)
-    return false;
   const unsigned T = fieldT(W);
   switch (Id) {
   case XTENSA_INS_RSR:
-    S.write(T, S.special(xr::SAR));
+  case XTENSA_INS_WSR:
+  case XTENSA_INS_XSR:
+    break;
+  case XTENSA_INS_RUR:
+    // RUR ar, ur: the user register in s and t.
+    S.emitIntrinsic(Intrinsic::XtensaReadUser, S.reg(fieldR(W)),
+                    {NdVar::scalar(fieldS(W) << 4 | T, 1)});
+    return true;
+  case XTENSA_INS_WUR:
+  case XTENSA_INS_WUR_FCR:
+  case XTENSA_INS_WUR_FSR:
+    // WUR at, ur: the user register in r and s.
+    S.emitVoidIntrinsic(
+        Intrinsic::XtensaWriteUser,
+        {NdVar::scalar(fieldR(W) << 4 | fieldS(W), 1), S.read(T)});
+    return true;
+  case XTENSA_INS_RSIL:
+    S.emitIntrinsic(Intrinsic::XtensaRaiseLevel, S.reg(T),
+                    {NdVar::scalar(fieldS(W), 1)});
+    return true;
+  case XTENSA_INS_WAITI:
+    S.emitVoidIntrinsic(Intrinsic::XtensaWaitInterrupt,
+                        {NdVar::scalar(fieldS(W), 1)});
+    return true;
+  default:
+    return false;
+  }
+  // RSR, WSR and XSR name the special register by r and s.
+  const unsigned Number = fieldR(W) << 4 | fieldS(W);
+  if (refusedSpecial(Number))
+    return false;
+  if (const std::optional<ModeledSpecial> Kept = modeledSpecial(Number)) {
+    const NdVar Register = S.special(Kept->Offset);
+    if (Id != XTENSA_INS_RSR && !Kept->Writable)
+      return false;
+    NdVar Old;
+    if (Id != XTENSA_INS_WSR) {
+      Old = S.makeTemp(4);
+      S.emit(NdOp::COPY, Old, {Register});
+    }
+    if (Id != XTENSA_INS_RSR)
+      S.emit(NdOp::COPY, Register,
+             {Kept->Bits == ~0u
+                  ? S.read(T)
+                  : S.op(NdOp::INT_AND, S.read(T), S.imm(Kept->Bits))});
+    if (Id != XTENSA_INS_WSR)
+      S.write(T, Old);
+    return true;
+  }
+  const NdVar Selector = NdVar::scalar(Number, 1);
+  switch (Id) {
+  case XTENSA_INS_RSR:
+    S.emitIntrinsic(Intrinsic::XtensaReadSpecial, S.reg(T), {Selector});
     return true;
   case XTENSA_INS_WSR:
-    S.emit(NdOp::COPY, S.special(xr::SAR),
-           {S.op(NdOp::INT_AND, S.read(T), S.imm(63))});
+    S.emitVoidIntrinsic(Intrinsic::XtensaWriteSpecial, {Selector, S.read(T)});
     return true;
-  case XTENSA_INS_XSR: {
-    const NdVar Old = S.makeTemp(4);
-    S.emit(NdOp::COPY, Old, {S.special(xr::SAR)});
-    S.emit(NdOp::COPY, S.special(xr::SAR),
-           {S.op(NdOp::INT_AND, S.read(T), S.imm(63))});
-    S.write(T, Old);
+  default: {
+    // The value it writes is read before the old one lands in at.
+    const NdVar Value = S.makeTemp(4);
+    S.emit(NdOp::COPY, Value, {S.read(T)});
+    S.emitIntrinsic(Intrinsic::XtensaExchangeSpecial, S.reg(T),
+                    {Selector, Value});
+    return true;
+  }
+  }
+}
+
+/// S32C1I at, as, imm: where the word at as + imm * 4 is SCOMPARE1, it
+/// becomes at; at gets the word it was, in one indivisible access.
+bool compareStore(State &S, unsigned Id, uint32_t W) {
+  if (Id != XTENSA_INS_S32C1I)
+    return false;
+  const unsigned T = fieldT(W);
+  const NdVar Address = S.op(NdOp::INT_ADD, S.read(fieldS(W)),
+                             S.imm(uint64_t(field(W, 16, 8)) << 2));
+  const NdVar Old = S.makeTemp(4);
+  S.emit(NdOp::ATOMIC_CMPXCHG, Old,
+         {Address, S.special(xr::SCOMPARE1), S.read(T)},
+         NdMemoryOrdering::AcquireRelease);
+  S.write(T, Old);
+  return true;
+}
+
+NdVar floatReg(unsigned Index) { return NdVar::reg(xr::fr(Index), 4); }
+NdVar isNan(State &S, NdVar Value) {
+  const NdVar Nan = S.makeTemp(1);
+  S.emit(NdOp::FLOAT_ISNAN, Nan, {Value});
+  return Nan;
+}
+NdVar boolReg(unsigned Index) { return NdVar::reg(xr::br(Index), 1); }
+
+/// The constant 2 to the power \p Exponent, a single-precision number's
+/// bits.
+NdVar powerOfTwo(int Exponent) {
+  return NdVar::scalar(uint32_t(127 + Exponent) << 23, 4);
+}
+
+/// A float scaled by 2^Scale, rounded the way \p Round does to a whole
+/// number, or toward zero without one, as a signed or unsigned word; out of
+/// range and NaN give what the processor gives.
+NdVar floatToWord(State &S, NdVar Value, unsigned Scale,
+                  std::optional<NdOp> Round, bool Unsigned) {
+  const NdVar Scaled =
+      Scale ? S.op(NdOp::FLOAT_MULT, Value, powerOfTwo(int(Scale))) : Value;
+  // The conversion itself truncates toward zero.
+  const NdVar Rounded = Round ? S.op(*Round, Scaled) : Scaled;
+  const NdVar Nan = isNan(S, Scaled);
+  // The limits: 2^31 for a signed word, 2^32 for an unsigned one.
+  const NdVar High = powerOfTwo(Unsigned ? 32 : 31);
+  const NdVar Low = NdVar::scalar(0xcf000000, 4); // -2^31
+  const NdVar TooHigh =
+      S.op(NdOp::FLOAT_LESSEQUAL, High, Rounded, 1); // Rounded >= High
+  const NdVar TooLow = S.op(NdOp::FLOAT_LESS, Rounded, Low, 1);
+  const NdVar Max = S.imm(Unsigned ? 0xffffffffu : 0x7fffffffu);
+  const NdVar Min = S.imm(0x80000000u);
+  NdVar Word;
+  if (!Unsigned) {
+    Word = S.makeTemp(4);
+    S.emit(NdOp::FLOAT_FLOAT2INT, Word, {Rounded});
+  } else {
+    // A negative value converts as a signed word; one of 2^31 or more as
+    // the unsigned one it is.
+    const NdVar Signed = S.makeTemp(4);
+    S.emit(NdOp::FLOAT_FLOAT2INT, Signed, {Rounded});
+    const NdVar Plain = S.makeTemp(4);
+    S.emit(NdOp::FLOAT_FLOAT2UINT, Plain, {Rounded});
+    const NdVar Below = S.op(NdOp::FLOAT_LESS, Rounded, NdVar::scalar(0, 4), 1);
+    Word = S.select(Below, Signed, Plain);
+  }
+  NdVar Result = S.select(TooLow, Min, Word);
+  Result = S.select(TooHigh, Max, Result);
+  return S.select(Nan, Max, Result);
+}
+
+bool floating(State &S, unsigned Id, uint32_t W) {
+  const unsigned R = fieldR(W), Sx = fieldS(W), T = fieldT(W);
+  const auto Binary = [&](NdOp Op) {
+    S.emit(NdOp::COPY, floatReg(R), {S.op(Op, floatReg(Sx), floatReg(T))});
+    return true;
+  };
+  const auto Compare = [&](bool Unordered, std::optional<NdOp> Ordered,
+                           bool Swap) {
+    const NdVar A = floatReg(Sx), B = floatReg(T);
+    NdVar Holds;
+    if (Ordered)
+      Holds = Swap ? S.op(*Ordered, B, A, 1) : S.op(*Ordered, A, B, 1);
+    if (Unordered) {
+      const NdVar Nan = S.op(NdOp::BOOL_OR, isNan(S, A), isNan(S, B), 1);
+      Holds = Ordered ? S.op(NdOp::BOOL_OR, Nan, Holds, 1) : Nan;
+    }
+    S.emit(NdOp::COPY, boolReg(R), {Holds});
+    return true;
+  };
+  switch (Id) {
+  case XTENSA_INS_ADD_S:
+    return Binary(NdOp::FLOAT_ADD);
+  case XTENSA_INS_SUB_S:
+    return Binary(NdOp::FLOAT_SUB);
+  case XTENSA_INS_MUL_S:
+    return Binary(NdOp::FLOAT_MULT);
+  case XTENSA_INS_MADD_S:
+  case XTENSA_INS_MSUB_S: {
+    // fr + fs * ft, or fr - fs * ft, rounded once.
+    NdVar Factor = floatReg(Sx);
+    if (Id == XTENSA_INS_MSUB_S)
+      Factor = S.op(NdOp::FLOAT_NEG, Factor);
+    const NdVar Sum = S.makeTemp(4);
+    S.emit(NdOp::FLOAT_FMA, Sum, {Factor, floatReg(T), floatReg(R)});
+    S.emit(NdOp::COPY, floatReg(R), {Sum});
+    return true;
+  }
+  case XTENSA_INS_MOV_S:
+    S.emit(NdOp::COPY, floatReg(R), {floatReg(Sx)});
+    return true;
+  case XTENSA_INS_ABS_S:
+    S.emit(NdOp::COPY, floatReg(R), {S.op(NdOp::FLOAT_ABS, floatReg(Sx))});
+    return true;
+  case XTENSA_INS_NEG_S:
+    S.emit(NdOp::COPY, floatReg(R), {S.op(NdOp::FLOAT_NEG, floatReg(Sx))});
+    return true;
+  case XTENSA_INS_RFR:
+    S.write(R, floatReg(Sx));
+    return true;
+  case XTENSA_INS_WFR:
+    S.emit(NdOp::COPY, floatReg(R), {S.read(Sx)});
+    return true;
+  case XTENSA_INS_FLOAT_S:
+  case XTENSA_INS_UFLOAT_S: {
+    // A word as a float, divided by 2^t.
+    const NdVar Value = S.makeTemp(4);
+    S.emit(Id == XTENSA_INS_FLOAT_S ? NdOp::FLOAT_INT2FLOAT
+                                    : NdOp::FLOAT_UINT2FLOAT,
+           Value, {S.read(Sx)});
+    S.emit(NdOp::COPY, floatReg(R),
+           {T ? S.op(NdOp::FLOAT_MULT, Value, powerOfTwo(-int(T))) : Value});
+    return true;
+  }
+  case XTENSA_INS_ROUND_S:
+    S.write(R, floatToWord(S, floatReg(Sx), T, NdOp::FLOAT_ROUNDEVEN, false));
+    return true;
+  case XTENSA_INS_TRUNC_S:
+    S.write(R, floatToWord(S, floatReg(Sx), T, std::nullopt, false));
+    return true;
+  case XTENSA_INS_FLOOR_S:
+    S.write(R, floatToWord(S, floatReg(Sx), T, NdOp::FLOAT_FLOOR, false));
+    return true;
+  case XTENSA_INS_CEIL_S:
+    S.write(R, floatToWord(S, floatReg(Sx), T, NdOp::FLOAT_CEIL, false));
+    return true;
+  case XTENSA_INS_UTRUNC_S:
+    S.write(R, floatToWord(S, floatReg(Sx), T, std::nullopt, true));
+    return true;
+  case XTENSA_INS_UN_S:
+    return Compare(true, std::nullopt, false);
+  case XTENSA_INS_OEQ_S:
+    return Compare(false, NdOp::FLOAT_EQUAL, false);
+  case XTENSA_INS_UEQ_S:
+    return Compare(true, NdOp::FLOAT_EQUAL, false);
+  case XTENSA_INS_OLT_S:
+    return Compare(false, NdOp::FLOAT_LESS, false);
+  case XTENSA_INS_ULT_S:
+    return Compare(true, NdOp::FLOAT_LESS, false);
+  case XTENSA_INS_OLE_S:
+    return Compare(false, NdOp::FLOAT_LESSEQUAL, false);
+  case XTENSA_INS_ULE_S:
+    return Compare(true, NdOp::FLOAT_LESSEQUAL, false);
+  case XTENSA_INS_MOVEQZ_S:
+  case XTENSA_INS_MOVNEZ_S:
+  case XTENSA_INS_MOVLTZ_S:
+  case XTENSA_INS_MOVGEZ_S: {
+    const NdVar Test = S.read(T), Zero = S.imm(0);
+    NdVar Holds;
+    if (Id == XTENSA_INS_MOVEQZ_S)
+      Holds = S.op(NdOp::INT_EQUAL, Test, Zero, 1);
+    else if (Id == XTENSA_INS_MOVNEZ_S)
+      Holds = S.op(NdOp::INT_NOTEQUAL, Test, Zero, 1);
+    else if (Id == XTENSA_INS_MOVLTZ_S)
+      Holds = S.op(NdOp::INT_SLESS, Test, Zero, 1);
+    else
+      Holds = S.op(NdOp::INT_SLESSEQUAL, Zero, Test, 1);
+    S.emit(NdOp::COPY, floatReg(R),
+           {S.select(Holds, floatReg(Sx), floatReg(R))});
+    return true;
+  }
+  case XTENSA_INS_MOVF_S:
+  case XTENSA_INS_MOVT_S: {
+    const NdVar Bit = boolReg(T);
+    S.emit(NdOp::COPY, floatReg(R),
+           {Id == XTENSA_INS_MOVT_S
+                ? S.select(Bit, floatReg(Sx), floatReg(R))
+                : S.select(Bit, floatReg(R), floatReg(Sx))});
+    return true;
+  }
+  case XTENSA_INS_LSI:
+  case XTENSA_INS_SSI: {
+    // LSI ft, as, imm and SSI: the word at as + imm * 4.
+    const NdVar Address =
+        S.op(NdOp::INT_ADD, S.read(Sx), S.imm(uint64_t(field(W, 16, 8)) << 2));
+    if (Id == XTENSA_INS_LSI)
+      S.emit(NdOp::COPY, floatReg(T), {S.load(Address, 4)});
+    else
+      S.emit(NdOp::STORE, {}, {Address, floatReg(T)});
+    return true;
+  }
+  case XTENSA_INS_LSX:
+  case XTENSA_INS_SSX: {
+    // LSX fr, as, at and SSX: the word at as + at.
+    const NdVar Address = S.op(NdOp::INT_ADD, S.read(Sx), S.read(T));
+    if (Id == XTENSA_INS_LSX)
+      S.emit(NdOp::COPY, floatReg(R), {S.load(Address, 4)});
+    else
+      S.emit(NdOp::STORE, {}, {Address, floatReg(R)});
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+bool booleans(State &S, unsigned Id, uint32_t W) {
+  const unsigned R = fieldR(W), Sx = fieldS(W), T = fieldT(W);
+  const auto Logic = [&](NdOp Op, bool Complement) {
+    NdVar Right = boolReg(T);
+    if (Complement)
+      Right = S.op(NdOp::BOOL_NOT, Right);
+    S.emit(NdOp::COPY, boolReg(R), {S.op(Op, boolReg(Sx), Right, 1)});
+    return true;
+  };
+  switch (Id) {
+  case XTENSA_INS_ANDB:
+    return Logic(NdOp::BOOL_AND, false);
+  case XTENSA_INS_ANDBC:
+    return Logic(NdOp::BOOL_AND, true);
+  case XTENSA_INS_ORB:
+    return Logic(NdOp::BOOL_OR, false);
+  case XTENSA_INS_ORBC:
+    return Logic(NdOp::BOOL_OR, true);
+  case XTENSA_INS_XORB:
+    return Logic(NdOp::BOOL_XOR, false);
+  case XTENSA_INS_ANY4:
+  case XTENSA_INS_ALL4:
+  case XTENSA_INS_ANY8:
+  case XTENSA_INS_ALL8: {
+    // bt from the four or eight Boolean registers from bs, which they
+    // align to.
+    const unsigned Count =
+        Id == XTENSA_INS_ANY4 || Id == XTENSA_INS_ALL4 ? 4 : 8;
+    if (Sx % Count)
+      return false;
+    const NdOp Op = Id == XTENSA_INS_ANY4 || Id == XTENSA_INS_ANY8
+                        ? NdOp::BOOL_OR
+                        : NdOp::BOOL_AND;
+    NdVar Holds = boolReg(Sx);
+    for (unsigned K = 1; K < Count; ++K)
+      Holds = S.op(Op, Holds, boolReg(Sx + K), 1);
+    S.emit(NdOp::COPY, boolReg(T), {Holds});
+    return true;
+  }
+  case XTENSA_INS_MOVF:
+  case XTENSA_INS_MOVT: {
+    // MOVF ar, as, bt and MOVT: ar gets as where bt is clear, or set.
+    const NdVar Bit = boolReg(T);
+    S.write(R, Id == XTENSA_INS_MOVT ? S.select(Bit, S.read(Sx), S.read(R))
+                                     : S.select(Bit, S.read(R), S.read(Sx)));
     return true;
   }
   default:
@@ -642,11 +991,12 @@ bool liftInto(Arch A, const cs_insn &I, State &S) {
   case XTENSA_INS_ISYNC:
   case XTENSA_INS_RSYNC:
   case XTENSA_INS_ESYNC:
-  case XTENSA_INS_DSYNC: {
+  case XTENSA_INS_DSYNC:
+  case XTENSA_INS_EXCW: {
     // What each orders is the processor's: it is kept as written.
-    static constexpr unsigned Barriers[] = {XTENSA_INS_MEMW,  XTENSA_INS_EXTW,
-                                            XTENSA_INS_ISYNC, XTENSA_INS_RSYNC,
-                                            XTENSA_INS_ESYNC, XTENSA_INS_DSYNC};
+    static constexpr unsigned Barriers[] = {
+        XTENSA_INS_MEMW,  XTENSA_INS_EXTW,  XTENSA_INS_ISYNC, XTENSA_INS_RSYNC,
+        XTENSA_INS_ESYNC, XTENSA_INS_DSYNC, XTENSA_INS_EXCW};
     const auto Key = std::find(std::begin(Barriers), std::end(Barriers), Id) -
                      std::begin(Barriers);
     S.emitVoidIntrinsic(Intrinsic::XtensaBarrier, {NdVar::scalar(Key, 1)});
@@ -747,7 +1097,8 @@ bool liftInto(Arch A, const cs_insn &I, State &S) {
     return true;
   }
   return arithmetic(S, Id, W) || shifts(S, Id, W) || memory(S, I, Id, W) ||
-         constants(S, I, Id, W) || special(S, Id, W);
+         constants(S, I, Id, W) || special(S, Id, W) ||
+         compareStore(S, Id, W) || floating(S, Id, W) || booleans(S, Id, W);
 }
 } // namespace
 

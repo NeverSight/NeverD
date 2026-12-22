@@ -54,6 +54,15 @@ constexpr uint64_t LCOUNT = LEND + 8;
 constexpr uint64_t Caller = LCOUNT + 8;
 constexpr uint64_t caller(unsigned Index) { return Caller + 8 * Index; }
 constexpr uint64_t CallerEnd = Caller + 8 * 8;
+/// The value S32C1I compares memory with.
+constexpr uint64_t SCOMPARE1 = CallerEnd;
+/// The floating registers f0-f15, a slot each, and the Boolean registers
+/// b0-b15, a byte each.
+constexpr uint64_t FR = SCOMPARE1 + 8;
+constexpr uint64_t fr(unsigned Index) { return FR + 8 * Index; }
+constexpr uint64_t BR = FR + 8 * 16;
+constexpr uint64_t br(unsigned Index) { return BR + Index; }
+constexpr uint64_t BREnd = BR + 16;
 } // namespace xtensa
 } // namespace neverd::integerreg
 #endif // NEVERD_LIFT_INTEGERREGISTERS_H

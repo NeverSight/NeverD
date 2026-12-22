@@ -34,6 +34,19 @@ NEVERD_INTEGER_MEMORY_INTRINSIC(SPARCBarrier, 18123, "neverd_sparc_barrier")
 // Xtensa's MEMW and EXTW and its synchronizations, the selector naming the
 // instruction (integer_memory::XtensaBarrierNames).
 NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaBarrier, 18124, "neverd_xtensa_barrier")
+// Xtensa's special and user registers by number, the selector: RSR, WSR and
+// XSR, RUR and WUR, RSIL, whose selector is the level it raises to, and
+// WAITI, whose is the level it waits at. What each register holds and does
+// is the processor's, kept as written.
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaReadSpecial, 18125, "neverd_xtensa_rsr")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaWriteSpecial, 18126, "neverd_xtensa_wsr")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaExchangeSpecial, 18127,
+                                "neverd_xtensa_xsr")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaReadUser, 18128, "neverd_xtensa_rur")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaWriteUser, 18129, "neverd_xtensa_wur")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaRaiseLevel, 18130, "neverd_xtensa_rsil")
+NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaWaitInterrupt, 18131,
+                                "neverd_xtensa_waiti")
 
 NEVERD_RISCV_ATOMIC(0, Add, "amoadd")
 NEVERD_RISCV_ATOMIC(1, Swap, "amoswap")

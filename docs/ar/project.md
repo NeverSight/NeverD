@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
+<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
 
 <div align="center" dir="rtl">
 
@@ -68,7 +68,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **RISC-V** ELF, UEFI PE | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | تجريبي. SPARC32 (V8 وV8+) وSPARC64 (V9) بالترتيب كبير النهاية: مجموعة جزئية من التعليمات الصحيحة مع فتحات التأخير ونوافذ السجلات والاستيراد عبر PLT والشيفرة المستقلة عن الموضع من GCC. | [SPARC](../sparc.md) |
-| **Xtensa** ELF | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0: مجموعة جزئية من التعليمات الصحيحة مع نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية. | [Xtensa](../xtensa.md) |
+| **Xtensa** ELF، صورة تطبيق ESP | تجريبي. شيفرة ESP32 وESP8266 بالترتيب صغير النهاية وفق واجهتي ABI ذات النوافذ وCALL0، وصور تطبيقات ESP32 وESP32-S2 وESP32-S3: نوافذ السجلات ومجمّعات الثوابت والحلقات العتادية بلا كلفة إضافية والفاصلة العائمة أحادية الدقة والعمليات الذرية وسجلات المعالج الخاصة. | [Xtensa](../xtensa.md) |
 | **EVM** | كل رموز العمليات (opcodes) المخصصة وعددها 150 حتى Fusaka → LLVM `i256` وC23 `_BitInt(256)` وSolidity. | [EVM](evm.md) |
 | **Solana SBF** | برامج ELF بالإصدارات v0–v4 → LLVM وC11 المحمول وRust الآمن. | [Solana SBF](sbf.md) |
 | **Android / iOS** | الأمر التجريبي `neverd mobile`: من APK وDEX وsmali إلى Java؛ ومن IPA و`.app` وMach-O إلى C وObjective-C وSwift؛ مع تقارير JSON. | [نظرة عامة](mobile.md) و[Android](android.md) و[iOS](ios.md) |

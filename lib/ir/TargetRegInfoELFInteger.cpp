@@ -173,6 +173,12 @@ constexpr auto XtensaCall0Kept = registers<12, 4>();
 constexpr const char *XtensaNames[] = {"a0",  "a1",  "a2",  "a3", "a4",  "a5",
                                        "a6",  "a7",  "a8",  "a9", "a10", "a11",
                                        "a12", "a13", "a14", "a15"};
+constexpr const char *XtensaFloatNames[] = {
+    "f0", "f1", "f2",  "f3",  "f4",  "f5",  "f6",  "f7",
+    "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15"};
+constexpr const char *XtensaBooleanNames[] = {
+    "b0", "b1", "b2",  "b3",  "b4",  "b5",  "b6",  "b7",
+    "b8", "b9", "b10", "b11", "b12", "b13", "b14", "b15"};
 constexpr const char *XtensaCallerNames[] = {
     "caller_a0", "caller_a1", "caller_a2", "caller_a3",
     "caller_a4", "caller_a5", "caller_a6", "caller_a7"};
@@ -190,6 +196,12 @@ const char *xtensaName(uint64_t Off, uint16_t) {
     return "lcount";
   if (Off >= Caller && Off < CallerEnd && (Off - Caller) % 8 == 0)
     return XtensaCallerNames[(Off - Caller) / 8];
+  if (Off == SCOMPARE1)
+    return "scompare1";
+  if (Off >= FR && Off < BR && (Off - FR) % 8 == 0)
+    return XtensaFloatNames[(Off - FR) / 8];
+  if (Off >= BR && Off < BREnd)
+    return XtensaBooleanNames[Off - BR];
   return Off >= gpr(0) && Off < gpr(16) && Off % 8 == 0
              ? XtensaNames[Off / 8 - 1]
              : "unknown";
@@ -213,6 +225,9 @@ TargetRegInfo xtensaInfo(Arch A) {
   Info.CalleeSaveRegs = Windowed ? llvm::ArrayRef<uint64_t>(XtensaWindowKept)
                                  : llvm::ArrayRef<uint64_t>(XtensaCall0Kept);
   Info.GeneralRegs = llvm::ArrayRef(GPRs).take_front(16);
+  // The Boolean registers hold one truth value each, as flags do.
+  Info.FlagRangeStart = integerreg::xtensa::br(0);
+  Info.FlagRangeEnd = integerreg::xtensa::BREnd - 1;
   Info.GetRegName = xtensaName;
   return Info;
 }

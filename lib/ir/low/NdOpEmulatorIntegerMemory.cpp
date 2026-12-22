@@ -28,6 +28,10 @@ bool NdOpEmulator::executeIntegerMemory(const LowOp &Op, Intrinsic Id) {
     return false;
   if (F->Op == O::Fence)
     return true;
+  // What a register of the processor's own holds is not the image's.
+  if (F->Op == O::RegisterRead || F->Op == O::RegisterWrite ||
+      F->Op == O::RegisterExchange)
+    return false;
   if ((!Op.Output.isReg() && !Op.Output.isTemp()) ||
       Op.Inputs[2].Size != Width || !knownOperandBytes(Op.Inputs[2], 0, Width))
     return false;

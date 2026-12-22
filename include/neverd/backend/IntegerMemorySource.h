@@ -26,6 +26,11 @@ inline std::string assembly(Arch A, Form F, unsigned Key, char Operand) {
   const std::string Out = std::string(1, Operand) + "0",
                     Address = std::string(1, Operand) + "1",
                     Value = std::string(1, Operand) + "2";
+  // A register's number or a level, after the one register operand, which
+  // is the result, the input or both.
+  if (F.SpellsSelector)
+    return Name + " " + (F.Op == Operation::Fence ? "" : Out + ", ") +
+           std::to_string(Key);
   if (F.Op == Operation::Fence) {
     if (isSPARC(A)) {
       // The ordering bits, then the completion ones.
@@ -68,6 +73,16 @@ inline std::string assembly(Arch A, Form F, unsigned Key, char Operand) {
 }
 
 inline std::string constraints(Arch A, Form F) {
+  switch (F.Op) {
+  case Operation::RegisterRead:
+    return "=r,~{memory}";
+  case Operation::RegisterWrite:
+    return "r,~{memory}";
+  case Operation::RegisterExchange:
+    return "=r,0,~{memory}";
+  default:
+    break;
+  }
   if (!F.inputs())
     return "~{memory}";
   std::string C = F.inputs() == 1 ? "=r,r" : "=r,r,r";
@@ -79,6 +94,23 @@ inline std::string constraints(Arch A, Form F) {
 inline std::string source(Arch A, Form F, unsigned Key,
                           llvm::ArrayRef<std::string> Args) {
   std::string Asm = "__asm__ volatile (\"" + assembly(A, F, Key, '%') + "\"";
+  const auto Word = [](const std::string &Arg) {
+    return "(__UINTPTR_TYPE__)(" + Arg + ")";
+  };
+  switch (F.Op) {
+  case Operation::RegisterRead:
+    return "(__extension__ ({ __UINTPTR_TYPE__ __nd_result; " + Asm +
+           " : \"=r\" (__nd_result) :: \"memory\"); __nd_result; }))";
+  case Operation::RegisterWrite:
+    return "(__extension__ ({ " + Asm + " :: \"r\" (" + Word(Args.front()) +
+           ") : \"memory\"); }))";
+  case Operation::RegisterExchange:
+    return "(__extension__ ({ __UINTPTR_TYPE__ __nd_result = " +
+           Word(Args.front()) + "; " + Asm +
+           " : \"+r\" (__nd_result) :: \"memory\"); __nd_result; }))";
+  default:
+    break;
+  }
   if (!F.inputs())
     return "(__extension__ ({ " + Asm + " ::: \"memory\"); }))";
   Asm += " : \"=r\" (__nd_result) : ";

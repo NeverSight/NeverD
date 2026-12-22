@@ -387,7 +387,7 @@ llvm::Value *MedLLVMEmitter::emitIntrinsic(const MedOp &Op,
                          : Builder.CreateZExtOrTrunc(V, Word));
     }
     auto *Ty = llvm::FunctionType::get(
-        F->inputs() ? static_cast<llvm::Type *>(Word) : Builder.getVoidTy(),
+        F->hasResult() ? static_cast<llvm::Type *>(Word) : Builder.getVoidTy(),
         Types, false);
     auto *Asm = llvm::InlineAsm::get(
         Ty, integer_memory::assembly(TargetArch, *F, Key, '$'),

@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
+<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
 
 <div align="center">
 
@@ -68,7 +68,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **RISC-V** ELF, UEFI PE | 実験的。ELF はリトルエンディアンの RV32（ILP32、ILP32D）と RV64（LP64、LP64D）に対応し、M、A、C 拡張と、Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm、Zicsr の一部の機能を扱います。 リンク済みの RV32 と RV64 の EFI イメージでは整数 ABI を使用し、M、A、C、Zicsr 拡張を扱います。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 実験的。PPC32 System V と PPC64 ELFv1 / ELFv2 を、ビッグエンディアン・リトルエンディアンの両方で扱います。スカラー整数のサブセット、POWER10 のプレフィックス付き命令、VMX の一部に対応します。 | [RISC-V と PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 実験的。SPARC32（V8、V8+）と SPARC64（V9）、ビッグエンディアン：遅延スロット、レジスタウィンドウ、PLT インポート、GCC の位置独立コードに対応した整数サブセットです。 | [SPARC](../sparc.md) |
-| **Xtensa** ELF | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループに対応した整数サブセットです。 | [Xtensa](../xtensa.md) |
+| **Xtensa** ELF、ESP アプリイメージ | 実験的。ウィンドウ ABI と CALL0 ABI のリトルエンディアン ESP32・ESP8266 コード、および ESP32・ESP32-S2・ESP32-S3 のアプリイメージ：レジスタウィンドウ、リテラルプール、ゼロオーバーヘッドループ、単精度浮動小数点、アトミック操作、プロセッサ固有のレジスタに対応しています。 | [Xtensa](../xtensa.md) |
 | **EVM** | Fusaka までに割り当てられた全 150 オペコード → LLVM `i256`、C23 `_BitInt(256)`、Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0〜v4 の ELF プログラム → LLVM、ポータブルな C11、安全な Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 実験的な `neverd mobile`。APK・DEX・smali → Java、IPA・`.app`・Mach-O → C・Objective-C・Swift、JSON レポート。 | [概要](mobile.md)、[Android](android.md)、[iOS](ios.md) |

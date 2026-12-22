@@ -201,6 +201,50 @@ TEST(XtensaProfile, TheRecordOrTheCodeNamesTheABI) {
             std::string::npos);
 }
 
+// The processor's own registers become native operations C writes as
+// inline assembly by number, S32C1I a compare-and-swap that orders memory
+// both ways, and the floating registers floats:
+//
+//   cycles: entry a1, 32; rsr a2, ccount; retw.n
+//   swap:   entry a1, 32; wsr a3, scompare1; s32c1i a4, a2, 0;
+//           mov.n a2, a4; retw.n
+//   fadd:   entry a1, 32; wfr f0, a2; wfr f1, a3; add.s f0, f0, f1;
+//           rfr a2, f0; retw.n
+TEST(XtensaTarget, RegistersAtomicsAndFloatsToC) {
+  constexpr uint8_t Code[] = {
+      0x36, 0x41, 0x00, 0x20, 0xea, 0x03, 0x1d, 0xf0, 0xf0, 0x20,
+      0x00, 0xf0, 0x20, 0x00, 0x3d, 0xf0, 0x36, 0x41, 0x00, 0x30,
+      0x0c, 0x13, 0x42, 0xe2, 0x00, 0x2d, 0x04, 0x1d, 0xf0, 0xf0,
+      0x20, 0x00, 0x36, 0x41, 0x00, 0x50, 0x02, 0xfa, 0x50, 0x13,
+      0xfa, 0x10, 0x00, 0x0a, 0x40, 0x20, 0xfa, 0x1d, 0xf0};
+  LinkedImage File(Code, "ABI=0\n");
+  auto Img = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  constexpr va_t Cycles = LinkedImage::Entry, Swap = Cycles + 0x10,
+                 Add = Cycles + 0x20;
+  PipelineOptions Options;
+  Options.OnlyFunctionEntries = {Cycles, Swap, Add};
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto Result = Pipeline().run(*Img, Ctx, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  for (const auto &Audit : Result.FunctionAudits)
+    EXPECT_TRUE(Audit.UnsupportedInstructions.empty());
+  CEmitterOptions Emit;
+  Emit.TheArch = Arch::XTENSA;
+  Emit.Format = BinaryFormat::ELF;
+  Emit.Image = &*Img;
+  std::string Text;
+  llvm::raw_string_ostream Out(Text);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, Emit));
+  EXPECT_NE(Text.find("__asm__ volatile (\"rsr %0, 234\""), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("__atomic_compare_exchange_n("), std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("__ATOMIC_ACQ_REL"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("__builtin_bit_cast(float, "), std::string::npos) << Text;
+}
+
 // A call of the other ABI is refused by name, not read as this one's.
 TEST(XtensaTarget, ACallOfTheOtherABIIsRefused) {
   // entry a1, 32; call0 .+4 ; retw.n

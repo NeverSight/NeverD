@@ -19,6 +19,8 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoader.h"
 #include "neverd/loader/ELF/ELFLoader.h"
+#include "neverd/loader/ESP/ESPAppImage.h"
+#include "neverd/loader/ESP/ESPImageLoader.h"
 #include "neverd/loader/EVM/EVMLoader.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
@@ -270,6 +272,28 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                           llvm::toString(Exe.takeError()))
                 .str();
       Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               esp::isAppImage(Bytes)) {
+      // Its header names the chip, whose cores run Xtensa code; the app's
+      // description says which program it is. Only an image whose segments,
+      // checksum and digest all hold reads as one, as an x86 jump at the
+      // start of a raw file can look like its header.
+      const esp::AppImage App = llvm::cantFail(esp::readAppImage(Bytes));
+      LoadCandidate Row;
+      Row.Row = LoadRow::ESP;
+      Row.Format = BinaryFormat::Raw;
+      Row.TheArch = Arch::XTENSA;
+      Row.Bits = 32;
+      Row.First = true;
+      Row.Loadable = true;
+      std::string Program;
+      if (!App.Project.empty())
+        Program =
+            ": " + App.Project + (App.Version.empty() ? "" : " " + App.Version);
+      Row.Description = llvm::formatv(getLoadRowText(LoadRow::ESP).data(),
+                                      esp::chipName(App.Chip), Program)
+                            .str();
+      Rows.push_back(std::move(Row));
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -361,6 +385,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<XBELoader>();
     if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<PSXLoader>();
+    if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<ESPImageLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
       return Boot;
     if (Fmt == BinaryFormat::Unknown &&

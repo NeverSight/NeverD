@@ -63,6 +63,8 @@ add_neverd_component_library(NeverDLoader
   NE/NEModule.cpp
   PSX/PSXExecutable.cpp
   PSX/PSXLoader.cpp
+  ESP/ESPAppImage.cpp
+  ESP/ESPImageLoader.cpp
   XBE/XBELoader.cpp
   XBE/XBEModule.cpp
   Wasm/WasmCode.cpp
