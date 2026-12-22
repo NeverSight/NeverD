@@ -19515,6 +19515,14 @@ not evidence for dropping operands. On amd64 a logger's register save
 area is not a list of required words. Keep the named prefix and use the
 same SSA setup proof for direct-only selections and mixed selections.
 A previous call clobber on every path cannot supply an unnamed argument.
+A terminal consumer can take a private SysV `va_list` by address at the
+call SP. Check all three fields and keep their stores for list recovery;
+they are not three extra stack arguments. In an audit loop, all reaching
+writes of the format word must select immutable strings of the same
+arity. A netdev name scan requires the checked first percent, conversion
+byte, absent second percent and the same input template on every path.
+Neither rule makes an arbitrary runtime format a literal.
+
 An indexed data section starting at zero must not turn an unrelated null
 format into a pointer to the section. For an untyped SysV callback, the
 load can also precede the call in its only normal predecessor. An actual
@@ -19583,12 +19591,21 @@ exact full-sized REP copy in the reverse direction between those two
 stated objects. Keep the field length and all REP completion results;
 this proves the base address, not the number of bytes copied at runtime.
 
-A safe list iterator can read the next pointer before checking for the
-end of the list. In a linked x86-64 kernel, an unpatched two-pointer
-data object whose initial links both point back to itself identifies a
-circular head. Rebase a branch comparison with that head only if the
-same block also reads a flat pointer through the exact SSA cursor being
-compared. The initial links do not justify folding either runtime load.
+In a linked x86 kernel, a stated, unpatched data object of exactly two
+native pointers whose initial links point back to itself identifies a
+circular list head. A branch may compare the first link directly with the
+head (no intervening memory effects), or a safe iterator may first load
+through the same SSA cursor it compares. In either case relocate the
+sentinel, not other integers with the same bits. Keep the mutable loads.
+When the linked kernel lacks relocation records, HighC's own storage
+must initialize both links to that same object. LLVMC uses the relocated
+image view for both the load and the comparison.
+
+For the i386 inline fallback in `padata_do_parallel`, the work object's
+parallel method receives the object in EAX. Require the method load from
+that live base and its immediate dispatch (a memory call, register call
+or matching retpoline). Do not substitute the saved frame slot's address,
+a pre-unlock value, or the method pointer for the receiver.
 
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.

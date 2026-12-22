@@ -116,6 +116,10 @@ struct X86LinuxPatchSites {
   }
 };
 
+/// A complete linked list head with both initial links to itself.
+/// This proves the object's identity, not the contents of a runtime load.
+bool isX86LinuxCircularListHead(const BinaryImage &Image, va_t Head);
+
 /// Linked cold entry and its owner, if both code ranges are unpatched.
 const X86LinuxPatchSites::ColdPart *x86LinuxColdPart(const BinaryImage &Image,
                                                      va_t Entry);

@@ -8,6 +8,7 @@
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/support/BinaryEncoding.h"
 #include "neverd/support/X86LinuxJumpLabel.h"
@@ -26,6 +27,25 @@
 #include <optional>
 
 namespace neverd {
+
+bool isX86LinuxCircularListHead(const BinaryImage &Image, va_t Head) {
+  const unsigned Word = Image.getPointerSize();
+  if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Head ||
+      Head % Word || !Image.isELF() || !Image.LoadsAtLinkAddress ||
+      Image.IsRelocatable)
+    return false;
+  const unsigned Size = 2 * Word;
+  const auto *S = Image.findSymbolAt(Head);
+  if (!S || S->Size != Size || S->Name.empty() || S->IsFunc || S->IsSection ||
+      S->IsBoundaryGuess || S->Origin != NameOrigin::Stated ||
+      !Image.isDataAddress(Head) || Image.hasBytePatchIn(Head, Size) ||
+      isLinkedPerCpuOffset(Image, Head))
+    return false;
+  const auto *Data = Image.readVA(Head, Size);
+  return Data && readPtr(Data, Word == 8) == Head &&
+         readPtr(Data + Word, Word == 8) == Head &&
+         (Image.X86LinuxSites || isLinuxKernelTypeImage(Image));
+}
 
 bool isX86LinuxPlainReturn(const BinaryImage &Image, va_t Target) {
   const auto *Code = Image.readVA(Target, 1);

@@ -3412,9 +3412,11 @@ TEST(X86LinuxKernelSource, PerformanceCounterUsesTargetHeaderSpelling) {
 
 TEST(X86LinuxKernelSource,
      IntegerVaListNeedsEverySavedRegisterAndBothPointers) {
-  for (unsigned Variant : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+  for (unsigned Variant : {0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u}) {
     SCOPED_TRACE(Variant);
-    const bool Terminal = Variant == 8;
+    const bool Terminal = Variant >= 8;
+    const bool RuntimeFormat = Variant >= 9;
+    const bool BadCursor = Variant == 2 || Variant == 10;
     // Integer-only SysV va_start. Save all unnamed GPRs, write gp_offset,
     // overflow_arg_area (entry+8) and reg_save_area, and call vprintk.
     // The controls shift one spill or the incoming-stack cursor by a word.
@@ -3457,7 +3459,7 @@ TEST(X86LinuxKernelSource,
                               0x48,
                               0x8d,
                               0x45,
-                              uint8_t(Variant == 2 ? 0x18 : 0x10),
+                              uint8_t(BadCursor ? 0x18 : 0x10),
                               0xc7,
                               0x04,
                               0x24,
@@ -3520,24 +3522,47 @@ TEST(X86LinuxKernelSource,
     if (Terminal) {
       // The final consumer never returns. There is no va_end or
       // synthetic fallthrough after the call.
-      // Use an actual format literal: no inferred trailing operand
-      // may expose the address of the private register save area.
-      Code.insert(Code.end() - 7, {0xbf, 0, 0, 0, 0}); // mov edi, fmt
-      llvm::support::endian::write32le(Code.data() + Code.size() - 11,
-                                       Entry + 0x1000);
+      if (RuntimeFormat) {
+        // Keep the incoming format across a clobbering call. The three
+        // stores at SP are the va_list itself, not arguments of panic.
+        Code.insert(Code.begin() + 8 + 5 * 5,
+                    {0x48, 0x89, 0xfb, 0xe8, 0, 0, 0, 0, 0x48, 0x89, 0xdf});
+      } else {
+        // Use an actual format literal: no inferred trailing operand
+        // may expose the address of the private register save area.
+        Code.insert(Code.end() - 7, {0xbf, 0, 0, 0, 0}); // mov edi, fmt
+        llvm::support::endian::write32le(Code.data() + Code.size() - 11,
+                                         Entry + 0x1000);
+      }
       Code[Code.size() - 6] = 0;
       Code.resize(Code.size() - 2);
     }
     const size_t Wrapper = Code.size();
-    Code.insert(Code.end(), {0x8b, 0x06, 0xc3});
+    if (RuntimeFormat) {
+      // A full SysV variadic register save area at the destination.
+      const std::vector<uint8_t> Spills(Code.begin() + 8,
+                                        Code.begin() + 8 + 5 * 5);
+      Code.insert(Code.end(), {0x48, 0x89, 0xf8}); // read format in RDI
+      Code.insert(Code.end(), Spills.begin(), Spills.end());
+      Code.push_back(0xc3);
+      llvm::support::endian::write32le(Code.data() + 8 + 5 * 5 + 4,
+                                       Code.size() - (8 + 5 * 5 + 8));
+      Code.insert(Code.end(), {0x31, 0xd2, 0x31, 0xc9, 0x45, 0x31, 0xc0, 0x45,
+                               0x31, 0xc9, 0xc3});
+    } else
+      Code.insert(Code.end(), {0x8b, 0x06, 0xc3});
     auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
     I.Symbols.front().Origin = NameOrigin::Stated;
     I.Symbols.front().Name = Terminal ? "panic_show_mem" : "_printk";
     I.Symbols.front().Size = Wrapper;
-    I.Symbols.push_back(Symbol::makeFunc(Entry + Wrapper, 3));
+    I.Symbols.push_back(
+        Symbol::makeFunc(Entry + Wrapper, RuntimeFormat ? 29 : 3));
     I.Symbols.back().Name = Terminal ? "panic" : "vprintk";
     I.Symbols.back().Origin = NameOrigin::Stated;
-    if (Terminal) {
+    if (RuntimeFormat)
+      I.addSymbol("__show_mem", Entry + Wrapper + 29, 11, true).Origin =
+          NameOrigin::Stated;
+    if (Terminal && !RuntimeFormat) {
       Segment RO;
       RO.VA = Entry + 0x1000;
       RO.Flags = SegmentFlags::Readable;
@@ -3555,6 +3580,20 @@ TEST(X86LinuxKernelSource,
     markLinkedKernel(I);
     readX86LinuxPatchSites(I);
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      if (RuntimeFormat) {
+        if (!F.CallInfos.empty()) {
+          ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+          const auto &Call = F.CallInfos.back();
+          if (Variant == 10)
+            EXPECT_GT(Call.Args.size(), 2u) << C.str();
+          else
+            EXPECT_EQ(Call.Args.size(), 2u) << C.str();
+        }
+        if (Variant == 10) {
+          EXPECT_FALSE(C.contains("__builtin_va_start(")) << C.str();
+          return;
+        }
+      }
       if (Variant == 1 || Variant == 2 || Variant == 7) {
         EXPECT_FALSE(C.contains("__builtin_va_start(")) << C.str();
         return;
@@ -9611,6 +9650,42 @@ TEST(X86LinuxKernelSource, I386SchedulerRequiresMatchingLinkedMethods) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386PadataForwardsTheReloadedReceiver) {
+  enum Case { Reload, Memory, OtherBase, Replaced, OtherOwner };
+  for (auto K : {Reload, Memory, OtherBase, Replaced, OtherOwner}) {
+    SCOPED_TRACE(K);
+    std::vector<uint8_t> Code = {0x55, 0x89, 0xe5,  // push ebp; mov ebp,esp
+                                 0x52,              // save the second parameter
+                                 0x8b, 0x45, 0xfc}; // eax = [ebp-4]
+    if (K == Memory)
+      Code.insert(Code.end(), {0xff, 0x50, 0x2c}); // call [eax+44]
+    else {
+      Code.insert(Code.end(),
+                  {0x8b, uint8_t(K == OtherBase ? 0x51 : 0x50), 0x2c});
+      if (K == Replaced)
+        Code.insert(Code.end(), {0x89, 0xc8}); // replace eax after the load
+      Code.insert(Code.end(), {0xff, 0xd2});   // call edx
+    }
+    Code.insert(Code.end(), {0xc9, 0xc3}); // leave; ret
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name =
+        K == OtherOwner ? "other_work" : "padata_do_parallel";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), (K == Reload || K == Memory))
+          << C.str();
+      if ((K == Reload || K == Memory)) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_FALSE(Op.Output.Size);
+        EXPECT_TRUE(C.contains("void (*)(")) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386IRQMethodDoesNotRequireARetpolineOrAPIC) {
   auto I = image(Arch::X86, BinaryFormat::ELF,
                  {0x8b, 0x50, 0x30, 0x8b, 0x52, 0x20, // chip and method
@@ -11738,6 +11813,120 @@ TEST(X86LinuxKernelSource, NonliteralKernelFormatUsesOnlyAvailableWords) {
   }
 }
 
+TEST(X86LinuxKernelSource, LoggerNameScanRequiresTheValidatedTemplate) {
+  enum Case { Valid, WrongByte, WrongTail, WrongBranch, OtherTemplate };
+  for (auto K : {Valid, WrongByte, WrongTail, WrongBranch, OtherTemplate}) {
+    SCOPED_TRACE(K);
+    // clang-format off
+    std::vector<uint8_t> Code{
+      0x53,0x55,0x48,0x83,0xec,0x18,0x48,0x89,0xfd,0x48,0x89,0xf3,
+      0x48,0x89,0xf7,0xbe,'%',0,0,0,0xe8,0,0,0,0}; // strchr(name,'%')
+    const auto First=Code.size();
+    Code.insert(Code.end(),{0x48,0x85,0xc0,0x74,0,
+      0x80,0x78,1,uint8_t(K==WrongByte?'u':'d'),0x75,0,
+      0x48,0x8d,0x78,uint8_t(K==WrongTail?3:2),0xbe,'%',0,0,0,
+      0xe8,0,0,0,0}); // strchr(match+2,'%')
+    const auto Last=Code.size();
+    Code.insert(Code.end(),{0x48,0x85,0xc0,uint8_t(K==WrongBranch?0x74:0x75),0,
+      0x48,0x8d,0x54,0x24,0x0c,0x48,0x89,uint8_t(K==OtherTemplate?0xee:0xde),
+      0x48,0x89,0xef,0x48,0x89,0xe9, // RCX is not a second destination
+      0xe8,0,0,0,0});
+    const auto Done=Code.size();
+    Code.insert(Code.end(),{0x48,0x83,0xc4,0x18,0x5d,0x5b,0xc3});
+    const auto Search=Code.size();
+    Code.insert(Code.end(),{0x48,0x89,0xf8,0x48,0x01,0xf0,0xc3});
+    const auto Scan=Code.size();
+    Code.insert(Code.end(),{0x48,0x89,0xf8,0x48,0x01,0xf0,0x48,0x89,0x54,0x24,0xf8,0x48,0x89,0x4c,0x24,0xf0,
+      0x4c,0x89,0x44,0x24,0xe8,0x4c,0x89,0x4c,0x24,0xe0,0x31,0xc0,0xc3});
+    // clang-format on
+    for (auto Off : {First, Last})
+      llvm::support::endian::write32le(Code.data() + Off - 4, Search - Off);
+    for (auto Off : {First + 5, First + 11, Last + 5})
+      Code[Off - 1] = uint8_t(Done - Off);
+    llvm::support::endian::write32le(Code.data() + Done - 4, Scan - Done);
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Name = "__dev_alloc_name";
+    I.Symbols.front().Size = Search;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("strchr", Entry + Search, Scan - Search, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("sscanf", Entry + Scan, 29, true).Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 3u) << C.str();
+      const auto &Call = F.CallInfos.back();
+      if (K == Valid)
+        EXPECT_EQ(Call.Args.size(), 3u) << C.str();
+      else
+        EXPECT_GE(Call.Args.size(), 4u) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LoggerLoopNeedsEveryStackFormatToAgree) {
+  enum Case { Same, More, Writable };
+  for (auto K : {Same, More, Writable}) {
+    SCOPED_TRACE(K);
+    // The original context, the names and the loop count survive the
+    // call. RCX carries a value on entry but is clobbered on a backedge.
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x53, 0x55, 0x41, 0x54, 0x48, 0x83, 0xec, 0x10,
+        0x48, 0x89, 0xfb, 0x48, 0x89, 0xf5, 0x41, 0x89, 0xd4,
+        0x48, 0x89, 0xd1,                       // mov rcx,rdx
+        0x48, 0xc7, 0x04, 0x24, 0,0,0,0};       // mov [rsp],first
+    llvm::support::endian::write32le(Code.data()+Code.size()-4, SiteTable);
+    const auto Loop = Code.size();
+    Code.insert(Code.end(), {
+        0x48, 0x8b, 0x55, 0,                     // mov rdx,[rbp]
+        0x48, 0x8b, 0x34, 0x24,                  // mov rsi,[rsp]
+        0x48, 0x89, 0xdf,                        // mov rdi,rbx
+        0xe8, 0,0,0,0});
+    const auto Next = Code.size();
+    // Bypass the update in some iterations; the loop can also
+    // see the previous value on a path with no intervening store.
+    Code.insert(Code.end(), {0x41,0x83,0xfc,2,0x74,8});
+    Code.insert(Code.end(), {0x48,0xc7,0x04,0x24,0,0,0,0});
+    llvm::support::endian::write32le(Code.data()+Code.size()-4, SiteTable+4);
+    Code.insert(Code.end(), {0x48,0x83,0xc5,8,0x41,0xff,0xcc,0x75,0});
+    Code.back()=uint8_t(Loop-Code.size());
+    Code.insert(Code.end(),{0x48,0x83,0xc4,0x10,0x41,0x5c,0x5d,0x5b,0xc3});
+    const auto Target = Code.size();
+    llvm::support::endian::write32le(Code.data()+Next-4,Target-Next);
+    Code.insert(Code.end(), {
+        0x48,0x89,0xf8,0x48,0x01,0xf0, // read context and format
+        0x48,0x89,0x54,0x24,0xf8,0x48,0x89,0x4c,0x24,0xf0,
+        0x4c,0x89,0x44,0x24,0xe8,0x4c,0x89,0x4c,0x24,0xe0,0xc3});
+    // clang-format on
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".rodata", 12);
+    I.Symbols.front().Size = Target;
+    I.addSymbol("audit_log_format", Entry + Target, 27, true).Origin =
+        NameOrigin::Stated;
+    if (K != Writable) {
+      I.Segments.back().Flags = SegmentFlags::Readable;
+      for (auto &S : I.Sections)
+        if (S.Name == ".rodata")
+          S.Flags = SegmentFlags::Readable;
+    }
+    const char Formats[] = "%s\0\0 %s%s";
+    auto *Data = I.Segments.back().Data.data();
+    std::copy_n(Formats, sizeof(Formats), Data);
+    if (K != More)
+      Data[7] = 0;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto N = F.CallInfos.front().Args.size();
+      if (K == Same) {
+        EXPECT_EQ(N, 3u) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      } else
+        EXPECT_GE(N, 4u) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, LoggerSpillsAreNotForwardedParameters) {
   // Only the context is forwarded. The level and a string with no
   // conversions are local. The omitted logger saves RCX, R8 and R9.
@@ -12286,6 +12475,68 @@ TEST(X86LinuxKernelSource, RepeatedAccessUsesDataWithinMixedLoad) {
       }
       FAIL() << Text.str();
     });
+  }
+}
+
+TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {
+  enum Case { Match, WrongLink, DifferentObject, Narrow, NotLinked };
+  for (auto A : {Arch::X86, Arch::X64}) {
+    const bool Wide = A == Arch::X64;
+    const unsigned Word = Wide ? 8 : 4;
+    for (auto K : {Match, WrongLink, DifferentObject, Narrow, NotLinked}) {
+      if (!Wide && K == Narrow)
+        continue;
+      SCOPED_TRACE(Wide);
+      SCOPED_TRACE(K);
+      const bool Full = Wide && K != Narrow;
+      std::vector<uint8_t> Code;
+      if (Full)
+        Code.push_back(0x48);
+      Code.insert(Code.end(), {0x8b, 0x05, 0, 0, 0, 0}); // mov eax/rax,[head]
+      const auto Load = K == DifferentObject ? SiteData : SiteTable;
+      llvm::support::endian::write32le(Code.data() + Code.size() - 4,
+                                       Wide ? Load - (Entry + Code.size())
+                                            : Load);
+      if (Full)
+        Code.push_back(0x48);
+      Code.insert(Code.end(), {0x3d, 0, 0, 0, 0}); // cmp eax/rax,head
+      llvm::support::endian::write32le(Code.data() + Code.size() - 4,
+                                       SiteTable);
+      Code.insert(Code.end(), {0x74, 5, 0xb8, 7, 0, 0, 0, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".data.head", 2 * Word);
+      I.LoadsAtLinkAddress = K != NotLinked;
+      auto *Data = I.Segments.back().Data.data();
+      for (auto Offset : {0u, Word}) {
+        const auto Link = K == WrongLink && Offset ? SiteData : SiteTable;
+        if (Wide)
+          llvm::support::endian::write64le(Data + Offset, Link);
+        else
+          llvm::support::endian::write32le(Data + Offset, Link);
+      }
+      I.addSymbol("pending", SiteTable, 2 * Word, false).Origin =
+          NameOrigin::Stated;
+      bool SawInitializer = false;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        SawInitializer |= C.contains(
+            ".w = { (uintptr_t)&pending.b[0], (uintptr_t)&pending.b[0] }");
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead &&
+                (Op.Opcode == NdOp::INT_EQUAL ||
+                 Op.Opcode == NdOp::INT_NOTEQUAL) &&
+                Op.Inputs[1].isConst() && Op.Inputs[1].ConstVal == SiteTable) {
+              Found = true;
+              EXPECT_EQ(Op.Inputs[1].Provenance ==
+                            ConstantAddressProvenance::DataAddress,
+                        K == Match)
+                  << C.str();
+            }
+        EXPECT_TRUE(Found) << C.str();
+      });
+      if (K == Match)
+        EXPECT_TRUE(SawInitializer);
+    }
   }
 }
 

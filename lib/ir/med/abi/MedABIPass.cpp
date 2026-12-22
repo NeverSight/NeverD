@@ -327,6 +327,187 @@ formatIntegerArguments(const BinaryImage &Img, va_t Address,
   return Count;
 }
 
+// Only an unmodified, named kernel interface can supply an additional
+// contract for a runtime format. Keep unknown and mixed-path operands.
+bool forwardsLinuxVaList(llvm::ArrayRef<MedVar> Words,
+                         llvm::ArrayRef<int64_t> Offsets, const MedVar &List,
+                         int64_t SP, MedStackDeltaCache &Stack) {
+  // A terminal logger can consume &args at the call SP. The three
+  // va_start stores are not outgoing arguments. Require the offset of
+  // the first anonymous GPR, entry SP + 8 and a disjoint, aligned save
+  // area for all six GPRs. Keep all stores for va_list recovery.
+  if (SP > -72 || Words.size() != 3 || Offsets[0] != 0 || Offsets[1] != 8 ||
+      Offsets[2] != 16 || Words[0].Size != 4 || !Words[0].isConst() ||
+      Words[0].ConstVal != 8 || Words[1].Size != 8 || Words[2].Size != 8 ||
+      List.Size != 8 || Stack.query(List) != SP || Stack.query(Words[1]) != 8)
+    return false;
+  const auto Save = Stack.query(Words[2]);
+  return Save && *Save <= -48 && *Save >= SP + 24 && *Save % 8 == 0;
+}
+
+// The kernel's netdev allocator passes its const name template as a
+// runtime sscanf format. It accepts one "%d" and no other '%'. Validate
+// all three guards, including the edge reaching each inlined scan; a
+// spill of the callee's other anonymous registers proves no destinations.
+bool singleNameConversion(const BinaryImage &Image, const MedFunc &F,
+                          const MedBlock &Scan, llvm::ArrayRef<MedVar> Args,
+                          const MedBlockIdIndex &Blocks,
+                          MedStackDeltaCache &Stack) {
+  if (Args.size() < 3 || F.SkippedSSA || !F.CompleteLiftCoverage ||
+      !Blocks.unique() ||
+      Image.statedFunctionNameAt(F.Entry) != "__dev_alloc_name" ||
+      Image.functionHasBytePatch(F.Entry))
+    return false;
+  auto Home = Stack.query(Args[2]);
+  if (!Home || *Home > -4 || *Home % 4)
+    return false;
+  auto &Defs = Stack.definitions();
+  const auto Def = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    const auto D = Defs.find(V);
+    return D.Op && !D.Ambiguous && D.Op->Opcode == Code ? D.Op : nullptr;
+  };
+  auto Is = [](const MedVar &V, unsigned Value) {
+    return V.isConst() && V.ConstVal == Value;
+  };
+  auto Search = [&](const MedVar &V) -> const MedOp * {
+    const auto *Op = Def(V, NdOp::CALL);
+    if (!Op || Op->NumInputs != 3 || !Op->Inputs[0].isConst() ||
+        !Is(Op->Inputs[2], '%') ||
+        Image.statedFunctionNameAt(Op->Inputs[0].ConstVal) != "strchr" ||
+        Image.functionHasBytePatch(Op->Inputs[0].ConstVal))
+      return nullptr;
+    return Op;
+  };
+  // On the accepted fallthroughs: match != NULL, match[1] == 'd'
+  // and strchr(match + 2, '%') == NULL.
+  auto Guard = [&](const MedBlock *From, const MedBlock &To, NdOp Code,
+                   unsigned Value) -> const MedOp * {
+    if (!From || From->Ops.empty() || From->Succs.size() != 2)
+      return nullptr;
+    const auto &Br = From->Ops.back();
+    if (Br.Opcode != NdOp::COND_BR || !Br.Inputs[0].isConst() ||
+        !llvm::is_contained(From->Succs, To.Id) ||
+        Br.Inputs[0].ConstVal == To.StartAddr)
+      return nullptr;
+    const auto *Cmp = Def(Br.Inputs[1], Code);
+    return Cmp && Is(Cmp->Inputs[1], Value) ? Cmp : nullptr;
+  };
+  auto SolePred = [&](const MedBlock *B) {
+    return B && B->Preds.size() == 1 && B->ExceptionalPreds.empty()
+               ? Blocks.first(B->Preds.front())
+               : nullptr;
+  };
+  auto Accepted = [&](const MedBlock *Tail, const MedBlock &Next) {
+    const auto *End = Guard(Tail, Next, NdOp::INT_NOTEQUAL, 0);
+    const auto *Last = End ? Search(End->Inputs[0]) : nullptr;
+    const auto *After = Last ? Def(Last->Inputs[1], NdOp::INT_ADD) : nullptr;
+    if (!After || !Is(After->Inputs[1], 2))
+      return false;
+    const auto &Match = After->Inputs[0];
+    const auto *First = Search(Match);
+    if (!First || First->Inputs[1] != Args[1])
+      return false;
+    const auto *Byte = SolePred(Tail);
+    const auto *Test = Guard(Byte, *Tail, NdOp::INT_NOTEQUAL, 'd');
+    const auto *Load = Test ? Def(Test->Inputs[0], NdOp::LOAD) : nullptr;
+    if (!Load || Load->Output.Size != 1 ||
+        Load->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    const auto *Char = Def(Load->Inputs[0], NdOp::INT_ADD);
+    const auto *Start = Guard(SolePred(Byte), *Byte, NdOp::INT_EQUAL, 0);
+    return Char && Char->Inputs[0] == Match && Is(Char->Inputs[1], 1) &&
+           Start && Start->Inputs[0] == Match;
+  };
+  bool Found = false;
+  llvm::SmallVector<const MedBlock *, 8> Work{&Scan};
+  llvm::SmallDenseSet<int, 8> Seen;
+  while (!Work.empty()) {
+    const auto *B = Work.pop_back_val();
+    if (!B || B->Preds.empty() || B->isFunctionEntry(F.Entry) ||
+        !B->ExceptionalPreds.empty())
+      return false;
+    if (!Seen.insert(B->Id).second)
+      continue;
+    for (int Id : B->Preds) {
+      const auto *Pred = Blocks.first(Id);
+      if (Accepted(Pred, *B))
+        Found = true;
+      else
+        Work.push_back(Pred);
+    }
+  }
+  return Found;
+}
+
+// A loop can select a first and a subsequent format in a private
+// stack word. The same call may be on the backedge. Require a full
+// constant store on every path into the loop and the same arity for
+// every replacement. Do not infer the string from an arbitrary load.
+std::optional<unsigned> stackedLogArity(const BinaryImage &Image,
+                                        const X86LinuxPatchSites::Logger &Log,
+                                        const MedFunc &F, const MedBlock &Block,
+                                        const MedOp &Call, const MedVar &Format,
+                                        const MedBlockIdIndex &Blocks,
+                                        MedStackDeltaCache &Stack,
+                                        const RelocationSymbolIndex *Symbols) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || !Blocks.unique() ||
+      Format.Size != 8 || Image.functionHasBytePatch(F.Entry))
+    return std::nullopt;
+  const auto Load = Stack.definitions().find(Format);
+  if (!Load.Op || Load.Ambiguous || Load.Block != &Block ||
+      Load.Op->Opcode != NdOp::LOAD ||
+      Load.Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.Op->MemoryOrdering != NdMemoryOrdering::None)
+    return std::nullopt;
+  const auto &Slot = Load.Op->Inputs[0];
+  if (Slot.Kind != MedVar::Reg ||
+      Slot.RegOff != getTargetRegInfo(Arch::X64).StackPointer)
+    return std::nullopt;
+  const auto Address = Stack.query(Slot);
+  if (!Address || *Address > -8)
+    return std::nullopt;
+  llvm::SmallVector<const MedBlock *, 8> Work{&Block};
+  llvm::SmallDenseSet<int, 8> Seen;
+  std::optional<unsigned> Arity;
+  while (!Work.empty()) {
+    const auto *B = Work.pop_back_val();
+    if (!B || !B->ExceptionalPreds.empty())
+      return std::nullopt;
+    if (!Seen.insert(B->Id).second)
+      continue;
+    bool Stored = false;
+    for (const auto &Op : llvm::reverse(B->Ops)) {
+      if (Op.Dead || &Op == &Call || Op.Opcode == NdOp::LOAD)
+        continue;
+      if (Op.Opcode == NdOp::STORE) {
+        if (B == &Block || Op.MemoryOrdering != NdMemoryOrdering::None ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.Inputs[0] != Slot || Op.Inputs[1].Size != 8 ||
+            !Op.Inputs[1].isConst())
+          return std::nullopt;
+        auto Words = formatIntegerArguments(Image, Op.Inputs[1].ConstVal, false,
+                                            false, Symbols, &Log);
+        if (!Words || (Arity && *Arity != Log.FixedCount + *Words))
+          return std::nullopt;
+        Arity = Log.FixedCount + *Words;
+        Stored = true;
+        break;
+      }
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC ||
+          opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        return std::nullopt;
+    }
+    if (Stored)
+      continue;
+    if (B->Preds.empty() || B->StartAddr == F.Entry)
+      return std::nullopt;
+    for (int Pred : B->Preds)
+      Work.push_back(Blocks.first(Pred));
+  }
+  return Arity;
+}
+
 // The linked quota_module_name table is a sequence of (id, name)
 // followed by a null sentinel. Only its immutable, direct pointer field
 // can supply a fixed request_module format domain. Do not replace the
@@ -5532,16 +5713,48 @@ void recoverCallAbi(
         // bank, even for a runtime format consuming no words. Only the
         // named prefix is mandatory. A kill on *every* path cannot be
         // an anonymous operand; retain mixed PHIs and literal contracts.
-        const bool LoggerBank =
+        const bool DynamicLogger =
             Logger && TheArch == Arch::X64 && SummarizedIntegerOperands &&
             !CI.ArgumentsInCalleeRegisterOrder && !Op.IntegerCallSignature &&
             !Op.CalleeVectorSlots && Op.CalleeVectorArgs <= 0 &&
-            Op.CalleeStackArgs <= 0 && FoundFP.empty() && StackPart.empty() &&
+            Op.CalleeStackArgs <= 0 && FoundFP.empty() &&
             Known > Logger->FixedCount && Op.NumInputs == 1u + Known &&
             IntPart.size() == static_cast<size_t>(Known) &&
             !constantsHeld(IntPart[Logger->formatIndex()], DefSites);
-        if (LoggerBank)
+
+        if (DynamicLogger && Op.DoesNotReturn && Known == 6 &&
+            Logger->FixedCount == 1 && HaveCallSpDelta && !Func.SkippedSSA &&
+            Func.CompleteLiftCoverage && x86LinuxLogger(Img, Func.Entry) &&
+            forwardsLinuxVaList(StackPart, StackPartOffsets, IntPart[1],
+                                CallSpDelta, StackDeltas)) {
+          StackPart.clear();
+          StackPartOffsets.clear();
+        }
+        const bool LoggerBank = DynamicLogger && StackPart.empty();
+        if (LoggerBank) {
           Known = Logger->FixedCount;
+          std::optional<unsigned> Count;
+          if (Logger->FixedCount == 2) {
+            const auto Target = Img->statedFunctionNameAt(CI.TargetAddr);
+            if (Target == "audit_log_format")
+              Count = stackedLogArity(*Img, *Logger, Func, Blk, Op, IntPart[1],
+                                      BlockIds, StackDeltas, RelocationSymbols);
+            else if (Target == "sscanf" && Logger->Scan &&
+                     singleNameConversion(*Img, Func, Blk, IntPart, BlockIds,
+                                          StackDeltas))
+              Count = 3;
+          }
+          if (Count && *Count <= IntPart.size() &&
+              IntPartSlots[*Count - 1] == int(*Count - 1)) {
+            for (size_t J = *Count; J < IntPart.size(); ++J)
+              if (IntPart[J].Kind == MedVar::Param &&
+                  !PromotedBefore.count(IntPart[J].RegOff))
+                PromoteParams.erase(IntPart[J].RegOff);
+            IntPart.resize(*Count);
+            IntPartSlots.resize(*Count);
+            Known = *Count;
+          }
+        }
         // The most a callee of fixed arity takes at any of the run's calls.
         std::optional<int> ArityBound;
         if (ArityBounds && Img && !CI.IsIndirect)

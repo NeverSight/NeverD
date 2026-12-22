@@ -113,7 +113,6 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
-#include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -571,23 +570,6 @@ bool inheritedHead(const BinaryImage &Image,
   return false;
 }
 
-// A safe list walk may prefetch cursor->next before testing cursor
-// against the head. Its two initial links prove the identity of the
-// head, never the runtime contents of either mutable link.
-bool isCircularListHead(const BinaryImage &Image, va_t Head) {
-  if (!Head || Head % 8 || !Image.LoadsAtLinkAddress || Image.IsRelocatable)
-    return false;
-  const auto *S = Image.findSymbolAt(Head);
-  if (!S || S->Size != 16 || S->Name.empty() || S->IsFunc || S->IsSection ||
-      S->IsBoundaryGuess || S->Origin != NameOrigin::Stated ||
-      !Image.isDataAddress(Head) || Image.hasBytePatchIn(Head, 16) ||
-      isLinkedPerCpuOffset(Image, Head))
-    return false;
-  const auto *Data = Image.readVA(Head, 16);
-  return Data && llvm::support::endian::read64le(Data) == Head &&
-         llvm::support::endian::read64le(Data + 8) == Head;
-}
-
 MedOp *localDefinition(MedBlock &B, const MedVar &V) {
   if (V.isConst())
     return nullptr;
@@ -682,7 +664,7 @@ void bindLinkedFieldCopies(MedFunc &Func, const BinaryImage &Image) {
   }
 }
 
-void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
+void bindComparedHead(MedBlock &B, const BinaryImage &Image, unsigned Word) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
@@ -690,22 +672,42 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
   auto *Test = Def(B.Ops.back().Inputs[1]);
   if (!Test ||
       (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
-      Test->NumInputs != 2 || Test->Inputs[0].Size != 8 ||
-      Test->Inputs[1].Size != 8 || Test->Inputs[0].isConst())
+      Test->NumInputs != 2 || Test->Inputs[0].Size != Word ||
+      Test->Inputs[1].Size != Word || Test->Inputs[0].isConst())
     return;
   auto &Limit = Test->Inputs[1];
   if (Limit.isConst()) {
-    if (Limit.Provenance == ConstantAddressProvenance::Scalar &&
-        isCircularListHead(Image, Limit.ConstVal) &&
-        llvm::any_of(B.Ops, [&](const MedOp &Op) {
-          return !Op.Dead && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
-                 Op.Output.Size == 8 &&
-                 Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                 Op.Inputs[0] == Test->Inputs[0];
-        }))
-      Limit.Provenance = ConstantAddressProvenance::DataAddress;
+    if (Limit.Provenance != ConstantAddressProvenance::Scalar ||
+        !isX86LinuxCircularListHead(Image, Limit.ConstVal))
+      return;
+    // list_empty compares the first link read from the head with the
+    // head itself. A safe walker may instead prefetch through its cursor.
+    // In both cases keep the mutable load and relocate only the sentinel.
+    const auto &Cursor = Test->Inputs[0];
+    bool Direct = true;
+    for (const auto &Op : llvm::reverse(B.Ops)) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          Op.Output.Size == Word &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        const auto &Address = Op.Inputs[0];
+        if (Address == Cursor ||
+            (Direct && Op.Output == Cursor && Address.isConst() &&
+             Address.ConstVal == Limit.ConstVal)) {
+          Limit.Provenance = ConstantAddressProvenance::DataAddress;
+          return;
+        }
+      }
+      if (opcodeSupportsMemoryAddressSpace(Op.Opcode) ||
+          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC)
+        Direct = false;
+    }
     return;
   }
+  if (Word != 8)
+    return;
 
   // A compiler can form both (base + index) and (base + field + index)
   // independently and test whether the pointer read at the latter address
@@ -756,6 +758,12 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
 void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   if (Image.functionHasBytePatch(Func.Entry))
     return;
+  const auto Word = Image.getPointerSize();
+  if (Word == 4) {
+    for (auto &B : Func.Blocks)
+      bindComparedHead(B, Image, Word);
+    return;
+  }
   using Key = std::pair<int, int>;
   struct Head {
     MedVar *Seed;
@@ -766,7 +774,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
-    bindComparedHead(B, Image);
+    bindComparedHead(B, Image, Word);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -4410,7 +4418,7 @@ MedFunc LowToMedConverter::convertFunction(
         bindPerCpuOffsets(Func, *Image);
       if (RepeatedCopies >= 2)
         bindLinkedFieldCopies(Func, *Image);
-      if (TheArch == Arch::X64 && !Func.SkippedSSA)
+      if (!Func.SkippedSSA)
         bindLinkedCursors(Func, *Image);
       markX86LinuxObservedLoads(Func, TheArch);
     }

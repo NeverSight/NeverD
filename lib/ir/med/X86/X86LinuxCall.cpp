@@ -2259,7 +2259,8 @@ bool irqFlowHandler(llvm::StringRef Name) {
 } // namespace
 
 bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
-  return Owner == "rt_mutex_setprio" || irqFlowHandler(Owner);
+  return Owner == "rt_mutex_setprio" || Owner == "padata_do_parallel" ||
+         irqFlowHandler(Owner);
 }
 
 void bindX86LinuxVoidCalls(const BinaryImage &Image,
@@ -2481,7 +2482,8 @@ struct MemberAddress {
   uint32_t Offset;
 };
 
-std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops) {
+std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops,
+                                           unsigned Word = 8) {
   const auto &Op = Ops.back();
   const auto Memory = lowMemoryOperands(Op);
   if (!Memory.Complete ||
@@ -2490,6 +2492,18 @@ std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops) {
     return std::nullopt;
   auto Address = *Memory.Address;
   Ops = Ops.drop_back();
+  // Only i386 lifts a word-sized effective address through a wider
+  // address temporary. Do not treat an arbitrary extension as a load.
+  if (Word == 4) {
+    const auto &Extend = Ops.back();
+    if (Extend.Addr != Op.Addr || Extend.Opcode != NdOp::INT_ZEXT ||
+        Extend.Output != Address || Extend.NumInputs != 1 ||
+        !Extend.Inputs[0].isTemp() || Extend.Inputs[0].Size != Word ||
+        Ops.size() < 2)
+      return std::nullopt;
+    Address = Extend.Inputs[0];
+    Ops = Ops.drop_back();
+  }
   uint32_t Offset = 0;
   const auto &Add = Ops.back();
   if (Add.Opcode == NdOp::INT_ADD && Add.Addr == Op.Addr &&
@@ -2504,7 +2518,7 @@ std::optional<MemberAddress> memberAddress(llvm::ArrayRef<LowOp> Ops) {
   const auto &Copy = Ops.back();
   if (Copy.Addr != Op.Addr || Copy.Opcode != NdOp::COPY ||
       Copy.Output != Address || Copy.NumInputs != 1 ||
-      !Copy.Inputs[0].isReg() || Copy.Inputs[0].Size != 8)
+      !Copy.Inputs[0].isReg() || Copy.Inputs[0].Size != Word)
     return std::nullopt;
   return MemberAddress{Copy.Inputs[0], Offset};
 }
@@ -3794,6 +3808,36 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
         lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
       return i386SchedulerCallback(Image, *this, Func, Block, Index, Target,
                                    Work);
+    // On an empty work list padata_do_parallel calls priv->parallel(priv).
+    // Match the live EAX base of the method load, not the frame slot
+    // from which priv may have been restored after dropping the lock.
+    if (Func.Name == "padata_do_parallel" && !Image.IsRelocatable && Index &&
+        Target.Size == 4 && helperName(Image, Func.Entry) == Func.Name &&
+        lowBlocksShowEveryEntry(CallRegisterBodyView(Func))) {
+      auto Ops = llvm::ArrayRef(Block.Ops).take_front(Index);
+      auto Method = Target;
+      va_t Site = Block.Ops[Index].Addr;
+      // A register dispatch (including a retpoline) has one final
+      // register write. A memory call consumes the load directly.
+      if (Target.isReg()) {
+        const auto &Copy = Ops.back();
+        if (Target.Offset == RAX || Copy.Opcode != NdOp::COPY ||
+            Copy.Output != Target || Copy.NumInputs != 1)
+          return std::nullopt;
+        Site = Copy.Addr;
+        Method = Copy.Inputs[0];
+        Ops = Ops.drop_back();
+      }
+      if (Ops.empty() || !Method.isTemp() || Method.Size != 4 ||
+          Ops.back().Opcode != NdOp::LOAD || Ops.back().Output != Method ||
+          Ops.back().Addr != Site)
+        return std::nullopt;
+      const auto Field = memberAddress(Ops, 4);
+      if (Field && Field->Base == NdVar::reg(RAX, 4) && Field->Offset &&
+          Field->Offset % 4 == 0)
+        return registers({RAX}, std::nullopt, Volatile);
+      return std::nullopt;
+    }
     // kernel/irq/chip.c: the flow handlers call the chip's mask,
     // ack, unmask and EOI methods with &desc->irq_data. The chip
     // may have been captured before locking, or reloaded afterwards.
