@@ -11164,7 +11164,7 @@ HighCWriter::anchoredOwnerAddress(const HighExpr &Const) const {
   if (!Object)
     return std::nullopt;
   const bool WordGP =
-      isMIPSN32(Opts.TheArch) &&
+      (isMIPSN32(Opts.TheArch) || isMIPSEABI(Opts.TheArch)) &&
       linkedGlobalPointerAnchor(*Opts.Image, Const.ConstVal) == *Owner;
   const va_t VA = WordGP ? uint32_t(Const.ConstVal) : Const.ConstVal;
   const bool Below = VA < *Owner;

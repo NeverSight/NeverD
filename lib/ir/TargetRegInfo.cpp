@@ -301,6 +301,7 @@ const TargetRegInfo &getTargetRegInfo(Arch TheArch) {
   case Arch::MIPS32EL:
   case Arch::MIPS64O32:
   case Arch::MIPS64O32EL:
+  case Arch::MIPS64EABIEL:
   case Arch::MIPS64:
   case Arch::MIPS64N32:
   case Arch::MIPS64N32EL:
@@ -505,7 +506,7 @@ IntegerArgumentLayout TargetRegInfo::integerArgumentLayout(bool IsWin64) const {
   const bool Win64 = TheArch == Arch::X64 && IsWin64 && !Win64ParamRegs.empty();
   IntegerArgumentLayout Layout;
   Layout.Registers = Win64 ? Win64ParamRegs : IntParamRegs;
-  Layout.SlotBytes = isMIPSN32(TheArch) ? FullRegWidth : PointerSize;
+  Layout.SlotBytes = integerReturnWordBytes();
   Layout.CallStackBase = Win64 ? int64_t(Layout.Registers.size()) * PointerSize
                                : CallStackArgumentBase;
   Layout.EntryStackBase =

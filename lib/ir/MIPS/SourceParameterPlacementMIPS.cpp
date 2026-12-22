@@ -32,9 +32,47 @@ struct ParameterCursor {
   unsigned Next = 0;
   unsigned FloatingPrefix = 0;
   bool LeadingFloating;
+  // EABI counts floating registers and stack words apart from the integer
+  // registers.
+  unsigned NextFloating = 0;
+  unsigned StackWords = 0;
+
+  // EABI, as GCC implements it for the R5900, whose floating registers hold
+  // single precision values: a named float takes the next of f12-f19, any
+  // other scalar the next of a0-a7 (t0-t3 by EABI's names), and either kind
+  // takes the next stack word when its registers are used up.
+  bool appendEABIScalar(const TypeRef &Type, bool Named,
+                        std::vector<SourceParameterPiece> &Pieces) {
+    const unsigned Slot = Layout.SlotBytes;
+    const bool Floating = isFloatingScalar(Type);
+    if ((!isIntegerScalar(Type) && !Floating) ||
+        (Type->Size != 1 && Type->Size != 2 && Type->Size != 4 &&
+         Type->Size != 8) ||
+        Type->Size > Slot)
+      return false;
+    if (Floating && Type->Size == 4 && Named) {
+      if (NextFloating < 8) {
+        Pieces.push_back(registerPiece(SourceABICarrierKind::FloatingRegister,
+                                       mipsreg::w(12 + NextFloating++), 0, 4));
+        return true;
+      }
+    } else if (Next < Layout.Registers.size()) {
+      Pieces.push_back(registerPiece(SourceABICarrierKind::IntegerRegister,
+                                     Layout.Registers[Next++], 0,
+                                     static_cast<uint16_t>(Type->Size)));
+      return true;
+    }
+    // Each argument starts its stack word at its lowest address.
+    Pieces.push_back(
+        stackPiece(Layout.EntryStackBase + int64_t(StackWords++) * Slot, 0,
+                   static_cast<uint16_t>(Type->Size)));
+    return true;
+  }
 
   bool appendScalar(const TypeRef &Type, bool Named,
                     std::vector<SourceParameterPiece> &Pieces) {
+    if (isMIPSEABI(TRI.TheArch))
+      return appendEABIScalar(Type, Named, Pieces);
     const unsigned Slot = Layout.SlotBytes;
     const bool Little = archLittleEndian(TRI.TheArch);
     const bool Floating = isFloatingScalar(Type);
@@ -161,8 +199,10 @@ std::optional<mips::RecordCallPlacement>
 mips::placeRecordCall(Arch Architecture, BinaryFormat Format,
                       const TypeRef &ReturnType,
                       llvm::ArrayRef<TypeRef> Parameters, bool Variadic) {
-  if (!isMIPS(Architecture) || Format != BinaryFormat::ELF || Variadic ||
-      !ReturnType ||
+  // EABI passes a record wider than a word by reference, which these
+  // placements of a record's words do not describe.
+  if (!isMIPS(Architecture) || isMIPSEABI(Architecture) ||
+      Format != BinaryFormat::ELF || Variadic || !ReturnType ||
       (ReturnType->Kind == NdTypeKind::Void && ReturnType->Size != 0))
     return std::nullopt;
   const auto &TRI = getTargetRegInfo(Architecture);

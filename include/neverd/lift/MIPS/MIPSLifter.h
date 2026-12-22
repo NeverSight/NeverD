@@ -75,6 +75,14 @@ public:
   void setMIPS16Enabled(bool Enabled) { HasMIPS16 = Enabled; }
   void setMIPS16E2Enabled(bool Enabled) { HasMIPS16E2 = Enabled; }
   void setMTEnabled(bool Enabled) { HasMT = Enabled; }
+  /// The R5900's instruction set (MIPSR5900.h). Its multiply and divide
+  /// interlock and its loads have no delay, so its code needs no marks of
+  /// timing.
+  void setR5900Enabled(bool Enabled) {
+    R5900 = Enabled;
+    if (Enabled)
+      TimedInstructions = false;
+  }
 
 private:
   struct State : LiftStateBase {
@@ -145,6 +153,7 @@ private:
   bool liftRelease6(State &S, uint32_t Word) const;
   bool liftHistoricalSystem(State &S, uint32_t Word) const;
   bool liftNonControl(State &S, Encoding Code, va_t BasePC) const;
+  bool liftR5900(State &S, uint32_t Word) const;
   std::optional<Encoding> encoding(const cs_insn &Instruction) const;
   unsigned microDelaySlotBytes(const cs_insn &Instruction) const;
   std::optional<Encoding> microLegacyJump(uint16_t First,
@@ -181,6 +190,7 @@ private:
   // common lifter or move the existing DSP/MSA/floating capability fields.
   bool HasMT : 1 = false;
   bool TimedInstructions : 1;
+  bool R5900 : 1 = false;
 };
 
 } // namespace neverd

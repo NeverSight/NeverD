@@ -13,4 +13,15 @@ NEVERD_MIPS_TARGET(MIPS64N32EL, "mips64n32el",
                    "mips64el-unknown-linux-gnuabin32")
 NEVERD_MIPS_TARGET(MIPS64O32, "mips64o32", "mips-unknown-linux-gnu")
 NEVERD_MIPS_TARGET(MIPS64O32EL, "mips64o32el", "mipsel-unknown-linux-gnu")
+// Little-endian EABI with 64-bit registers and 32-bit addresses, as the
+// PlayStation 2's R5900 code is built. Common.h numbers it after every other
+// identity, so that the numbers of the identities before it stay as they
+// were; LLVM, which has no EABI, takes it as n32 for the width of an address.
+#ifndef NEVERD_MIPS_APPENDED_TARGET
+#define NEVERD_MIPS_APPENDED_TARGET(Name, Spelling, Triple)                    \
+  NEVERD_MIPS_TARGET(Name, Spelling, Triple)
+#endif
+NEVERD_MIPS_APPENDED_TARGET(MIPS64EABIEL, "mips64eabiel",
+                            "mips64el-unknown-linux-gnuabin32")
+#undef NEVERD_MIPS_APPENDED_TARGET
 #undef NEVERD_MIPS_TARGET

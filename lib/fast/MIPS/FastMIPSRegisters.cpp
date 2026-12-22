@@ -38,7 +38,10 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // that is always zero as the number.
   const uint8_t Width = Model.Target->FullRegWidth;
   const unsigned ABIWord = Model.Target->integerReturnWordBytes();
-  const uint64_t IntegerEnd = mipsreg::AC0Pending + mipsreg::SlotBytes;
+  // The R5900 adds its second HI and LO and its shift amount after them.
+  const bool R5900 = Image.MIPS && Image.MIPS->R5900;
+  const uint64_t IntegerEnd =
+      (R5900 ? mipsreg::SA : mipsreg::AC0Pending) + mipsreg::SlotBytes;
   // Wide-GPR o32 passes and returns words in the low halves of its argument
   // and result registers, and preserves only the low halves of s0 through s7.
   // Read a full-width operation on those registers across the two cells.
@@ -60,6 +63,13 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({MIPSConditionCodes,
                           MIPSConditionCodes + MIPSConditionCodeCount,
                           FirstCode, 1});
+  // The high halves of the R5900's 128-bit registers, after the codes.
+  static_assert(MIPSConditionCodes + MIPSConditionCodeCount <=
+                    mipsreg::UpperBase,
+                "the R5900's high halves follow the condition codes");
+  if (R5900)
+    Model.Ranges.push_back({mipsreg::UpperBase, mipsreg::upper(32),
+                            FirstCode + MIPSConditionCodeCount, 8});
   Model.MatchJumpTable = matchMIPSJumpTable;
   Model.ModeByAddress = Image.Mode == InstructionMode::MixedMIPS;
   // Release 6 code uses the 2008 NaN encoding, and so does code whose

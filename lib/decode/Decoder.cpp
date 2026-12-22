@@ -19,6 +19,7 @@
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
@@ -247,6 +248,7 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   case Arch::MIPS32EL:
   case Arch::MIPS64O32:
   case Arch::MIPS64O32EL:
+  case Arch::MIPS64EABIEL:
   case Arch::MIPS64:
   case Arch::MIPS64N32:
   case Arch::MIPS64N32EL:
@@ -331,6 +333,8 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   ThumbState.resetHandle();
   MIPSISARevision = Revision;
   MIPSHistoricalISA = Historical;
+  // A new handle reads MIPS III until configureFor names an R5900.
+  MIPSR5900 = false;
   MIPSNeedsDecodeGuard =
       NewMIPS &&
       ((Revision == 1 && Mode != InstructionMode::MIPS16) || Revision == 6 ||
@@ -358,6 +362,17 @@ void Decoder::configureFor(const BinaryImage &Img) {
         integerInvalidAddressBits(TargetArch, RISCV);
   configureX86For(Img);
   if (MIPS) {
+    // The R5900 executes MIPS IV's conditional moves and prefetch, which the
+    // MIPS III decoder does not read; its own availability admits each word.
+    const bool R5900 = Img.MIPS && Img.MIPS->R5900 && MIPSHistoricalISA == 3;
+    if (R5900 != MIPSR5900) {
+      cs_option(Handle, CS_OPT_MODE,
+                cs_mode((R5900 ? CS_MODE_MIPS4 : CS_MODE_MIPS3) |
+                        (archLittleEndian(TargetArch) ? CS_MODE_LITTLE_ENDIAN
+                                                      : CS_MODE_BIG_ENDIAN)));
+      MIPSR5900 = R5900;
+    }
+    MIPS->setR5900Enabled(R5900);
     MIPS->setMIPS16Enabled(Img.MIPS && Img.MIPS->HasMIPS16);
     MIPS->setMTEnabled(Img.MIPS && Img.MIPS->HasMT);
     MIPS->setMIPS16E2Enabled(Img.MIPS && Img.MIPS->HasMIPS16 &&
@@ -371,8 +386,10 @@ void Decoder::configureFor(const BinaryImage &Img) {
     MIPS->setMSAEnabled(Img.MIPS && Img.MIPS->HasMSA && MIPSISARevision == 5);
     const bool FPXX = MIPSFPXXAsFR1 && Img.MIPS && isMIPSO32(Img.Arch) &&
                       Img.MIPS->hasScalarFPXXABI();
+    // The R5900's floating-point unit is not IEEE's, whose arithmetic the
+    // scalar floating lift models.
     MIPS->setScalarFPEnabled(
-        (Img.MIPS && Img.MIPS->hasScalarFPABI(Img.Arch)) || FPXX,
+        !R5900 && ((Img.MIPS && Img.MIPS->hasScalarFPABI(Img.Arch)) || FPXX),
         Img.MIPS && Img.MIPS->hasScalarFP32ABI(Img.Arch), FPXX);
   }
   if (AArch64)
@@ -594,7 +611,19 @@ int Decoder::decodeMIPSOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   InsnBuf->illegal = false;
   bool Decoded = false;
   if (MIPSNeedsDecodeGuard) {
-    if (MIPSHistoricalISA) {
+    if (MIPSR5900) {
+      if (Len < 4)
+        return 0;
+      const auto Word = readTargetEndian<uint32_t>(Bytes, true);
+      if (const char *Name = mips::r5900OwnMnemonic(Word)) {
+        if (!decodeR5900(Bytes, Word, Name, Addr))
+          return 0;
+        recordPhysicalInsn(InsnBuf, Out);
+        return Out.Size;
+      }
+      if (!mips::r5900StandardInstructionAvailable(Word))
+        return 0;
+    } else if (MIPSHistoricalISA) {
       if (!historicalMIPSWordAvailable(Bytes, Len, TargetArch,
                                        MIPSHistoricalISA))
         return 0;

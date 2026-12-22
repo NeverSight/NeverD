@@ -278,22 +278,38 @@ TEST(PSXDisc, IdentifyAndALoadReadTheBootExecutable) {
   EXPECT_EQ(Img->Entry, kProgram);
 }
 
-TEST(PSXDisc, APlayStation2DiscNamesTheFileItsBoot2LineNames) {
-  // An ELF file of the PlayStation 2's processor, which its own row reads.
-  Bytes Elf(0x100, 0);
+TEST(PSXDisc, APlayStation2DiscLoadsTheR5900FileItsBoot2LineNames) {
+  // A linked ELF file of the PlayStation 2's processor: ELF32, MIPS III
+  // with the R5900's machine and EABI64, one segment whose code returns.
+  Bytes Elf(0x120, 0);
   const uint8_t Ident[] = {0x7F, 'E', 'L', 'F', 1, 1, 1};
   std::memcpy(Elf.data(), Ident, sizeof Ident);
   put16(Elf, 16, 2);          // ET_EXEC
   put16(Elf, 18, 8);          // EM_MIPS
   put32(Elf, 20, 1);          // EV_CURRENT
-  put32(Elf, 24, 0x00100000); // entry
+  put32(Elf, 24, 0x00100100); // entry
+  put32(Elf, 28, 52);         // program headers
   put32(Elf, 36, 0x20924001); // MIPS III, R5900, EABI64, noreorder
   put16(Elf, 40, 52);
+  put16(Elf, 42, 32);
+  put16(Elf, 44, 1);
+  put16(Elf, 46, 40);
+  put32(Elf, 52, 1); // PT_LOAD
+  put32(Elf, 56, 0);
+  put32(Elf, 60, 0x00100000);
+  put32(Elf, 64, 0x00100000);
+  put32(Elf, 68, 0x120);
+  put32(Elf, 72, 0x120);
+  put32(Elf, 76, 7);
+  put32(Elf, 80, 0x1000);
+  put32(Elf, 0x100, 0x03e00008); // jr ra
+  llvm::Expected<BinaryImage> Img =
+      llvm::createStringError(llvm::inconvertibleErrorCode(), "unread");
   const std::vector<LoadCandidate> Rows = identify(
       cooked({{"SYSTEM.CNF", text("BOOT2 = cdrom0:\\SLUS_200.62;1\r\n")},
               {"SLUS_200.62", Elf}},
              "PLAYSTATION", "SLUS_20062"),
-      nullptr);
+      &Img);
   ASSERT_FALSE(Rows.empty());
   EXPECT_EQ(Rows[0].Row, LoadRow::PlayStationDisc);
   EXPECT_EQ(Rows[0].Description.rfind("PlayStation 2 disc SLUS_20062: "
@@ -301,6 +317,13 @@ TEST(PSXDisc, APlayStation2DiscNamesTheFileItsBoot2LineNames) {
                                       0),
             0u)
       << Rows[0].Description;
+  EXPECT_TRUE(Rows[0].Loadable) << Rows[0].Reason;
+  EXPECT_EQ(Rows[0].TheArch, Arch::MIPS64EABIEL);
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  EXPECT_EQ(Img->Arch, Arch::MIPS64EABIEL);
+  EXPECT_EQ(Img->Entry, 0x00100100u);
+  ASSERT_TRUE(Img->MIPS);
+  EXPECT_TRUE(Img->MIPS->R5900);
 }
 
 } // namespace

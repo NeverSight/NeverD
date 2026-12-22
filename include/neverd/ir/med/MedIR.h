@@ -409,6 +409,8 @@ enum class CallingConv : uint8_t {
   MIPS_O32,
   MIPS_N64,
   MIPS_N32,
+  /// EABI with 64-bit registers, as the R5900's code is built.
+  MIPS_EABI64,
 };
 
 enum class MedBlockRole : uint8_t {

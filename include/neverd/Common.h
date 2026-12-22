@@ -335,9 +335,13 @@ enum class Arch : uint8_t {
   SBF,
   Unknown,
 #define NEVERD_MIPS_TARGET(Name, Spelling, Triple) Name,
+#define NEVERD_MIPS_APPENDED_TARGET(Name, Spelling, Triple)
 #include "neverd/MIPSTargets.def"
 #define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling) Name,
 #include "neverd/ELFIntegerTargets.def"
+#define NEVERD_MIPS_TARGET(Name, Spelling, Triple)
+#define NEVERD_MIPS_APPENDED_TARGET(Name, Spelling, Triple) Name,
+#include "neverd/MIPSTargets.def"
 };
 
 constexpr bool isRISCV32(Arch A) {
@@ -390,9 +394,12 @@ constexpr bool isMIPS64O32(Arch A) {
   return A == Arch::MIPS64O32 || A == Arch::MIPS64O32EL;
 }
 
+/// Little-endian EABI with 64-bit registers and 32-bit addresses.
+constexpr bool isMIPSEABI(Arch A) { return A == Arch::MIPS64EABIEL; }
+
 /// ELF32 pointers held sign-extended in full-width GPRs.
 constexpr bool hasMIPS32BitAddressIn64BitGPR(Arch A) {
-  return isMIPSN32(A) || isMIPS64O32(A);
+  return isMIPSN32(A) || isMIPS64O32(A) || isMIPSEABI(A);
 }
 
 constexpr bool isMIPSO32(Arch A) {
@@ -400,7 +407,7 @@ constexpr bool isMIPSO32(Arch A) {
 }
 
 constexpr bool isMIPS64(Arch A) {
-  return isMIPSN64(A) || isMIPSN32(A) || isMIPS64O32(A);
+  return isMIPSN64(A) || isMIPSN32(A) || isMIPS64O32(A) || isMIPSEABI(A);
 }
 
 constexpr bool isMIPS(Arch A) {

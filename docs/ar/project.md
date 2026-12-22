@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
+<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
 
 <div align="center" dir="rtl">
 
@@ -64,7 +64,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 
 | الهدف | النطاق | الدليل |
 |-------|--------|--------|
-| **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. | [MIPS](mips.md) |
+| **MIPS** ELF | التفكيك واستعادة CFG ومخرجات C وLLVM. تُعاد ترجمة الدوال المقبولة إلى ELF قابل لإعادة التموضع، ويعيد `neverd patch --relink` بناء الملفات التنفيذية ذات العنوان الثابت وملفات PIE والمكتبات المشتركة. تُفكَّك ملفات R5900 الخاصة بـ PlayStation 2 (EABI وn32 وo32) مع نواتها الصحيحة وعمليات الضرب في Emotion Engine وعمليات التحميل والتخزين بعرض 128 بت. | [MIPS](mips.md) |
 | **RISC-V** ELF، UEFI PE، صورة تطبيق ESP | تجريبي. يدعم ELF كلاً من RV32 (ILP32 وILP32D) وRV64 (LP64 وLP64D) بترتيب بايتات صغير النهاية، مع امتدادات M وA وC وميزات مختارة هي Zba وZbb وZbs وZbkb وZcb وZicond وZicntr وZihpm وZicsr. تستخدم صور EFI المرتبطة لنمطي RV32 وRV64 واجهة ABI للأعداد الصحيحة مع امتدادات M وA وC وZicsr. تُحمَّل صور تطبيقات ESP32-C2 وESP32-C3 وESP32-C6 وESP32-H2 بوصفها RV32IMC أو RV32IMAC وفق واجهة ABI للأعداد الصحيحة. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | تجريبي. PPC32 System V وPPC64 ELFv1 / ELFv2 بالترتيبين كبير النهاية وصغير النهاية: مجموعة جزئية من التعليمات الصحيحة العددية، والتعليمات ذات البادئة في POWER10، وجزء من VMX. | [RISC-V وPowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | تجريبي. SPARC32 (V8 وV8+) وSPARC64 (V9) بالترتيب كبير النهاية: مجموعة جزئية من التعليمات الصحيحة مع فتحات التأخير ونوافذ السجلات والاستيراد عبر PLT والشيفرة المستقلة عن الموضع من GCC. | [SPARC](../sparc.md) |

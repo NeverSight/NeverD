@@ -22,8 +22,7 @@ struct RegisterNames {
 };
 
 constexpr auto Names = [] {
-  std::array<RegisterNames, mipsreg::AC0Pending / mipsreg::SlotBytes + 1>
-      Result{};
+  std::array<RegisterNames, mipsreg::SA / mipsreg::SlotBytes + 1> Result{};
 #define NEVERD_MIPS_REGISTER(Name, Index, O32, N64) Result[Index] = {O32, N64};
 #include "neverd/lift/MIPS/MIPSRegisters.def"
   return Result;
@@ -43,6 +42,37 @@ constexpr auto VectorNames = [] {
 #include "neverd/lift/MIPS/MIPSVectorRegisters.def"
   return Result;
 }();
+
+// The high words of 64-bit GPRs that o32 code names apart from their low
+// words, as a 64-bit operation on its 32-bit values reads them.
+constexpr auto HighWordNames = [] {
+  std::array<const char *, 32> Result{};
+#define NEVERD_MIPS_GPR(Name, Index, O32, N64, Reg) Result[Index] = O32 "_high";
+#include "neverd/lift/MIPS/MIPSRegisters.def"
+  return Result;
+}();
+
+// The R5900's high halves, by the names of their GPRs.
+constexpr auto UpperNames = [] {
+  std::array<RegisterNames, 32> Result{};
+#define NEVERD_MIPS_GPR(Name, Index, O32, N64, Reg)                            \
+  Result[Index] = {O32 "_upper", N64 "_upper"};
+#include "neverd/lift/MIPS/MIPSRegisters.def"
+  return Result;
+}();
+
+// The R5900's second HI and LO, its shift amount and its high halves.
+const char *r5900Name(uint64_t Offset, uint16_t Size, bool N64) {
+  if (mipsreg::isUpper(Offset) && Size <= 8) {
+    const auto &Name = UpperNames[(Offset - mipsreg::UpperBase) / 8];
+    return N64 ? Name.N64 : Name.O32;
+  }
+  if ((Offset == mipsreg::HI1 || Offset == mipsreg::LO1 ||
+       Offset == mipsreg::SA) &&
+      Size <= 8)
+    return Names[Offset / mipsreg::SlotBytes].O32;
+  return nullptr;
+}
 
 const char *vectorName(uint64_t Offset, uint16_t Size) {
   const auto &Name =
@@ -64,6 +94,10 @@ const char *getMIPS32RegName(uint64_t Offset, uint16_t Size) {
 const char *getMIPS64O32RegName(uint64_t Offset, uint16_t Size) {
   if (Offset <= mipsreg::PC && Offset % mipsreg::SlotBytes == 0 && Size <= 8)
     return Names[Offset / mipsreg::SlotBytes].O32;
+  if (const char *Name = r5900Name(Offset, Size, false))
+    return Name;
+  if (Offset < mipsreg::r(32) && Offset % mipsreg::SlotBytes == 4 && Size <= 4)
+    return HighWordNames[Offset / mipsreg::SlotBytes];
   return getMIPS32RegName(Offset, Size);
 }
 

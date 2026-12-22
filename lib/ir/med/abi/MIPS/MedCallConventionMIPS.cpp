@@ -19,12 +19,14 @@
 
 namespace neverd {
 
+// o32, n32 and n64 give an argument the registers of its position, whatever
+// its kind; EABI counts integer and floating arguments apart.
 #define NEVERD_MIPS_TARGET(Name, Spelling, Triple)                             \
   extern const CallArgumentConvention Name##CallArguments;                     \
   const CallArgumentConvention Name##CallArguments = {                         \
       .TheArch = Arch::Name,                                                   \
       .ImportArgumentsFromPrototype = true,                                    \
-      .PositionalArgumentSlots = true,                                         \
+      .PositionalArgumentSlots = !isMIPSEABI(Arch::Name),                      \
       .PairAlignedWideArguments = isMIPSO32(Arch::Name),                       \
       .IntegerParametersUseFullRegisters = !isMIPS64O32(Arch::Name),           \
       .ArgumentsFromCallSetup = true,                                          \

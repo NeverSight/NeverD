@@ -12,6 +12,7 @@ add_neverd_component_library(NeverDLift
   SPARC/SPARCLifter.cpp
   Xtensa/XtensaLifter.cpp
   MIPS/MIPSLifter.cpp
+  MIPS/MIPSLiftR5900.cpp
   MIPS/MIPSLiftR6.cpp
   MIPS/MIPSLiftSystem.cpp
   MIPS/MIPSLiftBitfield.cpp

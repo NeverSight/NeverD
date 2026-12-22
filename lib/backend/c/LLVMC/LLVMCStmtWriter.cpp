@@ -9896,7 +9896,7 @@ LLVMCWriter::resolveImportCalleeName(const llvm::Value *Callee) const {
 
 const llvm::LoadInst *
 LLVMCWriter::n32ExtendedCalleeLoad(const llvm::Value *Callee) const {
-  if (!isMIPSN32(Opts.TheArch))
+  if (!isMIPSN32(Opts.TheArch) && !isMIPSEABI(Opts.TheArch))
     return nullptr;
   const auto *ToPointer =
       llvm::dyn_cast<llvm::IntToPtrInst>(Callee->stripPointerCasts());

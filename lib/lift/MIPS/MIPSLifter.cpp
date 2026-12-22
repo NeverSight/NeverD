@@ -19,6 +19,7 @@
 #include "neverd/ir/intrinsics/MIPS/MIPSDSP.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalTiming.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
@@ -36,9 +37,10 @@ MIPSLifter::MIPSLifter(Arch Target, InstructionMode Mode, uint8_t Revision,
       RegisterBytes(isMIPS64(Target) ? 8 : 4),
       EncodingProfile(Revision | uint16_t(Historical) << 8),
       TimedInstructions(Historical >= 1 && Historical <= 3) {
-  if (isMIPS64O32(Target) &&
+  if ((isMIPS64O32(Target) || isMIPSEABI(Target)) &&
       (Revision || Historical != 3 || isMIPSCompressedMode(Mode)))
-    throw std::invalid_argument("wide-GPR o32 requires classic MIPS III");
+    throw std::invalid_argument(
+        "wide-GPR o32 and EABI require classic MIPS III");
 }
 
 uint32_t MIPSLifter::word(const cs_insn &Instruction) const {
@@ -146,9 +148,17 @@ MIPSLifter::encoding(const cs_insn &Instruction) const {
   if (Mode == InstructionMode::MIPS16)
     return HistoricalISA ? std::nullopt : mips16Encoding(Instruction);
   uint32_t Word = word(Instruction);
+  // The R5900 has its own instruction set, a subset of MIPS IV with the
+  // Emotion Engine's instructions, which have no delay slots.
+  if (R5900) {
+    if (mips::r5900OwnMnemonic(Word))
+      return Encoding{Word, 0};
+    if (!mips::r5900StandardInstructionAvailable(Word))
+      return std::nullopt;
+  }
   // Classify the immutable profile once at construction; the common r2 path
   // uses one load/comparison without admitting contradictory historical data.
-  if (EncodingProfile != 2) {
+  if (EncodingProfile != 2 && !R5900) {
     if (EncodingProfile == 6)
       return release6Encoding(Word);
     if (EncodingProfile == 1) {
@@ -745,6 +755,8 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
 }
 
 bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
+  if (R5900 && mips::r5900OwnMnemonic(Code.Word))
+    return liftR5900(S, Code.Word);
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {

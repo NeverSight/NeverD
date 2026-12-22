@@ -67,6 +67,10 @@ NEVERD_MIPS_REGISTER(AC2LO, 39, "ac2_lo", "ac2_lo")
 NEVERD_MIPS_REGISTER(AC3HI, 40, "ac3_hi", "ac3_hi")
 NEVERD_MIPS_REGISTER(AC3LO, 41, "ac3_lo", "ac3_lo")
 NEVERD_MIPS_REGISTER(AC0Pending, 42, "ac0_pending", "ac0_pending")
+// The R5900's second multiply/divide pipeline and its shift-amount register.
+NEVERD_MIPS_REGISTER(HI1, 43, "hi1", "hi1")
+NEVERD_MIPS_REGISTER(LO1, 44, "lo1", "lo1")
+NEVERD_MIPS_REGISTER(SA, 45, "sa", "sa")
 
 NEVERD_MIPS_REGISTER_TEXT(UnknownRegister, "unknown_mips_register")
 

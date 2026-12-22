@@ -159,7 +159,8 @@ class FrameWalk {
                                      : N) &
                                     mask(W)};
       }
-      if (A.From == Origin::Stack && isMIPSN32(Target) && From == 4 && W == 8 &&
+      if (A.From == Origin::Stack &&
+          (isMIPSN32(Target) || isMIPSEABI(Target)) && From == 4 && W == 8 &&
           O.Opcode == NdOp::INT_SEXT)
         return A;
       uint64_t Known = A.knownBytes(From);

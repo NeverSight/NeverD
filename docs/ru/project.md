@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
+<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
 
 <div align="center">
 
@@ -64,7 +64,7 @@ NeverD — движок анализа и декомпиляции нативн
 
 | Цель | Охват | Руководство |
 |------|-------|-------------|
-| **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. | [MIPS](mips.md) |
+| **MIPS** ELF | Дизассемблирование, восстановление CFG, вывод в C и LLVM. Допущенные функции перекомпилируются в перемещаемый ELF, а `neverd patch --relink` пересобирает исполняемые файлы с фиксированным адресом, PIE и разделяемые библиотеки. Файлы R5900 для PlayStation 2 (EABI, n32 и o32) декомпилируются вместе с целочисленным ядром, умножениями Emotion Engine и 128-битными загрузками и сохранениями. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, образ приложения ESP | Экспериментально. ELF поддерживает little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. Скомпонованные образы EFI для RV32 и RV64 используют целочисленный ABI с расширениями M, A, C и Zicsr. Образы приложений ESP32-C2, ESP32-C3, ESP32-C6 и ESP32-H2 загружаются как RV32IMC или RV32IMAC с целочисленным ABI. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Экспериментально. SPARC32 (V8, V8+) и SPARC64 (V9), big-endian: подмножество целочисленных инструкций со слотами задержки, регистровыми окнами, импортом через PLT и позиционно-независимым кодом GCC. | [SPARC](../sparc.md) |

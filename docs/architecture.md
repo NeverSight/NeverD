@@ -25085,8 +25085,8 @@ volume whose system identifier is `PLAYSTATION`, the file the `BOOT` line
 of its `SYSTEM.CNF` names on the drive `cdrom:`, or the `BOOT2` line on the
 drive `cdrom0:` of a PlayStation 2 disc, and `PSX.EXE` on a PlayStation
 disc without that file. A PS-X EXE loads as the PS-X EXE loader loads it
-and the ELF file of a PlayStation 2 disc as the ELF loader does, which
-refuses the R5900 by name. `iso9660::Disc` reads an image of 2048-byte
+and the ELF file of a PlayStation 2 disc as the ELF loader does, which reads
+the R5900's EABI files ([MIPS](mips.md#the-playstation-2s-r5900)). `iso9660::Disc` reads an image of 2048-byte
 sectors, as an `.iso` file holds them, or of the raw 2352-byte sectors a
 CD holds, of Mode 1 or of Mode 2 Form 1, as a `.bin` file of the disc's
 data track does; each raw sector's sync pattern, its address and its
@@ -25253,7 +25253,13 @@ See the [target profiles, gaps and roundtrip fixtures](riscv-powerpc.md).
 ### Experimental MIPS ELF analysis
 
 MIPS32/o32, MIPS64/n32 and MIPS64/n64 have separate big- and
-little-endian target identities. The n32 loader requires a linked ELF32
+little-endian target identities. The PlayStation 2's R5900 adds a
+little-endian identity for EABI with 64-bit registers and four-byte
+addresses (`Arch::MIPS64EABIEL`), numbered after every other identity so
+that theirs stay as they were; its EABI counts integer and floating
+arguments apart (`CallArgumentConvention::PositionalArgumentSlots` is off)
+and its own instruction set is shared by the decoder and the lifter
+(`MIPSR5900.h`, [MIPS](mips.md#the-playstation-2s-r5900)). The n32 loader requires a linked ELF32
 image marked ABI2 with a 64-bit ISA and matching register evidence.
 Its pointers and C longs occupy four bytes. Its argument slots and GPRs
 occupy eight. Scalar hard-float calls use f12–f19 for named n32/n64

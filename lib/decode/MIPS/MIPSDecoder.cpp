@@ -6,6 +6,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalarFPOperations.h"
 #include "neverd/lift/MIPS/MIPSDSP64.h"
@@ -42,6 +43,56 @@ constexpr std::array<mips_reg, 32> GPR = {
 #include "neverd/lift/MIPS/MIPSRegisters.def"
 };
 } // namespace
+
+bool Decoder::decodeR5900(const uint8_t *Bytes, uint32_t Word, const char *Name,
+                          va_t Addr) {
+  auto *DetailBuf = InsnBuf->detail;
+  *InsnBuf = {};
+  InsnBuf->detail = DetailBuf;
+  InsnBuf->id = MIPSLifter::EmotionEngineID;
+  InsnBuf->address = Addr;
+  InsnBuf->size = 4;
+  std::copy_n(Bytes, 4, InsnBuf->bytes);
+  if (Text) {
+    const unsigned Op = Word >> 26, RS = (Word >> 21) & 31,
+                   RT = (Word >> 16) & 31, RD = (Word >> 11) & 31,
+                   SA = (Word >> 6) & 31, Fn = Word & 63;
+    const auto Reg = [](unsigned Index) {
+      return getMIPS64O32RegName(mipsreg::r(Index), 8);
+    };
+    std::snprintf(InsnBuf->mnemonic, sizeof(InsnBuf->mnemonic), "%s", Name);
+    auto &Ops = InsnBuf->op_str;
+    const size_t N = sizeof(InsnBuf->op_str);
+    if (Op == mips::r5900::LQ || Op == mips::r5900::SQ)
+      std::snprintf(Ops, N, "$%s, %d($%s)", Reg(RT), int(int16_t(Word)),
+                    Reg(RS));
+    else if (Op == mips::r5900::REGIMM)
+      std::snprintf(Ops, N, "$%s, %u", Reg(RS), Word & 0xffff);
+    else if (Op == mips::r5900::COP1)
+      std::snprintf(Ops, N, "$f%u, $f%u, $f%u", SA, RD, RT);
+    else if (Op == mips::r5900::COP0 || (Op == 0 && Fn == 15))
+      Ops[0] = 0;
+    else if (Op == 0 && Fn == 40)
+      std::snprintf(Ops, N, "$%s", Reg(RD));
+    else if (Op == 0 && Fn == 41)
+      std::snprintf(Ops, N, "$%s", Reg(RS));
+    else if (Op == mips::r5900::MMI && (Fn == 16 || Fn == 18 || Fn == 48 ||
+                                        (Fn == 9 && (SA == 8 || SA == 9))))
+      std::snprintf(Ops, N, "$%s", Reg(RD));
+    else if (Op == mips::r5900::MMI && (Fn == 17 || Fn == 19 || Fn == 49 ||
+                                        (Fn == 41 && (SA == 8 || SA == 9))))
+      std::snprintf(Ops, N, "$%s", Reg(RS));
+    else if (Op == mips::r5900::MMI && (Fn == 26 || Fn == 27))
+      std::snprintf(Ops, N, "$%s, $%s", Reg(RS), Reg(RT));
+    else if (Op == mips::r5900::MMI && Fn >= 52)
+      std::snprintf(Ops, N, "$%s, $%s, %u", Reg(RD), Reg(RT), SA);
+    else
+      std::snprintf(Ops, N, "$%s, $%s, $%s", Reg(RD), Reg(RS), Reg(RT));
+  }
+  if (Detail)
+    *DetailBuf = {};
+  return true;
+}
 
 bool Decoder::decodeMIPSReservation(const uint8_t *Bytes, uint32_t Word,
                                     va_t Addr) {

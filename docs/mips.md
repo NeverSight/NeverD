@@ -3414,6 +3414,43 @@ and [R4000 manual](https://www.cs.columbia.edu/~youngjin/download/MIPSR4000.pdf)
 Independent instruction replay qualifies valid integer values, not the timing
 behavior of a historical physical processor.
 
+### The PlayStation 2's R5900
+
+An ELF32 file whose flags name the R5900 (`EF_MIPS_MACH_5900`) with MIPS III
+is admitted little-endian, for EABI with 64-bit registers as the console's
+own tools build it (`Arch::MIPS64EABIEL`), for n32 (`Arch::MIPS64N32EL`),
+or for o32 in 32-bit mode as Clang builds for `-march=r5900`
+(`Arch::MIPS64O32EL`). GNU tools' ABI record must name the R5900's
+instructions as the extension of the ISA (`AFL_EXT_5900`). Any other machine
+flag is still refused. EABI passes eight integer arguments in `a0`–`a3` and
+`t0`–`t3`, named floats in `f12`–`f19`, which it counts apart from the
+integer registers, and the rest in words of eight bytes from the stack
+pointer, with no home area; addresses are four bytes and the stack is
+aligned to eight. A record wider than a word goes by reference, which the
+record placements do not describe.
+
+The processor's instruction set (`mips::r5900StandardInstructionAvailable`,
+shared by the decoder and the lifter) is MIPS III's without doubleword
+multiplication and division, `LL`/`SC` and their doubleword forms,
+`LDC1`/`SDC1` and the formats of double precision and long words, with MIPS
+IV's `MOVN`, `MOVZ` and `PREF`. It interlocks HI and LO and has no load
+delay, so its code carries no marks of timing and the default route lifts
+it. The Emotion Engine's own instructions (`mips::r5900OwnMnemonic`) decode
+by name: `mult` and `multu` that name a destination, `madd` and `maddu`,
+which also write it, the second multiply/divide pipeline (`mult1`,
+`multu1`, `div1`, `divu1`, `madd1`, `maddu1` and the moves of `hi1` and
+`lo1`) and `lq`/`sq` are lifted. The registers are 128 bits wide: the GPRs
+hold their low halves and `mipsreg::upper` their high halves, which
+`lq` and `sq` move with the low ones from the address without its low four
+bits; instructions of MIPS I–IV leave the high halves as they were. The
+multimedia instructions, the shift-amount register, `sync.p`, `ei` and
+`di`, the floating-point unit, whose arithmetic is not IEEE's, and the
+vector unit's macro instructions are refused by name. The default route
+does not yet take an o32 function's word saves of the callee-saved
+registers, whose low halves o32 preserves on the 64-bit registers, as its
+prologue: their incoming values are left undefined, so such a function
+traps where it would store them; EABI and n32 code saves whole registers.
+
 ### Historical MIPS IV and V
 
 Linked classic n32/n64 ELF files can select MIPS IV or MIPS V in either byte

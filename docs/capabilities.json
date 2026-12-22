@@ -15748,12 +15748,118 @@
       }
     },
     {
+      "id": "analysis.mips-r5900",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "lift",
+      "targets": [
+        "Little-endian ELF32 files of the PlayStation 2's R5900 for EABI with 64-bit registers, for n32 and for o32 in 32-bit mode",
+        "The R5900's MIPS III subset with MOVN, MOVZ and PREF, without marks of timing",
+        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline and the 128-bit lq and sq"
+      ],
+      "docs": [
+        "docs/mips.md",
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "The multimedia instructions, the shift-amount register, sync.p, ei and di are refused by name.",
+        "The floating-point unit, whose arithmetic is not IEEE's, and the vector unit's macro instructions are refused by name.",
+        "Instructions of MIPS I-IV are taken to leave the high halves of the 128-bit registers as they were.",
+        "An o32 function that saves a callee-saved register with a word store is not yet read as its prologue: the default route leaves the register's incoming value undefined."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Loader.AdmitsEABI64AndO32FilesAndRefusesOthers",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Decode.ReadsItsOwnWordsAndNotThoseItLacks",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AMultiplyThatNamesItsDestinationWritesIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.EABITakesItsEighthArgumentInT3",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AQuadwordCopyMovesBothHalvesFromAnAlignedAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AMultimediaInstructionIsRefusedByName",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.O32CodeNeedsNoMarksOfTiming",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.playstation-disc",
       "kind": "analysis",
       "status": "experimental",
       "owner": "loader",
       "targets": [
-        "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it",
+        "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it, a PlayStation 2 disc's R5900 ELF file included",
         "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked"
       ],
       "docs": [
@@ -15761,7 +15867,6 @@
       ],
       "limitations": [
         "Only the primary volume descriptor's tree is read: no Joliet or Rock Ridge names, and no other track of the disc.",
-        "The ELF file of a PlayStation 2 disc is the R5900's, which the ELF loader refuses by name.",
         "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is."
       ],
       "tests": [
@@ -15802,7 +15907,7 @@
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",
           "source": "unittests/loader/PSXDiscTests.cpp",
-          "filter": "PSXDisc.APlayStation2DiscNamesTheFileItsBoot2LineNames",
+          "filter": "PSXDisc.APlayStation2DiscLoadsTheR5900FileItsBoot2LineNames",
           "platforms": [
             "darwin",
             "linux",

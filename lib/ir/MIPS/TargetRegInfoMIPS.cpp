@@ -5,7 +5,8 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// Integer register and stack carriers for the admitted o32/n64 profiles.
+/// Integer register and stack carriers for the admitted o32/n32/n64 and EABI
+/// profiles.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -76,7 +77,9 @@ const TargetRegInfo &getMIPSRegInfo(Arch Target) {
                              : llvm::ArrayRef(N64FPParameters);
       Info.FPReturnReg = mipsreg::w(0);
       Info.FPReturnRegs = FPReturnRegisters;
-      Info.FPABIRegWidth = 8;
+      // The R5900's floating registers, which EABI code uses, hold single
+      // precision values.
+      Info.FPABIRegWidth = isMIPSEABI(Targets[I]) ? 4 : 8;
       Info.IntReturnReg = mipsreg::V0;
       Info.IntReturnReg2 = mipsreg::V1;
       // GCC and LLVM hand a landing pad the exception object and its
@@ -87,9 +90,11 @@ const TargetRegInfo &getMIPSRegInfo(Arch Target) {
       Info.IntReturnRegs = ReturnRegisters;
       Info.CalleeSaveRegs =
           O32 ? llvm::ArrayRef(O32Saved) : llvm::ArrayRef(N64Saved);
-      Info.GetRegName = isMIPS64O32(Targets[I]) ? getMIPS64O32RegName
-                        : O32                   ? getMIPS32RegName
-                                                : getMIPS64RegName;
+      // EABI names its registers as o32 does, at their full width.
+      Info.GetRegName = isMIPS64O32(Targets[I]) || isMIPSEABI(Targets[I])
+                            ? getMIPS64O32RegName
+                        : O32 ? getMIPS32RegName
+                              : getMIPS64RegName;
       Info.CallStackArgumentBase = O32 ? 16 : 0;
     }
     return Result;
@@ -111,6 +116,8 @@ const TargetRegInfo &getMIPSRegInfo(Arch Target) {
     return Tables[6];
   case Arch::MIPS64O32EL:
     return Tables[7];
+  case Arch::MIPS64EABIEL:
+    return Tables[8];
   default:
     llvm_unreachable("MIPS table requested for another architecture");
   }
