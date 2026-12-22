@@ -19,6 +19,7 @@ Popup {
     readonly property var objects: projectId === backend.activeId
         ? originalObjects.concat((backend.activeProject.objects || []).map(o => o.path || "")) : originalObjects
     property var tabs: []
+    property int visitOrder: 0
     property var closedFiles: []
     property var past: []
     property var future: []
@@ -37,7 +38,8 @@ Popup {
     property bool quitting: false
     property string problem
     readonly property bool blocked: tabMenu.visible || files.visible || quickOpen.visible || keys.visible
-                                    || confirm.visible || gitPanel.confirming || !!current?.peeking
+                                    || confirm.visible || gitPanel.confirming || diffFiles.choosing
+                                    || tabPicker.visible || !!current?.peeking
     readonly property bool ready: opened && !blocked && !appWindow.activeFocusItem?.inputMethodComposing
     readonly property bool pending: gitPanel.trusted && gitPanel.git.busy
     anchors.centerIn: parent
@@ -64,6 +66,7 @@ Popup {
         problem = ""
         current = page
         if (page) {
+            if (!page.diff) page.lastVisit = ++visitOrder
             page.focusEditor()
             Qt.callLater(workspace.revealCurrent)
         } else openButton.forceActiveFocus()
@@ -132,6 +135,16 @@ Popup {
         const page = openFile(point.path)
         if (page) page.restore(point)
     }
+    function browseFiles() {
+        // Keep MRU independent of tab order and the Back/Forward cursor.
+        // Git is optional: only use the already trusted status snapshot.
+        const recent = tabs.slice().sort((a, b) => b.lastVisit - a.lastVisit)
+        const paths = recent.map(page => page.document.path)
+        gitPanel.treeStatus?.forEach((entry, path) => {
+            if (entry.canOpen) paths.push(path)
+        })
+        quickOpen.browse(paths)
+    }
     function choose(create) {
         files.creating = create
         files.open()
@@ -151,7 +164,7 @@ Popup {
         patch.input.clear()
     }
     function revealCurrent() {
-        const index = pages.indexOf(current)
+        const index = tabList.model.indexOf(current)
         if (index < 0) return
         tabWheel.stop()
         tabList.positionViewAtIndex(index, ListView.Contain)
@@ -269,6 +282,7 @@ Popup {
         id: tabComponent
         CodeEditor {
             id: page
+            property int lastVisit: 0
             acceptShortcuts: workspace.ready && !gitScope.activeFocus
             anchors.fill: parent
             visible: workspace.current === page
@@ -324,6 +338,38 @@ Popup {
             if (firstError) workspace.problem = firstError
         }
     }
+    SearchPicker {
+        id: tabPicker
+        parent: moreTabs
+        filterName: "editorTabQuery"
+        listName: "editorTabRows"
+        width: Math.min(480, Math.max(0, workspace.width - 2 * Theme.spaceLarge))
+        x: moreTabs.mirrored ? moreTabs.width - width : 0
+        placeholder: qsTranslate("SidebarTabs", "Search open tabs")
+        emptyMessage: qsTranslate("WorkspaceSettings", "No matches")
+        titleRole: "name"
+        detailRole: "detail"
+        glyphFor: entry => entry.kind ? "diff" : Theme.fileGlyph(entry.path)
+        matches: {
+            if (!visible) return []
+            const terms = query.split(/\s+/)
+            const found = []
+            for (const page of workspace.pages) {
+                const path = page.title
+                const kind = page.diff ? (page.revisionLabel
+                    || (gitPanel.git.diffStaged ? stagedSide.label : workingSide.label)) : ""
+                const key = (path + " " + kind).toLowerCase()
+                if (!terms.every(term => key.includes(term))) continue
+                const folder = path.slice(0, path.lastIndexOf("/") + 1)
+                const name = kind ? page.filename + " · " + kind : page.filename + (page.dirty ? "  •" : "")
+                found.push({page, path, kind, name, detail: folder || "./"})
+            }
+            return found
+        }
+        checkedIndex: matches.findIndex(entry => entry.page === workspace.current)
+        onChosen: entry => workspace.activate(entry.page)
+    }
+
     ThemedMenu {
         id: tabMenu
         parent: Overlay.overlay
@@ -403,7 +449,7 @@ Popup {
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+T"; onActivated: workspace.reopen() }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+N"; onActivated: workspace.choose(true) }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+O"; onActivated: workspace.choose(false) }
-    Shortcut { enabled: workspace.ready; sequence: "Ctrl+P"; onActivated: quickOpen.browse() }
+    Shortcut { enabled: workspace.ready; sequence: "Ctrl+P"; autoRepeat: false; onActivated: workspace.browseFiles() }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+B"; onActivated: workspace.sidebar = !workspace.sidebar }
     Shortcut { enabled: workspace.ready; sequence: "Ctrl+Shift+E"; onActivated: workspace.toggleGit(false) }
     Shortcut {
@@ -450,7 +496,6 @@ Popup {
                 backend: workspace.backend
                 currentPath: workspace.current?.document.path || ""
                 prefix: workspace.root.endsWith("/") ? workspace.root : workspace.root + "/"
-                extraPaths: workspace.tabs.map(page => page.document.path)
                 onChosen: file => workspace.openFile(file.path, file.lines || 0)
             }
             RowLayout {
@@ -674,95 +719,122 @@ Popup {
                         anchors.leftMargin: Theme.spaceTiny
                         anchors.rightMargin: Theme.spaceTiny
                         spacing: Theme.spaceSmall
-                        ListView {
-                            id: tabList
-                            orientation: ListView.Horizontal
+                        RowLayout {
+                            id: tabStrip
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            clip: true
-                            model: workspace.pages
-                            onWidthChanged: if (workspace.current) Qt.callLater(workspace.revealCurrent)
+                            Layout.minimumWidth: 0
                             spacing: Theme.spaceTiny
-                            delegate: Item {
-                                id: tab
-                                required property var modelData
-                                readonly property bool active: modelData === workspace.current
-                                readonly property bool clipped: Theme.clipsGlyph(tab, tabList, true)
-                                width: Math.min(218, caption.implicitWidth + dismiss.implicitWidth + Theme.spaceSmall)
-                                height: tabList.height
-                                HoverHandler { id: hover }
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    ActionButton {
-                                        id: caption
-                                        clipGlyph: tab.clipped
-                                        objectName: "editorTab:" + (tab.modelData?.title ?? "")
-                                        Layout.fillWidth: true
-                                        Layout.minimumWidth: 0
-                                        Layout.fillHeight: true
-                                        // Like the sidebar tabs, share one inset face with
-                                        // the close target. A lone file needs no highlight.
-                                        Accessible.selected: tab.active
-                                        checked: tab.active && tabList.count > 1
-                                        leftInset: checked && mirrored ? -dismiss.width : 0
-                                        rightInset: checked && !mirrored ? -dismiss.width : 0
-                                        topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
-                                        bottomInset: topInset
-                                        glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.title, tab.modelData?.language)
-                                        glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
-                                        text: {
-                                            const page = tab.modelData
-                                            if (!page) return ""
-                                            if (page.revisionLabel)
-                                                return page.filename + " · " + gitPanel.git.diffCommit.slice(0, 8)
-                                            if (page.diff || !workspace.tabs.some(t => t !== page && t.filename === page.filename))
-                                                return page.filename
-                                            return page.title
+                            // Measure without the overflow button so widening
+                            // the window can bring back the full strip.
+                            readonly property bool compact: workspace.pages.length > 1
+                                && width < Math.max(280, Theme.baseMetrics.height * 16)
+                            ActionButton {
+                                id: moreTabs
+                                objectName: "openEditorTabs"
+                                visible: tabPicker.visible || tabStrip.compact
+                                    || (workspace.pages.length > 1 && tabList.contentWidth > tabStrip.width)
+                                glyph: "outline"
+                                hint: tabPicker.placeholder
+                                checked: tabPicker.visible
+                                onClicked: tabPicker.show()
+                            }
+                            ListView {
+                                id: tabList
+                                orientation: ListView.Horizontal
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: tabStrip.compact && workspace.current ? [workspace.current] : workspace.pages
+                                Layout.minimumWidth: 0
+                                onWidthChanged: if (workspace.current) Qt.callLater(workspace.revealCurrent)
+                                spacing: Theme.spaceTiny
+                                delegate: Item {
+                                    id: tab
+                                    required property var modelData
+                                    readonly property bool active: modelData === workspace.current
+                                    readonly property bool clipped: Theme.clipsGlyph(tab, tabList, true)
+                                    width: Math.min(tabList.width, 218, caption.implicitWidth + dismiss.implicitWidth + Theme.spaceSmall)
+                                    height: tabList.height
+                                    readonly property real viewportX: x - tabList.contentX
+                                    HoverHandler { id: hover }
+                                    RowLayout {
+                                        // Never offer a detached close button or just
+                                        // an icon from the next tab at a clipped edge.
+                                        visible: tab.active || (tab.viewportX + tab.width >= dismiss.width + Theme.iconSize
+                                            && tab.viewportX <= tabList.width - 2 * Theme.iconSize)
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        ActionButton {
+                                            id: caption
+                                            clipGlyph: tab.clipped
+                                            objectName: "editorTab:" + (tab.modelData?.title ?? "")
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.fillHeight: true
+                                            // Like the sidebar tabs, share one inset face with
+                                            // the close target. A lone file needs no highlight.
+                                            Accessible.selected: tab.active
+                                            checked: tab.active && workspace.pages.length > 1
+                                            leftInset: checked && mirrored ? -dismiss.width : 0
+                                            rightInset: checked && !mirrored ? -dismiss.width : 0
+                                            topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
+                                            bottomInset: topInset
+                                            glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.title, tab.modelData?.language)
+                                            glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
+                                            text: {
+                                                const page = tab.modelData
+                                                if (!page) return ""
+                                                if (page.revisionLabel)
+                                                    return page.filename + " · " + gitPanel.git.diffCommit.slice(0, 8)
+                                                if (page.diff || !workspace.tabs.some(t => t !== page && t.filename === page.filename))
+                                                    return page.filename
+                                                return page.title
+                                            }
+                                            elideMode: Text.ElideMiddle
+                                            hint: (tab.modelData?.title || "")
+                                                  + (tab.modelData?.revisionLabel ? " · " + tab.modelData.revisionLabel : "")
+                                            onClicked: workspace.activate(tab.modelData)
+                                            Keys.onMenuPressed: tabMenu.show(tab.modelData, caption)
+                                            TapHandler {
+                                                acceptedButtons: Qt.RightButton | Qt.MiddleButton
+                                                onTapped: (point, button) => {
+                                                    caption.hintAnswered = true
+                                                    if (button === Qt.MiddleButton) workspace.closeTab(tab.modelData)
+                                                    else tabMenu.show(tab.modelData, caption)
+                                                }
+                                            }
                                         }
-                                        elideMode: Text.ElideMiddle
-                                        hint: (tab.modelData?.title || "")
-                                              + (tab.modelData?.revisionLabel ? " · " + tab.modelData.revisionLabel : "")
-                                        onClicked: workspace.activate(tab.modelData)
-                                        Keys.onMenuPressed: tabMenu.show(tab.modelData, caption)
-                                        TapHandler {
-                                            acceptedButtons: Qt.RightButton | Qt.MiddleButton
-                                            onTapped: (point, button) => {
-                                                caption.hintAnswered = true
-                                                if (button === Qt.MiddleButton) workspace.closeTab(tab.modelData)
-                                                else tabMenu.show(tab.modelData, caption)
+                                        ActionButton {
+                                            id: dismiss
+                                            clipGlyph: tab.clipped
+                                            objectName: "editorClose:" + (tab.modelData?.title ?? "")
+                                            hint: qsTranslate("CodeEditor", "Close") + " · " + (tab.modelData?.title ?? "")
+                                            glyph: "close_small"
+                                            opacity: tab.active || hover.hovered || visualFocus || tab.modelData?.dirty ? 1 : 0.45
+                                            glyphColor: dot.visible ? "transparent" : Theme.secondary
+                                            onClicked: workspace.closeTab(tab.modelData)
+                                            Rectangle {
+                                                id: dot
+                                                visible: !!tab.modelData?.dirty && !dismiss.hovered && !dismiss.visualFocus
+                                                anchors.centerIn: parent
+                                                width: Theme.spaceSmall; height: width; radius: width / 2
+                                                color: Theme.activityInk
                                             }
                                         }
                                     }
-                                    ActionButton {
-                                        id: dismiss
-                                        clipGlyph: tab.clipped
-                                        objectName: "editorClose:" + (tab.modelData?.title ?? "")
-                                        hint: qsTranslate("CodeEditor", "Close") + " · " + (tab.modelData?.title ?? "")
-                                        glyph: "close_small"
-                                        opacity: tab.active || hover.hovered || visualFocus || tab.modelData?.dirty ? 1 : 0.45
-                                        glyphColor: dot.visible ? "transparent" : Theme.secondary
-                                        onClicked: workspace.closeTab(tab.modelData)
-                                        Rectangle {
-                                            id: dot
-                                            visible: !!tab.modelData?.dirty && !dismiss.hovered && !dismiss.visualFocus
-                                            anchors.centerIn: parent
-                                            width: Theme.spaceSmall; height: width; radius: width / 2
-                                            color: Theme.activityInk
-                                        }
-                                    }
                                 }
-                            }
-                            WheelScroll {
-                                id: tabWheel
-                                viewport: tabList
-                                step: Math.min(tabList.width / 2, 180)
-                                orientation: Qt.Horizontal
-                            }
-                            VerticalWheel {
-                                enabled: tabWheel.enabled
-                                step: tabWheel.step
-                                onScroll: (distance, precise) => tabWheel.advance(distance, precise)
+                                WheelScroll {
+                                    id: tabWheel
+                                    viewport: tabList
+                                    step: Math.min(tabList.width / 2, 180)
+                                    orientation: Qt.Horizontal
+                                }
+                                VerticalWheel {
+                                    enabled: tabWheel.enabled
+                                    step: tabWheel.step
+                                    onScroll: (distance, precise) => tabWheel.advance(distance, precise)
+                                }
                             }
                         }
                         DiffSide { id: workingSide; staged: false }
@@ -784,6 +856,16 @@ Popup {
                                      && !!(gitPanel.git.diffStaged ? stagedSide : workingSide).entry?.canOpen
                             glyph: "edit"; hint: qsTr("Edit file")
                             onClicked: workspace.revealDiffFile()
+                        }
+                        // Keep the file arrows against the trailing edge;
+                        // other actions change width from one file to the next.
+                        GitDiffNavigator {
+                            id: diffFiles
+                            repo: gitPanel.git
+                            files: gitPanel.diffFiles
+                            backend: workspace.backend
+                            compact: editArea.width < Math.max(500, Theme.baseMetrics.height * 22)
+                            shortcuts: workspace.ready && !gitScope.activeFocus && !patch.searching
                         }
                     }
                 }

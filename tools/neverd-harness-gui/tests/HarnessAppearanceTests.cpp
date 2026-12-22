@@ -2953,6 +2953,17 @@ ChatComposer {
     QCOMPARE(listing.rowCount(), 6);
   }
 
+  void reviewChangedFiles_data() {
+    QTest::addColumn<QString>("action");
+    for (const auto *name :
+         {"filter", "diff", "scroll", "history", "review", "tabs", "open"})
+      QTest::newRow(name) << QString::fromLatin1(name);
+  }
+  void reviewChangedFiles() {
+    if (QStandardPaths::findExecutable("git").isEmpty())
+      QSKIP("Git not installed");
+    checkMainWindow(WindowCheck::ChangedFiles);
+  }
   void reviewStagedAndSavedFilesInWorkspace() {
     if (QStandardPaths::findExecutable("git").isEmpty())
       QSKIP("Git not installed");
@@ -3013,6 +3024,7 @@ private:
     Paths,
     Editor,
     SourceControl,
+    ChangedFiles,
     NestedRepository,
     Source,
     Selection,
@@ -3796,6 +3808,292 @@ private:
     QCOMPARE(composer->property("text").toString(), "Unsent draft");
   }
 
+  static void checkChangedFiles(QQuickWindow *window, const QDir &root) {
+    QFETCH(QString, action);
+    const GitFixture git{root};
+    git.init();
+    const auto write = [&](const QString &path, const QByteArray &contents) {
+      QFile file(root.filePath(path));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QCOMPARE(file.write(contents), contents.size());
+    };
+    QVERIFY(root.mkpath("src/a"));
+    QVERIFY(root.mkpath("src/b"));
+    write("brief.md", "Draft\n");
+    write("old.py", "removed\n");
+    write("src/a/app.py", "original A\n");
+    write("src/b/app.py", "original B\n");
+    QCOMPARE(git({"add", "--", "brief.md", "old.py", "src"}), "");
+    QCOMPARE(git({"commit", "-qm", "Start"}), "");
+    write("brief.md", "New brief\n");
+    write("src/a/app.py", "index A\n");
+    QCOMPARE(git({"add", "--", "brief.md", "src/a/app.py"}), "");
+    write("src/a/app.py", "working A\n");
+    write("src/b/app.py", "working B\nline 2\n");
+    QVERIFY(QFile::remove(root.filePath("old.py")));
+    if (action == "scroll") {
+      for (int i = 0; i < 40; ++i) {
+        const auto row =
+            QString("src/a/row-%1.txt").arg(i, 2, 10, QLatin1Char('0'));
+        write(row, row.toUtf8() + "\n");
+      }
+    }
+    const auto head = git({"rev-parse", "HEAD"});
+    const auto index = git({"ls-files", "--stage"});
+    const auto find = [&](const char *id) {
+      return visibleItem(window->contentItem(), id);
+    };
+    const auto click = [&](const char *id) {
+      QTRY_VERIFY2_WITH_TIMEOUT(find(id) && find(id)->isEnabled(), id, 15000);
+      QVERIFY(QMetaObject::invokeMethod(find(id), "click"));
+    };
+    const auto diff = [&] {
+      auto *view = find("gitDiffText");
+      return view ? view->property("text").toString() : QString{};
+    };
+    const auto search = [&](const QString &text, int total) {
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTRY_VERIFY(find("projectFileQuery") &&
+                  find("projectFileQuery")->hasActiveFocus());
+      find("projectFileQuery")->setProperty("text", text);
+      QTRY_VERIFY(find("projectFileResults"));
+      QTRY_COMPARE(find("projectFileResults")->property("count").toInt(),
+                   total);
+    };
+    if (action == "open") {
+      // No tree walk or discovery of a repository on Quick Open.
+      search("app.py", 0);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("projectFileQuery"));
+    }
+    click("editorGit");
+    click("trustProjectGit");
+    QTRY_VERIFY_WITH_TIMEOUT(find("workingDiff:src/b/app.py"), 15000);
+    if (action == "filter") {
+      click("gitFilterButton");
+      auto *filter = find("gitFilter");
+      QVERIFY(filter && filter->hasActiveFocus());
+      filter->setProperty("text", "app.py");
+      // Down must skip the intervening header, not open the index
+      // entry with the same name. Moving never starts a diff.
+      QTest::keyClick(window, Qt::Key_Down);
+      QVERIFY(filter->hasActiveFocus());
+      QTRY_VERIFY(
+          find("workingDiff:src/a/app.py") &&
+          find("workingDiff:src/a/app.py")->property("selected").toBool());
+      QVERIFY(!find("stagedDiff:src/a/app.py")->property("selected").toBool());
+      QVERIFY(!find("gitDiffPage"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(!diff().isEmpty(), 15000);
+      QVERIFY(diff().contains("+working A"));
+      filter->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_PageDown);
+      QTRY_VERIFY(
+          find("workingDiff:src/b/app.py")->property("selected").toBool());
+      QTest::keyClick(window, Qt::Key_Down);
+      QTRY_VERIFY(
+          find("stagedDiff:src/a/app.py")->property("selected").toBool());
+      QTest::keyClick(window, Qt::Key_Up);
+      QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+      QTRY_VERIFY(find("editorText"));
+      QCOMPARE(find("editorText")->property("text").toString(),
+               "working B\nline 2\n");
+      // Removing the highlighted change during a refresh must not
+      // silently redirect Enter to the other copy of app.py.
+      write("src/b/app.py", "original B\n");
+      click("refreshGit");
+      QTRY_VERIFY_WITH_TIMEOUT(!find("workingDiff:src/b/app.py"), 15000);
+      filter->forceActiveFocus();
+      QTRY_COMPARE(filter->property("position").toInt(), -1);
+      QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+      QVERIFY(filter->hasActiveFocus());
+      filter->setProperty("text", "old.py");
+      QTest::keyClick(window, Qt::Key_Return, Qt::ShiftModifier);
+      QVERIFY(filter->hasActiveFocus());
+      QVERIFY(!find("editorError"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("-removed"), 15000);
+      QVERIFY(!find("gitEditFile"));
+      QVERIFY(!find("gitNextFile"));
+    } else if (action == "diff") {
+      click("gitFilterButton");
+      find("gitFilter")->setProperty("text", "app.py");
+      click("workingDiff:src/a/app.py");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+working A"), 15000);
+      QVERIFY(find("gitNextFile"));
+      QVERIFY(waitForFrame(*window));
+      const auto next = find("gitNextFile")->mapToScene(QPointF());
+      QTest::keyClick(window, Qt::Key_PageDown, Qt::AltModifier);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+working B"), 15000);
+      // The Staged action disappeared. Don't move the file arrows out
+      // from under the pointer on every version or path change.
+      QVERIFY(waitForFrame(*window));
+      QVERIFY(find("gitNextFile"));
+      QCOMPARE(find("gitNextFile")->mapToScene(QPointF()), next);
+      click("gitPreviousFile");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+working A"), 15000);
+      click("gitShowStaged");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+index A"), 15000);
+      // There is only one matching staged file. Never spill into
+      // the working tree or a path hidden by the current filter.
+      QVERIFY(!find("gitNextFile"));
+      click("gitFilterButton");
+      click("gitNextFile");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+New brief"), 15000);
+    } else if (action == "scroll") {
+      // Neither end of a long list is guaranteed to have a delegate.
+      // Wrap in the filter, then wrap back from inside the diff.
+      click("gitFilterButton");
+      auto *filter = find("gitFilter");
+      auto *list = find("gitEntries");
+      QVERIFY(filter && list);
+      filter->setProperty("text", "row-");
+      const auto selected = [&](const char *id) {
+        auto *row = find(id);
+        if (!row || !row->property("selected").toBool())
+          return false;
+        const auto y = row->mapToItem(list, QPointF()).y();
+        return y >= 0 && y + row->height() <= list->height();
+      };
+      QTRY_VERIFY(selected("workingDiff:src/a/row-00.txt"));
+      QTest::keyClick(window, Qt::Key_Up);
+      QTRY_VERIFY(selected("workingDiff:src/a/row-39.txt"));
+      QVERIFY(filter->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("row-39.txt"), 15000);
+      QVERIFY(!find("gitShowStaged"));
+      QTest::keyClick(window, Qt::Key_PageDown, Qt::AltModifier);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("row-00.txt"), 15000);
+      QTRY_VERIFY(selected("workingDiff:src/a/row-00.txt"));
+    } else if (action == "history") {
+      click("gitHistory");
+      click("gitHistoryFile:src/a/app.py");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+original A"), 15000);
+      QVERIFY(find("gitDiffFiles"));
+      click("gitDiffFiles");
+      QTRY_VERIFY(find("gitDiffQuery") &&
+                  find("gitDiffQuery")->hasActiveFocus());
+      find("gitDiffQuery")->setProperty("text", "src/b");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+original B"), 15000);
+      QVERIFY(!find("gitEditFile"));
+      QVERIFY(!find("gitStageHunk"));
+      QTest::keyClick(window, Qt::Key_PageUp, Qt::AltModifier);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+original A"), 15000);
+    } else if (action == "review") {
+      // Inspect the entire index before writing the subject.
+      QVERIFY(find("reviewCommit")->isEnabled());
+      click("reviewCommit");
+      QTRY_VERIFY(find("commitSubject") &&
+                  find("commitSubject")->hasActiveFocus());
+      QVERIFY(!find("commitStaged")->isEnabled());
+      QTest::keyClick(window, Qt::Key_Space);
+      QVERIFY(!find("commitStaged")->isEnabled());
+      QTest::keyClick(window, Qt::Key_R);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("commitBody")->hasActiveFocus());
+      QVERIFY(find("commitStaged")->isEnabled());
+      find("commitBody")->setProperty("text", "Keep the draft");
+      QTest::keyClick(window, Qt::Key_Tab);
+      QTRY_VERIFY(find("reviewStagedFiles")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+index A"), 15000);
+      click("reviewCommit");
+      QTRY_VERIFY(find("commitBody") && find("commitBody")->hasActiveFocus());
+      QCOMPARE(find("commitBody")->property("text").toString(),
+               "Keep the draft");
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("commitStaged"));
+    } else if (action == "tabs") {
+      // Search the open pages, not the file tree. A saved diff and a
+      // dirty editor can refer to the same path without being the same tab.
+      window->resize(800, 640);
+      QVERIFY(waitForFrame(*window));
+      // The floating conversation rail must not move above the editor.
+      QVERIFY(window->property("sideOpen").toBool());
+      QVERIFY(!find("detailsPanel"));
+      click("editWorking:src/a/app.py");
+      QTRY_VERIFY(find("editorText") && find("editorText")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_X);
+      const auto unsaved = find("editorText")->property("text").toString();
+      QVERIFY(unsaved.contains('x'));
+      click("editWorking:src/b/app.py");
+      QTRY_VERIFY(find("editorText") && find("editorText")
+                                            ->property("text")
+                                            .toString()
+                                            .contains("working B"));
+      click("workingDiff:src/a/app.py");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+working A"), 15000);
+      QTRY_VERIFY(find("openEditorTabs"));
+      const auto switcher = [&] {
+        click("openEditorTabs");
+        QTRY_VERIFY(find("editorTabQuery") &&
+                    find("editorTabQuery")->hasActiveFocus());
+        find("editorTabQuery")->setProperty("text", "src/a");
+        QTRY_VERIFY(find("editorTabRows"));
+        QTRY_COMPARE(find("editorTabRows")->property("count").toInt(), 2);
+      };
+      switcher();
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("editorTabQuery"));
+      QVERIFY(diff().contains("+working A"));
+      switcher();
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("editorText") && find("editorText")->hasActiveFocus());
+      QCOMPARE(find("editorText")->property("text").toString(), unsaved);
+      switcher();
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(diff().contains("+working A"));
+      window->resize(1750, 900);
+      QTRY_VERIFY(!find("openEditorTabs"));
+      QTRY_VERIFY(find("editorTab:src/b/app.py"));
+      click("backToConversation");
+      click("discardEdits");
+      QTRY_VERIFY(find("detailsPanel") &&
+                  find("detailsPanel")->property("browsingFiles").toBool());
+      QFile saved(root.filePath("src/a/app.py"));
+      QVERIFY(saved.open(QIODevice::ReadOnly));
+      QCOMPARE(saved.readAll(), "working A\n");
+    } else {
+      // One path in both groups, a second with the same basename, a
+      // deletion and unopened folders. Repeating the shortcut just moves.
+      search("app.py", 2);
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTRY_COMPARE(find("projectFileResults")->property("currentIndex").toInt(),
+                   1);
+      QVERIFY(find("projectFileQuery")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("editorText") && find("editorText")->hasActiveFocus());
+      QCOMPARE(find("editorText")->property("text").toString(),
+               "working B\nline 2\n");
+      search("old.py", 0);
+      QTest::keyClick(window, Qt::Key_Escape);
+      search("src/a/app.py:1:3", 1);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("editorText") && find("editorText")->hasActiveFocus());
+      QCOMPARE(find("editorText")->property("text").toString(), "working A\n");
+      QCOMPARE(find("editorText")->property("cursorPosition").toInt(), 2);
+      search("app.py", 2);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!find("projectFileQuery"));
+      QCOMPARE(find("editorText")->property("text").toString(), "working A\n");
+      // The last two tabs visited are A and B, not A and notes.py.
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTRY_VERIFY(find("projectFileQuery") &&
+                  find("projectFileQuery")->hasActiveFocus());
+      QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!find("projectFileQuery"));
+      QCOMPARE(find("editorText")->property("text").toString(),
+               "working B\nline 2\n");
+    }
+    QCOMPARE(git({"rev-parse", "HEAD"}), head);
+    QCOMPARE(git({"ls-files", "--stage"}), index);
+    QCOMPARE(git({"show", ":src/a/app.py"}), "index A\n");
+  }
+
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -3920,6 +4218,7 @@ private:
       return;
     }
     if (check == WindowCheck::Editor || check == WindowCheck::SourceControl ||
+        check == WindowCheck::ChangedFiles ||
         check == WindowCheck::NestedRepository) {
       const QDir root(directory.filePath("project"));
       QFile file(root.filePath("notes.py"));
@@ -3985,6 +4284,11 @@ private:
         QTRY_VERIFY(find("previewDocument")->hasActiveFocus());
         QCOMPARE(find("previewDocument")->property("cursorPosition"), 3);
       }
+      if (check == WindowCheck::ChangedFiles) {
+        click("projectFilesButton");
+        QTRY_VERIFY(find("detailsPanel") &&
+                    find("detailsPanel")->property("browsingFiles").toBool());
+      }
       click("editPreview");
       QTRY_VERIFY(find("editorText"));
       auto *editor = find("editorText");
@@ -4001,6 +4305,11 @@ private:
       constexpr auto cycle = Qt::ControlModifier;
 #endif
       QVERIFY(!find("fileStatus:notes.py"));
+      if (check == WindowCheck::ChangedFiles) {
+        checkChangedFiles(window, root);
+        QCOMPARE(composer->property("text").toString(), "Keep the draft");
+        return;
+      }
       if (check == WindowCheck::NestedRepository) {
         const GitFixture outer{QDir(directory.path())}, child{root};
         outer.init();
@@ -4018,6 +4327,9 @@ private:
         auto *branch = find("gitInitialBranch");
         QVERIFY(branch);
         QTRY_VERIFY(branch->hasActiveFocus());
+        // Trust completes asynchronously. The parent row can have focusable
+        // controls before the first frame with the expanded form's geometry.
+        QVERIFY(waitForFrame(*window));
         auto *parent = find("gitParentRepository");
         QVERIFY(parent);
         QCOMPARE(parent->property("text").toString(),

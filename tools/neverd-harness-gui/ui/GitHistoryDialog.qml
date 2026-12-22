@@ -471,7 +471,7 @@ SheetDialog {
                         height: files.rowHeight
                         spacing: Theme.spaceTiny
                         function open() { if (patch.enabled) patch.click() }
-                        ActionButton {
+                        GitPathButton {
                             id: patch
                             focusPolicy: Qt.ClickFocus
                             checked: files.activeFocus && file.ListView.isCurrentItem
@@ -480,13 +480,8 @@ SheetDialog {
                             Layout.fillHeight: true
                             Layout.minimumWidth: 0
                             enabled: file.modelData.available && !sheet.repo.busy
-                            text: file.modelData.path
-                            glyph: Theme.fileGlyph(text)
-                            glyphColor: Theme.fileInk(glyph)
+                            entry: file.modelData
                             clipGlyph: Theme.clipsGlyph(this, files)
-                            elideMode: Text.ElideMiddle
-                            hint: file.modelData.available ? qsTranslate("GitPanel", "View diff") + " · " + text
-                                                         : qsTranslate("GitPanel", "Protected or unsupported file") + " · " + text
                             onClicked: sheet.repo.showCommitFile(file.modelData.path)
                         }
                         Label {

@@ -549,7 +549,8 @@ To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
 main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
-their contents. Use the arrow keys and **Enter** to open a file. Append
+their contents. Use the arrow keys to move, or press **Ctrl+P** again
+to advance without clearing your search. Press **Enter** to open. Append
 `:42`, `:42:7` or `:42-48` to go to a line, place the cursor at a column
 or select a range. For example, paste `notes/book.py:42:7` to go to column
 7 of line 42. The longest exact filename wins if a name contains a colon.
@@ -604,7 +605,7 @@ macOS, except for tab cycling and the location shortcuts below).
 
 | Task | In the editor |
 | --- | --- |
-| Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
+| Open or create | **Ctrl+P** searches open files, known Git changes and listed paths. Press it again to move down the results. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
@@ -616,6 +617,16 @@ macOS, except for tab cycling and the location shortcuts below).
 | Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
 | Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
+
+In the editor, **Ctrl+P** (**⌘P** on macOS) lists open files in order of
+last use. After you trust and open Git, it also includes editable changed
+paths inside collapsed folders. It uses the existing status, not another Git
+command or a recursive scan. Each path appears once. Press **Enter** to
+open the working file, or **Esc** to leave the current tab alone.
+
+When the tabs no longer fit, choose **Search open tabs** beside the strip.
+Unlike **Ctrl+P**, this list includes the read-only diff as a separate tab.
+A dot marks an unsaved file. Switching back restores its live buffer.
 
 The arrows beside the project name return to a position or selection in
 an open file, including unsaved edits. A new jump after going back replaces
@@ -659,9 +670,11 @@ Clicking the name still opens the file. Refresh the tree to see changes
 made outside the editor.
 
 Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
-focus) to narrow both lists. **Enter** shows the first available diff;
-**Shift+Enter** opens that file for editing if it still exists. The pencil
-in either list opens the working file, not an editable copy of the index.
+focus) to narrow both lists. Use **↑/↓** to select a file or **Page Up**
+and **Page Down** to move by a page. The arrows wrap and skip headings.
+**Enter** shows the highlighted version. **Shift+Enter** opens the working
+file if it still exists. The pencil in either list does the same, even for
+a staged change. Neither opens an editable copy of the index.
 If the file is open, its unsaved edits are preserved. **Esc** clears and
 closes the filter. Commit review still shows **all** staged paths.
 
@@ -675,6 +688,13 @@ and Word wrap also return to that view. **F7** and **Shift+F7** step
 through change blocks in either view. From a block header, the pencil
 opens the first change in the saved working file, not a staged or dirty
 version.
+
+To review another file, click the file counter above the diff and search
+by path. The arrows beside it and **Alt+Page Up/Down** cycle through
+files on the same side of the filter. In history, the list stays within
+the chosen commit. There is no file counter for a single file or a
+comparison with a pinned revision. On narrow screens use the counter or
+the shortcuts instead of the arrows.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
@@ -701,10 +721,11 @@ staging anything. It is not shown for unsaved edits, the index or past
 commits. The editor can open either the saved or staged diff directly.
 Check both if the file appears in both lists.
 
-**Commit locally.** Enter a subject and choose **Review staged**.
-Edit the subject or add a multiline description in the review window.
-Cancel to return to your files without losing the draft. Check the list,
-then choose **Commit staged**. This includes **all** staged changes,
+**Commit locally.** Choose **Review staged** even before writing a
+subject. Press **Tab** from the description to inspect the list. Select
+a file and press **Enter** to see its staged diff. Opening a diff or
+canceling keeps your draft. Enter a subject, optionally add a multiline
+description, check the list and choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.

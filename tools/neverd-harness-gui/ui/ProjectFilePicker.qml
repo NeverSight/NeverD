@@ -8,30 +8,30 @@ SearchPicker {
     required property var backend
     required property string currentPath
     required property string prefix
-    property var extraPaths: []
     filterName: "projectFileQuery"
     listName: "projectFileResults"
     placeholder: qsTranslate("Main", "Search files or paste path:line:column")
     emptyMessage: qsTranslate("Main", "No matches. Expand folders in Project files.")
     titleRole: "name"
-    fileRole: "path"
+    glyphFor: file => Theme.fileGlyph(file.path)
     detailRole: "folder"
     checkedIndex: currentPath ? matches.findIndex(file => file.path === currentPath) : -1
     // Freeze the same paths as the file tree until Enter or dismissal.
     // Never crawl closed folders or read file contents while filtering.
     property var files: []
-    function browse() {
+    function browse(preferred = []) {
         backend.refreshFiles()
-        const listed = backend.files.filter(file => !file.directory)
-        for (const path of extraPaths) {
-            if (path && !listed.some(entry => entry.path === path))
-                listed.push({name: path.split("/").pop(), path})
+        const paths = new Set(preferred)
+        for (const file of backend.files)
+            if (!file.directory) paths.add(file.path)
+        const listed = []
+        for (const path of paths) {
+            const name = path.slice(path.lastIndexOf("/") + 1)
+            const label = path.startsWith(prefix) ? path.slice(prefix.length) : name
+            listed.push({name, path, label, key: label.toLowerCase(),
+                         folder: label.slice(0, label.lastIndexOf("/") + 1) || "./"})
         }
-        files = listed.map(file => {
-            const path = file.path.startsWith(prefix) ? file.path.slice(prefix.length) : file.name
-            return {name: file.name, path: file.path, label: path, key: path.toLowerCase(),
-                    folder: path.slice(0, path.lastIndexOf("/") + 1) || "./"}
-        })
+        files = listed
         show()
     }
     matches: {
@@ -54,6 +54,14 @@ SearchPicker {
         if (!address) return candidates
         return candidates.map(file => ({path: file.path, folder: file.folder, lines,
                                        name: file.name + ":" + lines}))
+    }
+    // Cycle through the frozen results without refreshing the tree or
+    // losing a typed query. Enter is still the only keyboard activation.
+    Shortcut {
+        enabled: opened && input.activeFocus && !input.inputMethodComposing
+        sequence: "Ctrl+P"
+        autoRepeat: false
+        onActivated: results.navigate(Qt.Key_Down)
     }
     onClosed: files = []
 }

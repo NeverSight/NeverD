@@ -251,6 +251,17 @@
     </message>
 </context>
 <context>
+    <name>GitDiffNavigator</name>
+    <message>
+        <source>Previous changed file</source>
+        <translation>Предыдущий изменённый файл</translation>
+    </message>
+    <message>
+        <source>Next changed file</source>
+        <translation>Следующий изменённый файл</translation>
+    </message>
+</context>
+<context>
     <name>GitPanel</name>
     <message>
         <source>Staged</source>
