@@ -4846,8 +4846,9 @@ TEST(X86LinuxKernelSource, TimeResultKeepsI386HighWord) {
 }
 
 TEST(X86LinuxKernelSource, I386SinglePointerPairUsesProvenPhysicalWidth) {
-  for (const char *Name : {"__sock_gen_cookie", "__percpu_counter_sum",
-                           "__delayacct_blkio_ticks", "resource_alignment"}) {
+  for (const char *Name :
+       {"__sock_gen_cookie", "__percpu_counter_sum", "__delayacct_blkio_ticks",
+        "netif_skb_features", "resource_alignment"}) {
     SCOPED_TRACE(Name);
     // call helper; mov eax,edx; ret. The low half is dead here.
     auto I = image(
@@ -5443,6 +5444,62 @@ TEST(X86LinuxKernelSource, I386PredicateDoesNotAcquireAnEBXParameter) {
     EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, ShiftAfterCallOnlyReadsTheReloadedCountByte) {
+  // Save the buffer across a call, scan bytes in CL until CL <= 57. The call
+  // clobbers the rest of RCX, which is not an input to the shift.
+  for (uint8_t ModRM : {0xe0, 0xe8, 0xf8}) { // SHL, SHR, SAR
+    SCOPED_TRACE(unsigned(ModRM));
+    auto I =
+        image(Arch::X64, BinaryFormat::ELF,
+              {0x53, 0x48, 0x89, 0xfb,  0xe8, 17,   0,    0,    0,    0x8a,
+               0x0b, 0x80, 0xf9, 0x39,  0x76, 5,    0x48, 0xff, 0xc3, 0xeb,
+               0xf4, 0x48, 0xd3, ModRM, 0x5b, 0xc3, 0x48, 0x8b, 0x07, 0xc3});
+    I.Symbols.front().Size = 26;
+    I.addSymbol("read_word", Entry + 26, 4, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains("read_word(")) << C.str();
+      EXPECT_TRUE(C.contains("return ")) << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386NexthopPredicateUsesOnlyTheLowByteAtTheJoin) {
+  // A conditionally defined DL travels through a full EDX -> EAX copy.
+  // Neither the unused high bytes of EDX nor a second result are live.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x39, 0xd0, 0x74, 7, 0x84, 0xc9, 0x0f, 0x95, 0xc2, 0xeb, 2,
+                  0x31, 0xd2, 0x89, 0xd0, 0xc3});
+  I.Symbols.front().Name = "nh_dump_filtered";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_TRUE(F.ReturnType);
+    EXPECT_EQ(F.ReturnType->Size, 1u) << C.str();
+    EXPECT_EQ(F.Params.size(), 3u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, PerCpuFitOutputsDoNotReturnTheCursor) {
+  // The original helper and its specialized clones write their results
+  // through pointers. A similarly named function has no such guarantee.
+  for (const char *Name :
+       {"pcpu_next_fit_region", "pcpu_next_fit_region.constprop.12",
+        "pcpu_next_fit_region.constprop.other"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x8b, 0x54, 0x24, 4, 0x83, 0xc0, 8, 0x89, 0x02, 0xc3});
+    I.Symbols.front().Name = Name;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_EQ(C.contains("void pcpu_next_fit_region"),
+                !llvm::StringRef(Name).ends_with(".other"))
+          << C.str();
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, I386PredicateDoesNotReadTheRestOfECX) {
@@ -9488,6 +9545,40 @@ TEST(X86LinuxKernelSource, I386SeekForwardsOffsetAndStackWhenceThroughThunk) {
     EXPECT_TRUE(C.contains("arg3")) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
   });
+}
+
+TEST(X86LinuxKernelSource, I386NetpollDispatchForwardsPacketAndDevice) {
+  for (bool Matching : {true, false}) {
+    SCOPED_TRACE(Matching);
+    // dev->ops->xmit(skb, dev). Loading the table from skb instead
+    // must not establish the contract, even under the same symbol.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x8b, uint8_t(Matching ? 0x4a : 0x48),
+                    0x30, 0x8b,
+                    0x49, 0x14,
+                    0xe8, 1,
+                    0,    0,
+                    0,    0xc3,
+                    0xe8, 1,
+                    0,    0,
+                    0,    0xcc,
+                    0x89, 0x0c,
+                    0x24, 0xc3});
+    I.Symbols.front().Size = 12;
+    I.Symbols.front().Name = "netpoll_start_xmit";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + 12, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      EXPECT_EQ(CI.Args.size(), Matching ? 2u : 0u) << C.str();
+      if (Matching) {
+        EXPECT_EQ(CI.IntegerRegisterArgCount, 2);
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, I386ParamCallbackUsesBufferAndParameter) {

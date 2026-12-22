@@ -74,6 +74,17 @@ void checkShiftOrRotate(Arch Target, unsigned Width, unsigned Group,
       ASSERT_EQ(Effects.OpCount, Ops.size());
       ASSERT_EQ(Effects.OperationDigest, lowUndefinedOperationDigest(Ops));
       ASSERT_EQ(lowUndefinedOperationDigest(Plain), Effects.OperationDigest);
+      if (!Immediate && !One) {
+        // Even when the value or the mask is wider, the only count
+        // input is CL. A reload of CL need not define the rest of ECX.
+        const auto Count =
+            std::find_if(Ops.begin(), Ops.end(), [](const LowOp &Op) {
+              return Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
+                     Op.Inputs[0].isReg() && Op.Inputs[0].Offset == x86reg::RCX;
+            });
+        ASSERT_NE(Count, Ops.end());
+        EXPECT_EQ(Count->Inputs[0].Size, 1u);
+      }
       Instrumented.clear();
       for (size_t I = 0; I < Ops.size(); ++I) {
         Instrumented.push_back(Ops[I]);

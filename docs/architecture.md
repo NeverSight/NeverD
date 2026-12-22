@@ -19167,6 +19167,13 @@ in DL and forwards it as the fourth, stacked word of both calls to
 boundary: reading an ambient EDX in its definition would let selected
 callers omit the flag.
 
+On i386 `netif_skb_features` returns the entire device feature mask in
+EDX:EAX. The two VLAN protocols test bits in different words. At the
+netpoll transmit dispatch require both incoming pointers and the method
+loaded through the same device; the offsets of the tables are not ABI.
+Conversely, `nh_dump_filtered` consumes a byte family in CL and returns
+a boolean in AL. Copying EDX to EAX after SETcc does not return two words.
+
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
 Bind both halves before SSA. A second 64-bit operand that does not fit
@@ -19568,6 +19575,12 @@ displacement or a stored size to one of its offsets does not make it an
 address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
+
+HighIR cannot sink a prefix definition below a combined predicate when
+a deeper test or skipped arm reads it. In the per-CPU allocation scan,
+the scan hint start must reach its comparison before the chosen offset
+is written. Both the original helper and numeric constant-propagation
+clones report the offset and extent through pointers, not a return value.
 
 LLVMC keeps a materialized FS/GS read, call or static-key selector on its
 own conditional path. A nested test reuses the result, not a second
@@ -21750,6 +21763,10 @@ The architecture lifter owns the transactional undefined-output sidecar: it clea
 `FreshChoiceProjection` is internal to the independence checker. It reuses ordinary-value zero projections within one immutable symbolic context: only fresh leaves created after the previous projection may be added. A bounded result table falls back to ordinary substitution outside its capacity. Both executions retain their fresh choices; node limits, query costs and proof obligations are unchanged.
 
 `Decoder` corrects the known x64 operand-prefix disp32 width misreport before form audits and relocation matching. ModRM/SIB boundaries, the complete field, signed displacement, memory operands and trailing immediate layout must agree. Full, lifting and detail-enabled lightweight decoding share this normalization. It changes only the encoded width metadata; genuine i386 disp16, disp8, moffs and decoding without operand detail retain their behavior.
+
+For variable scalar shifts the count read is CL, not ECX. Apply the mask
+at the operand width without demanding a definition of the other bytes
+of the register. The lift and the undefined-flag check use the same view.
 
 Legacy scalar SHL/SAL, SHR and SAR carry count-dependent undefined-bit evidence for 8/16/32/64-bit operands. Masked count zero preserves every flag; nonzero counts make AF arbitrary, counts above one make OF arbitrary, and SHL/SHR counts at least the operand width make CF arbitrary. SAR retains defined carry. Instruction-local Boolean guards use the saved masked count before overlapping destination writes, and are emitted identically with or without metadata. Unsupported encodings never publish partial effects. These rules conservatively cover the [Intel SDM shift contract](https://cdrdv2-public.intel.com/929354/253667-093-sdm-vol-2b.pdf) and [AMD APM Volume 3](https://docs.amd.com/v/u/en-US/24594_3.37).
 

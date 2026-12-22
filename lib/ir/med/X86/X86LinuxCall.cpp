@@ -895,12 +895,14 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Pair = true;
       return registers({}, RAX, Volatile);
     }
-    // __sock_gen_cookie returns u64. resource_alignment returns
-    // resource_size_t, a pair only when phys_addr_t is eight bytes.
+    // netif_skb_features returns a 64-bit netdev_features_t, including
+    // VLAN offload flags in both halves. __sock_gen_cookie returns u64.
+    // resource_alignment returns a pair only for 64-bit resource_size_t.
     if (Name == "stable_page_flags" || Name == "__delayacct_blkio_ticks" ||
         Name == "__percpu_counter_sum" || Name == "rtc_tm_to_time64" ||
         Name == "ktime_get_with_offset" ||
         Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
+        Name == "netif_skb_features" ||
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
@@ -1018,11 +1020,17 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // register into EAX does not make the old high bytes parameters.
     if (Name == "kprobe_disarmed" || Name == "bpf_helper_changes_pkt_data" ||
         Name == "acpi_dev_ready_for_enumeration" ||
-        Name == "tick_check_replacement" || Name == "pm_wakeup_pending") {
+        Name == "tick_check_replacement" || Name == "pm_wakeup_pending" ||
+        Name == "nh_dump_filtered") {
       auto Call = Name == "pm_wakeup_pending" ? registers({}, RAX, Volatile)
                   : Name == "tick_check_replacement"
                       ? registers({RAX, RDX}, RAX, Volatile)
+                  : Name == "nh_dump_filtered"
+                      ? registers({RAX, RDX, RCX}, RAX, Volatile)
                       : registers({RAX}, RAX, Volatile);
+      // net/ipv4/nexthop.c: the address family is a u8 in CL.
+      if (Name == "nh_dump_filtered")
+        Call.Arguments.Parameters.back().Bytes = 1;
       Call.ResultBytes = 1;
       Call.BindDefinition = true;
       return Call;
@@ -3375,6 +3383,27 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    // net/core/netpoll.c: dev->netdev_ops->ndo_start_xmit(skb, dev).
+    // The table layout varies by build. Require the two loads to be
+    // rooted at the incoming device and both arguments to reach the
+    // dispatch unchanged, including the software VLAN path.
+    if (Func.Name == "netpoll_start_xmit" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Offset != RAX && Target.Offset != RDX &&
+        helperName(Image, Func.Entry) == Func.Name) {
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RDX, 4) ||
+          Member->Offsets.size() != 2)
+        return std::nullopt;
+      for (const auto Reg : {RAX, RDX}) {
+        const auto Arg = NdVar::reg(Reg, 4);
+        const auto Path =
+            parameterPath(Image, *this, Func, Block, Index, Arg, Work);
+        if (!Path || Path->Value != Arg || !Path->Offsets.empty())
+          return std::nullopt;
+      }
+      return registers({RAX, RDX}, RAX, Volatile);
+    }
     // vfs_llseek's only dispatch forwards its own arguments and loff_t
     // result. Require file->f_op->llseek and the same file in EAX.
     // Neither embedded offset is a stable property of the kernel build.
