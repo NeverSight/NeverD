@@ -2707,6 +2707,26 @@ and excerpts together as an ordered historical record, not separate new
 instructions. Excerpts retain their source identity and edit state. Editing
 replaces the excerpt, not the original audit record.
 The newest requests get space first, then go back in chronological order.
+
+For automatic DeepSeek chat compaction, Harness then tries to retain each
+eligible short answer (at most one 256-code-unit excerpt) with its
+original request, newest first. A public pair
+can cost less than the historical request label alone. The actual serialized
+input must still fit the same budget. This second pass does not evict a
+request, shorten a pair, revive edits, or replay private reasoning or tools.
+It does not change protected passages, manual selection or input-overflow
+recovery. If the historical requests include excerpts, they stay together
+as one ordered record. Their retained replies travel separately under
+the assistant role, linked by request number. A continuation that cannot
+fit those replies omits them without changing the request order. The final
+request can still omit a reply. **Next message context** identifies the
+linked message omitted from the wire; use **Show message** to check the
+original before relying on a summary. Unknown sources are not reconstructed.
+Accepted summary segments record their source offsets (UTF-16), previous and
+resulting summary digests. The installed checkpoint and the model request
+that includes it carry the matching digest. This traces delivery, not truth:
+a summary can still be wrong.
+
 The serialized request still has to fit. A gap is not a complete record:
 details inside it can be lost. Native exchanges are never split, and gateway
 request fields do not change. The current request and its
@@ -3580,6 +3600,54 @@ the rejected suffix is not exported or sent as history. These checks
 do not validate an arbitrary schema, CSV dialect or data values.
 All requests count toward usage. Stop cancels the continuation.
 
+A generated numeric run can suggest a gap but cannot establish the user's
+intent. If a complete continuation reaches the bound and omits one number
+or a possible final label, the existing boundary retry can offer a fresh
+selector for those exact candidate bytes. A stale, clipped or mixed selector
+does not count. The other option is to issue a corrected suffix. Harness
+never inserts the number, guesses whether an ending is forbidden, or marks
+a model's selection as independently verified.
+
+**Output constraints in main and side text chats.** To require a check,
+put a `neverd-output` block at the very beginning of the message, followed
+by your question. This opts just that plain chat turn into a tool-free
+text reply. It is not a setting carried by a summary, attachment or model
+response. For example:
+
+````text
+```neverd-output
+{"format":"fields","separator":" ","range":{"from":5,"to":1,"omit":[3]}}
+```
+Return the integers from 5 down to 1 except 3, separated by single spaces.
+````
+
+- `fields` splits on the exact nonempty separator, without trimming. An
+  optional `ending` is one required final field, outside the sequence and schema.
+- `json` checks a single JSON value with unique object keys. Example:
+  `{"format":"json","schema":{"type":"array","minItems":2,"uniqueItems":true}}`.
+- `csv` requires a positive `columns` count for every row, without a header.
+  Commas, LF/CRLF, quoted cells, doubled quotes and embedded newlines are
+  supported. For instance `{"format":"csv","columns":2,"column":1,"range":{"from":1,"to":4}}`
+  requires four rows numbered in the second column (zero-based index).
+
+`schema` is a nonempty JSON Schema draft 7 object checked with the same
+validator as `--output-schema`. It applies to JSON as delivered, to fields
+as an array of strings, and to CSV as an array of arrays of strings.
+`range` checks consecutive signed 32-bit integers, inclusive in either
+direction, with optional distinct in-range omissions. It checks a flat JSON
+integer array or exact decimal spellings in fields or a CSV column (default
+0). JSON and fields require a range or schema. Unknown declaration options
+and malformed declarations fail before the model request.
+
+A declared reply is buffered until the **whole** answer passes, including
+across cutoffs. A mismatch interrupts the turn without publishing the
+candidate or running pending requests. The transcript and Markdown export
+distinguish `delivery: verified` (declared constraints only), `delivery:
+unverified` (ordinary generated text), and `delivery: mismatch`. A transport
+status of `succeeded` alone is not a verification result. Edited replies
+do not display the old check. Neither format nor ordering establishes the
+factual accuracy of a free-form answer.
+
 If thinking consumes the output allowance before any answer is visible,
 the first DeepSeek follow-up asks for the original format and all required
 entries, regardless of language or whether a particular format was named.
@@ -4352,6 +4420,11 @@ checkpoints once. Running `ChatDiagnostics.py` without `--chat` still
 covers both chats. `ChatBounded` checks generated ranges and clipped
 edits across all three protocols in main and side chats, including
 restart, export and rejection of incorrect completed responses.
+
+`ChatDelivery` checks 144 declared deliveries across protocols and
+panes (72 valid and 72 faulty), 72 public-source compaction/reopen controls,
+30 exception receipt cases and 16 queue and crash checks. Its loopback
+results are not live model scores.
 `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
