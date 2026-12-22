@@ -19611,6 +19611,17 @@ that live base and its immediate dispatch (a memory call, register call
 or matching retpoline). Do not substitute the saved frame slot's address,
 a pre-unlock value, or the method pointer for the receiver.
 
+For linked x86 calls to the raw spin lock/unlock and read semaphore
+helpers, the native-width lock argument must follow its stated data
+object when the image moves. Bind at the final call use, not by numeric
+value. A signature-owned operand and the recovered argument must agree
+before either gains pointer provenance. Do not reinterpret per-CPU offsets.
+
+A guarded i386 call through `__fib6_flush_trees` takes the live network
+pointer in EAX. Follow the actual mutable slot load across the guard,
+including a retpoline, without devirtualizing it. A different slot, a
+partial overwrite or conflicting incoming targets cannot supply this ABI.
+
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.
 Bind the six positions before SSA at the direct call, definition and

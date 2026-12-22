@@ -3076,12 +3076,15 @@ MedFunc LowToMedConverter::convertFunction(
             ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
              (Physical.Opcode == NdOp::INDIR_CALL &&
               (!LinuxCalls->ApicMethods.empty() ||
+               LinuxCalls->Fib6FlushSlot != InvalidVA ||
                X86LinuxCalls::i386MemberCaller(Func.Name))))));
       if (LinuxCalls && Image && (LookupCallback || LinuxCalls->HyperVPage) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||
            (CachedTarget->ThroughSlot &&
-            ((LinuxCalls->Callbacks && Physical.Opcode == NdOp::INDIR_CALL) ||
+            (((LinuxCalls->Callbacks ||
+               LinuxCalls->Fib6FlushSlot == CachedTarget->Address) &&
+              Physical.Opcode == NdOp::INDIR_CALL) ||
              LinuxCalls->HyperVPage == CachedTarget->Address))) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -3123,7 +3126,7 @@ MedFunc LowToMedConverter::convertFunction(
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for a
           // result. A typed void callback clobbers AX even on a jump;
-          // bindX86LinuxVoidCalls rechecks the actual indirect site.
+          // bindX86LinuxCallContracts rechecks the actual indirect site.
           bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
           if (TheArch == Arch::X86 && ABI->Result && ABI->ResultBytes == 8)
             LinuxWideSites.push_back(MOp.Addr);

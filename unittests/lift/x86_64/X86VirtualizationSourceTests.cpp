@@ -9650,6 +9650,98 @@ TEST(X86LinuxKernelSource, I386SchedulerRequiresMatchingLinkedMethods) {
   }
 }
 
+TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
+  enum Case { Spin, Semaphore, OtherCallee, Guessed };
+  for (auto A : {Arch::X86, Arch::X64}) {
+    SCOPED_TRACE(static_cast<int>(A));
+    for (auto K : {Spin, Semaphore, OtherCallee, Guessed}) {
+      SCOPED_TRACE(K);
+      const bool Wide = A == Arch::X64;
+      std::vector<uint8_t> Code;
+      if (Wide)
+        Code = {0x48, 0xc7, 0xc7}; // mov rdi, lock
+      else
+        Code = {0xb8}; // mov eax, lock
+      const auto Off = Code.size();
+      Code.resize(Off + 4);
+      llvm::support::endian::write32le(Code.data() + Off, SiteTable);
+      Code.insert(Code.end(),
+                  {0xe8, uint8_t(16 - Off - 9), 0, 0, 0, 0x31, 0xc0, 0xc3});
+      const auto Size = Code.size();
+      Code.resize(16, 0x90);
+      Code.insert(Code.end(),
+                  {0xff, uint8_t(Wide ? 7 : 0), 0xc3}); // incl (*lock)
+      auto I = linkedSiteImage(A, std::move(Code), ".data.lock", 8);
+      I.LoadsAtLinkAddress = true;
+      I.Symbols.front().Size = Size;
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      const char *Name = K == Semaphore     ? "down_read"
+                         : K == OtherCallee ? "take_value"
+                                            : "_raw_spin_lock";
+      I.addSymbol(Name, Entry + 16, 3, true).Origin = NameOrigin::Stated;
+      auto &Lock = I.addSymbol("guard", SiteTable, 8, false);
+      Lock.Origin = NameOrigin::Stated;
+      Lock.IsBoundaryGuess = K == Guessed;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        // HighC can consume the final call record when lowering a
+        // direct call. Check the emitted argument in that case.
+        if (F.CallInfos.empty()) {
+          EXPECT_TRUE(
+              Text.contains((std::string(Name) + "((uintptr_t)&guard)")))
+              << Text.str();
+          return;
+        }
+        ASSERT_EQ(F.CallInfos.size(), 1u);
+        const auto &CI = F.CallInfos.front();
+        ASSERT_EQ(CI.Args.size(), 1u) << Text.str();
+        if (K == Spin || K == Semaphore)
+          EXPECT_FALSE(Text.contains(std::string(Name) + "(0x2000)"))
+              << Text.str();
+        EXPECT_EQ(CI.Args[0].Provenance ==
+                      ConstantAddressProvenance::DataAddress,
+                  K == Spin || K == Semaphore)
+            << Text.str();
+      });
+    }
+  }
+}
+
+TEST(X86LinuxKernelSource, I386GuardedGlobalCallbackTakesTheLiveNetwork) {
+  enum Case { Match, OtherSlot, WrongSize, Overwrite };
+  for (auto K : {Match, OtherSlot, WrongSize, Overwrite}) {
+    SCOPED_TRACE(K);
+    // The mutable function pointer is tested in the predecessor. EAX
+    // receives the network *after* the branch, not the tested pointer.
+    std::vector<uint8_t> Code = {0x53, 0x89, 0xc3, // push ebx; mov ebx,eax
+                                 0x8b, 0x15, 0,    0, 0, 0, // mov edx,[slot]
+                                 0x85, 0xd2,                // test edx,edx
+                                 0x74, 0,                   // je done
+                                 0x89, 0xd8};               // mov eax,ebx
+    if (K == Overwrite)
+      Code.insert(Code.end(), {0x89, 0xca});           // mov edx,ecx
+    Code.insert(Code.end(), {0xff, 0xd2, 0x5b, 0xc3}); // call edx; pop ebx; ret
+    Code[12] = uint8_t(Code.size() - 15);
+    llvm::support::endian::write32le(Code.data() + 5,
+                                     K == OtherSlot ? SiteData : SiteTable);
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".bss", 8);
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("__fib6_flush_trees", SiteTable, K == WrongSize ? 8 : 4, false)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << Text.str();
+      if (K == Match) {
+        EXPECT_TRUE(CI.IsIndirect);
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_FALSE(Op.Output.Size);
+        EXPECT_TRUE(Text.contains("void (*)(")) << Text.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386PadataForwardsTheReloadedReceiver) {
   enum Case { Reload, Memory, OtherBase, Replaced, OtherOwner };
   for (auto K : {Reload, Memory, OtherBase, Replaced, OtherOwner}) {

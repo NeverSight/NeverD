@@ -31,6 +31,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/DirectBranch.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/types/BTFTypeImport.h"
 #include "neverd/types/Limits.h"
@@ -2256,6 +2257,30 @@ bool irqFlowHandler(llvm::StringRef Name) {
          Name == "handle_edge_eoi_irq" || Name == "handle_fasteoi_ack_irq" ||
          Name == "handle_fasteoi_mask_irq";
 }
+
+// The first argument may become a constant only after the last callee
+// probe. Bind the pointer at its use: the same bits in an unrelated integer
+// argument must not move with the image.
+bool isLockPointer(const BinaryImage &Image, const MedFunc &F,
+                   const MedCallInfo &CI) {
+  if (CI.IsIndirect || CI.SourceCallHint || CI.Args.size() != 1)
+    return false;
+  const auto &Arg = CI.Args.front();
+  if (!Arg.isConst() || Arg.Size != Image.getPointerSize() ||
+      Arg.Provenance != ConstantAddressProvenance::Unknown ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable)
+    return false;
+  const auto Name = helperName(Image, CI.TargetAddr);
+  if (Name != "_raw_spin_lock" && Name != "_raw_spin_unlock" &&
+      Name != "down_read" && Name != "up_read")
+    return false;
+  const auto *Object = Image.findSymbolAt(Arg.ConstVal);
+  return Object && !Object->IsFunc && !Object->IsSection &&
+         !Object->IsBoundaryGuess && Object->Origin == NameOrigin::Stated &&
+         Object->Size >= 4 && Image.isDataAddress(Arg.ConstVal) &&
+         !isLinkedPerCpuOffset(Image, Arg.ConstVal) &&
+         !Image.functionHasBytePatch(F.Entry);
+}
 } // namespace
 
 bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
@@ -2263,9 +2288,9 @@ bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
          irqFlowHandler(Owner);
 }
 
-void bindX86LinuxVoidCalls(const BinaryImage &Image,
-                           llvm::ArrayRef<LowFunc> LowFunctions,
-                           llvm::MutableArrayRef<MedFunc> Functions) {
+void bindX86LinuxCallContracts(const BinaryImage &Image,
+                               llvm::ArrayRef<LowFunc> LowFunctions,
+                               llvm::MutableArrayRef<MedFunc> Functions) {
   if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||
       !isLinuxKernelTypeImage(Image))
     return;
@@ -2282,15 +2307,29 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
     std::optional<MedBlockIdIndex> Blocks;
     std::optional<VoidCallbackSites> Callbacks;
     for (MedCallInfo &CI : F.CallInfos) {
-      if (!CI.ArgumentsFromPrototype || CI.SourceCallHint ||
-          CI.SourceCalleeType || CI.VarArgFixedCount >= 0)
+      const bool Lock = isLockPointer(Image, F, CI);
+      const bool BindResult = CI.ArgumentsFromPrototype && !CI.SourceCallHint &&
+                              !CI.SourceCalleeType && CI.VarArgFixedCount < 0;
+      if (!Lock && !BindResult)
         continue;
       if (!Blocks)
         Blocks.emplace(F);
       const auto *B = Blocks->first(CI.BlockId);
       if (!B || CI.OpIdx < 0 || size_t(CI.OpIdx) >= B->Ops.size())
         continue;
-      const MedOp &Op = B->Ops[CI.OpIdx];
+      MedOp &Op = F.Blocks[B - F.Blocks.data()].Ops[CI.OpIdx];
+      if (Lock) {
+        // The signature-owned input and the recovered operand describe
+        // one occurrence. Do not repair a pre-existing disagreement.
+        if (Op.IntegerCallSignature) {
+          if (Op.NumInputs != 2 || Op.Inputs[1] != CI.Args.front())
+            continue;
+          Op.Inputs[1].Provenance = ConstantAddressProvenance::DataAddress;
+        }
+        CI.Args.front().Provenance = ConstantAddressProvenance::DataAddress;
+      }
+      if (!BindResult)
+        continue;
       if (Op.Output.Size || !Op.IntegerCallSignature ||
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)
@@ -2300,14 +2339,16 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
                                 F.Name == "event_triggers_post_call";
       const bool Member = Image.Arch == Arch::X86 && CI.IsIndirect &&
                           X86LinuxCalls::i386MemberCaller(F.Name);
+      const bool Single = Image.Arch == Arch::X86 && CI.IsIndirect &&
+                          CI.Args.size() == 1 && !Member;
       if (CI.IsIndirect && !Op.Inputs[0].isConst() &&
           (Image.Arch == Arch::X64 || CI.Args.size() == 2 || TraceTrigger ||
-           Member)) {
+           Member || Single)) {
         // The argument signature deliberately carries no result evidence.
         // Recheck the original occurrence, not the renamed SSA target.
         if (!Slots)
           Slots = x86LinuxCalls(Image);
-        if ((!TraceTrigger && !Member && !Slots->Callbacks &&
+        if ((!TraceTrigger && !Member && !Single && !Slots->Callbacks &&
              Slots->ApicMethods.empty()) ||
             Op.OriginSeq < 0 || CI.Args.size() + 1 != Op.NumInputs)
           continue;
@@ -2322,9 +2363,11 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
         auto It = Callbacks->find({Op.Addr, Op.OriginSeq});
         if (It != Callbacks->end() && It->second == *Op.IntegerCallSignature)
           CI.SourceCalleeType = x86LinuxVoidType(It->second);
-        continue;
+        // The in-place sibling of a stack transfer has a separate proof.
+        if (!Single || CI.SourceCalleeType)
+          continue;
       }
-      if (CI.IsIndirect && Image.Arch == Arch::X64 && Op.Inputs[0].isConst()) {
+      if (CI.IsIndirect && Op.Inputs[0].isConst()) {
         if (!Slots)
           Slots = x86LinuxCalls(Image);
         if (auto ABI = Slots->slotCallback(Image, Op.Inputs[0].ConstVal);
@@ -3561,6 +3604,8 @@ X86LinuxCalls::hyperVPageCall(const BinaryImage &Image, const LowFunc &Func,
 
 std::optional<X86LinuxCall>
 X86LinuxCalls::slotCallback(const BinaryImage &Image, va_t Slot) const {
+  if (Fib6FlushSlot != InvalidVA && Slot == Fib6FlushSlot)
+    return registers({RAX}, std::nullopt, Volatile);
   if (!Callbacks || Slot % 8)
     return std::nullopt;
   std::call_once(Callbacks->Once, [&] { Callbacks->initialize(Image); });
@@ -3802,6 +3847,20 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    // A null check commonly splits the global load and its retpoline.
+    // Require every reaching value of the target register to be the
+    // slot load, not a dereference through the pointed-to object.
+    if (Fib6FlushSlot != InvalidVA && Target.isReg() && Target.Offset != RAX &&
+        Target.Size == 4 && !Image.functionHasBytePatch(Func.Entry) &&
+        (!MayBindSlot || MayBindSlot(Fib6FlushSlot))) {
+      const auto IsFlush = [&](const CallbackPath &Path) {
+        return !Path.Definition && Path.Offsets.empty() &&
+               Path.Value.isConst() && Path.Value.Offset == Fib6FlushSlot;
+      };
+      if (visitCallbackRoots(Image, *this, Func, Block, Index, Target, Work,
+                             /*GlobalRoot=*/true, IsFlush, &Unchanged))
+        return slotCallback(Image, Fib6FlushSlot);
+    }
     if (Func.Name == "rt_mutex_setprio" && !Image.IsRelocatable &&
         Target.isReg() && Target.Offset != RAX &&
         helperName(Image, Func.Entry) == Func.Name &&
@@ -4146,6 +4205,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   ParavirtIndex PV;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
   const Symbol *Platform = nullptr;
+  bool SawFlushSlot = false;
   va_t Range = InvalidVA;
   SelectedSymbols Selected;
   for (const auto &S : Image.Symbols) {
@@ -4163,6 +4223,17 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
         Default = &S;
       else if (S.Name == "x86_platform")
         Platform = &S;
+      else if (S.Name == "__fib6_flush_trees") {
+        // net/ipv6/addrconf_core.c: void (*)(struct net *). The slot
+        // can be null at link time; neither its contents nor its callers'
+        // names are part of the contract.
+        const bool Valid = !SawFlushSlot && S.Size == 4 && !(S.Addr % 4) &&
+                           Image.LoadsAtLinkAddress && !Image.IsRelocatable &&
+                           Image.isDataAddress(S.Addr) &&
+                           !Image.hasBytePatchIn(S.Addr, 4);
+        Calls->Fib6FlushSlot = Valid ? S.Addr : InvalidVA;
+        SawFlushSlot = true;
+      }
       // asm/mshyperv.h: control, input and output addresses are pairs.
       // clocksource.read is the first field and takes the source itself.
       if (S.Size == 4 && S.Name == "hv_hypercall_pg" &&

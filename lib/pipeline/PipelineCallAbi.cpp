@@ -3459,7 +3459,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
   // Leaving selected calls open until an emitter runs makes local frame
   // spills look like observing operands to source preparation.
   matchCallsToCalleeSignatures(Img, Result);
-  bindX86LinuxVoidCalls(Img, Result.LowFuncs, Result.MedFuncs);
+  bindX86LinuxCallContracts(Img, Result.LowFuncs, Result.MedFuncs);
 
   if (!SourceParameterReads)
     return;

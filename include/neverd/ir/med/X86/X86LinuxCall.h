@@ -157,6 +157,8 @@ struct X86LinuxCalls {
   // i386 regparm widths by member offset, only where the linked
   // sched_class implementations agree on the actual method.
   llvm::DenseMap<uint32_t, unsigned> SchedulerMethods;
+  // A linked function-pointer variable, not the current value of its link.
+  va_t Fib6FlushSlot = InvalidVA;
   // A caller-specific member proof can apply to both CALL *reg and a
   // retpoline even in kernels without an APIC method table.
   static bool i386MemberCaller(llvm::StringRef Owner);
@@ -212,10 +214,10 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op);
 /// The register widths of a verified void contract own its C declaration.
 TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
-/// Publish proved void results after the last call-operand recovery.
-void bindX86LinuxVoidCalls(const BinaryImage &Image,
-                           llvm::ArrayRef<LowFunc> LowFunctions,
-                           llvm::MutableArrayRef<MedFunc> Functions);
+/// Publish proved pointer arguments and void results after final ABI recovery.
+void bindX86LinuxCallContracts(const BinaryImage &Image,
+                               llvm::ArrayRef<LowFunc> LowFunctions,
+                               llvm::MutableArrayRef<MedFunc> Functions);
 
 /// Bind only the machine inputs of a proved Linux exchange. Unknown protocols
 /// retain every implicit input. The original native effect stays in the IR.
