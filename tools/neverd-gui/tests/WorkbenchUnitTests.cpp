@@ -1985,7 +1985,7 @@ private slots:
     } cases[] = {{"open", "IconFolder"},
                  {"folder", "IconFolder"},
                  {"folder_new", "IconFolder"},
-                 {"patch", "IconTransform"},
+                 {"patch", "IconEdit"},
                  {"back", "IconNavigation"},
                  {"forward", "IconNavigation"},
                  {"jump", "IconNavigation"},
@@ -1994,7 +1994,7 @@ private slots:
                  {"functions", "IconList"},
                  {"function_thunk", "IconList"},
                  {"segments", "IconLibrary"},
-                 {"patch_nop", "IconSearch"},
+                 {"patch_nop", "IconLibrary"},
                  {"patch_assemble", "IconNavigation"},
                  {"patch_revert", "IconEdit"},
                  {"hex", "IconLibrary"},
@@ -2077,7 +2077,7 @@ private slots:
                  {"extensions", "Library", "Library"},
                  {"bookmark", "Edit", "Edit"},
                  {"search_text", "Search", "Search"},
-                 {"patched_bytes", "Transform", "Transform"}};
+                 {"patched_bytes", "List", "List"}};
     for (const auto &[name, commandTone, rowTone] : cases) {
       const auto command = icon(QLatin1String(name));
       const auto row = rowIcon(QLatin1String(name));

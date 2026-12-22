@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.94"
+  version: "1.95"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish folders from Save and warnings. Compare live toolbars, menus, pickers and trees; show expansion by shape, not by changing hue."
+  changelog: "Check Functions divider drags, refine the command palette and Harness view icons, and use soft fills for fields and secondary actions."
 ---
 # Qt UI Design
 
@@ -32,9 +32,18 @@ Compare Quick Start with a full history, an empty one and a missing file.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.
-Widen Functions, open another disassembly and close the first. Check where
+Drag the first Functions divider both ways, then narrow and widen the pane.
+Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
+In the Harness add-view menu, move the highlight through all seven icons.
+Compare the same glyph in a regular menu before changing a shared default.
 Resize the command center with a long filename and a reassigned shortcut.
+Check the opening group for repeated warm icons. Keep search lighter
+than the command panel. Compare a single key with a chord and check the
+last row and the empty state.
+Focus Output at full width. In Harness compare the Files rail with the
+stacked picker and query in Evidence. Check Show source and compact Cancel
+with the pointer and Tab. Reserve outlines for keyboard focus and high contrast.
 In both command lists, page through filtered results without stealing the
 typing caret. Verify empty results and both writing directions.
 

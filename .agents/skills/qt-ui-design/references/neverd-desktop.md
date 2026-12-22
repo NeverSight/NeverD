@@ -54,10 +54,11 @@ states").
 | `ButtonSecondaryText`, `ButtonBorder` | `#E4E4E5`, `#49494B` | `#3B3B3B`, `#C8CED3` | Standalone secondary button label and hairline; no fill at rest |
 | `ButtonHover`, `ButtonPressed` | `#39393A`, `#303031` | `#E5E5E7`, `#D8D8DB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
-| `Input` | `#303031` | `#FFFFFF` | Output command line and progress track |
+| `Input` | `#303031` | `#FFFFFF` | Resting Output command line and progress track |
+| `CommandInputActive` | `#363638` | `#FFFFFF` | Focused Output command line and search fields; use `InputBorder` for the edge |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
 | `TextField` | `#1C1C1D` | `#FFFFFF` | Typing surface, unchanged under focus |
-| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#606063`, `#858688` | `#C4C9CE`, `#7F8389`, `#646669` | Form field edges at rest, hovered and focused |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#79797A` | `#C4C9CE`, `#A1A5AA`, `#797B7E` | Form edges at rest, under the pointer and on keyboard entry |
 | `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
@@ -556,7 +557,20 @@ and do not collapse an open report on refresh.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
 context menus. The menu bar marks an open menu with `MenuBarSelection`.
-The command palette is a searchable list, not a menu. Let it inherit
+Only the Harness add-view menu keeps destination colors while highlighted.
+Use the same folder, navigation, list, settings, library, edit and transform
+roles on the seven glyphs. In high contrast, let selection own the foreground.
+Leave labels, disabled items, checkmarks and other menus on the menu roles.
+
+Review the opening command sequence as a group. Give patch edits the same
+mint as other edits, pause glyphs cyan, code blue and the change list jade.
+Use `IconSet.def` tone overrides so menus, shortcut help and the palette
+agree without recoloring the folder or every transform.
+
+The command palette is a searchable list, not a menu. Use `Input` and
+`CommandInputActive` for search, not the recessed `TextField`. Its fill
+should be lighter than the window in both standard themes. Keep the results
+and footer on one window surface. Inset the rounded rows and let them inherit
 `ListSelection` from the view style. The selected shortcut takes the same
 `ListSelectionText` as its command. Check both the initial result and
 the next row after pressing Down in the list. Quick Start's recent files
@@ -835,9 +849,11 @@ rules below do, not from taste.
   over the button as well as setting `WA_UnderMouse`; see
   `AppearanceTests::secondaryButtonsRestOnTheWindow`.
 - Frame keyboard focus around the whole control in the `Focus` color. Input
-  fields change their own edge to `FieldFocus` instead of adding a frame.
-  Use a neutral edge, not an accent stripe, in standard themes. Verify
-  3:1 against the input and preserve high-contrast focus colors.
+  fields in forms use `FieldFocus` on Tab, Backtab and shortcut entry.
+  Keep the softer `FieldHover` on pointer focus. Search fields use their
+  lens as a cue. Verify 3:1 against the input for keyboard entry in forms.
+  See the command palette and Output below
+  for their quieter focus cues. Preserve high-contrast focus colors.
   `WorkbenchStyle` draws `PE_FrameFocusRect` as that frame: a
   button's face, a check box's or radio button's box with its label, a tab,
   a dock's tab. A push button keeps a line of the surface it stands on between
@@ -1144,6 +1160,11 @@ Commands and forms:
   last column takes what room is left. Cross references gave the type of a
   reference, one letter, the 24 digits of `Text`, and the address after it
   ended in an ellipsis; the type takes `Letter`, 3 digits.
+- In **Functions**, fill the spare width with the name until the user
+  drags its divider. Keep the first section interactive: Qt's Stretch
+  mode removes its resize grip. Drag left and right, sort, narrow the
+  dock to the name alone and widen it again. The chosen width should
+  return without changing the adjacent column's width.
 - In **Strings**, **String references** and **Computed strings**, the last
   column is the reason to open the list. Fit the other columns around the
   literal, as Functions does around its name. A stretched last section
@@ -1243,8 +1264,10 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   from its eight sections, not the width of the function list.
 - In the command palette and Shortcuts, page through visible results
   without moving the text caret. Up and Down wrap in the palette. Leave
-  modified selection keys to the field. Keep native key labels compact,
-  non-interactive and distinct from a button. Drop the key before eliding
+  modified selection keys to the field. Use the search lens to signal focus
+  without a bright inner frame. Preserve the focus outline in high contrast.
+  Fit keycaps to the font: a single key is at least as wide as it is tall.
+  Keep them non-interactive and distinct from a button. Drop the key before eliding
   a command name in the palette; keep the key column in shortcut help.
   Polish the view before it can cache the first row. Open on whole rows,
   including at large type. Compare the row height before the first query,
@@ -1296,8 +1319,10 @@ replacement and deletion with Cancel as the default.
 ### Output and the bottom status bar
 
 - Keep the command line one row wide and inset it from the pane. Its fill is
-  enough at rest; keep the focus outline and the high-contrast outline. The
-  terminal and **NeverD** open command help; **Clear output** belongs at the
+  enough at rest. On focus lift the dark fill, retain white paper in Light+
+  and use the quiet `InputBorder`, not the brighter form focus perimeter.
+  Keep the full outline in high contrast. The terminal and **NeverD**
+  open command help; **Clear output** belongs at the
   opposite end. Neither command changes the draft or history.
 - Keep ordinary text in the code font, echoed commands in the navigation
   tone and diagnostics in the warning and error tones. Put the triangle or
@@ -2940,13 +2965,16 @@ dense tool window; a window that holds a conversation takes these instead
   both the UI point size and its own explicit pixel size.
 - Keep `Focus` available to navigation and selection. A saturated ring
   around an entire 736 px prompt competes with the text. Use the same
-  `ComposerSurface` for the main and side drafts. Keep an opaque neutral
-  outline at rest and in use. A translucent edge over a changing fill
+  `ComposerSurface` for the main and side drafts. Match the perimeter
+  to the resting fill in both. A translucent edge over a changing fill
   can still flash. Use the same neutral paper lift and caret on pointer,
   Tab, Backtab and shortcut focus. Do not add an underline or turn one
   edge into a focus strip. Let short fields lift a little more than chat
-  drafts so the destination is clear among similar fields. Reuse
-  `InputSurface` for multiline forms, pickers and search. In both
+  drafts so the destination is clear among similar fields. Match `fieldLine`
+  to the resting `fieldPaper`, not to the surrounding rail. Compare the
+  object picker and query together: the paper must separate from the panel
+  without two bright rectangles. Leave the outside edge still on focus.
+  Reuse `InputSurface` for multiline forms, pickers and search. In both
   high-contrast themes keep a full two-pixel ink outline without moving
   text. Sample opposite edges at actual scale. Check both chats, a
   selection, project name, model picker and settings search. Focus beats
@@ -3060,8 +3088,10 @@ dense tool window; a window that holds a conversation takes these instead
   if the row still cannot fit, move the model and effort together with
   Send. Never middle-elide a translated command that already ends in an
   ellipsis. Check widths on both sides of the wrap point.
-  Send (both panes) and Save reverse ink and paper. Ordinary buttons, including Cancel paired
-  with Save, have a fine edge. Standalone row tools stay flat until hovered.
+  Send (both panes) and Save reverse ink and paper. Secondary text actions
+  such as Show source and compact Cancel use a neutral fill without an
+  outline at rest or on mouse interaction. Keep a visible keyboard ring
+  and explicit high-contrast edges. Standalone row tools stay flat until hovered.
   Check the icon on each face, not just its fill. Hover and press progress in the same
   direction; disabled actions must not look like hovered ones. In both
   contrast themes keep dedicated face, outline, check and focus roles.

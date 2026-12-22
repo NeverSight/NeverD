@@ -888,20 +888,54 @@ ApplicationWindow {
         ThemedSeparator {}
         ThemedMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
     }
+    component ViewMenuItem: ThemedMenuItem {
+        objectName: "sideView-" + glyph
+        highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
+    }
     ThemedMenu {
         id: viewMenu
-        ThemedMenuItem {
+        ViewMenuItem {
             objectName: "openProjectFilesView"
             glyph: "folder"
             text: qsTr("Project files")
             onTriggered: window.openSide("files", "")
         }
-        ThemedMenuItem { glyph: "comment"; text: qsTr("Side chat"); onTriggered: window.openSide("chat", "") }
-        ThemedMenuItem { glyph: "sync"; text: qsTr("Analysis progress"); onTriggered: window.openSide("progress", backend.selectedObjectId) }
-        ThemedMenuItem { glyph: "outline"; text: qsTr("Research log"); onTriggered: window.openSide("research", "") }
-        ThemedMenuItem { glyph: "link"; text: qsTr("Function evidence"); onTriggered: window.openSide("evidence", backend.selectedObjectId) }
-        ThemedMenuItem { glyph: "review"; text: qsTr("Change review"); onTriggered: window.openSide("review", "") }
-        ThemedMenuItem { glyph: "bookmark"; text: qsTr("Object memory"); onTriggered: window.openSide("memory", backend.selectedObjectId) }
+        ViewMenuItem {
+            glyph: "comment"
+            ink: Theme.activityInk
+            text: qsTr("Side chat")
+            onTriggered: window.openSide("chat", "")
+        }
+        ViewMenuItem {
+            glyph: "sync"
+            ink: Theme.resultInk
+            text: qsTr("Analysis progress")
+            onTriggered: window.openSide("progress", backend.selectedObjectId)
+        }
+        ViewMenuItem {
+            glyph: "outline"
+            ink: Theme.chrome("IconSettings")
+            text: qsTr("Research log")
+            onTriggered: window.openSide("research", "")
+        }
+        ViewMenuItem {
+            glyph: "link"
+            ink: Theme.chrome("IconLibrary")
+            text: qsTr("Function evidence")
+            onTriggered: window.openSide("evidence", backend.selectedObjectId)
+        }
+        ViewMenuItem {
+            glyph: "review"
+            ink: Theme.chrome("IconEdit")
+            text: qsTr("Change review")
+            onTriggered: window.openSide("review", "")
+        }
+        ViewMenuItem {
+            glyph: "bookmark"
+            ink: Theme.draftInk
+            text: qsTr("Object memory")
+            onTriggered: window.openSide("memory", backend.selectedObjectId)
+        }
     }
 
     PathDialog {

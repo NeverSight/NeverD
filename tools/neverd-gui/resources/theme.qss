@@ -10,10 +10,12 @@
    strength.  Their rules keep the box model: a border of the same width that
    is transparent, or native where Qt then hands the box to the style. */
 QMainWindow, QDialog { background: ${Window}; }
-QDialog#commandPalette { border: 1px solid transparent; }
+QDialog#commandPalette { background: transparent; border: 1px solid transparent; }
+QDialog#commandPalette QListWidget { background: ${Window}; }
 /* Give native shortcut glyphs headroom, including at larger UI fonts. */
-QDialog#commandPalette QListWidget::item, QTreeWidget#shortcutsList::item { padding: 3px 0; }
-QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 5px 4px; }
+QDialog#commandPalette QListWidget::item { border-radius: 5px; padding: 5px 6px; }
+QTreeWidget#shortcutsList::item { padding: 3px 0; }
+QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 6px 7px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }
@@ -94,6 +96,7 @@ QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); w
    color's outline while it has focus, and a faint plate while it cannot take
    input, as Windows 11 keeps one under a disabled text box or combo box.  A
    text edit that only shows text keeps the rule's fill and its corners. */
+QLineEdit#outputCommand { padding: 3px 8px; }
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
 /* Leave the command row breathing room without reducing the visible log. */
@@ -207,5 +210,5 @@ QLabel#quickStartVersion { color: ${QuickStartMetadataText}; }
 QLabel#quickStartSection { color: ${QuickStartTitle}; }
 QPushButton#quickStartAction, QPushButton#quickStartAction:default { background: transparent; border: none; padding: 0; }
 QListWidget#quickStartRecent { background: transparent; border: none; outline: none; }
-QScrollBar#quickStartScrollBar:vertical { width: 10px; }
-QScrollBar#quickStartScrollBar::handle:vertical { border-radius: 3px; margin: 2px; min-height: 32px; }
+QDialog#commandPalette QScrollBar:vertical, QScrollBar#quickStartScrollBar:vertical { width: 10px; }
+QDialog#commandPalette QScrollBar::handle:vertical, QScrollBar#quickStartScrollBar::handle:vertical { border-radius: 3px; margin: 2px; min-height: 32px; }

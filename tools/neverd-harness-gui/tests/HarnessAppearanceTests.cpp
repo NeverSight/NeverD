@@ -6345,6 +6345,23 @@ private:
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(find("openProjectFilesView"));
       QVERIFY(!window->property("sideOpen").toBool());
+      // Only the add-view menu keeps its destination colors when highlighted.
+      constexpr std::pair<const char *, const char *> views[] = {
+          {"openProjectFilesView", "IconFolder"},
+          {"sideView-comment", "IconNavigation"},
+          {"sideView-sync", "IconList"},
+          {"sideView-outline", "IconSettings"},
+          {"sideView-link", "IconLibrary"},
+          {"sideView-review", "IconEdit"},
+          {"sideView-bookmark", "IconTransform"}};
+      for (const auto &[name, role] : views) {
+        auto *entry = find(name);
+        QVERIFY2(entry, name);
+        const auto ink = appearance.chromeColor(role, appearance.themeMode());
+        QCOMPARE(entry->property("ink").value<QColor>(), ink);
+        if (!appearance.highContrast())
+          QCOMPARE(entry->property("highlightedInk").value<QColor>(), ink);
+      }
       QTest::keyClick(window, Qt::Key_Escape);
       window->resize(800, 560);
       auto prefs = appearance.preferences();
@@ -7175,8 +7192,9 @@ Icon {
       QVERIFY(color("pickerEdge").lightness() <= popup.lightness());
       QCOMPARE(color("menuSelection"), color("pickerRow"));
       QVERIFY(color("pickerRow") != popup && neutral(color("pickerRow")));
-      QVERIFY(neutral(color("fieldLine")));
+      QCOMPARE(color("fieldLine"), color("fieldPaper"));
       QVERIFY(neutral(color("fieldPaper")));
+      QVERIFY(color("fieldPaper") != color("navigationSurface"));
       QVERIFY(color("fieldActive").red() > color("fieldPaper").red());
       // Large fills must not pick up the hue of the activity icon.
       for (const char *role :
@@ -7329,6 +7347,7 @@ Column {
         ActionButton { objectName: "cancel"; compactFace: true; text: "Cancel" }
         ActionButton { objectName: "save"; compactFace: true; primary: true; text: "Save" }
     }
+    ActionButton { objectName: "source"; text: "Show source" }
     // Model a tall fallback line even on hosts without the bundled Arabic font.
     ActionButton { objectName: "tall"; compactFace: true; text: "إلغاء"; font.pixelSize: 36 }
 }
@@ -7388,14 +7407,19 @@ Column {
         QCOMPARE(edge(), focus);
         panel->forceActiveFocus();
       }
-      for (const auto *name : {"cancel", "save"}) {
+      for (const auto *name : {"source", "cancel", "save"}) {
         auto *button = panel->findChild<QQuickItem *>(name);
         QVERIFY(button);
         auto *face = button->property("background").value<QQuickItem *>();
         QVERIFY(face);
+        const auto borderWidth = [&] {
+          return QQmlProperty(face, "border.width").read().toInt();
+        };
+        const int idleWidth = appearance.highContrast() ? 1 : 0;
+        QCOMPARE(borderWidth(), idleWidth);
         button->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(button->property("visualFocus").toBool());
-        QCOMPARE(QQmlProperty(face, "border.width").read().toInt(), 1);
+        QCOMPARE(borderWidth(), 1);
         const auto ring =
             QQmlProperty(face, "border.color").read().value<QColor>();
         if (appearance.highContrast()) {
@@ -7409,6 +7433,8 @@ Column {
         panel->forceActiveFocus();
         button->forceActiveFocus(Qt::MouseFocusReason);
         QTRY_VERIFY(!button->property("visualFocus").toBool());
+        QCOMPARE(borderWidth(), idleWidth);
+        panel->forceActiveFocus();
       }
     }
     // A fallback script can have a taller line box than the Latin UI font.

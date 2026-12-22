@@ -197,6 +197,8 @@ NEVERD_CHROME_COLOR(SecondaryText, "#656C73", "#A1A7AE", "#B2292929",
                     "#B2FFFFFF")
 // Keep the Output command line and progress track independent of selectors.
 NEVERD_CHROME_COLOR(Input, "#FFFFFF", "#303031", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(CommandInputActive, "#FFFFFF", "#363638", "#FFFFFF",
+                    "#000000")
 // VS Code input.background for Harness fields. The workbench command line
 // and the quieter TextField and ChoiceField pairing keep their own roles.
 NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
@@ -206,8 +208,8 @@ NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#1C1C1D", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(FieldHover, "#7F8389", "#606063", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(FieldFocus, "#646669", "#858688", "#006BBD", "#F38518")
+NEVERD_CHROME_COLOR(FieldHover, "#A1A5AA", "#515154", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(FieldFocus, "#797B7E", "#79797A", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
 // button gray at 40%, as Visual Studio Code fades a disabled button whole and

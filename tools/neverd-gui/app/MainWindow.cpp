@@ -5701,12 +5701,16 @@ void MainWindow::showCommandPalette() {
   auto *dialog =
       new CommandPaletteDialog(owner, Qt::Popup | Qt::FramelessWindowHint);
   dialog->setObjectName(QStringLiteral("commandPalette"));
+  dialog->setAttribute(Qt::WA_TranslucentBackground);
   dialog->setWindowTitle(tr("Command palette"));
   const QSize size = ::neverd::limits::gui_config::kCommandPaletteSize;
   dialog->resize(center ? std::max(size.width(), center->width())
                         : size.width(),
                  size.height());
   auto *layout = new QVBoxLayout(dialog);
+  constexpr int inset =
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+  layout->setContentsMargins(inset, inset, inset, inset);
   auto *filter = makeFilterEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
@@ -5720,6 +5724,7 @@ void MainWindow::showCommandPalette() {
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   auto *footer = new QHBoxLayout;
+  footer->setContentsMargins(inset, 0, inset, 0);
   auto *description = new ElidedLabel(dialog);
   description->setObjectName(QStringLiteral("commandDescription"));
   description->setProperty("statusLine", true);

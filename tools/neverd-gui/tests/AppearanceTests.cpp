@@ -40,6 +40,7 @@
 #include "Theme.h"
 #include "TitleBar.h"
 #include "WindowFrame.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractButton>
 #include <QAbstractFileIconProvider>
@@ -58,6 +59,7 @@
 #include <QFontInfo>
 #include <QGlyphRun>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QHoverEvent>
 #include <QImage>
@@ -69,6 +71,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QListWidget>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1456,6 +1459,8 @@ private slots:
     editable->setEditable(true);
     auto *spin = new QSpinBox;
     auto *notes = new QPlainTextEdit;
+    auto *search = makeFilterEdit(&window);
+    layout->addWidget(search);
     layout->addWidget(field);
     layout->addWidget(choice);
     layout->addWidget(editable);
@@ -1510,6 +1515,23 @@ private slots:
     QTRY_VERIFY(notes->hasFocus());
     QCOMPARE(color(notes, 0), theme.chrome("FieldFocus"));
     QCOMPARE(color(notes, 3), input);
+    field->setFocus(Qt::MouseFocusReason);
+    QTRY_VERIFY(field->hasFocus());
+    QCOMPARE(color(field, 0),
+             theme.highContrast() ? theme.chrome("FieldFocus") : hoverEdge);
+    search->setFocus(Qt::ShortcutFocusReason);
+    QTRY_VERIFY(search->hasFocus());
+    QCOMPARE(color(search, 0),
+             theme.chrome(theme.highContrast() ? "FieldFocus" : "InputBorder"));
+    if (!theme.highContrast()) {
+      const auto fill = color(search, 3);
+      QCOMPARE(fill, theme.chrome("CommandInputActive"));
+      QVERIFY(luminance(fill) > luminance(surface));
+      QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
+    }
+    field->setFocus(Qt::BacktabFocusReason);
+    QTRY_VERIFY(field->hasFocus());
+    QCOMPARE(color(field, 0), theme.chrome("FieldFocus"));
     for (const auto &fill : {input, color(choice, 3)}) {
       QVERIFY(fill != theme.chrome("ListSelection"));
       QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
@@ -2112,6 +2134,82 @@ private slots:
     dialog.hide();
     dialog.show();
     QCOMPARE(places->width(), chosen);
+  }
+
+  void commandPickerUsesOneSurface_data() { addControlThemes(); }
+  void commandPickerUsesOneSurface() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+
+    QDialog popup(nullptr, Qt::Popup | Qt::FramelessWindowHint);
+    popup.setObjectName("commandPalette");
+    QListWidget list(&popup);
+    list.resize(300, 110);
+    list.addItem("Open");
+    list.setCurrentRow(0);
+    list.ensurePolished();
+    const auto row = list.visualItemRect(list.item(0));
+    const auto paper = theme.chrome("Window");
+    const auto frame = list.viewport()->grab().toImage();
+    const auto at = [&](QPoint p) {
+      return frame.pixelColor(p * frame.devicePixelRatio());
+    };
+    QCOMPARE(at(QPoint(row.center().x(), row.bottom() + 5)), paper);
+    if (!theme.highContrast()) {
+      QCOMPARE(at(row.center()), theme.chrome("ListSelection"));
+      QCOMPARE(at(row.topLeft()), paper);
+    }
+    const auto single = keyHintSize(list.fontMetrics(), "J");
+    QVERIFY(single.width() >= single.height());
+    const auto chord = keyHintSize(list.fontMetrics(), "Ctrl+Shift+P");
+    QCOMPARE(chord.height(), single.height());
+    QVERIFY(chord.width() > single.width());
+  }
+
+  void outputCommandFocusStaysQuiet_data() { addControlThemes(); }
+
+  void outputCommandFocusStaysQuiet() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    QWidget row;
+    auto *layout = new QHBoxLayout(&row);
+    auto *other = new QLineEdit;
+    auto *command = new QLineEdit;
+    command->setObjectName("outputCommand");
+    layout->addWidget(other);
+    layout->addWidget(command, 1);
+    row.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&row));
+    other->setFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(other->hasFocus());
+    const auto bounds = command->geometry();
+    const auto color = [command](int y) {
+      const auto image = command->grab().toImage();
+      return image.pixelColor(image.width() / 2,
+                              qRound(y * image.devicePixelRatio()));
+    };
+    if (!theme.highContrast())
+      QCOMPARE(color(0), theme.chrome("Input"));
+    command->setFocus(Qt::ShortcutFocusReason);
+    QTRY_VERIFY(command->hasFocus());
+    QCOMPARE(command->geometry(), bounds);
+    if (theme.highContrast()) {
+      QCOMPARE(color(0), theme.chrome("FieldFocus"));
+    } else {
+      const auto fill = color(3);
+      QCOMPARE(color(0), theme.chrome("InputBorder"));
+      QVERIFY(contrast(color(0), fill) < 2.0);
+      QVERIFY(contrast(theme.chrome("PlaceholderText"), fill) >= 4.5);
+      if (theme.dark())
+        QVERIFY(luminance(fill) > luminance(theme.chrome("Input")));
+    }
   }
 
   void listRowsUseSmallIconsByDefault() {
@@ -3412,6 +3510,48 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&names));
     for (int column = 0; column < names.model().columnCount(); ++column)
       QVERIFY(!names.table()->header()->isSectionHidden(column));
+  }
+
+  void functionNameDividerFollowsTheMouse() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    ChooserView list(session, space, ChooserKind::Functions);
+    list.model().setLocalRows(functionRows(60));
+    list.resize(1200, 400);
+    list.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&list));
+    auto *header = list.table()->header();
+    auto *grip = header->viewport();
+    QVERIFY(!header->isSectionHidden(1));
+    const int initial = header->sectionSize(0);
+    const int segment = header->sectionSize(1);
+    const auto drag = [&](int delta) {
+      const QPoint from(header->sectionViewportPosition(0) +
+                            header->sectionSize(0) - 1,
+                        grip->height() / 2);
+      const QPoint to = from + QPoint(delta, 0);
+      QTest::mouseMove(grip, from);
+      QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, from);
+      QTest::mouseMove(grip, to);
+      QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, to);
+      QCoreApplication::processEvents();
+    };
+    drag(-80);
+    QCOMPARE(header->sectionSize(0), initial - 80);
+    drag(120);
+    QCOMPARE(header->sectionSize(0), initial + 40);
+    drag(-80);
+    QCOMPARE(header->sectionSize(0), initial - 40);
+    QCOMPARE(header->sectionSize(1), segment);
+    header->setSortIndicator(3, Qt::AscendingOrder);
+    QCOMPARE(header->sectionSize(0), initial - 40);
+    list.resize(nameOnlyWidth(list), 400);
+    QCoreApplication::processEvents();
+    QCOMPARE(header->sectionSize(0), list.table()->viewport()->width());
+    list.resize(1200, 400);
+    QCoreApplication::processEvents();
+    QCOMPARE(header->sectionSize(0), initial - 40);
+    QCOMPARE(header->sectionSize(1), segment);
   }
 
   void aListOfFunctionsKeepsTheColumnItIsSortedBy() {

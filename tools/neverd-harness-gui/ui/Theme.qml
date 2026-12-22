@@ -133,12 +133,12 @@ QtObject {
     readonly property color raised: chrome("ChatInput")
     // Keep the large draft on the same neutral scale as the conversation.
     // A small change of depth signals focus without recoloring the perimeter.
-    readonly property color composer: highContrast ? raised : light ? ink(0.027) : Qt.tint(raised, tint(content, 0.60))
+    readonly property color composer: highContrast ? raised : ink(light ? 0.088 : 0.056)
     readonly property color composerActive: graphite ? Qt.tint(raised, tint(content, 0.40)) : raised
-    // A short field among similar neighbours needs a larger step than a draft.
-    readonly property color fieldPaper: highContrast ? raised : light ? ink(0.055) : composer
+    // Separate stacked fields from the rail by their fill, not a bright rim.
+    readonly property color fieldPaper: highContrast ? raised : ink(light ? 0.105 : 0.076)
     readonly property color fieldActive: highContrast ? raised : light ? content : ink(0.117)
-    readonly property color draftLine: highContrast ? inputLine : ink(light ? 0.18 : 0.105)
+    readonly property color draftLine: highContrast ? inputLine : composer
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
@@ -180,10 +180,9 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color compactFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
-    // Flatten against the idle field once. A translucent edge over a changing
-    // fill would light up all four sides on focus.
-    readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, tint(emphasis, light ? 0.14 : 0.085))
+    readonly property color buttonFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
+    // Keep the resting paper at the perimeter even when the center lifts.
+    readonly property color fieldLine: highContrast ? inputLine : fieldPaper
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
@@ -239,9 +238,10 @@ QtObject {
     readonly property color primaryText: highContrast ? chrome("ButtonPrimaryText") : content
     readonly property color primaryDisabled: highContrast ? chrome("ButtonPrimaryDisabled") : tint(emphasis, 0.08)
     readonly property color primaryDisabledText: highContrast ? chrome("ButtonPrimaryDisabledText") : disabledText
-    readonly property color button: highContrast ? chrome("Button") : tint(emphasis, 0.035)
-    readonly property color buttonHover: highContrast ? chrome("ButtonHover") : hover
-    readonly property color buttonEdge: highContrast ? chrome("ButtonBorder") : tint(emphasis, 0.16)
+    // Secondary actions step from a soft face to hover, then pressed.
+    readonly property color button: highContrast ? chrome("Button") : hover
+    readonly property color buttonHover: highContrast ? chrome("ButtonHover") : tint(emphasis, 0.10)
+    readonly property color buttonEdge: highContrast ? chrome("ButtonBorder") : "transparent"
     readonly property color disabledEdge: highContrast ? chrome("ButtonPrimaryDisabledBorder") : "transparent"
     readonly property color buttonText: highContrast ? chrome("ButtonText") : text
     readonly property color controlDisabled: highContrast ? chrome("ControlDisabled") : tint(emphasis, 0.035)

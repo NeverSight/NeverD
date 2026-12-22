@@ -17,6 +17,7 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileSystemModel>
+#include <QFocusEvent>
 #include <QFontDialog>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -59,6 +60,10 @@ constexpr char FittedPlaces[] = "neverdFittedPlaces";
 constexpr char FittedColumns[] = "neverdFittedColumns";
 /// Marks a header whose columns keep their headings whole.
 constexpr char FittedHeadings[] = "neverdFittedHeadings";
+/// A filter has its own focus cue, the lens.
+constexpr char SearchField[] = "neverdSearchField";
+/// Remember keyboard entry while a popup temporarily takes focus.
+constexpr char KeyboardEntry[] = "neverdKeyboardEntry";
 /// The object names of the widgets whose boxes the theme style sheet names:
 /// the Quick Start dialog's actions, which paint themselves, the patch
 /// editor, the card a file's loading shows on, and the command palette.
@@ -370,7 +375,7 @@ DeviceBox disabledFace() {
 }
 
 /// Distinguish typing from choosing in a form. An editor or the Output
-/// command line takes an outline only on focus. A disabled editor shows
+/// command line takes an edge only on focus. A disabled editor shows
 /// no frame; other disabled fields keep a faint plate (disabledFace).
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
@@ -403,15 +408,27 @@ DeviceBox fieldFace(const QWidget &field) {
       face.border = chrome("FieldFocus");
     return face;
   }
-  const bool command = field.objectName() == QLatin1String("outputCommand") &&
-                       !Theme::instance().highContrast();
   const bool focus = field.hasFocus();
+  const bool command = field.objectName() == QLatin1String("outputCommand");
+  if (!Theme::instance().highContrast() &&
+      (command || field.property(SearchField).toBool())) {
+    // Command inputs sit above the panel. A shared lift and the search
+    // lens show focus without a bright frame or a recessed editor.
+    face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
+    face.fill = chrome(focus ? "CommandInputActive" : "Input");
+    face.border = chrome(focus ? "InputBorder" : "Border");
+    if (command && !focus)
+      face.borderWidth = 0;
+    return face;
+  }
   // Paint the outer box once, including for spin boxes and editable combos.
   const bool choice = combo && !combo->isEditable();
-  face.fill = chrome(command ? "Input" : choice ? "ChoiceField" : "TextField");
-  if (focus)
-    face.border = chrome("FieldFocus");
-  else if (editor || command)
+  face.fill = chrome(choice ? "ChoiceField" : "TextField");
+  if (focus) {
+    const bool ring = Theme::instance().highContrast() ||
+                      field.property(KeyboardEntry).toBool();
+    face.border = chrome(ring ? "FieldFocus" : "FieldHover");
+  } else if (editor)
     face.borderWidth = 0;
   else
     face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
@@ -556,9 +573,9 @@ std::optional<DeviceBox> faceOf(const QWidget &widget, QRect &bounds) {
   if (name == QLatin1String(LoadProgressCard))
     return DeviceBox{chrome("Menu"), chrome("Border"), 1, DeviceBox().edges,
                      config::kWorkbenchStyleCardRadius};
-  // The palette is a window; its own fill is the window's.
   if (name == QLatin1String(CommandPalette))
-    return DeviceBox{QColor(), chrome("MenuSeparator")};
+    return DeviceBox{chrome("Window"), chrome("Border"), 1, DeviceBox().edges,
+                     config::kWorkbenchStyleCardRadius};
   return std::nullopt;
 }
 
@@ -687,6 +704,7 @@ void insetSpinBoxText(QLineEdit &editor, const QAbstractSpinBox &box) {
 class FilterEdit final : public QLineEdit {
 public:
   explicit FilterEdit(QWidget *parent) : QLineEdit(parent) {
+    setProperty(SearchField, true);
     setClearButtonEnabled(true);
     reserveLens();
   }
@@ -703,8 +721,11 @@ protected:
     constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
     constexpr int lens = ::neverd::limits::gui_config::kTitleBarLensSize;
     QPainter painter(this);
+    const bool active = hasFocus() && !Theme::instance().highContrast();
+    const QColor ink = active ? chrome("IconSettings")
+                              : palette().color(QPalette::PlaceholderText);
     paintSearchLens(painter, isRightToLeft() ? width() - inset - lens : inset,
-                    height() / 2.0, palette().color(QPalette::PlaceholderText));
+                    height() / 2.0, ink);
   }
 
 private:
@@ -728,8 +749,9 @@ QRect iconButtonFaceRect(const QRect &target, int side) {
 
 QSize keyHintSize(const QFontMetrics &metrics, const QString &keys) {
   namespace config = ::neverd::limits::gui_config;
-  return {metrics.horizontalAdvance(keys) + 2 * config::kKeyHintInset,
-          metrics.height() + 2 * config::kKeyHintVerticalInset};
+  const int height = metrics.height() + 2 * config::kKeyHintVerticalInset;
+  const int width = metrics.horizontalAdvance(keys) + 2 * config::kKeyHintInset;
+  return {std::max(width, height), height};
 }
 
 void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
@@ -1462,6 +1484,17 @@ void WorkbenchStyle::unpolish(QApplication *application) {
 
 bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
   switch (event->type()) {
+  case QEvent::FocusIn: {
+    const auto reason = static_cast<QFocusEvent *>(event)->reason();
+    if (reason != Qt::PopupFocusReason &&
+        reason != Qt::ActiveWindowFocusReason && watched->isWidgetType() &&
+        isField(*static_cast<QWidget *>(watched)))
+      watched->setProperty(KeyboardEntry,
+                           reason == Qt::TabFocusReason ||
+                               reason == Qt::BacktabFocusReason ||
+                               reason == Qt::ShortcutFocusReason);
+    break;
+  }
   case QEvent::KeyPress:
     if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt) {
       heldByMenu_ = false;

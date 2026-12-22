@@ -5,7 +5,7 @@ import NeverD.Harness
 
 // Three button faces. A command with a glyph is a tool button: flat until
 // hovered, a quiet fill while it is on, and with a label also a row of a list.
-// Text commands have a fine edge unless quiet. Only the primary action
+// Text commands use a soft fill unless quiet. Only the primary action
 // reverses ink and paper, independent of its shape or location.
 ToolButton {
     id: control
@@ -108,17 +108,17 @@ ToolButton {
             enabled: !control.primary && !Theme.highContrast
             ColorAnimation { duration: 90 }
         }
-        border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
-                      || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
+        // Mouse feedback lives in the fill, not a second outline.
+        border.width: control.visualFocus || (Theme.highContrast
+                      && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
         // Composite the keyboard ring against the page, not the reversed
         // primary face. The two compact actions need the same visible edge.
-        border.color: control.visualFocus && control.compactPush ? Theme.compactFocus
+        border.color: control.visualFocus && control.push && control.labelled ? Theme.buttonFocus
                     : control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
                     : control.visualFocus ? Theme.focusBorder
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder
-                    : control.compactPush && Theme.graphite ? Theme.inputLine
                     : control.push ? Theme.buttonEdge : Theme.toolHoverBorder
     }
 }
