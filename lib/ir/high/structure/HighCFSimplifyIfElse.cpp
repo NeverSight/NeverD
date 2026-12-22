@@ -3514,6 +3514,13 @@ collectPredChainFromList(const std::vector<HighStmt> &Body, va_t Join,
   auto Inner = collectPredChain(Last, Join, LastCond);
   if (!Inner)
     return std::nullopt;
+  // A kept definition moves into the work, after every combined test.
+  // Even when the immediate guard is independent, a deeper guard or a
+  // skipped arm may still read that definition.
+  for (const MedVar &Dest : KeptDests)
+    if (exprUsesVar(Inner->Cond.get(), Dest) ||
+        stmtsUseVar(Inner->SkipPrefix, Dest))
+      return std::nullopt;
   // Only the chain's work receives the folded values. A deeper test, a kept
   // prefix or a skipped arm that reads one would name a value the fold no
   // longer computes; a skipped arm also runs where the value was never

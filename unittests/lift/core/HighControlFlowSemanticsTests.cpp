@@ -8912,6 +8912,92 @@ TEST(HighControlFlowSemantics, SkipOverWorkStaysOnTheOuterElsePath) {
   }
 }
 
+TEST(HighControlFlowSemantics, ScopedCopiesPreserveBothSharedExitValues) {
+  // Structuring duplicates a shared tail. Each arm has its own copy of
+  // the statement, but the expression graph is still shared.
+  auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, local(3), local(3));
+  auto Tail = result(0x1020, HighExpr::makeBinop(NdOp::INT_ADD, Sum, Sum));
+  auto Arm = [&](int Id, uint64_t Value) {
+    auto Copy = assign(0x1014, 3, 0);
+    Copy.Val = local(Id);
+    return std::vector<HighStmt>{assign(0x1010, Id, Value), Copy, Tail};
+  };
+  HighStmt Split;
+  Split.Kind = StmtKind::IfElse;
+  Split.Cond = local(0);
+  Split.Body = Arm(1, 9);
+  Split.ElseBody = Arm(2, 17);
+  HighFunc F;
+  F.Body = {Split};
+  scopedCopyPropagation(F.Body);
+  EXPECT_EQ(execute(F, 1), 36u);
+  EXPECT_EQ(execute(F, 0), 68u);
+  const auto &Args = F.Body.front().Body.back().RetVal->Operands;
+  EXPECT_EQ(Args[0], Args[1]);
+  EXPECT_EQ(Sum->Operands.front()->Var.Id, 3);
+}
+
+TEST(HighControlFlowSemantics, ScopedLoopAliasDoesNotRewriteAnOutsideCall) {
+  auto Reg = [](int Id) {
+    auto V = local(Id);
+    V->Var.Kind = MedVar::Reg;
+    V->Var.RegOff = x86reg::RAX;
+    return V;
+  };
+  auto Alias = assign(0x1010, 0, 0);
+  Alias.Dst = Reg(2);
+  Alias.Val = Reg(1);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall("observe", 0x2000, {Reg(2)});
+  HighStmt Loop;
+  Loop.Kind = StmtKind::While;
+  Loop.Cond = local(0);
+  Loop.Body = {Alias, Call};
+  std::vector<HighStmt> Body{Loop, Call};
+  eliminateLoopAliases(Body);
+  EXPECT_EQ(Body[0].Body.back().CallExpr->Operands.front()->Var.Id, 1);
+  EXPECT_EQ(Body[1].CallExpr->Operands.front()->Var.Id, 2);
+}
+
+TEST(HighControlFlowSemantics, PredicateChainLoadsBeforeTheDeeperTest) {
+  // The middle guard does not use the load, but a deeper guard and the
+  // work it selects both do. Moving the load into the work tests stale data.
+  HighStmt Last;
+  Last.Kind = StmtKind::If;
+  Last.Addr = 0x1010;
+  Last.Cond =
+      HighExpr::makeBinop(NdOp::INT_EQUAL, local(1), HighExpr::makeConst(2, 8));
+  Last.Body = {storeSlot(0x1014, local(1)), jump(0x1018, 0x1100)};
+  HighStmt Middle;
+  Middle.Kind = StmtKind::IfElse;
+  Middle.Addr = 0x100c;
+  Middle.Cond = HighExpr::makeBinop(NdOp::INT_NOTEQUAL, local(0),
+                                    HighExpr::makeConst(1, 8));
+  Middle.Body = {Last};
+  auto Skip = assign(0x101c, 4, 0);
+  Skip.Val = local(0);
+  Middle.ElseBody = {Skip};
+  auto Load = assign(0x1008, 1, 0);
+  Load.Val = loadSlot();
+  HighStmt Outer;
+  Outer.Kind = StmtKind::If;
+  Outer.Cond = local(0);
+  Outer.Addr = 0x1004;
+  Outer.Body = {Load, Middle};
+  HighFunc F;
+  F.Body = {storeSlot(0x0ff0, local(0)), assign(0x1000, 1, 0), Outer,
+            storeSlot(0x1020, HighExpr::makeConst(9, 8)),
+            result(0x1100, loadSlot())};
+  for (uint64_t X : {0, 1, 2, 3})
+    ASSERT_EQ(execute(F, X), X == 2 ? 2u : 9u);
+  structureIfElse(F, 10);
+  for (uint64_t X : {0, 1, 2, 3}) {
+    SCOPED_TRACE(X);
+    EXPECT_EQ(execute(F, X), X == 2 ? 2u : 9u);
+  }
+}
+
 TEST(HighControlFlowSemantics, PredicateChainKeepsItsPrefixPath) {
   // `*m = 0; w = 0; if (x != 0) { w = 5; if (x == 2) { *m = w + 1; goto J; } }
   // *m = w + 100; J: return *m;` When x != 0 fails the inner test, `w = 5`

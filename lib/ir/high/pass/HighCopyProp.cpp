@@ -820,6 +820,56 @@ bool foldCopiesIntoDefinitions(HighFunc &Func) {
 // Phase 6: Scope-aware copy propagation (outside loops)
 //===----------------------------------------------------------------------===//
 
+// Structuring can share a tail expression between different arms. Unlike a
+// function-wide substitution, a local alias is valid only under its own
+// reaching definitions. Rebuild just the changed paths, once per scope.
+static void rewriteScopedCopies(std::vector<HighStmt> &Body,
+                                VarKeyMap<ExprPtr> &Copies, bool Nested) {
+  filterStableCopyCandidates(Body, Copies);
+  if (Copies.empty())
+    return;
+  llvm::SmallDenseMap<const HighExpr *, ExprPtr, 8> Rewritten;
+  // A null result leaves the original node and its source identity intact.
+  const auto Replace = [&](auto &&Self, const ExprPtr &E) -> ExprPtr {
+    if (E->Kind == ExprKind::Var) {
+      const auto It = Copies.find(VK(E->Var));
+      if (It != Copies.end())
+        return It->second;
+    }
+    if (E->Operands.empty() && !E->IndirectTarget)
+      return {};
+    if (auto [It, Fresh] = Rewritten.try_emplace(E.get()); !Fresh)
+      return It->second;
+    ExprPtr Changed;
+    const auto Clone = [&]() -> HighExpr & {
+      if (!Changed)
+        Changed = std::make_shared<HighExpr>(*E);
+      return *Changed;
+    };
+    for (size_t I = 0; I < E->Operands.size(); ++I)
+      if (E->Operands[I])
+        if (auto Operand = Self(Self, E->Operands[I]))
+          Clone().Operands[I] = std::move(Operand);
+    if (E->IndirectTarget)
+      if (auto Target = Self(Self, E->IndirectTarget))
+        Clone().IndirectTarget = std::move(Target);
+    if (Changed)
+      Rewritten[E.get()] = Changed;
+    return Changed;
+  };
+  const auto Rewrite = [&](HighStmt &S) {
+    forEachRhsExpr(S, [&](ExprPtr &E) {
+      if (auto Value = Replace(Replace, E))
+        E = std::move(Value);
+    });
+  };
+  if (Nested)
+    walkStmts(Body, Rewrite);
+  else
+    for (auto &S : Body)
+      Rewrite(S);
+}
+
 void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
   std::function<void(std::vector<HighStmt> &, bool)> ScopeCopyProp;
   ScopeCopyProp = [&](std::vector<HighStmt> &Body, bool IsLoopBody) {
@@ -859,7 +909,7 @@ void scopedCopyPropagation(std::vector<HighStmt> &Stmts) {
     if (LocalCopyMap.empty())
       return;
     resolveCopyChains(LocalCopyMap);
-    rewriteRhsVars(Body, LocalCopyMap);
+    rewriteScopedCopies(Body, LocalCopyMap, /*Nested=*/true);
   };
   ScopeCopyProp(Stmts, false);
 }
@@ -982,29 +1032,7 @@ void eliminateLoopAliases(std::vector<HighStmt> &Stmts) {
         if (Src)
           SafeAliases[DstKey] = Src;
       }
-      filterStableCopyCandidates(S.Body, SafeAliases);
-      if (!SafeAliases.empty()) {
-        HighExprSet Seen;
-        std::function<void(ExprPtr &)> RewriteAlias;
-        RewriteAlias = [&](ExprPtr &E) {
-          if (!E)
-            return;
-          if (E->Kind == ExprKind::Var) {
-            auto It = SafeAliases.find(VK(E->Var));
-            if (It != SafeAliases.end()) {
-              E = It->second;
-              return;
-            }
-          }
-          if (!Seen.insert(E.get()).second)
-            return;
-          for (auto &Op : E->Operands)
-            RewriteAlias(Op);
-          RewriteAlias(E->IndirectTarget);
-        };
-        for (auto &BodyStmt : S.Body)
-          forEachRhsExpr(BodyStmt, RewriteAlias);
-      }
+      rewriteScopedCopies(S.Body, SafeAliases, /*Nested=*/false);
     }
     eliminateLoopAliases(S.Body);
     eliminateLoopAliases(S.ElseBody);

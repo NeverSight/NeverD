@@ -694,6 +694,31 @@ constexpr FixedIntegerCallArguments::Parameter TwoStackWords[] = {
     {SourceABICarrierKind::Stack, 0, 4, 4},
     {SourceABICarrierKind::Stack, 0, 8, 4}};
 
+// A wrapper and the method it invokes have the same register arity, but
+// the method may receive a different object in EAX.
+struct ModuleQuery {
+  bool Bus;
+  bool Info;
+
+  X86LinuxCall abi() const {
+    return Info ? registers({RAX, RDX}, RAX, Volatile)
+                : registers({RAX, RDX, RCX}, RAX, Volatile);
+  }
+};
+
+std::optional<ModuleQuery> moduleQuery(llvm::StringRef Name) {
+  if (Name == "sfp_get_module_info")
+    return ModuleQuery{true, true};
+  if (Name == "sfp_get_module_eeprom" ||
+      Name == "sfp_get_module_eeprom_by_page")
+    return ModuleQuery{true, false};
+  if (Name == "ethtool_get_module_info_call")
+    return ModuleQuery{false, true};
+  if (Name == "ethtool_get_module_eeprom_call")
+    return ModuleQuery{false, false};
+  return std::nullopt;
+}
+
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S,
                                                   bool WidePhysical,
@@ -724,6 +749,9 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     return Call;
   }
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
+    // The forwarding method may not be in the caller's selection.
+    if (const auto Query = moduleQuery(Name); Query && !Image.IsRelocatable)
+      return Query->abi();
     // arch/x86/mm/pat/set_memory.c: PAE pgprot_t occupies EDX:EAX on
     // entry and return, start is in ECX, and four scalar words follow.
     if (WidePte && Name == "static_protections") {
@@ -895,12 +923,14 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Pair = true;
       return registers({}, RAX, Volatile);
     }
-    // __sock_gen_cookie returns u64. resource_alignment returns
-    // resource_size_t, a pair only when phys_addr_t is eight bytes.
+    // netif_skb_features returns a 64-bit netdev_features_t, including
+    // VLAN offload flags in both halves. __sock_gen_cookie returns u64.
+    // resource_alignment returns a pair only for 64-bit resource_size_t.
     if (Name == "stable_page_flags" || Name == "__delayacct_blkio_ticks" ||
         Name == "__percpu_counter_sum" || Name == "rtc_tm_to_time64" ||
         Name == "ktime_get_with_offset" ||
         Name == "ktime_get_coarse_with_offset" || Name == "__sock_gen_cookie" ||
+        Name == "netif_skb_features" ||
         (WidePhysical && Name == "resource_alignment")) {
       Pair = true;
       return registers({RAX}, RAX, Volatile);
@@ -1018,11 +1048,17 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // register into EAX does not make the old high bytes parameters.
     if (Name == "kprobe_disarmed" || Name == "bpf_helper_changes_pkt_data" ||
         Name == "acpi_dev_ready_for_enumeration" ||
-        Name == "tick_check_replacement" || Name == "pm_wakeup_pending") {
+        Name == "tick_check_replacement" || Name == "pm_wakeup_pending" ||
+        Name == "nh_dump_filtered") {
       auto Call = Name == "pm_wakeup_pending" ? registers({}, RAX, Volatile)
                   : Name == "tick_check_replacement"
                       ? registers({RAX, RDX}, RAX, Volatile)
+                  : Name == "nh_dump_filtered"
+                      ? registers({RAX, RDX, RCX}, RAX, Volatile)
                       : registers({RAX}, RAX, Volatile);
+      // net/ipv4/nexthop.c: the address family is a u8 in CL.
+      if (Name == "nh_dump_filtered")
+        Call.Arguments.Parameters.back().Bytes = 1;
       Call.ResultBytes = 1;
       Call.BindDefinition = true;
       return Call;
@@ -2907,7 +2943,11 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       Offsets.push_back(0);
     } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
                !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-               Op.Inputs[1].Offset <= UINT32_MAX)
+               (Op.Inputs[1].Offset <= UINT32_MAX ||
+                (TRI.PointerSize == 4 && Op.Inputs[1].Size == 4 &&
+                 Op.Inputs[1].Offset >= static_cast<uint64_t>(INT32_MIN))))
+      // An i386 displacement may be sign extended in LowIR. Preserve
+      // its full pointer-width bit pattern, not a truncated amd64 offset.
       Offsets.back() = static_cast<uint32_t>(Op.Inputs[1].Offset);
     else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
       return false;
@@ -3259,7 +3299,7 @@ static std::optional<X86LinuxCall>
 i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
                   const LowBlock &Block, size_t Index, const NdVar &Target,
                   size_t &Work) {
-  enum class Kind { None, Walk, Connect, Nvmem, Header, Trigger };
+  enum class Kind { None, Walk, Connect, Nvmem, Header, Trigger, Console };
   const auto Contract = llvm::StringSwitch<Kind>(Func.Name)
                             .Case("acpi_ns_walk_namespace", Kind::Walk)
                             .Case("__inet_hash_connect", Kind::Connect)
@@ -3268,13 +3308,16 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
                                    Kind::Nvmem)
                             .Case("neigh_connected_output", Kind::Header)
                             .Case("event_triggers_post_call", Kind::Trigger)
+                            .Case("do_update_region", Kind::Console)
                             .Default(Kind::None);
   if (Contract == Kind::None || !Target.isReg() || Target.Size != 4 ||
       (Target.Offset != RBX && Target.Offset != RSI && Target.Offset != RDI) ||
       Image.IsRelocatable || helperName(Image, Func.Entry) != Func.Name)
     return std::nullopt;
   const auto SP = NdVar::reg(RSP, 4);
-  const unsigned Words = Contract == Kind::Header ? 3 : 1;
+  const unsigned MaxWords = Contract == Kind::Header    ? 3
+                            : Contract == Kind::Console ? 2
+                                                        : 1;
   unsigned Pushed = 0;
   uint32_t Prepared = 0;
   while (Index && Work) {
@@ -3284,7 +3327,7 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
         Op.Opcode == NdOp::INTRINSIC || Op.Output == SP)
       break;
     if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && Op.Inputs[0] == SP) {
-      if (!Index || !Work || Op.Inputs[1].Size != 4 || Pushed == Words)
+      if (!Index || !Work || Op.Inputs[1].Size != 4 || Pushed == MaxWords)
         return std::nullopt;
       --Work;
       const auto &Sub = Block.Ops[--Index];
@@ -3306,11 +3349,17 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
       Prepared |= family(Op.Output.Offset);
     }
   }
+  // drivers/tty/vt/vt.c: con_getxy returns the new start and pushes
+  // the last coordinate pointer. con_putcs passes two coordinates on
+  // the stack, keeps the string in EDX and has no result. A spill at
+  // the bottom of the fixed frame is not another push.
+  const bool PutChars = Contract == Kind::Console && Pushed == 2;
+  const unsigned Words = Contract == Kind::Console && !PutChars ? 1 : MaxWords;
   // The ACPI level and header device may already be live in EDX;
   // check_established can inherit the port in ECX. Only the trigger
   // takes a live EAX and requires two explicitly cleared registers.
   uint32_t Required = family(RAX) | family(RDX) | family(RCX);
-  if (Contract == Kind::Walk || Contract == Kind::Header)
+  if (Contract == Kind::Walk || Contract == Kind::Header || PutChars)
     Required &= ~family(RDX);
   else if (Contract == Kind::Connect)
     Required &= ~family(RCX);
@@ -3321,6 +3370,10 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
   if (Contract == Kind::Header)
     return sixRegparmWords();
   auto ABI = fourRegparmWords();
+  if (PutChars) {
+    ABI.Arguments.Parameters.push_back({SourceABICarrierKind::Stack, 0, 8, 4});
+    ABI.Result.reset();
+  }
   if (Contract == Kind::Trigger) {
     if (Prepared & family(RAX))
       return std::nullopt;
@@ -3375,6 +3428,86 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    // SFP and ethtool module queries pass the descriptor in EDX;
+    // EEPROM reads also forward a buffer or extack in ECX. The receiver
+    // depends on the selected table. Neither member offset is stable.
+    if (const auto Query = moduleQuery(Func.Name);
+        Query && !Image.IsRelocatable && Target.isReg() &&
+        Target.Offset != RAX && Target.Offset != RDX &&
+        helperName(Image, Func.Entry) == Func.Name) {
+      if (!Query->Info && Target.Offset == RCX)
+        return std::nullopt;
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RAX, 4))
+        return std::nullopt;
+      const auto Receiver =
+          parameterPath(Image, *this, Func, Block, Index, Member->Value, Work);
+      if (!Receiver || Receiver->Value != Member->Value)
+        return std::nullopt;
+      // bus->socket_ops receives bus->sfp; dev->ethtool_ops receives dev.
+      // The PHY path must use the very device field that led to its driver.
+      if (Query->Bus) {
+        if (Member->Offsets.size() != 2 || Receiver->Offsets.size() != 1 ||
+            Receiver->Offsets.front() == Member->Offsets.back())
+          return std::nullopt;
+      } else if (Member->Offsets.size() == 3) {
+        if (Receiver->Offsets.size() != 1 ||
+            Receiver->Offsets.front() != Member->Offsets.back())
+          return std::nullopt;
+      } else if (Member->Offsets.size() != 2 || !Receiver->Offsets.empty())
+        return std::nullopt;
+      const auto Forwarded = [&](uint64_t R) {
+        const auto Arg = NdVar::reg(R, 4);
+        const auto Path =
+            parameterPath(Image, *this, Func, Block, Index, Arg, Work);
+        return Path && Path->Value == Arg && Path->Offsets.empty();
+      };
+      if (!Forwarded(RDX) || (!Query->Info && !Forwarded(RCX)))
+        return std::nullopt;
+      return Query->abi();
+    }
+    // The method of the enclosing rng_alg precedes its embedded base.
+    // Require the same incoming receiver at the call and at the root
+    // of both loads. The second argument can be replaced on one path;
+    // consume its reaching value rather than forwarding the entry EDX.
+    if (Func.Name == "crypto_rng_reset" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Offset != RAX && Target.Offset != RDX &&
+        Target.Offset != RCX && helperName(Image, Func.Entry) == Func.Name) {
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RAX, 4) ||
+          Member->Offsets.size() != 2 || Member->Offsets.front() <= INT32_MAX ||
+          Member->Offsets.back() > INT32_MAX)
+        return std::nullopt;
+      const auto Receiver = parameterPath(Image, *this, Func, Block, Index,
+                                          NdVar::reg(RAX, 4), Work);
+      if (!Receiver || Receiver->Value != Member->Value ||
+          !Receiver->Offsets.empty())
+        return std::nullopt;
+      return registers({RAX, RDX, RCX}, RAX, Volatile);
+    }
+    // net/core/netpoll.c: dev->netdev_ops->ndo_start_xmit(skb, dev).
+    // The table layout varies by build. Require the two loads to be
+    // rooted at the incoming device and both arguments to reach the
+    // dispatch unchanged, including the software VLAN path.
+    if (Func.Name == "netpoll_start_xmit" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Offset != RAX && Target.Offset != RDX &&
+        helperName(Image, Func.Entry) == Func.Name) {
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RDX, 4) ||
+          Member->Offsets.size() != 2)
+        return std::nullopt;
+      for (const auto Reg : {RAX, RDX}) {
+        const auto Arg = NdVar::reg(Reg, 4);
+        const auto Path =
+            parameterPath(Image, *this, Func, Block, Index, Arg, Work);
+        if (!Path || Path->Value != Arg || !Path->Offsets.empty())
+          return std::nullopt;
+      }
+      return registers({RAX, RDX}, RAX, Volatile);
+    }
     // vfs_llseek's only dispatch forwards its own arguments and loff_t
     // result. Require file->f_op->llseek and the same file in EAX.
     // Neither embedded offset is a stable property of the kernel build.

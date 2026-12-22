@@ -81,6 +81,20 @@ TEST_P(RegisterPairReturnTest, RequiresEveryIndependentReturn) {
   EXPECT_TRUE(accepts({First, Second}));
 }
 
+TEST_P(RegisterPairReturnTest, NarrowResultIsNotTheLowWordOfAPair) {
+  // The high register can hold a predicate copied to the low register.
+  // A caller carrying that predicate around a loop cannot widen its ABI.
+  MedBlock Block;
+  Block.Ops = {defineHigh(), returning()};
+  auto Result = high();
+  Result.RegOff = getTargetRegInfo(GetParam()).IntReturnReg;
+  Result.Id = 2;
+  Block.Ops.back().addInput(Result);
+  EXPECT_TRUE(accepts({Block}));
+  Block.Ops.back().Inputs[0].Size = 1;
+  EXPECT_FALSE(accepts({Block}));
+}
+
 TEST_P(RegisterPairReturnTest, CarriesHighWordThroughTransparentPredecessors) {
   MedBlock First, Middle, Last;
   First.Ops = {defineHigh()};

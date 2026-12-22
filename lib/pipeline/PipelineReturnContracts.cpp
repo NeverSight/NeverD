@@ -2160,6 +2160,19 @@ private:
                      Type->Kind != NdTypeKind::Vector);
   }
 
+  // These definitions return void, but their parameter lists are not
+  // stable. IMA hooks can receive a user namespace or an idmap. The
+  // per-CPU allocator writes the offset and length through pointers;
+  // a specialized clone can drop inputs, not return the scan cursor.
+  static bool linuxVoidDefinition(llvm::StringRef Name) {
+    if (Name == "ima_post_create_tmpfile" || Name == "ima_inode_post_setattr" ||
+        Name == "pcpu_next_fit_region")
+      return true;
+    return Name.consume_front("pcpu_next_fit_region.constprop.") &&
+           !Name.empty() &&
+           Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
+  }
+
   /// Whether \p Func's declaration says it returns nothing, as the C
   /// writers read it: a bound source signature, else debug information, else
   /// the target ABI/runtime prototype of an unpatched definition. None when
@@ -2185,15 +2198,10 @@ private:
     if (!Img.functionHasBytePatch(Func.Entry)) {
       if (isX86LinuxPreemptDefinition(Img, Func.Entry, Func.Name))
         return true;
-      // The IMA notification hooks return void. A fast path may leave the
-      // namespace argument in EAX, while a slow path leaves a helper result.
-      // Neither is a selected return value. Do not impose a parameter list:
-      // user_namespace/idmap and inode arguments vary by kernel generation.
       if ((Img.Arch == Arch::X86 || Img.Arch == Arch::X64) &&
           (x86LinuxVoidParameters(Func.Name, Img.Arch) ||
            (Img.X86LinuxSites && Img.X86LinuxSites->isVoidLogger(Func.Entry)) ||
-           Func.Name == "ima_post_create_tmpfile" ||
-           Func.Name == "ima_inode_post_setattr") &&
+           linuxVoidDefinition(Func.Name)) &&
           isLinuxKernelTypeImage(Img)) {
         const auto *S = Img.findSymbolAt(Func.Entry);
         if (S && S->Name == Func.Name && S->IsFunc && S->Size &&

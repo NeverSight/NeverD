@@ -2098,6 +2098,33 @@ int wholeArgRegWriteInBlock(const MedBlock &Blk, int J,
                             const TargetRegInfo &TRI,
                             const IntegerArgumentLayout &Layout) {
   const MedOp &Op = Blk.Ops[J];
+  // A synthetic low view can already be folded to COPY DL, imm8.
+  // Only the defining instruction and its own constant views may
+  // intervene. An actual byte write, even of the same low bits, is
+  // not evidence for passing the earlier whole word.
+  if (Op.Opcode == NdOp::COPY && Op.OriginSeq < 0 &&
+      Op.Output.Kind == MedVar::Reg && Op.Output.Size &&
+      Op.Output.Size < TRI.FullRegWidth && Op.NumInputs == 1 &&
+      Op.Inputs[0].isConst() &&
+      (Op.Output.TheArch == Arch::X86 || Op.Output.TheArch == Arch::X64) &&
+      Layout.registerIndex(Op.Output.RegOff) >= 0) {
+    for (int K = J - 1; K >= 0; --K) {
+      const auto &W = Blk.Ops[K];
+      if (W.Addr != Op.Addr || W.Opcode != NdOp::COPY || W.NumInputs != 1 ||
+          !W.Inputs[0].isConst() || W.Output.Kind != MedVar::Reg ||
+          W.Output.RegOff != Op.Output.RegOff)
+        break;
+      if (W.OriginSeq < 0 && W.Output.Size < TRI.FullRegWidth)
+        continue;
+      const auto Mask = llvm::maskTrailingOnes<uint64_t>(Op.Output.Size * 8);
+      if (W.Output.Size == TRI.FullRegWidth &&
+          W.Inputs[0].Size == W.Output.Size &&
+          (W.Inputs[0].ConstVal & Mask) == (Op.Inputs[0].ConstVal & Mask))
+        return K;
+      break;
+    }
+    return -1;
+  }
   // Only a sub-register sync whose source is not the register itself needs the
   // sibling lookup; everything else (a plain copy, or `subpiece(Xn, 0)`) is
   // already resolved by argRegSourceValue.
@@ -2345,8 +2372,9 @@ bool setOnEveryWay(const MedFunc &Func, const MedVar &V,
 MedVar argRegSourceValueInBlock(const MedBlock &Blk, int J,
                                 const TargetRegInfo &TRI,
                                 const IntegerArgumentLayout &Layout) {
-  if (wholeArgRegWriteInBlock(Blk, J, TRI, Layout) >= 0)
-    return Blk.Ops[J].Inputs[0];
+  if (const int Whole = wholeArgRegWriteInBlock(Blk, J, TRI, Layout);
+      Whole >= 0)
+    return Blk.Ops[Blk.Ops[J].Opcode == NdOp::COPY ? Whole : J].Inputs[0];
   return argRegSourceValue(Blk.Ops[J]);
 }
 

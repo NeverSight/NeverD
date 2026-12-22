@@ -117,6 +117,15 @@ i386FrameCallback(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
         continue;
       const auto &V = Prev.Output;
       if (V.Kind == MedVar::Reg && V.Size && V.RegOff == R) {
+        // A later CL read can synchronize a low-byte view immediately
+        // after the ECX setup. Skip only a proved view of the same word;
+        // the scan still has to reach the actual COPY and frame address.
+        if (V.Size < 4 && Prev.Opcode == NdOp::SUBBYTES && Prev.OriginSeq < 0 &&
+            argRegSourceValueInBlock(B, static_cast<int>(J),
+                                     getTargetRegInfo(Arch::X86),
+                                     IntegerArgumentLayout{Registers})
+                    .Size == 4)
+          continue;
         if (V.Size != 4 || Prev.Opcode != NdOp::COPY || Prev.NumInputs != 1 ||
             Prev.Inputs[0] == V)
           return {};
@@ -2374,8 +2383,10 @@ void recoverCallAbi(
         // An unprototyped indirect call cannot express the kernel's
         // regparm convention. A direct binding of all the input words
         // in that order carries enough information for a fixed pointer.
-        if (KernelRegparm && CI.IsIndirect && Op.Output.Size == 4 &&
-            !Op.SourceCallHint && !CI.Args.empty() &&
+        // The same register order applies to a bound void method.
+        if (KernelRegparm && CI.IsIndirect &&
+            (!Op.Output.Size || Op.Output.Size == 4) && !Op.SourceCallHint &&
+            !CI.Args.empty() &&
             (i386LinuxWordRegparm(Img, Op, CI.Args.size()) ||
              llvm::all_of(
                  llvm::enumerate(Op.IntegerCallSignature->Parameters),
@@ -2394,7 +2405,7 @@ void recoverCallAbi(
                                   (Index - Regs.size()) * Layout.SlotBytes;
                  })))
           CI.SourceCalleeType = NdType::makeFunc(
-              NdType::makeInt(4, false),
+              Op.Output.Size ? NdType::makeInt(4, false) : NdType::makeVoid(),
               std::vector<TypeRef>(CI.Args.size(), NdType::makeInt(4, false)));
         Func.CallInfos.push_back(std::move(CI));
         continue;
@@ -2993,6 +3004,13 @@ void recoverCallAbi(
               const bool KeepsEntryValue = Source.Kind == MedVar::Reg &&
                                            Source.SSAVer == 0 &&
                                            Source.RegOff == Prev.Output.RegOff;
+              // A synthetic low view of a restored entry word is not
+              // the setup. Keep scanning for the explicit restore; a
+              // view of an untouched live-in alone proves nothing.
+              if (!RegparmSetup.empty() && KeepsEntryValue &&
+                  Prev.Opcode == NdOp::SUBBYTES &&
+                  Source.Size > Prev.Output.Size)
+                continue;
               if (!RegparmSetup.empty() && !IsCall &&
                   (!KeepsEntryValue ||
                    (Prev.Opcode == NdOp::COPY && Prev.Addr != Func.Entry &&
@@ -6022,16 +6040,25 @@ void recoverCallAbi(
         // pushed words with no padding. It is not a second argument.
         // Keep every push before that home, and the store to the home.
         size_t Words = StackPart.size();
-        if (HaveCallSpDelta && Words && !Args.empty())
-          for (const auto &Arg : Args)
-            if (const auto At = StackDeltas.query(Arg);
-                At && *At < 0 &&
-                safety::detail::checkedStackOffset(*At, CallSpDelta,
-                                                   /*Subtract=*/true) ==
-                    StackPartOffsets.back()) {
-              --Words;
-              break;
-            }
+        if (HaveCallSpDelta && Words && !Args.empty()) {
+          const auto LastHome = [&](const MedVar &Address) {
+            const auto At = StackDeltas.query(Address);
+            return At && *At < 0 &&
+                   safety::detail::checkedStackOffset(*At, CallSpDelta,
+                                                      /*Subtract=*/true) ==
+                       StackPartOffsets[Words - 1];
+          };
+          // A dispatch pointer spilled at the bottom of the frame can
+          // look like another outgoing word. Require the actual call
+          // target to reload that exact slot, not merely an equal value.
+          const auto Target = DefSites.find(Op.Inputs[0]);
+          if (!Target.Ambiguous && Target.Block == &Blk && Target.Op &&
+              Target.Op->Opcode == NdOp::LOAD && Target.Op->NumInputs == 1 &&
+              Target.Op->Output.Size == 4 && LastHome(Target.Op->Inputs[0]))
+            --Words;
+          if (Words && llvm::any_of(Args, LastHome))
+            --Words;
+        }
         if (!Args.empty() && (!Words || Args.size() == 3) &&
             llvm::all_of(StackPart,
                          [](const MedVar &V) { return V.Size == 4; })) {
