@@ -59,6 +59,42 @@ private:
   int labeledWidth_ = 0;
 };
 
+// A restored tab can be built at a fraction of its eventual width.
+// Fit the list to the actual dock, not the hidden splitter's first sizes.
+class QuerySplitter final : public QSplitter {
+public:
+  explicit QuerySplitter(QWidget *parent) : QSplitter(parent) {
+    connect(this, &QSplitter::splitterMoved, this,
+            [this] { adjusted_ = true; });
+  }
+
+  void setListWidth(int width) {
+    preferred_ = width;
+    fitList();
+  }
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QSplitter::resizeEvent(event);
+    if (event->size().width() != event->oldSize().width())
+      fitList();
+  }
+
+private:
+  void fitList() {
+    if (adjusted_ || !preferred_)
+      return;
+    const int room = contentsRect().width() - handleWidth();
+    // Leave at least half for the result when the dock is narrow.
+    const int list = std::min(preferred_, room / 2);
+    if (list > 0 && widget(0)->width() != list)
+      setSizes({list, room - list});
+  }
+
+  int preferred_ = 0;
+  bool adjusted_ = false;
+};
+
 QString queryIcon(const QString &id) {
   if (id == "neverd:metadata")
     return QStringLiteral("about");
@@ -74,10 +110,14 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     : QWidget(parent), session_(session) {
   auto *layout = new QHBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
-  auto *splitter = new QSplitter(this);
+  auto *splitter = new QuerySplitter(this);
   auto *left = new QWidget(splitter);
   auto *leftLayout = new QVBoxLayout(left);
   leftLayout->setContentsMargins(4, 4, 4, 4);
+  // Start keyboard navigation in the queries, not on Import. Create the
+  // list first in the focus chain, but keep the commands above it visually.
+  list_ = new QListWidget(left);
+  setFocusProxy(list_);
   auto *buttonRow = new QueryCommands(left);
   buttonRow->layout()->setContentsMargins(0, 0, 0, 0);
   buttonRow->setObjectName(QStringLiteral("queryCommands"));
@@ -93,7 +133,6 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
     button->setFocusPolicy(Qt::StrongFocus);
   makeRowShrinkable(*buttonRow);
   leftLayout->addWidget(buttonRow);
-  list_ = new QListWidget(left);
   list_->setMinimumWidth(
       ::neverd::limits::gui_config::kExtensionsViewMinimumPaneWidth);
   constexpr int side =
@@ -131,17 +170,10 @@ ExtensionsView::ExtensionsView(Session &session, QWidget *parent)
                          "definitions from a JSON file."));
     hint->setText(tr("Select a query and choose Run to view its result."));
     result_->setAccessibleDescription(hint->text());
-    // Start wide enough for the translated actions, and widen again for a
-    // language whose actions are longer, while keeping the pane shrinkable
-    // when the user drags its splitter or docks it in a narrow area.
     const auto margins = leftLayout->contentsMargins();
-    const int actions =
-        buttonRow->measureLabels() + margins.left() + margins.right();
-    const QList<int> sizes = splitter->sizes();
-    if (sizes.size() != 2 || sizes[0] + sizes[1] <= 0)
-      splitter->setSizes({actions, result_->sizeHint().width()});
-    else if (sizes[0] < actions)
-      splitter->setSizes({actions, std::max(0, sizes[0] + sizes[1] - actions)});
+    const int contents =
+        std::max(list_->sizeHint().width(), buttonRow->measureLabels());
+    splitter->setListWidth(contents + margins.left() + margins.right());
   });
   connect(import_, &QAction::triggered, this, &ExtensionsView::importManifest);
   connect(run_, &QAction::triggered, this, &ExtensionsView::run);

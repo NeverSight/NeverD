@@ -7142,7 +7142,10 @@ Icon {
                                   Q_ARG(QVariant, glyph));
         return result.value<QColor>();
       };
-      QCOMPARE(fileInk("folder"), color("folderInk"));
+      QCOMPARE(color("folderInk"), appearance.chromeColor("IconFolder", mode));
+      QCOMPARE(fileInk("folder"),
+               appearance.chromeColor("RowIconFolder", mode));
+      QCOMPARE(fileInk("open"), fileInk("folder"));
       if (appearance.highContrast()) {
         QCOMPARE(fileInk("open"), color("text"));
         QCOMPARE(fileInk("folder"), color("text"));
@@ -7154,8 +7157,8 @@ Icon {
         continue;
       }
       QVERIFY(fileInk("folder").isValid());
-      QCOMPARE(fileInk("open"), color("activityInk"));
-      QVERIFY(fileInk("folder") != fileInk("open"));
+      QVERIFY(fileInk("open") != color("activityInk"));
+      QVERIFY(fileInk("folder") != color("folderInk"));
       QVERIFY(fileInk("folder") != color("draftInk"));
       QVERIFY(fileInk("folder") != color("attention"));
       QVERIFY(color("composerActive") != color("composer"));
@@ -9781,6 +9784,17 @@ ProjectSidebar {
     QTRY_VERIFY(find("object:b"));
     checkHeading("objects:p", 2);
     checkHeading("sessions:p", 1);
+    // Folding changes the shape, not which project is active.
+    auto *project = find("project:p");
+    QVERIFY(project);
+    const auto folder =
+        appearance.chromeColor("IconFolder", appearance.themeMode());
+    QCOMPARE(project->property("glyph").toString(), "open");
+    QCOMPARE(project->property("glyphColor").value<QColor>(), folder);
+    QVERIFY(QMetaObject::invokeMethod(project, "foldRequested"));
+    QTRY_VERIFY(!find("objects:p"));
+    QCOMPARE(project->property("glyph").toString(), "folder");
+    QCOMPARE(project->property("glyphColor").value<QColor>(), folder);
   }
 
   void workspaceSettingsNavigationAndArchiveActions() {

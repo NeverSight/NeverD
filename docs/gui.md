@@ -316,7 +316,9 @@ The workbench opens with the default desktop:
   their own, such as String references, Cross references, Search results,
   Bookmarks and Patched bytes, its own icon on each row. Next to the teal
   function cubes, imports are blue, exports amber, segments and data cyan,
-  and strings orange. The same symbols keep their colors in Names and jump
+  and strings orange. String references and Pathfinder are blue. Narrow
+  addresses with a segment name keep the last digits visible.
+  The same symbols keep their colors in Names and jump
   results. The menu, toolbar and tab for a subview use the same color as
   one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
   In the standard themes, repeated icons, addresses and lengths
@@ -391,6 +393,15 @@ Open **Strings**, **Local types**, **Pathfinder** or **Analysis queries**
 to add a tab to the disassembly group you were using. If its disassembly
 is closed, the workbench reuses another document group instead of adding
 rows under Output. Adding a waypoint leaves the source tab in front.
+
+If a saved desktop put **Strings** below the listing, click the Strings
+toolbar button or press **Shift+F12**. The first request brings the tab
+back into the listing group, even if it was closed when you saved. The
+**Windows** menu just switches panes. You can still drag tabs apart.
+
+For side-by-side reading, press **F5** or **Tab** in disassembly. The
+first pseudocode or IR document opens to the right, even if the saved
+desktop had it below the listing. Further documents share that column.
 
 **Plugin tasks** also opens as a tab. **Search results** opens below
 the document so you can follow matches without hiding the listing.
@@ -2342,6 +2353,9 @@ Only **OK** applies the changes to the workbench;
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. Each row shows the query name, with its group
 and kind at the other end when space permits. Hover for the full details.
+The list gets focus first, so you can use the arrow keys right away.
+It widens to fit the commands when space permits. Drag the divider to
+choose your own width.
 As the pane narrows, the toolbar shows just the icons, then moves commands
 that no longer fit into its overflow menu. **Import queries…** adds query
 definitions from a versioned JSON file.

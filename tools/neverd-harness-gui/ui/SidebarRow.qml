@@ -87,8 +87,9 @@ Item {
                 height: width
                 name: row.glyph
                 layer.enabled: row.clipped
-                color: row.selected && !Theme.highContrast ? Theme.link
-                     : row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
+                color: row.selected && Theme.highContrast ? Theme.rowSelectedText
+                     : Theme.isFolderGlyph(row.glyph) ? row.glyphColor
+                     : row.selected ? Theme.link : row.dimmed ? Theme.quiet
                      : pointer.hovered ? Theme.text : row.glyphColor
             }
             Accessible.name: row.text

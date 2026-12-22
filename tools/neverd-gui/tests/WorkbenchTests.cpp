@@ -2443,6 +2443,174 @@ private slots:
     QCOMPARE(output->size(), outputSize);
   }
 
+  void stringsRejoinTheListingOnRequest_data() {
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("visible-lower-pane") << false;
+    QTest::newRow("closed-lower-pane") << true;
+  }
+
+  void stringsRejoinTheListingOnRequest() {
+    QFETCH(bool, closed);
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("desktop.json");
+    const auto file = writeFixture(directory, "tabs.bin");
+    const auto stringsIn = [](const Workbench &bench) -> ChooserView * {
+      for (auto *pane : bench.window->findChildren<ChooserView *>())
+        if (pane->model().kind() == ChooserKind::Strings)
+          return pane;
+      return nullptr;
+    };
+    LoadDialogAcceptor loads;
+    {
+      Workbench previous;
+      previous.window->setLayoutPath(desktop);
+      previous.window->openFile(file);
+      QTRY_VERIFY_WITH_TIMEOUT(previous.session.loaded(), OpenTimeoutMs);
+      previous.action(ActionId::ViewStrings)->trigger();
+      auto *strings = previous.dockFor(stringsIn(previous));
+      auto *listing = previous.dockFor(previous.window->disassembly());
+      QVERIFY(strings && listing);
+      previous.window->addDockWidget(strings, KDDockWidgets::Location_OnBottom,
+                                     listing);
+      // Removing the last tab can select its neighbour (Exports).
+      listing->setAsCurrentTab();
+      QTRY_VERIFY(strings->widget()->isVisible() &&
+                  listing->widget()->isVisible());
+      if (closed)
+        strings->forceClose();
+      previous.action(ActionId::WindowsSaveDesktop)->trigger();
+      QVERIFY(QFile::exists(desktop));
+    }
+
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    bench.window->setLayoutPath(desktop);
+    bench.window->initializeLayout();
+    bench.window->show();
+    bench.window->openFile(file);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.dockFor(bench.window->disassembly());
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(listing && output && bench.functions());
+    QTRY_VERIFY(listing->widget()->isVisible());
+    if (!closed) {
+      // Loading the desktop alone must not rearrange its panes.
+      QVERIFY(stringsIn(bench) && stringsIn(bench)->isVisible());
+      QVERIFY(bench.dockFor(stringsIn(bench))->group() != listing->group());
+    }
+    const auto outputSize = output->size();
+    const auto functionsSize = bench.functions()->size();
+    QToolButton *button = nullptr;
+    for (auto *item : bench.window->findChildren<QToolButton *>())
+      if (item->isVisible() &&
+          item->defaultAction() == bench.action(ActionId::ViewStrings))
+        button = item;
+    QVERIFY(button);
+    QTest::mouseClick(button, Qt::LeftButton);
+    auto *view = stringsIn(bench);
+    QVERIFY(view && view->isVisible());
+    auto *strings = bench.dockFor(view);
+    QVERIFY(strings && strings->group() == listing->group());
+    QVERIFY(!listing->widget()->isVisible());
+    QCOMPARE(output->size(), outputSize);
+    QCOMPARE(bench.functions()->size(), functionsSize);
+    // Reselecting and reopening reuse this tab, not the old split.
+    QTest::mouseClick(button, Qt::LeftButton);
+    strings->forceClose();
+    QVERIFY(!strings->isOpen());
+    listing->setAsCurrentTab();
+    QTRY_VERIFY(listing->widget()->isVisible());
+    bench.action(ActionId::ViewStrings)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QVERIFY(strings->group() == listing->group());
+  }
+
+  void codeReopensBesideTheListing_data() {
+    QTest::addColumn<int>("command");
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false;
+    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true;
+    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false;
+  }
+
+  void codeReopensBesideTheListing() {
+    QFETCH(int, command);
+    QFETCH(bool, closed);
+    const auto action = ActionId(command);
+    const auto representation = action == ActionId::ViewMedIR
+                                    ? QStringLiteral("med")
+                                    : QStringLiteral("source");
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("desktop.json");
+    const auto file = writeFixture(directory, "code-numbers.bin");
+    LoadDialogAcceptor loads;
+    const auto load = [&](Workbench &bench) {
+      bench.window->setLayoutPath(desktop);
+      bench.window->initializeLayout();
+      bench.window->show();
+      bench.window->openFile(file);
+      QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+      auto *assembly = bench.window->disassembly();
+      assembly->navigate(Base + 0x140);
+      QTRY_COMPARE(assembly->currentFunction(),
+                   std::optional<Address>(Base + 0x140));
+      QTRY_VERIFY(ListingViewTestAccess::settled(*assembly->listing()));
+      QVERIFY(activateTestWindow(bench.window.get()));
+      assembly->focusContent();
+    };
+    {
+      Workbench previous(QString::fromLocal8Bit(TEST_WORKER), false);
+      load(previous);
+      previous.action(action)->trigger();
+      QTRY_VERIFY(previous.codeView(representation));
+      auto *code = previous.dockFor(previous.codeView(representation));
+      auto *listing = previous.dockFor(previous.window->disassembly());
+      QVERIFY(code && listing);
+      previous.window->addDockWidget(code, KDDockWidgets::Location_OnBottom,
+                                     listing);
+      QTRY_VERIFY(code->mapToGlobal(QPoint()).y() >
+                  listing->mapToGlobal(QPoint()).y());
+      if (closed)
+        code->forceClose();
+      previous.action(ActionId::WindowsSaveDesktop)->trigger();
+      QVERIFY(QFile::exists(desktop));
+    }
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    load(bench);
+    auto *assembly = bench.window->disassembly();
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output && bench.functions());
+    const auto functionsWidth = bench.functions()->width();
+    const auto outputSize = output->size();
+    if (action == ActionId::ViewMedIR)
+      bench.action(action)->trigger();
+    else
+      QTest::keyClick(assembly->listing(), action == ActionId::JumpPseudocode
+                                               ? Qt::Key_Tab
+                                               : Qt::Key_F5);
+    QTRY_VERIFY(bench.codeView(representation));
+    auto *view = bench.codeView(representation);
+    QTRY_VERIFY(view->isVisible() && assembly->isVisible());
+    const auto left = assembly->mapToGlobal(QPoint());
+    const auto right = view->mapToGlobal(QPoint());
+    QCOMPARE(right.y(), left.y());
+    QVERIFY(right.x() >= left.x() + assembly->width());
+    QCOMPARE(view->height(), assembly->height());
+    QCOMPARE(bench.functions()->width(), functionsWidth);
+    QCOMPARE(output->size(), outputSize);
+    QTRY_VERIFY(view->text()->hasFocus());
+    // Additional documents share the right column, not a third split.
+    bench
+        .action(action == ActionId::ViewMedIR ? ActionId::ViewPseudocode
+                                              : ActionId::ViewMedIR)
+        ->trigger();
+    auto *other =
+        bench.codeView(action == ActionId::ViewMedIR ? QStringLiteral("source")
+                                                     : QStringLiteral("med"));
+    QVERIFY(other && other->isVisible());
+    QVERIFY(bench.dockFor(other)->group() == bench.dockFor(view)->group());
+    QCOMPARE(other->mapToGlobal(QPoint()), right);
+  }
+
   void subviewsFollowTheWorkingListing() {
     QTemporaryDir directory;
     Workbench bench;
@@ -23384,10 +23552,19 @@ private slots:
     ExtensionsView view(session);
     auto *splitter = view.findChild<QSplitter *>();
     auto *bar = view.findChild<QToolBar *>("queryCommands");
-    QVERIFY(splitter && bar);
-    view.resize(960, 180);
+    auto *queries = view.findChild<QListWidget *>();
+    QVERIFY(splitter && bar && queries);
+    // A restored tab can start narrow before joining the listing.
+    view.resize(240, 180);
     view.show();
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    view.resize(960, 180);
+    QTRY_VERIFY(splitter->sizes().first() >= queries->sizeHint().width());
+    QVERIFY(splitter->sizes().last() >= splitter->sizes().first());
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
     QCOMPARE(bar->actions().size(), 3);
+    view.setFocus();
+    QCOMPARE(view.focusWidget(), queries);
     auto *result = view.findChild<QPlainTextEdit *>();
     QVERIFY(result);
     auto *empty = result->findChild<QLabel *>("queryResultHint");

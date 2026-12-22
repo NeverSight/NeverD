@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <functional>
 #include <kddockwidgets/qtwidgets/views/DockWidget.h>
@@ -166,6 +167,8 @@ private:
   void retranslateUi();
   bool isToolPane(const QWidget *view) const;
   Dock *subviewAnchor() const;
+  void rememberDesktopPositions();
+  void openSubview(Dock *dock);
   void addSubview(Dock *dock, KDDockWidgets::InitialOption option);
   /// Without an explicit edge, open as a tab with the working listing.
   void openDock(Dock *dock,
@@ -482,6 +485,8 @@ private:
   QJsonObject pathfinderState_;
   ChooserView *functions_ = nullptr;
   QHash<QString, Dock *> docks_;
+  /// Inherited placements, not splits made while using this desktop.
+  QSet<Dock *> restoredDocks_;
   /// The ids in docks_ in the order the docks were made, which the Windows
   /// menu lists them in: a QHash visits its entries in an order that changes
   /// from one run to the next.

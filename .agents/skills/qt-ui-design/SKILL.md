@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.92"
+  version: "1.94"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Open subviews in the working listing group and browsers over their source pane. Respect saved splits and user placement. Fit action glyphs without shortening titles."
+  changelog: "Distinguish folders from Save and warnings. Compare live toolbars, menus, pickers and trees; show expansion by shape, not by changing hue."
 ---
 # Qt UI Design
 
@@ -25,8 +25,9 @@ the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu before and after, not a sheet of swatches.
 Keep workbench actions colored: use one hue per family, not one hue per
-button. Check Back, Save, Copy, Settings and Zoom together on the enabled
-toolbar and menus. Reserve dimming for unavailable actions.
+button. Check Open, Save, Back, Copy, Settings and Zoom together on the
+enabled toolbar and menus. Compare the folder with a warning and with
+a directory list. Reserve dimming for unavailable actions.
 Compare Quick Start with a full history, an empty one and a missing file.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to

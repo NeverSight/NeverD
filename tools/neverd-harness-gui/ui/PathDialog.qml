@@ -518,7 +518,7 @@ Dialog {
                                 height: Theme.navigationHeight
                                 clipGlyph: Theme.clipsGlyph(this, place.ListView.view)
                                 glyph: place.modelData.project ? "open" : place.modelData.glyph
-                                glyphColor: place.modelData.project || glyph === "folder" ? Theme.folderInk : Theme.secondary
+                                glyphColor: Theme.isFolderGlyph(glyph) ? Theme.folderRowInk : Theme.secondary
                                 text: place.modelData.title
                                 font.pointSize: Theme.smallPointSize
                                 hint: place.modelData.path

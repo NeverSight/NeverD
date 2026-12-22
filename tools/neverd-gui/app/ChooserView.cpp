@@ -985,6 +985,10 @@ protected:
     const auto format = model_.column(index.column()).format;
     if (leftToRightFormat(format))
       option->text = leftToRight(option->text);
+    // A segment prefix and leading zeroes can be identical for many rows.
+    // Keep the distinguishing low digits even in a hand-narrowed column.
+    if (format == ChooserModel::Format::SegmentAddress)
+      option->textElideMode = Qt::ElideMiddle;
     // Keep the string's icon with the text if its address has stood aside.
     if (format == ChooserModel::Format::Literal && table_->isColumnHidden(0)) {
       option->icon =

@@ -1982,7 +1982,9 @@ private slots:
     static const struct {
       const char *name;
       const char *role;
-    } cases[] = {{"open", "IconFile"},
+    } cases[] = {{"open", "IconFolder"},
+                 {"folder", "IconFolder"},
+                 {"folder_new", "IconFolder"},
                  {"patch", "IconTransform"},
                  {"back", "IconNavigation"},
                  {"forward", "IconNavigation"},
@@ -2055,7 +2057,9 @@ private slots:
       const char *name;
       const char *commandTone;
       const char *rowTone;
-    } cases[] = {{"functions", "List", "List"},
+    } cases[] = {{"folder", "Folder", "Folder"},
+                 {"open", "Folder", "Folder"},
+                 {"functions", "List", "List"},
                  {"imports", "Navigation", "Navigation"},
                  {"exports", "Transform", "Transform"},
                  {"segment", "List", "Library"},
@@ -2064,11 +2068,13 @@ private slots:
                  {"string_item", "List", "Search"},
                  {"names", "Transform", "Transform"},
                  {"xrefs", "Navigation", "Navigation"},
+                 {"string_references", "Navigation", "Navigation"},
+                 {"pathfinder", "Navigation", "Navigation"},
                  {"local_types", "Navigation", "Navigation"},
                  {"type_libraries", "Library", "Library"},
                  {"type_struct", "Navigation", "Navigation"},
                  {"type_typedef", "List", "Library"},
-                 {"extensions", "Settings", "Library"},
+                 {"extensions", "Library", "Library"},
                  {"bookmark", "Edit", "Edit"},
                  {"search_text", "Search", "Search"},
                  {"patched_bytes", "Transform", "Transform"}};

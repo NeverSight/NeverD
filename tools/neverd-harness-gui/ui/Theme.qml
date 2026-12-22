@@ -87,9 +87,10 @@ QtObject {
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
-    // Keep folders distinct from pending drafts, warnings and modified files.
-    // Only the open branch takes the full navigation color.
-    readonly property color folderInk: highContrast ? text : Qt.tint(text, tint(activityInk, 0.25))
+    // Commands and headings lead; repeated directories use the quieter row ink.
+    readonly property color folderInk: chrome("IconFolder")
+    readonly property color folderRowInk: chrome("RowIconFolder")
+    function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
 
     // Match only the basename, never headings, truncated labels or a parent
     // folder's extension. A full filename wins over the longest suffix.
@@ -121,8 +122,7 @@ QtObject {
         muted: secondary
     })
     function fileInk(glyph) {
-        if (glyph === "folder") return folderInk
-        if (glyph === "open") return highContrast ? folderInk : activityInk
+        if (isFolderGlyph(glyph)) return folderRowInk
         if (highContrast) return text
         const icon = glyph.startsWith("_") ? Seti.icons[glyph] : null
         return icon ? filePalette[icon[1]] : activityInk

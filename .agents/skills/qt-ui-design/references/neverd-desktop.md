@@ -155,12 +155,12 @@ In logical pixels, which Qt scales for the screen.
   grid; operand formats outlined from JetBrains Mono NL; custom controls, quick
   start glyphs and the logo NeverD's. Each Codicon and outlined glyph takes
   one solid color for its group of commands from the `Icon...` roles of
-  `ChromeColors.def`. On Light+ and Dark+, use cyan-blue for files,
-  blue for navigation and views, teal for lists, green for edits and
-  apricot for search. Keep removals and warnings distinct. Use the
-  stronger inks in high contrast. No violet or lavender for workbench
-  commands ("Icon family"). `IconSet.def`
-  records every icon, whose it is and its group.
+  `ChromeColors.def`. On Light+ and Dark+, use muted wheat for folders,
+  cyan-blue for Save, blue for navigation and views, teal for lists,
+  green for edits and apricot for search. Keep removals and warnings
+  distinct. Use the stronger inks in high contrast. No violet or lavender
+  for workbench commands ("Icon family"). `IconSet.def` records every
+  icon, whose it is and its group.
   A command that varies another keeps its icon and marks the difference;
   judge a draft on the dark menu first ("Icon family").
 - Crisp lines: straight strokes on whole pixels at 100%, and chrome lines on
@@ -399,6 +399,19 @@ judge each change in the real window.
   was closed, reuse a document group, not Functions or Output. Close
   all document tabs and check that the next one recovers the reading
   area without disturbing either tool pane. Keep comparisons side by side.
+  Rehearse the actual toolbar action against three desktops: fresh,
+  a subview still open below the listing, and the same pane closed
+  before saving. A hidden dock can still own a splitter slot. On the
+  first explicit request after restore, compare tab groups, not just
+  visibility. Switching windows, floating a pane or dragging a tab
+  should not silently reset the desktop. Check click, shortcut, repeat,
+  close and reopen with Functions and Output in place.
+  Code is the side-by-side exception. Save pseudocode below the
+  disassembly, once open and once closed. Restart, open a file, then
+  try F5, Tab and an IR command separately. Check the top edges and
+  heights match, the first document opens to the right, and another
+  representation reuses that column. Do not reapply the default to
+  panes the user moves in the current workspace.
   Give a full-height task inspector a document tab. Split search matches
   below the document only: keep Functions and Output visible, and check
   Jump still lands over the document after a click in the matches.
@@ -488,6 +501,12 @@ a role in `ChromeColors.def` or `ThemeColors.def` with light and dark values;
 style sheets and paint code read roles, never color literals.
 
 ## Lists, fields, and states
+
+Preserve both ends of a segment-qualified address. Test adjacent rows
+with the same prefix and different last digits at the default width
+and after shrinking the column. Check the rendered cells, not just
+the model strings. String references and Pathfinder use the navigation
+tone, distinct from the warm string glyph; repeat them at row intensity.
 
 Use `ListSelection` and `ListSelectionText` across subviews, including
 Functions and its focus sidebar. A full-width row needs a quieter fill
@@ -1481,7 +1500,12 @@ replacement and deletion with Cancel as the default.
   full window. Give each query one row. Keep its name ahead of the group
   and kind, with both available on hover and to assistive technology. Drop
   toolbar labels as a group before moving commands into the overflow menu.
-  Widen it again to check the translated labels return.
+  Open the query tab at a narrow width, then restore it to the main
+  group. Size navigation from the list and translated command row at
+  the actual dock width, not the hidden splitter geometry. Keep half
+  the space for results by default. After a manual drag, switch tabs
+  and resize the window: the chosen split should win. Start focus in
+  the list, not on Import. Keep the command buttons keyboard reachable.
   Check an imported group, the built-in rows, a long title, Return and RTL.
   Jump addresses keep their space. A shortcut hint yields to the name. Use `SecondaryText`
   for descriptions, not a fixed opacity on the foreground: 60% text on
@@ -1687,8 +1711,10 @@ ships beside the icons and *About NeverD* credits it, as CC BY 4.0 asks.
 Use `Icon...` roles in `ChromeColors.def`. Assign exceptions once with
 `NEVERD_ICON_TONE` in `IconSet.def`. On 2026-12-22 the user rejected both
 a scatter of bright colors and a strip of gray-white controls. Back and
-Forward keep navigation blue. Open and Save share the file tone, Copy and
-Refresh use edit green, and the Zoom family shares the settings tone.
+Forward keep navigation blue. Open, Folder and New Folder share `IconFolder`,
+not Save's `IconFile` or the amber of `IconWarning`. Use `RowIconFolder`
+in file lists and the places column. Copy and Refresh use edit green.
+Zoom and Settings share a quieter steel blue.
 Do not assign `IconForeground` to a known command to quiet it. Leave the
 neutral fallback for unclassified art. Keep file types distinguishable in
 the Harness tree, tabs and pickers. In standard themes an ordinary folder
@@ -2199,10 +2225,11 @@ the workbench.
   the scroll bar out of the drag region. Clamp the whole form when the host
   shrinks, preserve the chosen position on restore and recenter on a title
   double-click or a fresh open. Test both directions and a large font.
-- Keep folder actions, directory rows and picker headings on the same
-  folder ink. Use the navigation color for an expanded branch, not for
-  every sibling. Use the text ink in high contrast, retaining distinct
-  open/closed shapes. Don't recolor draft markers, alerts or Git status.
+- Match the workbench's folder inks in Harness. Use the stronger ink
+  for actions, headings and the active project. Opening a branch changes
+  the drawing (`folder` to `open`), not the hue. Check collapsed, expanded
+  and selected rows on both rails and in the picker. Keep text ink in
+  high contrast. Leave draft markers, alerts and Git status alone.
 - Use the bundled Seti file icons in Harness. Pass the original path to
   `Theme.fileGlyph`, not an elided title, a path with a line number or
   a label with a dirty marker. Match names before compound suffixes

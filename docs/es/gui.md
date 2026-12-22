@@ -70,6 +70,10 @@ Abrir un archivo nunca bloquea el banco de trabajo con un cuadro de espera: una 
 
 Las subvistas nuevas, como las de cadenas y tipos locales, se abren en el grupo de pestañas del desensamblado que está usando. Si lo ha cerrado, se reutiliza otro grupo de documentos cuando es posible. Los diálogos de salto, referencias cruzadas y búsqueda aparecen sobre el panel desde el que los abre, si el escritorio lo permite.
 
+Si al restaurar el escritorio las cadenas aparecen debajo del desensamblado, pulse el botón de cadenas de la barra de herramientas o Shift+F12. La primera vez, la pestaña vuelve al grupo del desensamblado, aunque estuviera cerrada al guardar. El menú de ventanas solo cambia de vista.
+
+Pulse F5 o Tab en el desensamblado. El primer documento de pseudocódigo o de IR se abre a la derecha, aunque se hubiera guardado debajo del desensamblado. Los siguientes se abren en pestañas de la misma columna.
+
 Las tareas de plugins se abren en otra pestaña del mismo grupo. Los resultados de la búsqueda aparecen debajo del documento para poder recorrer las coincidencias sin ocultar el desensamblado.
 
 ## Vistas
@@ -165,6 +169,8 @@ HighC sigue los punteros a registros a través de copias locales, guardados priv
 La interfaz arranca en inglés e incluye los 11 idiomas del proyecto; **Opciones → Idioma** cambia al instante sin recargar el análisis, y el árabe refleja el marco de la ventana mientras el código y las direcciones siguen de izquierda a derecha. **Opciones → General** elige el tema (Dark+, Light+, Oscuro de alto contraste, Claro de alto contraste o Sistema, que sigue el modo claro u oscuro del escritorio y su ajuste de alto contraste).
 
 **Ver → Abrir subvistas → Consultas de análisis** ejecuta las consultas integradas de metadatos de imagen, funciones y cadenas, e **Importar consultas** añade definiciones de consulta de solo lectura desde un archivo JSON versionado; no pueden ejecutar scripts (consulte el esquema del manifiesto en el [protocolo del worker](../../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests)). La CLI expone las mismas categorías, cada una con `--json`:
+
+La lista de consultas recibe el foco al abrirse. Use las flechas para elegir una consulta. La lista se ensancha para mostrar los comandos si hay espacio. Arrastre el separador para ajustar el ancho.
 
 | Operación de consulta | Ejemplo de CLI |
 |---|---|

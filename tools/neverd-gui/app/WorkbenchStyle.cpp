@@ -1279,9 +1279,10 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_DirClosedIcon:
   case SP_DirLinkIcon:
   case SP_DirHomeIcon:
-    return icon(QStringLiteral("folder"));
+    return rowIcon(QStringLiteral("folder"));
   case SP_DirOpenIcon:
   case SP_DirLinkOpenIcon:
+    return rowIcon(QStringLiteral("open"));
   case SP_DialogOpenButton:
     return icon(QStringLiteral("open"));
   case SP_FileIcon:

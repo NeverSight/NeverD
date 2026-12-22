@@ -70,6 +70,10 @@ L’ouverture d’un fichier ne bloque jamais l’atelier avec une boîte d’at
 
 Les nouvelles sous-vues, comme celles des chaînes et des types locaux, s’ouvrent dans le groupe d’onglets du désassemblage en cours. Si vous avez fermé cette vue, un autre groupe de documents est réutilisé dans la mesure du possible. Les fenêtres de saut, de références croisées et de recherche apparaissent au-dessus du volet d’origine si le bureau le permet.
 
+Si les chaînes apparaissent sous le désassemblage après la restauration du bureau, cliquez sur le bouton des chaînes dans la barre d’outils ou appuyez sur Shift+F12. Le premier appel ramène l’onglet dans le groupe du désassemblage, même s’il était fermé lors de l’enregistrement. Le menu des fenêtres change de vue sans la déplacer.
+
+Dans le désassemblage, appuyez sur F5 ou Tab. Le premier document de pseudo-code ou de représentation intermédiaire s’ouvre à droite, même si sa position enregistrée était en dessous. Les suivants s’ouvrent dans des onglets de la même colonne.
+
 Les tâches des plugins s’ouvrent dans un onglet du même groupe. Les résultats de la recherche s’affichent sous le document pour que le désassemblage reste visible quand vous parcourez les correspondances.
 
 ## Vues
@@ -165,6 +169,8 @@ HighC suit les pointeurs d’enregistrement à travers les copies locales, les s
 L’interface démarre en anglais et regroupe les 11 langues du projet ; **Options → Langue** bascule immédiatement sans recharger l’analyse, et l’arabe met en miroir le cadre des fenêtres tandis que le code et les adresses restent de gauche à droite. **Options → Général** choisit le thème (Dark+, Light+, Sombre à contraste élevé, Clair à contraste élevé ou Système, qui suit le mode clair ou sombre du bureau et son réglage de contraste élevé).
 
 **Affichage → Ouvrir les sous-vues → Requêtes d’analyse** exécute les requêtes intégrées de métadonnées d’image, de fonctions et de chaînes, et **Importer des requêtes** ajoute des définitions de requêtes en lecture seule depuis un fichier JSON versionné ; elles ne peuvent pas exécuter de scripts (voir le schéma de manifeste dans le [protocole du worker](../../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests)). La CLI expose les mêmes catégories, chacune avec `--json` :
+
+La liste des requêtes reçoit le focus à l’ouverture. Utilisez les flèches pour choisir une requête. La liste s’élargit pour afficher les commandes si la place le permet. Faites glisser le séparateur pour régler sa largeur.
 
 | Opération de requête | Exemple CLI |
 |---|---|

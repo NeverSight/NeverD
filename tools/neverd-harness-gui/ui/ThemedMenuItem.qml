@@ -14,7 +14,7 @@ MenuItem {
     readonly property bool lit: item.highlighted && item.enabled
     property string keyHint: ""
     property string glyph: ""
-    property color ink: Theme.secondary
+    property color ink: Theme.isFolderGlyph(glyph) ? Theme.folderInk : Theme.secondary
     Accessible.description: keyHint
     contentItem: RowLayout {
         LayoutMirroring.enabled: appearance.rightToLeft

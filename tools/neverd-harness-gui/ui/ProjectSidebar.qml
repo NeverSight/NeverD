@@ -217,11 +217,12 @@ Surface {
                         Layout.fillWidth: true
                         spacing: 1
                         SidebarRow {
+                            objectName: "project:" + projectNode.projectId
                             viewport: tree.contentItem
                             Layout.fillWidth: true
                             text: projectNode.modelData.name
-                            glyph: "folder"
-                            glyphColor: Theme.fileInk(projectNode.open ? "open" : "folder")
+                            glyph: projectNode.expanded ? "open" : "folder"
+                            glyphColor: projectNode.open ? Theme.folderInk : Theme.folderRowInk
                             hint: projectNode.modelData.name + "\n" + projectNode.modelData.directory
                                   + (projectNode.waiting ? "\n" + qsTr("Approval request pending") : "")
                             foldable: true

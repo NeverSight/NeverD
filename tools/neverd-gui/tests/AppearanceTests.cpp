@@ -2072,7 +2072,13 @@ private slots:
     const auto folder = root.filePath(QStringLiteral("notes.bin"));
     QVERIFY(QDir().mkdir(folder));
     QCOMPARE(provider->icon(QFileInfo(folder)).cacheKey(),
-             icon("folder").cacheKey());
+             rowIcon("folder").cacheKey());
+    const auto standard = [&](QStyle::StandardPixmap pixmap) {
+      return dialog.style()->standardIcon(pixmap, nullptr, &dialog).cacheKey();
+    };
+    QCOMPARE(standard(QStyle::SP_DirClosedIcon), rowIcon("folder").cacheKey());
+    QCOMPARE(standard(QStyle::SP_DirOpenIcon), rowIcon("open").cacheKey());
+    QCOMPARE(standard(QStyle::SP_DialogOpenButton), icon("open").cacheKey());
   }
 
   void fileDialogFitsItsPlacesOnce() {
@@ -2161,7 +2167,7 @@ private slots:
     // Adjacent subviews must stand out from the quiet Functions column
     // without competing with the names in their own rows.
     for (const auto *role : {"IconNavigation", "IconLibrary", "IconSearch",
-                             "IconEdit", "IconTransform"}) {
+                             "IconEdit", "IconTransform", "IconFolder"}) {
       const QColor ink =
           theme.chrome(QStringLiteral("Row") + QLatin1String(role));
       QVERIFY2(contrast(ink, fill) >= 3.0, role);
@@ -2297,11 +2303,18 @@ private slots:
       const auto search = theme.chrome("IconSearch");
       const auto view = theme.chrome("IconView");
       QVERIFY(file != view && view != search && file != search);
-      QVERIFY(file.saturation() < theme.chrome("IconWarning").saturation());
+      const auto warning = theme.chrome("IconWarning");
+      QVERIFY(file.saturation() < warning.saturation());
+      // A folder is warmer than Save, but never as vivid as an alert.
+      for (const auto *role : {"IconFolder", "RowIconFolder"}) {
+        const auto ink = theme.chrome(role);
+        QVERIFY2(ink.red() > ink.green() && ink.green() > ink.blue(), role);
+        QVERIFY2(ink.saturation() < warning.saturation(), role);
+      }
       for (const auto *role :
-           {"IconFile", "IconSearch", "IconSettings", "IconNavigation",
-            "IconView", "IconTransform", "IconEdit", "IconAnalysis",
-            "IconLibrary", "IconList"}) {
+           {"IconFile", "IconFolder", "IconSearch", "IconSettings",
+            "IconNavigation", "IconView", "IconTransform", "IconEdit",
+            "IconAnalysis", "IconLibrary", "IconList"}) {
         const auto color = theme.chrome(role);
         // Thin strokes must still read as colored next to neutral labels.
         QVERIFY2(color.hsvSaturationF() >= 0.22, role);
@@ -3468,6 +3481,40 @@ private slots:
     QCOMPARE(fields.at(0), QStringLiteral("function_1"));
     QVERIFY(!fields.at(2).isEmpty());
     QVERIFY(!fields.at(3).isEmpty());
+  }
+
+  void narrowStringAddressesKeepTheirDistinctDigits() {
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    space.reset({QJsonObject{
+        {"start", "0x1000"}, {"end", "0x2000"}, {"name", "<PE headers>"}}});
+    ChooserView list(session, space, ChooserKind::Strings);
+    auto &model = list.model();
+    model.setLocalRows({QJsonObject{{"address", "0x1001"}},
+                        QJsonObject{{"address", "0x1002"}}});
+    auto *table = list.table();
+    table->ensurePolished();
+    const auto first = model.index(0, 0);
+    const auto second = model.index(1, 0);
+    QVERIFY(first.data().toString().startsWith("<PE headers>:"));
+    QVERIFY(first.data() != second.data());
+    // Paint both cells at the same position with no focus or selection.
+    // Right elision used to make the two addresses look identical.
+    const auto paint = [&](const QModelIndex &index) {
+      QStyleOptionViewItem item;
+      item.initFrom(table);
+      item.widget = table;
+      item.textElideMode = table->textElideMode();
+      item.rect = QRect(
+          0, 0, table->fontMetrics().horizontalAdvance("00000000000000"), 32);
+      QImage image(item.rect.size(), QImage::Format_ARGB32_Premultiplied);
+      image.fill(Qt::transparent);
+      QPainter painter(&image);
+      table->itemDelegateForIndex(index)->paint(&painter, item, index);
+      painter.end();
+      return image;
+    };
+    QVERIFY(paint(first) != paint(second));
   }
 
   void stringTypesReadAsMetadata() {

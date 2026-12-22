@@ -1334,6 +1334,27 @@ MainWindow::Dock *MainWindow::subviewAnchor() const {
   return best;
 }
 
+void MainWindow::rememberDesktopPositions() {
+  restoredDocks_.clear();
+  for (auto *dock : std::as_const(docks_))
+    if (dock->dockWidget()->wasRestored())
+      restoredDocks_.insert(dock);
+}
+
+void MainWindow::openSubview(Dock *dock) {
+  // Older desktops put subviews below the listing, even leaving a slot
+  // there for a closed tab. Reuse the view, not that slot, on the first
+  // explicit Open subview command. Windows merely activates a pane.
+  if (restoredDocks_.remove(dock) &&
+      (!dock->isOpen() || dock->QWidget::window() == this)) {
+    if (auto *anchor = subviewAnchor(); anchor &&
+                                        anchor->QWidget::window() == this &&
+                                        anchor->group() != dock->group())
+      anchor->addDockWidgetAsTab(dock);
+  }
+  openDock(dock);
+}
+
 void MainWindow::addSubview(Dock *dock, InitialOption option) {
   if (auto *anchor = subviewAnchor()) {
     anchor->addDockWidgetAsTab(dock, option);
@@ -1724,6 +1745,8 @@ void MainWindow::initializeLayout() {
       !KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
            .restoreFromFile(layoutPath()))
     applyDefaultLayout();
+  else
+    rememberDesktopPositions();
   // Query and generated views reopen through an explicit analysis command.
   closeTransientDocks();
 }
@@ -2991,7 +3014,7 @@ void MainWindow::connectActions() {
     choosers_.value(int(ChooserKind::Bookmarks))
         ->model()
         .setLocalRows(bookmarks());
-    openDock(dock);
+    openSubview(dock);
   });
 
   on(ActionId::SearchText,
@@ -3068,7 +3091,7 @@ void MainWindow::connectActions() {
     hex_->setFocus();
   });
   const auto openChooser = [this](ChooserKind kind) {
-    openDock(chooserDock(kind));
+    openSubview(chooserDock(kind));
   };
   on(ActionId::ViewExports,
      [openChooser] { openChooser(ChooserKind::Exports); });
@@ -3099,7 +3122,7 @@ void MainWindow::connectActions() {
   on(ActionId::EditCopyLink, [this] { copyLink(); });
   on(ActionId::JumpLink, [this] { jumpToLink(); });
   on(ActionId::ViewPathfinder, [this] {
-    openDock(dockNamed(QString::fromLatin1(PathfinderDock)));
+    openSubview(dockNamed(QString::fromLatin1(PathfinderDock)));
     pathfinder_->waypointList()->setFocus();
   });
   // The view the command came from keeps the focus, so that more of its
@@ -3127,14 +3150,14 @@ void MainWindow::connectActions() {
   });
   on(ActionId::ViewConnections, [this] { showConnections(); });
   on(ActionId::ViewExtensions,
-     [this] { openDock(dockNamed(QString::fromLatin1(ExtensionsDock))); });
+     [this] { openSubview(dockNamed(QString::fromLatin1(ExtensionsDock))); });
   // A tab beside the disassembly, as IDA opens its subviews.
   on(ActionId::ViewLocalTypes, [this] {
-    openDock(dockNamed(QString::fromLatin1(LocalTypesDock)));
+    openSubview(dockNamed(QString::fromLatin1(LocalTypesDock)));
     localTypes_->focusFilter();
   });
   on(ActionId::ViewTypeLibraries, [this] {
-    openDock(dockNamed(QString::fromLatin1(TypeLibrariesDock)));
+    openSubview(dockNamed(QString::fromLatin1(TypeLibrariesDock)));
     typeLibraries_->table()->setFocus();
   });
   on(ActionId::ViewUndoHistory, [this] {
@@ -4698,10 +4721,8 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
 }
 
 void MainWindow::openCodeDock(Dock *dock) {
-  Dock *assembly = nullptr;
-  for (auto *candidate : std::as_const(docks_))
-    if (candidate->widget() == disassembly_)
-      assembly = candidate;
+  auto *assembly = dockForView(disassembly_);
+  const bool restored = restoredDocks_.remove(dock);
   if (!dock->isOpen()) {
     // Subsequent documents become tabs, so generating several functions does
     // not divide the work area into ever narrower columns. Prefer the code
@@ -4742,7 +4763,14 @@ void MainWindow::openCodeDock(Dock *dock) {
         functions && functions->isOpen()
             ? functions->dockWidget()->sizeInLayout().width()
             : 0;
-    openDock(dock, KDDockWidgets::Location_OnRight);
+    // A desktop can remember a closed code pane below the listing.
+    // Place the first document beside its listing before openDock can
+    // revive that slot. Subsequent closes keep the user's current split.
+    if (restored && assembly && assembly->isOpen() &&
+        assembly->QWidget::window() == this)
+      addDockWidget(dock, KDDockWidgets::Location_OnRight, assembly);
+    else
+      openDock(dock, KDDockWidgets::Location_OnRight);
     if (functionsWidth)
       functions->dockWidget()->resizeInLayout(
           0, 0,
@@ -7331,6 +7359,7 @@ void MainWindow::resetWorkspaceHistory() {
 }
 
 void MainWindow::closeDesktopPanes() {
+  restoredDocks_.clear();
   defaultSizesPending_ = false;
   // Keep the views (and their documents) alive. A pane made after the target
   // snapshot would otherwise be left in a floating window on restore.
@@ -7412,6 +7441,8 @@ void MainWindow::restoreDesktop() {
   resetWorkspaceHistory();
   if (!KDDockWidgets::LayoutSaver().restoreFromFile(layoutPath()))
     output_->append(tr("No saved desktop"), 1);
+  else
+    rememberDesktopPositions();
   closeTransientDocks(false);
 }
 
@@ -7602,10 +7633,13 @@ void MainWindow::restoreProjectState() {
     pathfinder_->restoreState(pathfinderState_);
   if (const auto desktop =
           state.value(QString::fromLatin1(ProjectDatabase::DesktopState));
-      !desktop.isEmpty() &&
-      !KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(desktop))
-    output_->append(
-        tr("The saved desktop of this database could not be restored."), 1);
+      !desktop.isEmpty()) {
+    if (KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(desktop))
+      rememberDesktopPositions();
+    else
+      output_->append(
+          tr("The saved desktop of this database could not be restored."), 1);
+  }
   const auto address = addressValue(location.value(QStringLiteral("address")));
   initialAddress_ = address.value_or(session_.entryAddress());
   restoreGraph_ = location.value(QStringLiteral("graph")).toBool();
