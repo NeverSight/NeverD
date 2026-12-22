@@ -61,7 +61,7 @@ RegisterModel neverd::fast::riscvRegisterModel(const BinaryImage &Image) {
   // the first word would be: an image that carries Go's function table,
   // whose module the loader does not read for this target, lists none.
   Model.FloatsPastRegistersTakeIntegerRegisters = true;
-  if (Image.Format == BinaryFormat::ELF &&
+  if (Image.abiFormat() == BinaryFormat::ELF &&
       !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();
     Model.LeavesOutUntakenStackWords = Width == 4;

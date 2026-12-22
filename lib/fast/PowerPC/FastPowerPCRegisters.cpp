@@ -118,7 +118,7 @@ RegisterModel neverd::fast::powerPCRegisterModel(const BinaryImage &Image) {
   // convention keeps a caller's saved return address where the first word
   // would be: an image that carries Go's function table, whose module the
   // loader does not read for this target, lists none.
-  if (Image.Format == BinaryFormat::ELF &&
+  if (Image.abiFormat() == BinaryFormat::ELF &&
       (Width == 4 || Image.Arch == Arch::PPC64LE) &&
       !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();

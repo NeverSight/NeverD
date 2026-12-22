@@ -59,8 +59,8 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   // above the one its caller saved the link register in; words from the
   // stack pointer describe neither, and an image whose Go module the loader
   // read lists none.
-  if ((Image.Format == BinaryFormat::ELF ||
-       Image.Format == BinaryFormat::COFF) &&
+  if ((Image.abiFormat() == BinaryFormat::ELF ||
+       Image.abiFormat() == BinaryFormat::COFF) &&
       !goRuntimeImage(Image))
     Model.listStackArgumentsByLayout();
   // A result of two registers comes back in X0 and X1.

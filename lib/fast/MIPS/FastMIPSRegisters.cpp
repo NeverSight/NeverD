@@ -115,7 +115,7 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // the first word would be: an image that carries Go's function table,
   // whose module the loader does not read for this target, lists none.
   const bool O32 = Image.Arch == Arch::MIPS32 || Image.Arch == Arch::MIPS32EL;
-  if (Image.Format == BinaryFormat::ELF &&
+  if (Image.abiFormat() == BinaryFormat::ELF &&
       (O32 || Image.Arch == Arch::MIPS64EL) &&
       !go_loader::hasGoRuntimeMetadata(Image)) {
     Model.listStackArgumentsByLayout();

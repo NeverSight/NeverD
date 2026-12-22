@@ -17447,7 +17447,10 @@ the stack, and their models list those too (`ListsStackArguments`,
 argument layout places the first, past any room the caller keeps for the
 registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
 and the words that mirror the registers) and, on x86-64, the address the
-call returns to. The outgoing words lie in room the caller's frame keeps for
+call returns to. A model lists them by the conventions the image is read
+under (`BinaryImage::abiFormat`), so a raw image whose loader gives it the
+ELF conventions, as an ESP app image or a PS-X EXE, lists them as an ELF
+file does. The outgoing words lie in room the caller's frame keeps for
 them, as likely its lowest locals, so a call lists only the words its callee
 is known to take: those of a routine the Windows headers declare
 (`WindowsKernelRoutines.inc`, and for a Windows program's imports
