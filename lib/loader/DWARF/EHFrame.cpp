@@ -385,6 +385,9 @@ ParseResult parseFrameSection(const BinaryImage &Img, const FrameSection &Sec,
                                Encoding, Sec.VA, FDEBases, PtrSize, &FDE, &Img,
                                Limits, FDE.Instructions, FDE.ParseStatus,
                                Result.Diagnostics, VisitOpcode);
+      // The image keeps every frame's program as long as it lives: none of
+      // them keeps more room than its instructions take.
+      FDE.Instructions.shrink_to_fit();
     }
     Result.ParseStatus =
         mergeExceptionParseStatus(Result.ParseStatus, FDE.ParseStatus);
