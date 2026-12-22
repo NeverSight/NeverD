@@ -321,4 +321,35 @@ TEST(FastXtensa, ReadsFloatingArithmeticComparisonsAndConversions) {
       << Out;
 }
 
+// Under CALL0, which passes floats in the address registers, a function
+// that returns a float returns its bits in a2: a float read of what the
+// call brings back reads those bits, not the number they make.
+//
+//   asf:  l32i.n a2, a2, 0; ret.n
+//   user: addi a1, a1, -16; s32i a0, a1, 0; s32i a12, a1, 4; mov.n a12, a3;
+//         call0 asf; wfr f0, a2; wfr f1, a12; add.s f0, f0, f1; rfr a2, f0;
+//         l32i a12, a1, 4; l32i a0, a1, 0; addi a1, a1, 16; ret.n
+TEST(FastXtensa, AFloatReadOfACallResultReadsItsBits) {
+  constexpr uint8_t Code[] = {
+      0x28, 0x02, 0x0d, 0xf0, 0xf0, 0x20, 0x00, 0xf0, 0x20, 0x00, 0xf0,
+      0x20, 0x00, 0xf0, 0x20, 0x00, 0x12, 0xc1, 0xf0, 0x02, 0x61, 0x00,
+      0xc2, 0x61, 0x01, 0xcd, 0x03, 0x45, 0xfe, 0xff, 0x50, 0x02, 0xfa,
+      0x50, 0x1c, 0xfa, 0x10, 0x00, 0x0a, 0x40, 0x20, 0xfa, 0xc2, 0x21,
+      0x01, 0x02, 0x21, 0x00, 0x12, 0xc1, 0x10, 0x0d, 0xf0};
+  BinaryImage Image;
+  Image.Arch = Arch::XTENSACALL0;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x400010;
+  fasttest::mapBytes(Image, ".text", 0x400000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Out =
+      fasttest::decompile(Image, {{0x400000, "asf"}, {0x400010, "user"}});
+  const std::string Text = functionText(Out, "user");
+  EXPECT_NE(Text.find("__builtin_bit_cast(float, asf(a2))"), std::string::npos)
+      << Out;
+}
+
 } // namespace

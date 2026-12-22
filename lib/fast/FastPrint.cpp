@@ -1259,7 +1259,13 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
   // and the guard do not differ.
   if (Protected && Touches[V] == IntactZero)
     return literal(0);
-  // A floating value read as an integer: its bits.
+  // A floating value read as an integer: its bits, which a temp declared
+  // as bits holds as they are.
+  if (V < FloatOf.size() && FloatOf[V] && TempOf[V] &&
+      BitTemps.count(TempOf[V])) {
+    temp(TempOf[V]);
+    return typed(Values.node(V).Size, PrecPrimary);
+  }
   if (V < FloatOf.size() && FloatOf[V]) {
     const unsigned Bytes = Values.node(V).Size;
     Out->append("__builtin_bit_cast(");
@@ -2358,6 +2364,14 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
   };
   if (V < FloatOf.size() && FloatOf[V] == Bytes) {
     if (const uint32_t Name = TempOf[V]) {
+      if (BitTemps.count(Name)) {
+        Out->append("__builtin_bit_cast(");
+        Out->append(floatTypeName(Bytes));
+        Out->append(", ");
+        temp(Name);
+        Out->push_back(')');
+        return T;
+      }
       temp(Name);
       return T;
     }
@@ -2380,6 +2394,20 @@ FunctionPrinter::Shown FunctionPrinter::floatValue(Value V, unsigned Parent,
       return floatBody(V, Parent);
     case ValueKind::Entry:
       entryName(N);
+      return T;
+    case ValueKind::Result:
+      // A call's integer result reads as the callee's integer type, as one
+      // an integer register brings back under a convention without
+      // floating registers does: a float read of it reads its bits.
+      if (N.B < 2) {
+        Out->append("__builtin_bit_cast(");
+        Out->append(floatTypeName(Bytes));
+        Out->append(", ");
+        body(V, PrecLowest);
+        Out->push_back(')');
+        return T;
+      }
+      T.Prec = body(V, Parent).Prec;
       return T;
     case ValueKind::Load: {
       // A number the image keeps in memory it never changes.
@@ -3038,10 +3066,17 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
   auto Assign = [&](unsigned Size) {
     if (ResultTemp[0]) {
       // Ten bytes are x87's: a long double.
-      if (isFloatFormat(Size) && Size == 10)
+      if (isFloatFormat(Size) && Size == 10) {
         Out->append(floatTypeName(Size));
-      else
+      } else {
         type(Size ? Size : 8);
+        // Declared as bits though read as a float, as a result an integer
+        // register brings back under a convention without floating
+        // registers is: a read as a float reads the bits.
+        if (ResultValue[0] != NoValue && ResultValue[0] < FloatOf.size() &&
+            FloatOf[ResultValue[0]])
+          BitTemps.insert(ResultTemp[0]);
+      }
       Out->push_back(' ');
       temp(ResultTemp[0]);
       Out->append(" = ");
