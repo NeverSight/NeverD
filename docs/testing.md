@@ -17114,6 +17114,15 @@ runs. A parameter the heading declares a pointer is a variable of that
 type, so the rewrite computes on it as C does. A direct copy of a frame
 address into a known integer word needs an explicit conversion. Neither
 a pointer destination nor arithmetic on the pointer warrants that cast.
+When the text already requests the low bits of a pointer, the rewrite
+converts the address through `uintptr_t` before the explicit narrow cast.
+It must not reinterpret a load such as `(int8_t)p[i]` as address arithmetic.
+
+On a 64-bit target the high half of a word product can use `uint128_t`
+as an exact intermediate. The checker recognizes a cast of one operand,
+multiplication, a shift by 64 and conversion back to `uint64_t`. It keeps
+the whole expression in the C that runs. This exception applies to that
+cast only, not to another wide operation in the same function.
 
 The [Harness record batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-a-real-aggregate-return)
 checks the unmodified `test_debug_records.c` fixture on three target
@@ -17122,6 +17131,15 @@ arguments: it compares constructor visits and the return value against the
 source, not just against each other. The native Fast regression
 `FastAArch64.KeepsInputsUsedOnlyByTheObservedSecondResult` uses the same
 loop and checks both the whole listing and the bounded view.
+
+The [scalar batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-scalar-results-and-memory)
+takes the project database amalgamation and a local Zig libc tree. It
+checks unmodified arithmetic, varint, byte-copy, floating-point and dispatch
+functions. Clang can accept a signed division with an unsigned dividend
+or a return of the wrong register. Each result therefore needs a value
+of the right width, the expected memory effects and agreement with the
+original machine code **and** an independent answer. The receipt counts
+22 single-entry programs, 44 listings and 1,408 execution pairs.
 
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c

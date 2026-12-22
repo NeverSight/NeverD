@@ -2300,7 +2300,11 @@ compares actual target instructions against recompiled Fast output in
 separate emulators. Its [record batch](examples/fast-acceptance/README.md#check-a-real-aggregate-return)
 also checks an unchanged loop, linked-list traversal and bit-field consumer
 against source-derived results and the constructor's actual arguments.
-It does not require the desktop or change the default entry point.
+Its [scalar batch](examples/fast-acceptance/README.md#check-scalar-results-and-memory)
+checks signed boundaries, pointer conversions and both integer and floating
+returns. Neither profile accepts a successful compile as a substitute for
+executing the rewritten program. They do not require the desktop or change
+the default entry point.
 
 **Script contract.** Use Python 3 `.py` scripts (run with `-I -B`) or
 executable text scripts with a shebang. Arguments are separate absolute

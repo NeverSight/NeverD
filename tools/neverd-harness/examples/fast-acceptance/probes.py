@@ -84,6 +84,23 @@ COPY_LINE = re.compile(
 )
 
 
+NARROW = re.compile(
+    r"(\([ \t]*u?int(?:8|16|32)_t[ \t]*\)[ \t]*)([A-Za-z_]\w*)\b"
+    r"(?![ \t]*(?:\[|\(|\.|->|\+\+|--))"
+)
+
+
+def narrow_line(line, pointers):
+    # The outer cast and the pointer must already be in the listing. Never
+    # accept a change to an indexed load, quoted text or a larger expression.
+    if any(mark in line for mark in ('"', "'", "//", "/*", "*/")):
+        return line
+    return NARROW.sub(
+        lambda m: m[1] + "(uintptr_t)" + m[2] if m[2] in pointers else m[0],
+        line,
+    )
+
+
 def same_copies(row, actual, mod, *, check_types=True):
     body, pointers, words = row
     require(
@@ -93,14 +110,14 @@ def same_copies(row, actual, mod, *, check_types=True):
         "Preserve line structure and whitespace in word_copies.",
     )
     for x, y in zip(body.split("\n"), actual.split("\n"), strict=True):
-        if x == y:
+        if x == y or narrow_line(x, pointers) == y:
             continue
         m = COPY_LINE.fullmatch(x)
         require(
             m
             and m[4] in pointers
             and (not check_types or ((m[2] or m[3] in words) and m[3] not in pointers)),
-            "Only rewrite direct pointer-to-integer copies. Do not change arithmetic, comparisons, pointer writes, loads, or unrelated lines: "
+            "Only cast word copies or insert (uintptr_t) before a known bare pointer in an explicit narrow cast. Preserve all other tokens, including indexed loads: "
             + x[:106],
         )
         require(
@@ -154,6 +171,21 @@ BOUNDARY = [
         ["p"],
         [],
     ),
+    (
+        "cast indexed",
+        "    r9 = (int8_t)p[1] + (uint32_t)other [0];",
+        ["p", "other"],
+        [],
+    ),
+    (
+        "cast postfix",
+        "    r9 = (uint16_t)p++ + (uint32_t)other->value;",
+        ["p", "other"],
+        [],
+    ),
+    ("cast unrelated", "    r9 = (uint32_t)prefix - (uint8_t)k;", ["p"], []),
+    ("quoted cast", '    note = "(uint32_t)p";', ["p"], []),
+    ("commented cast", "    r9 = k; // (uint32_t)p", ["p"], []),
     ("array reads", "    v4 = *p;\n    r15 = p[0];", ["p"], ["r15"]),
     ("arithmetic", "    r15 = *(p + 1);\n    p = p + 1;", ["p"], ["r15"]),
     (
@@ -166,6 +198,15 @@ BOUNDARY = [
 
 
 COPIES = [
+    ("difference", "    r9 = (uint32_t)p - (uint32_t)other;", ["p", "other"], ["r9"]),
+    ("alignment", "    r9 = (uint8_t)p & 7;", ["p"], ["r9"]),
+    (
+        "cast spacing",
+        "    r9 = ( int32_t\t) p - (int32_t) other;",
+        ["p", "other"],
+        ["r9"],
+    ),
+    ("mixed width", "    r9 = (int16_t) p ^ (int8_t)p[2];", ["p"], ["r9"]),
     ("register", "    r15 = p;", ["p"], ["r15"]),
     ("frame pointer", "    uint64_t v7 = local_70;", ["local_70"], []),
     ("temporary", "    word_t scratch = p;", ["p"], []),
