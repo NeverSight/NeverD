@@ -1252,8 +1252,11 @@ const char *neverd_session_debug_info_path(neverd_session_t Sess) {
 
 namespace {
 bool nativeDiscovery(const Session &S) {
-  // The COFF loader admits RISC-V only for linked EFI images.
-  if (S.Img.isELF() || (S.Img.isCOFF() && isRISCV(S.Img.Arch)))
+  // The COFF loader admits RISC-V only for linked EFI images. A raw image,
+  // as an ESP app image or a PS-X EXE, holds the code of the processor its
+  // loader names, and no list of functions beside its entry.
+  if (S.Img.isELF() || S.Img.Format == BinaryFormat::Raw ||
+      (S.Img.isCOFF() && isRISCV(S.Img.Arch)))
     return archLiftSupported(S.Img.Arch);
   return S.Img.Arch == Arch::X86 || S.Img.Arch == Arch::X64 ||
          S.Img.Arch == Arch::ARM || S.Img.Arch == Arch::AArch64;

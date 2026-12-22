@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
+<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ Gli altri target hanno ciascuno una propria guida:
 | Target | Ambito | Guida |
 |--------|--------|-------|
 | **MIPS** ELF | Disassemblaggio, recupero del CFG, output C e LLVM. Le funzioni ammesse si ricompilano in ELF rilocabile, e `neverd patch --relink` ricostruisce eseguibili a indirizzo fisso, PIE e librerie condivise. | [MIPS](mips.md) |
-| **RISC-V** ELF, UEFI PE | Sperimentale. ELF supporta RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. Le immagini EFI collegate per RV32 e RV64 usano l'ABI per gli interi con M, A, C e Zicsr. | [RISC-V e PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE, immagine applicativa ESP | Sperimentale. ELF supporta RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. Le immagini EFI collegate per RV32 e RV64 usano l'ABI per gli interi con M, A, C e Zicsr. Le immagini applicative di ESP32-C2, ESP32-C3, ESP32-C6 ed ESP32-H2 si caricano come RV32IMC o RV32IMAC con l'ABI per gli interi. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Sperimentale. PPC32 System V e PPC64 ELFv1 / ELFv2, big-endian e little-endian: un sottoinsieme di istruzioni intere scalari, le istruzioni con prefisso di POWER10 e parte di VMX. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Sperimentale. SPARC32 (V8, V8+) e SPARC64 (V9), big-endian: un sottoinsieme di istruzioni intere con delay slot, finestre di registri, import PLT e codice indipendente dalla posizione di GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, immagine applicativa ESP | Sperimentale. Codice little-endian ESP32 ed ESP8266 con le ABI a finestre e CALL0, e immagini applicative di ESP32, ESP32-S2 ed ESP32-S3: finestre di registri, literal pool, cicli a overhead zero, virgola mobile a precisione singola, operazioni atomiche e i registri propri del processore. | [Xtensa](../xtensa.md) |

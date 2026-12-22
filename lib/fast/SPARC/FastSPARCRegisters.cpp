@@ -76,7 +76,7 @@ RegisterModel neverd::fast::sparcRegisterModel(const BinaryImage &Image) {
   Model.CallAddressAdds = true;
   Model.CallAddressLink = Model.Target->LinkRegister;
   Model.bindConvention();
-  if (Image.Format == BinaryFormat::ELF) {
+  if (Image.abiFormat() == BinaryFormat::ELF) {
     unsigned Within = 0;
     Model.locate(integerreg::gpr(ThreadRegister), Model.ProtectorRegister,
                  Within);

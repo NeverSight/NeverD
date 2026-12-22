@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
+<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | 타깃 | 범위 | 가이드 |
 |------|------|--------|
 | **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. | [MIPS](mips.md) |
-| **RISC-V** ELF, UEFI PE | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF, UEFI PE, ESP 앱 이미지 | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2 앱 이미지는 정수 ABI의 RV32IMC 또는 RV32IMAC로 로드됩니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, ESP 앱 이미지 | 실험적. 윈도우 ABI와 CALL0 ABI의 리틀 엔디언 ESP32·ESP8266 코드와 ESP32, ESP32-S2, ESP32-S3 앱 이미지: 레지스터 윈도우, 리터럴 풀, 제로 오버헤드 루프, 단정밀도 부동소수점, 원자적 연산, 프로세서 고유 레지스터를 다룹니다. | [Xtensa](../xtensa.md) |

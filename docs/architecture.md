@@ -6953,7 +6953,11 @@ diagnostics, and destruction joins the job before SDK code can unload.
 Explicit synchronous discovery can consume the same job and still returns
 only when discovery is complete. Worker polling waits for requests rather
 than busy-spinning while a snapshot is computing. Older SDKs retain the
-synchronous fallback.
+synchronous fallback. Discovery runs on an ELF image, a RISC-V EFI image,
+an x86, x86-64, ARM or AArch64 image of any format, and a raw image of any
+processor the lifters read: an ESP app image or a PS-X EXE names its entry
+and no other function, so the functions its entry calls are found as a
+stripped ELF file's are.
 
 `FuncDetector` owns cooperative discovery stop across its metadata, native
 architecture scanners, candidate verification and overlap walks. Its controlled
@@ -7663,6 +7667,12 @@ and nothing AAPCS64 passes: `strconv.formatDigits` shifts its parameters into
 place for `fmtE` (`MOVD R10, R9; MOVD R11, R10`), both moves were deleted as
 dead, and the call passed what R9 and R10 held on entry, two other parameters
 of the caller, in place of the precision and the format.
+
+A 32-bit machine allocates its frame by adding a displacement with the sign
+bit set, as RISC-V's `addi sp, sp, -16` and Xtensa's `addi` do: the
+displacement is a constant of four bytes. `detectStackParams` reads it at
+that width, so the stack pointer goes down and the words above where the
+function started stay its caller's arguments, not slots of its own frame.
 
 Go assigns an argument the stack once its registers are taken, or where those
 left cannot hold it whole, in words above the return address, where the stack
@@ -17441,7 +17451,10 @@ the stack, and their models list those too (`ListsStackArguments`,
 argument layout places the first, past any room the caller keeps for the
 registers it passes (Win64's 32 bytes, O32's 16, the 64-bit PowerPC header
 and the words that mirror the registers) and, on x86-64, the address the
-call returns to. The outgoing words lie in room the caller's frame keeps for
+call returns to. A model lists them by the conventions the image is read
+under (`BinaryImage::abiFormat`), so a raw image whose loader gives it the
+ELF conventions, as an ESP app image or a PS-X EXE, lists them as an ELF
+file does. The outgoing words lie in room the caller's frame keeps for
 them, as likely its lowest locals, so a call lists only the words its callee
 is known to take: those of a routine the Windows headers declare
 (`WindowsKernelRoutines.inc`, and for a Windows program's imports
@@ -24984,7 +24997,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 | XBE (original Xbox) | `lib/loader/XBE` | none |
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
-| ESP app image (ESP32, ESP32-S2, ESP32-S3) | `lib/loader/ESP` | none |
+| ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each
@@ -25011,18 +25024,26 @@ file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
 
-An app image of an ESP32, ESP32-S2 or ESP32-S3 loads as the chip's
-bootloader loads it (`ESPImageLoader`): each segment at the address its
-header names, as code where the chip's instruction bus reads it, constants
-where the chip maps its flash for data, and data elsewhere, and the entry
-the header gives. The cores are Xtensa LX6 and LX7, whose code ESP-IDF
-builds for the windowed ABI. `esp::readAppImage` takes the chips by the ID
-of the extended header and refuses an image with a segment outside the
-chip's memory or over another, a checksum or SHA-256 digest that does not
-hold, or an entry in no segment of code; `identify` names the chip and the
-project and version of the app's description. Only an image that passes
-every check is one, as an x86 jump at the start of a raw file can look like
-its header.
+An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
+or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each
+segment at the address its header names, as code where the chip's
+instruction bus reads it, constants where the chip maps its flash for data,
+and data elsewhere, and the entry the header gives. The cores of the first
+three are Xtensa LX6 and LX7, whose code ESP-IDF builds for the windowed
+ABI; those of the others are RISC-V, RV32IMC on the ESP32-C2 and ESP32-C3
+and RV32IMAC on the ESP32-C6 and ESP32-H2, with the CSR instructions and
+the integer ABI (`esp::coresOf`). The ESP32-C6 and ESP32-H2 map their flash
+for code and for constants at the same addresses: there the segment the
+app's description starts holds constants, as the bootloader reads the
+description there, and any other holds code. Their RAM, and the RTC memory
+of the ESP32-C3, is one range that both buses reach, so a segment there is
+mapped writable and executable (`esp::Memory::SharedRAM`).
+`esp::readAppImage` takes the chips by the ID of the extended header and
+refuses an image with a segment outside the chip's memory or over another,
+a checksum or SHA-256 digest that does not hold, or an entry in no segment
+of code; `identify` names the chip and the project and version of the
+app's description. Only an image that passes every check is one, as an x86
+jump at the start of a raw file can look like its header.
 
 Architecture lifters live in `lib/lift/X86`, `lib/lift/AArch64`, and
 `lib/lift/ARM`. The corresponding public lifter/register declarations live in

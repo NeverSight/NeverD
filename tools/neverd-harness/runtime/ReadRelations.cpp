@@ -317,6 +317,11 @@ bool ReadCheck::observeTable(const QString &text) {
         if (!token(value))
           return false;
         Alternatives.insert(value);
+        if (Discourse) {
+          // Other rows may be cited as context. A duplicate source cannot
+          // establish such a fact, even when both outputs are identical.
+          Bindings.insert(field, Bindings.contains(field) ? QString{} : value);
+        }
         if (field == Equal) {
           if (!selected.isEmpty())
             return false;
@@ -330,6 +335,8 @@ bool ReadCheck::observeTable(const QString &text) {
         !integer(row.at(by).toString(), score) || (Duration && score <= 0))
       return false;
     Alternatives.insert(value);
+    if (Discourse)
+      Bindings.insert(value, row.at(by).toString());
     if (value != Binding)
       sorted.append({score, value});
   }

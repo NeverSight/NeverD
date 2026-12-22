@@ -1139,10 +1139,14 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       return (V.Kind == MedVar::Reg && V.RegOff == SpOff)
                  ? std::optional<int64_t>(0)
                  : std::nullopt;
+    // A displacement narrower than 64 bits wraps as the stack pointer
+    // does: `addi sp, sp, -16` on a 32-bit machine adds 0xfffffff0.
     auto constOf = [](const MedVar &X) -> std::optional<int64_t> {
-      return X.Kind == MedVar::Const
-                 ? std::optional<int64_t>(static_cast<int64_t>(X.ConstVal))
-                 : std::nullopt;
+      if (X.Kind != MedVar::Const)
+        return std::nullopt;
+      return X.Size && X.Size < sizeof(int64_t)
+                 ? llvm::SignExtend64(X.ConstVal, X.Size * 8)
+                 : static_cast<int64_t>(X.ConstVal);
     };
     switch (Def->Opcode) {
     case NdOp::INT_AND:

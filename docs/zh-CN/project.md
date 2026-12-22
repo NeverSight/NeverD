@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
+<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
 
 <div align="center">
 
@@ -65,7 +65,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | 目标 | 范围 | 指南 |
 |------|------|------|
 | **MIPS** ELF | 反汇编、CFG 恢复，输出 C 和 LLVM。通过准入检查的函数可重新编译为可重定位 ELF，`neverd patch --relink` 可重建固定地址可执行文件、PIE 和共享库。 | [MIPS](mips.md) |
-| **RISC-V** ELF, UEFI PE | 实验性。ELF 支持小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 已链接的 RV32 和 RV64 EFI 镜像采用整数 ABI，支持 M、A、C 和 Zicsr 扩展。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
+| **RISC-V** ELF、UEFI PE、ESP 应用镜像 | 实验性。ELF 支持小端 RV32（ILP32、ILP32D）与 RV64（LP64、LP64D），支持 M、A、C 扩展及部分 Zba、Zbb、Zbs、Zbkb、Zcb、Zicond、Zicntr、Zihpm 和 Zicsr 特性。 已链接的 RV32 和 RV64 EFI 镜像采用整数 ABI，支持 M、A、C 和 Zicsr 扩展。 ESP32-C2、ESP32-C3、ESP32-C6 和 ESP32-H2 应用镜像按 RV32IMC 或 RV32IMAC 在整数 ABI 下加载。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 实验性。SPARC32（V8、V8+）与 SPARC64（V9），大端：整数子集，支持延迟槽、寄存器窗口、PLT 导入以及 GCC 位置无关代码。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |

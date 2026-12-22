@@ -67,7 +67,7 @@ RegisterModel neverd::fast::xtensaRegisterModel(const BinaryImage &Image) {
     if (K == 1 && Image.Arch == Arch::XTENSA)
       Model.CallerStackPointer = Cell;
   }
-  if (Image.Format == BinaryFormat::ELF)
+  if (Image.abiFormat() == BinaryFormat::ELF)
     Model.listStackArgumentsByLayout();
   return Model;
 }

@@ -11,6 +11,7 @@
 
 #include <QRegularExpression>
 #include <QStringList>
+#include <algorithm>
 
 namespace neverd::harness {
 namespace {
@@ -77,15 +78,54 @@ QString assertion(QString text, bool &labelled) {
   return text;
 }
 
-// For a directed lookup accept a named field, a key -> value statement,
-// or a statement that names both sides. Preserve the spelling and direction
-// of every supplied field and key. Never accept the value of a different row.
+// Parse the two roles before comparing either one. In particular the
+// requested answer must never influence which row a sentence denotes.
+struct Projection {
+  QString Subject;
+  bool Named = false;
+  bool Typed = false;
+};
+
+QRegularExpressionMatch member(const QString &text) {
+  static const QRegularExpression assignment(
+      R"(\A(?:[Tt]he )?(\S+?)(?: is +| equals +|\s*(?:为|是|=|[:：])\s*)(.+)\z)");
+  return assignment.match(text);
+}
+
+// A final dot may be part of an actual identifier. In that case the
+// topic needs quoting, not a guess at which row was intended.
+QString topicId(QString text, const QHash<QString, QString> &rows) {
+  if (text.endsWith(u'.') || text.endsWith(u'。')) {
+    if (rows.contains(text))
+      return {};
+    text.chop(1);
+  }
+  return inlineValue(text);
+}
+
+// In two named assignments, field roles, not mention order, determine
+// the edge. This does not authorize reversing an unlabelled arrow.
+bool outputFirst(QString &text, const QString &field, const QString &key,
+                 const QHash<QString, QString> &rows, Projection &role) {
+  static const QRegularExpression comma("[,，]");
+  const auto separator = text.indexOf(comma);
+  if (separator <= 0)
+    return false;
+  const auto first = member(text.left(separator).trimmed());
+  const auto last = member(text.mid(separator + 1).trimmed());
+  if (!first.hasMatch() || !last.hasMatch() ||
+      inlineValue(first.captured(1)) != field ||
+      inlineValue(last.captured(1)) != key)
+    return false;
+  role = {topicId(last.captured(2), rows), true, true};
+  text = role.Subject.isEmpty() ? QString{} : first.captured(2);
+  return true;
+}
+
 QString projection(QString text, const QString &field, const QString &key,
-                   const QString &identity, bool &bound) {
+                   Projection &role) {
   static const QRegularExpression row(
       R"(\A(?:[Ff]or |当)?(\S+?)\s*(?:=|等于|为)\s*(\S+?)(?:时)?[,，]\s*(.+)\z)");
-  static const QRegularExpression member(
-      R"(\A(?:[Tt]he )?(\S+?)(?: is +| equals +|\s*(?:为|是|=|[:：])\s*)(.+)\z)");
   static const QRegularExpression keyed(
       R"(\A(?:[Tt]he )?(\S+) (?:for|corresponding to) (\S+) is +(.+)\z)");
   static const QRegularExpression keyedZh(
@@ -94,35 +134,37 @@ QString projection(QString text, const QString &field, const QString &key,
       R"(\A(\S+?)(?: maps to | corresponds to |\s*(?:->|→|对应|映射到)\s*)(.+)\z)");
   const auto source = row.match(text);
   if (source.hasMatch()) {
+    role.Subject = inlineValue(source.captured(2));
     if (key.isEmpty() || inlineValue(source.captured(1)) != key ||
-        inlineValue(source.captured(2)) != identity)
+        role.Subject.isEmpty())
       return {};
+    role.Typed = true;
     text = source.captured(3);
   }
   const auto keyedValue = keyed.match(text);
   const auto chinese = keyedZh.match(text);
   if (keyedValue.hasMatch() || chinese.hasMatch()) {
-    if (source.hasMatch() ||
-        inlineValue(keyedValue.captured(1) + chinese.captured(2)) != field ||
-        inlineValue(keyedValue.captured(2) + chinese.captured(1)) != identity)
+    role.Subject = inlineValue(keyedValue.captured(2) + chinese.captured(1));
+    if (source.hasMatch() || role.Subject.isEmpty() ||
+        inlineValue(keyedValue.captured(1) + chinese.captured(2)) != field)
       return {};
-    bound = true;
+    role.Named = true;
     return keyedValue.captured(3) + chinese.captured(3);
   }
-  const auto named = member.match(text);
+  const auto named = member(text);
   if (named.hasMatch()) {
     if (inlineValue(named.captured(1)) != field)
       return {};
-    bound = true;
+    role.Named = true;
     return named.captured(2);
   }
   if (source.hasMatch())
     return {};
   const auto pair = arrow.match(text);
   if (pair.hasMatch()) {
-    if (inlineValue(pair.captured(1)) != identity)
+    role.Subject = inlineValue(pair.captured(1));
+    if (role.Subject.isEmpty())
       return {};
-    bound = true;
     return pair.captured(2);
   }
   return text;
@@ -147,15 +189,27 @@ ReadCheck::Comparison ReadCheck::conclusion(const QString &answer) const {
   if (!ready())
     return {Verdict::Unknown, "unresolved"};
   const auto original = answer.trimmed();
+  if (Discourse)
+    return discourse(original);
   if (original == Expected)
     return {Verdict::Match, "literal"};
 
-  bool labelled = false, bound = false;
+  bool labelled = false;
   auto value = assertion(original, labelled);
-  if (Op == Operation::Lookup)
-    value = projection(value, Column, Where, Equal, bound);
-  else if (Op == Operation::Key)
-    value = projection(value, Key, {}, Key, bound);
+  Projection role;
+  if (Op == Operation::Lookup || Op == Operation::Key) {
+    const bool lookup = Op == Operation::Lookup;
+    value = projection(value, lookup ? Column : Key, Where, role);
+    if (!role.Subject.isEmpty() && role.Subject != (lookup ? Equal : Key))
+      return {Verdict::Unknown, "ambiguous"};
+  }
+  return compareValue(value, original, labelled,
+                      role.Named || !role.Subject.isEmpty());
+}
+
+ReadCheck::Comparison ReadCheck::compareValue(QString &value,
+                                              const QString &original,
+                                              bool labelled, bool bound) const {
   if (value.isEmpty())
     return {Verdict::Unknown, "ambiguous"};
 
@@ -199,5 +253,169 @@ ReadCheck::Comparison ReadCheck::conclusion(const QString &answer) const {
                    : labelled          ? "statement"
                    : value == original ? "literal"
                                        : "presentation"};
+}
+
+bool ReadCheck::listsSelection(QString value) const {
+  if (value.endsWith(u'.') || value.endsWith(u'。'))
+    value.chop(1);
+  if (!value.endsWith(u']'))
+    return false;
+  const auto items =
+      value.mid(1, value.size() - 2).replace(u'，', u',').split(u',');
+  if (items.size() != Values.size())
+    return false;
+  QHash<int, qsizetype> remaining;
+  for (int n : Values)
+    ++remaining[n];
+  for (const auto &item : items) {
+    int n;
+    if (!integer(item.trimmed(), n) || --remaining[n] < 0)
+      return false;
+  }
+  return true;
+}
+
+// A discourse is a set of compatible claims about one projection, not a
+// search for a sentence that looks like an answer. Consume every clause.
+// Unrelated assertions can be evidence only if the table proves them.
+ReadCheck::Comparison ReadCheck::discourse(const QString &text) const {
+  if (text == Expected)
+    return {Verdict::Match, "literal", 1};
+  // Keep decimal points and dots within identifiers. Retain terminal
+  // punctuation for compareValue's check of ambiguous identifier endings.
+  static const QRegularExpression boundary(R"((?<=。)|(?<=\.)(?=\s)|[\n;；])");
+  auto parts = text.split(boundary, Qt::SkipEmptyParts);
+  parts.removeIf([](const QString &s) { return s.trimmed().isEmpty(); });
+  const auto count = std::max<qsizetype>(1, parts.size());
+  const auto abstain = [count](const char *reason) -> Comparison {
+    return {Verdict::Unknown, reason, count};
+  };
+  QString subject, asserted;
+  bool otherRow = false, targetRow = false, context = false;
+  Comparison decision = abstain("unresolved_reference");
+  const bool lookup = Op == Operation::Lookup;
+  const bool ranking = Op == Operation::Order || Op == Operation::Rank;
+  // The existing two-line grammar consumes a complete calculation and
+  // labelled result only if the two stated values agree. A full stop can
+  // serve as the same boundary. Never accept the calculation on its own.
+  if (parts.size() == 2 && Alternatives.isEmpty()) {
+    bool labelled = false;
+    const auto pair = parts.first().trimmed() + u'\n' + parts.last().trimmed();
+    auto value = assertion(pair, labelled);
+    if (labelled && !value.isEmpty()) {
+      auto claim = compareValue(value, pair, true, false);
+      claim.Clauses = count;
+      if (claim.Status != Verdict::Unknown)
+        claim.Form = "consensus";
+      return claim;
+    }
+  }
+  for (const auto &part : parts) {
+    const auto clause = part.trimmed();
+    bool labelled = false;
+    auto value = assertion(clause, labelled);
+    if (value.isEmpty())
+      return abstain("unparsed");
+
+    // An isolated field assignment introduces a topic only for the next
+    // sentence. It cannot silently redirect a later, unqualified answer.
+    if (lookup && !labelled) {
+      const auto topic = member(value);
+      if (topic.hasMatch() && inlineValue(topic.captured(1)) == Where) {
+        const auto id = topicId(topic.captured(2), Bindings);
+        if (token(id)) {
+          if (!subject.isEmpty() || Bindings.value(id).isEmpty())
+            return abstain("unresolved_reference");
+          subject = id;
+          context = true;
+          continue;
+        }
+      }
+    }
+    Projection role;
+    if (lookup || ranking || Op == Operation::Key) {
+      if (!subject.isEmpty()) {
+        if (value.startsWith("Its ", Qt::CaseInsensitive))
+          value.remove(0, 4);
+        else if (value.startsWith(u'其'))
+          value.remove(0, 1);
+      }
+      if (lookup) {
+        if (!outputFirst(value, Column, Where, Bindings, role))
+          value = projection(value, Column, Where, role);
+      } else if (ranking) {
+        value = projection(value, By, Column, role);
+      } else {
+        value = projection(value, Key, {}, role);
+      }
+      if (value.isEmpty())
+        return abstain("unparsed");
+      if (!subject.isEmpty()) {
+        if (!role.Named || !role.Subject.isEmpty())
+          return abstain("unresolved_reference");
+        role.Subject.swap(subject);
+        role.Typed = true;
+      }
+      if (Op == Operation::Key && !role.Subject.isEmpty() &&
+          role.Subject != Key)
+        return abstain("unresolved_reference");
+      if (ranking && (role.Named || !role.Subject.isEmpty())) {
+        // A score associated with an item isn't a claim about its rank.
+        if (value.endsWith(u'.') || value.endsWith(u'。'))
+          value.chop(1);
+        if (labelled || role.Subject.isEmpty() ||
+            !Bindings.contains(role.Subject) ||
+            Bindings.value(role.Subject) != inlineValue(value))
+          return abstain("unconfirmed_context");
+        context = true;
+        continue;
+      }
+    }
+
+    // A list of selected integers may support a reduction. It is never
+    // itself the answer. Check the entire multiset, including repetitions.
+    if (!labelled && !Values.isEmpty() && value.startsWith(u'[')) {
+      if (context || !listsSelection(value))
+        return abstain("unconfirmed_context");
+      context = true;
+      continue;
+    }
+
+    const bool bound = role.Named || !role.Subject.isEmpty();
+    auto claim = compareValue(value, clause, labelled, bound);
+    if (claim.Status == Verdict::Unknown)
+      return abstain(claim.Form);
+    if (lookup) {
+      // A bare arrow between two overlapping domains does not establish
+      // which side is the source. Require the field roles in that case.
+      if (!role.Typed &&
+          (role.Subject.isEmpty() || Alternatives.contains(role.Subject)) &&
+          Bindings.contains(value))
+        return abstain("role_collision");
+      if (!role.Subject.isEmpty() && role.Subject != Equal) {
+        if (labelled || Bindings.value(role.Subject) != value)
+          return abstain("unconfirmed_context");
+        otherRow = context = true;
+        continue;
+      }
+      if (otherRow && role.Subject.isEmpty())
+        return abstain("unresolved_reference");
+      otherRow = false;
+      targetRow |= !role.Subject.isEmpty();
+    }
+    // Compare the normalized values, never just their verdicts. Two
+    // distinct wrong answers would otherwise appear to agree.
+    if (!asserted.isEmpty() && value != asserted)
+      return abstain("multiple_values");
+    asserted = value;
+    decision = claim;
+  }
+  if (!subject.isEmpty() || asserted.isEmpty() ||
+      (lookup && context && !targetRow))
+    return abstain("unresolved_reference");
+  decision.Clauses = count;
+  if (count > 1)
+    decision.Form = context ? "linked" : "consensus";
+  return decision;
 }
 } // namespace neverd::harness

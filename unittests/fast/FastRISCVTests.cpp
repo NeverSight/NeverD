@@ -157,7 +157,9 @@ std::string decompile() {
 
 // RV32 passes the arguments past its registers in words of four bytes and
 // aligns one of two words: a word a function does not read below its last
-// is none it takes, and its calls pass nothing in it.
+// is none it takes, and its calls pass nothing in it. A raw image whose
+// loader gives it the ELF conventions, as an ESP app image's does, takes
+// them as an ELF file does.
 TEST(FastRISCV, A32BitFunctionTakesOnlyTheStackWordsItReads) {
   constexpr uint32_t Words[] = {
       0x00012503, // 0x401000 takes: lw a0, 0(sp)
@@ -179,25 +181,29 @@ TEST(FastRISCV, A32BitFunctionTakesOnlyTheStackWordsItReads) {
   for (uint32_t Word : Words)
     for (unsigned K = 0; K < 4; ++K)
       Code.push_back(static_cast<uint8_t>(Word >> (8 * K)));
-  BinaryImage Image;
-  Image.Arch = Arch::RISCV32D;
-  Image.Bits = Bitness::Bits32;
-  Image.Format = BinaryFormat::ELF;
-  Image.Base = 0x400000;
-  Image.Entry = 0x401000;
-  Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
-  Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
-  fasttest::mapBytes(Image, ".text", 0x401000,
-                     SegmentFlags::Readable | SegmentFlags::Executable,
-                     Code.data(), Code.data() + Code.size());
-  const std::string Out =
-      fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
-  EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
-            std::string::npos)
-      << Out;
-  const std::string Calls = functionText(Out, "calls");
-  EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos) << Out;
-  EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  for (const BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::Raw}) {
+    BinaryImage Image;
+    Image.Arch = Arch::RISCV32D;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = Format;
+    Image.ConventionFormat = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    Image.RISCV.Multiply = Image.RISCV.Atomic = Image.RISCV.Compressed = true;
+    Image.RISCV.SingleFloat = Image.RISCV.DoubleFloat = true;
+    fasttest::mapBytes(Image, ".text", 0x401000,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       Code.data(), Code.data() + Code.size());
+    const std::string Out =
+        fasttest::decompile(Image, {{0x401000, "takes"}, {0x401010, "calls"}});
+    EXPECT_NE(Out.find("takes(uint32_t stack_0, uint32_t stack_8)"),
+              std::string::npos)
+        << Out;
+    const std::string Calls = functionText(Out, "calls");
+    EXPECT_NE(Calls.find("takes(5, /* stack_8 */ 7)"), std::string::npos)
+        << Out;
+    EXPECT_EQ(Calls.find("local_"), std::string::npos) << Out;
+  }
 }
 
 // RV64's convention passes the arguments past its registers in words from

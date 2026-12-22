@@ -2913,6 +2913,8 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
                       {"recheck", RecheckingRead}};
   if (ReadConclusions && !RecheckingRead)
     receipt["form"] = comparison.Form;
+  if (comparison.Clauses)
+    receipt["clauses"] = comparison.Clauses;
   if (!audit(receipt))
     return false;
   if (verdict == ReadCheck::Verdict::Match)

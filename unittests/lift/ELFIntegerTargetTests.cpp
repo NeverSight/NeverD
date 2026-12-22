@@ -807,6 +807,34 @@ TEST_P(ELFIntegerTarget, RelativeRelocationPatchesTargetEndianWord) {
       }));
 }
 
+// A 32-bit machine lowers its stack pointer by adding a displacement of 32
+// bits with the sign bit set: the words its caller passes on the stack are
+// still those above the entry stack pointer.
+TEST(ELF32StackParameters, AFrameAllocatedByAddingStillReadsTheCallersWords) {
+  LinkedImage File(Arch::RISCV32);
+  File.Bytes.resize(0x110);
+  File.put(0x100, 0xff010113, 4); // addi sp, sp, -16
+  File.put(0x104, 0x01012503, 4); // lw a0, 16(sp)
+  File.put(0x108, 0x01010113, 4); // addi sp, sp, 16
+  File.put(0x10c, 0x00008067, 4); // ret
+  File.put(68, 16, 4);
+  File.put(72, 16, 4);
+  auto Img = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  PipelineOptions Options;
+  Options.OnlyFunctionEntries = {Img->Entry};
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto Result = Pipeline().run(*Img, Ctx, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_EQ(Result.MedFuncs.size(), 1u);
+  const auto &Params = Result.MedFuncs.front().Params;
+  // The first stack word follows a0-a7.
+  EXPECT_TRUE(llvm::any_of(Params, [](const MedVar &Param) {
+    return Param.RegOff == kNoParamReg && Param.Id == 8;
+  })) << Params.size();
+}
+
 TEST_P(ELFIntegerTarget, IntegerRegisterAndStackParameters) {
   const Arch A = GetParam();
   const auto &Info = getTargetRegInfo(A);

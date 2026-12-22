@@ -45,6 +45,8 @@ constexpr unsigned kDescriptionTextBytes = 32;
 struct Region {
   uint32_t Begin, End;
   Memory Kind;
+  /// Code memory that the chip also maps for constants.
+  bool AlsoConstants = false;
 };
 
 // Where a chip's bootloader can load a segment: its internal RAM on the
@@ -76,18 +78,57 @@ constexpr Region kESP32S3[] = {
     {0x50000000, 0x50002000, Memory::Data},
     {0x600FE000, 0x60100000, Memory::Data},
 };
+// The RISC-V chips. The ESP32-C3 and ESP32-C2 reach their internal RAM at
+// one address on each bus; the RTC memory of the ESP32-C3 is one range for
+// both.
+constexpr Region kESP32C3[] = {
+    {0x3C000000, 0x3C800000, Memory::Constant},
+    {0x3FC80000, 0x3FCE0000, Memory::Data},
+    {0x4037C000, 0x403E0000, Memory::Code},
+    {0x42000000, 0x42800000, Memory::Code},
+    {0x50000000, 0x50002000, Memory::SharedRAM},
+};
+constexpr Region kESP32C2[] = {
+    {0x3C000000, 0x3C400000, Memory::Constant},
+    {0x3FCA0000, 0x3FCE0000, Memory::Data},
+    {0x4037C000, 0x403C0000, Memory::Code},
+    {0x42000000, 0x42400000, Memory::Code},
+};
+// The ESP32-C6 and ESP32-H2 map their flash for code and for constants at
+// the same addresses, and reach their RAM at one address from both buses.
+constexpr Region kESP32C6[] = {
+    {0x40800000, 0x40880000, Memory::SharedRAM},
+    {0x42000000, 0x43000000, Memory::Code, true},
+    {0x50000000, 0x50004000, Memory::SharedRAM},
+};
 
-llvm::ArrayRef<Region> memoryMap(uint16_t Chip) {
-  switch (Chip) {
-  case 0:
-    return kESP32;
-  case 2:
-    return kESP32S2;
-  case 9:
-    return kESP32S3;
-  default:
-    return {};
-  }
+struct Chip {
+  uint16_t ID;
+  const char *Name;
+  Cores Set;
+  llvm::ArrayRef<Region> Map;
+};
+
+constexpr Chip kChips[] = {
+    {0, "ESP32", Cores::Xtensa, kESP32},
+    {2, "ESP32-S2", Cores::Xtensa, kESP32S2},
+    {5, "ESP32-C3", Cores::RV32IMC, kESP32C3},
+    {9, "ESP32-S3", Cores::Xtensa, kESP32S3},
+    {12, "ESP32-C2", Cores::RV32IMC, kESP32C2},
+    {13, "ESP32-C6", Cores::RV32IMAC, kESP32C6},
+    {16, "ESP32-H2", Cores::RV32IMAC, kESP32C6},
+};
+
+const Chip *chip(uint16_t ID) {
+  for (const Chip &C : kChips)
+    if (C.ID == ID)
+      return &C;
+  return nullptr;
+}
+
+llvm::ArrayRef<Region> memoryMap(uint16_t ID) {
+  const Chip *C = chip(ID);
+  return C ? C->Map : llvm::ArrayRef<Region>();
 }
 
 llvm::Error failure(const llvm::Twine &Message) {
@@ -117,17 +158,14 @@ std::string text(llvm::ArrayRef<uint8_t> Bytes) {
 
 } // namespace
 
-const char *chipName(uint16_t Chip) {
-  switch (Chip) {
-  case 0:
-    return "ESP32";
-  case 2:
-    return "ESP32-S2";
-  case 9:
-    return "ESP32-S3";
-  default:
-    return "";
-  }
+const char *chipName(uint16_t ID) {
+  const Chip *C = chip(ID);
+  return C ? C->Name : "";
+}
+
+Cores coresOf(uint16_t ID) {
+  const Chip *C = chip(ID);
+  return C ? C->Set : Cores::Xtensa;
 }
 
 bool hasAppImageHeader(llvm::ArrayRef<uint8_t> Bytes) {
@@ -145,7 +183,7 @@ bool hasAppImageHeader(llvm::ArrayRef<uint8_t> Bytes) {
 llvm::Expected<AppImage> readAppImage(llvm::ArrayRef<uint8_t> Bytes) {
   if (!hasAppImageHeader(Bytes))
     return failure("the file does not start with the header of an image "
-                   "for ESP32, ESP32-S2 or ESP32-S3");
+                   "for a chip the reader takes");
   AppImage Image;
   Image.Chip = llvm::support::endian::read16le(&Bytes[kChipAt]);
   Image.Entry = word(Bytes, kEntryAt);
@@ -179,6 +217,13 @@ llvm::Expected<AppImage> readAppImage(llvm::ArrayRef<uint8_t> Bytes) {
         return failure("segment " + llvm::Twine(K) + " at " + hex(S.Address) +
                        " lies over another");
     S.Kind = Home->Kind;
+    // Where the chip maps its flash for code and for constants at the same
+    // addresses, the segment the app's description starts holds constants:
+    // the bootloader reads the description there.
+    if (Home->AlsoConstants &&
+        S.Size >= kDescriptionProjectAt + kDescriptionTextBytes &&
+        word(Bytes, At) == kDescriptionMagic)
+      S.Kind = Memory::Constant;
     for (uint8_t Byte : Bytes.slice(At, S.Size))
       Checksum ^= Byte;
     At += S.Size;
@@ -202,8 +247,8 @@ llvm::Expected<AppImage> readAppImage(llvm::ArrayRef<uint8_t> Bytes) {
       return failure("the SHA-256 digest is not the image's");
   }
   if (!llvm::any_of(Image.Segments, [&](const Segment &S) {
-        return S.Kind == Memory::Code && Image.Entry >= S.Address &&
-               Image.Entry - S.Address < S.Size;
+        return (S.Kind == Memory::Code || S.Kind == Memory::SharedRAM) &&
+               Image.Entry >= S.Address && Image.Entry - S.Address < S.Size;
       }))
     return failure("the entry " + hex(Image.Entry) +
                    " lies in no segment of code");

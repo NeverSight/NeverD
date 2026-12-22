@@ -460,6 +460,8 @@ void HarnessLoop::configureReadTrial() {
             Prompt,
             ReadConclusions ? ReadCheck::previousValue(previous) : previous);
       }
+      if (LocalRead && ReadConclusions && policy["readDiscourse"] == true)
+        LocalRead->trackDiscourse();
     }
   }
 }

@@ -15753,15 +15753,17 @@
       "status": "experimental",
       "owner": "loader",
       "targets": [
-        "App images of the ESP32, ESP32-S2 and ESP32-S3: each segment at its address as code, constants or data by the chip's memory map, the entry, and the chip, project and version identify names",
-        "The images' Xtensa code under the windowed ABI"
+        "App images of the ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6 and ESP32-H2: each segment at its address as code, constants or data by the chip's memory map, the entry, and the chip, project and version identify names",
+        "The images' Xtensa code under the windowed ABI",
+        "The RISC-V chips' RV32IMC or RV32IMAC code under the ILP32 integer ABI; where flash is mapped for code and constants at the same addresses, the segment the app's description starts holds constants"
       ],
       "docs": [
         "docs/architecture.md",
-        "docs/xtensa.md"
+        "docs/xtensa.md",
+        "docs/riscv-powerpc.md"
       ],
       "limitations": [
-        "Chips whose cores are RISC-V, the ESP8266's images and whole flash dumps with a bootloader and partition table are not read as app images.",
+        "The ESP32-P4, whose cores add Espressif's own instructions, the ESP8266's images and whole flash dumps with a bootloader and partition table are not read as app images.",
         "Functions are found from the entry and the calls the code makes: the image names no others.",
         "An image whose segments, checksum or SHA-256 digest do not hold, or whose entry lies in no segment of code, does not load and says why."
       ],
@@ -15782,6 +15784,28 @@
           "target": "NeverDXBEModuleTests",
           "source": "unittests/loader/ESPAppImageTests.cpp",
           "filter": "ESPAppImage.RefusesWhatFailsACheck",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.ReadsTheImageOfARISCVChip",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.SharedFlashHoldsTheDescriptionsConstantsAndCode",
           "platforms": [
             "darwin",
             "linux",

@@ -28,9 +28,10 @@ flashes, loads as the chip's bootloader loads it: each segment at its
 address, as code, constants or data by the chip's memory map, and the entry
 the header names. The image is read under the windowed ABI. Its segments,
 checksum and SHA-256 digest must hold; `identify` names the chip and the
-project and version of the app's description. The images of chips whose
-cores are RISC-V, the ESP8266's and whole flash dumps are not read as app
-images.
+project and version of the app's description. The app images of the
+chips whose cores are RISC-V load the same way, as
+[RISC-V and PowerPC](riscv-powerpc.md#esp-app-images) describes; the
+ESP8266's images and whole flash dumps are not read as app images.
 
 Instructions are two or three bytes long and start at any byte. The
 decoder reads the ESP32 configuration: the core instructions with the

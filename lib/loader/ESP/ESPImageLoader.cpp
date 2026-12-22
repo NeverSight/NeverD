@@ -31,6 +31,8 @@ const char *segmentName(esp::Memory Kind) {
     return "constants";
   case esp::Memory::Data:
     return "data";
+  case esp::Memory::SharedRAM:
+    return "ram";
   }
   return "data";
 }
@@ -52,11 +54,26 @@ ESPImageLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   llvm::Expected<esp::AppImage> App = esp::readAppImage(Img.Raw);
   if (!App)
     return App.takeError();
-  Img.Arch = Arch::XTENSA;
+  switch (esp::coresOf(App->Chip)) {
+  case esp::Cores::Xtensa:
+    // ESP-IDF builds the Xtensa chips' code for the windowed ABI.
+    Img.Arch = Arch::XTENSA;
+    break;
+  case esp::Cores::RV32IMAC:
+    Img.RISCV.Atomic = true;
+    [[fallthrough]];
+  case esp::Cores::RV32IMC:
+    // The RISC-V chips have no floating-point unit: ESP-IDF builds their
+    // code for the integer ABI.
+    Img.Arch = Arch::RISCV32;
+    Img.RISCV.Multiply = true;
+    Img.RISCV.Compressed = true;
+    Img.RISCV.Zicsr = true;
+    break;
+  }
   Img.Bits = Bitness::Bits32;
   Img.Entry = App->Entry;
-  // ESP-IDF builds the chips' code for the windowed ABI and the C
-  // conventions of its ELF files.
+  // ESP-IDF builds the chips' code for the C conventions of its ELF files.
   Img.ConventionFormat = BinaryFormat::ELF;
   Img.IsRelocatable = false;
   Img.LoadsAtLinkAddress = true;
@@ -75,8 +92,10 @@ ESPImageLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     Seg.Flags = Sec.Flags =
         S.Kind == esp::Memory::Code
             ? SegmentFlags::Readable | SegmentFlags::Executable
-        : S.Kind == esp::Memory::Constant
-            ? SegmentFlags::Readable
+        : S.Kind == esp::Memory::Constant ? SegmentFlags::Readable
+        : S.Kind == esp::Memory::SharedRAM
+            ? SegmentFlags::Readable | SegmentFlags::Writable |
+                  SegmentFlags::Executable
             : SegmentFlags::Readable | SegmentFlags::Writable;
     const auto Bytes = File.slice(S.FileOffset, S.Size);
     copyImageBytes(Bytes, Seg.Data, Progress);

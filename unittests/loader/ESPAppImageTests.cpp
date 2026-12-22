@@ -27,7 +27,9 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -73,21 +75,26 @@ Bytes description() {
   return D;
 }
 
-Bytes image(const Layout &L = {}) {
+// An image for chip \p Chip with entry \p Entry and the segments \p
+// Segments, each at its address, closed by the checksum and, where \p
+// Digest is set, the SHA-256 digest.
+Bytes imageOf(uint16_t Chip, uint32_t Entry,
+              const std::vector<std::pair<uint32_t, Bytes>> &Segments,
+              bool Digest) {
   Bytes B(24, 0);
   B[0] = 0xE9;
-  B[1] = 3;
+  B[1] = static_cast<uint8_t>(Segments.size());
   B[2] = 2;
   B[3] = 0x20;
-  put32(B, 4, L.Entry);
+  put32(B, 4, Entry);
   B[8] = 0xEE;
-  B[12] = static_cast<uint8_t>(L.Chip);
-  B[13] = static_cast<uint8_t>(L.Chip >> 8);
+  B[12] = static_cast<uint8_t>(Chip);
+  B[13] = static_cast<uint8_t>(Chip >> 8);
   B[17] = 0x8F;
   B[18] = 0x01;
-  B[23] = L.Digest;
+  B[23] = Digest;
   uint8_t Checksum = 0xEF;
-  const auto Add = [&](uint32_t Address, const Bytes &Data) {
+  for (const auto &[Address, Data] : Segments) {
     const size_t At = B.size();
     B.resize(At + 8);
     put32(B, At, Address);
@@ -95,17 +102,36 @@ Bytes image(const Layout &L = {}) {
     B.insert(B.end(), Data.begin(), Data.end());
     for (uint8_t Byte : Data)
       Checksum ^= Byte;
-  };
-  Add(L.ConstantsAt, description());
-  Add(kData, Bytes{1, 2, 3, 4, 5, 6, 7, 8});
-  Add(kCode, Bytes(std::begin(kCodeBytes), std::end(kCodeBytes)));
+  }
   B.resize(B.size() | 15, 0);
   B.push_back(Checksum);
-  if (L.Digest) {
+  if (Digest) {
     const std::array<uint8_t, 32> Hash = llvm::SHA256::hash(B);
     B.insert(B.end(), Hash.begin(), Hash.end());
   }
   return B;
+}
+
+Bytes image(const Layout &L = {}) {
+  return imageOf(L.Chip, L.Entry,
+                 {{L.ConstantsAt, description()},
+                  {kData, Bytes{1, 2, 3, 4, 5, 6, 7, 8}},
+                  {kCode, Bytes(std::begin(kCodeBytes), std::end(kCodeBytes))}},
+                 L.Digest);
+}
+
+// RISC-V code, as ESP-IDF builds it for the chips whose cores are RV32:
+//   start:  addi sp, sp, -16; sw ra, 12(sp); li a0, 41; jal ra, helper;
+//           lw ra, 12(sp); addi sp, sp, 16; ret
+//   helper: addi a0, a0, 1; ret
+Bytes riscvCode() {
+  const uint32_t Words[] = {0xff010113, 0x00112623, 0x02900513,
+                            0x010000ef, 0x00c12083, 0x01010113,
+                            0x00008067, 0x00150513, 0x00008067};
+  Bytes Code(sizeof Words);
+  for (size_t I = 0; I < std::size(Words); ++I)
+    put32(Code, 4 * I, Words[I]);
+  return Code;
 }
 
 std::string failureOf(const Bytes &B) {
@@ -166,7 +192,7 @@ TEST(ESPAppImage, RefusesWhatFailsACheck) {
   EXPECT_NE(failureOf(image({.Chip = 9})).find("outside the ESP32-S3's"),
             std::string::npos);
   // An unknown chip, or an x86 jump, is no image this reads.
-  EXPECT_FALSE(hasAppImageHeader(image({.Chip = 5})));
+  EXPECT_FALSE(hasAppImageHeader(image({.Chip = 1})));
   EXPECT_FALSE(hasAppImageHeader(Bytes{0xE9, 0x10, 0x00, 0x00}));
 }
 
@@ -202,6 +228,76 @@ TEST(ESPImageLoader, TheFastRouteReadsTheCode) {
   // The literal holds helper's address, through which start calls it.
   EXPECT_NE(Text.find("return helper(0x29);"), std::string::npos) << Text;
   EXPECT_NE(Text.find("return a10 + 1;"), std::string::npos) << Text;
+}
+
+TEST(ESPAppImage, ReadsTheImageOfARISCVChip) {
+  // An ESP32-C3 app: constants and data on the data bus, code in its
+  // internal RAM on the instruction bus.
+  constexpr uint32_t Code = 0x40380000;
+  const Bytes B = imageOf(5, Code,
+                          {{0x3C000020, description()},
+                           {0x3FC88000, Bytes{1, 2, 3, 4}},
+                           {Code, riscvCode()}},
+                          true);
+  llvm::Expected<AppImage> I = readAppImage(B);
+  ASSERT_TRUE(static_cast<bool>(I)) << llvm::toString(I.takeError());
+  EXPECT_STREQ(chipName(I->Chip), "ESP32-C3");
+  EXPECT_EQ(coresOf(I->Chip), Cores::RV32IMC);
+  EXPECT_EQ(I->Project, "blink");
+  llvm::Expected<BinaryImage> Img = load(B);
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  EXPECT_EQ(Img->Arch, Arch::RISCV32);
+  EXPECT_TRUE(Img->RISCV.Multiply);
+  EXPECT_TRUE(Img->RISCV.Compressed);
+  EXPECT_TRUE(Img->RISCV.Zicsr);
+  EXPECT_FALSE(Img->RISCV.Atomic);
+  EXPECT_FALSE(Img->RISCV.SingleFloat);
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  llvm::Error Failure =
+      fast::fastDecompile(*Img, {{Code, "start"}, {Code + 28, "helper"}}, OS);
+  ASSERT_FALSE(static_cast<bool>(Failure))
+      << llvm::toString(std::move(Failure));
+  EXPECT_NE(Text.find("return helper(0x29);"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return a0 + 1;"), std::string::npos) << Text;
+}
+
+TEST(ESPAppImage, SharedFlashHoldsTheDescriptionsConstantsAndCode) {
+  // The ESP32-C6 maps its flash for code and for constants at the same
+  // addresses: the segment the app's description starts holds constants,
+  // another there holds code. Its RAM is one range for both buses.
+  constexpr uint32_t Code = 0x42010000, RAMCode = 0x40800100;
+  const std::vector<std::pair<uint32_t, Bytes>> Segments = {
+      {0x42000020, description()},
+      {0x40800000, Bytes{1, 2, 3, 4}},
+      {RAMCode, riscvCode()},
+      {Code, riscvCode()}};
+  llvm::Expected<AppImage> I = readAppImage(imageOf(13, Code, Segments, true));
+  ASSERT_TRUE(static_cast<bool>(I)) << llvm::toString(I.takeError());
+  EXPECT_STREQ(chipName(I->Chip), "ESP32-C6");
+  EXPECT_EQ(coresOf(I->Chip), Cores::RV32IMAC);
+  ASSERT_EQ(I->Segments.size(), 4u);
+  EXPECT_EQ(I->Segments[0].Kind, Memory::Constant);
+  EXPECT_EQ(I->Segments[1].Kind, Memory::SharedRAM);
+  EXPECT_EQ(I->Segments[3].Kind, Memory::Code);
+  EXPECT_EQ(I->Version, "v1.2");
+  // The entry may lie in the RAM both buses reach.
+  llvm::Expected<BinaryImage> Img = load(imageOf(16, RAMCode, Segments, false));
+  ASSERT_TRUE(static_cast<bool>(Img)) << llvm::toString(Img.takeError());
+  EXPECT_EQ(Img->Arch, Arch::RISCV32);
+  EXPECT_TRUE(Img->RISCV.Atomic);
+  ASSERT_EQ(Img->Segments.size(), 4u);
+  EXPECT_FALSE(Img->Segments[0].isExecutable());
+  EXPECT_FALSE(Img->Segments[0].isWritable());
+  EXPECT_TRUE(Img->Segments[2].isExecutable());
+  EXPECT_TRUE(Img->Segments[2].isWritable());
+  EXPECT_TRUE(Img->Segments[3].isExecutable());
+  EXPECT_FALSE(Img->Segments[3].isWritable());
+  // Without the description, constants there cannot be told from code.
+  llvm::Expected<AppImage> Bare =
+      readAppImage(imageOf(13, Code, {{Code, riscvCode()}}, false));
+  ASSERT_TRUE(static_cast<bool>(Bare)) << llvm::toString(Bare.takeError());
+  EXPECT_EQ(Bare->Segments[0].Kind, Memory::Code);
 }
 
 TEST(ESPImageLoader, IdentifyNamesTheChipAndProjectAndALoadPicksTheLoader) {
