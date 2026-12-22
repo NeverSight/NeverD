@@ -103,9 +103,9 @@ NEVERD_CHROME_COLOR(MenuSelectionText, "#292929", "#FFFFFF", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(MenuSelectionBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
-// A pending choice in a combo popup, between a menu hover and the pressed
-// tool above it. Keep the menu's text and high contrast outline.
-NEVERD_CHROME_COLOR(ComboBoxSelection, "#E2E8EC", "#383D42", "#1A0F4A85",
+// Match the neutral list selection, between menu hover and the pressed
+// tool above it. Keep the popup text and high contrast outline.
+NEVERD_CHROME_COLOR(ComboBoxSelection, "#DFE1E4", "#373739", "#1A0F4A85",
                     "#00000000")
 NEVERD_CHROME_COLOR(MenuSeparator, "#D4D4D4", "#454545", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ToolBar, "#F3F3F3", "#2D2D2D", "#FFFFFF", "#000000")
@@ -179,10 +179,10 @@ NEVERD_CHROME_COLOR(DockSeparatorHover, "#0090F1", "#007FD4", "#006BBD",
                     "#F38518")
 NEVERD_CHROME_COLOR(FloatingWindowBorder, "#D4D4D4", "#454545", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(Hover, "#E8E8E8", "#2A2D2E", "#1A0F4A85", "#1AFFFFFF")
+NEVERD_CHROME_COLOR(Hover, "#EDEDEE", "#2B2B2D", "#1A0F4A85", "#1AFFFFFF")
 // Full-width rows use a quiet gray distinct from hover and from text
 // selection. High contrast keeps its tint and outline.
-NEVERD_CHROME_COLOR(ListSelection, "#D9E2E9", "#33383D", "#1A0F4A85",
+NEVERD_CHROME_COLOR(ListSelection, "#DFE1E4", "#373739", "#1A0F4A85",
                     "#00000000")
 NEVERD_CHROME_COLOR(ListSelectionText, "#292929", "#FFFFFF", "#292929",
                     "#FFFFFF")
@@ -237,7 +237,7 @@ NEVERD_CHROME_COLOR(Separator, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(ButtonSecondaryText, "#3B3B3B", "#E4E4E5", "#292929",
                     "#FFFFFF")
 NEVERD_CHROME_COLOR(ButtonBorder, "#C8CED3", "#49494B", "#0F4A85", "#6FC3DF")
-NEVERD_CHROME_COLOR(ButtonHover, "#E5E5E7", "#39393B", "#00000000", "#00000000")
+NEVERD_CHROME_COLOR(ButtonHover, "#E5E5E7", "#39393A", "#00000000", "#00000000")
 NEVERD_CHROME_COLOR(ButtonPressed, "#D8D8DB", "#303031", "#DDEAF5", "#183347")
 NEVERD_CHROME_COLOR(ButtonHoverBorder, "#00000000", "#00000000", "#006BBD",
                     "#F38518")
@@ -265,9 +265,8 @@ NEVERD_CHROME_COLOR(ButtonPrimaryDisabledText, "#8C3B3B3B", "#66FFFFFF",
                     "#7F7F7F", "#A5A5A5")
 NEVERD_CHROME_COLOR(ButtonPrimaryDisabledBorder, "#00000000", "#00000000",
                     "#7F7F7F", "#A5A5A5")
-// Quick start badges contain small text. RecentFormats.def reuses row tones
-// where they reach 4.5:1 on both the list and its selection. The green and
-// amber need darker inks on the light selection.
+// The labels in RecentFormats.def share command hues. Keep the green
+// and amber readable on both the page and a selected row.
 NEVERD_CHROME_COLOR(RecentBadgeMach, "#306A4D", "#91C99C", "#005F15", "#9FE7A0")
 NEVERD_CHROME_COLOR(RecentBadgeProject, "#755605", "#E1B467", "#6D5000",
                     "#F8D375")
@@ -276,25 +275,28 @@ NEVERD_CHROME_COLOR(RecentBadgeMissing, "#82501C", "#E9BC76", "#6D5000",
 // Quick start: the side pane, action rows and line glyphs, shortcut hints,
 // and the recent file the list selected.
 NEVERD_CHROME_COLOR(QuickStartSide, "#F3F3F3", "#252526", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(QuickStartTitle, "#1F1F1F", "#E8E8E8", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartSecondaryText, "#58636D", "#A3ABB4", "#292929",
+NEVERD_CHROME_COLOR(QuickStartTitle, "#202123", "#F0F0F1", "#292929", "#FFFFFF")
+NEVERD_CHROME_COLOR(QuickStartSecondaryText, "#515860", "#B4B8BF", "#292929",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartMetadataText, "#5D6B78", "#8F9BA7", "#B2292929",
+NEVERD_CHROME_COLOR(QuickStartMetadataText, "#626870", "#9FA4AD", "#B2292929",
                     "#B2FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#EAF0F4", "#2A2F34", "#1A0F4A85",
+NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E9E9EB", "#2C2C2E", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartActionHover, "#E5EBF0", "#2F3439", "#1A0F4A85",
+NEVERD_CHROME_COLOR(QuickStartActionHover, "#E0E1E4", "#353537", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartFocus, "#707070", "#9AA4AE", "#006BBD", "#F38518")
-NEVERD_CHROME_COLOR(QuickStartPressed, "#DAE3EB", "#343C44", "#330F4A85",
+NEVERD_CHROME_COLOR(QuickStartFocus, "#6F7177", "#9B9CA2", "#006BBD", "#F38518")
+NEVERD_CHROME_COLOR(QuickStartPressed, "#D6D7DA", "#404043", "#330F4A85",
                     "#33FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#CED5DB", "#424A52", "#0F4A85",
+NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#C6C8CC", "#515155", "#0F4A85",
                     "#6FC3DF")
-NEVERD_CHROME_COLOR(QuickStartKeyText, "#55636F", "#A8B4C0", "#292929",
+NEVERD_CHROME_COLOR(QuickStartKeyText, "#50555B", "#C0C3CA", "#292929",
                     "#FFFFFF")
-NEVERD_CHROME_COLOR(QuickStartSelection, "#D9E2E9", "#33383D", "#0F4A85",
+NEVERD_CHROME_COLOR(QuickStartSelection, "#DFE1E4", "#373739", "#0F4A85",
                     "#008000")
-NEVERD_CHROME_COLOR(QuickStartSelectionText, "#202B33", "#F0F4F8", "#FFFFFF",
+// On a high-contrast selection the folder needs the same ink as the name.
+NEVERD_CHROME_COLOR(QuickStartSelectionDetail, "#4E545C", "#C3C6CC", "#FFFFFF",
+                    "#FFFFFF")
+NEVERD_CHROME_COLOR(QuickStartSelectionText, "#191A1C", "#FFFFFF", "#FFFFFF",
                     "#FFFFFF")
 
 #undef NEVERD_CHROME_COLOR

@@ -28,6 +28,7 @@ class QToolButton;
 namespace neverd::gui {
 
 class CodeText;
+class IconLabel;
 class ListingView;
 
 class FindInViewDialog final : public QDialog {
@@ -55,7 +56,8 @@ private:
   QVector<QMetaObject::Connection> Connections;
   QLineEdit *Input;
   QCheckBox *MatchCase, *WholeWords, *Wrap;
-  QLabel *ScopeIcon, *Scope, *Status;
+  IconLabel *ScopeIcon;
+  QLabel *Scope, *Status;
   QToolButton *Relax;
   QPushButton *Previous, *Next;
   QTimer Delay;

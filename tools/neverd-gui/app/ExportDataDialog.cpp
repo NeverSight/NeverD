@@ -47,6 +47,9 @@ ExportDataDialog::ExportDataDialog(Session &session, Address first,
   resize(::neverd::limits::gui_config::kExportDataDialogSize);
   setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(this);
+  // Track the translated button row even when a resize immediately follows
+  // a label change. WrappingDialog still owns the height at each width.
+  layout->setHorizontalSizeConstraint(QLayout::SetMinimumSize);
   auto *form = new QFormLayout;
   // Let a long translation take the next line rather than cutting off
   // the file-only qualifier or squeezing an address down to a few digits.

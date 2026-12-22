@@ -45,14 +45,14 @@ states").
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
 | `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
 | `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames |
-| `ListSelection`, `ListSelectionText` | `#33383D`, `#FFFFFF` | `#D9E2E9`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
-| `ComboBoxSelection` | `#383D42` | `#E2E8EC` | The candidate in a combo box popup, with `MenuSelectionText` |
+| `ListSelection`, `ListSelectionText` | `#373739`, `#FFFFFF` | `#DFE1E4`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
+| `ComboBoxSelection` | `#373739` | `#DFE1E4` | The candidate in a combo box popup, with `MenuSelectionText` |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
 | `MenuSelectionText` | `#FFFFFF` | `#292929` | Highlighted text in menus and combo box popups |
 | `ButtonPrimary`, `ButtonPrimaryHover`, `ButtonPrimaryPressed` | `#1F709B`, `#247BA5`, `#175878` | `#1F709B`, `#1B5F85`, `#144D6F` | The one main button of a window |
 | `CheckboxChecked`, `CheckboxCheckedBorder` | `#365873`, `#719AB9` | `#496F8C`, `#496F8C` | An option's state, not an action |
 | `ButtonSecondaryText`, `ButtonBorder` | `#E4E4E5`, `#49494B` | `#3B3B3B`, `#C8CED3` | Standalone secondary button label and hairline; no fill at rest |
-| `ButtonHover`, `ButtonPressed` | `#39393B`, `#303031` | `#E5E5E7`, `#D8D8DB` | Feedback on a secondary button; a checked command keeps the pressed fill |
+| `ButtonHover`, `ButtonPressed` | `#39393A`, `#303031` | `#E5E5E7`, `#D8D8DB` | Feedback on a secondary button; a checked command keeps the pressed fill |
 | `ToolBarHover`; `ToolButtonChecked`, `ToolButtonCheckedText` | `#3C3C3C`; `#45494E`, `#FFFFFF` | `#E1E1E1`; `#D4D4D4`, `#3B3B3B` | A tool button under the pointer; one that is on, pressed or holding its menu open ("Control states") |
 | `Input` | `#303031` | `#FFFFFF` | Output command line and progress track |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
@@ -517,15 +517,18 @@ The command palette is a searchable list, not a menu. Let it inherit
 `ListSelection` from the view style. The selected shortcut takes the same
 `ListSelectionText` as its command. Check both the initial result and
 the next row after pressing Down in the list. Quick Start's recent files
-use `QuickStartSelection`, the same cool gray in standard themes. Keep
-the file format legible by its label, not just its color. Check each
-`RecentFormats.def` badge as small text (4.5:1) against both backgrounds;
-reverse its text on a solid high-contrast selection. Use the action
-colors for New, Go and Previous, not to indicate which one Enter will take.
+use `QuickStartSelection`, the same neutral gray in standard themes.
+Use `QuickStartSelectionDetail` for the selected folder and date. Blending
+the filename toward the selected background can make the path illegible,
+especially in high contrast. Check each `RecentFormats.def` label at 4.5:1
+against its actual paper on normal, hovered and selected rows. In high
+contrast keep the paper clear and use the selection text on a selected row.
+Keep New, Go and Previous in their action colors. A quiet change of fill
+indicates what Enter will do, independently of the keyboard focus frame.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
-selected row. The cool gray sits between a menu hover and the pressed tool
-above it. Keep the menu's text and high contrast outline. Hover LowIR in
+selected row. Match the neutral list gray between a menu hover and the
+pressed tool above it. Keep the menu's text and high contrast outline. Hover LowIR in
 the representation popup, press Down without moving the pointer and check
 that only MedIR is highlighted. Mouse tracking already moves the selection;
 painting hover separately leaves two rows lit. Escape keeps the original value.
@@ -1278,7 +1281,9 @@ replacement and deletion with Cancel as the default.
 - Use the same short listing in Colors, General and Code font. Take the
   candidate colors from the workbench's role table, including selection
   text and current-line outlines in high contrast. Resolve System against
-  the desktop. Test system appearance changes on the native platform too:
+  the desktop. Give System a monitor glyph, not a duplicate of the fixed
+  theme it resolves to. The other swatches keep their own colors, even when
+  selected. Test system appearance changes on the native platform too:
   the offscreen plugin may report an unknown scheme and mask a stale read.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
@@ -1338,7 +1343,13 @@ replacement and deletion with Cancel as the default.
 - Treat the logo as artwork, not a status icon. In About, measure the
   version and runtime together, including their spacing, and request the
   pixmap at that logical size and the dialog's pixel ratio. Changing
-  the size of message-box symbols should have no effect here.
+  the size of message-box symbols should have no effect here. Use the same
+  `BrandLabel` as Quick Start: change the artwork with the theme and render
+  again at the destination monitor's pixel ratio, not the primary screen's.
+- In recent files, keep the name and folder closer to each other than to
+  the next file. Give the heading more weight than the count. Align the
+  startup checkbox with the action icons. Check the empty state too: the
+  history icon should look available, not like an inactive command.
 - Check the Quick Start version against the side pane and the shortcut
   letters against every enabled action state. The keycap has an outline,
   not a fill. Composite the default, hover and pressed colors over the
@@ -1414,7 +1425,11 @@ replacement and deletion with Cancel as the default.
   is not a list filter, even if it has a clear button.
 - Put noninteractive feedback on the viewport with `emptyStateLabel`, not
   in a selectable result. Do not cover a header, move keyboard focus or
-  manufacture a default action. Give search fields a clear button, including
+  manufacture a default action. In Shortcuts, the command palette and Plugin
+  manager, paint a single themed glyph above the empty message only when
+  there is room. Shrink to one line: the glyph must disappear before the
+  text moves or clips. Clear the filter and verify the rows return.
+  Give search fields a clear button, including
   comparison, version history and model search. Do not apply it to every
   form field. Clearing the model search must not start a scan.
 - **Structure offset** and **Convert to struct `*`** share `TypePickerDialog`.
@@ -1507,7 +1522,9 @@ replacement and deletion with Cancel as the default.
   font and viewport, not a sample string. Widen a narrow initial split just
   enough, bounded like the other file columns. Keep the file list usable.
   Do not shrink a wider sidebar or impose a minimum that prevents dragging.
-  Check List, Details, a long favorite, RTL and a large font.
+  Check List, Details, a long favorite, RTL and a large font. Keep file-size,
+  type and date text apart with item padding measured by the same delegate.
+  Scope this to Places, List and Details; do not enlarge completion rows.
 - Check the location and file type labels in a translated Open and Save As
   dialog. Qt catalogs can lag a change to an access key. Supply the exact
   missing Qt keys in the application catalogs; let Qt translations take
@@ -1540,8 +1557,12 @@ replacement and deletion with Cancel as the default.
   minimum with the minimum height for the current width. Both include
   the custom frame. Never retain a previous narrow height as the floor
   for a wider window. Keep the extra space in the list or preview.
-- Try Export data at its minimum with a long format name. Filter
-  Shortcuts to zero results and keep the count and Close fully inside
+- In Export data, wait for range validation to finish before trying a
+  longer Save caption and immediately dragging to the minimum. A pending
+  status update can hide a stale width. Constrain the horizontal layout,
+  not the dialog's width or the height of the wrapping form. Check LTR
+  and RTL with a long format name.
+- Filter Shortcuts to zero results and keep the count and Close fully inside
   the footer. In the plugin manager check every command row and its
   status. In plugin menu settings check Restore Defaults, Cancel and OK.
   Use the translated button box's natural width rather than adding up
@@ -1612,7 +1633,8 @@ be read. Inspect the whole window before adjusting individual colors.
 
 Use `IconLabel` for small, non-interactive command or status glyphs in
 dialog headings and footers. Keep the `QIcon` rather than only a rendered
-pixmap. A theme change must redraw the current glyph, not reopen the
+pixmap. Repaint at the label's device pixel ratio when it changes. A
+theme change must redraw the current glyph, not reopen the
 window or replay the action. For changing status use `setIcon()`.
 Check a Jump target and a changed status across all four themes; compare
 with a freshly opened window, including System transitions. Leave
@@ -1678,8 +1700,14 @@ alone does not guarantee equal visual weight.
 
 Quick Start uses line glyphs drawn on a 24-pixel grid, without individual rounded
 background tiles, beside outlined file icons. Keep them crisp at normal and
-fractional DPI, as the next section describes. File labels must fit their
-outline, including longer labels such as MACH, NDDB, and WASM. Follow
+fractional DPI, as the next section describes. Tint only the inside of
+the folded page, never the whole row. File labels must fit their outline,
+including MACH, NDDB and WASM. In the File menu and file picker, use
+`fileIconForName` for matching suffix hints, not Quick Start's format
+probe. Use the warm database row glyph for saved projects, not the
+  Pack command's color. Keep directories as folders, and unknown suffixes
+  as plain files.
+Never open a path just to draw a menu or enumerate a directory. Follow
 `IconSet.def` for the source of each icon and its palette. Another third-party
 icon set comes in only when the user asks for it, with its license, notice and
 exact revision recorded as Codicons' are; never copy one merely to imitate an

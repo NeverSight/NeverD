@@ -11,11 +11,11 @@
 
 #include "../ResourceLimits.h"
 #include "CodeView.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
 #include "ListingView.h"
 #include "ShortcutHint.h"
-#include "Theme.h"
 
 #include <QAbstractButton>
 #include <QCheckBox>
@@ -26,7 +26,6 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSignalBlocker>
-#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -36,7 +35,7 @@ namespace neverd::gui {
 FindInViewDialog::FindInViewDialog(QWidget *parent)
     : QDialog(parent), Input(new QLineEdit(this)),
       MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
-      Wrap(new QCheckBox(this)), ScopeIcon(new QLabel(this)),
+      Wrap(new QCheckBox(this)), ScopeIcon(new IconLabel({}, this)),
       Scope(new QLabel(this)), Status(new QLabel(this)),
       Relax(new QToolButton(this)), Previous(new QPushButton(this)),
       Next(new QPushButton(this)) {
@@ -80,8 +79,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   // A boundary message used to take width from Previous. Reserve one
   // result line even when there are no restrictions to clear.
   auto *result = new QHBoxLayout;
-  auto *glass = new QLabel(this);
-  result->addWidget(glass);
+  result->addWidget(new IconLabel(icon(QStringLiteral("search_text")), this));
   result->addWidget(Status, 1);
   Relax->setObjectName(QStringLiteral("findInViewRelax"));
   Relax->setIcon(icon(QStringLiteral("undo")));
@@ -101,13 +99,6 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   close->setObjectName(QStringLiteral("findInViewClose"));
   buttons->addWidget(close);
   layout->addLayout(buttons);
-  const auto refreshIcons = [this, glass] {
-    const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
-    glass->setPixmap(icon(QStringLiteral("search_text")).pixmap(side, side));
-    updateScope();
-  };
-  connect(&Theme::instance(), &Theme::changed, this, refreshIcons);
-  refreshIcons();
   keepTranslated(*this, [this, label, close] {
     setWindowTitle(tr("Find in view"));
     label->setText(tr("&Text:"));
@@ -240,10 +231,8 @@ void FindInViewDialog::search(CodeText *code, ListingView *listing) {
 void FindInViewDialog::updateScope() {
   if (!target())
     return;
-  const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
-  ScopeIcon->setPixmap(icon(Code ? CodeView::iconNameOf(Code->representation())
-                                 : QStringLiteral("text_view"))
-                           .pixmap(side, side));
+  ScopeIcon->setIcon(icon(Code ? CodeView::iconNameOf(Code->representation())
+                               : QStringLiteral("text_view")));
   Scope->setText(
       Code ? tr("%1: current function, including folded code")
                  .arg(CodeView::titleOf(Code->representation()))

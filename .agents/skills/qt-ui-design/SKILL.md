@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.90"
+  version: "1.91"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep command icons colored by family, never as a gray strip. Keep shortcut hints subordinate to names. Preview a line without moving the caret and find an edit within the reviewed patch."
+  changelog: "Keep Quick Start selections neutral and formats legible in every state. Share file hints between menus and pickers, and refresh artwork and tool icons on theme and scale changes."
 ---
 # Qt UI Design
 
@@ -27,6 +27,10 @@ Compare a whole menu before and after, not a sheet of swatches.
 Keep workbench actions colored: use one hue per family, not one hue per
 button. Check Back, Save, Copy, Settings and Zoom together on the enabled
 toolbar and menus. Reserve dimming for unavailable actions.
+Compare Quick Start with a full history, an empty one and a missing file.
+Read the folder and date on the selected row in both high-contrast themes.
+Match the same file in the File menu and picker without opening it to
+choose an icon. Check About and Quick Start on both sides of a theme change.
 Resize the command center with a long filename and a reassigned shortcut.
 In both command lists, page through filtered results without stealing the
 typing caret. Verify empty results and both writing directions.
