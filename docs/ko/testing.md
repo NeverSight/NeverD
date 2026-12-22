@@ -2178,6 +2178,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows, Linux, macOS에서 실제 엔진으로 인계 과정을 검증합니다.
 
+이 저장소의 브랜치에서 `dev`로 보내는 PR에 [대상 경로](../../.github/workflows/harness-handoff-pr.yml) 변경이 포함되면 인계 테스트가 자동으로 요청됩니다. 요청 성공 여부만 보지 말고 PR의 최신 커밋에서 세 작업이 모두 통과했는지 확인하세요. 수동 실행 시에는 `handoff_head`를 비워 둡니다.
+
 Linux의 두 네이티브 테스트에서는 `run_x11_desktop.py`가 Openbox의 `--startup` 신호와 X11 화면 관리 권한을 모두 확인합니다. Openbox가 식별 정보를 공개해도 첫 창을 처리할 준비가 아직 끝나지 않았을 수 있습니다.
 
 첫 도킹 테스트에서는 워크벤치 창이 화면에 표시된 뒤에 패널을 분리합니다. 두 창이 모두 표시될 때까지의 제한 시간은 합계 30초입니다.

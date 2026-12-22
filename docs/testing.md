@@ -7481,13 +7481,17 @@ missing, truncated or modified source artifacts.
 ## Desktop GUI checks on Windows, Linux and macOS
 
 Run `gh workflow run gui.yml --ref BRANCH` with the branch under review.
-Leave both inputs off for the full desktop suite with the fixture SDK.
+Use the defaults for the full desktop suite with the fixture SDK.
 It exercises native pointer gestures before offscreen CTest: a system
 dialog from a background test can intercept clicks on floating panes.
 Check the native docking log as well as CTest. A scrollbar owns its
 track even when maximized; resize by dragging an exposed part of the
 same edge. The separate `handoff_only` run uses the real engine on
 Windows, Linux and macOS.
+
+For PRs from this repository to `dev`, [matching paths](../.github/workflows/harness-handoff-pr.yml)
+automatically request the handoff. Check all three jobs for the latest PR
+commit, not just the request. Leave `handoff_head` empty for manual runs.
 
 On Linux the docking and Quick Start tests use `run_x11_desktop.py`. Wait
 for the Openbox `--startup` signal as well as X11 ownership. The manager

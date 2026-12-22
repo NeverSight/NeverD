@@ -1,0 +1,86 @@
+name: Request Harness handoff
+run-name: 'Request Harness handoff for PR #${{ github.event.pull_request.number }}'
+
+# Only the default branch decides whether to dispatch. Never check out code here.
+on:
+  pull_request_target:
+    branches: [dev]
+    types: [opened, reopened, synchronize, edited]
+    paths:
+      - 'tools/neverd-harness/**'
+      - 'tools/neverd-harness-gui/**'
+      - 'cmake/NeverD*Harness*.cmake'
+      - 'plugins/neverd-harness-ui/**'
+      - 'pluginsdk/gui/GuiPluginUi.h'
+      # Workbench entry points that bundle the plugin or register live handoffs.
+      - 'tools/neverd-gui/CMakeLists.txt'
+      - 'tools/neverd-gui/main.cpp'
+      - 'tools/neverd-gui/app/MainWindow.*'
+      - 'tools/neverd-gui/app/GuiPluginUiHost.*'
+      - 'tools/neverd-gui/app/PluginServices.*'
+      - 'tools/neverd-gui/app/InstanceServer.*'
+      - 'tools/neverd-gui/app/Investigation.cpp'
+      - 'tools/neverd-gui/tests/HandoffTests.cpp'
+      - 'tools/neverd-gui/tests/NativeUiTests.cpp'
+      # MCP clients, servers and the shared tool registry/transport.
+      - 'tools/neverd-gui/app/ConnectionsDialog.*'
+      - 'tools/neverd-gui/mcp/**'
+      - 'tools/neverd-gui/benchmarks/mcp_startup_probe.cpp'
+      - 'tools/neverd-mcp/**'
+      - 'tools/neverd-web-mcp/**'
+      - 'tools/common/transport/**'
+      - 'tools/common/binary/**'
+      - 'tools/common/reading/**'
+      - 'include/neverd/tools/**'
+      - 'lib/tools/**'
+      - '.github/workflows/gui.yml'
+      - '.github/workflows/harness-handoff-pr.yml'
+      # Keep nested documentation out, but retain CMakeLists.txt and test inputs.
+      - '!**/doc/**'
+      - '!**/docs/**'
+      - '!**/*.[mM][dD]'
+      - '!**/*.mdx'
+      - '!**/*.markdown'
+      - '!**/*.rst'
+      - '!**/*.adoc'
+      - '!**/README*'
+      - '!**/*LICENSE*'
+      - '!**/NOTICE*'
+
+permissions: {}
+
+jobs:
+  dispatch:
+    # Include drafts. Editing the title/body or marking ready must not restart CI.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      actions: write
+    steps:
+      - name: Dispatch the current internal PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          # Compare metadata only. Never use a fork's branch name as a local ref.
+          # Queued events and reruns can outlive their PR or its original head.
+          sha=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" |
+            jq -r --slurpfile event "$GITHUB_EVENT_PATH" '
+              select(.state == "open" and .base.ref == "dev"
+                and .head.repo.full_name == env.GH_REPO and .head.ref == env.HEAD_REF
+                and .head.sha == $event[0].pull_request.head.sha) | .head.sha')
+          if [ -z "$sha" ]; then
+            echo "PR #$PR_NUMBER is no longer current; no handoff requested."
+            exit 0
+          fi
+
+          url=$(gh workflow run gui.yml --ref "$HEAD_REF" -f handoff_only=true -f handoff_head="$sha")
+          printf 'PR #%s at %s: verify all three jobs in [Desktop GUI](%s).\n' \
+            "$PR_NUMBER" "$sha" "$url" >> "$GITHUB_STEP_SUMMARY"

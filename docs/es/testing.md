@@ -2296,6 +2296,12 @@ maximizada, la barra de desplazamiento recibe los clics en su pista. Para cambia
 arrastre una zona libre del mismo borde. Use `handoff_only` por separado para probar la
 transferencia con el motor real en Windows, Linux y macOS.
 
+En las PR de este repositorio dirigidas a `dev`, los cambios en las
+[rutas indicadas](../../.github/workflows/harness-handoff-pr.yml)
+solicitan automáticamente la prueba de transferencia. Compruebe los tres
+trabajos del último commit de la PR, no solo la solicitud. Deje
+`handoff_head` vacío en las ejecuciones manuales.
+
 En Linux, `run_x11_desktop.py` espera la señal `--startup` de Openbox y
 comprueba que el gestor controle la pantalla X11 antes de iniciar ambas
 pruebas nativas. El gestor puede anunciar su identidad antes de poder mostrar

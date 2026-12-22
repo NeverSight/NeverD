@@ -2134,6 +2134,8 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 
 將 `BRANCH` 換成待審分支，執行 `gh workflow run gui.yml --ref BRANCH`。兩個選項都不勾選時，會使用測試 SDK 執行完整桌面測試。先驗證原生滑鼠操作，再執行離屏 CTest，以免背景測試觸發的系統對話框攔截浮動視窗上的點擊。除了 CTest，也要檢查原生停駐記錄。視窗最大化時，捲軸仍會接收軌道上的點擊；調整大小時應拖曳同一邊緣未被遮住的部分。單獨啟用 `handoff_only` 即可在 Windows、Linux 和 macOS 上以實際引擎驗證交接。
 
+從本儲存庫的分支向 `dev` 提交 PR 時，若變更符合[指定路徑](../../.github/workflows/harness-handoff-pr.yml)，GitHub 會自動要求執行交接測試。請確認 PR 最新提交的三個平台都已通過測試，不能只看排程工作是否成功。手動執行時請將 `handoff_head` 留空。
+
 Linux 上的原生停駐與快速啟動測試共用 `run_x11_desktop.py`。除了確認 Openbox 已接管 X11 螢幕，還要等它發出 `--startup` 訊號。視窗管理員公布身分時，不一定已能處理第一個視窗。
 
 首次檢查停駐行為時，先等工作台主視窗顯示在螢幕上，再分離面板。兩個視窗共用 30 秒的等候時限。
