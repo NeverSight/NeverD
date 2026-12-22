@@ -624,9 +624,10 @@ TEST(X87PortableContext, OriginalInstructionsMatchDefinedStateAcrossAllTOP) {
             EXPECT_EQ(address(Expected, 8), 0x100e);
             if (Form.Memory) {
               EXPECT_EQ(address(S, 16), GuestDP);
-              // do_xsave_fpu in this reference writes FDP as zero. The guest
-              // address fixture above is independent of that missing field.
-              EXPECT_EQ(address(Expected, 16), 0);
+              // Like a processor without FDP_EXCPTN_ONLY, the reference's
+              // FXSAVE stores the last x87 memory operand's address: [RDX].
+              // The guest address fixture above is independent of it.
+              EXPECT_EQ(address(Expected, 16), 0x2200u);
             }
           }
           ++Observations;
@@ -635,8 +636,8 @@ TEST(X87PortableContext, OriginalInstructionsMatchDefinedStateAcrossAllTOP) {
   RecordProperty("observations", Observations);
   RecordProperty("reference", "Unicorn x86-64 Haswell original instructions");
   RecordProperty("excluded",
-                 "undefined C0/C2/C3/FOP/register FDP; QEMU C1, arithmetic "
-                 "exception flags and FDP serialization; EMMS TOP; FEMMS");
+                 "undefined C0/C2/C3/FOP/register FDP; QEMU C1 and arithmetic "
+                 "exception flags; EMMS TOP; FEMMS");
 }
 #endif
 } // namespace
