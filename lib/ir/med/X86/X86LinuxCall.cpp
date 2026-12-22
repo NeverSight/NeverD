@@ -694,6 +694,31 @@ constexpr FixedIntegerCallArguments::Parameter TwoStackWords[] = {
     {SourceABICarrierKind::Stack, 0, 4, 4},
     {SourceABICarrierKind::Stack, 0, 8, 4}};
 
+// A wrapper and the method it invokes have the same register arity, but
+// the method may receive a different object in EAX.
+struct ModuleQuery {
+  bool Bus;
+  bool Info;
+
+  X86LinuxCall abi() const {
+    return Info ? registers({RAX, RDX}, RAX, Volatile)
+                : registers({RAX, RDX, RCX}, RAX, Volatile);
+  }
+};
+
+std::optional<ModuleQuery> moduleQuery(llvm::StringRef Name) {
+  if (Name == "sfp_get_module_info")
+    return ModuleQuery{true, true};
+  if (Name == "sfp_get_module_eeprom" ||
+      Name == "sfp_get_module_eeprom_by_page")
+    return ModuleQuery{true, false};
+  if (Name == "ethtool_get_module_info_call")
+    return ModuleQuery{false, true};
+  if (Name == "ethtool_get_module_eeprom_call")
+    return ModuleQuery{false, false};
+  return std::nullopt;
+}
+
 std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
                                                   const Symbol &S,
                                                   bool WidePhysical,
@@ -724,6 +749,9 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     return Call;
   }
   if (S.IsFunc && S.Size && Image.isCodeRange(S.Addr, S.Size)) {
+    // The forwarding method may not be in the caller's selection.
+    if (const auto Query = moduleQuery(Name); Query && !Image.IsRelocatable)
+      return Query->abi();
     // arch/x86/mm/pat/set_memory.c: PAE pgprot_t occupies EDX:EAX on
     // entry and return, start is in ECX, and four scalar words follow.
     if (WidePte && Name == "static_protections") {
@@ -3390,16 +3418,11 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     // SFP and ethtool module queries pass the descriptor in EDX;
     // EEPROM reads also forward a buffer or extack in ECX. The receiver
     // depends on the selected table. Neither member offset is stable.
-    const bool Bus = Func.Name == "sfp_get_module_info" ||
-                     Func.Name == "sfp_get_module_eeprom" ||
-                     Func.Name == "sfp_get_module_eeprom_by_page";
-    if ((Bus || Func.Name == "ethtool_get_module_info_call" ||
-         Func.Name == "ethtool_get_module_eeprom_call") &&
-        !Image.IsRelocatable && Target.isReg() && Target.Offset != RAX &&
-        Target.Offset != RDX && helperName(Image, Func.Entry) == Func.Name) {
-      const bool Info = Func.Name == "sfp_get_module_info" ||
-                        Func.Name == "ethtool_get_module_info_call";
-      if (!Info && Target.Offset == RCX)
+    if (const auto Query = moduleQuery(Func.Name);
+        Query && !Image.IsRelocatable && Target.isReg() &&
+        Target.Offset != RAX && Target.Offset != RDX &&
+        helperName(Image, Func.Entry) == Func.Name) {
+      if (!Query->Info && Target.Offset == RCX)
         return std::nullopt;
       const auto Member =
           parameterPath(Image, *this, Func, Block, Index, Target, Work);
@@ -3411,7 +3434,7 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
         return std::nullopt;
       // bus->socket_ops receives bus->sfp; dev->ethtool_ops receives dev.
       // The PHY path must use the very device field that led to its driver.
-      if (Bus) {
+      if (Query->Bus) {
         if (Member->Offsets.size() != 2 || Receiver->Offsets.size() != 1 ||
             Receiver->Offsets.front() == Member->Offsets.back())
           return std::nullopt;
@@ -3427,10 +3450,9 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
             parameterPath(Image, *this, Func, Block, Index, Arg, Work);
         return Path && Path->Value == Arg && Path->Offsets.empty();
       };
-      if (!Forwarded(RDX) || (!Info && !Forwarded(RCX)))
+      if (!Forwarded(RDX) || (!Query->Info && !Forwarded(RCX)))
         return std::nullopt;
-      return Info ? registers({RAX, RDX}, RAX, Volatile)
-                  : registers({RAX, RDX, RCX}, RAX, Volatile);
+      return Query->abi();
     }
     // The method of the enclosing rng_alg precedes its embedded base.
     // Require the same incoming receiver at the call and at the root

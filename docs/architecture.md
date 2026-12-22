@@ -19187,7 +19187,10 @@ A real low-byte write remains a separate definition.
 For i386 module queries, follow the method table and its receiver back
 to the same incoming SFP bus, network device or PHY. The descriptor and
 any buffer or extended acknowledgement must reach the method unchanged.
-Do not select a prototype from a table displacement.
+Do not select a prototype from a table displacement. Direct calls to a
+linked wrapper use its register contract even when the wrapper body is
+not selected. Sharing the contract does not bypass the receiver and
+forwarding checks on the indirect call inside the wrapper.
 
 On i386 `netif_skb_features` returns the entire device feature mask in
 EDX:EAX. The two VLAN protocols test bits in different words. At the

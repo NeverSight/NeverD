@@ -9489,6 +9489,35 @@ TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ModuleQueryKeepsArgumentsWithoutTheWrapper) {
+  // The selected caller sets all three words. A two-argument descriptor
+  // query does not consume ECX; a page query forwards it to the socket.
+  for (bool Info : {false, true}) {
+    SCOPED_TRACE(Info);
+    auto I =
+        image(Arch::X86, BinaryFormat::ELF,
+              {0xb8, 7,    0,    0,    0,    0xba, 11,   0,    0,    0,
+               0xb9, 13,   0,    0,    0,    0xe8, 1,    0,    0,    0,
+               0xc3,                                     // call wrapper; ret
+               0x53, 0x8b, 0x58, 0x30, 0x8b, 0x5b, 0x20, // method
+               0x8b, 0x40, 0x34,                         // endpoint
+               0xe8, 2,    0,    0,    0,    0x5b, 0xc3, // call through EBX
+               0xe8, 1,    0,    0,    0,    0xcc, 0x89, 0x1c, 0x24, 0xc3});
+    I.Symbols.front().Size = 21;
+    I.addSymbol(Info ? "sfp_get_module_info" : "sfp_get_module_eeprom_by_page",
+                Entry + 21, 17, true);
+    I.addSymbol("dispatch", Entry + 38, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &Args = F.CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), Info ? 2u : 3u) << C.str();
+      EXPECT_EQ(Args[1].ConstVal, 11u);
+      if (!Info)
+        EXPECT_EQ(Args[2].ConstVal, 13u);
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386ModuleQueryKeepsOnlyProvedForwardedWords) {
   // A device method can receive the device or its PHY. The socket
   // operation receives the bus's endpoint, not the bus itself.
