@@ -779,14 +779,12 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         // The low register the lifter syncs after a whole register's write
         // is no narrower argument: after `lea rdi, [rip + s]` the call reads
         // all of RDI, as MedABIPass does.
+        const bool Copy = Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1;
         const MedVar Whole =
-            Prev.Opcode == NdOp::SUBBYTES
+            Copy || Prev.Opcode == NdOp::SUBBYTES
                 ? argRegSourceValueInBlock(CurBlock, J, TRI, IntLayout)
                 : Prev.Output;
-        if (Prev.Opcode == NdOp::COPY && Prev.NumInputs >= 1) {
-          Found[ArgIdx] = medvarToExpr(Prev.Inputs[0]);
-          FoundSource[ArgIdx] = Prev.Inputs[0];
-        } else if (Whole.Size > Prev.Output.Size) {
+        if (Copy || Whole.Size > Prev.Output.Size) {
           Found[ArgIdx] = medvarToExpr(Whole);
           FoundSource[ArgIdx] = Whole;
         } else {

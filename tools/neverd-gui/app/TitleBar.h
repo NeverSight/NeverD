@@ -74,11 +74,11 @@ private:
 
   QWidget &window_;
   QMenuBar *menuBar_;
-  QAbstractButton *commandCenter_ = nullptr;
+  class CommandCenter;
+  CommandCenter *commandCenter_ = nullptr;
   QAbstractButton *minimize_;
   QAbstractButton *maximize_;
   QAbstractButton *close_;
-  QPointer<QAction> command_;
   QPointer<QWidget> clicked_;
   /// Where the buttons begin; a dialog's title stays left of them.
   int buttonsLeft_ = 0;

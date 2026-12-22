@@ -331,9 +331,8 @@ bool liftCoreShift(X86Lifter &L, X86Lifter::LiftState &S, const cs_insn *Insn,
     NdVar DstR = L.operandRead(S, X86.operands[SourceIndex]);
     NdVar DstW = L.operandWrite(X86.operands[0]);
 
-    if (Cnt.isReg() && Cnt.Size == 1)
-      Cnt.Size = 4;
-
+    // A variable count reads CL, even for a 64-bit destination. Widen
+    // the masked result, not the register read: ECX may be clobbered.
     uint16_t Sz = DstR.Size;
     uint16_t Bits = Sz * 8;
 

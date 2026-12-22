@@ -115,6 +115,10 @@
         <translation>Z. %1, Sp. %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>Änderungen in dieser Datei durchsuchen</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>Block vormerken</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>Datei bearbeiten</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Zeile %1</translation>
     </message>
     <message>
         <source>New file</source>

@@ -250,12 +250,15 @@ available space. Its side pane holds the ways to start: **New** (N) asks for a
 file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file; the one Enter takes has a subtle row background, and keyboard focus has a
-thin neutral outline. The line icons distinguish **New** (green), **Go**
-(blue) and **Previous** (amber). Each recent file shows its format in an
-outlined file icon, its name above the folder and last-opened time. The
-format stays readable by its label as well as its color, for example orange
-for ELF and blue for PE. Long names retain both ends; hovering shows the full path
-and time. The count beside **Recent files** includes missing entries. Select a
+thin outline. In Dark+ and Light+, the line icons distinguish **New**
+(green), **Go** (blue) and **Previous** (cyan). Each recent file shows its
+name above the folder and last-opened time. The folded page shows a label
+as well as a color: for example, orange ELF, blue PE or teal BIN. Quick
+start checks for a project or a known file header. The icons next to paths
+in the **File** menu and the file picker are hints based on the filename
+extension, not format checks. Long names in Quick start retain both ends;
+hovering shows the full path and time. The count beside **Recent files**
+includes missing entries. Select a
 file marked **Missing** to reveal **Choose file…**. Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or
@@ -1104,7 +1107,8 @@ default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 translated or English command name, or by shortcut (for example,
 `Ctrl+Shift+P` or its native spelling). Multi-word queries also search
 command descriptions, so `view hex` finds **Hex dump**. Up and
-Down move through matches while you keep typing. The footer describes the
+Down wrap through matches. Page Up and Page Down move a page at a time.
+The search field keeps focus. The footer describes the
 selected command and shows its position in the results. Enter runs that
 command; with no match it leaves the search open. Escape dismisses it.
 The current result uses the same highlight as a selected list row. Its
@@ -1367,8 +1371,11 @@ shortcut hints. In Pathfinder, **Add a waypoint** and **Exclude a function**
 show their names because each list uses Ins for a different action. Their
 tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
-The title-bar command center shows only the filename; Ctrl+Shift+P still opens
-the command palette. Context menus show the same keys. **Options → Shortcuts**
+The title-bar command center shows **Command palette** until you open a
+file, then shows the filename. The shortcut appears beside it when there
+is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
+In the palette and shortcut list, use Up, Down, Page Up or Page Down
+without leaving the search field. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions

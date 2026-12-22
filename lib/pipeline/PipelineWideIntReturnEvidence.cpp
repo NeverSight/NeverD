@@ -464,6 +464,13 @@ bool returnsRegisterPairI64(
       const MedOp &Return = Block.Ops[I];
       if (Return.Opcode != NdOp::RETURN)
         continue;
+      // A projected subregister return (e.g. AL after copying a
+      // predicate from EDX) is not the low word of an integer pair.
+      // A high-register write and a caller's loop PHI cannot widen it.
+      if (Return.NumInputs == 1 && Return.Inputs[0].Kind == MedVar::Reg &&
+          Return.Inputs[0].RegOff == TRI.IntReturnReg &&
+          Return.Inputs[0].Size < TRI.integerReturnWordBytes())
+        return false;
       SawReturn = true;
       if (Evidence.highWordReaches(Block, I, ForwardsPair, DeclaredPair) ||
           Evidence.forwardsInputOnZero(Block, I))

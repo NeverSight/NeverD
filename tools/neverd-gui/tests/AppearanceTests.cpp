@@ -18,6 +18,7 @@
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
 #include "Docking.h"
+#include "EmptyState.h"
 #include "ExportDataDialog.h"
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
@@ -41,6 +42,7 @@
 #include "WindowFrame.h"
 
 #include <QAbstractButton>
+#include <QAbstractFileIconProvider>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -50,6 +52,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontDialog>
 #include <QFontInfo>
@@ -438,12 +441,25 @@ private slots:
     theme.setMode(Theme::Mode(mode));
     const auto side = theme.chrome("QuickStartSide");
     QVERIFY(contrast(theme.chrome("QuickStartMetadataText"), side) >= 4.5);
+    const auto selected = theme.chrome("QuickStartSelection");
+    const auto detail = theme.chrome("QuickStartSelectionDetail");
+    QVERIFY(detail.isValid());
+    QVERIFY(contrast(detail, selected) >= 4.5);
+    if (!theme.highContrast()) {
+      // Only the file type, not both panels, should carry a hue.
+      QVERIFY(selected.hsvSaturationF() < 0.10);
+      QVERIFY(theme.chrome("QuickStartDefaultAction").hsvSaturationF() < 0.10);
+    }
     const auto key = theme.chrome("QuickStartKeyText");
     QVERIFY(contrast(key, side) >= 4.5);
     // Keycaps have an outline, but the action shows through the middle.
     for (const char *role : {"QuickStartDefaultAction", "QuickStartActionHover",
-                             "QuickStartPressed"})
-      QVERIFY2(contrast(key, over(theme.chrome(role), side)) >= 4.5, role);
+                             "QuickStartPressed"}) {
+      const auto face = over(theme.chrome(role), side);
+      QVERIFY2(contrast(key, face) >= 4.5, role);
+      QVERIFY2(contrast(theme.chrome("QuickStartSecondaryText"), face) >= 4.5,
+               role);
+    }
   }
 
   void dialogsUseOwnedChrome_data() {
@@ -1257,6 +1273,7 @@ private slots:
     QVERIFY(image.rect().contains(sample));
     const QColor fill = image.pixelColor(sample);
     QCOMPARE(fill, view->palette().highlight().color());
+    QCOMPARE(fill, theme.chrome("ListSelection"));
     const auto menu = theme.chrome("Menu");
     // Stronger than a menu hover, quieter than the open tool above it.
     QVERIFY2(fill.hsvSaturationF() < 0.20, qPrintable(fill.name()));
@@ -1982,6 +1999,52 @@ private slots:
     QVERIFY(toggle->width() >= toggle->sizeHint().width());
   }
 
+  void emptyResultsKeepTheTextInShortViews() {
+    const auto capture = [](const QIcon &mark, int height) {
+      QListView view;
+      auto *hint = emptyStateLabel(view, QStringLiteral("No results"), mark);
+      hint->show();
+      view.resize(320, height);
+      view.show();
+      return hint->grab().toImage();
+    };
+    const auto mark = icon(QStringLiteral("keyboard"));
+    const QImage plain = capture({}, 220);
+    const QImage marked = capture(mark, 220);
+    QCOMPARE(marked.size(), plain.size());
+    QVERIFY(marked != plain);
+    // A decorative glyph must give way to the text, never move it.
+    const auto row = plain.rect().adjusted(0, plain.height() / 2, 0, 0);
+    QCOMPARE(marked.copy(row), plain.copy(row));
+    QCOMPARE(capture(mark, 54), capture({}, 54));
+  }
+
+  void fileDialogDistinguishesProjectsAndInputs() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QFileDialog dialog(nullptr, QString(), root.path());
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.ensurePolished();
+    const auto *provider = dialog.iconProvider();
+    QCOMPARE(provider, fileIcons());
+    // These are hints from the name, not a request to open or parse the file.
+    QCOMPARE(
+        provider->icon(QFileInfo(root.filePath("demo.exe.NDDB"))).cacheKey(),
+        rowIcon("pack_database").cacheKey());
+    for (const auto &[name, glyph] : {std::pair{"sample.BIN", "bytes"},
+                                      {"example.dylib", "type_libraries"},
+                                      {"module.pdb", "symbol_file"},
+                                      {"sample.map", "map_file"},
+                                      {"plain", "file"},
+                                      {"sample.nddb.backup", "file"}})
+      QCOMPARE(provider->icon(QFileInfo(root.filePath(name))).cacheKey(),
+               icon(glyph).cacheKey());
+    const auto folder = root.filePath(QStringLiteral("notes.bin"));
+    QVERIFY(QDir().mkdir(folder));
+    QCOMPARE(provider->icon(QFileInfo(folder)).cacheKey(),
+             icon("folder").cacheKey());
+  }
+
   void fileDialogFitsItsPlacesOnce() {
     QTemporaryDir root;
     QVERIFY(root.isValid());
@@ -2067,12 +2130,15 @@ private slots:
     QVERIFY(contrast(theme.chrome("IconNavigation"), fill) >= 3.0);
     // Adjacent subviews must stand out from the quiet Functions column
     // without competing with the names in their own rows.
-    for (const auto *role :
-         {"RowIconNavigation", "RowIconLibrary", "RowIconSearch", "RowIconEdit",
-          "RowIconTransform"}) {
-      const QColor ink = theme.chrome(QLatin1String(role));
+    for (const auto *role : {"IconNavigation", "IconLibrary", "IconSearch",
+                             "IconEdit", "IconTransform"}) {
+      const QColor ink =
+          theme.chrome(QStringLiteral("Row") + QLatin1String(role));
       QVERIFY2(contrast(ink, fill) >= 3.0, role);
       QVERIFY2(contrast(ink, base) > contrast(cube, base), role);
+      // Keep repeated glyphs quieter than the corresponding command.
+      const auto command = theme.chrome(QLatin1String(role));
+      QVERIFY2(contrast(ink, base) < contrast(command, base), role);
       QVERIFY2(contrast(ink, base) < contrast(theme.chrome("Text"), base),
                role);
     }
@@ -2132,6 +2198,8 @@ private slots:
       for (const auto *label : {"ELF", "PE", "MACH", "NDDB", "BIN"}) {
         const auto ink = theme.chrome(roles.value(QLatin1String(label)));
         QVERIFY2(ink.isValid(), label);
+        // BIN must not look disabled alongside the other formats.
+        QVERIFY2(ink.hsvSaturationF() >= 0.20, label);
         formats.insert(ink.rgb());
       }
       QCOMPARE(formats.size(), 5);
@@ -2189,6 +2257,30 @@ private slots:
     QCOMPARE(commandTitle("R&&D (F)"), QString("R&D (F)"));
   }
 
+  void workbenchCommandsHaveQuietDistinctTones() {
+    auto &theme = Theme::instance();
+    const auto restore = qScopeGuard(
+        [&theme, choice = theme.choice()] { theme.setChoice(choice); });
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      const auto file = theme.chrome("IconFile");
+      const auto search = theme.chrome("IconSearch");
+      const auto view = theme.chrome("IconView");
+      QVERIFY(file != view && view != search && file != search);
+      QVERIFY(file.saturation() < theme.chrome("IconWarning").saturation());
+      for (const auto *role :
+           {"IconFile", "IconSearch", "IconSettings", "IconNavigation",
+            "IconView", "IconTransform", "IconEdit", "IconAnalysis",
+            "IconLibrary", "IconList"}) {
+        const auto color = theme.chrome(role);
+        // Thin strokes must still read as colored next to neutral labels.
+        QVERIFY2(color.hsvSaturationF() >= 0.22, role);
+        QVERIFY2(contrast(color, theme.chrome("ToolBar")) >= 4.0, role);
+        QVERIFY2(contrast(color, theme.chrome("ListSelection")) >= 3.0, role);
+      }
+    }
+  }
+
   void fieldsAndCheckedOptionsStayDistinctFromCommands() {
     auto &theme = Theme::instance();
     const auto choice = theme.choice();
@@ -2196,6 +2288,7 @@ private slots:
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);
       const auto input = theme.chrome("TextField");
+      QVERIFY(theme.chrome("FieldFocus").saturationF() < 0.10);
       const auto checked = theme.chrome("CheckboxChecked");
       QVERIFY(input != theme.chrome("Button"));
       QVERIFY(checked != theme.chrome("ButtonPrimary"));
@@ -2740,9 +2833,13 @@ private slots:
     auto *start = dialog.findChild<QLineEdit *>("exportStart");
     auto *end = dialog.findChild<QLineEdit *>("exportEnd");
     auto *save = dialog.findChild<QPushButton *>("exportSave");
-    QVERIFY(format && start && end && save);
+    auto *status = dialog.findChild<QLabel *>("exportStatus");
+    QVERIFY(format && start && end && save && status);
     dialog.show();
     QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    // A pending status change can accidentally repair the button row's
+    // minimum width. Resize after the initial validation has finished.
+    QTRY_VERIFY(status->text().contains("valid address range"));
     // The form can wrap a label above its field. A translated command can
     // be wider than the standard button even after that row has wrapped.
     save->setText("Save to another file...");

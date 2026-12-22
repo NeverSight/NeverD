@@ -27,6 +27,7 @@
 #include "FastRegisters.h"
 #include "FastStructure.h"
 #include "FastSummary.h"
+#include "FastTextStore.h"
 #include "FastValue.h"
 #include "FastWalk.h"
 #include "PowerPC/FastPowerPCLinkage.h"
@@ -41,6 +42,7 @@
 #include "neverd/ir/X86/X86FloatingEnvironment.h"
 #include "neverd/libc/LibCLibintl.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/libc/LibCNoWrite.h"
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariant.h"
 #include "neverd/loader/BinaryImage.h"
@@ -56,6 +58,7 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
@@ -2869,6 +2872,7 @@ std::optional<CalleeFacts> catalogFacts(llvm::StringRef Name,
     CalleeFacts Known;
     Known.Arguments = {unsigned(Arity->IntArgs), unsigned(Arity->FpArgs)};
     Known.Messages = libc::libintlFormatArguments(Spelling);
+    Known.WritesNoMemory = libc::writesNoMemory(Spelling);
     return Known;
   }
   if (const unsigned Fixed = libc::varArgFixedCount(Spelling, Variant)) {
@@ -3399,6 +3403,8 @@ llvm::Error run(const BinaryImage &Image,
       CalleeFacts Known;
       Known.Arguments = *Declared;
       Known.Declared = true;
+      Known.WritesNoMemory =
+          libc::writesNoMemory(std::string_view(Name.data(), Name.size()));
       return std::optional<CalleeFacts>(Known);
     }
     std::optional<CalleeFacts> Known =
@@ -5158,6 +5164,10 @@ llvm::Error run(const BinaryImage &Image,
   // The second pass: the text.
   Facts.Later = nullptr;
   std::vector<std::string> Text(Apart ? 0 : Count);
+  // What memory need not hold of the finished texts until all are written.
+  std::optional<TextStore> Kept;
+  if (!Apart)
+    Kept.emplace(Count, fast::limits::kHeldTextBytes);
   std::vector<FastFunctionText> Pages(Apart ? Count : 0);
   if (Maps)
     Maps->resize(Count);
@@ -5221,6 +5231,11 @@ llvm::Error run(const BinaryImage &Image,
           Page->LeftOut.clear();
         }
         std::string &Output = Page ? Page->Text : Text[I];
+        // However the function's turn ends, its text is finished for now.
+        const auto Finished = llvm::make_scope_exit([&] {
+          if (Kept)
+            Kept->keep(I, Output);
+        });
         // As every mention of the function spells it.
         const std::string &Name = SpellingAtIndex(I);
         const bool Reuse =
@@ -5504,13 +5519,16 @@ llvm::Error run(const BinaryImage &Image,
       Apart->Functions = std::move(Pages);
     }
   } else {
-    size_t Bytes = Heading.size();
-    for (const std::string &Function : Text)
-      Bytes += Function.size();
-    OS->reserveExtraSpace(Bytes);
+    if (!Kept->spilled()) {
+      size_t Bytes = Heading.size();
+      for (const std::string &Function : Text)
+        Bytes += Function.size();
+      OS->reserveExtraSpace(Bytes);
+    }
     *OS << Heading;
-    for (const std::string &Function : Text)
-      *OS << Function;
+    for (size_t I = 0; I < Count; ++I)
+      if (llvm::Error E = Kept->write(I, Text[I], *OS))
+        return E;
   }
   if (Stats) {
     Stats->Functions = Count;

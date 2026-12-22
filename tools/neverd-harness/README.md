@@ -665,7 +665,7 @@ macOS, except for tab cycling and the location shortcuts below).
 | Task | In the editor |
 | --- | --- |
 | Open or create | **Ctrl+P** searches open files, known Git changes and listed paths. Press it again to move down the results. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
-| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
+| Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** previews `42`, `42:7` or `42-48` as you type. **Enter** jumps there. **Esc** restores the view and keeps the selection. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
 | Insert or delete | **Ctrl+Enter** inserts an indented line below the cursor without splitting the current line. Add **Shift** to insert above. **Ctrl+Shift+K** deletes the current line or the selected lines. Undo restores them in one step. |
@@ -754,6 +754,14 @@ files on the same side of the filter. In history, the list stays within
 the chosen commit. There is no file counter for a single file or a
 comparison with a pinned revision. On narrow screens use the counter or
 the shortcuts instead of the arrows.
+
+To find a change **within** the file, click the outline button in the
+status bar or press **Ctrl+Shift+J** (**⇧⌘J** on macOS). The list shows
+one row per change block. Type part of an added or removed line to find
+that edit. A match shows **Before** (−) or **After** (+) and the line
+number on that side. Unchanged lines do not match. **Enter** jumps in
+the diff or opens a read-only preview in the clean file. **Esc** closes the
+list without moving. Searching does not run Git or stage anything.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
@@ -4160,10 +4168,16 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 ### Qualifying the desktop handoff
 
-Run [Desktop GUI](../../.github/workflows/gui.yml) with `handoff_only=true`
-on the branch being qualified. This selects Windows and Linux with a real
-engine and worker, not the default fixture SDK matrix. No model, key or
-paid request is required.
+Run [Desktop GUI](../../.github/workflows/gui.yml) once with `handoff_only=true`
+on the branch being qualified:
+
+```sh
+gh workflow run gui.yml --ref BRANCH -f handoff_only=true
+```
+
+This tests the real engine and worker on Windows, Linux and macOS instead
+of the default fixture SDK. Each host builds the same PE input without
+executing it. No model, key or paid request is required.
 
 For a local Release desktop build with Harness and
 `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and
@@ -6532,6 +6546,191 @@ the number of requests fell from 304 to 302. The extra work was not
 an extra verification round trip. These results do not isolate the
 two changes from one another and do not support deployment.
 
+
+### Local checks without changing the answer format
+
+`--local-read-study` is an **opt-in, billable** comparison against
+the previous serial reader, not the structured experiment above or the
+default Auto catalog. Neither arm asks for a verification packet. Run
+under the same conditions as the serial study and use a new sample file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --local-read-study --paired-rounds 4 \
+  --samples local-read.jsonl
+```
+
+Only the candidate adds `localRead: true` to the scoped `serialRead`
+policy. It applies to ordinary read-only Responses chats in Auto, not
+manual levels or the `readReview` experiment. It does not enable that
+experiment's waiting policy. For the same prior history and tool results,
+instructions, inputs, tool catalog, effort and output budget stay unchanged
+until a **provable contradiction**. There is no separate grading model.
+
+* Harness must understand the **entire request**, including the first
+  path, whether to follow references and which single value to return.
+  It recognizes a limited set of English and Chinese requests for the
+  sum, count, minimum, maximum or median of **all** integers, or a named
+  top-level JSON value. It does not infer a rule from the data.
+* The check uses only successful `read_project_file` receipts this turn,
+  one at a time, with distinct call IDs and paths. A reference must be
+  the last line and match the next read. The check never opens a file.
+  Integer inputs must be canonical signed 32-bit values, one per line
+  or in a final JSON array. Sums use checked 64-bit arithmetic. A
+  fractional median, duplicate JSON key, missed link, filter, mixed
+  tool batch, compaction or steering invalidates the proof.
+* Only when a complete local value is available does Harness buffer
+  the potential final text. A match or an incomparable reply is
+  released unchanged. A conflicting canonical integer, or a different
+  identifier actually present in the same JSON object, allows **one**
+  tool-free recheck at the same effort. The model sees the same input,
+  not the rejected draft or a supplied solution. A second disagreement
+  or an unverifiable correction is not delivered as an answer. The
+  runtime never substitutes its own value. Both requests count.
+* The study logs `localVerdict`, `recheckVerdict` and `recheckTokens`
+  when applicable. No check and `unknown` are not proof of correctness.
+  The independent visible-answer key, strict receipt order, full result
+  forwarding, call IDs and no-extra-tool rules above still apply. A
+  required recheck must also match. Raw replies and file contents are
+  not exported in the comparison rows.
+
+Preflight uses planted errors and a loopback replay of the previous
+24 file turns. None of those open-ended requests admitted a proof;
+all 86 requests per arm were identical. The **new** 32-turn panel has
+13 deliberately checkable file questions, 11 other file turns (including
+four follow-ups) and eight text controls. Four balanced rounds give
+256 user turns, not 256 requests. This measures an enriched mix, not
+the prevalence of checkable queries in ordinary traffic. The gate
+requires complete usage, a real recheck with no failed rechecks, no
+lost visible or strict pass, complete file chains, more strict file
+passes and lower P90 and tokens both overall and on files. It never
+changes a default automatically.
+
+**Four-round decision: keep off.** The run on dev `71117da9f8` used
+`morph-dsv41flash-1214` (Responses). Across 256 fresh attempts the
+serial arm made 408 model requests and the candidate 410. Compare
+each metric on the same population:
+
+| Population (per arm) | Visible correct | Strict passes | P90, seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| All 128 attempts | 114 → 118 | 112 → 115 | 6.756 → 6.720 | not comparable |
+| 127 metered pairs | 114 → 117 | 112 → 114 | 6.483 → 6.720 | 293,348 → 294,729 |
+| 96 file pairs | 83 → 86 | 81 → 83 | 6.756 → 6.720 | 277,156 → 278,390 |
+| 52 checkable file pairs | 46 → 51 | 46 → 51 | 6.201 → 6.771 | 142,746 → 142,651 |
+| 44 other file pairs | 37 → 35 | 35 → 32 | 7.009 → 6.336 | 134,410 → 135,739 |
+
+The last baseline text turn of round three stopped after its assessment.
+Count the failure, not zero tokens. Resume only at round four after
+checking the saved 192 attempts. The slight P90 drop across all attempts
+reverses on the metered pairs (+3.66%); tokens rose 0.47%.
+
+**No live answer was corrected.** Of 52 local comparisons, 51 matched
+and one was incomparable and passed through unchanged. None triggered
+a paid recheck. The 52 pairs had the same input counts, effort levels
+and tool sequences. The five additional correct answers in that group
+cannot be attributed to a repair. In a separate loopback fault test,
+13 conflicting drafts followed by the right value were corrected;
+13 repeated contradictions were withheld. All four subsequent
+follow-ups had identical request bodies to a clean run. Scripted tests
+establish behavior, not the model’s ability to recover.
+
+Seven previously correct replies and seven previously strict passes
+were lost, all outside local coverage. On the original file-depth mix
+strict passes fell from 37/40 to 35/40. All 88 explicit-reader chains
+per arm were intact. Including the two file controls per round,
+chains fell from 93/96 to 92/96; extra tool calls rose from three to
+six. On files, P90 of the summed waits for model progress rose from
+4.521 to 4.724 seconds; P90 tool time was 3 ms in both arms. For
+checkable files, P90 to first text rose from 6.192 to 6.762 seconds.
+Buffering may delay display, and the run does not isolate its cost from
+provider variability. There is no demonstrated latency or quality gain.
+
+### Checking follow-ups, filters, order and lookups
+
+`--relational-read-study` is an **opt-in, billable** extension of the
+[local comparison](#local-checks-without-changing-the-answer-format).
+The control is still the **serial reader alone**. Only the candidate
+adds both `localRead: true` and `relationalRead: true` to the scoped
+policy. This does not change the earlier studies, defaults, GUI settings
+or manual effort levels. Use a fresh sample file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --relational-read-study --paired-rounds 4 \
+  --samples relational-read.jsonl
+```
+
+The first answer is still ordinary model text. Harness recognizes a
+limited set of complete English and Chinese requests, not isolated
+keywords. Examples of what it can check after an explicit read:
+
+| Request after reading | Evidence required |
+| --- | --- |
+| Multiply the previous answer by a factor and add or subtract a file value | The immediately preceding delivered answer must agree with the last assistant message. Use only canonical integers, not a number extracted from prose. A reference to the previous answer does **not** prove that answer was correct. |
+| Sum the integers above a cutoff, or find the largest not divisible by a given number | Validate every integer before filtering. Require a positive divisor, a nonempty selection and an exact integral result. |
+| Sum one column for a named flag, optionally adjusting once by a named amount | Match column names and cell values exactly. An unnamed marker column requires exactly two columns. A referenced adjustment must be bound once in the chain. |
+| Select a rank or return a column in numeric order | Require unique identifiers and an unambiguous numeric order. Compare a list only if it contains every identifier exactly once. A duration ranking requires explicit time units; an excluded entry must be present. |
+| Look up a value by a literal key or by the previous answer | Require the specified source and destination columns, and exactly one matching row. Another identifier in the output column can contradict it; arbitrary prose cannot. |
+
+Table checks reuse the CSV reader for declared outputs. This is a
+constraint on **input data**, not an output schema imposed on the model.
+Intermediate reads may contain a bare link or a named operand followed
+by the link. Headers must be unique and all rows must have the same
+width. Mixed tools, mismatched links, ties, missing operands and unclear
+instructions do not authorize a paid review. Only a proven conflict
+allows one tool-free recomputation from the same inputs. Neither the
+draft nor a proposed solution is sent. The scoring rules and the
+no-regression gate from the local study remain in force.
+
+**Offline calibration.** All seven previously lost visible answers had
+intact file chains. The old receipts contained answer digests, not
+recoverable drafts. On the 24 previous file inputs, 17 could be checked,
+including six of the seven losses. Replaying correct answers produced
+the same 86 requests per arm. Injecting wrong answers on those six
+inputs triggered one review each; a correct response was accepted and
+a repeated contradiction withheld. The remaining loss was an implicit
+read requiring interpretation of prose. Harness did not expand tool
+scope or guess a mapping to cover it. These are not six live rescues.
+
+The new panel contains 24 file turns and eight text controls per arm
+per round. Sixteen file turns target the added checks, two retain the
+previous checks and six are outside their coverage. Four rounds mean
+256 attempted user turns. As in the previous trial, this is an enriched
+panel, not an estimate of coverage in ordinary chats.
+
+**Four-round decision: keep off.** On dev `013c2521a0`, the same Release
+binary used `morph-dsv41flash-1214` (Responses) for both arms. There
+were 407 versus 410 model requests. The baseline text control at attempt
+184 stopped after assessment with no answer. Keep the failure, verify
+the saved prefix and continue at attempt 185, with no resampling.
+Exclude that pair only for matched comparisons; unknown usage is not zero.
+
+| Population (per arm) | Visible correct | Strict passes | P90, seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| All 128 attempts | 102 → 110 | 102 → 106 | 5.898 → 5.963 | not comparable |
+| 127 metered pairs | 102 → 109 | 102 → 105 | 5.847 → 5.963 | 291,369 → 296,718 |
+| 96 file pairs | 71 → 78 | 71 → 74 | 5.923 → 5.724 | 272,314 → 276,919 |
+| 64 targeting new checks | 39 → 46 | 39 → 46 | 5.695 → 5.537 | 151,961 → 152,085 |
+
+The 64 pairs targeting new checks include 16 follow-ups (14 → 14
+strict), 24 filters (13 → 18), 16 order or rank queries (10 → 13)
+and eight direct lookups (2 → 1). These are small, repeated samples.
+All four follow-ups without a local verdict followed a wrong visible
+answer. Of 72 opportunities including the older checks, 54 matched
+locally and 14 replies were incomparable. **No live contradiction
+triggered a recheck.** Two local order matches still failed the visible
+answer key: comparing the sequence ignores whitespace around elements;
+the independent scoring rule does not waive formatting differences.
+No credit was restored. On separate loopback injections all 18 inputs
+accepted a correct recheck and withheld a repeated contradiction.
+
+All 248 required reads per arm were forwarded. All 88 explicit serial
+chains per arm passed the evidence check. Four other file answers in
+the candidate arm lost strict credit for extra operations. Including
+five lost visible answers, nine baseline strict passes were lost.
+File P90 fell 3.36%, but P90 on the 127 metered pairs rose 1.98% and
+tokens rose 1.84%. The score difference cannot be attributed to a
+repair. Neither the per-pair outcomes nor the costs support deployment.
 
 ### Comparing DeepSeek pre-compaction policies
 

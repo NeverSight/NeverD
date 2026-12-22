@@ -115,6 +115,10 @@
         <translation>Lig. %1, col. %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>Rechercher dans les modifications du fichier</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>Indexer le bloc</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>Modifier le fichier</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Ligne %1</translation>
     </message>
     <message>
         <source>New file</source>

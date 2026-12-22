@@ -17134,7 +17134,7 @@ it answers as the ordinary scan of every relocation does:
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
-| Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
+| Driver | `FastDecompile`, `FastSummary`, `FastTextStore` | Two passes over the functions, with the facts of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
 ranges once when the ranges are valid and disjoint. The resulting table
@@ -17148,6 +17148,15 @@ short walks in batches. Each block drains its touched register mask in
 cell order, including on failure. The printer follows operands in
 reverse value order and allocates floating-point votes only for register
 cells and live selections of a supported width.
+
+The text of a whole image is written in entry order once every function is
+done, and a later round may write a caller again, so each finished text is
+kept until then. Memory keeps them up to `kHeldTextBytes`; the rest are
+gathered a megabyte at a time into a temporary file, read back in order at
+the end (`FastTextStore`). A file on tmpfs or ramfs would spare no memory:
+the system's temporary directory is tried, then `/var/tmp`, and where
+neither is on disk, or no file can be made, memory keeps the texts, as it
+keeps a gathered buffer whose write failed and every text after it.
 
 The x86 lifter rejects PadLock instructions whose implicit memory and
 register effects it cannot model. Discovery can follow their decoded
@@ -18422,7 +18431,14 @@ operation on a value made of such a variable casts it first, as C's
 conversions require, `(uint32_t)(local_c - 0x30) <= 9`, and the text's
 arithmetic wraps as the machine's does: the text checker
 (`tools/neverd-bench/fast_text_check.py`) compiles it with `-fwrapv` and
-reads such a declaration as the slot's type.
+reads such a declaration as the slot's type. A function that widens its
+result by the sign of a narrower value, as `long f(int x) { return x; }`
+does, is headed as wide as the register, `uint64_t f(...)`, unsigned as
+every call of it is read: C widens each return as the machine did, a signed
+text by its sign and an unsigned one by zeros, so a caller that reads the
+upper half, or compares or shifts the result as unsigned, reads what the
+register holds. A result the machine zero-extends keeps its narrow unsigned
+type.
 
 What an address of the image is counted from is an index into what lies
 there, and a number whatever is read through it: an address the code names
@@ -18562,8 +18578,16 @@ the return its block ends with gives back, read once, where nothing comes
 between: `return f(a) + 1;`. Besides the result the return may read numbers
 and what the function holds in registers, and memory only through the
 result: memory read beside it may be what the call changed, and C leaves
-the order of the two reads open. A call the text writes a note of, as of
-the stack it leaves, keeps its own line in either case.
+the order of the two reads open. So, last, is a call whose integer result
+the call right after it is passed, once and whole, with nothing else of the
+block or a later one reading it: it is written among that call's arguments,
+`g(a, f(b))`. The other arguments may read no memory the call can change:
+none, or only slots of a frame whose address the function gives nothing,
+unless the call is one of the C library's routines that write no memory a
+caller can read, errno included (`include/neverd/libc/LibCNoWrite.h`), as
+`explicit_bzero(p, strlen(p))` reads `p` beside `strlen`. A call the text
+writes a note of, as of the stack it leaves, keeps its own line in every
+case.
 Such a block joins the tests before it as one that only tests does, so the
 call runs only where they send control on: `a != 0 && f(b) != 0`. Its
 arguments are read where the call is written, after the registers the
@@ -19183,6 +19207,51 @@ in DL and forwards it as the fourth, stacked word of both calls to
 boundary: reading an ambient EDX in its definition would let selected
 callers omit the flag.
 
+When recovering i386 register arguments to a frame-output callback,
+a synchronized CL observation does not replace the reaching ECX setup.
+Verify it against the whole word and keep looking for the full copy.
+A real byte write is still a barrier. The same distinction matters
+when a regparm relay restores an incoming word before a direct call
+whose callee summary is unavailable. Look past the synchronized view
+for the explicit restore. The view alone proves no forwarding, and
+stack arguments must follow the recovered register prefix. A callback
+can reload its dispatch pointer from the bottom of the frame. Match
+the target load to the stack slot rather than comparing the values of
+two pointers, and keep separately pushed arguments. In the linked i386
+console update path, distinguish the single pushed output of `con_getxy`
+from the two pushed coordinates of `con_putcs`. The latter consumes a
+live string pointer in EDX and returns void. Only real pushes count, not
+the fixed frame spill of the previous start pointer. Preserve the
+proven register convention in the indirect function type even for a
+void result. Do not rely on a compiler inferring the calling convention
+from an old-style call without a prototype.
+
+Constant folding can leave a synthetic low register copy immediately
+after a full x86 argument write. Recover the full constant from that
+same instruction, with matching low bits, not from a prior instruction.
+A real low-byte write remains a separate definition.
+
+For i386 module queries, follow the method table and its receiver back
+to the same incoming SFP bus, network device or PHY. The descriptor and
+any buffer or extended acknowledgement must reach the method unchanged.
+Do not select a prototype from a table displacement. Direct calls to a
+linked wrapper use its register contract even when the wrapper body is
+not selected. Sharing the contract does not bypass the receiver and
+forwarding checks on the indirect call inside the wrapper.
+
+On i386 `netif_skb_features` returns the entire device feature mask in
+EDX:EAX. The two VLAN protocols test bits in different words. At the
+netpoll transmit dispatch require both incoming pointers and the method
+loaded through the same device; the offsets of the tables are not ABI.
+A method on a containing record can precede the embedded base. For
+`crypto_rng_reset`, prove this signed i386 load path and the matching
+receiver. Use the live EDX and ECX at the dispatch: one path replaces
+the buffer and restores the length after calls.
+Conversely, `nh_dump_filtered` consumes a byte family in CL and returns
+a boolean in AL. Copying EDX to EAX after SETcc does not return two words.
+A returned subregister is not the low word of a register pair, even when
+a caller carries it around a loop and the callee also writes EDX.
+
 On i386 a call returning a 64-bit time, ratio or counter can have only
 its high word read, or feed both EDX:EAX words directly to a conversion.
 Bind both halves before SSA. A second 64-bit operand that does not fit
@@ -19584,6 +19653,17 @@ displacement or a stored size to one of its offsets does not make it an
 address. This does not override explicit relocations.
 A competing flat use disqualifies the rewrite. Both x86 modes keep ECX on
 RDPKRU and all three dword inputs on WRPKRU. Only successful reads define EAX and clear EDX.
+
+When a shared tail is duplicated into sibling arms, its expressions may
+still be shared. A copy proved in one arm or loop can only rewrite uses
+in that scope. Rebuild affected expression paths without editing the
+original call or its arguments in other arms.
+
+HighIR cannot sink a prefix definition below a combined predicate when
+a deeper test or skipped arm reads it. In the per-CPU allocation scan,
+the scan hint start must reach its comparison before the chosen offset
+is written. Both the original helper and numeric constant-propagation
+clones report the offset and extent through pointers, not a return value.
 
 LLVMC keeps a materialized FS/GS read, call or static-key selector on its
 own conditional path. A nested test reuses the result, not a second
@@ -21766,6 +21846,10 @@ The architecture lifter owns the transactional undefined-output sidecar: it clea
 `FreshChoiceProjection` is internal to the independence checker. It reuses ordinary-value zero projections within one immutable symbolic context: only fresh leaves created after the previous projection may be added. A bounded result table falls back to ordinary substitution outside its capacity. Both executions retain their fresh choices; node limits, query costs and proof obligations are unchanged.
 
 `Decoder` corrects the known x64 operand-prefix disp32 width misreport before form audits and relocation matching. ModRM/SIB boundaries, the complete field, signed displacement, memory operands and trailing immediate layout must agree. Full, lifting and detail-enabled lightweight decoding share this normalization. It changes only the encoded width metadata; genuine i386 disp16, disp8, moffs and decoding without operand detail retain their behavior.
+
+For variable scalar shifts the count read is CL, not ECX. Apply the mask
+at the operand width without demanding a definition of the other bytes
+of the register. The lift and the undefined-flag check use the same view.
 
 Legacy scalar SHL/SAL, SHR and SAR carry count-dependent undefined-bit evidence for 8/16/32/64-bit operands. Masked count zero preserves every flag; nonzero counts make AF arbitrary, counts above one make OF arbitrary, and SHL/SHR counts at least the operand width make CF arbitrary. SAR retains defined carry. Instruction-local Boolean guards use the saved masked count before overlapping destination writes, and are emitted identically with or without metadata. Unsupported encodings never publish partial effects. These rules conservatively cover the [Intel SDM shift contract](https://cdrdv2-public.intel.com/929354/253667-093-sdm-vol-2b.pdf) and [AMD APM Volume 3](https://docs.amd.com/v/u/en-US/24594_3.37).
 

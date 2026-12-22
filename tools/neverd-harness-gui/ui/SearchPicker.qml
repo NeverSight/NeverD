@@ -12,6 +12,7 @@ Popup {
     required property string titleRole
     required property string detailRole
     property var glyphFor: null
+    property var inkFor: glyph => Theme.fileInk(glyph)
     required property var matches
     required property int checkedIndex
     property alias input: filter
@@ -132,7 +133,7 @@ Popup {
                         Layout.preferredHeight: Theme.iconSize
                         sourceComponent: Icon {
                             name: picker.glyphFor(row.modelData)
-                            color: Theme.highContrast ? titleLabel.color : Theme.fileInk(name)
+                            color: Theme.highContrast ? titleLabel.color : picker.inkFor(name)
                             layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
                                            && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         }

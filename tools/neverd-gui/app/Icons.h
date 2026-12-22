@@ -4,6 +4,7 @@
 #include <QString>
 
 class QAbstractFileIconProvider;
+class QFileInfo;
 
 namespace neverd::gui {
 
@@ -17,6 +18,13 @@ QIcon icon(const QString &name);
 /// A repeated list glyph. It shares the command's SVG but can have its own
 /// tone. Use icon() for exceptional rows such as a library function or thunk.
 QIcon rowIcon(const QString &name);
+
+/// A hint from the suffix alone. Do not probe a recent path or read a file
+/// merely to build a menu or fill a folder.
+QIcon fileIconForName(const QFileInfo &file);
+
+/// Fit a bundled SVG into a square, preserving its proportions and colors.
+QPixmap renderArtwork(const QString &path, int size, qreal ratio);
 
 /// Local PNG/ICO or SVG icon. SVG uses the same DPI-aware renderer as built-in
 /// icons; unknown, oversized or malformed images yield a null icon.

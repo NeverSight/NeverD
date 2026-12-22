@@ -115,6 +115,10 @@
         <translation>%1행, %2열</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>이 파일의 변경 내용 검색</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>이 블록 스테이징</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>파일 편집</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>%1행</translation>
     </message>
     <message>
         <source>New file</source>

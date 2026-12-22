@@ -74,6 +74,11 @@ inline constexpr size_t kLargeStatementBytes = 96;
 /// Bound speculative space when most of a large body's stores disappear.
 inline constexpr size_t kMaxListingReserveBytes = size_t{8} << 20;
 
+/// Bytes of finished function texts a whole-image reading keeps in memory;
+/// those that would pass it wait in a temporary file until all are written
+/// (FastTextStore.h).
+inline constexpr size_t kHeldTextBytes = size_t{8} << 20;
+
 /// Functions below which the route runs on the calling thread.
 inline constexpr size_t kMinParallelFunctions = 16;
 

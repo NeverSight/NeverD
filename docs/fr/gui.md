@@ -43,6 +43,8 @@ La compilation exige C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, 
 
 Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichier sur le démarrage rapide, sur l’atelier ou sur une vue flottante ; les répertoires et les URL web ne sont pas ouverts, et le fichier source reste en place. **Fichier → Nouvelle instance** démarre un autre atelier avec son propre worker. Un fichier déjà ouvert dans un autre atelier n’est pas ouvert deux fois, car son verrou d’écriture le limite à un seul atelier. Lorsqu’un programme est ouvert, **Fichier → Ouvrir**, un fichier récent et un fichier déposé démarrent un atelier distinct, comme IDA par défaut, sans toucher à celui-ci ni à ses modifications non enregistrées ; **Ouvrir les autres fichiers dans une nouvelle instance** dans **Options → Général** désactive ce comportement.
 
+Dans le **Démarrage rapide**, l’icône indique le format du fichier. Sauf pour les projets, le format est déduit de l’en-tête. Si celui-ci n’est pas reconnu, l’icône affiche `BIN`. Dans le menu **Fichier** et la boîte de sélection de fichiers, les icônes se fondent uniquement sur l’extension.
+
 **Appliquer automatiquement les signatures fournies à l’ouverture** est désactivé par défaut dans **Options → Général**. Une fois cette option activée, seul le dossier `signature/` à côté de l’exécutable est utilisé. Une erreur de chargement ne bloque pas l’ouverture. Le chargement manuel reste disponible.
 
 **Fichier → Charger un fichier → Appliquer les signatures fournies** applique immédiatement le même dossier `signature/` au fichier ouvert, sans choisir de répertoire. Le menu contextuel de la fenêtre des fonctions le propose aussi, sur une ligne ou sous les lignes.
@@ -110,6 +112,8 @@ Les commandes suivent par défaut le schéma historique d’IDA, plus F5, Tab et
 | Ctrl+F | Filtre rapide dans une liste ; recherche de texte dans une fenêtre de code |
 | Ctrl+W | Enregistrer le projet |
 | Ctrl+Shift+P | Palette de commandes |
+
+Le centre de commandes affiche « Palette de commandes » puis le nom du fichier ouvert. Le raccourci apparaît si la place le permet. Dans la palette et la liste des raccourcis, utilisez ↑, ↓, **Page précédente** et **Page suivante** pour parcourir les résultats sans quitter le champ de recherche.
 
 `;` et `/` ouvrent tous deux le même éditeur de commentaire. Dans une boîte de dialogue, Return actionne le bouton par défaut, généralement **OK**, comme dans IDA et sous Windows. **Édition → Copier** (Ctrl+C) copie la sélection de la fenêtre qui a le focus et, dans une fenêtre de désassemblage ou de code sans sélection, le mot sous le curseur. **Édition → Exporter les données** (Shift+E) exporte les éléments sélectionnés ou les octets de la vue hexadécimale sous forme de texte hexadécimal, de chaîne C ou de tableaux C. `scripts/compare_gui_with_ida.py --ida <installation>` compare le tableau des raccourcis à une installation d’IDA.
 

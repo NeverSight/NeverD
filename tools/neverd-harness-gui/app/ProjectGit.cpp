@@ -861,6 +861,54 @@ int ProjectGit::hunkAt(int row) const {
   return std::ranges::upper_bound(Hunks, row, {}, &Hunk::Row) - Hunks.begin();
 }
 
+QVariantList ProjectGit::changeOutline(const QString &query) const {
+  // Only the open picker needs snippets. Reuse the reviewed line map:
+  // headers, context and Git's final-newline markers are not edits.
+  QVariantList results;
+  for (int i = 0; i < Hunks.size(); ++i) {
+    const auto &hunk = Hunks[i];
+    const auto patch = displayPatch(i + 1);
+    int row = hunk.Row - 1, added = 0, removed = 0;
+    struct Sample {
+      int Row = 0;
+      QStringView Text;
+    };
+    Sample before, after;
+    for (auto line : QStringView(patch).tokenize(u'\n')) {
+      const auto numbers = lineNumbers(++row);
+      if (numbers.isNull() || (numbers.x() && numbers.y()))
+        continue;
+      const bool insertion = numbers.y() != 0;
+      if (insertion)
+        ++added;
+      else
+        ++removed;
+      auto &sample = insertion ? after : before;
+      if (sample.Row)
+        continue;
+      line = line.sliced(1).trimmed();
+      if (!line.isEmpty() && line.contains(query, Qt::CaseInsensitive))
+        sample = {row, line};
+    }
+    // Prefer the new version, but a search for deleted text must land on
+    // the actual deletion. Unfiltered navigation works like F7, even for
+    // a block containing only whitespace.
+    const auto hit = after.Row ? after : before;
+    if (!query.isEmpty() && !hit.Row)
+      continue;
+    const auto numbers = lineNumbers(hit.Row);
+    const int line =
+        query.isEmpty() ? hunk.FirstChange : std::max(numbers.x(), numbers.y());
+    results.append(QVariantMap{{"block", i + 1},
+                               {"row", query.isEmpty() ? hunk.Row : hit.Row},
+                               {"line", line},
+                               {"title", hit.Text.toString()},
+                               {"added", added},
+                               {"removed", removed}});
+  }
+  return results;
+}
+
 QPoint ProjectGit::changeAt(int line) const { return Markers.value(line); }
 
 int ProjectGit::nextHunk(int row, bool backward) const {

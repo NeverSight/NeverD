@@ -115,6 +115,10 @@
         <translation>Riga %1, col. %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>Cerca nelle modifiche di questo file</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>Prepara blocco</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>Modifica file</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Riga %1</translation>
     </message>
     <message>
         <source>New file</source>

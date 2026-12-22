@@ -157,7 +157,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Header->setSectionResizeMode(0, QHeaderView::Stretch);
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Header->setSectionResizeMode(Column, QHeaderView::ResizeToContents);
-  Empty = emptyStateLabel(*Plugins, {});
+  Empty = emptyStateLabel(*Plugins, {}, icon(QStringLiteral("extensions")));
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));

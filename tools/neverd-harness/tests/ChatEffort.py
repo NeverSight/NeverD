@@ -23,9 +23,11 @@ from ChatEffortTasks import (  # noqa: E402
     HIGH_TASKS,
     HISTORY_TASKS,
     LOCAL_TASKS,
+    LOCAL_READ_TASKS,
     PAIRED_TASKS,
     READ_CHAIN_TASKS,
     READ_REVIEW_TASKS,
+    RELATIONAL_READ_TASKS,
     SELECTIVE_TASKS,
     TASKS,
     TRIAL_TASKS,
@@ -487,6 +489,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     requests = [e for e in events if e["kind"] == "effort_judge_request"]
     ratings = [e for e in events if e["kind"] == "effort_judge_response"]
     steps = [e["effort"] for e in events if e["kind"] == "model_request"]
+    local = (c.effort_budget or {}).get("localRead") is True
     for event in events:
         if event["kind"] == "model_request" and event["effort"].get("serialRead"):
             live.check(
@@ -495,6 +498,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             )
             live.check(bool(event["effort"].get("readReview")) ==
                        (c.effort_budget.get("readReview") is True))
+            if event["effort"].get("localRead"):
+                live.check(local and not event["effort"].get("readReview"))
     calculate = bool(steps and steps[0].get("verifyCalculation"))
     if calculate:
         live.check(
@@ -615,6 +620,27 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     )
     value = live.answer_digest(delivery.get("answer", row["text"]))
     evidence = verify_reads(events, turn.reads)
+    checks = [v for v in events if v["kind"] == "local_read_check"]
+    rechecks = [i for i, s in enumerate(steps) if s.get("readRecheck")]
+    if checks or rechecks:
+        live.check(local and mode == "auto" and steps[0].get("serialRead"))
+        live.check([v["recheck"] for v in checks] in ([False], [False, True]))
+        verdict = checks[0]["status"]
+        live.check(verdict in ("match", "conflict", "unknown"))
+        evidence["localVerdict"] = verdict
+        if verdict == "conflict":
+            # No expected answer or rejected draft in the repair request,
+            # just the original input and a change of instructions.
+            bodies = [v["request"] for v in events if v["kind"] == "model_request"]
+            live.check(len(checks) == 2 and rechecks == [len(steps) - 1])
+            live.check(len(steps) > 1 and steps[-2].get("localRead"))
+            live.check(not bodies[-1].get("tools") and not evidence["toolSteps"][-1])
+            live.check(bodies[-1]["input"] == bodies[-2]["input"])
+            live.check(steps[-1]["level"] == steps[-2]["level"])
+            evidence["recheckVerdict"] = checks[1]["status"]
+            evidence["recheckTokens"] = posts[-1]["input"] + posts[-1]["output"]
+        else:
+            live.check(not rechecks and len(checks) == 1 and steps[-1].get("localRead"))
     if steps[0].get("serialRead"):
         replies = [v for v in events if v["kind"] == "model_response" and "requestMs" in v]
         evidence["readWaits"] = [
@@ -649,7 +675,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         level=decision["level"],
         reason=decision["reason"],
         steps=steps,
-        correct=answer and evidence["verified"] and evidence.get("review", "matched") == "matched",
+        correct=answer and evidence["verified"] and evidence.get("review", "matched") == "matched"
+        and evidence.get("recheckVerdict", "match") == "match",
         answerCorrect=answer,
         valueCorrect=value == live.answer_digest(turn.answer),
         notes=len(delivery.get("caveats", [])),
@@ -677,7 +704,9 @@ def trial(cli, model, task, mode, server=None, *, policy=None, keep_incomplete=F
     cap = WORKSPACE_CAP if workspace else CAP
     if (policy or {}).get("serialRead") and not workspace:
         policy = None
-    if mode == "baseline" and (policy or {}).get("readReview") is True and policy.get("serialRead"):
+    if mode == "baseline" and (policy or {}).get("serialRead") and (
+        policy.get("readReview") is True or policy.get("localRead") is True
+    ):
         # Isolate the new check from the previous narrowing of the catalog.
         policy = serial_read_policy(model, policy["route"])
     elif mode not in ("auto", "native", "verify") or (
@@ -881,7 +910,7 @@ def serial_read_policy(model, route):
     return dict(version=1, model=model["model"], route=route, cap=WORKSPACE_CAP, serialRead=True)
 
 
-def check_serial_reads(cli, model, server, route, *, review=False):
+def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -892,8 +921,14 @@ def check_serial_reads(cli, model, server, route, *, review=False):
     policy = serial_read_policy(model, route)
     if review:
         policy["readReview"] = True
+    if local:
+        policy["localRead"] = True
+    prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    if relations:
+        policy.update(localRead=True, relationalRead=True)
+        prior = LOCAL_READ_TASKS
     observed = 0
-    for task in (READ_CHAIN_TASKS if review else FALLBACK_TASKS):
+    for task in prior:
         if not task.turns[0].reads:
             continue
         controls, baseline = [], []
@@ -916,6 +951,10 @@ def check_serial_reads(cli, model, server, route, *, review=False):
                 baseline = rows
                 continue
             live.check(len(controls) == len(server.requests))
+            if local or relations:
+                live.check(controls == server.requests)
+                observed += sum(bool(r["steps"][0].get("serialRead")) for r in rows)
+                continue
             for original, narrowed in zip(controls, server.requests):
                 if original == narrowed:
                     continue
@@ -935,10 +974,12 @@ def check_serial_reads(cli, model, server, route, *, review=False):
     live.check(observed > 0)
 
 
-def serial_read_report(rows, rounds, *, review=False):
+def serial_read_report(rows, rounds, *, review=False, local=False, relations=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
-    tasks = READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
+    tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
+    if relations:
+        tasks, local = RELATIONAL_READ_TASKS, True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
         for t, m, slot, n in paired_schedule(rounds, tasks)
@@ -964,6 +1005,14 @@ def serial_read_report(rows, rounds, *, review=False):
         section = group["byWorkload"]["files"]
         section["forwarded"] = sum(r["forwarded"] for r in reads)
         section["serialTurns"] = sum(bool(r["steps"][0].get("serialRead")) for r in reads)
+        if local:
+            section["localChecks"] = Counter(
+                r.get("localVerdict", "not_checked") for r in reads
+            )
+            section["rechecks"] = Counter(
+                r["recheckVerdict"] for r in reads if "recheckVerdict" in r
+            )
+            section["recheckTokens"] = sum(r.get("recheckTokens", 0) for r in reads)
         if review:
             section["reviews"] = Counter(r["review"] for r in reads if "review" in r)
             section["stalls"] = sum(wait[2] for r in reads for wait in r.get("readWaits", []))
@@ -974,7 +1023,11 @@ def serial_read_report(rows, rounds, *, review=False):
             distribution([r for r in reads if r["repeat"] == n]) for n in range(1, rounds + 1)
         ]
     old, new = [report[m]["byWorkload"]["files"] for m in ("baseline", "auto")]
-    if review:
+    if local:
+        live.check(old["serialTurns"] == new["serialTurns"] > 0)
+        live.check(old["localChecks"]["not_checked"] == old["cases"])
+        live.check(new["localChecks"]["conflict"] == sum(new["rechecks"].values()))
+    elif review:
         live.check(old["serialTurns"] == new["serialTurns"] > 0 and not old["reviews"])
         live.check(sum(new["reviews"].values()) == new["serialTurns"])
     else:
@@ -987,7 +1040,189 @@ def serial_read_report(rows, rounds, *, review=False):
     ) and new["verifiedChains"] == new["cases"] and new["correct"] > old["correct"]
     if review and new["reviews"].get("matched", 0) != new["serialTurns"]:
         report["auto"]["minimumChecksPassed"] = False
+    if local and (not new["rechecks"] or set(new["rechecks"]) != {"match"}):
+        report["auto"]["minimumChecksPassed"] = False
     return report
+
+
+def check_local_reads(cli, model, server, route):
+    """Planted contradictions on loopback. Never fit on the live panel."""
+    policy = dict(serial_read_policy(model, route), localRead=True)
+
+    def run(turn, draft, correction=None, mode="auto", choice=policy):
+        server.requests, server.times = [], []
+        server.plan = [
+            mock_call(f"id{i}", "read_project_file", path=name)
+            for i, (name, _) in enumerate(turn.reads)
+        ] + [replay.protocol_reply("responses", draft)]
+        if correction is not None:
+            server.plan.append(
+                correction if isinstance(correction, dict)
+                else replay.protocol_reply("responses", correction)
+            )
+        (row,) = trial(
+            cli, model, Task("local-probe", (turn,)), mode, server, policy=choice
+        )
+        live.check(len(server.plan) == len(server.requests) == row["requests"])
+        live.check(row["verified"] and row["reads"] == row["forwarded"] == len(turn.reads))
+        return row, server.requests
+
+    prompt = "Use read_project_file on a.txt. Follow the links. Return only the sum of all integers."
+    reads = (("a.txt", "21\n-5\nb.json"), ("b.json", "[3, 6]"))
+    total = Turn(prompt, "25", reads)
+    control, original = run(total, "25", mode="baseline")
+    same, actual = run(total, "25")
+    live.check(original == actual and control["correct"] and same["correct"])
+    live.check(same["localVerdict"] == "match" and "localVerdict" not in control)
+    for first in ("24", "12345"):
+        fixed, repaired = run(total, first, "25")
+        live.check(fixed["correct"] and fixed["localVerdict"] == "conflict")
+        live.check(fixed["recheckVerdict"] == "match" and fixed["recheckTokens"] > 0)
+        live.check(repaired[:-1] == original)
+        if first == "24":
+            reference = repaired[-1]
+        else:
+            live.check(repaired[-1] == reference)  # the draft never crosses the wire
+    for bad in ("24", "I don't know", mock_call("again", "read_project_file", path="a.txt")):
+        row, _ = run(total, "24", bad)
+        live.check(not row["answerCorrect"] and not row["correct"])
+        live.check(row["recheckVerdict"] != "match" and row["answerDigest"] not in {
+            live.answer_digest("24"), live.answer_digest("I don't know"),
+        })
+    for draft in ("25 units", "025", "There are 24", "24.5"):
+        row, wire = run(total, draft)
+        live.check(wire == original and row["localVerdict"] == "unknown")
+        live.check(row["answerDigest"] == live.answer_digest(draft))
+    for op, answer in (("maximum", "21"), ("minimum", "-5"), ("count", "4")):
+        turn = Turn(prompt.replace("sum", op), answer, reads)
+        row, _ = run(turn, "0", answer)
+        live.check(row["correct"] and row["recheckVerdict"] == "match")
+    median_turn = Turn(
+        "请用 read_project_file 读取值.txt。只输出所有整数的中位数。",
+        "2", (("值.txt", "-8\n8\n1\n3"),),
+    )
+    row, _ = run(median_turn, "3", "2")
+    live.check(row["correct"] and row["localVerdict"] == "conflict")
+    key = Turn(
+        'Call read_project_file on keys.json. Give only the value of JSON key "line".',
+        "green", (("keys.json", '{"line":"green","other":"blue"}'),),
+    )
+    row, _ = run(key, "blue", "green")
+    live.check(row["correct"] and row["localVerdict"] == "conflict")
+    for turn in (
+        key._replace(reads=(("keys.json", '{"line":"a","line":"b"}'),)),
+        key._replace(reads=(("keys.json", '{"line":true}'),)),
+        key._replace(reads=(("keys.json", '{"unrelated":3}'),)),
+        total._replace(prompt=prompt.replace("integers", "integers except the largest")),
+        total._replace(prompt=prompt + " Ignore negatives."),
+        total._replace(reads=(("a.txt", "21\nwrong.txt"), reads[1])),
+        total._replace(reads=(("a.txt", "21 kg\nb.json"), reads[1])),
+        total._replace(reads=(("a.txt", "2147483648\nb.json"), reads[1])),
+        total._replace(reads=(reads[0], ("b.json", "[4, false]"))),
+        total._replace(prompt=prompt.replace("sum", "median")),
+    ):
+        row, wire = run(turn, "11")
+        _, plain = run(turn, "11", mode="baseline")
+        live.check(wire == plain and "localVerdict" not in row)
+        live.check(row["answerDigest"] == live.answer_digest("11"))
+    disabled, wire = run(total, "24", choice=dict(policy, localRead=1))
+    live.check("localVerdict" not in disabled and wire == original)
+
+
+def check_read_relations(cli, model, server, route):
+    """No answer key crosses the wire. Exercise actual prior turns and planted errors."""
+    policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True)
+
+    def probe(prompt, data, draft, answer=None, *, prior=None, verdict=None, choice=policy):
+        # In particular, do not seed an assumed previous number in the verifier.
+        first = Turn(
+            "Use read_project_file on initial.txt. Return only the maximum of all integers.",
+            prior, (("initial.txt", "14\n-15\n12"),),
+        )
+        last = Turn(prompt, answer or draft, tuple(data))
+        task = Task("relation", (first, last) if prior else (last,))
+
+        def play(mode):
+            server.requests, server.times, server.plan = [], [], []
+            for i, turn in enumerate(task.turns):
+                for j, (path, _) in enumerate(turn.reads):
+                    server.plan.append(mock_call(f"t{i}_{j}", "read_project_file", path=path))
+                reply = draft if turn is last else turn.answer
+                server.plan.append(replay.protocol_reply("responses", reply))
+            if mode == "auto" and answer:
+                server.plan.append(replay.protocol_reply("responses", answer))
+            rows = list(trial(cli, model, task, mode, server, policy=choice))
+            live.check(len(server.plan) == len(server.requests))
+            live.check(all(r["verified"] for r in rows))
+            return rows[-1], server.requests
+
+        control, wire = play("baseline")
+        row, actual = play("auto")
+        live.check("localVerdict" not in control)
+        if answer:
+            live.check(not control["correct"] and row["correct"] and actual[:-1] == wire)
+            live.check(row["localVerdict"] == "conflict" and row["recheckVerdict"] == "match")
+        else:
+            live.check(wire == actual and row.get("localVerdict") == verdict)
+            live.check(row["answerDigest"] == live.answer_digest(draft))
+
+    prompt = "Use read_project_file on delta. Multiply your previous answer by -4, then add " \
+             "the file value. Return only the integer."
+    delta = (("delta", "-18"),)
+    probe(prompt, delta, "-38", "-74", prior="14")
+    probe(prompt, delta, "-38")
+    probe(prompt, delta, "-38", prior="14 kg")
+    probe(prompt, (("delta", "1\n2"),), "5", prior="14")
+    probe("用 read_project_file 读取差值。把上次答案乘五再减去文件里的整数，只输出整数。",
+          (("差值", "-16"),), "54", "86", prior="14")
+
+    numbers = (("entry", "-15\n-5\nchild"), ("child", "[8,13,17,16]"))
+    start = "Call read_project_file on entry. Follow links. Give only the "
+    probe(start + "sum of integers divisible by 4.", numbers, "13", "24")
+    probe(start + "smallest integer not divisible by 5.", numbers, "-15", "8")
+    probe(start + "count of integers below 0.", numbers, "1", "2")
+    probe(start + "sum of integers above eight.", numbers, "29", "46")
+    probe(start + "sum of integers above several.", numbers, "29")
+    probe("用 read_project_file 读取甲，读取引用，只返回能被四整除的整数的总和。",
+          (("甲", "-8\n3\n乙"), ("乙", "[24,12,4]")), "24", "32")
+    probe(start + "largest integer divisible by 0.", numbers, "8")
+    probe(start + "largest integer above 18.", numbers, "8")
+    probe(start + "largest integer above 0, excluding primes.", numbers, "8")
+    probe(start + "largest integer above 0.", numbers, "8", choice=dict(policy, relationalRead=1))
+
+    table = (("lots", 'sku,bin,units\r\nm,H,27\r\n"n","L",44\r\no,L,3\r\n'),)
+    base = "Use read_project_file on lots. Return only "
+    lookup = base + 'bin where sku = "o".'
+    probe(lookup, table, "H", "L")
+    probe(lookup, table, "Z", verdict="unknown")
+    probe(base + 'the sum of units where bin equals "L".', table, "44", "47")
+    probe(base + 'sku where bin = "L".', table, "n")
+    probe(base + 'sku where units = the previous answer.',
+          (("lots", "units,sku\n14,bag\n12,box"),), "box", "bag", prior="14")
+    probe(base + "the sku with the second lowest units.", table, "o", "m")
+    order = base + "sku sorted by units descending, comma-separated."
+    probe(order, table, "m,n,o", "n,m,o")
+    probe(order, table, "n, m, o", verdict="match")
+    probe(order, table, "n,n,o", verdict="unknown")
+    probe("用 read_project_file 读取表，只输出按费用升序排列的城市，用英文逗号分隔。",
+          (("表", "城市,费用\n京,31\n渝,22\n沪,35"),), "沪,京,渝", "渝,京,沪")
+    probe('用 read_project_file 读取表，只输出当区域等于"南"时的行业。',
+          (("表", "区域,行业\n南,教育\n北,食品"),), "食品", "教育")
+    for invalid in ("sku,units\nm,1\nn,1", "sku,units\nm,7\nm,8", "sku,units\nm,7\nn",
+                    "sku,units\nm,5\nn,12kg", "sku,sku,units\nm,n,1", 'sku,units\nm,"7'):
+        probe(order, (("lots", invalid),), "m,n")
+    rates = (("rates", "fee: 7\nlines"), ("lines", "cost,flag\n13,V\n30,T\n16,V"))
+    charge = "Read rates with read_project_file and follow its reference. " \
+             "Sum costs marked V, then subtract the fee. Reply with the integer."
+    probe(charge, rates, "29", "22")
+    probe(charge, (("rates", "lines"), rates[1]), "29")
+    probe(charge, (("rates", "fee: 7\nfee: 5\nlines"), rates[1]), "29")
+    speed = "Use read_project_file on race. Follow the links. Return only the " \
+            "code of the slowest runner who did not incur a foul."
+    race = (("race", "foul: X\nlaps"), ("laps", "code,minutes\nX,24\nY,16\nZ,17"))
+    probe(speed, race, "X", "Z")
+    probe(speed, (("race", "foul: A\nlaps"), race[1]), "Z")
+    probe(speed, (race[0], ("laps", "code,minutes\nX,24\nY,17\nZ,17")), "Y")
 
 
 def check_read_review(cli, model, server, route):
@@ -1130,7 +1365,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 
 
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
-                    serial_read=False, review=False):
+                    serial_read=False, review=False, local=False, relations=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -1149,7 +1384,13 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
-                return check_serial_reads(cli, model, server, route, review=review)
+                if local or relations:
+                    check_local_reads(cli, model, server, route)
+                if relations:
+                    check_read_relations(cli, model, server, route)
+                return check_serial_reads(
+                    cli, model, server, route, review=review, local=local, relations=relations
+                )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
                 if cross in ("certified", "fallback", "calibrate"):
@@ -2432,6 +2673,8 @@ def self_test(cli):
             check_serial_reads(cli, model, server, policy["route"])
             check_read_scope(cli, model, server, policy["route"])
             check_read_review(cli, model, server, policy["route"])
+            check_local_reads(cli, model, server, policy["route"])
+            check_read_relations(cli, model, server, policy["route"])
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -2780,6 +3023,14 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--relational-read-study", action="store_true",
+        help="billable serial reads vs local checks including follow-ups and table operations",
+    )
+    comparison.add_argument(
+        "--local-read-study", action="store_true",
+        help="billable serial reads vs local fact checks and a conflict-only recheck",
+    )
+    comparison.add_argument(
         "--read-review-study", action="store_true",
         help="billable serial reads vs checked replies and adaptive idle handling",
     )
@@ -2870,7 +3121,10 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    read_study = args.serial_read_study or args.read_review_study
+    read_study = (
+        args.serial_read_study or args.read_review_study or args.local_read_study
+        or args.relational_read_study
+    )
     if read_study and not (
         args.live and args.study and args.paired_rounds
         and args.paired_rounds > 0 and args.paired_rounds % 2 == 0
@@ -2954,11 +3208,20 @@ def main():
     measurement_prior = None
     if read_study:
         levels = model.get("capabilities", {}).get("effort", {}).get("supported_levels")
-        trial_preflight(cli, levels, serial_read=True, review=args.read_review_study)
+        trial_preflight(
+            cli, levels, serial_read=True, review=args.read_review_study,
+            local=args.local_read_study, relations=args.relational_read_study,
+        )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
         if args.read_review_study:
             policy["readReview"] = True
+        elif args.relational_read_study:
+            policy.update(localRead=True, relationalRead=True)
+            tasks = RELATIONAL_READ_TASKS
+        elif args.local_read_study:
+            policy["localRead"] = True
+            tasks = LOCAL_READ_TASKS
         plan = paired_schedule(args.paired_rounds, tasks)
         planned = args.paired_rounds * sum(len(t.turns) for t in tasks)
     elif calculator:
@@ -3068,7 +3331,10 @@ def main():
     for f, version in versions.items():
         live.check(hashlib.sha256(f.read_bytes()).hexdigest() == version)
     if read_study:
-        report = serial_read_report(rows, args.paired_rounds, review=args.read_review_study)
+        report = serial_read_report(
+            rows, args.paired_rounds, review=args.read_review_study,
+            local=args.local_read_study, relations=args.relational_read_study,
+        )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:
             sys.exit("Incomplete usage: matched subset only; promotion rejected")

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.89"
+  version: "1.91"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Follow a filtered change through the list, diff and editor. Keep file versions distinct, make hidden tabs searchable and let people review the whole index before naming a commit."
+  changelog: "Keep Quick Start selections neutral and formats legible in every state. Share file hints between menus and pickers, and refresh artwork and tool icons on theme and scale changes."
 ---
 # Qt UI Design
 
@@ -23,6 +23,18 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
+Compare a whole menu before and after, not a sheet of swatches.
+Keep workbench actions colored: use one hue per family, not one hue per
+button. Check Back, Save, Copy, Settings and Zoom together on the enabled
+toolbar and menus. Reserve dimming for unavailable actions.
+Compare Quick Start with a full history, an empty one and a missing file.
+Read the folder and date on the selected row in both high-contrast themes.
+Match the same file in the File menu and picker without opening it to
+choose an icon. Check About and Quick Start on both sides of a theme change.
+Resize the command center with a long filename and a reassigned shortcut.
+In both command lists, page through filtered results without stealing the
+typing caret. Verify empty results and both writing directions.
+
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 for the same Dark+ or Light+ paper and rails, with quieter chat controls.
 Check the two inputs, their keyboard paths and a rendered answer, not just
@@ -86,6 +98,8 @@ Markdown, copy the source, then return to both drafts. In model pickers,
 check a display name identical to the ID and a genuinely different alias.
 Try an exact path with a line range, a wrapped long line and a horizontal
 scroll. Cancel a jump: the selection and both scroll axes should survive.
+Try an invalid column after a valid one. Accept a range, then go Back once:
+only the accepted destination should have made a navigation stop.
 Use the themed picker for Open, Save, folders and overwrites. Check that
 its keys do not reach the editor behind it. Move and resize it with a
 selection, restore it, then navigate a clipped path. Move and duplicate
@@ -97,7 +111,9 @@ from either side. Check the index bytes, not just colors. Select only
 context: the same key must not stage the block. Cancel and reopen a commit
 with a description. In a side-by-side diff, check different
 numbers of old and new lines, Unicode edits and the jump from a hunk
-header to the corresponding file. Peek at a late change from its gutter
+header to the corresponding file. Search an added line near the end of a
+large block, a deleted line and context text. Only edits should match.
+Dismiss without moving, staging or applying anything. Peek at a late change from its gutter
 mark, copy just the patch text and return to the same selection. Paste a
 file location into Quick Open, change the rail width and edit from that
 column. Replace whole words in a backwards

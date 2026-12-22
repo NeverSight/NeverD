@@ -43,6 +43,8 @@ La compilación requiere C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Netwo
 
 Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sobre el inicio rápido, el banco de trabajo o una vista flotante; los directorios y las URL web no se abren, y el archivo de origen permanece donde está. **Archivo → Nueva instancia** inicia otro banco de trabajo con su propio worker. Un archivo que otro banco de trabajo tiene abierto no se abre dos veces, porque su bloqueo de escritura lo limita a un solo banco de trabajo. Con un programa abierto, **Archivo → Abrir**, un archivo reciente y un archivo soltado inician un banco de trabajo aparte, como hace IDA de forma predeterminada, y dejan este y sus cambios sin guardar intactos; **Abrir otros archivos en una nueva instancia** en **Opciones → General** lo desactiva.
 
+En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
+
 **Aplicar las firmas incluidas al abrir un archivo** está desactivado por defecto en **Opciones → General**. Al activarlo, solo se buscan firmas en `signature/` junto al ejecutable. Si falla la carga, el archivo se abre de todos modos. La carga manual sigue disponible.
 
 **Archivo → Cargar archivo → Aplicar las firmas incluidas** aplica al instante la misma carpeta `signature/` al archivo abierto, sin elegir un directorio. El menú contextual de la ventana de funciones también lo ofrece, sobre una fila o debajo de las filas.
@@ -110,6 +112,8 @@ Los comandos siguen de forma predeterminada el esquema clásico de IDA más F5, 
 | Ctrl+F | Filtro rápido en una lista; buscar texto en una ventana de código |
 | Ctrl+W | Guardar el proyecto |
 | Ctrl+Shift+P | Paleta de comandos |
+
+El centro de comandos muestra «Paleta de comandos» hasta que se abre un archivo. Después muestra su nombre y, si hay espacio, el atajo de teclado. En la paleta y en la lista de atajos, use ↑, ↓, **Re Pág** y **Av Pág** para recorrer los resultados sin salir del campo de búsqueda.
 
 `;` y `/` abren el mismo editor de comentarios. En un cuadro de diálogo, Return pulsa el botón predeterminado, normalmente **OK**, como en IDA y en Windows. **Editar → Copiar** (Ctrl+C) copia la selección de la ventana enfocada y, en una ventana de desensamblado o de código sin selección, la palabra bajo el cursor. **Editar → Exportar datos** (Shift+E) exporta los elementos seleccionados o los bytes de la vista hexadecimal como texto hexadecimal, una cadena C o arrays de C. `scripts/compare_gui_with_ida.py --ida <installation>` comprueba la tabla de atajos contra una instalación de IDA.
 

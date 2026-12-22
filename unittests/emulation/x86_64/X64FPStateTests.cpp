@@ -210,6 +210,9 @@ TEST(X64FPState, SoftwareResetAndContextsRetainExtendedRegisters) {
     const auto R = static_cast<CPURegister>(unsigned(CPURegister::X64FP0) + I);
     llvm::cantFail(CPU.writeRegister(R, S.FP.Registers[I]));
   }
+  // The seed's status sets ES and B for its unmasked invalid operation. A
+  // processor keeps them only while the control word unmasks it.
+  llvm::cantFail(CPU.setReg(X64Register::FPCW, S.FP.Control));
   llvm::cantFail(CPU.setReg(X64Register::FPSW, S.FP.Status));
   llvm::cantFail(CPU.setReg(X64Register::FPTag, S.FP.Tag));
   auto Context = llvm::cantFail(CPU.saveContext());
@@ -217,6 +220,7 @@ TEST(X64FPState, SoftwareResetAndContextsRetainExtendedRegisters) {
   llvm::cantFail(CPU.setReg(X64Register::FPTag, 0));
   llvm::cantFail(CPU.writeRegister(CPURegister::X64FP7, {}));
   llvm::cantFail(CPU.restoreContext(*Context));
+  EXPECT_EQ(llvm::cantFail(CPU.reg(X64Register::FPCW)), S.FP.Control);
   EXPECT_EQ(llvm::cantFail(CPU.reg(X64Register::FPSW)), S.FP.Status);
   EXPECT_EQ(llvm::cantFail(CPU.reg(X64Register::FPTag)), S.FP.Tag);
   EXPECT_EQ(llvm::cantFail(CPU.readRegister(CPURegister::X64FP7)),

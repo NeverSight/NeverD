@@ -168,10 +168,10 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
     std::vector<PendingSubpiece> Pending;
 
     for (size_t OI = 0; OI < MB.Ops.size(); ++OI) {
-      const auto &MOp = MB.Ops[OI];
+      auto &MOp = MB.Ops[OI];
 
       for (uint8_t I = 0; I < MOp.NumInputs; ++I) {
-        const auto &Inp = MOp.Inputs[I];
+        auto &Inp = MOp.Inputs[I];
         if (Inp.Kind != MedVar::Reg || Inp.Size == 0)
           continue;
 
@@ -207,16 +207,29 @@ void LowToMedConverter::fixupSubRegisters(MedFunc &Func) {
           if (SZIt != ZextWrites.end() && SZIt->second.Ord > WI.Ord)
             return false;
 
-          MedOp Sub;
-          Sub.Opcode = NdOp::SUBBYTES;
-          Sub.Addr = MOp.Addr;
-          Sub.Output = Inp;
           MedVar Wide;
           Wide.Kind = MedVar::Reg;
           Wide.Id = WI.Id;
           Wide.Size = WideSz;
           Wide.RegOff = WideOff;
           Wide.TheArch = TargetArch;
+          // A mask that already extracts the low byte from the reaching
+          // word needs no separate SUBBYTES. In particular, keep a shift
+          // count computed in ECX connected to that definition, but never
+          // manufacture a wide input for a CL reload or a live-in.
+          if (ByteOff == 0 && Inp.Size == 1 && WideSz <= 8 && I == 0 &&
+              MOp.Opcode == NdOp::INT_AND && MOp.NumInputs == 2 &&
+              MOp.Output.Size == WideSz && MOp.Inputs[1].isConst() &&
+              MOp.Inputs[1].Size == WideSz &&
+              MOp.Inputs[1].ConstVal <= UINT8_MAX) {
+            Inp = Wide;
+            return true;
+          }
+
+          MedOp Sub;
+          Sub.Opcode = NdOp::SUBBYTES;
+          Sub.Addr = MOp.Addr;
+          Sub.Output = Inp;
           Sub.addInput(Wide);
           Sub.addInput(MedVar::makeConst(static_cast<uint64_t>(ByteOff), 4));
           Pending.push_back({OI, std::move(Sub)});

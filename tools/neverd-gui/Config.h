@@ -290,6 +290,9 @@ inline constexpr int kQuickStartDialogDropInset = 14;
 // Room between an item's text and its secondary text, and after the latter.
 inline constexpr int kSecondaryTextDelegateSecondaryGap = 16;
 inline constexpr int kSecondaryTextDelegateSecondaryMargin = 8;
+/// A compact key label, not a clickable target.
+inline constexpr int kKeyHintInset = 5;
+inline constexpr int kKeyHintVerticalInset = 2;
 
 // tools/neverd-gui/app/TitleBar.cpp
 // Shared title-bar geometry in logical pixels on every desktop.
@@ -304,7 +307,7 @@ inline constexpr qreal kTitleBarButtonFaceRadius = 4.0;
 inline constexpr int kTitleBarGlyphSize = 10;
 /// The chrome-close Codicon includes padding around its ten-pixel ink box.
 inline constexpr int kTitleBarCloseIconSize = 14;
-inline constexpr int kTitleBarCenterHeight = 22;
+inline constexpr int kTitleBarCenterHeight = 24;
 /// The command center takes this share of the bar's width.
 inline constexpr int kTitleBarCenterWidthPercent = 38;
 inline constexpr int kTitleBarCenterRadius = 6;

@@ -118,7 +118,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   QFont addresses = Theme::instance().codeFont();
   addresses.setPointSizeF(QFontInfo(matches_->font()).pointSizeF());
   matches_->setItemDelegate(new SecondaryTextDelegate(
-      addresses, matches_, SecondaryTextDelegate::SelectedHint::FullContrast));
+      addresses, matches_, SecondaryTextDelegate::Hint::FullContrast));
   // The preview shows where Enter goes while the typing stays in the field.
   preview_->setObjectName(QStringLiteral("jumpPreview"));
   preview_->setFocusPolicy(Qt::NoFocus);

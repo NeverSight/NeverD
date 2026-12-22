@@ -11,6 +11,9 @@
    is transparent, or native where Qt then hands the box to the style. */
 QMainWindow, QDialog { background: ${Window}; }
 QDialog#commandPalette { border: 1px solid transparent; }
+/* Give native shortcut glyphs headroom, including at larger UI fonts. */
+QDialog#commandPalette QListWidget::item, QTreeWidget#shortcutsList::item { padding: 3px 0; }
+QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 5px 4px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }
@@ -71,6 +74,10 @@ QTreeView, QListView, QTableView { background: ${Base}; alternate-background-col
 /* Items keep Qt's own text margin: horizontal padding applies only to the
    items the style sheet paints, so hovered and selected text would shift. */
 QTreeView::item, QListView::item { padding: 1px 0; }
+/* Keep neighboring file size, type and date cells apart. Let Qt measure the
+   same padding for Places, List and Details without changing completions. */
+QFileDialog QListView#sidebar::item, QFileDialog QListView#listView::item,
+QFileDialog QTreeView#treeView::item { padding: 2px 4px; }
 QTreeView::item:hover, QListView::item:hover { background: ${Hover}; }
 QTreeView::item:selected, QListView::item:selected { background: ${ListSelection}; color: ${ListSelectionText}; }
 QTreeView:disabled, QListView:disabled, QTableView:disabled { color: ${DisabledText}; }

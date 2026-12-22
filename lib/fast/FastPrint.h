@@ -256,8 +256,14 @@ private:
   /// statement right before the return. It is written in the return, as
   /// `return f(x);`. NoStatement for a block with no such call.
   uint32_t callInReturn(uint32_t Block) const;
-  /// The calls written in the tests of the block being written, and in
-  /// the return it ends with.
+  /// Adds to CallsInTests each call of \p Block whose integer result the
+  /// call right after it is passed once, and nothing else reads: it is
+  /// written among that call's arguments, `g(a, strlen(a))`, where the other
+  /// arguments read no memory it may write. Called once the block's values
+  /// are marked.
+  void callsInArguments(uint32_t Block);
+  /// The calls written in the tests of the block being written, in the
+  /// return it ends with, and in the arguments of the calls after them.
   llvm::SmallVector<uint32_t, 4> CallsInTests;
   /// Writes the first \p Count tests of \p Whole as one condition, or its
   /// negation.
@@ -759,6 +765,11 @@ private:
   unsigned ReturnedBytes = 0;
   unsigned ReturnedFloatBytes = 0;
   bool ReturnsCalled = false;
+  /// The widest value a `return` gives back whose text is a narrower signed
+  /// type C widens by its sign, as the machine widened it: `(int32_t)x` of
+  /// a register the function sign-extended. The heading declares the value
+  /// that wide, so its callers read what the register holds.
+  unsigned ReturnedSignBytes = 0;
   /// Records the width of one value a `return` gives back.
   void returned(unsigned Bytes, bool Float = false) {
     unsigned &Widest = Float ? ReturnedFloatBytes : ReturnedBytes;

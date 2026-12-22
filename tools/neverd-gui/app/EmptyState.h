@@ -14,16 +14,44 @@
 
 #include <QAbstractScrollArea>
 #include <QHeaderView>
+#include <QIcon>
 #include <QLabel>
+#include <QPainter>
 #include <QScrollBar>
+#include <QStyle>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <algorithm>
 
 namespace neverd::gui {
 
-inline QLabel *emptyStateLabel(QAbstractScrollArea &view, const QString &text) {
-  auto *label = new QLabel(text, view.viewport());
+/// Leave the message centered, even in a list only one line tall. The
+/// optional mark lives in spare space, not in the list's size hint.
+class EmptyStateLabel final : public QLabel {
+public:
+  EmptyStateLabel(const QString &text, const QIcon &mark, QWidget *parent)
+      : QLabel(text, parent), mark_(mark) {}
+
+private:
+  void paintEvent(QPaintEvent *event) override {
+    QLabel::paintEvent(event);
+    if (mark_.isNull() || text().isEmpty())
+      return;
+    const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
+    const int gap = side / 2;
+    const int top = (height() - heightForWidth(width())) / 2 - gap - side;
+    if (top < gap || width() < side + 2 * gap)
+      return;
+    QPainter painter(this);
+    mark_.paint(&painter, (width() - side) / 2, top, side, side);
+  }
+
+  QIcon mark_;
+};
+
+inline QLabel *emptyStateLabel(QAbstractScrollArea &view, const QString &text,
+                               const QIcon &mark = {}) {
+  auto *label = new EmptyStateLabel(text, mark, view.viewport());
   label->setTextFormat(Qt::PlainText);
   label->setProperty("emptyState", true);
   label->setAttribute(Qt::WA_TransparentForMouseEvents);

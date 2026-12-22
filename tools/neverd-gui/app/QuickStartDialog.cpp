@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "BidiText.h"
 #include "DevicePixels.h"
+#include "IconLabel.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "Language.h"
@@ -33,7 +34,6 @@
 #include <QShortcut>
 #include <QStyle>
 #include <QStyledItemDelegate>
-#include <QSvgRenderer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -45,17 +45,18 @@
 namespace neverd::gui {
 namespace {
 
-constexpr char DarkLogo[] = ":/neverd/icons/app.svg";
-constexpr char LightLogo[] = ":/neverd/brand/logo-light.svg";
 constexpr qreal DisabledOpacity = 0.45;
 /// Pixel sizes of the dialog's type, from the largest down.
 constexpr int BrandPixels = 24;
+constexpr int SectionPixels = 16;
 constexpr int EmptyPixels = 15;
 constexpr int TitlePixels = 14;
 constexpr int NamePixels = 14;
 constexpr int BodyPixels = 12;
 constexpr int KeyPixels = 11;
 constexpr int BadgePixels = 10;
+/// Keep the two lines of an action or file closer than neighboring rows.
+constexpr int LineGap = 2;
 /// How many bytes of a recent file its format is read from.
 constexpr qint64 MagicBytes = 8;
 
@@ -152,29 +153,11 @@ QString accessKey(const QString &title, QChar fallback) {
   return QString(fallback);
 }
 
-/// An SVG resource rendered at \p size logical pixels, crisp at \p ratio.
-QPixmap renderSvg(const QString &path, int size, qreal ratio) {
-  QSvgRenderer renderer(path);
-  QPixmap pixmap(QSize(size, size) * ratio);
-  pixmap.fill(Qt::transparent);
-  if (!renderer.isValid())
-    return pixmap;
-  QPainter painter(&pixmap);
-  QSizeF shape = renderer.defaultSize();
-  shape.scale(QSizeF(pixmap.size()), Qt::KeepAspectRatio);
-  renderer.render(&painter,
-                  QRectF(QPointF((pixmap.width() - shape.width()) / 2,
-                                 (pixmap.height() - shape.height()) / 2),
-                         shape));
-  pixmap.setDevicePixelRatio(ratio);
-  return pixmap;
-}
-
 /// A line glyph of the quick start (resources/icons/<name>.svg) at \p size
 /// logical pixels in \p color.
 QPixmap glyph(const QString &name, int size, const QColor &color, qreal ratio) {
-  QPixmap pixmap =
-      renderSvg(QStringLiteral(":/neverd/icons/%1.svg").arg(name), size, ratio);
+  QPixmap pixmap = renderArtwork(
+      QStringLiteral(":/neverd/icons/%1.svg").arg(name), size, ratio);
   QPainter painter(&pixmap);
   painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
   painter.fillRect(QRectF(QPointF(), pixmap.deviceIndependentSize()), color);
@@ -223,39 +206,57 @@ void drawKey(QPainter &painter, const QRect &cap, const QString &key,
   painter.drawText(cap, Qt::AlignCenter, key);
 }
 
-/// A file outline with a folded corner and a readable format label.
+/// Keep the format at full contrast. Tint the paper inside the outline,
+/// not the surrounding row, and snap the fold with the page at fractional DPI.
 void drawFileBadge(QPainter &painter, const QRect &bounds, const QString &label,
                    const QColor &color, const QFont &font) {
-  const QRectF page = QRectF(bounds).adjusted(3.5, 1.5, -3.5, -1.5);
-  constexpr qreal fold = 7;
-  constexpr qreal corner = 2;
-  QPainterPath outline;
-  outline.moveTo(page.left() + corner, page.top());
-  outline.lineTo(page.right() - fold, page.top());
-  outline.lineTo(page.right(), page.top() + fold);
-  outline.lineTo(page.right(), page.bottom() - corner);
-  outline.quadTo(page.bottomRight(),
-                 QPointF(page.right() - corner, page.bottom()));
-  outline.lineTo(page.left() + corner, page.bottom());
-  outline.quadTo(page.bottomLeft(),
-                 QPointF(page.left(), page.bottom() - corner));
-  outline.lineTo(page.left(), page.top() + corner);
-  outline.quadTo(page.topLeft(), QPointF(page.left() + corner, page.top()));
-  outline.closeSubpath();
-  painter.setPen(QPen(color, 1));
-  painter.setBrush(Qt::NoBrush);
-  painter.drawPath(outline);
-  QPainterPath crease;
-  crease.moveTo(page.right() - fold, page.top());
-  crease.lineTo(page.right() - fold, page.top() + fold);
-  crease.lineTo(page.right(), page.top() + fold);
-  painter.drawPath(crease);
+  const auto &theme = Theme::instance();
+  const QRect sheet = bounds.adjusted(2, 1, -2, -1);
+  constexpr int fold = 7;
+  {
+    DevicePixels device(painter);
+    const QRectF page = device.outline(sheet, 1);
+    const qreal crease = std::round(device.length(fold));
+    const qreal corner = device.length(3);
+    QPainterPath outline;
+    outline.moveTo(page.left() + corner, page.top());
+    outline.lineTo(page.right() - crease, page.top());
+    outline.lineTo(page.right(), page.top() + crease);
+    outline.lineTo(page.right(), page.bottom() - corner);
+    outline.quadTo(page.bottomRight(),
+                   QPointF(page.right() - corner, page.bottom()));
+    outline.lineTo(page.left() + corner, page.bottom());
+    outline.quadTo(page.bottomLeft(),
+                   QPointF(page.left(), page.bottom() - corner));
+    outline.lineTo(page.left(), page.top() + corner);
+    outline.quadTo(page.topLeft(), QPointF(page.left() + corner, page.top()));
+    outline.closeSubpath();
+
+    QColor edge = color, paper = color, flap = color;
+    if (theme.highContrast()) {
+      paper = flap = Qt::transparent;
+    } else {
+      edge.setAlphaF(0.75);
+      paper.setAlphaF(theme.dark() ? 0.08 : 0.04);
+      flap.setAlphaF(0.28);
+    }
+    painter.setPen(
+        QPen(edge, device.width(1), Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+    painter.setBrush(paper);
+    painter.drawPath(outline);
+    QPainterPath turn;
+    turn.moveTo(page.right() - crease, page.top());
+    turn.lineTo(page.right() - crease, page.top() + crease);
+    turn.lineTo(page.right(), page.top() + crease);
+    painter.setBrush(flap);
+    painter.drawPath(turn);
+  }
   painter.setPen(color);
-  QFont labelFont = sized(font, BadgePixels, QFont::Medium);
-  if (QFontMetricsF(labelFont).horizontalAdvance(label) > page.width() - 4)
+  QFont labelFont = sized(font, BadgePixels, QFont::DemiBold);
+  if (QFontMetricsF(labelFont).horizontalAdvance(label) > sheet.width() - 5)
     labelFont.setPixelSize(BadgePixels - 1);
   painter.setFont(labelFont);
-  painter.drawText(page.adjusted(0, fold + 1, 0, -3), Qt::AlignCenter, label);
+  painter.drawText(sheet.adjusted(0, fold, 0, -2), Qt::AlignCenter, label);
 }
 
 /// The side pane's solid color and the hairline beside the recent files.
@@ -386,13 +387,14 @@ protected:
     const QFont titleFont = sized(font(), TitlePixels, QFont::Medium);
     const QFont bodyFont = sized(font(), BodyPixels);
     const QFontMetrics titleMetrics(titleFont), bodyMetrics(bodyFont);
-    int top = middle - (titleMetrics.height() + 4 + bodyMetrics.height()) / 2;
+    int top =
+        middle - (titleMetrics.height() + LineGap + bodyMetrics.height()) / 2;
     painter.setFont(titleFont);
     painter.setPen(chrome("QuickStartTitle"));
     painter.drawText(visual(QRect(left, top, width, titleMetrics.height())),
                      Qt::AlignLeft | Qt::AlignVCenter,
                      titleMetrics.elidedText(title_, Qt::ElideRight, width));
-    top += titleMetrics.height() + 4;
+    top += titleMetrics.height() + LineGap;
     painter.setFont(bodyFont);
     painter.setPen(chrome("QuickStartSecondaryText"));
     painter.drawText(
@@ -473,16 +475,15 @@ public:
     const QColor name = selected  ? chrome("QuickStartSelectionText")
                         : missing ? chrome("QuickStartSecondaryText")
                                   : chrome("QuickStartTitle");
-    const QColor secondary = selected
-                                 ? blend(chrome("QuickStartSelection"),
-                                         chrome("QuickStartSelectionText"), 0.7)
-                                 : chrome("QuickStartSecondaryText");
+    const QColor secondary = selected ? chrome("QuickStartSelectionDetail")
+                                      : chrome("QuickStartSecondaryText");
     const int left = badge.right() + 1 + 12;
     const int width = content.right() + 1 - left;
     const QFont nameFont = sized(option.font, NamePixels, QFont::Medium);
     const QFont smallFont = sized(option.font, BodyPixels);
     const QFontMetrics nameMetrics(nameFont), smallMetrics(smallFont);
-    int top = middle - (nameMetrics.height() + 4 + smallMetrics.height()) / 2;
+    int top =
+        middle - (nameMetrics.height() + LineGap + smallMetrics.height()) / 2;
     painter->setFont(nameFont);
     painter->setPen(name);
     painter->drawText(
@@ -490,7 +491,7 @@ public:
         Qt::AlignLeft | Qt::AlignVCenter,
         leftToRight(nameMetrics.elidedText(
             index.data(Qt::DisplayRole).toString(), Qt::ElideMiddle, width)));
-    top += nameMetrics.height() + 4;
+    top += nameMetrics.height() + LineGap;
     painter->setFont(smallFont);
     // Metadata shares the second line so the filename keeps the full width.
     const QString when = index.data(WhenRole).toString();
@@ -551,7 +552,7 @@ protected:
         top,
         glyph(QStringLiteral("start_previous"),
               ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize,
-              chrome("DisabledText"), devicePixelRatioF()));
+              chrome("IconFile"), devicePixelRatioF()));
     top += ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize + 16;
     const QFont heading = sized(font(), EmptyPixels, QFont::DemiBold);
     painter.setFont(heading);
@@ -563,7 +564,7 @@ protected:
                                     "No recent files"));
     top += QFontMetrics(heading).height() + 6;
     painter.setFont(sized(font(), BodyPixels));
-    painter.setPen(chrome("PlaceholderText"));
+    painter.setPen(chrome("QuickStartSecondaryText"));
     const int width =
         std::min(area.width(),
                  ::neverd::limits::gui_config::kQuickStartDialogEmptyTextWidth);
@@ -590,7 +591,7 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), chrome("Base"));
-    QPen frame(chrome("Focus"), 1.5);
+    QPen frame(chrome("QuickStartFocus"), 1);
     frame.setDashPattern({4, 3});
     painter.setPen(frame);
     painter.setBrush(Qt::NoBrush);
@@ -609,7 +610,7 @@ protected:
             ::neverd::limits::gui_config::kQuickStartDialogDropGlyphSize - 4,
         glyph(QStringLiteral("start_drop"),
               ::neverd::limits::gui_config::kQuickStartDialogDropGlyphSize,
-              chrome("Focus"), devicePixelRatioF()));
+              chrome("IconFile"), devicePixelRatioF()));
     const QFont font = sized(this->font(), EmptyPixels, QFont::DemiBold);
     painter.setFont(font);
     painter.setPen(chrome("QuickStartTitle"));
@@ -651,16 +652,8 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
         QSizePolicy::Minimum, QSizePolicy::Preferred));
   };
   space();
-  auto *logo = new QLabel(side);
-  logo->setFixedSize(::neverd::limits::gui_config::kQuickStartDialogLogoSize,
-                     ::neverd::limits::gui_config::kQuickStartDialogLogoSize);
-  const auto paintLogo = [logo] {
-    logo->setPixmap(renderSvg(
-        QString::fromLatin1(Theme::instance().dark() ? DarkLogo : LightLogo),
-        ::neverd::limits::gui_config::kQuickStartDialogLogoSize,
-        qApp->devicePixelRatio()));
-  };
-  paintLogo();
+  auto *logo = new BrandLabel(
+      ::neverd::limits::gui_config::kQuickStartDialogLogoSize, side);
   sideLayout->addWidget(logo, 0, Qt::AlignHCenter);
   sideLayout->addSpacing(12);
   auto *title = new QLabel(QStringLiteral("NeverD"), side);
@@ -713,7 +706,14 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
     QSettings().setValue(settings::QuickStart, shown);
   });
   auto *startupRow = new QHBoxLayout;
-  startupRow->setContentsMargins(12, 0, 12, 0);
+  // Align the checkbox with the centers of the three action glyphs.
+  const int inset =
+      ::neverd::limits::gui_config::kQuickStartDialogActionPadding +
+      (::neverd::limits::gui_config::kQuickStartDialogActionGlyphSlot -
+       atStartup->style()->pixelMetric(QStyle::PM_IndicatorWidth, nullptr,
+                                       atStartup)) /
+          2;
+  startupRow->setContentsMargins(inset, 0, inset, 0);
   startupRow->addWidget(atStartup);
   sideLayout->addLayout(startupRow);
   layout->addWidget(side);
@@ -726,10 +726,10 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   auto *header = new QHBoxLayout;
   header->setContentsMargins(isRightToLeft() ? 0 : 12, 0,
                              isRightToLeft() ? 12 : 0, 0);
-  header->setSpacing(6);
+  header->setSpacing(8);
   auto *heading = new QLabel(tr("Recent files"), files);
   heading->setObjectName(QStringLiteral("quickStartSection"));
-  heading->setFont(sized(heading->font(), TitlePixels, QFont::DemiBold));
+  heading->setFont(sized(heading->font(), SectionPixels, QFont::DemiBold));
   heading->setWordWrap(true);
   auto *count = new QLabel(files);
   count->setObjectName(QStringLiteral("quickStartCount"));
@@ -777,10 +777,8 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   layout->addWidget(files, 1);
 
   dropTarget_ = new DropVeil(this);
-  connect(&Theme::instance(), &Theme::changed, this, [this, paintLogo] {
-    paintLogo();
-    update();
-  });
+  connect(&Theme::instance(), &Theme::changed, this,
+          qOverload<>(&QWidget::update));
 
   connect(newButton, &QPushButton::clicked, this, &QuickStartDialog::chooseNew);
   connect(goButton, &QPushButton::clicked, this, [this] { choose(Start::Go); });

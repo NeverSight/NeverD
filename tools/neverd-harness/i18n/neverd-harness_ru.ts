@@ -115,6 +115,10 @@
         <translation>Стр. %1, стлб. %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>Поиск по изменениям в файле</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>В индекс</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>Изменить файл</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>Строка %1</translation>
     </message>
     <message>
         <source>New file</source>

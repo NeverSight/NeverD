@@ -7487,7 +7487,7 @@ dialog from a background test can intercept clicks on floating panes.
 Check the native docking log as well as CTest. A scrollbar owns its
 track even when maximized; resize by dragging an exposed part of the
 same edge. The separate `handoff_only` run uses the real engine on
-Windows and Linux.
+Windows, Linux and macOS.
 
 On Linux the docking and Quick Start tests use `run_x11_desktop.py`. Wait
 for the Openbox `--startup` signal as well as X11 ownership. The manager

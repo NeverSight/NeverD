@@ -2,6 +2,7 @@
 
 #include "../Config.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QPainter>
@@ -10,11 +11,10 @@
 
 namespace neverd::gui {
 SecondaryTextDelegate::SecondaryTextDelegate(std::optional<QFont> font,
-                                             QObject *parent,
-                                             SelectedHint selectedHint,
+                                             QObject *parent, Hint hint,
                                              Priority priority)
-    : QStyledItemDelegate(parent), font_(std::move(font)),
-      selectedHint_(selectedHint), priority_(priority) {}
+    : QStyledItemDelegate(parent), font_(std::move(font)), hint_(hint),
+      priority_(priority) {}
 
 void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
@@ -29,7 +29,12 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   const QWidget *widget = item.widget;
   const QStyle *style = widget ? widget->style() : QApplication::style();
   const QFont font = font_.value_or(item.font);
-  const int width = QFontMetrics(font).horizontalAdvance(secondary);
+  const QFontMetrics metrics(font);
+  const bool key = hint_ == Hint::Shortcut;
+  const QSize size =
+      key ? keyHintSize(metrics, secondary)
+          : QSize(metrics.horizontalAdvance(secondary), item.rect.height());
+  const int width = size.width();
   const int right =
       item.rect.right() -
       ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryMargin;
@@ -42,8 +47,8 @@ void SecondaryTextDelegate::paint(QPainter *painter,
       0, right - width -
              ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap -
              text.left());
-  // A query's source can give way to its title. Keyboard shortcuts
-  // and addresses, on the other hand, are useful even in a narrow list.
+  // A command name comes before its shortcut or source. Address lists
+  // keep the address visible even when the symbol name has to elide.
   if (priority_ == Priority::Title &&
       room < item.fontMetrics.horizontalAdvance(item.text)) {
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
@@ -57,16 +62,21 @@ void SecondaryTextDelegate::paint(QPainter *painter,
   QColor color = Theme::instance().chrome(QStringLiteral("SecondaryText"));
   if (!(item.state & QStyle::State_Enabled))
     color = item.palette.color(QPalette::Disabled, QPalette::Text);
-  else if ((item.state & QStyle::State_Selected) &&
-           selectedHint_ == SelectedHint::FullContrast)
+  else if ((item.state & QStyle::State_Selected) && hint_ != Hint::Dimmed)
     color = item.palette.color(QPalette::HighlightedText);
   painter->save();
   painter->setFont(font);
-  painter->setPen(color);
-  const QRect hint(right - width + 1, item.rect.top(), width,
+  const QRect slot(right - width + 1, item.rect.top(), width,
                    item.rect.height());
-  painter->drawText(QStyle::visualRect(item.direction, item.rect, hint),
-                    Qt::AlignCenter, secondary);
+  const auto hint =
+      QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size,
+                          QStyle::visualRect(item.direction, item.rect, slot));
+  if (key) {
+    paintKeyHint(*painter, hint, secondary, color);
+  } else {
+    painter->setPen(color);
+    painter->drawText(hint, Qt::AlignCenter, secondary);
+  }
   painter->restore();
 }
 

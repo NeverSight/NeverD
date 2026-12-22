@@ -97,6 +97,7 @@ SheetDialog {
         binding("Git", qsTr("Preview previous change"), "Shift+Alt+F5"),
         binding("Git", qsTranslate("GitDiffNavigator", "Next changed file"), "Alt+PgDown"),
         binding("Git", qsTranslate("GitDiffNavigator", "Previous changed file"), "Alt+PgUp"),
+        binding("Git", qsTranslate("CodeEditor", "Search changes in this file"), "Ctrl+Shift+J"),
         binding("Git", qsTranslate("CodeEditor", "Next change"), "F7"),
         binding("Git", qsTranslate("CodeEditor", "Previous change"), "Shift+F7"),
         binding("Git", qsTr("Stage or unstage selection or block"), "Ctrl+Return")

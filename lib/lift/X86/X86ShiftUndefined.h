@@ -153,8 +153,8 @@ inline bool matches(unsigned Id, const cs_x86 &X, llvm::ArrayRef<LowOp> Ops,
                     const LowInstructionUndefinedEffects &Effects) {
   return X.op_count == 2 &&
          matchesRules(X.operands[0].size, X.operands[1],
-                      NdVar::reg(x86reg::RCX, isRotate(Id) ? 1 : 4),
-                      rules(Id, X.operands[0].size), Ops, Effects);
+                      NdVar::reg(x86reg::RCX, 1), rules(Id, X.operands[0].size),
+                      Ops, Effects);
 }
 
 // Admit documented legacy /0, /1, /4, /5 and /7 encodings and the /6 SAL/SHL

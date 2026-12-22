@@ -2309,7 +2309,7 @@ Hintergrundtests Klicks auf schwebende Fenster abfangen können. Prüfen Sie neb
 das Protokoll der nativen Andocktests. Die Bildlaufleiste empfängt selbst im maximierten
 Fenster Klicks auf ihre Spur. Ziehen Sie zum Ändern der Größe an einem freien Abschnitt
 derselben Kante. Mit `handoff_only` prüfen Sie die Übergabe separat mit der echten Engine
-unter Windows und Linux.
+unter Windows, Linux und macOS.
 
 Unter Linux startet `run_x11_desktop.py` beide nativen Tests erst nach dem
 `--startup`-Signal von Openbox und der Prüfung, wer den X11-Bildschirm
