@@ -84,6 +84,7 @@ HARNESS_STATE_SIGNAL(sideChatChanged)
 #ifdef HARNESS_ACTION
 HARNESS_ACTION(QVariantMap, manageTools, (const QStringList &args), (args))
 HARNESS_ACTION(void, reloadCredential, (), ())
+HARNESS_ACTION(bool, armExpertCheck, (bool side, const QVariantMap &settings), (side, settings))
 HARNESS_ACTION(bool, cancelExpert, (bool side, const QString &name, const QString &job), (side, name, job))
 HARNESS_ACTION(QVariantMap, researchPlan, (bool side), (side))
 HARNESS_ACTION(bool, applyChange, (const QString &id, bool undo), (id, undo))

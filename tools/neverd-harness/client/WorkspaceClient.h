@@ -155,6 +155,7 @@ public:
 #include "WorkspaceProtocol.def"
 #undef HARNESS_PROPERTY
   Q_INVOKABLE void reloadCredential();
+  Q_INVOKABLE bool armExpertCheck(bool side, const QVariantMap &settings);
   Q_INVOKABLE bool cancelExpert(bool side, const QString &name,
                                 const QString &job);
   // Closing the sidebar also dismisses navigation events still in transit.

@@ -51,10 +51,44 @@ QVariantList HarnessController::expertTeam() const {
   return runtime ? runtime->expertTeam() : QVariantList{};
 }
 
+bool HarnessController::armExpertCheck(bool side, const QVariantMap &settings) {
+  const auto *project = findProject(ActiveId);
+  auto *chat = side ? sideChat() : nullptr;
+  if (!project || (side && !chat) || Access != ToolAccess::Full ||
+      !WorkbenchAttachment.isEmpty() || WritingProjects.contains(ActiveId) ||
+      Profile.MaxAgents < 2 || Profile.MaxDepth < 1 || HeadlessOutputSchema ||
+      (side ? chat->running() || !chat->pendingInputs().isEmpty()
+            : running() || !pendingInputs().isEmpty() ||
+                  Goals.value(activeSession()).Status == "active"))
+    return false;
+  const auto session = side ? chat->id() : activeSession().Id;
+  const auto spec = QJsonObject::fromVariantMap(settings);
+  if (spec["projectId"] != project->Id || spec["sessionId"] != session)
+    return false;
+  auto *runtime = chatRuntime(side);
+  if (!runtime) {
+    runtime = new ResearchRuntime(this);
+    Runtimes.insert(activeSession(), runtime);
+  }
+  QString error;
+  if (!runtime->openConversation(*project, session, error) ||
+      !runtime->armExpertCheck(*project, spec, error)) {
+    emit operationError(error);
+    return false;
+  }
+  if (!side)
+    emit runChanged();
+  return true;
+}
+
 bool HarnessController::cancelExpert(bool side, const QString &name,
                                      const QString &job) {
   auto *runtime = chatRuntime(side);
-  return runtime && runtime->cancelExpert(name, job);
+  if (!runtime || !runtime->cancelExpert(name, job))
+    return false;
+  if (!side)
+    emit runChanged();
+  return true;
 }
 
 QVariantMap HarnessController::contextUsage() const {

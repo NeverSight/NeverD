@@ -234,6 +234,236 @@ def one_shot(workspace, server):
         workspace.close()
 
 
+def policy(w, name="format", **values):
+    return dict(
+        dict(
+            projectId=w.state["activeId"],
+            sessionId=w.state["activeProject"]["sessionId"],
+            taskName=name,
+            script=str(w.root / "check rows.py"),
+            target="deliver.txt",
+            attempts=5,
+            timeoutMs=8000,
+            tokenBudget=0,
+        ),
+        **values,
+    )
+
+
+def verified_delivery(workspace, server):
+    rows = ["17\n", "018\n", "017\n"]
+    attempts = []
+    receipts = []
+    released = workspace.book / "release.check"
+
+    def respond(body):
+        names = tools(body)
+        if "write_candidate" in names:
+            assert "read_candidate" in names
+            assert not names.intersection(
+                {
+                    "run_command",
+                    "fork_thread",
+                    "ask_advisor",
+                    "fetch_url",
+                    "write_report",
+                    "spawn_subagent",
+                    "add_analysis_object",
+                    "propose_change",
+                }
+            )
+            if body["messages"][-1]["role"] == "tool":
+                return chat("I passed everything.")  # Not an acceptance signal.
+            attempts.append(body)
+            return tool_reply(
+                (
+                    f"stage{len(attempts)}",
+                    "write_candidate",
+                    dict(content=rows[len(attempts) - 1]),
+                )
+            )
+        if body["messages"][-1]["role"] == "tool":
+            receipts.append(body)
+            return chat("Still independent.")
+        if last_user(body) == "Delegate FORMAT-33.":
+            return tool_reply(
+                (
+                    "job",
+                    "spawn_subagent",
+                    dict(
+                        task_name="format",
+                        task="Format row 42.",
+                        brief="I own output-042.",
+                    ),
+                )
+            )
+        if last_user(body) == "What is the result?":
+            return tool_reply(("result", "read_subagent", dict(task_name="format")))
+        assert last_user(body) == "Do other work."
+        return chat("Not waiting.")
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    target = workspace.book / "deliver.txt"
+    target.write_bytes(b"original\n")
+    script = workspace.root / "check rows.py"
+    script.write_text(
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "path = Path(sys.argv[1])\n"
+        "assert path.resolve() != Path('deliver.txt').resolve()\n"
+        "data = path.read_bytes()\n"
+        "with open('seen.txt','ab') as out: out.write(data)\n"
+        "while not Path('release.check').exists(): time.sleep(.01)\n"
+        "if data != b'017\\n':\n"
+        "    print('FAIL-042: expected 017, got ' + data.decode().strip(),file=sys.stderr)\n"
+        "    sys.exit(9)\n"
+        "print('OK-042')\n",
+        encoding="utf-8",
+    )
+    try:
+        grant = policy(workspace)
+        assert workspace.invoke("armExpertCheck", False, grant), workspace.notices
+        assert record(workspace, "format")["status"] == "armed"
+        assert not workspace.invoke("armExpertCheck", False, grant)
+        workspace.ask("Delegate FORMAT-33.")
+        dispatched = result(receipts[0], "job")
+        assert dispatched["background"] and dispatched["target"] == grant["target"]
+        check = wait_for(workspace, "format", {"checking"})
+        assert check["attempt"] == 1 and check["job_id"] == dispatched["job_id"]
+        assert target.read_bytes() == b"original\n"
+        assert workspace.ask("Do other work.")["text"] == "Not waiting."
+        released.touch()
+        status = wait_for(workspace, "format", {"passed"})
+        assert status["attempt"] == 3 and status["job_id"] == dispatched["job_id"]
+        assert status["check"]["exit_code"] == 0 and status["accepted"]
+        assert "OK-042" in status["check"]["stdout"]
+        assert "018" in status["last_failure"]["stderr"]
+        assert (workspace.book / "seen.txt").read_bytes() == b"17\n018\n017\n"
+        assert target.read_bytes() == b"017\n"
+        assert len(attempts) == 3
+        for i, request in enumerate(attempts):
+            wire = str(request["messages"])
+            assert wire.count("I own output-042.") == 1
+            assert "Format row 42." in wire and "FORMAT-33" in wire
+            assert "Do other work." not in wire
+            if i:
+                assert "FAIL-042: expected 017, got " + rows[i - 1].strip() in wire
+                assert "I passed everything." in wire
+        assert len(list(workspace.book.rglob("subagent-*.json"))) == 1
+        assert str(script) not in str(server.requests)
+        assert not any("I passed" in r["text"] for r in workspace.rows)
+        assert len(workspace.rows) == 4
+        workspace.reopen()
+        assert record(workspace, "format")["accepted"]
+        workspace.ask("What is the result?")
+        receipt = result(receipts[1], "result")
+        assert receipt["status"] == "passed" and receipt["attempt"] == 3
+        assert len(server.requests) == 11
+    finally:
+        released.touch()
+        workspace.close()
+
+
+def guarded_delivery(workspace, server):
+    workspace.create(dict(model="fixture", maxAgents=2))
+    script = workspace.root / "check rows.py"
+    target = workspace.book / "deliver.txt"
+    original = b"original\n"
+    target.write_bytes(original)
+    script.write_text("print('never')\n", encoding="utf-8")
+
+    def respond(body):
+        if "write_candidate" in tools(body):
+            if body["messages"][-1]["role"] == "tool":
+                return chat("No further changes.")
+            if last_user(body) == "Skip the file.":
+                return chat("It passed, trust me.")
+            return tool_reply(("offer", "write_candidate", dict(content="next\n")))
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Parent finished.")
+        name = last_user(body)
+        return tool_reply(
+            dispatch(name, "Skip the file." if name == "empty" else "Try.")
+        )
+
+    server.respond = respond
+
+    def start(name, code, **limits):
+        script.write_text(
+            "from pathlib import Path\nimport sys, time\n" + code, encoding="utf-8"
+        )
+        settings = policy(workspace, name, **limits)
+        assert workspace.invoke("armExpertCheck", False, settings), workspace.notices
+        workspace.ask(name)
+
+    def finished(name, status, attempts=1):
+        job = wait_for(workspace, name, {status})
+        assert not job["active"] and job["attempt"] == attempts
+        assert not job["accepted"] and target.read_bytes() == original
+        return job
+
+    try:
+        for override in (
+            dict(taskName="../test"),
+            dict(script="relative.py"),
+            dict(target="../no.txt"),
+            dict(target=".nd-harness/project.json"),
+            dict(target=".git/config"),
+            dict(target=target.as_posix()),
+            dict(attempts=-1),
+            dict(timeoutMs=0),
+            dict(tokenBudget=-1),
+            dict(sessionId="wrong-chat"),
+            dict(projectId="wrong-project"),
+        ):
+            assert not workspace.invoke(
+                "armExpertCheck", False, policy(workspace, **override)
+            )
+        assert not workspace.state["expertTeam"]
+        grant = policy(workspace)
+        assert workspace.invoke("armExpertCheck", False, grant)
+        workspace.reopen()
+        assert not workspace.state["expertTeam"]  # no grant survives restart
+        assert workspace.invoke("updateToolAccess", "read-only")
+        assert not workspace.invoke("armExpertCheck", False, grant)
+        assert workspace.invoke("updateToolAccess", "full")
+        start("exhaust", "print('x' * 90000)\nsys.exit(3)\n", attempts=2)
+        exhausted = finished("exhaust", "exhausted", 2)
+        assert exhausted["check"]["exit_code"] == 3 and exhausted["check"]["truncated"]
+        assert len(exhausted["check"]["stdout"]) < 90000
+        start("empty", "Path('false-pass').touch()\n", attempts=1)
+        assert finished("empty", "exhausted")["check"]["missing_candidate"]
+        assert not (workspace.book / "false-pass").exists()
+        start("tamper", "Path(sys.argv[1]).write_bytes(b'changed')\n")
+        assert "changed" in finished("tamper", "blocked")["issue"]
+        start("timed", "time.sleep(30)\n", timeoutMs=250)
+        assert "timed out" in finished("timed", "blocked")["issue"]
+        start("stop", "Path('launched').touch()\ntime.sleep(30)\n")
+        live = wait_for(workspace, "stop", {"checking"})
+        assert workspace.invoke("cancelExpert", False, "stop", live["job_id"])
+        finished("stop", "cancelled")
+        start("limited", "Path('bad').touch()\n", tokenBudget=1)
+        finished("limited", "exhausted")
+        assert not (workspace.book / "bad").exists()
+        grant = policy(workspace, "changed")
+        assert workspace.invoke("armExpertCheck", False, grant)
+        script.write_text(
+            "from pathlib import Path\nPath('bad').touch()\n", encoding="utf-8"
+        )
+        workspace.ask("changed")
+        assert "changed" in finished("changed", "blocked")["issue"]
+        assert not (workspace.book / "bad").exists()
+        start("edit", "Path('deliver.txt').write_bytes(b'newer local edit')\n")
+        edited = wait_for(workspace, "edit", {"blocked"})
+        assert not edited["accepted"] and target.read_bytes() == b"newer local edit"
+        workspace.reopen()
+        assert record(workspace, "stop")["status"] == "cancelled"
+        assert record(workspace, "edit")["status"] == "blocked"
+    finally:
+        workspace.close()
+
+
 def main():
     with (
         tempfile.TemporaryDirectory() as directory,
@@ -242,6 +472,8 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for scenario in (
+                guarded_delivery,
+                verified_delivery,
                 one_shot,
                 cancellation,
                 asynchronous,

@@ -24,6 +24,7 @@
 #include <optional>
 
 namespace neverd::harness {
+class ExpertCheck;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
   QString Scope;
@@ -96,6 +97,9 @@ public:
   bool openConversation(const Project &project, const QString &session,
                         QString &error);
   bool hasExperts() const { return !Experts.isEmpty(); }
+  bool armExpertCheck(const Project &project, const QJsonObject &settings,
+                      QString &error);
+  void clearExpertChecks();
   QVariantList expertTeam() const;
   bool cancelExpert(const QString &name, const QString &job);
   void stopExperts();
@@ -160,6 +164,10 @@ private:
   QMap<QString, ExpertJob *> Experts;
   QList<ExpertJob *> WaitingExperts;
   QJsonArray ExpertInbox;
+  // Approvals are user input in this process only. A child receives exactly
+  // its own staged-file interface, never the parent's set of grants.
+  QMap<QString, std::shared_ptr<ExpertCheck>> ArmedChecks;
+  std::shared_ptr<ExpertCheck> Delivery;
   bool recordExpert(const QJsonObject &entry, QString &error);
   void dispatchExpert(Task task, Call call);
   void drainExperts();

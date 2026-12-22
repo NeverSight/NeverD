@@ -1953,6 +1953,11 @@ bool HarnessController::updateToolAccess(const QString &mode) {
     emit operationError(error);
     return false;
   }
+  for (auto *runtime : std::as_const(Runtimes))
+    runtime->clearExpertChecks();
+  for (auto *chat : std::as_const(SideChats))
+    chat->chatRuntime()->clearExpertChecks();
+  emit runChanged();
   emit settingsChanged();
   return true;
 }

@@ -91,6 +91,7 @@ public:
   QVariantList progress() const;
   QVariantList expertTeam() const;
   bool hasExperts() const;
+  bool armExpertCheck(bool side, const QVariantMap &settings);
   bool cancelExpert(bool side, const QString &name, const QString &job);
   QVariantMap contextUsage() const;
   SideChat *sideChat() const;
