@@ -6953,7 +6953,11 @@ diagnostics, and destruction joins the job before SDK code can unload.
 Explicit synchronous discovery can consume the same job and still returns
 only when discovery is complete. Worker polling waits for requests rather
 than busy-spinning while a snapshot is computing. Older SDKs retain the
-synchronous fallback.
+synchronous fallback. Discovery runs on an ELF image, a RISC-V EFI image,
+an x86, x86-64, ARM or AArch64 image of any format, and a raw image of any
+processor the lifters read: an ESP app image or a PS-X EXE names its entry
+and no other function, so the functions its entry calls are found as a
+stripped ELF file's are.
 
 `FuncDetector` owns cooperative discovery stop across its metadata, native
 architecture scanners, candidate verification and overlap walks. Its controlled

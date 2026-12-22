@@ -225,6 +225,46 @@ TEST_F(SessionFunctionDiscovery, CallsAtTheEntryAreSweptInStep) {
     EXPECT_GE(neverd_func_find_by_addr(Session, Entry + Offset), 0) << Offset;
 }
 
+TEST_F(SessionFunctionDiscovery, ARawImageFindsWhatItsEntryCalls) {
+  // An ESP32-C3 app image names its entry and no other function. Its one
+  // segment of code holds start, which calls helper:
+  //   start:  addi sp, sp, -16; sw ra, 12(sp); li a0, 41; jal ra, helper;
+  //           lw ra, 12(sp); addi sp, sp, 16; ret
+  //   helper: addi a0, a0, 1; ret
+  constexpr uint32_t Start = 0x40380000;
+  const uint32_t Words[] = {0xff010113, 0x00112623, 0x02900513,
+                            0x010000ef, 0x00c12083, 0x01010113,
+                            0x00008067, 0x00150513, 0x00008067};
+  const auto Put = [](std::string &Bytes, uint32_t Value) {
+    for (unsigned K = 0; K < 4; ++K)
+      Bytes.push_back(static_cast<char>(Value >> (8 * K)));
+  };
+  std::string Code;
+  for (uint32_t Word : Words)
+    Put(Code, Word);
+  std::string Image(24, '\0');
+  Image[0] = '\xE9';
+  Image[1] = 1;
+  Image[12] = 5;
+  std::string Entry;
+  Put(Entry, Start);
+  Image.replace(4, 4, Entry);
+  Put(Image, Start);
+  Put(Image, static_cast<uint32_t>(Code.size()));
+  Image += Code;
+  uint8_t Checksum = 0xEF;
+  for (char Byte : Code)
+    Checksum ^= static_cast<uint8_t>(Byte);
+  Image.resize(Image.size() | 15, '\0');
+  Image.push_back(static_cast<char>(Checksum));
+  const std::string Path = write("app.bin", Image);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_session_discover_functions(Session), 2);
+  EXPECT_GE(neverd_func_find_by_addr(Session, Start), 0);
+  EXPECT_GE(neverd_func_find_by_addr(Session, Start + 28), 0);
+}
+
 TEST_F(SessionFunctionDiscovery, ExtendingTheListMatchesARebuild) {
   using namespace neverd;
   const std::string EntryCode("\xe8\x01\x00\x00\x00\xc3", 6);
