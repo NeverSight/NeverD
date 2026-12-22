@@ -266,6 +266,32 @@ TEST(MIPSObject, RejectsWrongTriplesAndUnsupportedInstructionSelectors) {
       Codegen().compile(F.Module, Arch::MIPS32, BinaryFormat::ELF).Success);
 }
 
+// No code generation keeps to the R5900's instructions, MIPS III without
+// its doubleword multiplies and divides, LL/SC and doubles, or to EABI's
+// calls, which pass floats apart from integers: neither the o32 code Clang
+// builds for the R5900 nor the console's EABI is compiled.
+TEST(MIPSObject, RefusesTheR5900AndEABIByName) {
+  EXPECT_FALSE(archCodegenSupported(Arch::MIPS64EABIEL));
+  ObjectFixture F;
+  for (auto ABI : {MIPSABI::O32, MIPSABI::EABI64}) {
+    MIPSImageMetadata Profile;
+    Profile.ABI = ABI;
+    Profile.HistoricalISA = 3;
+    Profile.ISARevision = 0;
+    Profile.R5900 = true;
+    const Arch Target = Profile.architecture(/*Little=*/true);
+    SCOPED_TRACE(getArchName(Target));
+    std::string Diagnostic;
+    const auto Emitted =
+        Codegen().compile(F.Module, Target, BinaryFormat::ELF, {},
+                          ObjectConsumer::PlatformLinker, &Profile, Diagnostic);
+    EXPECT_FALSE(Emitted.Success);
+    EXPECT_TRUE(Emitted.ObjectData.empty());
+    if (ABI == MIPSABI::O32)
+      EXPECT_NE(Diagnostic.find("R5900"), std::string::npos) << Diagnostic;
+  }
+}
+
 TEST(MIPSObject, InvalidFunctionFeaturesReturnDiagnosticsToTheCaller) {
   ObjectFixture F;
   MIPSImageMetadata Profile;
