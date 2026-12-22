@@ -1105,13 +1105,21 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
                   {"queueMs", turn.QueueMs}}))
         return;
     }
-    // Qt may withhold a 401/407 until the entire error body arrives. An
-    // expired preflight with no visible status is not permission to send
-    // the question. Keep it editable rather than guessing the outcome.
     if (!Cancelling && (PreflightExpired || PreflightTimer.isActive()) &&
         turn.TimedOutBeforeHeaders) {
-      rejectInput(turn.Error);
-      return;
+      // Only the optional summary clock ran out, not the configured
+      // request timeout. The unanswered DeepSeek chat can still take the
+      // normal deadline path below. next() must admit the original input
+      // and reserve the full answer; the summary stays unacknowledged.
+      const bool earlyDeadline =
+          PreflightExpired &&
+          PreflightTimer.interval() < Profile.TimeoutSeconds * 1000;
+      if (!earlyDeadline || !turn.Transient || turn.Rejected ||
+          !Profile.deepSeekFamily() || !AllowTextContinuation ||
+          BeforeHandoff || !PendingSteers.isEmpty()) {
+        rejectInput(turn.Error);
+        return;
+      }
     }
     if (PreflightExpired && !Cancelling && (turn.TimedOut || turn.Transient)) {
       recordPreflightCooldown(Profile, turn.RetryAfterSeconds);

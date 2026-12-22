@@ -2923,8 +2923,15 @@ and recovery from an actual input overflow take precedence.
 A hard provider failure such as HTTP 401 or 402 during automatic preflight
 pauses the queue. The unanswered question goes back to the composer for
 manual retry unless a newer draft, attachment or queued input takes priority.
-If the deadline expires before an HTTP status is available, Harness keeps
-the question for manual retry rather than assuming the server accepted it.
+For a DeepSeek-family plain chat, the shared optional preflight deadline
+can expire before the configured request timeout. If the summary is still
+waiting for headers at that earlier deadline, Harness can abandon the
+summary and answer with the original history under the same space checks
+as above. This does not send another summary, reset the chat clock or
+count the missing receipt as a successful compaction. A delayed server
+response can still be billable. This path does not apply to a model-window
+handoff or pending steering. A timeout before headers at the configured
+request limit, or on another model family, still leaves an editable draft.
 The `context_preflight_timeout` audit record distinguishes no visible HTTP
 status (`before_headers`), no model body yet (`before_text`) and an
 in-progress stream (`receiving_text`). It includes the shared deadline,
