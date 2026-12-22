@@ -78,6 +78,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds, measurement only. Keep hybrid Auto.** The 32 calibration turns yielded a zero budget. In the separate 256-turn experiment on `morph-dsv41flash-1214`, correct answers rose from 108/128 to 124/128. Across 124 complete pairs, P90 fell 55.52% and tokens fell 14.40%. All 32 selected turns passed the first check. No fallback ran, so these gains do not measure its benefit. Live base: `870579dfc8`. After integration the opening cost changed and the preflight rejected those receipts.
 
+**Sequential file reads (off by default).** [`--serial-read-study`](../tools/neverd-harness/README.md#serial-project-reads-in-hybrid-auto) replays ten earlier file turns offline before comparing hybrid Auto on new tasks. In read-only chat, an explicit request to use `read_project_file` lets the experimental arm offer just that tool, without lowering effort. A failed read restores discovery. Both arms must read dependencies in order and send each exact result with its call ID on the next model step. An extra search or a correct guess without evidence fails the strict score.
+
+**Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Over 256 attempts, correct replies changed from 105/128 to 115/128. On the 96 file pairs, complete evidence chains went from 92 to 96 and strict passes from 70 to 83. File P90: -11.78%; tokens: -40.92%. In 4 file pairs the baseline alone was correct. One text attempt lacked an answer and comparable usage. No automatic rollout.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

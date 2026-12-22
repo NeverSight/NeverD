@@ -201,6 +201,7 @@ private:
     qint64 CalculationCost = 0;
   };
   TurnProfile profileForTurn() const;
+  bool useSerialReadTrial() const;
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
@@ -312,6 +313,7 @@ private:
   enum class ToolBatch { None, Single, Multiple, Failed };
   ToolBatch LastBatch = ToolBatch::None;
   bool FileReadsOnly = true;
+  bool SerialReadTrial = false;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;

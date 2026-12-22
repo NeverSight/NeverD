@@ -255,7 +255,8 @@ bool NphTools::activate(QString &error) {
   return false;
 }
 QJsonArray NphTools::resolve(int step, QString &error,
-                             const QString &initialRequest) {
+                             const QString &initialRequest,
+                             bool projectFileOnly) {
   Set.release();
   Tokens.clear();
   Searchable.clear();
@@ -279,6 +280,10 @@ QJsonArray NphTools::resolve(int step, QString &error,
       continue;
     const auto name =
         Hub ? Hub->name(tool) : QString::fromStdString(tool.Tool.Id);
+    // Narrow the callable set, not just the model's copy of the schemas.
+    // No discovery or cached token can bypass this step's selection.
+    if (projectFileOnly && name != "read_project_file")
+      continue;
     if (Tokens.contains(name) || Searchable.contains(name)) {
       error = QCoreApplication::translate("neverd::harness::ToolCatalog",
                                           "Duplicate public tool name: %1")

@@ -47,12 +47,14 @@ public:
   void defer(const QString &name, QStringList aliases);
   void setAccess(ToolAccess access) { Access = access; }
   bool chatOnly() const { return Access == ToolAccess::ChatOnly; }
+  bool readOnly() const { return Access == ToolAccess::ReadOnly; }
   void setEager(bool value) { Eager = value; }
   bool concurrent(const QString &name) const {
     return Concurrent.contains(name);
   }
   bool activate(QString &error);
-  QJsonArray resolve(int step, QString &error, const QString &initialRequest);
+  QJsonArray resolve(int step, QString &error, const QString &initialRequest,
+                     bool projectFileOnly = false);
   void call(const ModelToolCall &call, Done done);
   void cancel(const QString &id);
   void cancel();

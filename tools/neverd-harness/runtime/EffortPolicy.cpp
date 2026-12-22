@@ -177,9 +177,7 @@ Intent promptIntent(QStringView prompt) {
 // The first decision for an explicit project read is already made. Use the
 // ordinary conversation level for that step, then score actual outcomes.
 // A quoted example or the mere presence of a file tool isn't a request.
-bool startsWithProjectRead(QStringView prompt, const QJsonArray &tools) {
-  if (tools.isEmpty())
-    return false;
+bool startsWithProjectRead(QStringView prompt) {
   static const QRegularExpression command(
       R"(^(?:(?:please\s+)?(?:first[, :]\s*)?(?:use|call)\s+|)"
       R"((?:please\s+)?read\s+\S+\s+(?:with|using)\s+|)"
@@ -187,10 +185,7 @@ bool startsWithProjectRead(QStringView prompt, const QJsonArray &tools) {
       R"(|^(?:[^"'“”`\r\n]*[.!?]\s+)?(?:with|using)\s+[`"']?read_project_file)"
       R"([`"']?,?\s+(?:read|open|load|inspect|start|follow|fetch)\b)",
       QRegularExpression::CaseInsensitiveOption);
-  return command.matchView(prompt.trimmed()).hasMatch() &&
-         std::any_of(tools.begin(), tools.end(), [](const auto &tool) {
-           return tool.toObject()["name"] == "read_project_file";
-         });
+  return command.matchView(prompt.trimmed()).hasMatch();
 }
 
 // The actual automatic ladder can be smaller than the provider's manual
@@ -435,9 +430,24 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   return choose(Task::Conversation, "chat");
 }
 
+bool HarnessLoop::useSerialReadTrial() const {
+  // Opt in per profile, not per file. Keep the ordinary Auto effort ladder
+  // and the normal registry whenever the user did not request a direct read.
+  return AllowTextContinuation && Tools.readOnly() && !TextOnlyTrial &&
+         !CalculationTrial && !System.isEmpty() && !Usage.TextOnlyHistory &&
+         Profile.ReasoningEffort.isEmpty() &&
+         scopedBudget(Profile, "NEVERD_HARNESS_EFFORT_BUDGET")["serialRead"] ==
+             true &&
+         startsWithProjectRead(Prompt);
+}
+
 bool HarnessLoop::startEffortJudge(TurnProfile &turn) {
-  if (!turn.Request.ReasoningEffort.isEmpty() &&
-      startsWithProjectRead(Prompt, VisibleTools)) {
+  if (!turn.Request.ReasoningEffort.isEmpty() && !VisibleTools.isEmpty() &&
+      startsWithProjectRead(Prompt) &&
+      std::any_of(VisibleTools.begin(), VisibleTools.end(),
+                  [](const auto &tool) {
+                    return tool.toObject()["name"] == "read_project_file";
+                  })) {
     turn.Reason = "read";
     return false;
   }
