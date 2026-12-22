@@ -189,6 +189,9 @@ TEST_F(BinaryDiffSDK, ByteOverlaysBindDataOnlyChangesAndReopenedReports) {
   ASSERT_FALSE(take(neverd_byte_patch_apply(A, &Patch)).empty())
       << take(neverd_last_error(A));
   const auto ChangedComparison = compare(A, B);
+  const auto Summary =
+      parsed(neverd_comparison_summary_json(ChangedComparison));
+  EXPECT_EQ(Summary.getAsObject()->getBoolean("same_snapshot"), false);
   const auto After = take(neverd_comparison_export_json(ChangedComparison));
   auto Changed = llvm::json::parse(After);
   ASSERT_TRUE(bool(Changed));
@@ -3680,6 +3683,8 @@ TEST_F(BinaryDiffSDK, TruncatedTailIsVisibleEvenWhenInputsAreIdentical) {
                    ->getBoolean("normalized_unchanged")
                    .value_or(true));
   auto Summary = parsed(neverd_comparison_summary_json(C));
+  // input() wrote two separate files. A shared path is not required.
+  EXPECT_EQ(Summary.getAsObject()->getBoolean("same_snapshot"), true);
   const auto *Counts = Summary.getAsObject()->getObject("counts");
   ASSERT_NE(Counts, nullptr);
   EXPECT_EQ(Counts->getInteger("changed"), 0);

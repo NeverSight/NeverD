@@ -88,6 +88,7 @@ private:
   void run(const QString &Restore = {});
   void update();
   void inventory();
+  void clearPair();
   void selectFunction(QString Which, QString Address);
   void showPage(const QJsonObject &Page);
   void edit(const QString &Kind);

@@ -534,6 +534,61 @@ private slots:
     QCOMPARE(Title->height(), Kinds->height());
     QCOMPARE(At(Tabs).y(), At(Search).y());
   }
+  void selfComparisonRetiresPreviousChangeEvidence() {
+    const auto A = Directory.filePath("self-original.bin");
+    const auto B = Directory.filePath("self-changed.bin");
+    // A changed constant followed by the same truncated instruction. The
+    // incomplete coverage should survive self-comparison, not the change.
+    QVERIFY(write(A, QByteArray::fromHex("b80700000083c0030f")));
+    QVERIFY(write(B, QByteArray::fromHex("b80900000083c0030f")));
+    ComparisonDialog View(TEST_COMPARISON_WORKER, A);
+    auto &Session = View.session();
+    View.show();
+    QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
+    auto *Secondary = View.findChild<QLineEdit *>("comparisonSecondary");
+    Secondary->setText(B);
+    for (const auto *Name : {"primaryLoader", "secondaryLoader"})
+      View.findChild<QComboBox *>(Name)->setCurrentIndex(1);
+    for (const auto *Name : {"primaryBase", "secondaryBase"})
+      View.findChild<QLineEdit *>(Name)->setText("0x1000");
+    auto *Start = View.findChild<QPushButton *>("comparisonStart");
+    auto *Functions = View.findChild<QTableView *>("comparisonFunctions");
+    auto *Evidence = View.findChild<QPlainTextEdit *>("comparisonEvidence");
+    auto *Summary = View.findChild<QLabel *>("comparisonSummary");
+    auto *Status = View.findChild<QLabel *>("comparisonStatus");
+    QTest::mouseClick(Start, Qt::LeftButton);
+    QTRY_COMPARE_WITH_TIMEOUT(Functions->model()->rowCount(), 1, Timeout);
+    QVERIFY(Summary->text().contains("1 changed"));
+    QVERIFY(!Status->text().contains("identical"));
+    Functions->setCurrentIndex(Functions->model()->index(0, 0));
+    QTRY_VERIFY_WITH_TIMEOUT(Evidence->toPlainText().contains("constants"),
+                             Timeout);
+    const auto Revision = Session.revision();
+    // A failed replacement must leave the displayed comparison intact.
+    const auto Previous = Evidence->toPlainText();
+    Secondary->setText(Directory.filePath("self-missing.bin"));
+    QTest::mouseClick(Start, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        !Session.busy() && !Session.operationMessage().isEmpty(), Timeout);
+    QCOMPARE(Session.revision(), Revision);
+    QCOMPARE(Evidence->toPlainText(), Previous);
+    Secondary->setText(A);
+    QVERIFY(Summary->text().contains("previous comparison"));
+    QTest::mouseClick(Start, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(Session.revision() != Revision, Timeout);
+    const auto Counts = Session.summary()["counts"].toObject();
+    QCOMPARE(Counts["changed"].toInt(), 0);
+    QCOMPARE(Counts["incomplete_without_observed_change"].toInt(), 1);
+    QVERIFY(Evidence->toPlainText().isEmpty());
+    QVERIFY(Summary->text().contains("0 changed"));
+    QVERIFY(Status->text().contains("identical"));
+    QTRY_COMPARE_WITH_TIMEOUT(Functions->model()->rowCount(), 1, Timeout);
+    Functions->setCurrentIndex(Functions->model()->index(0, 0));
+    QTRY_VERIFY_WITH_TIMEOUT(Evidence->toPlainText().contains("incomplete"),
+                             Timeout);
+    QVERIFY(Evidence->toPlainText().contains("Changes: none observed"));
+    QVERIFY(!Evidence->toPlainText().contains("constants"));
+  }
   void unresolvedReferencesStayDistinctFromObservedChanges() {
     const auto A = Directory.filePath("reference-before.bin");
     const auto B = Directory.filePath("reference-after.bin");

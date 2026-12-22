@@ -7989,8 +7989,16 @@ Coverage: %7</source>
         <translation>設定</translation>
     </message>
     <message>
+        <source>Showing the previous comparison. Choose Compare to use the new inputs.</source>
+        <translation>前回の比較結果を表示しています。新しい入力を使うには「比較」を選択してください。</translation>
+    </message>
+    <message>
         <source>Starting comparison worker…</source>
         <translation>比較ワーカーを起動中…</translation>
+    </message>
+    <message>
+        <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
+        <translation>バイナリの内容は同一です（SHA-256 が一致）。信頼度とカバレッジは分析に関する指標であり、ファイルの差異を示すものではありません。</translation>
     </message>
     <message>
         <source>Trace observed callers, callees and entry points of this function.</source>
@@ -8031,6 +8039,10 @@ Coverage: %7</source>
     <message>
         <source>no</source>
         <translation>いいえ</translation>
+    </message>
+    <message>
+        <source>none observed</source>
+        <translation>変更は検出されませんでした</translation>
     </message>
     <message>
         <source>not applicable</source>

@@ -8174,8 +8174,16 @@ Coverage: %7</source>
         <translation>الإعدادات</translation>
     </message>
     <message>
+        <source>Showing the previous comparison. Choose Compare to use the new inputs.</source>
+        <translation>تُعرض المقارنة السابقة. اختر «مقارنة» لاستخدام المدخلات الجديدة.</translation>
+    </message>
+    <message>
         <source>Starting comparison worker…</source>
         <translation>بدء عملية المقارنة…</translation>
+    </message>
+    <message>
+        <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
+        <translation>محتوى الملفين الثنائيين متطابق (تتطابق قيمتا SHA-256). تصف الثقة والتغطية التحليل ولا تدلان على اختلاف بين الملفين.</translation>
     </message>
     <message>
         <source>Trace observed callers, callees and entry points of this function.</source>
@@ -8216,6 +8224,10 @@ Coverage: %7</source>
     <message>
         <source>no</source>
         <translation>لا</translation>
+    </message>
+    <message>
+        <source>none observed</source>
+        <translation>لم تُلاحظ أي تغييرات</translation>
     </message>
     <message>
         <source>not applicable</source>

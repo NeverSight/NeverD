@@ -303,8 +303,12 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
         Path->setText(Selected);
     });
     connect(Path, &QLineEdit::textChanged, this, &ComparisonDialog::update);
+    connect(Bases[I], &QLineEdit::textChanged, this, &ComparisonDialog::update);
     connect(Loaders[I], &QComboBox::currentIndexChanged, this,
-            [this, I](int Index) { Bases[I]->setVisible(Index != 0); });
+            [this, I](int Index) {
+              Bases[I]->setVisible(Index != 0);
+              update();
+            });
   }
   Inputs->setColumnStretch(1, 1);
   Root->addLayout(Inputs);
@@ -762,7 +766,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Evidence->setReadOnly(true);
   Evidence->setFont(font());
   Evidence->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-  Evidence->setPlainText(tr("Matching evidence appears here."));
+  Evidence->setPlaceholderText(tr("Matching evidence appears here."));
   EvidenceLayout->addWidget(Evidence);
   Tabs->addTab(EvidencePane, icon("extensions_tasks"), tr("Evidence"));
   Source = new ComparisonSourceView(Session, Tabs);
@@ -864,13 +868,9 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   connect(&Session, &ComparisonSession::changed, this,
           &ComparisonDialog::update);
   connect(&Session, &ComparisonSession::mappingChanged, this, [this] {
-    DetailStopped = false;
     inventory();
-    PrimaryAddress.clear();
-    SecondaryAddress.clear();
-    Instructions->setQuery({});
-    PrimaryGraph->showFunction({});
-    SecondaryGraph->showFunction({});
+    clearPair();
+    Instructions->clear();
     FunctionTitle->setText(tr("Select a function to inspect its counterpart."));
   });
   connect(&Session, &ComparisonSession::failed, Status, &QLabel::setText);
@@ -1014,28 +1014,37 @@ void ComparisonDialog::update() {
     const auto Coverage = S["coverage"].toObject();
     const auto A = Coverage["primary"].toObject(),
                B = Coverage["secondary"].toObject();
+    const bool PendingInputs = !Compared.isEmpty() && inputs() != Compared;
     Summary->setText(
-        tr("%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / "
-           "%5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain")
-            .arg(Counts["matches"].toInt())
-            .arg(Counts["changed"].toInt())
-            .arg(A["ambiguous"].toInt() + B["ambiguous"].toInt())
-            .arg(A["unmatched"].toInt())
-            .arg(B["unmatched"].toInt())
-            .arg(A["incomplete"].toInt())
-            .arg(B["incomplete"].toInt())
-            .arg(Counts["uncertain_without_observed_change"].toInt()));
-    QString Text =
-        S["stale"].toBool()
-            ? tr("Inputs changed. Reload before continuing review.")
-        : DetailStopped
-            ? tr("Function difference stopped. Use Retry difference to "
-                 "recompute; no completed instruction comparison is shown.")
-        : S["state"] == QJsonValue("complete")
-            ? tr("Comparison complete. Scores are heuristic; inspect coverage "
-                 "and evidence.")
-            : tr("Computation stopped: %1. Partial results retained.")
-                  .arg(S["state"].toString());
+        PendingInputs
+            ? tr("Showing the previous comparison. Choose Compare to use the "
+                 "new inputs.")
+            : tr("%1 matched  ·  %2 changed  ·  %3 ambiguous  ·  %4 / "
+                 "%5 unmatched  ·  %6 / %7 incomplete  ·  %8 uncertain")
+                  .arg(Counts["matches"].toInt())
+                  .arg(Counts["changed"].toInt())
+                  .arg(A["ambiguous"].toInt() + B["ambiguous"].toInt())
+                  .arg(A["unmatched"].toInt())
+                  .arg(B["unmatched"].toInt())
+                  .arg(A["incomplete"].toInt())
+                  .arg(B["incomplete"].toInt())
+                  .arg(Counts["uncertain_without_observed_change"].toInt()));
+    QString Text;
+    if (S["stale"].toBool())
+      Text = tr("Inputs changed. Reload before continuing review.");
+    else if (DetailStopped)
+      Text = tr("Function difference stopped. Use Retry difference to "
+                "recompute; no completed instruction comparison is shown.");
+    else if (S["state"] != QJsonValue("complete"))
+      Text = tr("Computation stopped: %1. Partial results retained.")
+                 .arg(S["state"].toString());
+    else if (!PendingInputs && S["same_snapshot"].toBool() &&
+             Counts["changed"].toInt() == 0)
+      Text = tr("The binaries are identical (matching SHA-256). Confidence "
+                "and coverage describe the analysis, not file differences.");
+    else
+      Text = tr("Comparison complete. Scores are heuristic; inspect coverage "
+                "and evidence.");
     if (!A["discovery_complete"].toBool() || !B["discovery_complete"].toBool())
       Text += tr(" Function discovery is partial.");
     Status->setText(Text);
@@ -1064,14 +1073,20 @@ void ComparisonDialog::showImpact(const QString &Side, const QString &Address) {
   ImpactView->activateWindow();
   ImpactView->trace(Side, Address);
 }
+void ComparisonDialog::clearPair() {
+  DetailStopped = false;
+  PrimaryAddress.clear();
+  SecondaryAddress.clear();
+  Evidence->clear();
+  PrimaryGraph->showFunction({});
+  SecondaryGraph->showFunction({});
+}
 void ComparisonDialog::selectFunction(QString Which, QString Address) {
   if (Address.isEmpty() || Session.busy())
     return;
   SelectedSide = Which;
   const bool Refresh = DetailStopped;
-  DetailStopped = false;
-  PrimaryAddress.clear();
-  SecondaryAddress.clear();
+  clearPair();
   Source->setFunctions({}, {});
   FunctionTitle->setText(tr("Loading %1…").arg(Address));
   Instructions->setQuery(
@@ -1097,6 +1112,12 @@ void ComparisonDialog::showPage(const QJsonObject &Page) {
         FunctionTitle->text() +
         tr(" (difference %1)").arg(Page["state"].toString().replace('_', ' ')));
   const auto E = Page["evidence"].toObject();
+  auto ChangeText = changeList(E["changes"].toArray());
+  if (ChangeText.isEmpty())
+    ChangeText =
+        !Stopped && E["measured"].toBool() && !E["identity_only"].toBool()
+            ? tr("none observed")
+            : tr("not applicable");
   QString Text =
       E.isEmpty()
           ? tr("No accepted counterpart. Inspect ambiguity candidates or "
@@ -1110,7 +1131,7 @@ void ComparisonDialog::showPage(const QJsonObject &Page) {
                                            'f', 1) +
                                "%")
                 .arg(E["confidence"].toDouble() * 100, 0, 'f', 1)
-                .arg(changeList(E["changes"].toArray()))
+                .arg(ChangeText)
                 .arg(E["confirmed"].toBool() ? tr("yes") : tr("no"),
                      E["identity_only"].toBool()
                          ? tr("identity only; no bodies available")
