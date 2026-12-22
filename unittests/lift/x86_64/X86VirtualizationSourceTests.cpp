@@ -4779,6 +4779,27 @@ TEST(X86LinuxKernelSource,
   }
 }
 
+TEST(X86LinuxKernelSource, I386FoldedViewKeepsTheWideConstantArgument) {
+  // The call consumes EDX and the successor reads DL. Constant
+  // propagation must not turn the synchronized byte into the argument.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0xba, 0x45, 0x23, 0,    0, // mov edx,0x2345
+                  0xb8, 7,    0,    0,    0, // mov eax,7
+                  0xe8, 8,    0,    0,    0, // call consumer
+                  0x85, 0xc0, 0x74, 3,       // test eax,eax; jz ret
+                  0x0f, 0xb6, 0xc2, 0xc3,    // movzx eax,dl; ret
+                  0x01, 0xd0, 0xc3});        // add eax,edx; ret
+  I.Symbols.front().Size = 23;
+  I.addSymbol("consumer", Entry + 23, 3, true);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+    const auto &Args = F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 2u) << C.str();
+    EXPECT_EQ(Args[1].Size, 4u) << C.str();
+    EXPECT_EQ(Args[1].ConstVal, 0x2345u);
+  });
+}
+
 TEST(X86LinuxKernelSource, I386OmittedRestoredWordPrecedesStackArguments) {
   // The wide sibling exhausts the transitive read budget. The relay's
   // consumer reads ECX without modifying it. Its later CL use causes a

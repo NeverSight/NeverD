@@ -19179,6 +19179,11 @@ can reload its dispatch pointer from the bottom of the frame. Match
 the target load to the stack slot rather than comparing the values of
 two pointers, and keep separately pushed arguments.
 
+Constant folding can leave a synthetic low register copy immediately
+after a full x86 argument write. Recover the full constant from that
+same instruction, with matching low bits, not from a prior instruction.
+A real low-byte write remains a separate definition.
+
 For i386 module queries, follow the method table and its receiver back
 to the same incoming SFP bus, network device or PHY. The descriptor and
 any buffer or extended acknowledgement must reach the method unchanged.
