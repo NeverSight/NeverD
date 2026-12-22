@@ -13,7 +13,9 @@
 #include "ResearchRuntime.h"
 #include "project/ProjectStore.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QTimer>
@@ -31,6 +33,36 @@ void note(QJsonObject &entry, const QString &key, const QString &text) {
   entry[key] = text.left(kExpertNoteCharacters);
   if (text.size() > kExpertNoteCharacters)
     entry["truncated"] = true;
+}
+// Persisted state is only a report. In particular, an old or incomplete
+// record must never appear as a verified delivery in the desktop or tools.
+bool validReceipt(const QJsonObject &item) {
+  const auto status = item["status"].toString();
+  const bool live = status == "queued" || status == "working" ||
+                    status == "checking" || status == "retrying" ||
+                    status == "publishing";
+  if ((!live && status != "passed" && status != "succeeded" &&
+       status != "exhausted" && status != "blocked" && status != "failed" &&
+       status != "interrupted" && status != "cancelled") ||
+      item["background"] != true || item["active"] != live ||
+      QUuid(item["job_id"].toString()).isNull() ||
+      item["attempt"].toInteger(-1) < 0)
+    return false;
+  if (!item.contains("target"))
+    return !item.contains("accepted") && status != "passed" &&
+           status != "checking" && status != "retrying" &&
+           status != "publishing";
+  if (item["target"].toString().isEmpty() ||
+      !ProjectStore::validHash(item["script_sha256"]) ||
+      item["accepted"] != (status == "passed") || status == "succeeded")
+    return false;
+  if (status != "passed" && status != "publishing")
+    return true;
+  const auto check = item["check"].toObject();
+  return check["exit_code"] == 0 && !check.contains("error") &&
+         ProjectStore::validHash(check["candidate_sha256"]) &&
+         !QUuid(item["run_id"].toString()).isNull() &&
+         check["run_id"] == item["run_id"];
 }
 } // namespace
 
@@ -60,8 +92,7 @@ bool ResearchRuntime::openConversation(const Project &project,
       auto item = value.toObject();
       const auto name = item["task_name"].toString();
       if (!ProjectStore::validSubagentName(name) || names.contains(name) ||
-          QUuid(item["job_id"].toString()).isNull() ||
-          !item["active"].isBool() || !item["status"].isString()) {
+          !validReceipt(item)) {
         error = "Invalid expert receipt.";
         return false;
       }
@@ -69,6 +100,9 @@ bool ResearchRuntime::openConversation(const Project &project,
       // No saved record is authority to spend tokens or execute a script.
       // Only a new, explicit follow-up may start another turn.
       if (item["active"].toBool()) {
+        if (item["status"] == "publishing")
+          item["issue"] = "Publication unconfirmed. Check the file against the "
+                          "recorded digest before retrying.";
         item["active"] = false;
         item["status"] = "interrupted";
       }
@@ -181,7 +215,9 @@ public:
     Worker.Budget = std::make_shared<RunBudget>();
     connect(&Worker, &ResearchRuntime::artifactsChanged, &owner,
             &ResearchRuntime::artifactsChanged);
+    Total.start();
     Entry = {{"task_name", Work.Name},
+             {"started_at_ms", QDateTime::currentMSecsSinceEpoch()},
              {"job_id", QUuid::createUuid().toString(QUuid::WithoutBraces)},
              {"background", true},
              {"active", true},
@@ -225,6 +261,10 @@ public:
 
   void start() {
     QString error;
+    // The target or script can change while queued behind a peer. Do not
+    // spend a model request on stale input, even for a rework attempt.
+    if (Worker.Delivery && !Worker.Delivery->unchanged(error))
+      return finish("blocked", error);
     if (!Worker.prepareSubtask(Work, error) || !Worker.openRun(error))
       return finish("failed", error);
     setScope();
@@ -241,10 +281,10 @@ public:
             [this, loop](const QString &text, const QString &issue,
                          bool cancelled) {
               Worker.Running = false;
-              if (Stopped || cancelled)
-                return finish("cancelled");
               Entry["tokens"] = Worker.Budget->Tokens;
               Entry["estimated"] = Worker.Budget->Estimated;
+              if (Stopped || cancelled)
+                return finish("cancelled");
               if (!issue.isEmpty() || loop->status() != "succeeded")
                 return finish(Worker.Budget->LimitReached ? "exhausted"
                                                           : "failed",
@@ -276,6 +316,7 @@ public:
   bool Stopped = false;
 
 private:
+  QElapsedTimer Total;
   builtin::Cancel CancelCheck;
 
   void check(const QString &answer) {
@@ -304,8 +345,6 @@ private:
       return finish("failed", error);
     if (Stopped || result.value("cancelled").toBool())
       return finish("cancelled");
-    if (result.contains("error"))
-      return finish("blocked", result["error"].toString());
     // The receipt and the next prompt carry diagnostics, never an unbounded
     // stdout stream or a new role. The full bounded result is in the audit.
     for (const auto *key : {"stdout", "stderr"}) {
@@ -313,6 +352,8 @@ private:
       note(result, key, text);
     }
     Entry["check"] = result;
+    if (result.contains("error"))
+      return finish("blocked", result["error"].toString());
     if (result.value("exit_code") == 0) {
       // A model answer (including submit_result) never takes this edge.
       // Save the candidate's digest before committing. An interrupted intent
@@ -350,6 +391,7 @@ private:
   void finish(const QString &state, const QString &issue = {}) {
     Entry["active"] = false;
     Entry["status"] = state;
+    Entry["elapsed_ms"] = Total.elapsed();
     note(Entry, "issue", issue);
     Worker.AuditFile.close();
     QString error;
@@ -357,6 +399,12 @@ private:
       // A failed durable write must not leave a "working" row for a job
       // that no longer exists, nor promise delivery.
       Entry["status"] = "failed";
+      if (Entry.value("accepted").toBool()) {
+        Entry["accepted"] = false;
+        error = "Output committed but the receipt could not be saved. Verify "
+                "the file before retrying. " +
+                error;
+      }
       note(Entry, "issue", error);
       for (auto item : Owner.ExpertInbox)
         if (item.toObject()["job_id"] == Entry["job_id"])

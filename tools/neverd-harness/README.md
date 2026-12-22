@@ -2095,8 +2095,9 @@ In standalone main or side chat, enter **`/experts`**. Use Full access,
 at least two agents and delegation depth one or greater. Select **New
 assignment** if there are existing jobs. Enter the expert name, assignment,
 project-relative UTF-8 output and absolute path of a **trusted local checker**.
-Choose **Start expert** for direct dispatch. A new direct expert receives the
-chat's completed public text as history. Reusing a name resumes the saved
+Choose **Start expert** for direct dispatch, even during an ordinary foreground
+turn. A new direct expert receives only the chat's completed public text as
+history, not the active turn. Reusing a name resumes the saved
 expert; the next task does not import intervening parent turns. Alternatively,
 choose **Wait for the next delegation to this name instead** while idle and
 arm a single check. Ask the model to delegate to that exact name. The matching
@@ -2121,6 +2122,7 @@ guards against cancelling a later run with the same name. An ordinary
   The destination's parent must already exist. Choose a separate file,
   not a link, analysis input, checker, Git metadata or Harness state.
   Scripts and text files must fit the 256 KiB preview limit and contain no NUL.
+  A complete replacement must fit one tool argument (65,536 characters).
 - A missing submission or nonzero exit returns the failure to the **same**
   expert with its own history, brief and remaining token budget. A model's
   success claim never passes a check. `--attempts 0` (default) retries until

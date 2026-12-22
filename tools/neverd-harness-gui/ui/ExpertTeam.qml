@@ -16,11 +16,18 @@ ActionButton {
     readonly property var limits: backend?.expertLimits ?? ({})
     readonly property var live: jobs.filter(job => job.active)
     readonly property var latest: live[0] ?? jobs[0]
+    property double now: Date.now()
+    Timer {
+        interval: 1000; repeat: true; triggeredOnStart: true
+        running: team.visible && team.live.length > 0
+        onTriggered: team.now = Date.now()
+    }
     readonly property var command: ({key: "experts", icon: "graph",
                                     label: qsTr("Expert team"), run: () => team.openTeam()})
     readonly property bool available: !!chat && !!projectId && backend?.toolAccess === "full"
         && backend?.modelSettings?.maxAgents > 1 && backend?.modelSettings?.maxDepth > 0
-        && !chat.running && !chat.pendingInputs?.length && (side || backend?.goal?.status !== "active")
+        && (!chat.running || !arm.checked) && !chat.pendingInputs?.length
+        && (side || backend?.goal?.status !== "active")
     objectName: side ? "sideExpertTeam" : "expertTeam"
     visible: jobs.length > 0
     glyph: latest?.status === "passed" ? "check" : "graph"
@@ -60,8 +67,12 @@ ActionButton {
     function caption(job) {
         let label = job.task_name + " · " + status(job)
         if (job.target && job.attempt)
-            label += " · " + qsTr("Attempt %1").arg(job.attempt)
-                     + (job.attempt_limit ? "/" + job.attempt_limit : "")
+            label += " · " + qsTr("Attempt %1").arg(job.attempt
+                     + (job.attempt_limit ? "/" + job.attempt_limit : ""))
+        if (job.active && job.started_at_ms)
+            label += " · " + Theme.duration(Math.max(0, now - job.started_at_ms))
+        else if (job.elapsed_ms !== undefined)
+            label += " · " + Theme.duration(job.elapsed_ms)
         return label
     }
     function details(job) {
@@ -135,6 +146,7 @@ ActionButton {
         onClosed: {
             task.clear()
             script.clear()
+            arm.checked = false
         }
         modal: true
         width: Math.min(660, (parent?.width ?? 660) - 40)

@@ -104,8 +104,8 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
   if (!project || (side && !chat) || Access != ToolAccess::Full ||
       !WorkbenchAttachment.isEmpty() || WritingProjects.contains(ActiveId) ||
       Profile.MaxAgents < 2 || Profile.MaxDepth < 1 || HeadlessOutputSchema ||
-      (side ? chat->running() || !chat->pendingInputs().isEmpty()
-            : running() || !pendingInputs().isEmpty() ||
+      (side ? !chat->pendingInputs().isEmpty()
+            : !pendingInputs().isEmpty() ||
                   Goals.value(activeSession()).Status == "active"))
     return false;
   const auto session = side ? chat->id() : activeSession().Id;
@@ -113,6 +113,10 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
   if (spec["projectId"] != project->Id || spec["sessionId"] != session)
     return false;
   auto *runtime = chat ? chat->chatRuntime() : ensureRuntime(activeSession());
+  // A direct assignment has a separate run and no authority in the active
+  // turn. Never add an approval to a model request already on the wire.
+  if (runtime->running() && (!direct || !runtime->acceptsExpert()))
+    return false;
   QString key, error;
   if (runtime->openConversation(*project, session, error)) {
     if (direct) {

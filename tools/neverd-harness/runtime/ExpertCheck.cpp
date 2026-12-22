@@ -199,7 +199,8 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
   const QDir dir(QDir(ProjectStore::stateDirectory(Directory))
                      .filePath("runs/" + runId + "/delivery"));
   Stage = dir.filePath(QFileInfo(Target).fileName());
-  if (!QDir().mkpath(dir.path()) || !createFile(Stage, Candidate, error)) {
+  if (!QDir().mkpath(dir.path()) || dir.canonicalPath() != dir.absolutePath() ||
+      !createFile(Stage, Candidate, error)) {
     done({{"error", "Cannot stage the candidate: " + error}});
     return {};
   }
@@ -209,11 +210,17 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
       owner, Directory, argv, TimeoutMs,
       [this, done = std::move(done)](QJsonObject result) {
         result["candidate_sha256"] = QString::fromLatin1(digest(Candidate));
+        // A rejection is actionable only if it concerns this candidate
+        // and the approved input files are still current.
+        QString error;
+        if (!result.contains("error") && result.value("exit_code") != 0 &&
+            !verifyStage(error))
+          result["error"] = error;
         done(std::move(result));
       });
 }
 
-bool ExpertCheck::publish(QString &error) {
+bool ExpertCheck::verifyStage(QString &error) const {
   QByteArray checked;
   if (!readLocal(Stage, checked, error) || !unchanged(error))
     return false;
@@ -221,6 +228,12 @@ bool ExpertCheck::publish(QString &error) {
     error = "The checker changed the candidate.";
     return false;
   }
+  return true;
+}
+
+bool ExpertCheck::publish(QString &error) {
+  if (!verifyStage(error))
+    return false;
   if (Existed) {
     const auto before =
         QFileInfo(Stage).dir().absoluteFilePath("../before.txt");
@@ -229,7 +242,7 @@ bool ExpertCheck::publish(QString &error) {
   }
   QSaveFile file(QDir(Directory).filePath(Target));
   if (!file.open(QIODevice::WriteOnly) ||
-      file.write(checked) != checked.size() || !file.commit()) {
+      file.write(Candidate) != Candidate.size() || !file.commit()) {
     error = file.errorString();
     return false;
   }

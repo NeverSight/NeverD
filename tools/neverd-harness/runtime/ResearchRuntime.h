@@ -97,6 +97,9 @@ public:
   bool openConversation(const Project &project, const QString &session,
                         QString &error);
   bool hasExperts() const { return !Experts.isEmpty(); }
+  bool acceptsExpert() const {
+    return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
+  }
   bool armExpertCheck(const Project &project, const QJsonObject &settings,
                       QString &error);
   bool startExpert(const Project &project, const ModelProfile &profile,

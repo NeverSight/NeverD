@@ -23,7 +23,7 @@ public:
   static std::shared_ptr<ExpertCheck>
   approve(const Project &project, const QJsonObject &settings, QString &error);
   const QString &id() const { return Id; }
-  const QString &target() const { return Target; }
+  bool unchanged(QString &error) const;
   int attempts() const { return Attempts; }
   qint64 tokenBudget() const { return TokenBudget; }
   QJsonObject description() const;
@@ -35,7 +35,7 @@ public:
   bool publish(QString &error);
 
 private:
-  bool unchanged(QString &error) const;
+  bool verifyStage(QString &error) const;
   QString Id, Directory, Target, Script, Stage;
   QJsonArray Command;
   QByteArray ScriptHash, Original, Candidate;

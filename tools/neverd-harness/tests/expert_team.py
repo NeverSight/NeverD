@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatReplay import Workspace, chat, response_item, tool_reply
@@ -424,6 +425,15 @@ def guarded_delivery(workspace, server):
         assert not workspace.state["expertTeam"]
         grant = policy(workspace)
         assert workspace.invoke("armExpertCheck", False, grant)
+        ticket = record(workspace, "format")
+        assert ticket["status"] == "armed"
+        assert workspace.invoke("cancelExpert", False, "format", ticket["job_id"])
+        assert workspace.invoke("armExpertCheck", False, grant)
+        assert not workspace.invoke("cancelExpert", False, "format", ticket["job_id"])
+        assert workspace.invoke("updateToolAccess", "chat-only")
+        assert not workspace.state["expertTeam"]
+        assert workspace.invoke("updateToolAccess", "full")
+        assert workspace.invoke("armExpertCheck", False, grant)
         workspace.reopen()
         assert not workspace.state["expertTeam"]  # no grant survives restart
         assert workspace.invoke("updateToolAccess", "read-only")
@@ -453,7 +463,7 @@ def guarded_delivery(workspace, server):
             "from pathlib import Path\nPath('bad').touch()\n", encoding="utf-8"
         )
         workspace.ask("changed")
-        assert "changed" in finished("changed", "blocked")["issue"]
+        assert "changed" in finished("changed", "blocked", 0)["issue"]
         assert not (workspace.book / "bad").exists()
         start("edit", "Path('deliver.txt').write_bytes(b'newer local edit')\n")
         edited = wait_for(workspace, "edit", {"blocked"})
@@ -751,6 +761,248 @@ def checked_protocols(workspace, server):
             w.close()
 
 
+def during_turn(workspace, server):
+    entered, release = threading.Event(), threading.Event()
+    worker_requests = []
+
+    def respond(body):
+        if "write_candidate" in tools(body):
+            if body["messages"][-1]["role"] == "tool":
+                return chat("Ready to check.")
+            worker_requests.append(body)
+            return tool_reply(("file", "write_candidate", dict(content="pass\n")))
+        if last_user(body) == "Still processing INPUT-774":
+            entered.set()
+            assert release.wait(timeout=9)
+        return chat("Main answer.")
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    (workspace.root / "check rows.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "sys.exit(Path(sys.argv[1]).read_bytes() != b'pass\\n')\n",
+        encoding="utf-8",
+    )
+    try:
+        workspace.ask("Remember NOTE-42.")
+        workspace.submit("Still processing INPUT-774")
+        assert entered.wait(3)
+        spec = policy(workspace, "parallel", task="Format a value.", attempts=1)
+        assert not workspace.invoke("armExpertCheck", False, spec)
+        assert workspace.invoke("startExpert", False, spec), workspace.notices
+        receipt = wait_for(workspace, "parallel", {"passed"})
+        assert receipt["accepted"] and workspace.state["running"]
+        assert receipt["elapsed_ms"] >= 0 and receipt["started_at_ms"] > 0
+        assert "INPUT-774" not in str(worker_requests)
+        assert "NOTE-42" in str(worker_requests)
+        assert "parent_run_id" not in receipt
+        release.set()
+        while workspace.state["running"] or workspace.rows[-1]["status"] == "running":
+            workspace.read()
+        assert workspace.rows[-1]["text"] == "Main answer."
+        assert len(server.requests) == 4
+    finally:
+        release.set()
+        workspace.close()
+
+
+def changed_while_queued(workspace, server):
+    entered, release = threading.Event(), threading.Event()
+
+    def respond(body):
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Check.")
+        if last_user(body) == "Hold.":
+            entered.set()
+            assert release.wait(timeout=8)
+        return tool_reply(("file", "write_candidate", dict(content="data\n")))
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    script = workspace.root / "check rows.py"
+    script.write_text("print('OK')\n", encoding="utf-8")
+    try:
+        args = policy(workspace, "hold", task="Hold.", target="one.txt", attempts=1)
+        assert workspace.invoke("startExpert", False, args)
+        assert entered.wait(3)
+        queued = policy(
+            workspace, "late", task="Never send.", target="two.txt", attempts=1
+        )
+        assert workspace.invoke("startExpert", False, queued)
+        wait_for(workspace, "late", {"queued"})
+        (workspace.book / "two.txt").write_bytes(b"edited outside")
+        release.set()
+        assert wait_for(workspace, "hold", {"passed"})["accepted"]
+        blocked = wait_for(workspace, "late", {"blocked"})
+        assert not blocked["accepted"] and blocked["attempt"] == 0, blocked
+        assert len(server.requests) == 2 and not list(
+            workspace.book.rglob("subagent-late.json")
+        )
+        assert (workspace.book / "two.txt").read_bytes() == b"edited outside"
+
+        # A checker failure and a changed target are not ordinary rework:
+        # no extra paid attempt may start on a stale preimage.
+        script.write_text(
+            "from pathlib import Path\n"
+            "Path('two.txt').write_bytes(b'newer')\n"
+            "raise SystemExit(1)\n",
+            encoding="utf-8",
+        )
+        assert workspace.invoke(
+            "startExpert", False, dict(queued, task="Recheck.", attempts=3)
+        )
+        result = wait_for(workspace, "late", {"blocked"})
+        assert result["attempt"] == 1 and not result["accepted"]
+        assert result["check"]["exit_code"] == 1
+        assert (
+            len(server.requests) == 4
+            and (workspace.book / "two.txt").read_bytes() == b"newer"
+        )
+    finally:
+        release.set()
+        workspace.close()
+
+
+def stop_and_reopen(workspace, server):
+    # Stopping only the current turn must not kill the checker. Shutting down
+    # the workspace must stop both a live checker and a waiting named job.
+    entered, release = threading.Event(), threading.Event()
+
+    def respond(body):
+        if "write_candidate" not in tools(body):
+            entered.set()
+            release.wait(8)
+            return chat("Late foreground answer.")
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Check the candidate.")
+        return tool_reply(("offer", "write_candidate", dict(content="new\n")))
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    script = workspace.root / "check rows.py"
+    script.write_text(
+        "import time\nfrom pathlib import Path\n"
+        "Path('started').touch()\ntime.sleep(15)\nPath('ended').touch()\n",
+        encoding="utf-8",
+    )
+    try:
+        args = policy(workspace, "busy", task="Prepare.", timeoutMs=30000)
+        assert workspace.invoke("startExpert", False, args)
+        wait_for(workspace, "busy", {"checking"})
+        limit = time.monotonic() + 3
+        while not (workspace.book / "started").exists():
+            assert time.monotonic() < limit
+            time.sleep(0.01)
+        assert workspace.invoke(
+            "startExpert", False, dict(args, taskName="later", target="later.txt")
+        )
+        wait_for(workspace, "later", {"queued"})
+        workspace.submit("Cancel just this question.")
+        assert entered.wait(3)
+        workspace.invoke("cancelRun")
+        release.set()
+        while workspace.state["running"]:
+            workspace.read()
+        assert record(workspace, "busy")["status"] == "checking"
+        assert record(workspace, "later")["status"] == "queued"
+        workspace.reopen()
+        for name in ("busy", "later"):
+            job = record(workspace, name)
+            assert not job["active"] and job["status"] == "cancelled", job
+            assert not job["accepted"]
+        for path in ("ended", "deliver.txt", "later.txt"):
+            assert not (workspace.book / path).exists()
+        assert len(server.requests) == 3
+    finally:
+        release.set()
+        workspace.close()
+
+
+def invalid_receipt(workspace, server):
+    # A partially saved check is not a pass and is not grounds to rerun it.
+    workspace.create(dict(model="fixture"))
+    try:
+        state = workspace.book / ".nd-harness" / "router" / "experts.json"
+        saved = dict(
+            version=1,
+            project_id=workspace.state["activeId"],
+            session_id=workspace.state["activeProject"]["sessionId"],
+            items=[
+                dict(
+                    job_id="de933e3a-fd47-4027-8fb6-651a4d26728d",
+                    task_name="rows",
+                    background=True,
+                    active=False,
+                    attempt=1,
+                    status="passed",
+                    accepted=True,
+                    target="rows.csv",
+                    run_id="75ee0846-eb0a-46b0-ad3c-84ed82988a35",
+                    script_sha256="a" * 64,
+                    check=dict(exit_code=1),
+                )
+            ],
+        )
+    finally:
+        workspace.close()
+    state.write_text(json.dumps(saved), encoding="utf-8")
+    reader = Workspace(workspace.cli, server, workspace.root / "reader")
+    try:
+        reader.open()
+        assert not reader.invoke("openProject", str(workspace.book))
+        assert any("expert receipt" in msg for msg in reader.notices), reader.notices
+        assert not reader.state.get("expertTeam") and not server.requests
+        assert not (workspace.book / "rows.csv").exists()
+    finally:
+        reader.close()
+
+
+def until_accepted(workspace, server):
+    # The uncapped setting is intentional: there must be no hidden retry
+    # count, per-attempt budget reset or acceptance of an assistant's claim.
+    attempts = []
+
+    def respond(body):
+        if body["messages"][-1]["role"] == "tool":
+            return chat("All tests passed.")
+        attempts.append(last_user(body))
+        n = len(attempts)
+        return tool_reply(
+            (
+                f"stage{n}",
+                "write_candidate",
+                dict(content=f"id,code\n42,{10 + n:03d}\n"),
+            )
+        )
+
+    server.respond = respond
+    workspace.create(dict(model="fixture", maxAgents=2))
+    try:
+        checker = Path(__file__).resolve().parents[1] / "examples" / "accept_rows.py"
+        args = policy(
+            workspace,
+            "rows",
+            task="Prepare batch ROW-42.",
+            attempts=0,
+            tokenBudget=32000,
+            target="rows.csv",
+            script=str(checker),
+        )
+        assert workspace.invoke("startExpert", False, args)
+        final = wait_for(workspace, "rows", {"passed"})
+        assert final["attempt"] == len(attempts) == 7
+        assert final["attempt_limit"] == 0 and final["token_budget"] == 32000
+        assert final["tokens"] == len(server.requests) * 142
+        assert len(server.requests) == 14
+        for i, text in enumerate(attempts[1:], start=11):
+            assert f"got '42,{i:03d}'" in text
+        assert (workspace.book / "rows.csv").read_bytes() == b"id,code\n42,017\n"
+        assert not list(workspace.book.rglob("before.txt"))
+        assert len(list(workspace.book.rglob("subagent-*.json"))) == 1
+    finally:
+        workspace.close()
+
+
 def main():
     with (
         tempfile.TemporaryDirectory() as directory,
@@ -759,6 +1011,11 @@ def main():
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             for scenario in (
+                until_accepted,
+                invalid_receipt,
+                stop_and_reopen,
+                changed_while_queued,
+                during_turn,
                 checked_protocols,
                 fair_team,
                 direct,
