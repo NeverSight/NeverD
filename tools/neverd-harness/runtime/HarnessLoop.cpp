@@ -213,6 +213,28 @@ std::optional<DecimalRun> decimalRun(QStringView prompt, QStringView draft) {
   return DecimalRun{field, *end, step, draft.size(), closing, afterEnd};
 }
 
+// Select two unchanged spans of an already checked, consecutive suffix.
+// The field and its following separator must both still be private. Neither
+// a partly published field nor the final bound is eligible. Compare exact
+// spellings, not parsed numbers (signs, padding and extra controls fail).
+QString omitPrivateField(QStringView suffix, QStringView field,
+                         bool atBoundary) {
+  if (field.isEmpty())
+    return {};
+  for (qsizetype start = 0; start < suffix.size();) {
+    const auto end = suffix.indexOf(u' ', start);
+    if (end < 0)
+      break;
+    if ((start || atBoundary) && suffix.sliced(start, end - start) == field) {
+      auto selected = suffix.first(start).toString();
+      selected += suffix.sliced(end + 1);
+      return selected;
+    }
+    start = end + 1;
+  }
+  return {};
+}
+
 // A generated decimal row has no source cursor. Only a uniform draft can
 // establish its separator. Compare the actual join and following fields;
 // never trim or rewrite whitespace in the public answer.
@@ -1576,7 +1598,8 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     const QStringView raw(StreamedText);
     // A source selection must be the entire completed response. Never
     // stream a partial, stale, clipped or mixed control frame as text.
-    if (raw.contains(kExceptionPrefix) || kExceptionPrefix.startsWith(raw))
+    if (!ExceptionChoice.OmitField.isEmpty() ||
+        raw.contains(kExceptionPrefix) || kExceptionPrefix.startsWith(raw))
       return;
     if (DecimalLine) {
       for (auto control : {kVerbatimPrefix, kOmitPrefix, kKeepPrefix})
@@ -1627,7 +1650,27 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
       if (conflictsWithFieldSpacing(ContinuationPrefix, suffix,
                                     final->OutputLimited))
         return;
-      if (run && !run->accepts(suffix, final->OutputLimited)) {
+      const bool accepted = !run || run->accepts(suffix, final->OutputLimited);
+      // An intact run proves spacing and order, not that every field was
+      // requested. A worded instruction can exclude a value without a third
+      // decimal literal. Hold the suffix and ask about the instruction alone
+      // on the existing boundary retry. A bare pair of bounds needs no vote.
+      if (run && accepted && !RetryingBoundary && !final->OutputLimited &&
+          final->TextOnly && final->Text == raw && final->Error.isEmpty() &&
+          run->Closing.isEmpty() && !run->AfterEnd && !suffix.isEmpty() &&
+          std::ranges::all_of(
+              suffix,
+              [](QChar c) { return c == u' ' || (c >= u'0' && c <= u'9'); }) &&
+          std::ranges::any_of(QStringView(Prompt),
+                              [](QChar c) { return c.isLetter(); })) {
+        ExceptionChoice = {suffix.toString(),
+                           {},
+                           {},
+                           boundaryMarker(kKeepPrefix),
+                           boundaryMarker(kOmitPrefix)};
+        return;
+      }
+      if (!accepted) {
         // The model can choose this exact, private candidate only on the
         // existing boundary retry. Do not accept mixed, partial or stale
         // replies, or give a receipt for an early stop or a duplicate.
@@ -1641,9 +1684,11 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
             // every field through the bound, never across a numeric gap.
             literalEnd = marked && !missing.Label.isEmpty();
             if (!literalEnd)
-              ExceptionChoice = {suffix.toString(), missing.Number,
+              ExceptionChoice = {suffix.toString(),
+                                 missing.Number,
                                  missing.Label,
-                                 boundaryMarker(kExceptionPrefix)};
+                                 boundaryMarker(kExceptionPrefix),
+                                 {}};
           }
         }
         // The existing literal-repeat contract needs a disputed echo
@@ -2006,7 +2051,23 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (AlternateMarker.isEmpty())
         AlternateMarker = boundaryMarker(u"[join-");
       JoinMarker = AlternateMarker;
-      if (!ExceptionChoice.PossibleEnding.isEmpty()) {
+      if (!ExceptionChoice.OmitField.isEmpty()) {
+        // Do not prime the decision with either the draft or a proposed
+        // exception. Even an exact echo is not an instruction receipt.
+        input.removeLast();
+        input.append(ProviderCodec::message(
+            "user", "Do not generate the list. Read the original user request "
+                    "only. Does it explicitly exclude one integer inside the "
+                    "range? Interpret number words in the user's language. "
+                    "If yes, reply ONLY with " +
+                        ExceptionChoice.OmitField +
+                        " immediately followed by the excluded integer in "
+                        "ASCII digits. If no integer is excluded, reply ONLY "
+                        "with " +
+                        ExceptionChoice.Receipt +
+                        ". If unclear or multiple, reply ?. No spaces or "
+                        "explanation."));
+      } else if (!ExceptionChoice.PossibleEnding.isEmpty()) {
         // The complete numeric suffix is held locally. Only ask about
         // the ending, not for another generation of the same numbers.
         input.append(ProviderCodec::message(
@@ -2430,6 +2491,11 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     QString selected;
     if (turn.Text == choice.Receipt) {
       selected = choice.Suffix;
+    } else if (!choice.OmitField.isEmpty() &&
+               turn.Text.startsWith(choice.OmitField)) {
+      selected = omitPrivateField(
+          choice.Suffix, QStringView(turn.Text).sliced(choice.OmitField.size()),
+          ContinuationPrefix.endsWith(u' '));
     } else if (!choice.PossibleEnding.isEmpty() && !JoinMarker.isEmpty() &&
                turn.Text.startsWith(JoinMarker)) {
       const auto rest = QStringView(turn.Text).sliced(JoinMarker.size());
@@ -2445,8 +2511,11 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     }
     if (!selected.isEmpty()) {
       StreamedText = std::move(selected);
-      if (!audit({{"kind", "continuation_exception_selected"},
-                  {"characters", StreamedText.size()}}))
+      const auto kind =
+          choice.OmitField.isEmpty()    ? "continuation_exception_selected"
+          : turn.Text == choice.Receipt ? "continuation_range_kept"
+                                        : "continuation_field_omitted";
+      if (!audit({{"kind", kind}, {"characters", StreamedText.size()}}))
         return false;
       MatchingLength = 0;
       emit textDelta(StreamedText);

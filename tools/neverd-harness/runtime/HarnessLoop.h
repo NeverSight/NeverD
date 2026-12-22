@@ -336,6 +336,8 @@ private:
   QString BoundaryCursor, DisputedSuffix, SourceMarker;
   struct {
     QString Suffix, MissingNumber, PossibleEnding, Receipt;
+    // Only a complete, still private run offers this second selector.
+    QString OmitField;
   } ExceptionChoice;
   struct {
     qsizetype Space = -1;

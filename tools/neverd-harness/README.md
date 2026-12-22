@@ -2562,9 +2562,13 @@ draft. The cooldown belongs to the model that returned it. While a
 separate advisor is cooling down, a new ambiguous question uses the local
 fallback instead of waiting for that advisor or paying a substitute judge.
 Reopening a suspended wait does not send anything. Cancellation,
-expiry, explicit refusal, authentication or payment failure and a timeout
-before headers do not trigger an answer. Neither tool rounds nor answer
-retries start another check. Tool outcomes can
+expiry of the chat, explicit refusal, authentication or payment failure
+still stop the turn. For DeepSeek, a timeout of the optional classifier
+alone, even before response headers, uses local fallback for the first
+answer. The check remains in the request count; its receipt records the
+timeout stage and duration. There is no second classification, new chat
+deadline or extra answer retry. Other routes still stop on a timeout
+before headers. Neither tool rounds nor answer retries start another check. Tool outcomes can
 still change the level. The `effort_judge_request` and
 `effort_judge_response` events record metadata, not the classifier prompt
 or free-form output.
@@ -3548,6 +3552,18 @@ Short or irregular drafts, quoted source rows and ambiguous bounds do
 not establish such a run. Harness never fills in missing numbers. A
 failed check uses the same single boundary retry; a second conflict
 keeps the earlier draft and reports an interruption.
+
+A complete uninterrupted run of numbers can itself be wrong: a user
+may have written an exclusion in words. For a plain, worded range with
+no candidate label, Harness withholds the completed numeric suffix. It
+asks about the original request without showing the draft or suggesting
+a number, using the same boundary retry. A fresh selector can keep the
+suffix or name one complete interior field to omit. Only exact spans of
+model-written text are selected; a partial field, a published field or
+an endpoint cannot be removed. Missing, mixed, stale or clipped choices
+and an exhausted retry budget leave the draft interrupted. A model
+selection is still **unverified**; only declared constraints can certify
+delivery. A bare numeric range with no words needs no such decision.
 
 For a unique numeric join, Harness does not quote the upcoming digits.
 The model can write a literal continuation or, for an unchanged copy,
