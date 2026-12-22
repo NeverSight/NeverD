@@ -40,4 +40,6 @@ NTSTATUS NTAPI ZwQuerySystemInformation(
     SYSTEM_INFORMATION_CLASS SystemInformationClass, PVOID SystemInformation,
     ULONG SystemInformationLength, PULONG ReturnLength);
 
+#include "rtl_memory.h"
+
 #endif // NEVERD_SCRIPTS_WINDOWS_TYPES_KERNEL_API_H

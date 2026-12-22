@@ -18,6 +18,7 @@
 #include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/low/GoInlinedRoutine.h"
 #include "neverd/ir/low/ImportCallee.h"
+#include "neverd/ir/low/LowAlignmentGuard.h"
 #include "neverd/ir/low/LowLandingPad.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/libc/LibCNames.h"
@@ -1001,6 +1002,10 @@ void summarizeIncomingStackReads(const BinaryImage &Img, CallRegisterBodyView F,
     };
     for (size_t I = 0; I < Block.Ops.size() && !Unknown; ++I) {
       const LowOp &Op = Block.Ops[I];
+      // A guard tests the address, not the bytes at it. The following
+      // load, not the guard, determines the range of incoming arguments.
+      if (isDefaultAddressAlignmentGuard(Op))
+        continue;
       auto In = [&](unsigned K) {
         return K < Op.NumInputs ? stackValueOf(S, Op.Inputs[K]) : StackValue{};
       };

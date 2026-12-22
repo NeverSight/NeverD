@@ -41,16 +41,19 @@ protected:
   }
 
   /// Expect the C of both routes, HighC and then the LLVM route's, to run
-  /// like \p Kernel built for System V x86-64 (expectHighCRunsLikeSource).
-  void expectBothRoutesRunLikeSource(const std::string &Kernel,
-                                     const std::string &Entry,
-                                     std::initializer_list<const char *> Names,
-                                     std::initializer_list<int> Values) {
+  /// like \p Kernel built for x86-64 (expectHighCRunsLikeSource).
+  void
+  expectBothRoutesRunLikeSource(const std::string &Kernel,
+                                const std::string &Entry,
+                                std::initializer_list<const char *> Names,
+                                std::initializer_list<int> Values,
+                                const std::vector<std::string> &TargetFlags = {
+                                    "-target", "x86_64-linux-gnu"}) {
     for (const bool Route : {false, true}) {
       SCOPED_TRACE(Route ? "LLVM C" : "HighC");
       LLVMC = Route;
-      ASSERT_NO_FATAL_FAILURE(expectHighCRunsLikeSource(
-          {"-target", "x86_64-linux-gnu"}, Kernel, Entry, Names, Values));
+      ASSERT_NO_FATAL_FAILURE(
+          expectHighCRunsLikeSource(TargetFlags, Kernel, Entry, Names, Values));
     }
   }
 
@@ -386,9 +389,7 @@ TEST_F(X86_64_CallAbi, AByteReadOfAParameterTakesTheWholeRegister) {
 // also lists the six integer argument registers, which it never reads; its
 // definition leaves them out, and so must its prototype and its calls.
 TEST_F(X86_64_CallAbi, AStackDoubleCalleeIsDeclaredAsItIsDefined) {
-  expectHighCRunsLikeSource(
-      {"-target", "x86_64-linux-gnu", "-ffp-contract=off"},
-      R"C(
+  const std::string Kernel = R"C(
 static double d10(double, double, double, double, double, double, double,
                   double, double, double) __attribute__((noinline));
 int sumd10(int a) {
@@ -401,15 +402,22 @@ static double d10(double a, double b, double c, double d, double e, double f,
   return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 +
          j * 10;
 }
-)C",
-      "sumd10", {"sumd10", "d10"}, {0, 1, 0x41, 0x1234});
+)C";
+  // The Mach-O object also needs the correct RIP-relative displacements
+  // to the literal pool used in the callee.
+  for (const char *Target : {"x86_64-linux-gnu", "x86_64-apple-macos11"}) {
+    SCOPED_TRACE(Target);
+    expectBothRoutesRunLikeSource(Kernel, "sumd10", {"sumd10", "d10"},
+                                  {0, 1, 0x41, 0x1234},
+                                  {"-target", Target, "-ffp-contract=off"});
+  }
 }
 
 // A 32-byte record passes on the stack, and the caller copies it there with
 // two 16-byte stores; the callee reads each field with a floating-point
 // memory operand.  The call passes one argument per eight-byte slot.
 TEST_F(X86_64_CallAbi, ARecordCopiedToTheStackPassesEverySlot) {
-  expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
+  const std::string Kernel = R"C(
 typedef struct {
   double a, b, c, d;
 } H4;
@@ -425,9 +433,14 @@ int hfa4d(int x) {
 static double sh4(H4 s, double e) {
   return s.a + 2 * s.b + 3 * s.c + 4 * s.d + 5 * e;
 }
-)C",
-                            "hfa4d", {"hfa4d", "sh4", "H4"},
-                            {0, 1, -1, 0x10, 0x1234, 1000});
+)C";
+  expectBothRoutesRunLikeSource(Kernel, "hfa4d", {"hfa4d", "sh4", "H4"},
+                                {0, 1, -1, 0x10, 0x1234, 1000});
+  // Without contraction Clang can pair the last two fields in one
+  // aligned load. Its alignment check is not an escape of their address.
+  expectBothRoutesRunLikeSource(
+      Kernel, "hfa4d", {"hfa4d", "sh4", "H4"}, {0, 1, -1, 0x10, 0x1234, 1000},
+      {"-target", "x86_64-linux-gnu", "-ffp-contract=off"});
 }
 
 // A 48-byte record passes in memory, and the callee reads no register: its

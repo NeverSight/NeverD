@@ -700,6 +700,9 @@ struct HighFunc {
   /// Bytes reserved below and above the synthetic entry stack pointer.
   int64_t FrameSize = 0;
   int64_t FrameHeadroom = 0;
+  /// A nonzero bias means all memory accesses fit in the physical frame.
+  /// Stack displacements still refer to the original register value.
+  int64_t PrivateFrameBias = 0;
   std::string Name;
   std::string DebugName;
   /// Source-only receiver declarations at exact native call instructions.

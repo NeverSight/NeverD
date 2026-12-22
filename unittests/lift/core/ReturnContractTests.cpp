@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../lib/pipeline/PipelineReturnModelingDetail.h"
+#include "../../../lib/pipeline/PipelineWideIntReturnDetail.h"
 #include "SourceCallExecution.h"
 #include "gtest/gtest.h"
 
@@ -2753,6 +2754,107 @@ static void checkPhysicalPairReads(Arch A, uint64_t LoReg, uint64_t HiReg,
   }
 }
 
+TEST(ReturnContracts, AUniqueContinuationCanReadBothReturnWords) {
+  enum class Path { Direct, Join, Exceptional, Clobbered };
+  for (auto A : {Arch::RISCV32, Arch::MIPS32, Arch::MIPS32EL, Arch::PPC32,
+                 Arch::PPC32LE}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto &TRI = getTargetRegInfo(A);
+    for (auto P :
+         {Path::Direct, Path::Join, Path::Exceptional, Path::Clobbered}) {
+      SCOPED_TRACE(static_cast<int>(P));
+      auto First = inRegister(TRI.IntReturnReg, 4, 1, 1);
+      auto Second = inRegister(TRI.IntReturnReg2, 4, 2, 0);
+      First.TheArch = Second.TheArch = A;
+      auto Word = [](uint32_t N) { return MedVar::makeConst(N, 4); };
+      auto Call = operation(NdOp::CALL, First, {Word(CalleeEntry)});
+      Call.Addr = CallerEntry;
+      auto F = function(CallerEntry,
+                        {block({Call}, {}, {1}),
+                         block({operation(NdOp::STORE, {}, {Word(64), First}),
+                                operation(NdOp::STORE, {}, {Word(68), Second})},
+                               {0}, {})});
+      auto &After = F.Blocks[1];
+      if (P == Path::Join)
+        After.Preds.push_back(2);
+      if (P == Path::Exceptional)
+        After.ExceptionalPreds.emplace_back(2, After.StartAddr);
+      if (P == Path::Clobbered)
+        After.Ops.insert(After.Ops.begin(),
+                         operation(NdOp::COPY, Second, {Word(7)}));
+      modelCallWideIntReturn(F, A, nullptr);
+      const auto &Ops = F.Blocks[0].Ops;
+      if (P != Path::Direct) {
+        EXPECT_EQ(Ops.front().Output.Size, 4u);
+        continue;
+      }
+      ASSERT_EQ(Ops.size(), 3u);
+      EXPECT_EQ(Ops[0].Output.Size, 8u);
+      for (unsigned I = 0; I < 2; ++I) {
+        const auto &Read = Ops[I + 1];
+        EXPECT_EQ(Read.Opcode, NdOp::SUBBYTES);
+        EXPECT_EQ(Read.Inputs[1].ConstVal,
+                  archLittleEndian(A) ? I * 4 : (1 - I) * 4);
+        EXPECT_EQ(After.Ops[I].Inputs[1], Read.Output);
+      }
+    }
+  }
+}
+
+TEST(ReturnContracts, AZeroExitCanSupplyTheUnwrittenSecondWord) {
+  for (auto A : {Arch::RISCV32, Arch::ARM, Arch::PPC32, Arch::PPC32LE}) {
+    SCOPED_TRACE(getArchName(A));
+    const auto &TRI = getTargetRegInfo(A);
+    auto In = inRegister(TRI.IntReturnReg2, 4, 2, 0);
+    auto Out = In;
+    Out.SSAVer = 1;
+    auto First = inRegister(TRI.IntReturnReg, 4, 1, 1);
+    auto Test = sized(temporary(3), 1);
+    In.TheArch = Out.TheArch = First.TheArch = Test.TheArch = A;
+    auto Word = [](uint32_t N) { return MedVar::makeConst(N, 4); };
+    auto Low = operation(NdOp::COPY, First, {Word(7)});
+    auto Ret = operation(NdOp::RETURN, {}, {});
+    auto F = function(
+        CallerEntry,
+        {block({operation(NdOp::COPY, In, {In}),
+                operation(NdOp::INT_EQUAL, Test, {In, Word(0)}),
+                operation(NdOp::COND_BR, {}, {Word(CallerEntry + 16), Test})},
+               {}, {1, 2}),
+         block({operation(NdOp::COPY, Out, {Word(3)}), Ret}, {0}),
+         block({Low, Ret}, {0})});
+    for (auto &B : F.Blocks)
+      B.StartAddr = CallerEntry + B.Id * 8;
+    auto &Cmp = F.Blocks[0].Ops[1];
+    auto &Exit = F.Blocks[2];
+    auto Accepts = [&] { return returnsRegisterPairI64(F, TRI); };
+    EXPECT_TRUE(Accepts());
+    // Proving the second word is zero does not widen a projected first word.
+    Exit.Ops.back().addInput(First);
+    EXPECT_TRUE(Accepts());
+    Exit.Ops.back().Inputs[0].Size = 1;
+    EXPECT_FALSE(Accepts());
+    Exit.Ops.back() = Ret;
+    Cmp.Opcode = NdOp::INT_NOTEQUAL;
+    EXPECT_FALSE(Accepts());
+    F.Blocks[0].Ops.back().Inputs[0] = Word(CallerEntry + 8);
+    EXPECT_TRUE(Accepts());
+    Cmp.Inputs[1] = Word(1);
+    EXPECT_FALSE(Accepts());
+    Cmp.Inputs[1] = Word(0);
+    Cmp.Inputs[0].Size = 1;
+    EXPECT_FALSE(Accepts());
+    Cmp.Inputs[0] = In;
+    Exit.ExceptionalPreds.emplace_back(1, Exit.StartAddr);
+    EXPECT_FALSE(Accepts());
+    Exit.ExceptionalPreds.clear();
+    Exit.Ops.insert(Exit.Ops.begin(), operation(NdOp::CALL, {}, {Word(42)}));
+    EXPECT_FALSE(Accepts());
+    Exit.Ops.erase(Exit.Ops.begin());
+    F.Blocks[1].Ops.erase(F.Blocks[1].Ops.begin());
+    EXPECT_FALSE(Accepts());
+  }
+}
+
 TEST(ReturnContracts, ARMIndirectResultNeedsPhysicalPairReads) {
   checkPhysicalPairReads(Arch::ARM, armreg::R0, armreg::R1, armreg::R5,
                          armreg::R6);
@@ -4024,6 +4126,53 @@ int main(void) {
   return pair.field_0 != value || pair.field_1 != 0;
 }
 )";
+    for (const char *Opt : {"-O0", "-O2"})
+      source_call_execution_test::compileAndRun(Source, {Opt});
+  }
+}
+
+TEST(ReturnContract, PairHighWordSurvivesALowRegisterView) {
+  // A comparison can read DX after a full RDX definition. It does not
+  // replace the other six bytes of an independently established pair.
+  const MedVar High = inRegister(x86reg::RDX, 8, 1, 1);
+  const MedVar View = inRegister(x86reg::RDX, 2, 2, 1);
+  auto F = function(
+      CalleeEntry,
+      {block({operation(NdOp::COPY, rax(1), {MedVar::makeConst(29, 8)}),
+              operation(NdOp::COPY, High,
+                        {MedVar::makeConst(0x123456789abcdef0, 8)}),
+              operation(NdOp::SUBBYTES, View, {High, MedVar::makeConst(0, 8)}),
+              returning(rax(1))})});
+  F.Name = "make_words";
+  F.Blocks.front().StartAddr = F.Entry;
+  F.MultiReturn = {{x86reg::RAX, 8, false}, {x86reg::RDX, 8, false}};
+  CEmitterOptions Options;
+  Options.TheArch = Arch::X64;
+  Options.Format = BinaryFormat::COFF;
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (LLVM) {
+      llvm::LLVMContext Context;
+      MedLLVMEmitter Emitter;
+      Emitter.setPreserveUnknownSourceValues(true);
+      auto Module = Emitter.emit({F}, Context, "pair", Arch::X64, {}, nullptr,
+                                 Options.Format);
+      ASSERT_TRUE(Module);
+      ASSERT_FALSE(llvm::verifyModule(*Module, &llvm::errs()));
+      ASSERT_TRUE(LLVMCEmitter().emit(*Module, Out, Options));
+    } else {
+      auto HighIR = MedToHighConverter().convert(F, Arch::X64);
+      ASSERT_TRUE(HighCEmitter().emit({HighIR}, Out, Options));
+    }
+    Out.flush();
+    ASSERT_FALSE(llvm::StringRef(Source).contains("__builtin_trap")) << Source;
+    Source += "int main(void) { __auto_type p = make_words();\n";
+    Source +=
+        LLVM ? "uint64_t lo = p.field_0, hi = p.field_1;\n"
+             : "uint64_t lo = (uint64_t)p, hi = (unsigned __int128)p >> 64;\n";
+    Source += "return lo != 29 || hi != UINT64_C(0x123456789abcdef0); }\n";
     for (const char *Opt : {"-O0", "-O2"})
       source_call_execution_test::compileAndRun(Source, {Opt});
   }

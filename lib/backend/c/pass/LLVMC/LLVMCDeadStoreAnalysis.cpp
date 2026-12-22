@@ -83,12 +83,24 @@ bool isZeroSpillValue(const llvm::Value *V) {
 
 using FrameAccesses = llvm::DenseMap<const llvm::Instruction *, int64_t>;
 
-/// Follow every use of a private Win32 frame, including the copies of its
-/// cleanup on normal and exceptional paths. Raw LLVM C carries ESP in i64
-/// and truncates it back to i32. This preserves every address bit here, but
-/// is not a general alias rule. Reject any escape or unaccounted-for use.
-bool privateFrameAccesses(const llvm::AllocaInst &Frame,
-                          FrameAccesses &Accesses, size_t &Work) {
+// An ABI can sign-extend a pointer in a wider argument register (MIPS
+// n32). Only a known byte operation observes that argument as a pointer.
+// Keep all bits for integer uses and never undo a loss of address bits.
+const llvm::Value *borrowAddress(const llvm::Value *V,
+                                 const llvm::DataLayout &DL) {
+  if (const auto *Ext = llvm::dyn_cast<llvm::SExtInst>(V);
+      Ext && Ext->getSrcTy()->isIntegerTy(DL.getPointerSizeInBits()))
+    return Ext->getOperand(0);
+  return V;
+}
+
+/// Follow every use of a private frame, including the copies of its cleanup
+/// on normal and exceptional paths. Raw LLVM C can carry ESP in i64 and
+/// truncate it back to i32, but may never lose a pointer bit. Reject any
+/// escape or unaccounted-for use.
+bool privateFrameAccesses(
+    const llvm::AllocaInst &Frame, FrameAccesses &Accesses, size_t &Work,
+    const llvm::SmallPtrSetImpl<const llvm::Use *> *Borrows = nullptr) {
   const auto &DL = Frame.getDataLayout();
   const auto Bytes = Frame.getAllocationSize(DL);
   if (!Frame.isStaticAlloca() || Frame.getAddressSpace() || !Bytes ||
@@ -99,11 +111,13 @@ bool privateFrameAccesses(const llvm::AllocaInst &Frame,
   Pending.emplace_back(&Frame, 0);
   while (!Pending.empty()) {
     const auto [Base, Offset] = Pending.pop_back_val();
-    for (const auto *User : Base->users()) {
+    for (const auto &Use : Base->uses()) {
       if (!Work)
         return false;
       --Work;
-      const auto *I = llvm::dyn_cast<llvm::Instruction>(User);
+      if (Borrows && Borrows->contains(&Use))
+        continue;
+      const auto *I = llvm::dyn_cast<llvm::Instruction>(Use.getUser());
       if (!I)
         return false;
       if (llvm::isa<llvm::LoadInst, llvm::StoreInst>(I)) {
@@ -121,9 +135,18 @@ bool privateFrameAccesses(const llvm::AllocaInst &Frame,
       if (const auto *GEP = llvm::dyn_cast<llvm::GetElementPtrInst>(I)) {
         llvm::APInt Delta(DL.getIndexSizeInBits(GEP->getPointerAddressSpace()),
                           0);
-        if (!GEP->accumulateConstantOffset(DL, Delta))
+        if (!GEP->accumulateConstantOffset(DL, Delta) ||
+            !Delta.isSignedIntN(32))
           return false;
         Next += Delta.getSExtValue();
+      } else if (Borrows && borrowAddress(I, DL) != I) {
+        // A terminal argument conversion, not general address arithmetic.
+        for (const auto &Arg : I->uses()) {
+          if (!Work || !Borrows->contains(&Arg))
+            return false;
+          --Work;
+        }
+        continue;
       } else if (llvm::isa<llvm::PtrToIntInst, llvm::TruncInst, llvm::ZExtInst>(
                      I)) {
         if (I->getType()->getIntegerBitWidth() < DL.getPointerSizeInBits())
@@ -231,7 +254,40 @@ void findUnreadEntrySpills(LLVMCAnalysisState &State, llvm::Function &Fn,
 
 } // anonymous namespace
 
-void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
+bool hasOnlyBoundedFrameAccesses(const LLVMCAnalysisState &State,
+                                 const llvm::AllocaInst &Frame) {
+  const auto &DL = Frame.getDataLayout();
+  if (DL.getPointerSizeInBits() != DL.getIndexSizeInBits(0) ||
+      (DL.getPointerSizeInBits() != 32 && DL.getPointerSizeInBits() != 64))
+    return false;
+  size_t Work = limits::ir::kSourceEntrySpillWork;
+  // Whitelist the proved operand occurrence, not the value: the same
+  // pointer can serve as a copy destination and also expose address bits.
+  llvm::SmallPtrSet<const llvm::Use *, 8> Borrows;
+  for (const auto &Escape : State.FrameEscapes) {
+    if (!Work)
+      return false;
+    --Work;
+    if (Escape.BorrowedBytes && Escape.Locations.begin()->first == &Frame)
+      Borrows.insert(&llvm::cast<llvm::CallBase>(Escape.User)
+                          ->getArgOperandUse(Escape.Operand));
+  }
+  FrameAccesses Accesses;
+  if (!privateFrameAccesses(Frame, Accesses, Work, &Borrows))
+    return false;
+  for (const auto &[I, Offset] : Accesses) {
+    const auto It =
+        State.FramePointerLocations.find(llvm::getLoadStorePointerOperand(I));
+    if (It == State.FramePointerLocations.end() ||
+        It->second != llvmc::FrameLocation{&Frame, Offset})
+      return false;
+  }
+  return true;
+}
+
+void analyzeDeadFrameStores(
+    LLVMCAnalysisState &State, llvm::Function &Fn,
+    llvm::function_ref<uint64_t(const llvm::CallBase &, unsigned)> Borrow) {
   using namespace llvmc;
   State.DeadFrameAllocas.clear();
   State.DeadFrameStores.clear();
@@ -271,17 +327,28 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
   // A frame address passed to a call or stored to memory lets its consumer
   // read and write past every slot this function accesses. A returned one
   // outlives the frame, so nobody reads the bytes through it.
+  llvm::DenseMap<const llvm::Use *, uint64_t> Borrowed;
   auto NoteEscape = [&](const llvm::Value *V, const llvm::Instruction &User,
                         unsigned Operand) {
-    const FrameAliases Aliases = peelSyntheticFrames(V, Stores, DL);
+    FrameAliases Aliases = peelSyntheticFrames(V, Stores, DL);
     if (Aliases.Frames.empty())
       return;
+    const auto *Call = llvm::dyn_cast<llvm::CallBase>(&User);
+    const uint64_t Bytes = Borrow && Call ? Borrow(*Call, Operand) : 0;
+    if (Bytes && borrowAddress(V, DL) != V)
+      Aliases = peelSyntheticFrames(borrowAddress(V, DL), Stores, DL);
     LLVMCAnalysisState::FrameAddressEscape Escape;
     Escape.User = &User;
     Escape.Operand = Operand;
     Escape.Locations = Aliases.Locations;
     if (Aliases.Incomplete)
       Escape.UnresolvedFrames = Aliases.Frames;
+    else if (Bytes && !Aliases.HasNonFrameAlternative &&
+             !Aliases.UsesCarrierLoad && Aliases.JoinLocations.empty() &&
+             Aliases.Locations.size() == 1) {
+      Escape.BorrowedBytes = Bytes;
+      Borrowed[&Call->getArgOperandUse(Operand)] = Bytes;
+    }
     State.FrameEscapes.push_back(std::move(Escape));
   };
   // The last call in each block that may read memory: one that never got a
@@ -320,6 +387,8 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
   }
   std::set<const llvm::AllocaInst *> AddressedFrames;
   for (const auto &Escape : State.FrameEscapes) {
+    if (Escape.BorrowedBytes)
+      continue;
     for (const FrameLocation &Loc : Escape.Locations)
       AddressedFrames.insert(Loc.first);
     AddressedFrames.insert(Escape.UnresolvedFrames.begin(),
@@ -448,11 +517,16 @@ void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn) {
                      .getFixedValue());
       if (const auto *CB = llvm::dyn_cast<llvm::CallBase>(&Inst)) {
         for (const llvm::Use &U : CB->args()) {
-          NoteLive(U.get(), /*ExpandRecord=*/true, CB);
-          if (llvm::isa<llvm::MemIntrinsic>(CB) ||
+          // A borrow observes its entire span, even on a destination:
+          // it never licenses deleting a partially overwritten initializer.
+          // A different unbounded escape still exposes the complete frame.
+          const uint64_t Bytes = Borrowed.lookup(&U);
+          NoteLive(Bytes ? borrowAddress(U.get(), DL) : U.get(),
+                   /*ExpandRecord=*/!Bytes, CB, Bytes);
+          if ((!Bytes && llvm::isa<llvm::MemIntrinsic>(CB)) ||
               (CB->isInlineAsm() && CB->mayReadOrWriteMemory())) {
-            // Bulk memory operations address spans, possibly of dynamic
-            // length. Preserve their backing allocation: naming just the
+            // Without an exact byte borrow, preserve the entire backing
+            // allocation of a bulk memory operation: naming just the
             // first scalar would detach interior accesses and can turn a
             // memset or REP STOS into an out-of-bounds scalar write.
             const FrameAliases Aliases =

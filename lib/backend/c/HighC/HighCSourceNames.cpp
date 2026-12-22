@@ -259,7 +259,8 @@ bool HighCWriter::memberOfDefinedRecord(const HighExpr &Addr) const {
 
 void HighCWriter::writeSourceRecordDeclarations(
     const std::vector<HighFunc> &Funcs,
-    const std::set<std::string> &CallTargets) {
+    const std::set<std::string> &CallTargets,
+    llvm::ArrayRef<TypeRef> FramePointers) {
   std::set<std::string> Defined;
   for (const HighFunc &Function : Funcs)
     Defined.insert(Function.Name);
@@ -320,6 +321,8 @@ void HighCWriter::writeSourceRecordDeclarations(
         Visit(Field);
     }
   };
+  for (const TypeRef &Pointer : FramePointers)
+    Visit(Pointer);
   auto Signature = [&](const FunctionSym &Function) {
     Visit(Function.ReturnType);
     for (const auto &[Name, Type] : Function.Params)

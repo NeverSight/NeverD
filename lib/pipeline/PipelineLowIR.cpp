@@ -4449,10 +4449,7 @@ ImportPrototypeArguments importPrototypeArguments(
       // A Windows API routine pops what it takes, one word for each parameter
       // where each fills one.  Without that the stack pointer after it is
       // wrong, and what a frame without EBP reads through it.
-      if (!RegisterArguments && Prototype->Winapi && Result.Floats.empty() &&
-          llvm::none_of(
-              llvm::ArrayRef(Prototype->Params.data(), Prototype->ParamCount),
-              libc::isWiderThanStackWord)) {
+      if (!RegisterArguments && libc::i386WinapiStackBytes(*Prototype)) {
         Result.Slots = true;
         Result.CalleePops = true;
       }
@@ -4617,12 +4614,16 @@ ImportPrototypeArguments importPrototypeArguments(
       // alone cannot place: the table's types.  Counted a word each,
       // `__stdio_common_vfprintf`'s 64-bit options were two arguments, on
       // ARM32 (which no Windows header library covers) and x86 alike.
+      // A headerless WINAPI call also needs the fixed contract before
+      // SSA: the same imported pointer can survive a preceding call in a
+      // nonvolatile register. A count alone does not bind that target.
       if (!Function)
         if (std::optional<FunctionSym> Table =
                 libc::tablePrototype(Name, Img.abiFormat(), Img.Arch);
-            Table && llvm::any_of(Table->Params, [&](const auto &Param) {
-              return Param.second->Size > TRI.PointerSize;
-            }))
+            Table && (libc::libcPrototype(Name, Img.abiFormat())->Winapi ||
+                      llvm::any_of(Table->Params, [&](const auto &Param) {
+                        return Param.second->Size > TRI.PointerSize;
+                      })))
           Function = std::move(Table);
       // The base AAPCS returns a routine's floating value in the integer
       // registers the call already writes: the floating bank holds none of it.

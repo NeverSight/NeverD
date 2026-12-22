@@ -39,6 +39,8 @@
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
+#include "neverd/ir/med/MedBoundCallStackArguments.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
@@ -1244,9 +1246,14 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
     for (const auto &Func : Result.OmittedCallees->Bodies)
       Callees.try_emplace(Func->Entry, Func.get());
   for (MedFunc &Func : Result.MedFuncs) {
-    if (Complete.count(Func.Entry))
+    if (Complete.count(Func.Entry)) {
       markUnobservedBorrowedFrameStores(Func, Image.Arch, Image.abiFormat(),
                                         Callees);
+      recoverSpilledTransferCounts(Func, Image,
+                                   Result.CallUserPrototypes.get());
+      markUnreadStackArgumentStores(Func, Image,
+                                    Result.CallUserPrototypes.get());
+    }
     markUndefinedScratchStores(Func, Image.Arch, Image.abiFormat());
     markKeptRegisterSpills(Func, Image.Arch, Image.abiFormat(), &Image);
     // Some lockdep builds never consume the historical nested argument
@@ -2161,6 +2168,12 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
   std::vector<std::unique_ptr<LowFunc>> ProjectedFunctions(Total);
   std::vector<uint8_t> Converted(Total, 0);
   std::vector<uint8_t> PendingStackProof(Total, 0);
+  std::vector<MIPSReturnFrameFacts> MIPSFrames(
+      Img.isELF() && !Img.IsRelocatable && !Opts.PatchMode &&
+              (isMIPSN32(Img.Arch) || isMIPSN64(Img.Arch))
+          ? Total
+          : 0);
+  std::set<va_t> ConfinedCallees;
   auto FallbackOne = [&](size_t I) {
     Converted[I] = 0;
     ProjectedFunctions[I].reset();
@@ -2240,6 +2253,14 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
         Projected = std::make_unique<LowFunc>(std::move(*FrameSource));
       }
       const auto &Low = Projected ? *Projected : Result.LowFuncs[I];
+      if (!MIPSFrames.empty()) {
+        const bool Original = !Projected && !Low.AnalysisOnly &&
+                              !Img.functionHasBytePatch(Low.Entry) &&
+                              !Result.CallUserPrototypes.count(Low.Entry) &&
+                              Sites == SourceSites.end() &&
+                              !SourceEntryHints.contains(Low.Entry);
+        Local.setMIPSReturnFrameFacts(Original ? &MIPSFrames[I] : nullptr);
+      }
       const FixedIntegerCallArguments *BoundEntry = nullptr;
       if (const auto KernelEntry = KernelEntryArguments.find(Low.Entry);
           KernelEntry != KernelEntryArguments.end())
@@ -2344,6 +2365,42 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
       FinishOne(I);
     }
   });
+  const auto Reconvert = [&](llvm::ArrayRef<size_t> Indices) {
+    if (Indices.empty())
+      return;
+    std::vector<uint64_t> ReconvertWeights;
+    for (size_t I : Indices)
+      ReconvertWeights.push_back(Weight[I]);
+    parallelForEachWeighted(ReconvertWeights, [&](auto Claim, size_t N) {
+      ReadOnlyBytesScope Reads(Fixups);
+      LowToMedConverter Local;
+      Configure(Local);
+      for (size_t J; (J = Claim()) < N;) {
+        const size_t I = Indices[J];
+        ConversionErrors[I].reset();
+        ConvertOne(Local, I);
+        FinishOne(I);
+      }
+    });
+  };
+  if (!MIPSFrames.empty()) {
+    // Join before reading another slot. Only a completed, original body
+    // can help its immediate callers. Never chain facts through retries.
+    for (size_t I = 0; I < Total; ++I)
+      if (Converted[I] && !ConversionErrors[I] &&
+          MIPSFrames[I].WritesBelowEntry)
+        ConfinedCallees.insert(Result.LowFuncs[I].Entry);
+    if (!ConfinedCallees.empty()) {
+      std::vector<size_t> Pending;
+      for (size_t I = 0; I < Total; ++I)
+        if (!Converted[I] && ConversionErrors[I] &&
+            MIPSFrames[I].NeedsCallees) {
+          MIPSFrames[I].ConfinedCallees = &ConfinedCallees;
+          Pending.push_back(I);
+        }
+      Reconvert(Pending);
+    }
+  }
   CompleteStackProofs();
 
   // Discover bounded incoming-stack leaves from this conversion, then only
@@ -2487,19 +2544,8 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
           Affected.insert(I);
       }
     const std::vector<size_t> Indices(Affected.begin(), Affected.end());
-    std::vector<uint64_t> ReconvertWeights;
-    for (size_t I : Indices)
-      ReconvertWeights.push_back(Weight[I]);
     CallReturns.clear();
-    parallelForEachWeighted(ReconvertWeights, [&](auto Claim, size_t N) {
-      ReadOnlyBytesScope Reads(Fixups);
-      LowToMedConverter Local;
-      Configure(Local);
-      for (size_t J; (J = Claim()) < N;) {
-        ConvertOne(Local, Indices[J]);
-        FinishOne(Indices[J]);
-      }
-    });
+    Reconvert(Indices);
     CompleteStackProofs();
   }
 

@@ -1190,7 +1190,7 @@ public:
     return Changed;
   }
 
-  bool run() {
+  bool run(bool HasStackSelect) {
     if (!buildDominators())
       return false;
     collectFacts();
@@ -1212,21 +1212,45 @@ public:
       }
       if (Known.empty())
         continue;
-      for (MedOp &Op : Block.Ops) {
+      const auto Selected = [&](const MedOp &Op) -> const MedVar * {
         if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
             Op.Inputs[0].isConst())
-          continue;
+          return nullptr;
         const Condition Selects = canonical(Op.Inputs[0]);
         for (const Fact *F : Known) {
           if (!Selects.sameTest(F->Cond))
             continue;
           const bool Holds = F->Value != (Selects.Negated != F->Cond.Negated);
-          const MedVar Taken = Op.Inputs[Holds ? 1 : 2];
+          return &Op.Inputs[Holds ? 1 : 2];
+        }
+        return nullptr;
+      };
+      for (MedOp &Op : Block.Ops) {
+        // A predicated epilogue can update SP *before* branching on the
+        // same flag. On the edge that skipped the update the old SP is
+        // still current. Rewrite the dominated read, not the definition:
+        // the returning edge and a join can still observe the other arm.
+        if (HasStackSelect)
+          for (unsigned I = 0; I < Op.NumInputs; ++I) {
+            auto &In = Op.Inputs[I];
+            if (In.Kind != MedVar::Reg || In.TheArch != Arch::ARM ||
+                In.RegOff != armreg::SP || In.Size != 4)
+              continue;
+            const MedOp *Def = definition(In);
+            if (!Def || Def->Output != In || Def->Output.Size != In.Size)
+              continue;
+            const auto *Kept = Selected(*Def);
+            if (Kept && Kept->Kind == In.Kind && Kept->RegOff == In.RegOff &&
+                Kept->Size == In.Size && *Kept != In) {
+              In = *Kept;
+              Changed = true;
+            }
+          }
+        if (const MedVar *Taken = Selected(Op)) {
           Op.Opcode = NdOp::COPY;
-          Op.Inputs[0] = Taken;
+          Op.Inputs[0] = *Taken;
           Op.NumInputs = 1;
           Changed = true;
-          break;
         }
       }
     }
@@ -1630,12 +1654,15 @@ bool foldDominatedSelects(MedFunc &Func) {
   if (Func.SkippedSSA)
     return false;
   bool HasSelect = false, HasBranch = false, HasARMRegisterSelect = false;
+  bool HasStackSelect = false;
   for (const MedBlock &Block : Func.Blocks) {
     for (const MedOp &Op : Block.Ops) {
       HasSelect |= Op.Opcode == NdOp::SELECT;
-      HasARMRegisterSelect |= Op.Opcode == NdOp::SELECT &&
-                              Op.Output.Kind == MedVar::Reg &&
-                              Op.Output.TheArch == Arch::ARM;
+      if (Op.Opcode == NdOp::SELECT && Op.Output.Kind == MedVar::Reg &&
+          Op.Output.TheArch == Arch::ARM) {
+        HasARMRegisterSelect = true;
+        HasStackSelect |= Op.Output.RegOff == armreg::SP;
+      }
     }
     HasBranch |= !Block.Ops.empty() && Block.Ops.back().Opcode == NdOp::COND_BR;
   }
@@ -1644,7 +1671,7 @@ bool foldDominatedSelects(MedFunc &Func) {
   Folder Fold(Func);
   bool Changed = Fold.foldDecided();
   if (HasBranch)
-    Changed |= Fold.run();
+    Changed |= Fold.run(HasStackSelect);
   if (HasARMRegisterSelect)
     Changed |= Fold.foldPredicatedInputs();
   return Changed;

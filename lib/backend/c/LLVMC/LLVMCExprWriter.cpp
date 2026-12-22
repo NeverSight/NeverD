@@ -965,6 +965,14 @@ std::string LLVMCWriter::rawSourceName(const llvm::Value *V) {
   return Name;
 }
 
+const llvm::Constant *
+LLVMCWriter::foldConstantExpr(const llvm::Constant *C) const {
+  if (!CurMod || !llvm::isa<llvm::ConstantExpr>(C))
+    return C;
+  checkConstantFoldBudget(C);
+  return llvm::ConstantFoldConstant(C, CurMod->getDataLayout());
+}
+
 std::string LLVMCWriter::constStr(const llvm::Constant *C,
                                   bool *PointerSpelling) {
   if (PointerSpelling)
@@ -1064,13 +1072,8 @@ std::string LLVMCWriter::constStr(const llvm::Constant *C,
     // IRBuilder can retain scalar constant expressions containing vector
     // bitcasts/extracts. Resolve their complete bit pattern through LLVM's
     // layout-aware folder before choosing a C spelling.
-    if (CurMod) {
-      checkConstantFoldBudget(CE);
-      if (const auto *Folded =
-              llvm::ConstantFoldConstant(CE, CurMod->getDataLayout());
-          Folded != CE)
-        return constStr(Folded, PointerSpelling);
-    }
+    if (const auto *Folded = foldConstantExpr(CE); Folded != CE)
+      return constStr(Folded, PointerSpelling);
     if (CE->getOpcode() == llvm::Instruction::GetElementPtr) {
       std::string Image = imageDataCName(CE);
       if (!Image.empty())
@@ -2141,10 +2144,20 @@ bool LLVMCWriter::frameRecordAdmits(uint64_t Off, const TypeRef &Ty) const {
   return true;
 }
 
+std::string LLVMCWriter::frameRecordByteAddress(uint64_t Off) const {
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
+  return "((uint8_t *)" +
+         (IndirectFrameRecord ? FrameRecordName : "&" + FrameRecordName) +
+         " + " + std::to_string(Off - Begin) + ")";
+}
+
 std::string
 LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
+  const uint64_t Begin = FrameRecordBounds ? FrameRecordBounds->first : 0;
   const uint64_t Size =
-      llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())->getNumElements();
+      FrameRecordBounds ? FrameRecordBounds->second - Begin
+                        : llvm::cast<llvm::ArrayType>(Frame.getAllocatedType())
+                              ->getNumElements();
   std::set<std::string> Names;
   for (const auto &[Off, Slot] : FrameSlots)
     if (!Slot.Name.empty())
@@ -2158,9 +2171,10 @@ LLVMCWriter::frameRecordDeclaration(const llvm::AllocaInst &Frame) const {
   };
   std::string Members;
   uint64_t At = 0;
-  for (const auto &[Off, Slot] : FrameSlots) {
+  for (const auto &[Original, Slot] : FrameSlots) {
     if (Slot.Name.empty())
       continue;
+    const uint64_t Off = Original - Begin;
     if (Off > At)
       Members += Gap(At, Off - At);
     noteRecordValue(Slot.MemberType);
@@ -2205,6 +2219,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
   if (!Peeled || Peeled->first != SyntheticFrame)
     return std::nullopt;
   const uint64_t Off = Peeled->second;
+  if (FrameRecordBounds) {
+    if (!FrameScalarWidths.count(Off))
+      return std::nullopt;
+    Synthesize = true;
+  }
+  if (!FrameRecord && FrameScalarWidths.count(Off))
+    Synthesize = true;
   // Whether [Begin, Begin + Size) shares a byte with those an ambiguous
   // access covers from a raw location. A frame record's members lie where
   // the frame's bytes do, so there only the place a read through the pointer
@@ -2412,9 +2433,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       // An integer SIMD spill owns all sixteen bytes even when later reads
       // select only one word. Leaving its type unknown declares an eight-byte
       // local and truncates the store before that selection.
-      const TypeRef SynType = AccessSize && AccessSize <= 16
-                                  ? NdType::makeInt(AccessSize, false)
-                                  : nullptr;
+      uint16_t Width = AccessSize;
+      if (!FrameRecord || FrameRecordBounds)
+        if (auto It = FrameScalarWidths.find(Off);
+            It != FrameScalarWidths.end())
+          Width = It->second;
+      const TypeRef SynType =
+          Width && Width <= 16 ? NdType::makeInt(Width, false) : nullptr;
       if (const auto Known = FrameSlots.find(Off);
           FrameRecord &&
           (Known == FrameSlots.end() || Known->second.Name.empty()) &&
@@ -2458,8 +2483,13 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
       return std::nullopt;
     TypedAccess Out;
     if (AddressOf) {
-      Out.Text = "&" + OwnerText;
-      Out.Type = NdType::makePtr(Member);
+      if (FrameRecordBounds) {
+        Out.Text = frameRecordByteAddress(Off);
+        Out.Type = NdType::makePtr(NdType::makeInt(1, false));
+      } else {
+        Out.Text = "&" + OwnerText;
+        Out.Type = NdType::makePtr(Member);
+      }
       return Out;
     }
     // The LLVM operation reads or writes an integer. A record of exactly
@@ -2510,6 +2540,15 @@ LLVMCWriter::frameSlotAccess(const llvm::Value *Ptr, uint16_t AccessSize,
     if (AddressOf) {
       Out.Text = "&" + OwnerText;
       Out.Type = Owner->Type ? NdType::makePtr(Owner->Type) : nullptr;
+      return Out;
+    }
+    // A short store updates the bytes at this address, not the complete
+    // wider scalar. A memory view also preserves the target's byte order.
+    if (AccessSize && FrameScalarWidths.count(Off) && !Owner->DebugType &&
+        Owner->Type && Owner->Type->Kind == NdTypeKind::Int &&
+        AccessSize < Owner->Type->Size) {
+      Out.Type = NdType::makeInt(AccessSize, false);
+      Out.Text = "*(" + typeToC(Out.Type) + " *)&" + OwnerText;
       return Out;
     }
     // A value access to an array, or to a record this unit declares as its
@@ -4061,7 +4100,11 @@ std::string LLVMCWriter::valueStr(const llvm::Value *V, bool *PointerSpelling) {
         // Only an in-object or one-past address admits C pointer arithmetic;
         // other offsets retain their original modular integer expression.
         const std::string Name = getName(const_cast<llvm::AllocaInst *>(AI));
-        const int64_t Signed = static_cast<int64_t>(Peeled->second);
+        const uint64_t Begin = AI == SyntheticFrame && FrameRecordBounds
+                                   ? FrameRecordBounds->first
+                                   : 0;
+        const int64_t Signed =
+            static_cast<int64_t>(Peeled->second) - static_cast<int64_t>(Begin);
         if (Signed == 0)
           return AddressText("&" + Name);
         if (Signed > 0)

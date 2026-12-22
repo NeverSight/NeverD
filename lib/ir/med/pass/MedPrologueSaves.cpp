@@ -21,6 +21,7 @@
 #include "neverd/ir/low/BlockRegisterConstant.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
@@ -41,6 +42,7 @@
 #include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -1522,11 +1524,68 @@ void markUnobservedStackSpills(
     }
     return false;
   };
+  // A PowerPC leaf can save the old r1 at the bottom of the frame with
+  // stwu/stdu and restore r1 arithmetically. Its RETURN names the masked
+  // link register, not the scalar result. Check both explicit operands and
+  // implicit result carriers before crossing a nonconstant return. This
+  // doesn't exempt the link word from the ordinary memory/edge proof.
+  const auto PrivateBackChain = [&](const FrameAccess &Save) {
+    const MedVar &Value = Save.Op->Inputs[1];
+    if (!isPowerPC(Architecture) || Format != BinaryFormat::ELF ||
+        Func.FrameSize <= 0 || Save.Offset != -Func.FrameSize ||
+        (Func.ExceptionMetadata &&
+         (Func.ExceptionMetadata->Personality != ExceptionPersonality::None ||
+          Func.ExceptionMetadata->ParseStatus !=
+              ExceptionParseStatus::Complete)) ||
+        Value.Kind != MedVar::Reg || Value.RegOff != TRI.StackPointer ||
+        Value.Size != TRI.PointerSize || !Func.Blocks.front().Preds.empty() ||
+        !Func.Blocks.front().ExceptionalPreds.empty() ||
+        !isEntryLiveInValue(Func, Value, TRI.StackPointer))
+      return false;
+    const auto [B, I] = Positions.at(Save.Op);
+    const auto &Entry = Func.Blocks.front().Ops;
+    if (B || I + 1 >= Entry.size())
+      return false;
+    // The walk below starts at the save. No earlier operation may have
+    // published the address at which the back chain is about to be stored.
+    for (size_t K = 0; K < I; ++K)
+      if (!isSpillScalarStep(Entry[K].Opcode))
+        return false;
+    const MedOp &Update = Entry[I + 1];
+    if (Update.Opcode != NdOp::COPY || Update.NumInputs != 1 ||
+        Update.Output.Kind != MedVar::Reg ||
+        Update.Output.RegOff != TRI.StackPointer ||
+        Update.Output.Size != TRI.PointerSize ||
+        Update.Inputs[0] != Save.Op->Inputs[0])
+      return false;
+    FrameAddressSet Derived;
+    if (!collectFrameAddresses(Func, TRI, Accesses, Derived, Budget))
+      return false;
+    const auto Carries = [&](const MedVar &V) {
+      return V.Kind == MedVar::Reg && !TRI.isStackPointer(V.RegOff) &&
+             isFrameAddress(V, TRI, Derived);
+    };
+    for (const MedBlock &Block : Func.Blocks) {
+      for (const auto &Phi : Block.Phis)
+        if (Carries(Phi.Output))
+          return false;
+      for (const auto &Op : Block.Ops) {
+        if (Carries(Op.Output))
+          return false;
+        if (Op.Opcode == NdOp::RETURN)
+          for (unsigned K = 0; K < Op.NumInputs; ++K)
+            if (isFrameAddress(Op.Inputs[K], TRI, Derived))
+              return false;
+      }
+    }
+    return true;
+  };
   for (const FrameAccess &Save : Stores) {
     const MedVar &Value = Save.Op->Inputs[1];
     if (Save.Op->Dead || Save.Op->PrologueSave || Value.isConst() ||
         Value.Size > sizeof(uint64_t) || !Private(Save.Offset, Value.Size))
       continue;
+    const bool BackChain = PrivateBackChain(Save);
     const auto [FirstBlock, FirstOp] = Positions.at(Save.Op);
     const uint64_t All = (uint64_t{1} << Value.Size) - 1;
     using State = std::tuple<size_t, size_t, uint64_t>;
@@ -1607,10 +1666,10 @@ void markUnobservedStackSpills(
           break;
         } else if (Op.Opcode == NdOp::RETURN) {
           // An unresolved result may return a frame pointer, including a PHI
-          // of different offsets. Only a scalar constant or void return proves
-          // the remaining bytes cannot escape through the result.
+          // of different offsets. Outside a proven private back chain only
+          // a scalar constant or void return rules out such an escape.
           for (unsigned K = 0; K < Op.NumInputs; ++K)
-            Safe &= Op.Inputs[K].isConst();
+            Safe &= BackChain || Op.Inputs[K].isConst();
           FullyOverwritten = false;
           Returned = true;
           break;
@@ -2060,6 +2119,63 @@ bool isUnknownSourceInput(const MedFunc &Func, const TargetRegInfo &TRI,
   });
 }
 
+/// Require the actual full-width incoming parameter, not just an absence
+/// of SP taint. A pointer reloaded from memory needs a separate proof
+/// that its entire stored value still comes from such an input.
+/// This source-only distinction must never certify physical input
+/// destruction.
+bool readsInputObject(
+    const MedFunc &Func, const TargetRegInfo &TRI,
+    const FrameAddressSet &Derived,
+    const std::map<ValueKey, const MedOp *> &Definitions, MedVar Address,
+    size_t &Budget,
+    const llvm::DenseSet<ValueKey, ValueKeyInfo> *InputReloads = nullptr) {
+  while (Budget && !Address.isConst() && Address.Id >= 0 &&
+         !isFrameAddress(Address, TRI, Derived)) {
+    --Budget;
+    if (Address.Size == TRI.PointerSize && InputReloads &&
+        InputReloads->contains(keyOf(Address)))
+      return true;
+    if (Address.Size == TRI.PointerSize && Address.SSAVer == 0 &&
+        (Address.Kind == MedVar::Param || Address.Kind == MedVar::Reg)) {
+      for (const auto &Param : Func.Params) {
+        if (!Budget)
+          return false;
+        --Budget;
+        if (Param.Id != Address.Id || Param.RegOff != Address.RegOff ||
+            Param.Size != Address.Size)
+          continue;
+        if (Address.Kind == MedVar::Param && Address == Param &&
+            Param.RegOff == kNoParamReg)
+          return true;
+        if (Address.Kind == MedVar::Reg && Param.RegOff != kNoParamReg &&
+            isEntryLiveInValue(Func, Address, Param.RegOff))
+          return true;
+      }
+    }
+    const auto It = Definitions.find(keyOf(Address));
+    if (It == Definitions.end())
+      return false;
+    const MedOp &Def = *It->second;
+    if (Def.Dead || Def.Output.Size != Address.Size || !Def.NumInputs ||
+        Def.Inputs[0].Size != TRI.PointerSize || Def.Inputs[0] == Address)
+      return false;
+    if (Def.Opcode == NdOp::INT_ZEXT && Def.NumInputs == 1 &&
+        Address.Size > TRI.PointerSize) {
+      Address = Def.Inputs[0];
+      continue;
+    }
+    if (Address.Size != TRI.PointerSize ||
+        !((Def.Opcode == NdOp::COPY && Def.NumInputs == 1) ||
+          ((Def.Opcode == NdOp::INT_ADD || Def.Opcode == NdOp::INT_SUB) &&
+           Def.NumInputs == 2 && Def.Inputs[1].isConst() &&
+           Def.Inputs[1].Size == TRI.PointerSize)))
+      return false;
+    Address = Def.Inputs[0];
+  }
+  return false;
+}
+
 /// A complete proof that a store of unknown machine state into the private
 /// frame is never observed. Both C routes fail at such a store although the
 /// original only spills don't-care bits: an ARM32 VLD1 lane load keeps the
@@ -2068,9 +2184,8 @@ bool isUnknownSourceInput(const MedFunc &Func, const TargetRegInfo &TRI,
 /// half. Every path from the store must overwrite or return before any
 /// operation could read the bytes, and every load of them must produce a value
 /// nothing observes. A frame address the code spilled and reloads resolves
-/// through the stores that reach the reload. Calls, accesses outside the
-/// frame that are no complete image read, operations that may fault, escaping
-/// frame addresses and exceptional edges stop the proof.
+/// through the stores that reach the reload. Calls, opaque accesses,
+/// escaping frame addresses and exceptional edges stop the proof.
 class UnobservedUnknownStores {
 public:
   UnobservedUnknownStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
@@ -2104,6 +2219,22 @@ public:
         Candidates.push_back(&Store);
     if (Candidates.empty())
       return;
+    // An ordinary source argument denotes storage outside this invocation's
+    // private locals. A faulting read still executes, so a handler that can
+    // inspect the frame prevents using that separation here.
+    const bool OrdinaryCall =
+        Entry == StackEntryKind::Call &&
+        Func.EntryKind == StackEntryKind::Call && !Func.IsVariadic &&
+        !Func.RegistrationStates && !Func.RegistrationPhysicalFrame &&
+        !Func.RegistrationSEH4PhysicalFrame &&
+        (!Func.ExceptionMetadata ||
+         (Func.ExceptionMetadata->Personality == ExceptionPersonality::None &&
+          Func.ExceptionMetadata->ParseStatus ==
+              ExceptionParseStatus::Complete)) &&
+        llvm::none_of(Func.Blocks, [](const MedBlock &Block) {
+          return !Block.ExceptionalPreds.empty() ||
+                 !Block.ExceptionalSuccs.empty();
+        });
     for (const FrameAccess &Access : Loads)
       Accesses.emplace(Access.Op, &Access);
     for (const FrameAccess &Access : Stores)
@@ -2124,7 +2255,7 @@ public:
     for (const FrameAccess *Store : Candidates) {
       if (!Budget)
         return;
-      if (unobserved(*Store))
+      if (unobserved(*Store, OrdinaryCall && Store->Offset < 0))
         Store->Op->PrologueSave = true;
     }
   }
@@ -2462,7 +2593,7 @@ private:
     return std::pair{*Offset, *Offset + int64_t(Size)};
   }
 
-  bool unobserved(const FrameAccess &Store) {
+  bool unobserved(const FrameAccess &Store, bool PrivateLocal) {
     if (ReturnsFrameAddress)
       return false;
     const auto Begin = Positions.find(Store.Op);
@@ -2508,7 +2639,10 @@ private:
         case NdOp::LOAD: {
           bool Proven = false;
           const auto Read = accessedBytes(Op, Op.Output.Size, Proven);
-          if (!Proven)
+          if (!Proven &&
+              !(PrivateLocal && Op.NumInputs == 1 && Op.Output.Size &&
+                readsInputObject(Func, TRI, FrameAddresses, Definitions,
+                                 Op.Inputs[0], Budget)))
             return false;
           if (Read && (Pending & Bytes(Read->first, Read->second)) &&
               !loadUnobserved(Op))
@@ -4024,6 +4158,241 @@ void markUnobservedBorrowedFrameStores(
         Proof.unreadAfter(Func, *Store.Op, Store.Offset, Store.Size, Writes))
       Store.Op->PrologueSave = true;
   }
+}
+
+void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
+                                   const std::set<va_t> &UserPrototypes) {
+  if (Func.CallInfos.empty() || Func.SkippedSSA || Func.AnalystStackFrame ||
+      Func.FrameSize <= 0 || Func.EntryKind != StackEntryKind::Call ||
+      Func.RegistrationPhysicalFrame || Func.RegistrationSEH4PhysicalFrame ||
+      (Func.ExceptionMetadata &&
+       (Func.ExceptionMetadata->Personality != ExceptionPersonality::None ||
+        Func.ExceptionMetadata->ParseStatus != ExceptionParseStatus::Complete)))
+    return;
+  const auto &TRI = getTargetRegInfo(Image.Arch);
+  const auto Layout = TRI.sourceIntegerArgumentLayout(Image.abiFormat());
+  if (!Layout.Registers.empty() || Layout.CallStackBase ||
+      Layout.SlotBytes != TRI.PointerSize)
+    return;
+  const auto Word = Layout.SlotBytes;
+  llvm::DenseMap<std::pair<int, int>, const MedCallInfo *> Calls;
+  Calls.reserve(Func.CallInfos.size());
+  for (const auto &C : Func.CallInfos) {
+    if (!C.ArgumentsFromPrototype || C.SourceCallHint ||
+        C.StackArgumentSlotBytes != Word ||
+        C.StackArgumentOffsets.size() != C.Args.size() ||
+        UserPrototypes.count(C.TargetAddr) ||
+        !Calls.try_emplace(std::pair{C.BlockId, C.OpIdx}, &C).second)
+      return;
+  }
+  // No frame address may escape through a store. Track derived SSA values
+  // through every arm; a stored address will be accepted below only if
+  // nobody can read even a part of that store, including via a call.
+  size_t Budget = limits::ir::kSourceEntrySpillWork;
+  FrameAddressSet Derived;
+  std::map<ValueKey, const MedOp *> Definitions;
+  if (!collectFrameAddresses(Func, TRI, {}, Derived, Budget))
+    return;
+  const auto Stacks = sourceCallStackPointers(Func, Image.Arch, Budget);
+  const ValueReads Users(Func);
+  enum class Use { Load, Store, Borrow, Arguments };
+  struct Access {
+    Use Kind;
+    uint64_t Size;
+    MedOp *Op;
+    const MedBlock *Block;
+  };
+  std::vector<MedVar> Addresses;
+  std::vector<Access> Accesses;
+  std::set<int64_t> Outgoing;
+  std::map<int64_t, int64_t> Observed;
+  std::vector<FrameAccess> Stores;
+  const auto Private = [&](int64_t Offset, uint64_t Bytes) {
+    return Offset >= -Func.FrameSize && Offset < 0 && Bytes &&
+           Bytes <= static_cast<uint64_t>(-Offset);
+  };
+  const auto Observe = [&](int64_t At, uint64_t Bytes) {
+    auto [It, Inserted] = Observed.try_emplace(At, At + int64_t(Bytes));
+    if (!Inserted)
+      It->second = std::max(It->second, At + int64_t(Bytes));
+  };
+  for (auto &Block : Func.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+      return;
+    const auto Add = [&](const MedVar &Address, uint64_t Bytes, Use Kind,
+                         MedOp *Op = nullptr) {
+      Addresses.push_back(Address);
+      Accesses.push_back({Kind, Bytes, Op, &Block});
+    };
+    for (auto [Index, Op] : llvm::enumerate(Block.Ops)) {
+      if (Op.Dead)
+        continue;
+      if (Op.Output.Id >= 0 && Op.Output.Size && !Op.Output.isConst())
+        Definitions.emplace(keyOf(Op.Output), &Op);
+      if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None)
+        return;
+      if (Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE) {
+        const bool Load = Op.Opcode == NdOp::LOAD;
+        if (Op.NumInputs != (Load ? 1 : 2))
+          return;
+        const auto &Address = Op.Inputs[0];
+        const auto Size = Load ? Op.Output.Size : Op.Inputs[1].Size;
+        // A fixed import slot is not in the caller's private stack.
+        if (Load && Address.isConst() && Size == Word &&
+            Image.findImportAt(Address.ConstVal))
+          continue;
+        if (!Size)
+          return;
+        Add(Address, Size, Load ? Use::Load : Use::Store, &Op);
+        continue;
+      }
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+        const auto Call = Calls.find({Block.Id, static_cast<int>(Index)});
+        const auto Stack = Stacks.find(&Op);
+        if (Call == Calls.end() || Stack == Stacks.end() ||
+            (Op.Output.Size && !Users.unread(Op.Output)))
+          return;
+        const MedCallInfo &C = *Call->second;
+        const unsigned Pointers =
+            importBytePointerCount(Image, C.TargetAddr, C.Args.size());
+        if (!Pointers || !C.Args.back().isConst() || !C.Args.back().ConstVal)
+          return;
+        Add(Stack->second, C.Args.size() * Word, Use::Arguments);
+        for (const auto &[I, Arg] : llvm::enumerate(C.Args)) {
+          if (Arg.Size != Word ||
+              C.StackArgumentOffsets[I] != int64_t(I * Word))
+            return;
+          if (!isFrameAddress(Arg, TRI, Derived))
+            continue;
+          if (I >= Pointers)
+            return;
+          Add(Arg, C.Args.back().ConstVal, Use::Borrow);
+        }
+        Calls.erase(Call);
+        continue;
+      }
+      if (!isSpillScalarStep(Op.Opcode) && Op.Opcode != NdOp::BRANCH &&
+          Op.Opcode != NdOp::COND_BR && Op.Opcode != NdOp::RETURN)
+        return;
+    }
+  }
+  if (!Calls.empty())
+    return;
+  // All outgoing arguments must share one proven origin. A mask stronger
+  // than the entry ABI (e.g. aligning a 32-bit frame for a pair of words)
+  // gives a second origin, not a constant subtraction. Negative offsets
+  // from it are below the unmasked input in every possible layout.
+  const auto Format = Image.abiFormat();
+  EntryStackOffsetProof Entry(Func, Image.Arch, Format, Func.EntryKind);
+  std::vector<std::optional<int64_t>> Relative;
+  int64_t Limit = 0;
+  const auto Roots = entryStackRealignmentRoots(Func, Image.Arch, Format);
+  if (!Roots.empty()) {
+    if (Roots.size() != 1 || Func.Blocks.empty())
+      return;
+    const auto &Ops = Func.Blocks.front().Ops;
+    const auto Root = llvm::find_if(
+        Ops, [&](const MedOp &Op) { return Op.Output == Roots.front(); });
+    if (Root == Ops.end())
+      return;
+    const auto Input =
+        Entry.offset(Root->Inputs[Root->Inputs[0].isConst() ? 1 : 0]);
+    if (!Input || *Input > 0)
+      return;
+    Limit = *Input;
+    Relative = stackOffsetsRelativeToDefinition(Func, Addresses, *Root,
+                                                Image.Arch, Format);
+  }
+  // An unoptimized caller may spill an incoming pointer, then read a
+  // field through the reload. Only trust a full, unmodified private word
+  // within this block. The reload itself still observes the spill.
+  std::set<int64_t> InputWords;
+  llvm::DenseSet<ValueKey, ValueKeyInfo> InputReloads;
+  for (const auto &[I, Access] : llvm::enumerate(Accesses)) {
+    if (I && Accesses[I - 1].Block != Access.Block) {
+      InputWords.clear();
+      InputReloads.clear();
+    }
+    const auto &Address = Addresses[I];
+    const auto Offset = Relative.empty() ? Entry.offset(Address) : Relative[I];
+    // As for an unobserved entry spill, a load through an actual input
+    // pointer does not read this invocation's outgoing argument words.
+    if (!Offset && Access.Kind == Use::Load && !Func.IsVariadic &&
+        !Func.RegistrationStates &&
+        readsInputObject(Func, TRI, Derived, Definitions, Address, Budget,
+                         &InputReloads))
+      continue;
+    if (!Relative.empty() && !Offset &&
+        (Access.Kind == Use::Load || Access.Kind == Use::Store)) {
+      // Saved registers and incoming parameters above the mask do not
+      // overlap the argument words. An entry-relative access below the
+      // mask, or a pointer copied into that older frame, can observe them.
+      const auto At = Entry.offset(Address);
+      if (!At || *At < Limit ||
+          (Access.Kind == Use::Store &&
+           isFrameAddress(Access.Op->Inputs[1], TRI, Derived)))
+        return;
+      continue;
+    }
+    if (!Offset)
+      return;
+    if (Access.Kind == Use::Load && *Offset >= 0)
+      continue;
+    if (!Private(*Offset, Access.Size))
+      return;
+    if (Access.Kind != Use::Load && !InputWords.empty()) {
+      // Calls may use their argument area and everything below SP.
+      // Any overlapping byte of a store or borrow kills the word.
+      auto First = InputWords.begin();
+      if (Access.Kind != Use::Arguments) {
+        First = InputWords.lower_bound(*Offset);
+        if (First != InputWords.begin() &&
+            *std::prev(First) + int64_t(Word) > *Offset)
+          --First;
+      }
+      InputWords.erase(First,
+                       InputWords.lower_bound(*Offset + int64_t(Access.Size)));
+    }
+    switch (Access.Kind) {
+    case Use::Load:
+      if (Access.Size == Word && InputWords.count(*Offset))
+        InputReloads.insert(keyOf(Access.Op->Output));
+      [[fallthrough]];
+    case Use::Borrow:
+      Observe(*Offset, Access.Size);
+      break;
+    case Use::Store:
+      if (Access.Size == Word &&
+          readsInputObject(Func, TRI, Derived, Definitions,
+                           Access.Op->Inputs[1], Budget))
+        InputWords.insert(*Offset);
+      Stores.push_back(
+          {*Offset, static_cast<uint16_t>(Access.Size), Access.Op});
+      break;
+    case Use::Arguments:
+      for (uint64_t At = 0; At < Access.Size; At += Word)
+        Outgoing.insert(*Offset + static_cast<int64_t>(At));
+      break;
+    }
+  }
+  // Prefix maxima answer overlap queries even for nested and partial
+  // loads. Decide all candidates before marking any: one stored pointer
+  // observed through memory invalidates the proof for the whole frame.
+  int64_t End = -Func.FrameSize;
+  for (auto &[Start, Last] : Observed)
+    Last = End = std::max(End, Last);
+  std::vector<MedOp *> Hidden;
+  for (const auto &Store : Stores) {
+    const auto Read = Observed.lower_bound(Store.Offset + Store.Size);
+    if (Store.Size == Word && Outgoing.count(Store.Offset) &&
+        (Read == Observed.begin() || std::prev(Read)->second <= Store.Offset))
+      Hidden.push_back(Store.Op);
+    else if (isFrameAddress(Store.Op->Inputs[1], TRI, Derived))
+      return;
+  }
+  for (auto *Store : Hidden)
+    Store->PrologueSave = true;
 }
 
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,

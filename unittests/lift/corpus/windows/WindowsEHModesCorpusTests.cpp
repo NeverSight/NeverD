@@ -1834,7 +1834,14 @@ TEST(WindowsEHModesCorpus, Win32FinallyArgumentsAndIndirectTargetsSurvive) {
   ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
   const StringRef Code(*Source);
   EXPECT_FALSE(Code.contains("incoming register has no definition"));
-  EXPECT_TRUE(Code.contains("RaiseException(0x4001, var_m20, var_m1C,"));
+  // Both sites push three zero words before the exception number. Check
+  // the handler itself: the second call, outside this finally, cannot
+  // substitute for it. The push words need no extra frame temporaries.
+  const auto Handler = Code.split("/* finally handler @ 0x40108C */")
+                           .second.split("\n    }")
+                           .first;
+  EXPECT_TRUE(Handler.contains("RaiseException(0x4001, 0, 0, 0);"));
+  EXPECT_EQ(Code.count("RaiseException(0x4001, 0, 0, 0);"), 2u);
   // The whole image reads the puts import slot at 0x4030bc in both arms.
   EXPECT_EQ(Code.count("= *(int32_t *)(uintptr_t)(&g_403000_bytes.b[188]);"),
             2u);

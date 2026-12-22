@@ -13,6 +13,7 @@
 
 #include "../CDeferredValue.h"
 #include "../CExceptionSupport.h"
+#include "../CFrameMemory.h"
 #include "../CIdentifier.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
@@ -52,6 +53,8 @@
 #include "neverd/ir/high/HighPointerTypeInference.h"
 #include "neverd/ir/high/HighSourceFlow.h"
 #include "neverd/ir/high/ItaniumHandlers.h"
+#include "neverd/ir/low/GoCallContract.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
@@ -2028,7 +2031,8 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   CollectAliases();
   std::map<int64_t, TypeRef> InferredSlotTypes;
   auto Note = [&](const HighExpr *Addr, const TypeRef &Ty,
-                  bool AddressTaken = false, bool IsStore = false) {
+                  bool AddressTaken = false, bool IsStore = false,
+                  uint64_t Bytes = 0) {
     if (!Addr)
       return;
     const auto Disp = frameDisplacement(*Addr);
@@ -2042,10 +2046,17 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
         Inferred = Ty;
     }
     NamedFrameSlot &Slot = FrameSlots[*Disp];
-    if (AddressTaken)
+    if (Bytes && certifiedFrameStorageDisplacement(*Addr) != Disp)
+      Bytes = 0;
+    if (AddressTaken) {
+      if (!Slot.AddressTaken || !Bytes)
+        Slot.BorrowedBytes = Bytes;
+      else if (Slot.BorrowedBytes)
+        Slot.BorrowedBytes = std::max(Slot.BorrowedBytes, Bytes);
       Slot.AddressTaken = true;
-    else
+    } else {
       Slot.UsedAsMemory = true;
+    }
     const uint64_t Mag = static_cast<uint64_t>(*Disp < 0 ? -*Disp : *Disp);
     const std::string Synthetic =
         (*Disp < 0 ? "var_m" : "var_") + llvm::utohexstr(Mag);
@@ -2071,7 +2082,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
   // run-time choice picks as such an address, with that width.
   uint16_t AccessBytes = 0;
   std::vector<std::pair<int64_t, uint16_t>> ChosenAccesses;
-  std::function<void(const HighExpr &, bool)> Walk;
+  std::function<void(const HighExpr &, bool, uint64_t)> Visit;
+  const auto Walk = [&](const HighExpr &E, bool AsAddress, uint64_t Bytes = 0) {
+    Visit(E, AsAddress, Bytes);
+  };
   const auto WalkAccessAddress = [&](const HighExpr &Address,
                                      const TypeRef &Access) {
     const uint16_t Saved = AccessBytes;
@@ -2079,7 +2093,7 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     Walk(Address, true);
     AccessBytes = Saved;
   };
-  Walk = [&](const HighExpr &E, bool AsAddress) {
+  Visit = [&](const HighExpr &E, bool AsAddress, uint64_t Bytes) {
     if (E.Kind == ExprKind::Load && !E.Operands.empty() && E.Operands[0]) {
       Note(E.Operands[0].get(), E.Type);
       WalkAccessAddress(*E.Operands[0], E.Type);
@@ -2099,13 +2113,14 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
         E.Operands[0]->Kind == ExprKind::Load &&
         !E.Operands[0]->Operands.empty()) {
       Note(E.Operands[0]->Operands[0].get(), E.Operands[0]->Type,
-           /*AddressTaken=*/true);
+           /*AddressTaken=*/true, /*IsStore=*/false, Bytes);
       if (E.Operands[0]->Operands[0])
         Walk(*E.Operands[0]->Operands[0], true);
       return;
     }
     if (!AsAddress && frameDisplacement(E)) {
-      Note(&E, E.Type, /*AddressTaken=*/true);
+      Note(&E, Bytes ? nullptr : E.Type, /*AddressTaken=*/true,
+           /*IsStore=*/false, Bytes);
       return;
     }
     // A run-time choice of an access's address (`(p & m) | (&slot & ~m)`,
@@ -2114,6 +2129,11 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (AsAddress && E.Kind == ExprKind::BinOp &&
         (E.Op == NdOp::INT_AND || E.Op == NdOp::INT_OR ||
          E.Op == NdOp::INT_XOR || E.Op == NdOp::SELECT)) {
+      // Rounding a known frame base down to a proved alignment is not a
+      // choice between addresses. The access is to the final displacement,
+      // not also to a fictitious word at the unaligned base.
+      if (E.Op == NdOp::INT_AND && certifiedFrameStorageDisplacement(E))
+        return;
       for (const ExprPtr &Op : E.Operands) {
         if (!Op)
           continue;
@@ -2138,6 +2158,38 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (E.IndirectTarget)
       Walk(*E.IndirectTarget, false);
   };
+  // A used return can expose the destination's address. Pass a count
+  // only to an immediate argument, never into the expression computing it.
+  const auto WalkDiscardedCall = [&](const HighExpr &Call) {
+    if (frameStorageAlignmentHolds(Call))
+      return;
+    const auto Arity = Call.Operands.size();
+
+    if (Call.Kind != ExprKind::Call || !Opts.Image || !Call.CallAddr ||
+        (Arity != 2 && Arity != 3) || !Call.Operands.back() ||
+        Call.Operands.back()->Kind != ExprKind::Const ||
+        !Call.Operands.back()->ConstVal || calledDefinition(Call)) {
+      Walk(Call, false);
+      return;
+    }
+    const unsigned Pointers =
+        importBytePointerCount(*Opts.Image, Call.CallAddr, Arity);
+    if (!Pointers) {
+      Walk(Call, false);
+      return;
+    }
+    if (const auto FS = debugCallee(Call);
+        FS && isUserFunctionDeclaration(*FS)) {
+      Walk(Call, false);
+      return;
+    }
+    for (size_t I = 0; I < Arity; ++I)
+      if (const auto &Operand = Call.Operands[I])
+        Walk(*Operand, false,
+             I < Pointers ? Call.Operands.back()->ConstVal : 0);
+    if (Call.IndirectTarget)
+      Walk(*Call.IndirectTarget, false);
+  };
   std::function<void(const std::vector<HighStmt> &, bool)> WalkNotes;
   WalkNotes = [&](const std::vector<HighStmt> &Stmts, bool InHandler) {
     const bool Saved = InEHClauseBody;
@@ -2158,14 +2210,19 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
           Walk(*S.StoreVal, false);
         if (S.Dst)
           Walk(*S.Dst, S.Dst->Kind == ExprKind::Load);
-        if (S.Val)
-          Walk(*S.Val, false);
+        if (S.Val) {
+          if (S.Val->Kind == ExprKind::Call &&
+              (Analysis.OmittedCallResults.count(&S) || knownVoidCall(*S.Val)))
+            WalkDiscardedCall(*S.Val);
+          else
+            Walk(*S.Val, false);
+        }
         if (S.Cond)
           Walk(*S.Cond, false);
         if (S.RetVal)
           Walk(*S.RetVal, false);
         if (S.CallExpr)
-          Walk(*S.CallExpr, false);
+          WalkDiscardedCall(*S.CallExpr);
         if (S.SwitchExpr)
           Walk(*S.SwitchExpr, false);
         // What a filter's value reads and writes of the frame it names as the
@@ -2270,8 +2327,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (const auto It = FrameSlots.find(Disp); It != FrameSlots.end()) {
       if (Bytes && It->second.Type->Size == Bytes)
         It->second.Chosen = true;
-      else
+      else {
         It->second.AddressTaken = true;
+        It->second.BorrowedBytes = 0;
+      }
     }
 
   // Slots that only share bytes keep their addresses to themselves; the
@@ -6304,52 +6363,41 @@ HighCWriter::emittedParamIndices(const HighFunc &Func) const {
       All[I] = I;
     EmittedParamIndices[Key] = All;
     return All;
-  } else if (Opts.TheArch == Arch::AArch64 &&
-             Opts.Format == BinaryFormat::MachO) {
-    // A recovered stack parameter needs all the preceding ABI positions.
-    // Removing an unread register or stack slot changes where C reads it.
-    for (size_t I = N; I != 0; --I) {
-      const HighParam &Param = Func.Params[I - 1];
-      if (Param.RegOff != kNoParamReg || Param.MedIndex < 0 ||
-          !Used.count(static_cast<int>(I - 1)))
-        continue;
-      for (size_t J = 0; J < I; ++J)
-        Used.insert(static_cast<int>(J));
-      break;
+  }
+  // An unused position before a recovered argument is not padding. Moving
+  // the sixth input to the second position changes the register or stack
+  // slot read when a caller uses the original ABI. Keep the prefix through
+  // the last proven position, not through unplaced or trailing guesses.
+  size_t Prefix = 0;
+  // A private ABI need not have one parameter per physical position, even
+  // if a register happens to match the platform's (e.g. stripped Go).
+  if (!Used.empty() && N >= Used.size() + limits::kMinUnusedParamsToCompact &&
+      (!DebugFn || (DebugFn->PlatformConvention &&
+                    DebugFn->CallConv != DebugCallConv::GoRegisterABI)) &&
+      (!Opts.Image || !isGoCode(*Opts.Image, Func.Entry))) {
+    // A stacked double can follow a full floating-point bank with all
+    // integer registers free. A stack word only anchors an integer prefix
+    // whose carriers match all the way to that word. On positional ABIs
+    // either bank can supply the register for a given slot.
+    const auto &TRI = getTargetRegInfo(Opts.TheArch);
+    const auto Regs = TRI.sourceIntegerArgumentLayout(Opts.Format).Registers;
+    const auto *Convention = callArgumentConvention(Opts.TheArch, Opts.Format);
+    for (size_t I = 0; I < N; ++I) {
+      const auto &P = Func.Params[I];
+      const bool FloatSlot = Convention &&
+                             Convention->PositionalArgumentSlots &&
+                             I < Regs.size() && I < TRI.FPParamRegs.size() &&
+                             P.RegOff == TRI.FPParamRegs[I];
+      if (!FloatSlot && P.RegOff != (I < Regs.size() ? Regs[I] : kNoParamReg))
+        break;
+      if (P.MedIndex >= 0 && Used.count(static_cast<int>(I)))
+        Prefix = I + 1;
     }
   }
-  size_t Unused = 0;
   for (size_t I = 0; I < N; ++I)
-    if (!Used.count(static_cast<int>(I)))
-      ++Unused;
-  if (Unused < limits::kMinUnusedParamsToCompact || Used.empty()) {
-    All.resize(N);
-    for (size_t I = 0; I < N; ++I)
-      All[I] = I;
-    EmittedParamIndices[Key] = All;
-    return All;
-  }
-  // A linked kernel callback may read just RSI and R9. Dropping the four
-  // unused positions would change the registers read by the recompiled
-  // entry. Keep the integer prefix up to the last proven register input.
-  if (Opts.TheArch == Arch::X64 && Opts.Image && Opts.Image->X86LinuxSites) {
-    const auto Regs =
-        getTargetRegInfo(Opts.TheArch).integerParamRegs(Opts.Format);
-    const size_t Last = *Used.rbegin();
-    if (Last < N && Last < Regs.size() && Func.Params[Last].MedIndex >= 0 &&
-        Func.Params[Last].RegOff == Regs[Last]) {
-      for (size_t I = 0; I <= Last; ++I)
-        All.push_back(I);
-      EmittedParamIndices[Key] = All;
-      return All;
-    }
-  }
-  std::vector<int> Order(Used.begin(), Used.end());
-  std::sort(Order.begin(), Order.end());
-  for (int Id : Order)
-    if (Id >= 0 && static_cast<size_t>(Id) < N)
-      All.push_back(static_cast<size_t>(Id));
-  if (All.empty()) {
+    if (I < Prefix || Used.count(static_cast<int>(I)))
+      All.push_back(I);
+  if (All.empty() || N - All.size() < limits::kMinUnusedParamsToCompact) {
     All.resize(N);
     for (size_t I = 0; I < N; ++I)
       All[I] = I;
@@ -6986,6 +7034,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   ProjectFrameAliasesIntoStorage = false;
   setFrameStorageSlots({});
   FrameRecordMembers.clear();
+  FrameRecordStart = 0;
   IndirectFrameRecord = false;
   FrameSlotNamesBeforeStorage.clear();
   CopyForward.clear();
@@ -7195,8 +7244,35 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 
   // Escaping frame addresses may designate a multi-field object (for example
   // a stack Block). Separate C locals do not preserve offsets or adjacency.
-  bool NeedsFrameStorage = llvm::any_of(
-      FrameSlots, [](const auto &Entry) { return Entry.second.AddressTaken; });
+  bool NeedsFrameStorage = llvm::any_of(FrameSlots, [&](const auto &Entry) {
+    const auto &[Offset, Slot] = Entry;
+    if (!Slot.AddressTaken)
+      return false;
+    return !Slot.UsedAsMemory || !Slot.Type ||
+           Slot.Type->Kind != NdTypeKind::Int ||
+           SharedFrameStorage.count(Slot.Name) || !Slot.Outer.empty() ||
+           !frameScalarHoldsBytes(Offset, Slot.Type->Size, Slot.BorrowedBytes);
+  });
+  // A fixed-width transfer across several independently read words needs
+  // adjacency, not an entry stack pointer. Keep checking every other use
+  // before choosing the record's bounds.
+  BorrowedFrameSpan Span;
+  const bool BorrowedRecord =
+      NeedsFrameStorage && !ProjectFrameAliasesIntoStorage &&
+      llvm::all_of(
+          FrameSlots,
+          [&](const auto &Entry) {
+            const auto &[Offset, Slot] = Entry;
+            return Slot.UsedAsMemory && Slot.Type &&
+                   Slot.Type->Kind == NdTypeKind::Int && !Slot.RegionBytes &&
+                   Slot.Outer.empty() && !Slot.Chosen &&
+                   !SharedFrameStorage.count(Slot.Name) &&
+                   (!Slot.AddressTaken || Slot.BorrowedBytes) &&
+                   Span.add(Offset, Slot.Type->Size, Slot.BorrowedBytes);
+          }) &&
+      Span.complete();
+  if (BorrowedRecord)
+    NeedsFrameStorage = false;
   auto ContainsAlignedFrame = [&](auto &&Self, const HighExpr &Expr,
                                   unsigned Depth) -> bool {
     if (Depth == limits::kMaxFrameDisplacementDepth)
@@ -7204,6 +7280,13 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     const HighExpr *Inner = unwrapIntegerView(&Expr);
     if (!Inner)
       return false;
+    // A covered field is referenced by its offset in the record. No
+    // observer of this expression sees the aligned base used to reach it.
+    // A bare mask, escaping pointer or indexed use still needs that base.
+    if (BorrowedRecord)
+      if (auto Offset = certifiedFrameStorageDisplacement(*Inner);
+          Offset && FrameSlots.count(*Offset))
+        return false;
     if (Inner->Kind == ExprKind::BinOp && Inner->Op == NdOp::INT_AND &&
         certifiedFrameStorageDisplacement(*Inner))
       return true;
@@ -7234,8 +7317,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       auto FwdIt = Analysis.StoreFwd.find(Addr);
       if (FwdIt != Analysis.StoreFwd.end()) {
         auto DepIt = Analysis.StoreFwdDeps.find(Addr);
-        NeedsFrameStorage = DepIt != Analysis.StoreFwdDeps.end() &&
-                            DepIt->second.count("frame_base") != 0;
+        NeedsFrameStorage |= DepIt != Analysis.StoreFwdDeps.end() &&
+                             DepIt->second.count("frame_base") != 0;
         return;
       }
     }
@@ -7328,6 +7411,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   // open-coded deferred calls' bits and closures lie in it.
   if (GoLowered && Func.GoSource->Defers)
     NeedsFrameStorage = true;
+  const bool CompactRecord =
+      BorrowedRecord && !NeedsFrameStorage && !GoLowered && !MsvcCatchFunclet;
+  NeedsFrameStorage |= BorrowedRecord;
   FrameStorageActive = NeedsFrameStorage;
   // A certified frame address prints as the storage member it names at each
   // use, rather than through the variable the machine kept it in:
@@ -7833,14 +7919,37 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
   if (NeedsFrameStorage && (Func.FrameSize > 0 || Func.FrameHeadroom > 0)) {
     uint64_t LowerSize = checkedStackAlign(
         Func.FrameSize > 0 ? static_cast<uint64_t>(Func.FrameSize) : 0);
-    uint64_t UpperSize = checkedStackAlign(
-        Func.FrameHeadroom > 0 ? static_cast<uint64_t>(Func.FrameHeadroom) : 0);
+    const auto Bias = Func.PrivateFrameBias;
+    uint64_t UpperSize =
+        checkedStackAlign(!Bias && Func.FrameHeadroom > 0
+                              ? static_cast<uint64_t>(Func.FrameHeadroom)
+                              : 0);
     uint64_t EntryResidue =
-        syntheticEntryStackResidue(Opts.TheArch, Opts.Format, Func.EntryKind);
+        Bias ? 0
+             : syntheticEntryStackResidue(Opts.TheArch, Opts.Format,
+                                          Func.EntryKind);
     uint64_t FrameBaseOffset = checkedStackAdd(LowerSize, EntryResidue);
     uint64_t StorageSize = checkedStackAdd(FrameBaseOffset, UpperSize);
     GoFrameBase = FrameBaseOffset;
-    collectFrameRecordMembers(Func, FrameBaseOffset, StorageSize);
+    collectFrameRecordMembers(
+        Func, static_cast<int64_t>(FrameBaseOffset) - Bias, StorageSize);
+    // Rebase only the exact scalar layout the borrow proof saw. A debug
+    // overlay, raw byte view or any other kind of access keeps the full
+    // backing and its original entry residue.
+    if (CompactRecord && !Bias && !Win32WaitFrame &&
+        !FrameRecordMembers.empty() &&
+        FrameRecordMembers.size() == FrameStorageSlots.size() &&
+        llvm::all_of(FrameRecordMembers, [&](const auto &Entry) {
+          const auto &[Disp, Member] = Entry;
+          const auto Slot = FrameStorageSlots.find(Disp);
+          return Member.Type && Member.Type->Kind == NdTypeKind::Int &&
+                 Slot != FrameStorageSlots.end() && Slot->second.Type &&
+                 Slot->second.Type->Size == Member.Size;
+        })) {
+      FrameBaseOffset = static_cast<uint64_t>(-Span.first());
+      StorageSize = static_cast<uint64_t>(Span.end() - Span.first());
+    }
+    FrameRecordStart = Bias - static_cast<int64_t>(FrameBaseOffset);
     IndirectFrameRecord = Win32WaitFrame && !FrameRecordMembers.empty();
     const std::string RecordAddress =
         (IndirectFrameRecord ? "" : "&") + kFrameStorageName.str();
@@ -7878,8 +7987,7 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
         At = End;
       };
       for (const auto &[Disp, Member] : FrameRecordMembers) {
-        const uint64_t Offset =
-            static_cast<uint64_t>(static_cast<int64_t>(FrameBaseOffset) + Disp);
+        const uint64_t Offset = static_cast<uint64_t>(Disp - FrameRecordStart);
         Gap(Offset);
         emitIndent(2);
         if (Member.Type)
@@ -7898,6 +8006,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
       FrameBaseDeclaration = FrameBaseInit + "((uint8_t *)" + RecordAddress +
                              " + " + std::to_string(FrameBaseOffset) + ")";
     }
+    // Form the architectural value in integer space, not as a pointer
+    // before the beginning of the storage object.
+    if (Bias)
+      FrameBaseDeclaration += " - " + std::to_string(Bias);
     // The rebuilt storage has the host's pointer width, which a 64-bit
     // target's source is compiled with: frame arithmetic is uint64_t already.
     const uint16_t PointerBytes = getTargetRegInfo(Opts.TheArch).PointerSize;

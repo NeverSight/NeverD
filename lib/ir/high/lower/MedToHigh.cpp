@@ -19,6 +19,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
+#include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
 #include "../structure/X86/WindowsStartupExit.h"
@@ -44,6 +45,7 @@
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
@@ -785,8 +787,8 @@ ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
 void MedToHighConverter::indexMedDefinitions() {
   if (!CurMed || EntryOffsetDefsFor == CurMed)
     return;
-  EntryStackOffsets =
-      std::make_shared<detail::HighEntryStackOffsets>(*CurMed, TargetArch);
+  EntryStackOffsets = std::make_shared<detail::HighEntryStackOffsets>(
+      *CurMed, TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   EntryOffsetDefsFor = CurMed;
 }
 
@@ -843,6 +845,21 @@ ExprPtr MedToHighConverter::memoryAddressExpr(const MedVar &V,
                                               bool InlineDefinition) {
   if (auto Address = darwinVariadicStackAddress({&V}))
     return Address;
+  // Project only the memory address, not the value of the 64-bit GPR.
+  // The latter can have other users that observe the sign extension.
+  if (CurMed && hasMIPS32BitAddressIn64BitGPR(TargetArch) && !V.isConst()) {
+    indexMedDefinitions();
+    if (auto At = EntryStackOffsets->wordStackOffset(V);
+        At && *At < 0 && *At >= -CurMed->FrameSize) {
+      MedVar SP;
+      SP.Kind = MedVar::Reg;
+      SP.TheArch = TargetArch;
+      SP.RegOff = getTargetRegInfo(TargetArch).StackPointer;
+      SP.Size = V.Size;
+      return HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
+                                 HighExpr::makeConst(-*At, V.Size));
+    }
+  }
   if (CurMed && TargetArch == Arch::X86 && Image &&
       (!Image->isELF() || !Image->IsRelocatable))
     if (auto Address = foldI386PicAddress(*CurMed, V, [&](const MedVar &Value) {
@@ -1005,8 +1022,8 @@ ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
   return Result;
 }
 
-bool MedToHighConverter::memoryReadReachesCallTarget(
-    const MedVar &Value) const {
+bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
+                                                     bool ImportedSlot) {
   const MedBlock *Block = CallTargetUse.Block;
   if (!Block || CallTargetUse.CallIdx > Block->Ops.size())
     return false;
@@ -1086,13 +1103,30 @@ bool MedToHighConverter::memoryReadReachesCallTarget(
       // A store, call or atomic can change the memory the read observed.
       switch (Op.Opcode) {
       case NdOp::STORE:
-        if (Op.NumInputs >= 1 &&
-            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Read.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            frameAddress(*Use.Block, I, Op.Inputs[0]) != ReadsFrame)
+        if (Op.NumInputs != 2 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (frameAddress(*Use.Block, I, Op.Inputs[0]) != ReadsFrame)
           continue;
+        // A named image slot cannot alias a private spill, including one
+        // addressed via a frame pointer defined in a predecessor. Do not
+        // infer the same disjointness for an arbitrary loaded pointer.
+        if (ImportedSlot && !ReadsFrame && CurMed && CurMed->FrameSize > 0) {
+          indexMedDefinitions();
+          const auto &Address = Op.Inputs[0];
+          const auto Width = Op.Inputs[1].Size;
+          if (EntryStackOffsets->inPrivateFrame(Address, Width,
+                                                CurMed->FrameSize))
+            continue;
+          if (const auto At = EntryStackOffsets->wordStackOffset(Address);
+              At && Width && *At >= -CurMed->FrameSize &&
+              *At <= -int64_t(Width))
+            continue;
+        }
         return false;
       case NdOp::INTRINSIC:
+        if (ImportedSlot && isMemoryPreservingGuard(Op, TargetArch))
+          continue;
         if (Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
             writesOnlySupportState(
                 static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
@@ -2150,6 +2184,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
+  Func.PrivateFrameBias = privateFrameBias(
+      Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // The incoming stack argument homes seeded below, written in place or read
   // in place by a variadic function's va_arg walk.
   std::vector<std::pair<int, int64_t>> IncomingStackHomes =

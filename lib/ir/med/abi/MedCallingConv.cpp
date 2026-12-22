@@ -17,6 +17,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../../../safety/StackSlotFlow.h"
 #include "../pass/MedEntryStackOffsets.h"
 
 #include "neverd/ArchSupport.h"
@@ -31,6 +32,7 @@
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedProvenStackOffsets.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
@@ -88,18 +90,21 @@ using med_calling_conv_detail::isRenamedEntryLiveInCopy;
 namespace med_calling_conv_detail {
 ValueKey valueKey(const MedVar &V) { return {V.Kind, V.Id, V.SSAVer}; }
 
+static bool containsCall(const MedFunc &Func) {
+  return llvm::any_of(Func.Blocks, [](const MedBlock &Block) {
+    return llvm::any_of(Block.Ops, [](const MedOp &Op) {
+      return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
+    });
+  });
+}
+
 void preserveCallStackHomes(
     const MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const BinaryImage *Image, int64_t Base, unsigned Slot,
     llvm::function_ref<std::optional<int64_t>(const MedVar &)> Trace,
     std::set<int64_t> &MutableSlots) {
   const auto &TRI = getTargetRegInfo(Architecture);
-  if (!TRI.CallPushesReturnAddress ||
-      !llvm::any_of(Func.Blocks, [](const MedBlock &Block) {
-        return llvm::any_of(Block.Ops, [](const MedOp &Op) {
-          return Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL;
-        });
-      }))
+  if (!TRI.CallPushesReturnAddress || !containsCall(Func))
     return;
   // A converter without original bytes cannot authenticate a synthetic tail
   // jump. Its calls remain possible writes in the same authoritative proof.
@@ -452,9 +457,12 @@ namespace {
 /// the full register from its old value; when the rebuilt register only
 /// feeds an extraction of the new low bytes, no incoming byte is used and the
 /// register is not a parameter.
-bool incomingBytesReachUse(const MedFunc &Func, uint64_t RegOff) {
+bool incomingBytesReachUse(const MedFunc &Func, uint64_t RegOff,
+                           const TargetRegInfo &TRI) {
   using med_calling_conv_detail::ValueKey;
   using med_calling_conv_detail::valueKey;
+  const bool Windowed = isSPARC(TRI.TheArch);
+  bool Used = false;
   llvm::DenseMap<ValueKey, uint64_t> Masks; // byte masks, bit I = byte I
   llvm::SmallVector<ValueKey, 16> Work;
   auto Add = [&](const MedVar &V, uint64_t Mask) {
@@ -464,6 +472,12 @@ bool incomingBytesReachUse(const MedFunc &Func, uint64_t RegOff) {
       Mask &= (uint64_t{1} << V.Size) - 1;
     if (!Mask)
       return;
+    // RESTORE writes the caller's outgoing registers. A value carried to
+    // a result register (even by a plain mov) may be the return, before
+    // return recovery publishes it as an explicit operand.
+    if (Windowed && V.Kind == MedVar::Reg && V.SSAVer > 0 &&
+        TRI.isReturnReg(V.RegOff))
+      Used = true;
     uint64_t &Known = Masks[valueKey(V)];
     if ((Mask & ~Known) == 0)
       return;
@@ -484,10 +498,11 @@ bool incomingBytesReachUse(const MedFunc &Func, uint64_t RegOff) {
     return true; // no identifiable live-in: keep it
   // A call whose register arguments are not explicit inputs (an unsummarized
   // or indirect callee, a tail call) may read the register implicitly.
+  // On windowed targets setup-based argument recovery runs later.
   for (const MedBlock &Block : Func.Blocks)
     for (const MedOp &Op : Block.Ops)
       if ((Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) &&
-          Op.CalleeRegisterArgs < 0)
+          (Windowed || Op.CalleeRegisterArgs < 0))
         return true;
   // An incoming value with no reads at all is kept: an explicit entry
   // self-copy declares a live-in, and a later rewrite (a wide call return)
@@ -522,7 +537,6 @@ bool incomingBytesReachUse(const MedFunc &Func, uint64_t RegOff) {
     auto It = Masks.find(valueKey(V));
     return It == Masks.end() ? 0 : It->second;
   };
-  bool Used = false;
   auto Visit = [&](const MedOp &Op) {
     uint64_t Any = 0;
     for (uint8_t I = 0; I < Op.NumInputs; ++I)
@@ -771,13 +785,17 @@ void detectRegisterParams(
            ++I)
         if ((*EntryReadSummary)[kX64VectorFamilyBase + I])
           UsedParamRegs.insert(TRI.FPParamRegs[I]);
-  } else if (FromIncomingReads) {
+  } else if (FromIncomingReads ||
+             (isSPARC(TargetArch) && !Func.SkippedSSA &&
+              !Func.ExactRegisterParameters && !Func.SourceTypeHint &&
+              !Func.IsVariadic && !FixedOperands)) {
     // Calls to summarized callees publish their register arguments as
     // inputs here, so a register only passed on is still a read; a live-in
-    // whose incoming bytes reach no use is not a parameter.
+    // whose incoming bytes reach no use is not a parameter. SAVE copies
+    // all outgoing registers to the next window, not six arguments.
     for (auto It = UsedParamRegs.begin(); It != UsedParamRegs.end();)
-      It = incomingBytesReachUse(Func, *It) ? std::next(It)
-                                            : UsedParamRegs.erase(It);
+      It = incomingBytesReachUse(Func, *It, TRI) ? std::next(It)
+                                                 : UsedParamRegs.erase(It);
   }
   // AArch64 returns X0, which is also argument 0. An edge that never writes
   // it still holds the value the function was entered with. That edge is a
@@ -921,41 +939,65 @@ void collectStackLocals(
 
 void computeFrameBounds(MedFunc &Func,
                         const std::vector<LowToMedConverter::StackSlot> &Slots,
-                        int64_t FrameBound) {
+                        int64_t FrameBound, Arch Architecture,
+                        BinaryFormat Format) {
   Func.FrameSize = 0;
   Func.FrameHeadroom = 0;
   const uint64_t MaxFrame = static_cast<uint64_t>(FrameBound);
-  for (const auto &Slot : Slots) {
-    if (Slot.Offset >= 0) {
-      uint64_t Start = static_cast<uint64_t>(Slot.Offset);
-      if (Start > MaxFrame || Slot.Size > MaxFrame - Start) {
+  const auto Reserve = [&](int64_t Offset, uint16_t Bytes) {
+    if (Offset >= 0) {
+      uint64_t Start = static_cast<uint64_t>(Offset);
+      if (Start > MaxFrame || Bytes > MaxFrame - Start) {
         syncWarning()
             << "low_to_med: ignoring bogus incoming stack slot offset="
-            << Slot.Offset << " size=" << Slot.Size
+            << Offset << " size=" << Bytes
             << " (would exceed frame headroom limit)\n";
-        continue;
+        return;
       }
-      uint64_t Extent = Start + Slot.Size;
+      uint64_t Extent = Start + Bytes;
       Func.FrameHeadroom =
           std::max(Func.FrameHeadroom, static_cast<int64_t>(Extent));
-      continue;
+      return;
     }
 
     // A slot describes the half-open interval [offset, offset + size).  Its
     // negative and positive portions reserve storage independently; adding
     // size to abs(offset) over-allocates ordinary spills and misses a slot
     // that straddles the synthetic entry SP.
-    uint64_t Distance = static_cast<uint64_t>(-(Slot.Offset + 1)) + 1;
-    uint64_t UpperExtent = Slot.Size > Distance ? Slot.Size - Distance : 0;
+    uint64_t Distance = static_cast<uint64_t>(-(Offset + 1)) + 1;
+    uint64_t UpperExtent = Bytes > Distance ? Bytes - Distance : 0;
     if (Distance > MaxFrame || UpperExtent > MaxFrame) {
-      syncWarning() << "low_to_med: ignoring bogus stack slot offset="
-                    << Slot.Offset << " size=" << Slot.Size
+      syncWarning() << "low_to_med: ignoring bogus stack slot offset=" << Offset
+                    << " size=" << Bytes
                     << " (would exceed frame bounds limit)\n";
-      continue;
+      return;
     }
     Func.FrameSize = std::max(Func.FrameSize, static_cast<int64_t>(Distance));
     Func.FrameHeadroom =
         std::max(Func.FrameHeadroom, static_cast<int64_t>(UpperExtent));
+  };
+  for (const auto &Slot : Slots)
+    Reserve(Slot.Offset, Slot.Size);
+
+  // A personality can enter a handler without an ordinary predecessor.
+  // SSA gives these roots their checked coordinates (including restored
+  // SP). Reserve the actual accesses, not the preceding block's exit SP.
+  // A callback's private stack has no parent coordinate and adds nothing.
+  if (Func.ExceptionMetadata && llvm::any_of(Func.Blocks, [&](const auto &B) {
+        return !B.ExceptionalPreds.empty() ||
+               (B.Preds.empty() && !B.isFunctionEntry(Func.Entry));
+      })) {
+    EntryStackOffsetProof Proof(Func, Architecture, Format, Func.EntryKind);
+    for (const auto &Block : Func.Blocks)
+      for (const auto &Op : Block.Ops) {
+        if (Op.Dead || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          continue;
+        const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+        if (!Store && (Op.Opcode != NdOp::LOAD || Op.NumInputs != 1))
+          continue;
+        if (auto At = Proof.offset(Op.Inputs[0]))
+          Reserve(*At, Store ? Op.Inputs[1].Size : Op.Output.Size);
+      }
   }
 
   if (Func.FrameSize > FrameBound) {
@@ -1050,12 +1092,9 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   if (BoundStackWords)
     MaxStackOff = Base + int64_t(BoundStackWords) * Slot;
 
-  // Count the leading integer parameter registers already recovered.  A stack
-  // argument implies every register slot is a real argument and the stack
-  // indices must align with the full register set; the gate (after the load
-  // scan finds a stack argument) either accepts a complete prefix or, for a
-  // pure forwarder that never reads its register arguments, synthesizes the
-  // missing leading register parameters.
+  // Count the leading integer parameter registers already recovered. The
+  // position of a stack word accounts for the preceding register slots,
+  // but does not by itself prove that the function reads those registers.
   int Leading = 0;
   for (int I = 0; I < MaxRegArgs && I < static_cast<int>(Func.Params.size());
        ++I) {
@@ -1139,11 +1178,6 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
       return (V.Kind == MedVar::Reg && V.RegOff == SpOff)
                  ? std::optional<int64_t>(0)
                  : std::nullopt;
-    auto constOf = [](const MedVar &X) -> std::optional<int64_t> {
-      return X.Kind == MedVar::Const
-                 ? std::optional<int64_t>(static_cast<int64_t>(X.ConstVal))
-                 : std::nullopt;
-    };
     switch (Def->Opcode) {
     case NdOp::INT_AND:
       if (auto It = AlignedSlots.find(Key); It != AlignedSlots.end())
@@ -1168,21 +1202,28 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
                  ? traceOff(Def->Inputs[0], Depth + 1)
                  : std::nullopt;
     case NdOp::INT_ADD:
-      if (Def->NumInputs >= 2) {
-        if (auto C = constOf(Def->Inputs[1]))
-          if (auto B = traceOff(Def->Inputs[0], Depth + 1))
-            return *B + *C;
-        if (auto C = constOf(Def->Inputs[0]))
-          if (auto B = traceOff(Def->Inputs[1], Depth + 1))
-            return *B + *C;
-      }
-      return std::nullopt;
-    case NdOp::INT_SUB:
-      if (Def->NumInputs >= 2)
-        if (auto C = constOf(Def->Inputs[1]))
-          if (auto B = traceOff(Def->Inputs[0], Depth + 1))
-            return *B - *C;
-      return std::nullopt;
+    case NdOp::INT_SUB: {
+      if (Def->NumInputs != 2)
+        return std::nullopt;
+      // Follow the entry-stack proof's displacement rules. On a 32-bit
+      // target ADD sp, -48 can carry 0xffffffd0, not a 4 GiB increment.
+      const bool Subtract = Def->Opcode == NdOp::INT_SUB;
+      const unsigned I = !Subtract && Def->Inputs[0].isConst() ? 1 : 0;
+      const MedVar &Delta = Def->Inputs[1 - I];
+      const auto Signed = safety::detail::signedStackConstant(Delta);
+      if (!Signed || Delta.Size > Def->Output.Size ||
+          (Delta.Size < Def->Output.Size && *Signed < 0))
+        return std::nullopt;
+      const auto From = traceOff(Def->Inputs[I], Depth + 1);
+      if (!From)
+        return std::nullopt;
+      const auto Offset =
+          safety::detail::checkedStackOffset(*From, *Signed, Subtract);
+      if (Offset && TRI.PointerSize == 4 &&
+          *Offset != static_cast<int32_t>(*Offset))
+        return std::nullopt;
+      return Offset;
+    }
     default:
       return std::nullopt;
     }
@@ -1252,7 +1293,9 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     if (AddrVar.Kind != MedVar::Temp && AddrVar.Kind != MedVar::Reg)
       return std::nullopt;
     auto Off = traceOff(AddrVar, 0);
-    if (!Off || *Off < Base || *Off > 0x400)
+    // Base and the physical slot offsets include any register bias. Apply
+    // the argument window to bytes above the stack top, not the raw SP.
+    if (!Off || *Off < Base || *Off > stackPointerBias(TargetArch) + 0x400)
       return std::nullopt;
     if (MaxStackOff > 0 && *Off >= MaxStackOff)
       return std::nullopt; // beyond the named prefix (variadic overflow area)
@@ -1432,42 +1475,23 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
         HasRegParam = true;
         break;
       }
-    if (!HasRegParam) {
-      // Pure tail-call forwarder that never reads its register arguments
-      // (detectCc's live-in scan saw none): synthesize the full register set as
-      // real forwarded parameters so the stack indices align with the caller.
-      std::vector<MedVar> RegParams;
-      for (int I = 0; I < MaxRegArgs; ++I) {
-        MedVar P;
-        P.Kind = MedVar::Param;
-        P.Id = I;
-        P.RegOff = ParamRegs[I];
-        P.Size = TRI.FullRegWidth;
-        P.TheArch = TargetArch;
-        RegParams.push_back(P);
-      }
-      Func.Params.insert(Func.Params.begin(), RegParams.begin(),
-                         RegParams.end());
-    } else {
-      // Partial register prefix + stack arguments: an x86-64 MEMORY-class
-      // by-value aggregate is stack-passed even with parameter registers free,
-      // so the prefix can be incomplete (`f(BigStruct s, int n)` puts n in RDI
-      // and s on the stack).  Pad the missing register slots [Leading,
-      // MaxRegArgs) with unused placeholders (after the existing leading
-      // integer prefix, before any FP parameters) so the stack parameters keep
-      // their MaxRegArgs+ indices — the backend then places them on the stack.
-      std::vector<MedVar> Pad;
-      for (int I = Leading; I < MaxRegArgs; ++I) {
-        MedVar P;
-        P.Kind = MedVar::Param;
-        P.Id = -1;
-        P.RegOff = ParamRegs[I];
-        P.Size = TRI.FullRegWidth;
-        P.TheArch = TargetArch;
-        Pad.push_back(P);
-      }
-      Func.Params.insert(Func.Params.begin() + Leading, Pad.begin(), Pad.end());
+    // A pure forwarder can pass registers through without reading them.
+    // Keep its real parameters. Otherwise pad after the recovered integer
+    // prefix, before any FP parameters. This also covers a leaf that reads
+    // just a stack word and a MEMORY-class aggregate passed on the stack
+    // while some integer registers are still free.
+    const bool MayForward = !HasRegParam && containsCall(Func);
+    std::vector<MedVar> Pad;
+    for (int I = Leading; I < MaxRegArgs; ++I) {
+      MedVar P;
+      P.Kind = MedVar::Param;
+      P.Id = MayForward ? I : -1;
+      P.RegOff = ParamRegs[I];
+      P.Size = TRI.FullRegWidth;
+      P.TheArch = TargetArch;
+      Pad.push_back(P);
     }
+    Func.Params.insert(Func.Params.begin() + Leading, Pad.begin(), Pad.end());
   }
 
   const int StackParamBegin = static_cast<int>(Func.Params.size());
@@ -2337,7 +2361,7 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // one element.
   // Start with the physical slots. The SSA walk below can prove additional
   // stores through a joined stack pointer that were not visible in LowIR.
-  computeFrameBounds(Func, StackSlots, FrameBound);
+  computeFrameBounds(Func, StackSlots, FrameBound, TheArch, Fmt);
 
   // A Go stack-ABI function reads no slot past the arguments and results its
   // record gives (goFrameArgumentBytes).

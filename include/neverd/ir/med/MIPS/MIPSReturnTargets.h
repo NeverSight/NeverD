@@ -13,10 +13,29 @@
 #include "neverd/Common.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
+
+#include <set>
 
 namespace neverd {
 struct LowFunc;
 struct MedFunc;
+
+/// One conversion's physical evidence, before call or frame projection.
+/// A second pass may use only completed first-pass bodies. This is a
+/// write boundary, not a prototype or a promise about the result.
+struct MIPSReturnFrameFacts {
+  const std::set<va_t> *ConfinedCallees = nullptr;
+  bool WritesBelowEntry = false;
+  bool NeedsCallees = false;
+};
+
+/// Recover the SSA operands of exact private reloads used in PIC call setup
+/// only when all intervening calls have a proved, disjoint write extent.
+/// Keep each runtime load of a callee from its GOT slot.
+void recoverMIPSTransferSpills(
+    MedFunc &Function, Arch Target, va_t GP,
+    llvm::function_ref<bool(va_t)> IsByteTransferSlot);
 
 /// Every original return must use the exact incoming RA, including its mode
 /// tag. Qualify the captured operand, not the register after the delay slot.
@@ -29,12 +48,16 @@ struct MedFunc;
 /// Each register in SavedFPRs has a physical eight-byte witness appended
 /// after the captured link. Check its private spill and all original returns
 /// before removing these temporary proof operands.
+/// IsByteTransferSlot identifies fixed imported byte routines with a bounded
+/// destination. It does not establish the actual destination or count.
 bool hasMIPSSourceReturnTargets(
     const LowFunc &Low, const MedFunc &Function, Arch Target,
     BinaryFormat Format, unsigned SourceResultOperands = 0,
     llvm::ArrayRef<uint32_t> StaticAllocatorCalls = {},
     bool *UsedAllocator = nullptr, bool *PrivateStores = nullptr,
-    llvm::ArrayRef<uint64_t> SavedFPRs = {});
+    llvm::ArrayRef<uint64_t> SavedFPRs = {},
+    llvm::function_ref<bool(va_t)> IsByteTransferSlot = nullptr,
+    MIPSReturnFrameFacts *Frames = nullptr);
 
 } // namespace neverd
 

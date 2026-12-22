@@ -43,6 +43,7 @@ class LowSEHRuntimeMemory;
 class ELFIndexedData;
 
 struct BinaryImage;
+struct MIPSReturnFrameFacts;
 struct X86LinuxCalls;
 
 class LowToMedConverter {
@@ -105,6 +106,10 @@ public:
   }
   void setMIPSRecordResult(llvm::ArrayRef<MedReturnReg> Pieces) {
     MIPSRecordResult = Pieces;
+  }
+  /// The pipeline owns one slot per original MIPS function.
+  void setMIPSReturnFrameFacts(MIPSReturnFrameFacts *Facts) {
+    MIPSFrames = Facts;
   }
   void setSourceCalleeTypeHints(
       const std::map<va_t, SourceFunctionTypeHint> *Hints) {
@@ -349,7 +354,8 @@ private:
   };
   using RegWriteMap = std::map<std::pair<uint64_t, uint16_t>, RegWriteInfo>;
 
-  void analyzeStack(const LowFunc &Low);
+  void analyzeStack(const LowFunc &Low,
+                    const std::map<const LowOp *, uint32_t> &CallPops);
   const SourceFunctionTypeHint *bindSourceCalls(MedFunc &Func,
                                                 const LowFunc &Low,
                                                 BinaryFormat Fmt,
@@ -560,6 +566,7 @@ private:
   bool SourceReturnProjectionEnabled = false;
   bool GoSupportLowering = false;
   llvm::ArrayRef<MedReturnReg> MIPSRecordResult;
+  MIPSReturnFrameFacts *MIPSFrames = nullptr;
   const std::map<va_t, SourceFunctionTypeHint> *SourceEntryTypeHints = nullptr;
   const std::map<va_t, SourceFunctionTypeHint> *SourceCalleeTypeHints = nullptr;
   const std::map<va_t, const LowFunc *> *SourceCalleeFunctions = nullptr;

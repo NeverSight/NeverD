@@ -1537,6 +1537,116 @@ routes for an object whose constant pool, writable `volatile double` and
 strings lie a few bytes apart. The double is its own object, not bytes of the
 constants around it, so the LLVM route's C reads it rather than zeros.
 
+`MedStackAlignment.FrameFootprint*` checks independent epilogues, reordered
+blocks and a real incoming load at a stack join. The same target checks
+a killed SP and a frame alias carried around a balanced loop. The
+`COFFARMPipeline.LLVMStackStorageMergesHeadroomAndPreservesX64Residue`
+case distinguishes fixed incoming bytes from variadic overflow space.
+`HeaderLibrary.RuntimeMemoryImports*` checks both Windows providers.
+`CDisplayFrameRecord.AResolvedSymbolKeepsOnlyItsOwnCallSlot` distinguishes
+a folded import from an unbound or retargeted call. Test a whole unit as
+well as the selected caller: optimization may expose the symbol in just
+one of them. `ACallUsesThePointerTypeItActuallyDeclares` checks the saved
+callee's pointer type as well as the argument conversion. The Win64
+record-return test requires the exact direct integer carrier, not just
+the right parameter count. Compile with C23 to catch an accidental empty
+parameter list.
+`RecordCallContract.ARegisterTransferMaySpillItsImportAndItsCount`
+exercises a saved target and length across adjacent and overlapping writes.
+`MedCachedCallTarget.ASlotPrototypeTypesTheCaptureEvenWithoutAnSDK`
+checks the indirect pointer cast in C23 and rejects a different library or
+arity. `CDisplayFrameRecord.SparseArgumentsKeepTheirRegisterOrStackPosition`
+checks unused positions separately from an unused suffix and from a
+private ABI. Compile the caller separately so that it cannot adopt a
+wrong, shorter signature.
+`CDisplayFrameRecord.StackedFloatsDoNotFillAnIndependentIntegerBank`
+and the stack-double cases in `AArch64_HighCExecution` and
+`X86_64_CallAbi` check the opposite case: a full floating-point bank
+does not imply a full integer bank. `CallStackRange.AlignmentCheckDoesNotEscapeTheIncomingVectorSlot`
+checks an address guard alone, with a two-word load, and with invalid
+alignment. `X86_64_CallAbi.ARecordCopiedToTheStackPassesEverySlot`
+executes both C exports with and without contraction disabled in the
+input: the same fields can be loaded separately or as a vector.
+
+For mixed stores, run `MedABIPass.DirectStackWordsUseTheirLastWriterPerByte`
+and `AArch64_VariadicSaveArea.NamedScalarAndAggregateSpillsRemainParameters`.
+The latter includes a Darwin arm64 object where integer and floating-point
+stores supply different halves of the same stack word. The Darwin x86-64
+cases also load constants across sections. Compare the input object with
+its linked image; a repeated section base changes the load before either
+backend sees it. `MachORelocation.LocalUnsignedAlreadyIncludesTheSectionAddress`
+and `MachOX64Relocation.PCRelativeUsesEndOfFieldAddendAndTailSize`
+check those address calculations with fixed fields and addends.
+
+`RecordCallContract.SparseStackInputDoesNotPromoteTheCallersRegisters`
+instead recovers both sides of a call. On x64, ARM and AArch64 the caller
+supplies a computed ninth word, despite missing earlier stores or
+registers. It still takes one input of its own in both C backends. Check
+the caller-only selection too, including a Windows leaf with no runtime
+function record and an ARM leaf with an inline unwind descriptor. In C23
+the omitted definition needs a nine-argument declaration, not empty
+parentheses. Changing the callee to read an uninitialized eighth word
+must retain an explicit failure on both routes.
+`MedStackAlignment.StackParametersFollowSignedNativeFrameAdjustments`
+distinguishes a local below the original SP from a stack argument after a
+32-bit negative ADD on ARM, RISC-V and both byte orders of PowerPC.
+`SPARCFrame` and `SPARCTarget.WindowCopies*` cover biased entry addresses,
+subword access, register-window copies and a leaf reading only the ninth
+word in `NeverDELFIntegerTargetTests`.
+`CDisplayFrameRecord.OnlyConfinedImportedTransfersCanUseScalarLocals`
+checks both writers on COFF, ELF and Mach-O: the short copy preserves the
+initialized upper bytes, but a larger transfer, an additional unknown
+consumer or the same spelling without an import retains shared storage.
+The adjacent-word and alignment cases in the same suite keep a shared
+record without its synthetic margins. `LLVMCFrameMemory` also checks
+partial overwrites and the difference between a widened pointer and
+a genuinely truncated value.
+
+`SourceUnknownSpills.InputReadBeforeInitializingAPrivateWord` separates
+input loads from private frame reads without dropping a fault or proving
+a physical register overwrite. Pair this with
+`CDisplayFrameRecord.AShortFillKeepsTheRestOfThePrivateWord`: it compiles
+the intrinsic and narrow-store forms, with and without a separate spill,
+at both -O0 and -O2. `CDisplayFrameRecord.AHeaderBuffer*` checks the
+subobject size seen by a checked header for synthetic and declared slots.
+The Linux x86-64 call ABI fixtures exercise the formatted write itself;
+use a target sysroot with headers when cross-compiling them.
+
+For a spilled import, pair `I386CallContract.ASpilledImport*` with
+`COFFExceptionIR.AddressAndCall*`: the former checks callee pops after
+reloads and the latter checks the object-file symbol used for the address.
+Try both an unoptimized **input** and an optimized one; changing only the
+compiler flags used on the exported C does not exercise both spill shapes.
+`MedBoundCallStackArguments.AnAdjustedSP*` pairs a get-PC adjustment
+in a predecessor with local stores and controls for SSA and width.
+`MedBoundCallStackArguments.ASpilledCount*` checks both views of a
+bound call and distinguishes a write ending at the spilled length from
+one writing its first byte. Exercise the unoptimized AArch64 input on
+both C routes: a changed ABI record alone leaves HighC using the old
+operand and LLVM rejecting the call.
+`SourceFrameBorrows.OnlyUnreadPrivateArgumentWordsDisappear` checks
+what can still observe those stores after the arguments are bound.
+`ReturnContracts.AZeroExitCanSupplyTheUnwrittenSecondWord` checks that
+an early exit can supply the other word of a proven pair, but cannot
+widen a projected low byte into a full return word.
+`MIPSReturnTargets.ImportedDestination*` checks both byte orders and both
+64-bit register ABIs with a write ending at the link or one byte beyond.
+`MIPSReturnTargets.FinalResultStore*` distinguishes a terminal output
+from an escape followed by another call or an external read.
+`MIPSReturnTargets.SpilledGPAndCount*` checks PIC calls with a spilled
+GP, input and length on o32, n32 and n64. Pair it with
+`MedCachedCallTarget.HighIRNamesOnlyImports*` to check that the original
+runtime observation still reaches the named call.
+`MIPSSourceReturnTargets.OutputReloadNeeds*` exercises the direct caller
+and callee together. `HighCIntegerWidths.GuardInsideImageBacking*` checks
+the alignment of the emitted image, not just the target address in IR.
+
+When comparing exception fixtures, select the same entry in each image
+before and after the change. Count source refusals and analysis-only
+annotations separately from successful command exits. Syntax-check C++
+cleanups as C++, not plain C; a successful parse alone does not test the
+runtime's exception dispatch.
+
 `NeverDMedStackAlignmentTests` checks bounded dynamic allocations on x64 and
 AArch64 across COFF/ELF/Mach-O, including unsigned wrapping, PHI alternatives
 and separate unseeded cycles. Scaled allocation bounds also cover x86 and ARM,

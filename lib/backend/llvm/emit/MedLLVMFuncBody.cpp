@@ -43,6 +43,7 @@
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/ir/med/MedMutableSource.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
@@ -582,8 +583,11 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       // x86-64 is 8 mod 16, and System V and Darwin i386 are 12 mod 16.
       uint64_t AlignedFrameSize = alignSyntheticStack(
           Func.FrameSize > 0 ? static_cast<uint64_t>(Func.FrameSize) : 0);
+      const int64_t Bias = privateFrameBias(Func, TargetArch, TargetFormat);
       uint64_t EntryResidue =
-          syntheticEntryStackResidue(TargetArch, TargetFormat, Func.EntryKind);
+          Bias ? 0
+               : syntheticEntryStackResidue(TargetArch, TargetFormat,
+                                            Func.EntryKind);
       uint64_t FrameBaseOffset =
           checkedSyntheticStackAdd(AlignedFrameSize, EntryResidue);
       uint64_t FrameAlignment = 16;
@@ -607,7 +611,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       const bool RegisterHomes =
           TRI.integerArgumentLayout(TargetFormat).CallStackBase > 0;
       uint64_t MaxHomeEnd = 0;
-      if (!(Func.IsVariadic && Func.VariadicOverflowCount == 0 &&
+      if (!Bias &&
+          !(Func.IsVariadic && Func.VariadicOverflowCount == 0 &&
             !RegisterHomes) &&
           Func.FrameHeadroom > 0)
         MaxHomeEnd = static_cast<uint64_t>(Func.FrameHeadroom);
@@ -626,8 +631,12 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
         MaxHomeEnd = std::max(MaxHomeEnd,
                               positiveRangeEnd(Home.second, TRI.PointerSize));
       if (MaxHomeEnd > 0) {
-        Headroom = alignSyntheticStack(checkedSyntheticStackAdd(
-            MaxHomeEnd, static_cast<uint64_t>(limits::kVariadicOverflowSlop)));
+        // Only a va_arg walk can read past its last materialized word.
+        // Fixed incoming accesses already include their complete widths.
+        if (Func.IsVariadic)
+          MaxHomeEnd = checkedSyntheticStackAdd(
+              MaxHomeEnd, static_cast<uint64_t>(limits::kVariadicOverflowSlop));
+        Headroom = alignSyntheticStack(MaxHomeEnd);
       }
       uint64_t StorageSize =
           checkedSyntheticStackAdd(FrameBaseOffset, Headroom);
@@ -645,6 +654,11 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       FrameBaseInt = FrameB.CreateSExtOrTrunc(
           FrameB.CreatePtrToInt(FrameEnd, AddressType, kRspInitValue),
           FrameB.getInt64Ty(), kRspInitValue);
+      // The raw register can point below the allocation. Subtract only
+      // after ptrtoint: no out-of-bounds inbounds GEP may denote it.
+      if (Bias)
+        FrameBaseInt =
+            FrameB.CreateSub(FrameBaseInt, FrameB.getInt64(Bias), "biased_sp");
 
       // Spill the variadic overflow stack parameters (the trailing parameters)
       // into the headroom at entry_sp + base + i*slot, so the unchanged va_arg

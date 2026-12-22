@@ -24,6 +24,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
@@ -486,6 +487,21 @@ void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
   Intrinsic IID = Intrinsic::None;
   if (CurOp.NumInputs >= 1 && CurOp.Inputs[0].isConst())
     IID = static_cast<Intrinsic>(CurOp.Inputs[0].ConstVal);
+  const bool WordStack = CurMed && hasMIPS32BitAddressIn64BitGPR(TargetArch);
+  if (WordStack && IID == Intrinsic::MIPSRequireWord && !CurOp.DoesNotReturn &&
+      mipsScalarMedShapeIsValid(CurOp, TargetArch)) {
+    // The n32 entry SP and a sign-extended word adjustment already meet
+    // the ADDIU precondition. An arbitrary addition to SP need not do so.
+    const MedVar &V = CurOp.Inputs[1];
+    indexMedDefinitions();
+    if (EntryStackOffsets->wordStackOffset(V)) {
+      const auto *Def = uniqueMedDefinition(V);
+      if (isSyntheticEntryStackPointer(V, Func, TargetArch) ||
+          (Def && Def->Opcode == NdOp::INT_SEXT && Def->NumInputs == 1 &&
+           Def->Inputs[0].Size == 4))
+        return;
+    }
+  }
   const std::optional<uint64_t> Code =
       CurOp.NumInputs >= 2 && CurOp.Inputs[1].isConst()
           ? std::optional<uint64_t>(CurOp.Inputs[1].ConstVal)
@@ -496,7 +512,9 @@ void MedToHighConverter::lowerIntrinsic(HighFunc &Func,
     Name = "unknown_intrinsic";
   std::vector<ExprPtr> CoArgs;
   for (uint8_t AI = 1; AI < CurOp.NumInputs; ++AI)
-    CoArgs.push_back(medvarToExpr(CurOp.Inputs[AI]));
+    CoArgs.push_back(WordStack && IID == Intrinsic::RequireAligned && AI == 1
+                         ? memoryAddressExpr(CurOp.Inputs[AI], false)
+                         : medvarToExpr(CurOp.Inputs[AI]));
   auto CallExpr = HighExpr::makeCall(Name, 0, std::move(CoArgs));
   CallExpr->IntrinsicId = IID;
   CallExpr->DoesNotReturn = CurOp.DoesNotReturn;

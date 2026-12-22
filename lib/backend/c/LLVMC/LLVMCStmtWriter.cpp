@@ -7949,15 +7949,11 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
              declaredParameterIsInteger(Call, CalleeName, ArgIdx))
       Argument = "(" + typeToCLLVM(Operand->getType()) + ")(uintptr_t)(" +
                  Argument + ")";
-    // A frame member's address points to the type the frame record lays the
-    // member out as: the start of a stack buffer snprintf formats into is a
-    // `uint64_t` member.  A header's object pointer parameter of another type
-    // takes it through void *, as C converts it to no other object pointer.
     else if (Library && !Library.Prototype && !Integer &&
              libc::isObjectPointerParameter(Library.Name, ArgIdx,
-                                            libcVariant()) &&
-             frameAddressOfOtherType(*Operand, Argument, DeclaredParameter))
-      Argument = "(void *)" + Argument;
+                                            libcVariant()))
+      Argument =
+          headerFrameArgument(*Operand, std::move(Argument), DeclaredParameter);
     const bool PointerArgument =
         Prototype       ? libc::isPointerType(Param)
         : HeaderInteger ? libc::isObjectPointerParameter(Library.Name, ArgIdx,
@@ -8711,11 +8707,11 @@ bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,
          Type->getParamType(ArgIdx)->isIntegerTy();
 }
 
-bool LLVMCWriter::frameAddressOfOtherType(const llvm::Value &Pointer,
-                                          llvm::StringRef Text,
-                                          const TypeRef &Declared) const {
+std::string LLVMCWriter::headerFrameArgument(const llvm::Value &Pointer,
+                                             std::string Text,
+                                             const TypeRef &Declared) const {
   if (!Pointer.getType()->isPointerTy())
-    return false;
+    return Text;
   // The address of a frame slot, as valueStr spells it.
   std::optional<TypedAccess> Address =
       frameSlotAccess(&Pointer, 0, /*AddressOf=*/true);
@@ -8724,12 +8720,25 @@ bool LLVMCWriter::frameAddressOfOtherType(const llvm::Value &Pointer,
   if (!Address || Address->Text != Text || !Address->Type ||
       Address->Type->Kind != NdTypeKind::Ptr || !Address->Type->Pointee ||
       Address->Type->Pointee->Kind == NdTypeKind::Void)
-    return false;
+    return Text;
+  // A synthesized word names the start, not the extent, of a stack
+  // buffer. Even through void *, a checked header sees only the word's
+  // size. Take the address in the actual backing record instead. Keep
+  // declared objects and analyst-provided views at their stated bounds.
+  if (FrameRecord && !FrameRecordBounds &&
+      (!Opts.FrameVariables || Opts.FrameVariables->empty())) {
+    const auto Location = peelPointerOffset(&Pointer);
+    const auto Slot = FrameSlots.find(Location->second);
+    if (Slot != FrameSlots.end() && !Slot->second.DebugType)
+      return "(void *)" + frameRecordByteAddress(Slot->first);
+  }
   // A void * parameter takes any object pointer, and one of the member's own
   // type takes its address as it is.
-  return !Declared || Declared->Kind != NdTypeKind::Ptr ||
-         (Declared->Pointee && Declared->Pointee->Kind != NdTypeKind::Void &&
-          typeToC(Declared) != typeToC(Address->Type));
+  if (!Declared || Declared->Kind != NdTypeKind::Ptr ||
+      (Declared->Pointee && Declared->Pointee->Kind != NdTypeKind::Void &&
+       typeToC(Declared) != typeToC(Address->Type)))
+    return "(void *)" + Text;
+  return Text;
 }
 
 // Keep the writer's inlining decisions. A materialized call already
@@ -10222,6 +10231,14 @@ void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
 
 void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
   llvm::BasicBlock *Dest = CR.getUnwindDest();
+  // Continue unwinding into the enclosing handler (or the caller). A
+  // return from the synthetic catch would swallow the exception.
+  if (InCxxCleanup &&
+      (!Dest || (Dest->isEHPad() && !llvmcHandlerResumeTarget(Dest)))) {
+    emitIndent(Indent);
+    OS << "throw;\n";
+    return;
+  }
   // A lexical `__finally` goes on unwinding where its last block ends; a way
   // out of an earlier block jumps there rather than run into the next one.
   if (InLexicalFinally && CR.getParent() != LexicalFinallyLast &&

@@ -19,11 +19,13 @@
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/libc/LibCRecordArguments.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <cstddef>
 #include <optional>
 #include <set>
+#include <string>
 
 namespace neverd::c_library {
 /// The outer convention of a qualified platform header declaration.
@@ -150,14 +152,23 @@ inline llvm::StringRef portableScalarDeclaration(const FunctionSym &Function,
 /// canonical PLT entry the program defines takes the routine's own name)
 /// declares it from its types, whose spelling the call converts to then.
 /// The caller has already checked the operand's scalar placement and width.
+inline llvm::ArrayRef<std::string>
+portableScalarParameterTypes(const FunctionSym &Function,
+                             llvm::StringRef Name) {
+  if (Function.PortableParameterTypes.empty() ||
+      Function.PortableParameterTypes.size() != Function.Params.size() ||
+      portableScalarDeclaration(Function, Name).empty())
+    return {};
+  return Function.PortableParameterTypes;
+}
+
 inline llvm::StringRef portableScalarParameterType(const FunctionSym &Function,
                                                    llvm::StringRef Name,
                                                    std::size_t Index) {
-  if (Function.PortableParameterTypes.size() != Function.Params.size() ||
-      Index >= Function.Params.size() ||
-      portableScalarDeclaration(Function, Name).empty())
+  if (Index >= Function.Params.size())
     return {};
-  return Function.PortableParameterTypes[Index];
+  const auto Types = portableScalarParameterTypes(Function, Name);
+  return Types.empty() ? llvm::StringRef{} : Types[Index];
 }
 
 } // namespace neverd::c_library

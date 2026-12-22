@@ -48135,8 +48135,7 @@ TEST(HighCPointerAddresses, Win64TwelveArgumentCallKeepsEveryStackArgument) {
     Code.push_back(static_cast<uint8_t>(Rel >> (8 * I)));
   Code.insert(Code.end(), {0x48, 0x83, 0xc4, 0x68, 0xc3}); // add rsp; ret
   Code.resize(G - Entry, 0xcc);
-  // Read every positional input. A leaf that reads only the last stack
-  // word instead has a complete one-parameter native source declaration.
+  // Read every positional input, including all eight stack words.
   Code.insert(Code.end(), {0x48, 0x8b, 0x44, 0x24, 0x60, // mov rax,[rsp+60h]
                            0x48, 0x01, 0xc8,             // add rax,rcx
                            0x48, 0x01, 0xd0,             // add rax,rdx
@@ -48154,9 +48153,16 @@ TEST(HighCPointerAddresses, Win64TwelveArgumentCallKeepsEveryStackArgument) {
   const auto Args = lastCallArguments(HighC, "twelve");
   ASSERT_TRUE(Args) << HighC;
   ASSERT_EQ(Args->size(), 12u) << HighC;
+  // The omitted leaf has a fixed signature. It supplies the conversions
+  // that an open declaration would need explicit casts for.
+  EXPECT_NE(HighC.find("extern int64_t twelve(int64_t, int64_t, int64_t, "
+                       "int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, "
+                       "int64_t, int64_t, int64_t);"),
+            std::string::npos)
+      << HighC;
   for (size_t I = 0; I < Args->size(); ++I)
     EXPECT_EQ(llvm::StringRef((*Args)[I]).trim(),
-              "(uint64_t)" + std::to_string(I < 4 ? 0 : I - 3))
+              std::to_string(I < 4 ? 0 : I - 3))
         << HighC;
   llvm::LLVMContext Context;
   PipelineOptions Options;

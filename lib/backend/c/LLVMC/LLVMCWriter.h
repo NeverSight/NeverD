@@ -805,13 +805,10 @@ public:
   bool declaredParameterIsInteger(const llvm::CallBase &Call,
                                   llvm::StringRef CalleeName,
                                   unsigned ArgIdx) const;
-  /// Whether \p Text, \p Pointer as the call spells it, is the address of a
-  /// frame member whose type, which the frame record lays the member out as,
-  /// \p Declared does not point to: C converts it to such a parameter only
-  /// through void *.  A void * parameter takes it as it is; where no
-  /// declaration types the parameter, any such address counts.
-  bool frameAddressOfOtherType(const llvm::Value &Pointer, llvm::StringRef Text,
-                               const TypeRef &Declared) const;
+  /// Pass an address to a header's object-pointer parameter without
+  /// narrowing a buffer to a synthetic member or changing its address.
+  std::string headerFrameArgument(const llvm::Value &Pointer, std::string Text,
+                                  const TypeRef &Declared) const;
   std::optional<std::string> enumeratorDisplay(const TypeRef &Ty,
                                                uint64_t Val) const;
   TypeRef enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const;
@@ -968,6 +965,7 @@ public:
   /// vector's first element for the element lvalue `(v)[i]`.
   std::string bitCastSourceStr(const llvm::Value *V);
   std::string globalNameStr(const llvm::GlobalValue *Global);
+  const llvm::Constant *foldConstantExpr(const llvm::Constant *C) const;
   /// Integer constants retain their literal bits. Pointer constants carry
   /// their address interpretation explicitly.
   std::string constStr(const llvm::Constant *C,
@@ -1391,6 +1389,11 @@ public:
   bool FrameRecord = false;
   bool IndirectFrameRecord = false;
   std::string FrameRecordName;
+  /// When all observers are confined to independently accessed words,
+  /// the surviving interval in the original alloca's coordinates.
+  std::optional<std::pair<uint64_t, uint64_t>> FrameRecordBounds;
+  /// Address within the shared storage, not within one of its fields.
+  std::string frameRecordByteAddress(uint64_t Off) const;
   /// \p Slot's spelling: its name, or its member of the frame record.
   std::string slotText(const NamedFrameSlot &Slot) const;
   /// Whether a member of type \p Ty (`uint64_t` when null) at frame offset
@@ -1464,6 +1467,9 @@ public:
     std::vector<const llvm::Instruction *> Escapes;
   };
   mutable std::map<const llvm::AllocaInst *, LocalAddressUses> LocalEscapes;
+  /// The width of a proven private scalar comes from an independent
+  /// full access, not the pointer, transfer length or a narrow update.
+  std::map<uint64_t, uint16_t> FrameScalarWidths;
   /// Different overlapping memory extents cannot become independent scalar
   /// locals. Keep unnamed views of those bytes in the shared backing frame.
   std::set<uint64_t> OverlappingFrameAccessOffsets;
@@ -1489,7 +1495,7 @@ public:
   bool ReturnsNoValue = false;
   bool InferredVoid = false;
   int EHTryDepth = 0;
-  bool EHWrapIsCxx = false;
+  bool InCxxCleanup = false;
   /// Blocks whose terminator is `llvm.seh.try.begin` or `llvm.seh.try.end`.
   std::set<const llvm::BasicBlock *> EHBoundaryBlocks;
   /// Handler/dispatch blocks omitted from the main EH block walk.

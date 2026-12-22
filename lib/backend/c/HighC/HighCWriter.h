@@ -196,15 +196,16 @@ public:
   /// Records the functions and objects the text names in the source map
   /// (HighCSourceNames.cpp).
   void recordSourceNames(const std::vector<HighFunc> &Funcs);
-  /// Declares a typedef of their own name for the records the signatures
-  /// point to, unless an ordinary identifier of the unit holds the name: a
+  /// Declares a typedef of their own name for records the signatures or
+  /// frame locals point to, unless a unit identifier holds the name: a
   /// routine it calls (\p CallTargets) or defines, or an object, as glibc's
   /// stat is a function beside its struct stat.  A routine a header the
   /// unit includes declares (calleeHeaders) leaves its records to the
   /// header, whose names for them the unit does not know: bionic's
   /// pthread_mutex_t is a typedef of an unnamed record.
   void writeSourceRecordDeclarations(const std::vector<HighFunc> &Funcs,
-                                     const std::set<std::string> &CallTargets);
+                                     const std::set<std::string> &CallTargets,
+                                     llvm::ArrayRef<TypeRef> FramePointers);
   /// The records the unit declares a typedef of their own name for, which
   /// it can spell by that name alone.
   std::set<std::string> RecordTypedefs;
@@ -255,7 +256,8 @@ public:
   void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
-  void collectMemoryTypes(const std::vector<HighFunc> &Funcs);
+  /// Also return the pointer types of memory slots the preamble must name.
+  std::vector<TypeRef> collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
   floatToIntegerConversion(const HighExpr &E) const;
   void collectImageObjects(const std::vector<HighFunc> &Funcs);
@@ -299,7 +301,8 @@ public:
   /// number (no symbol sizes the target, so C declares no object for it).
   std::string relocatedTargetNote(va_t Slot) const;
   std::string memoryTypeName(const TypeRef &Ty) const;
-  void writeIncludes(const std::vector<HighFunc> &Funcs);
+  void writeIncludes(const std::vector<HighFunc> &Funcs,
+                     llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
   void writeX87ContextHelpers(const std::vector<HighFunc> &Funcs);
   std::string renderX87ContextCall(const HighExpr &E);
@@ -1059,7 +1062,8 @@ public:
   std::string indirectCalleeStr(const HighExpr &E,
                                 const TypeRef &ReturnType = nullptr,
                                 const TypeRef &FunctionType = nullptr,
-                                std::optional<uint8_t> Regparm = std::nullopt);
+                                std::optional<uint8_t> Regparm = std::nullopt,
+                                const libc::LibCPrototype *Prototype = nullptr);
   const HighExpr *unwrapIntegerView(const HighExpr *E) const;
   /// The instruction a call \p E of an intrinsic that keeps its operand was
   /// lifted from (`brk #0x3E8`, intrinsicInstructionText); empty for any
@@ -1417,9 +1421,8 @@ public:
                       uint64_t BBytes) const;
   std::optional<int64_t>
   certifiedFrameStorageDisplacement(const HighExpr &E) const;
-  /// Whether the alignment precondition \p Call always holds in C: its
-  /// address is a slot of the frame storage, whose layout gives the slot the
-  /// alignment the entry stack pointer's residue gives it in the machine.
+  /// Whether the ABI or the projected frame layout proves the alignment
+  /// precondition \p Call without observing a C object's address.
   bool frameStorageAlignmentHolds(const HighExpr &Call);
   /// The va_start forwarder \p Func is, as C prints it (`T f(named, ...)`):
   /// none where a source or debug signature declares its parameters.
@@ -1988,6 +1991,9 @@ public:
     /// Call-site pointee (`ArgList* args`) kept even when PDB `Type` is richer
     /// (`TPtr`). Interior stores prefer this overlay (`values_` vs `p`).
     TypeRef CallType;
+    /// Largest constant byte count when every use of the address is a
+    /// noncapturing byte transfer. Zero for any other address use.
+    uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
     bool UsedAsMemory = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
@@ -2045,6 +2051,8 @@ public:
     uint64_t Size = 0;
   };
   std::map<int64_t, FrameRecordMember> FrameRecordMembers;
+  /// Entry displacement of the first byte of the emitted record.
+  int64_t FrameRecordStart = 0;
   /// The member at \p Addr that holds a record's pointer an out-parameter
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
@@ -2054,7 +2062,7 @@ public:
   TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
-  void collectFrameRecordMembers(const HighFunc &Func, uint64_t FrameBaseOffset,
+  void collectFrameRecordMembers(const HighFunc &Func, int64_t FrameBaseOffset,
                                  uint64_t StorageSize);
   /// A type a member holds or a view reads: a float, a double, or an integer
   /// of a C scalar's width.

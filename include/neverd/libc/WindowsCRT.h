@@ -73,6 +73,13 @@ windowsAPIPrototype(std::string_view Name, std::string_view Return,
 /// Header-owned records and callback typedefs retain their source types:
 /// equal integer widths alone do not make function-pointer types compatible.
 inline constexpr auto kWindowsCRTPrototypes = std::to_array<LibCPrototype>({
+    // Unlike swprintf, these Windows entry points have one fixed prefix
+    // across the CRT and kernel providers. The remaining words are variadic.
+    windowsCRTPrototype("_snwprintf", "int",
+                        {"wchar_t *", "size_t", "const wchar_t *", "..."},
+                        "stddef.h"),
+    windowsCRTPrototype("_scwprintf", "int", {"const wchar_t *", "..."},
+                        "stddef.h"),
     // vcruntime.h and the WDK km/crt/process.h declare the /GS startup
     // routine as void __cdecl __security_init_cookie(void).
     windowsCRTPrototype("__security_init_cookie", "void", {}),
@@ -294,6 +301,11 @@ inline constexpr auto kWindowsCRTPrototypes = std::to_array<LibCPrototype>({
     windowsAPIPrototype("IsDebuggerPresent", "int", {}),
     windowsAPIPrototype("QueryPerformanceCounter", "int", {"int64_t *"}),
     windowsAPIPrototype("RtlCaptureContext", "void", {"void *"}),
+    // Native exports even on targets with no bundled Windows SDK (ARM32).
+    // RtlCopyMemory has a separate entry only in the 64-bit libraries.
+    windowsAPIPrototype("RtlMoveMemory", "void",
+                        {"void *", "const void *", "size_t"}),
+    windowsAPIPrototype("RtlZeroMemory", "void", {"void *", "size_t"}),
     windowsAPIPrototype("RtlLookupFunctionEntry", "void *",
                         {"uint64_t", "uint64_t *", "void *"}),
     windowsAPIPrototype("RtlVirtualUnwind", "void *",

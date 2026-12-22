@@ -1514,6 +1514,25 @@ private:
           } else if (!OnlySeededRoots && Op.Opcode == NdOp::INT_AND) {
             if (auto Aligned = alignment(Op, Depth + 1))
               Result = Aligned->Offset;
+          } else if (!OnlySeededRoots && Op.Opcode == NdOp::INT_OR &&
+                     Op.NumInputs == 2 && Value.Size == AddressBytes &&
+                     Op.Inputs[0].Size == AddressBytes &&
+                     Op.Inputs[1].Size == AddressBytes) {
+            // A subword can be addressed by setting low bits of the
+            // containing word. Only bits fixed by the ABI are known.
+            // Bits already set do not increase the displacement.
+            const unsigned I = Op.Inputs[0].isConst() ? 0 : 1;
+            const auto &Mask = Op.Inputs[I];
+            if (stableScalarConstant(Mask) &&
+                Mask.ConstVal <
+                    guaranteedEntryStackAlignment(Architecture, Format, Entry))
+              if (auto Base = resolve(Op.Inputs[1 - I], Depth + 1)) {
+                const uint64_t Bits =
+                    static_cast<uint64_t>(*Base) +
+                    syntheticEntryStackResidue(Architecture, Format, Entry);
+                Result = safety::detail::checkedStackOffset(
+                    *Base, static_cast<int64_t>(Mask.ConstVal & ~Bits), false);
+              }
           }
         }
       }
@@ -1842,6 +1861,41 @@ std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
     Built = std::make_unique<Proof>(Func, Architecture, Format, Entry,
                                     /*FollowJoins=*/true);
   return Built->offset(Value);
+}
+
+int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,
+                         BinaryFormat Format) {
+  const int64_t Bias = stackPointerBias(Architecture);
+  if (!Bias || Func.FrameSize <= 0 || Func.SkippedSSA ||
+      Func.AnalystStackFrame || Func.IsVariadic ||
+      !Func.MutableStackParamHomes.empty() || Func.ExceptionMetadata)
+    return 0;
+
+  // A bias is a property of the register, not a reservation of memory.
+  // Use an aligned object ending at the ABI stack top only when every
+  // memory effect fits. Otherwise keep the register-relative allocation,
+  // including its residue. Neither case changes machine displacements.
+  EntryStackOffsetProof Proof(Func, Architecture, Format, Func.EntryKind);
+  bool SawAccess = false;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return 0;
+      if (!opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        continue;
+      const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+      if ((!Store && (Op.Opcode != NdOp::LOAD || Op.NumInputs != 1)) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return 0;
+      const auto At = Proof.offset(Op.Inputs[0]);
+      const uint16_t Width = Store ? Op.Inputs[1].Size : Op.Output.Size;
+      if (!At || !Width || *At < Bias - Func.FrameSize || *At > Bias - Width)
+        return 0;
+      SawAccess = true;
+    }
+  return SawAccess ? Bias : 0;
 }
 
 std::vector<std::optional<EntryStackOffsetRange>>

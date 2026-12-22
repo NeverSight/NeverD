@@ -2104,6 +2104,41 @@ TEST(COFFExceptionIR, HighCAddressedRuntimeFunctionPrecedesSEH) {
   checkStandaloneSEHSource(Source, /*CompileObject=*/true);
 }
 
+TEST(COFFExceptionIR, AddressAndCallAgreeOnTheI386ImportSymbol) {
+  llvm::LLVMContext Context;
+  llvm::Module Module("addressed-winapi", Context);
+  for (llvm::StringRef Name :
+       {"RtlMoveMemory", "GetCurrentProcessId", "memcpy"}) {
+    auto *Symbol = new llvm::GlobalVariable(
+        Module, llvm::Type::getInt8Ty(Context), false,
+        llvm::GlobalValue::ExternalLinkage, nullptr, Name);
+    data_symbol::markImport(*Symbol);
+    new llvm::GlobalVariable(Module, Symbol->getType(), false,
+                             llvm::GlobalValue::ExternalLinkage, Symbol,
+                             Name + "_address");
+  }
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    CEmitterOptions Options;
+    Options.TheArch = A;
+    Options.Format = BinaryFormat::COFF;
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(Module, OS, Options));
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_RtlMoveMemory@12\")"
+                                         : "__asm__(\"RtlMoveMemory\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_GetCurrentProcessId@0\")"
+                                         : "__asm__(\"GetCurrentProcessId\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_NE(Source.find(A == Arch::X86 ? "__asm__(\"_memcpy\")"
+                                         : "__asm__(\"memcpy\")"),
+              std::string::npos)
+        << Source;
+  }
+}
+
 TEST(COFFExceptionIR, LLVMCAddressedImportUsesPrototypeHeadersAndWeakLinkage) {
   llvm::LLVMContext Context;
   llvm::Module Module("addressed-runtime-headers", Context);
@@ -4488,6 +4523,10 @@ TEST(COFFExceptionIR, LLVMCCxxCleanupWrapContainsDestructor) {
   EXPECT_NE(CleanupAt, std::string::npos) << Source;
   EXPECT_NE(CallAt, std::string::npos) << Source;
   EXPECT_LT(CleanupAt, CallAt) << Source;
+  EXPECT_LT(Source.find("catch (...)", CleanupAt), CallAt) << Source;
+  EXPECT_NE(Source.find("throw;", CallAt), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("return; /* __finally */"), std::string::npos)
+      << Source;
   EXPECT_EQ(Source.find("release_string();"), Source.rfind("release_string();"))
       << Source;
 }
@@ -4519,7 +4558,7 @@ TEST(COFFExceptionIR, LLVMCUnwindOnlyAttachmentOmitsFakeTryWrap) {
   EXPECT_EQ(Source.find("neverd.analysis-only"), std::string::npos) << Source;
 }
 
-TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxUsesUnwindCleanupWrap) {
+TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxDoesNotInventACleanup) {
   llvm::LLVMContext Context;
   llvm::Module Module("llvm-c-cxx-cleanup", Context);
   Module.setTargetTriple(llvm::Triple("x86_64-pc-windows-msvc"));
@@ -4544,8 +4583,11 @@ TEST(COFFExceptionIR, LLVMCAnalysisOnlyCxxUsesUnwindCleanupWrap) {
   Builder.CreateRetVoid();
 
   std::string Source = emitLLVMC(Module);
-  EXPECT_NE(Source.find("try {"), std::string::npos) << Source;
-  EXPECT_NE(Source.find("} /* unwind cleanup */"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("neverd.cxx: not lowered"), std::string::npos)
+      << Source;
+  EXPECT_NE(Source.find("use_string();"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("try {"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("} /* unwind cleanup */"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("__except"), std::string::npos) << Source;
   EXPECT_EQ(Source.find("catch ("), std::string::npos) << Source;
 }

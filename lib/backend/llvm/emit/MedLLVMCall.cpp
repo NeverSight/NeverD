@@ -2584,6 +2584,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       else if (const Import *Imp = Img ? Img->findImportAt(Slot) : nullptr;
                Imp && Imp->IATAddr == Slot)
         Routine = Imp->Name;
+      // Whole-module lifting can replace an immutable import load with
+      // its external symbol. The slot, not the spelling of that symbol,
+      // identifies the routine's contract in the original image.
+      if (KnownTarget && KnownTarget->isDeclaration() && !Routine.empty() &&
+          llvm_name::fromObjectSymbol(Routine, TargetFormat) ==
+              KnownTarget->getName())
+        setLLVMImportSlot(*Emitted, *KnownTarget, Slot);
     }
     if (Routine.empty() && KnownTarget) {
       if (Callee && Callee->isDeclaration())

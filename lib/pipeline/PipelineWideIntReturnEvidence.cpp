@@ -124,7 +124,7 @@ class PairReturnEvidence {
     return false;
   }
 
-  bool testsZeroCount(const MedOp &Branch, bool Taken) const {
+  bool testsIncomingZero(const MedOp &Branch, bool Taken, uint64_t Reg) const {
     auto Definition = [&](const MedVar &V) -> const MedOp * {
       const auto It = Definitions.find(key(V));
       return It == Definitions.end() ? nullptr : It->second.first;
@@ -137,12 +137,11 @@ class PairReturnEvidence {
     if (!Cmp || Cmp->NumInputs != 2 ||
         Cmp->Opcode != (Taken ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL))
       return false;
-    const MedVar *Count = &Cmp->Inputs[0], *Zero = &Cmp->Inputs[1];
-    if (Count->isConst())
-      std::swap(Count, Zero);
-    return Zero->isConst() && Zero->ConstVal == 0 &&
-           Zero->Size == Count->Size &&
-           isIncomingWord(*Count, TRI.IntParamRegs[2]);
+    const MedVar *Word = &Cmp->Inputs[0], *Zero = &Cmp->Inputs[1];
+    if (Word->isConst())
+      std::swap(Word, Zero);
+    return Zero->isConst() && Zero->ConstVal == 0 && Zero->Size == Word->Size &&
+           isIncomingWord(*Word, Reg);
   }
 
   bool dominatesEdge(int Definition, int Predecessor) const {
@@ -315,13 +314,8 @@ public:
     }
   }
 
-  // RV32 branches to a shared return. PPC32 can place a conditional return
-  // in the block itself. Both must test the incoming count and preserve both
-  // argument words along the returning edge.
-  bool forwardsInputOnZero(const MedBlock &Block, size_t End,
-                           const MedBlock *Next = nullptr) const {
-    if (!ShiftReturnsInputOnZero)
-      return false;
+  bool takesZeroEdge(const MedBlock &Block, size_t End, const MedBlock *Next,
+                     uint64_t Reg) const {
     while (End && Block.Ops[End - 1].Opcode != NdOp::COND_BR) {
       if (Next)
         return false;
@@ -342,11 +336,37 @@ public:
         Taken = It->second;
       }
     }
-    if (!Taken ||
-        (Next && (Block.Succs.size() != 2 ||
-                  std::find(Block.Succs.begin(), Block.Succs.end(), Next->Id) ==
-                      Block.Succs.end())) ||
-        !testsZeroCount(Branch, Next == Taken))
+    return Taken &&
+           (!Next || (Block.Succs.size() == 2 &&
+                      std::count(Block.Succs.begin(), Block.Succs.end(),
+                                 Next->Id) == 1)) &&
+           testsIncomingZero(Branch, Next == Taken, Reg);
+  }
+
+  // A conditional early return can reuse the tested argument as the
+  // zero word of a pair. A different argument, a partial test, a clobber,
+  // or another incoming edge does not establish its value.
+  bool returnsZeroSecondWord(const MedBlock &Exit) const {
+    if (Exit.Preds.size() != 1 || !Exit.ExceptionalPreds.empty() ||
+        Exit.isFunctionEntry(Func.Entry) ||
+        std::find(TRI.IntParamRegs.begin(), TRI.IntParamRegs.end(),
+                  TRI.IntReturnReg2) == TRI.IntParamRegs.end())
+      return false;
+    auto Pred = Blocks.find(Exit.Preds.front());
+    return Pred != Blocks.end() && Pred->second != &Exit &&
+           takesZeroEdge(*Pred->second, Pred->second->Ops.size(), &Exit,
+                         TRI.IntReturnReg2) &&
+           registerUntouchedFromEntry(Func, Exit, TRI.IntReturnReg2,
+                                      TRI.PointerSize, TRI.TheArch);
+  }
+
+  // RV32 branches to a shared return. PPC32 can place a conditional return
+  // in the block itself. Both must test the incoming count and preserve both
+  // argument words along the returning edge.
+  bool forwardsInputOnZero(const MedBlock &Block, size_t End,
+                           const MedBlock *Next = nullptr) const {
+    if (!ShiftReturnsInputOnZero ||
+        !takesZeroEdge(Block, End, Next, TRI.IntParamRegs[2]))
       return false;
     return registerUntouchedFromEntry(Func, Block, TRI.IntReturnReg,
                                       TRI.PointerSize, TRI.TheArch) &&
@@ -458,7 +478,7 @@ bool returnsRegisterPairI64(
   if (TRI.PointerSize != 4 || !TRI.IntReturnReg2)
     return false;
   PairReturnEvidence Evidence(Func, TRI, ShiftReturnsInputOnZero);
-  bool SawReturn = false;
+  bool SawIndependentReturn = false;
   for (const MedBlock &Block : Func.Blocks)
     for (size_t I = 0; I < Block.Ops.size(); ++I) {
       const MedOp &Return = Block.Ops[I];
@@ -471,10 +491,16 @@ bool returnsRegisterPairI64(
           Return.Inputs[0].RegOff == TRI.IntReturnReg &&
           Return.Inputs[0].Size < TRI.integerReturnWordBytes())
         return false;
-      SawReturn = true;
       if (Evidence.highWordReaches(Block, I, ForwardsPair, DeclaredPair) ||
-          Evidence.forwardsInputOnZero(Block, I))
+          Evidence.forwardsInputOnZero(Block, I)) {
+        SawIndependentReturn = true;
         continue;
+      }
+      // A branch testing an argument cannot, by itself, establish a
+      // register-pair result. Another exit must produce one independently.
+      if (Evidence.returnsZeroSecondWord(Block))
+        continue;
+      SawIndependentReturn = true;
       // A zero denominator, for instance, can return the incoming zero
       // period without writing either half. A read of EDX by a caller
       // alone is not a declaration of such a pair.
@@ -487,7 +513,7 @@ bool returnsRegisterPairI64(
           Call.Addr != Return.Addr || !TailReturnsPair(Call))
         return false;
     }
-  return SawReturn;
+  return SawIndependentReturn;
 }
 
 bool returnsRegisterPairI64(const MedFunc &Func, const TargetRegInfo &TRI) {

@@ -1039,7 +1039,8 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     // object alias for an SEH personality conflicts with the compiler's own
     // function of that link name once a preceding initializer takes it.
     OS << "extern ";
-    if (const auto *Prototype = addressedImportPrototype(Global))
+    const auto *Prototype = addressedImportPrototype(Global);
+    if (Prototype)
       OS << c_library::declaration(*Prototype, Identifier, Opts.TheArch,
                                    Opts.Format);
     else
@@ -1047,12 +1048,17 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
     // The label is the symbol, with the underscore a format gives a C name;
     // a name LLVM keeps verbatim (`\01`) is the symbol itself.
     llvm::StringRef Raw = Global.getName();
-    OS << " __asm__(\""
-       << escapeCString(Raw.consume_front("\01")
-                            ? Raw.str()
-                            : symbolOfCName(cNameOfGlobal(Raw, true),
-                                            Opts.Format, Opts.TheArch))
-       << "\")";
+    const bool Verbatim = Raw.consume_front("\01");
+    std::string Symbol = Verbatim ? Raw.str()
+                                  : symbolOfCName(cNameOfGlobal(Raw, true),
+                                                  Opts.Format, Opts.TheArch);
+    // An explicit asm label bypasses the compiler's stdcall decoration. The
+    // address in a slot must bind the same routine as a direct C call.
+    if (!Verbatim && Prototype && Opts.TheArch == Arch::X86 &&
+        Opts.Format == BinaryFormat::COFF)
+      if (const auto Bytes = libc::i386WinapiStackBytes(*Prototype))
+        Symbol += "@" + std::to_string(*Bytes);
+    OS << " __asm__(\"" << escapeCString(Symbol) << "\")";
     if (Global.hasExternalWeakLinkage())
       OS << " __attribute__((weak))";
     OS << ";\n";
@@ -3050,7 +3056,22 @@ void LLVMCWriter::prepareSourceImportPrototypes(llvm::Module &Mod) {
           Fits = Floating && Call->getType()->isFloatingPointTy() &&
                  Mod.getDataLayout().getTypeStoreSize(Call->getType()) ==
                      Source->ReturnType->Size;
-        else if (Fits)
+        else if (Fits && Opts.TheArch == Arch::X64 &&
+                 Opts.Format == BinaryFormat::COFF && Layout &&
+                 !Layout->ResultPointer && Source->PrototypeFromHeader &&
+                 !isUserFunctionDeclaration(*Source) && !Source->IsVariadic &&
+                 Source->ParamEntryLocations.empty() &&
+                 Source->ReturnType->Kind == NdTypeKind::Struct &&
+                 !Source->ReturnType->IsEnum &&
+                 Source->ReturnType->Passing == NdRecordPassing::ByValue &&
+                 Source->ReturnType->Size &&
+                 Call->getType()->isIntegerTy(Source->ReturnType->Size * 8)) {
+          // Win64 placement proves the C record returns directly in RAX.
+          // Keep the checked parameters and spell the exact integer carrier
+          // instead of losing the entire prototype (f() means f(void) in C23).
+          Source->ReturnType = NdType::makeInt(Source->ReturnType->Size, false);
+          Source->PortablePrototypeDeclaration.clear();
+        } else if (Fits)
           Fits =
               Scalar(Source->ReturnType) && (Call->getType()->isIntegerTy() ||
                                              Call->getType()->isPointerTy());

@@ -259,7 +259,8 @@ MedToHighConverter::CallIndTarget MedToHighConverter::resolveCallIndTarget(
       break;
   const auto ReadReaches = [&](const MedVar &Observation) {
     CallTargetUse = {&CurBlock, CallIdx};
-    const bool Reaches = memoryReadReachesCallTarget(Observation);
+    const bool Reaches =
+        memoryReadReachesCallTarget(Observation, /*ImportedSlot=*/true);
     CallTargetUse = {};
     return Reaches;
   };

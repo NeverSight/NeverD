@@ -40,12 +40,17 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
                                   StackEntryKind Entry = StackEntryKind::Call);
 
 /// The offset of \p Value from the authenticated entry stack pointer, when
-/// copies, constant additions and proven alignment masks define it from that
+/// copies, constant adjustments and proven low address bits define it from that
 /// pointer.
 std::optional<int64_t>
 entryStackOffset(const MedFunc &Func, const MedVar &Value, Arch Architecture,
                  BinaryFormat Format,
                  StackEntryKind Entry = StackEntryKind::Call);
+
+/// The register bias that may be omitted from both synthetic storage
+/// layouts. Zero unless every access fits in the allocated private bytes.
+int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,
+                         BinaryFormat Format);
 
 /// entryStackOffset of each of \p Values, by one proof over \p Func.
 std::vector<std::optional<int64_t>>

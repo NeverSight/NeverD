@@ -8,7 +8,9 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../../../safety/StackSlotFlow.h"
+#include "../../MedMemoryGuard.h"
 #include "../../abi/MedABIPassDetail.h"
+#include "../MedEntryStackOffsets.h"
 #include "MedMIPSGuardedCalls.h"
 #include "MedMIPSRecordFrame.h"
 
@@ -18,15 +20,18 @@
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MIPS/MIPSReturnTargets.h"
 #include "neverd/ir/med/MedABIPass.h"
+#include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <functional>
@@ -173,6 +178,80 @@ bool nativeArgumentsAreNonFrame(
   return true;
 }
 
+// A byte transfer can write into an allocated local without exposing the
+// entire frame. Check every native call's actual runtime slot and the full
+// physical writes of a0 and a2, including the delay slot. Only a0 is a
+// bounded borrow: the source and all other arguments still have to pass
+// the ordinary non-frame proof. Return the first byte above all writes.
+std::optional<int64_t> boundedDestinationEnd(
+    const mips::NativeCallSites &Sites, const TargetRegInfo &TRI,
+    llvm::function_ref<bool(va_t)> IsByteTransferSlot,
+    llvm::function_ref<std::optional<int64_t>(const MedOp &)> PrivateStart,
+    llvm::function_ref<std::optional<int64_t>(const MedVar &)> Offset,
+    mips::GuardedCalls &Checked, size_t &Remaining,
+    llvm::ArrayRef<std::pair<int64_t, uint16_t>> Spills = {},
+    llvm::function_ref<void(const MedBlock &, const MedCallTarget &)>
+        ObserveSlot = nullptr) {
+  int64_t End = -limits::ir::kSourceFrameAnalysisMaxFrame;
+  for (const auto &[Block, Indices] : Sites)
+    for (size_t I : Indices) {
+      const MedOp &Call = Block->Ops[I];
+      if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+          Call.SourceCallHint || Call.IsTailCall || !Call.CallSiteId)
+        return std::nullopt;
+      const auto Target = resolveMedCallTarget(*Block, I, Call.Inputs[0],
+                                               &Remaining, TRI.TheArch);
+      if (!Target || !Target->ThroughSlot ||
+          Block->Ops[Target->LoadIndex].Output.Size != TRI.PointerSize ||
+          !IsByteTransferSlot(Target->Address))
+        return std::nullopt;
+      const MedVar *Destination = nullptr, *Count = nullptr;
+      for (size_t J = I; J && (!Destination || !Count);) {
+        if (!Remaining)
+          return std::nullopt;
+        --Remaining;
+        const MedOp &Op = Block->Ops[--J];
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            !Op.IntrinsicOutputs.empty())
+          return std::nullopt;
+        const MedVar &V = Op.Output;
+        if (V.Kind != MedVar::Reg || !V.Size)
+          continue;
+        for (unsigned N : {0u, 2u}) {
+          const auto Reg = TRI.IntParamRegs[N];
+          auto &Arg = N ? Count : Destination;
+          if (Arg || V.RegOff >= Reg + TRI.FullRegWidth ||
+              V.RegOff + V.Size <= Reg)
+            continue;
+          if (V.RegOff != Reg || V.Size != TRI.FullRegWidth)
+            return std::nullopt;
+          Arg = &V;
+        }
+      }
+      if (!Destination || !Count)
+        return std::nullopt;
+      const auto Size =
+          resolveMedCallTarget(*Block, I, *Count, &Remaining, TRI.TheArch);
+      const auto Start = PrivateStart(Call);
+      const auto At = Offset(*Destination);
+      if (!Size || Size->ThroughSlot || !Size->Address || !Start || !At ||
+          *At < *Start || *At >= 0 || Size->Address > uint64_t(-*At))
+        return std::nullopt;
+      const auto Limit = *At + int64_t(Size->Address);
+      if (Remaining < Spills.size())
+        return std::nullopt;
+      Remaining -= Spills.size();
+      for (const auto &[Slot, Width] : Spills)
+        if (Slot < *Start || (Slot < Limit && *At < Slot + Width))
+          return std::nullopt;
+      End = std::max(End, Limit);
+      Checked.Arguments[&Call].Registers = 1; // a0 only
+      if (ObserveSlot)
+        ObserveSlot(*Block, *Target);
+    }
+  return End;
+}
+
 // Source has no value for the caller's incoming saved FPR. Besides proving
 // its identity at each exit, check that its private bytes only feed restores.
 // A reload feeding a result, even on just one branch, observes caller state.
@@ -261,12 +340,170 @@ bool usesOnlySavedFPRSpills(
 }
 } // namespace
 
-bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
-                                Arch Target, BinaryFormat Format,
-                                unsigned SourceResultOperands,
-                                llvm::ArrayRef<uint32_t> StaticAllocatorCalls,
-                                bool *UsedAllocator, bool *PrivateStores,
-                                llvm::ArrayRef<uint64_t> SavedFPRs) {
+void recoverMIPSTransferSpills(
+    MedFunc &Function, Arch Target, va_t GP,
+    llvm::function_ref<bool(va_t)> IsByteTransferSlot) {
+  if (Function.SkippedSSA)
+    return;
+  const auto &TRI = getTargetRegInfo(Target);
+  mips::NativeCallSites Calls;
+  MedEntryStackOffsets Offsets(Function, Target, BinaryFormat::ELF);
+  const auto Offset = [&](const MedVar &V) { return Offsets.query(V); };
+  size_t Work = Function.Blocks.size();
+  for (const auto &Block : Function.Blocks) {
+    if (!Block.ExceptionalPreds.empty() || !Block.ExceptionalSuccs.empty())
+      return;
+    Work += Block.Ops.size();
+    for (const auto &[I, Op] : llvm::enumerate(Block.Ops)) {
+      if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          safety::detail::isAtomicMemoryAccess(Op.Opcode) ||
+          Op.Opcode == NdOp::CALL)
+        return;
+      if (Op.Opcode == NdOp::INTRINSIC && !isMemoryPreservingGuard(Op, Target))
+        return;
+      if (Op.Opcode == NdOp::INDIR_CALL)
+        Calls[&Block].push_back(I);
+      if (Op.Opcode == NdOp::STORE) {
+        const auto At = Offset(Op.Inputs[0]);
+        if (!At || *At < -limits::ir::kSourceFrameAnalysisMaxFrame ||
+            *At > -int64_t(Op.Inputs[1].Size))
+          return;
+      }
+    }
+  }
+  if (Calls.empty())
+    return;
+
+  // Collect exact SSA reloads before a call. At this point calls are only
+  // provisionally transparent: commit nothing until all of their real
+  // targets, argument areas and destination writes preserve every spill.
+  size_t Remaining = limits::ir::kSourceFrameAnalysisRemaining;
+  MedDefSiteIndex Defs(Function);
+  bool HasGP = false;
+  llvm::SmallVector<std::pair<MedVar *, MedVar>, 8> Replacements;
+  llvm::SmallVector<std::pair<int64_t, uint16_t>, 8> Spills;
+  for (auto &Block : Function.Blocks) {
+    auto It = Calls.find(&Block);
+    if (It == Calls.end())
+      continue;
+    for (size_t I = 0; I < It->second.back(); ++I) {
+      const auto &Load = Block.Ops[I];
+      auto &Use = Block.Ops[I + 1];
+      if (Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+          Load.Output.Size < TRI.PointerSize ||
+          (Use.Opcode != NdOp::COPY && Use.Opcode != NdOp::INT_SEXT) ||
+          Use.NumInputs != 1 || Use.Inputs[0] != Load.Output)
+        continue;
+      const auto At = Offset(Load.Inputs[0]);
+      if (!At || *At < -limits::ir::kSourceFrameAnalysisMaxFrame ||
+          *At > -int64_t(Load.Output.Size))
+        continue;
+      if (Remaining < Work)
+        return;
+      Remaining -= Work;
+      const auto Reaching = safety::detail::reachingStackValues(
+          Function, Block.Id, int(I), *At, Load.Output.Size, Offset,
+          [](const MedVar &) { return true; },
+          [](const MedVar &) { return true; }, true, false,
+          [](const MedOp &, int64_t, uint16_t) { return true; });
+      if (!Reaching.Complete || Reaching.Values.size() != 1)
+        continue;
+      MedVar V = Reaching.Values.front();
+      // n32 SW takes only the low word of a sign-extended linked GP.
+      // Restore address provenance only from the completed PIC calculation,
+      // not from an integer that happens to equal GP.
+      auto D = Defs.find(V);
+      if (D.Ambiguous)
+        return;
+      if (isMIPSN32(Target) && D.Op && D.Op->Opcode == NdOp::SUBBYTES &&
+          D.Op->NumInputs == 2 && V.Size == 4 && D.Op->Inputs[0].Size == 8 &&
+          D.Op->Inputs[1].isConst() && !D.Op->Inputs[1].ConstVal)
+        D = Defs.find(D.Op->Inputs[0]);
+      if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::COPY &&
+          D.Op->NumInputs == 1) {
+        const auto &Address = D.Op->Inputs[0];
+        if (Address.isConst() && isExactAddressProvenance(Address.Provenance) &&
+            Address.ConstVal == GP && V.Size == TRI.PointerSize) {
+          V = MedVar::makeConst(V.Size == 4 ? uint32_t(GP) : GP, V.Size,
+                                Address.Provenance, Address.AddressOwnerVA);
+          HasGP = true;
+        }
+      }
+      Replacements.emplace_back(&Use.Inputs[0], V);
+      Spills.emplace_back(*At, Load.Output.Size);
+    }
+  }
+  if (!HasGP)
+    return;
+  const auto Pointers = sourceCallStackPointers(Function, Target, Remaining);
+  const auto PrivateStart = [&](const MedOp &Call) -> std::optional<int64_t> {
+    const auto P = Pointers.find(&Call);
+    if (P == Pointers.end() || Call.CalleeStackArgs > 3 ||
+        Call.CalleeVariadicFrom >= 0 || Call.CalleeVariadicRegisterFrom >= 0)
+      return std::nullopt;
+    const auto SP = Offset(P->second);
+    if (!SP || *SP >= 0 || *SP < -limits::ir::kSourceFrameAnalysisMaxFrame ||
+        *SP % (isMIPSO32(Target) ? 8 : 16))
+      return std::nullopt;
+    return *SP + (isMIPSO32(Target) ? 16 : 0);
+  };
+  // The first invalid reload would need a preceding clobber. The reaching
+  // definitions exclude ordinary writes, and this all-calls check excludes
+  // the first such clobber by a transfer. Leave the GOT loads themselves
+  // untouched: the linked GP gives an address, not a runtime callee value.
+  for (auto &[Operand, V] : Replacements)
+    std::swap(*Operand, V);
+  Offsets.invalidate();
+  mips::GuardedCalls Checked;
+  llvm::SmallVector<std::pair<MedVar *, va_t>, 4> Slots;
+  const auto Observe = [&](const MedBlock &B, const MedCallTarget &T) {
+    if (isMIPSN32(Target)) {
+      auto &Block = Function.Blocks[&B - Function.Blocks.data()];
+      auto &Load = Block.Ops[T.LoadIndex];
+      auto &Address = Load.Inputs[0];
+      Slots.emplace_back(&Address, T.Address);
+      // The guard and LW must use the same address. Preserve both operations
+      // in place, including any fault before the runtime slot is read.
+      if (T.LoadIndex) {
+        auto &Guard = Block.Ops[T.LoadIndex - 1];
+        if (Guard.Addr == Load.Addr && isMemoryPreservingGuard(Guard, Target) &&
+            Guard.Inputs[0].ConstVal == uint64_t(Intrinsic::RequireAligned) &&
+            Guard.Inputs[1].Size == Address.Size && Guard.Inputs[1] == Address)
+          Slots.emplace_back(&Guard.Inputs[1], T.Address);
+      }
+    }
+  };
+  if (!boundedDestinationEnd(Calls, TRI, IsByteTransferSlot, PrivateStart,
+                             Offset, Checked, Remaining, Spills, Observe)) {
+    for (auto &[Operand, V] : Replacements)
+      std::swap(*Operand, V);
+    return;
+  }
+  // Reattach the complete ELF32 address to the original LW, as in the
+  // PIC projection of a register-resident GP. The IAT/GOT value is still
+  // loaded at run time. Replaying a truncated GP as pointer arithmetic
+  // instead loses the slot's identity in the LLVM address resolver.
+  for (auto [Operand, Slot] : Slots) {
+    auto &Address = *Operand;
+    const uint64_t Bits =
+        Address.Size == 8 ? llvm::SignExtend64<32>(Slot) : Slot;
+    Address = MedVar::makeConst(Bits, Address.Size,
+                                ConstantAddressProvenance::DataAddress, Slot);
+  }
+}
+
+bool hasMIPSSourceReturnTargets(
+    const LowFunc &Low, const MedFunc &Function, Arch Target,
+    BinaryFormat Format, unsigned SourceResultOperands,
+    llvm::ArrayRef<uint32_t> StaticAllocatorCalls, bool *UsedAllocator,
+    bool *PrivateStores, llvm::ArrayRef<uint64_t> SavedFPRs,
+    llvm::function_ref<bool(va_t)> IsByteTransferSlot,
+    MIPSReturnFrameFacts *Frames) {
+  if (Frames) {
+    Frames->WritesBelowEntry = false;
+    Frames->NeedsCallees = false;
+  }
   if (auto Error = validateLowInstructionBoundaries(
           Low, LowInstructionBoundaryRequirement::Required)) {
     llvm::consumeError(std::move(Error));
@@ -440,7 +677,9 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     for (const auto &B : Function.Blocks)
       for (const auto &Op : B.Ops)
         if (Op.Output.Kind == MedVar::Reg &&
-            Op.Output.RegOff == TRI.StackPointer)
+            (Op.Output.RegOff == TRI.StackPointer ||
+             (MayForward && IsByteTransferSlot &&
+              Op.Output.RegOff == TRI.IntParamRegs.front())))
           MemoryAddresses.push_back(Op.Output);
   }
   std::map<Key, std::optional<int64_t>> Offsets;
@@ -454,6 +693,34 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     const auto It = Offsets.find(key(V));
     return It == Offsets.end() ? std::nullopt : It->second;
   };
+  // A direct callee whose stores and borrowed destinations all end below
+  // its entry SP cannot overwrite a spill above call SP. Require this of
+  // every call before using a common boundary. An unknown target or an
+  // open argument area must not inherit another call's proof.
+  std::optional<int64_t> ConfinedStart;
+  if (Frames && MayForward && QualifiedMemory && Format == BinaryFormat::ELF &&
+      !PrivateStores && SavedFPRs.empty() && Calls.empty() &&
+      MergeStores.empty() && CallSP.size() == CallCount) {
+    int64_t Start = -limits::ir::kSourceFrameAnalysisMaxFrame;
+    const bool Direct = llvm::all_of(CallSP, [&](const auto &Site) {
+      const auto &Call = *Site.first;
+      const auto SP = Offset(Site.second);
+      if (Call.Opcode != NdOp::CALL || Call.NumInputs != 1 ||
+          !Call.Inputs[0].isConst() || Call.SourceCallHint ||
+          !Call.CallSiteId || Call.IsTailCall || Call.DoesNotReturn ||
+          Call.CalleeStackArgs > 0 || Call.CalleeVariadicFrom >= 0 ||
+          Call.CalleeVariadicRegisterFrom >= 0 || !SP || *SP >= 0 ||
+          *SP < -limits::ir::kSourceFrameAnalysisMaxFrame || *SP % 16)
+        return false;
+      Start = std::max(Start, *SP);
+      return !Frames->ConfinedCallees ||
+             Frames->ConfinedCallees->contains(Call.Inputs[0].ConstVal);
+    });
+    if (Direct && Frames->ConfinedCallees)
+      ConfinedStart = Start;
+    else if (Direct)
+      Frames->NeedsCallees = true;
+  }
   if (!SavedFPRs.empty() &&
       (!QualifiedMemory || !MergeStores.empty() ||
        !usesOnlySavedFPRSpills(Function, SavedFPRs, SourceResultOperands,
@@ -649,15 +916,23 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
               const unsigned MemoryByte = archLittleEndian(Target)
                                               ? Begin
                                               : Op.Output.Size - Begin - Size;
-              const auto Reaching = safety::detail::reachingStackValues(
-                  Function, D.Block->Id, int(&Op - D.Block->Ops.data()),
-                  *At + MemoryByte, Size, Offset,
-                  [&](const MedVar &Address) { return !IsNonFrame(Address); },
-                  [](const MedVar &) { return true; }, true);
-              if (!Reaching.Reachable)
+              const auto Reaching = [&](auto Preserves) {
+                return safety::detail::reachingStackValues(
+                    Function, D.Block->Id, int(&Op - D.Block->Ops.data()),
+                    *At + MemoryByte, Size, Offset,
+                    [&](const MedVar &Address) { return !IsNonFrame(Address); },
+                    [](const MedVar &) { return true; }, true, true, Preserves);
+              };
+              const auto Preserved = [&](const MedOp &, int64_t At,
+                                         uint16_t Width) {
+                return At >= *ConfinedStart && At <= -int64_t(Width);
+              };
+              const auto Reached =
+                  ConfinedStart ? Reaching(Preserved) : Reaching(nullptr);
+              if (!Reached.Reachable)
                 return false;
-              if (Reaching.Complete)
-                return llvm::all_of(Reaching.Values, [&](const MedVar &Stored) {
+              if (Reached.Complete)
+                return llvm::all_of(Reached.Values, [&](const MedVar &Stored) {
                   return NonFrameBytes(Stored, Start - Begin, End - Start);
                 });
               // GCC can assemble one double from separate word stores.
@@ -804,8 +1079,49 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
     }
   const auto PrivateFrameStore = [&](const MedOp &Op) {
     const auto At = Offset(Op.Inputs[0]);
-    return SharedPrivateStart && At && *At >= *SharedPrivateStart &&
-           *At + Op.Inputs[1].Size <= 0;
+    const auto Start = ConfinedStart ? ConfinedStart : SharedPrivateStart;
+    return Start && At && *At >= *Start && *At + Op.Inputs[1].Size <= 0;
+  };
+  // A caller may publish the last call's opaque result through an output
+  // parameter. That cannot expose this frame to an earlier call. Do not mark
+  // the value non-frame: prove the destination independently and require a
+  // terminal suffix that cannot observe the publication. The reaching-store
+  // walk still checks the actual address of every write to the saved link.
+  const auto TerminalResultStore = [&](const MedBlock &Block, const MedOp &Op) {
+    const auto &V = Op.Inputs[1];
+    if (!MayForward || !QualifiedMemory || !MergeStores.empty() ||
+        PrivateStores || !SavedFPRs.empty() || !Calls.empty() ||
+        !Block.Succs.empty() || Block.Ops.back().Opcode != NdOp::RETURN ||
+        V.Kind != MedVar::Reg || V.RegOff != TRI.IntReturnReg ||
+        V.Size != TRI.addressRegisterBytes())
+      return false;
+    const auto D = Definitions.find(V);
+    if (D.Ambiguous || !D.Op ||
+        (D.Op->Opcode != NdOp::CALL && D.Op->Opcode != NdOp::INDIR_CALL) ||
+        !IsNonFrame(Op.Inputs[0]))
+      return false;
+    for (const auto &After :
+         llvm::ArrayRef(Block.Ops).drop_front(&Op - Block.Ops.data() + 1)) {
+      if (!Remaining)
+        return false;
+      --Remaining;
+      if (safety::detail::isStackMemoryWrite(After.Opcode) ||
+          After.Opcode == NdOp::CALL || After.Opcode == NdOp::INDIR_CALL ||
+          After.Opcode == NdOp::BRANCH || After.Opcode == NdOp::COND_BR ||
+          After.Opcode == NdOp::INDIR_BR)
+        return false;
+      if (After.Opcode == NdOp::INTRINSIC &&
+          !isMemoryPreservingGuard(After, Target))
+        return false;
+      if (After.Opcode == NdOp::LOAD) {
+        const auto At =
+            After.NumInputs == 1 ? Offset(After.Inputs[0]) : std::nullopt;
+        if (!At || *At < -limits::ir::kSourceFrameAnalysisMaxFrame ||
+            *At > -int64_t(After.Output.Size))
+          return false;
+      }
+    }
+    return true;
   };
   // Native calls preserve the caller's allocated private frame under the
   // platform ABI even when the callee has no fixed declaration. Check every
@@ -814,12 +1130,28 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   // Check all stores and calls so an escape before the RA save cannot be
   // forgotten when reachingStackValues sees the later exact store. Reloading
   // a private pointer into an argument still has to prove non-frame provenance.
-  const auto FrameIsUnexposed = [&](const mips::GuardedCalls &Guarded) {
+  const auto FrameIsUnexposed = [&](const mips::GuardedCalls &Guarded,
+                                    std::optional<int64_t> TransferEnd =
+                                        std::nullopt) {
     for (const auto &Block : Function.Blocks)
       for (const auto &Op : Block.Ops) {
+        if (TransferEnd && Op.Opcode == NdOp::STORE) {
+          // No write may replace a later import slot, even on a different
+          // predecessor from the one containing its runtime load.
+          const auto At = Offset(Op.Inputs[0]);
+          if (!At || *At >= 0 || *At + Op.Inputs[1].Size > 0 ||
+              *At < -limits::ir::kSourceFrameAnalysisMaxFrame)
+            return false;
+          // The entire suffix is above every outgoing area and borrowed
+          // range. Saving FP there cannot expose it; a later argument
+          // reloaded from the same slot still needs a provenance proof.
+          if (*At >= *TransferEnd)
+            continue;
+        }
         if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 &&
             !PrivateFrameStore(Op) && !Guarded.Spills.contains(&Op) &&
-            !IsNonFrame(Op.Inputs[1]))
+            !IsNonFrame(Op.Inputs[1]) &&
+            (TransferEnd || !TerminalResultStore(Block, Op)))
           return false;
         if (Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL)
           continue;
@@ -845,6 +1177,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
   // Register-only returns never need a frame exposure proof. Cache it for
   // functions that restore the incoming link from more than one stack load.
   std::optional<bool> UnexposedFrame;
+  std::optional<int64_t> BorrowEnd;
   const auto FrameIsPrivate = [&] {
     if (!UnexposedFrame) {
       UnexposedFrame = !HasCalls || FrameIsUnexposed(mips::GuardedCalls{});
@@ -858,6 +1191,20 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
             {Offset, BlockEntrySP, ClosedPrivateStart}, Remaining, IsNonFrame);
         if (!Guarded.Arguments.empty() || !Guarded.Spills.empty())
           UnexposedFrame = FrameIsUnexposed(Guarded);
+        // A bounded write only protects the suffix above it. Never publish
+        // this narrower fact as privacy of arbitrary spills or record fields.
+        if (!*UnexposedFrame && IsByteTransferSlot && Calls.empty() &&
+            !PrivateStores && SavedFPRs.empty() && MergeStores.empty() &&
+            Format == BinaryFormat::ELF) {
+          mips::GuardedCalls Transfers;
+          auto End = boundedDestinationEnd(NativeCalls, TRI, IsByteTransferSlot,
+                                           CallPrivateStart, Offset, Transfers,
+                                           Remaining);
+          if (End && FrameIsUnexposed(Transfers, End)) {
+            BorrowEnd = End;
+            UnexposedFrame = true;
+          }
+        }
       }
     }
     return *UnexposedFrame;
@@ -897,7 +1244,7 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
           const bool Private = FrameIsPrivate();
           const auto PreservesCall = [&](const MedOp &Call, int64_t At,
                                          uint16_t Size) {
-            if (!Private)
+            if (!Private || (BorrowEnd && At < *BorrowEnd))
               return false;
             const auto Start = CallPrivateStart(Call);
             return Start && At >= *Start && At + Size <= 0;
@@ -994,7 +1341,23 @@ bool hasMIPSSourceReturnTargets(const LowFunc &Low, const MedFunc &Function,
           Results.clear();
         }
       }
-  return Required.empty() && TailReturns.empty() && QualifiedTails.empty();
+  if (!Required.empty() || !TailReturns.empty() || !QualifiedTails.empty())
+    return false;
+  // BorrowEnd was set only after checking every call, every ordinary store
+  // and the full link save. Do not expose this fact for unbounded effects.
+  if (Frames)
+    Frames->NeedsCallees = false;
+  if (Frames && BorrowEnd)
+    Frames->WritesBelowEntry =
+        llvm::all_of(Function.Blocks, [&](const MedBlock &B) {
+          return llvm::all_of(B.Ops, [&](const MedOp &Op) {
+            return Op.Opcode != NdOp::INDIR_BR && !Op.DoesNotReturn &&
+                   !safety::detail::isAtomicMemoryAccess(Op.Opcode) &&
+                   (Op.Opcode != NdOp::INTRINSIC ||
+                    isMemoryPreservingGuard(Op, Target));
+          });
+        });
+  return true;
 }
 
 } // namespace neverd

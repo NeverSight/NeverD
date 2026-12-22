@@ -26,6 +26,7 @@
 namespace llvm {
 class CallBase;
 class Function;
+class GlobalValue;
 class IRBuilderBase;
 class Module;
 class Value;
@@ -59,6 +60,13 @@ void setLLVMArgumentBanks(llvm::CallBase &Call, unsigned Integers,
 /// The first integer position of \p Call's target that it passes as zero.
 void setLLVMFirstUnsetInteger(llvm::CallBase &Call, unsigned Position);
 std::optional<unsigned> getLLVMFirstUnsetInteger(const llvm::CallBase &Call);
+
+/// An immutable import slot can fold to the symbol it contains. Preserve the
+/// slot per call, not as a function entry: several slots can name one symbol.
+void setLLVMImportSlot(llvm::CallBase &Call, const llvm::GlobalValue &Symbol,
+                       uint64_t Slot);
+/// A retargeted call no longer proves the recorded binding.
+std::optional<uint64_t> getLLVMImportSlot(const llvm::CallBase &Call);
 /// Map physical integer/stack positions to this call's actual LLVM operands.
 /// Recorded banks may omit unused registers before stack arguments. Each
 /// record piece must still name a complete carrier at its original byte offset.

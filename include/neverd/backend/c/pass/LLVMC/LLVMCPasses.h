@@ -13,6 +13,7 @@
 #define NEVERD_BACKEND_C_PASS_LLVMC_LLVMCPASSES_H
 #include "neverd/ir/med/MedSyscallConvention.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
 
@@ -57,6 +58,8 @@ struct LLVMCAnalysisState {
     const llvm::Instruction *User = nullptr;
     /// The call argument it is, for a call.
     unsigned Operand = 0;
+    /// An authenticated, non-retaining access. Zero means unbounded.
+    uint64_t BorrowedBytes = 0;
     std::set<std::pair<const llvm::AllocaInst *, int64_t>> Locations;
     /// Frames it may point into at an offset no proof resolves.
     std::set<const llvm::AllocaInst *> UnresolvedFrames;
@@ -71,7 +74,17 @@ struct LLVMCAnalysisState {
   std::map<const llvm::Value *, std::string> IntrinsicStructNames;
 };
 
-void analyzeDeadFrameStores(LLVMCAnalysisState &State, llvm::Function &Fn);
+/// The caller may identify a fixed byte range an argument borrows, provided
+/// the call can neither retain that address nor observe other frame bytes
+/// through it. Without that contract all escapes retain the old whole-frame
+/// behavior.
+void analyzeDeadFrameStores(
+    LLVMCAnalysisState &State, llvm::Function &Fn,
+    llvm::function_ref<uint64_t(const llvm::CallBase &, unsigned)> Borrow = {});
+/// Every use reaches a fixed load/store or a bounded byte argument. Merely
+/// lacking an escape does not exclude observations of the address itself.
+bool hasOnlyBoundedFrameAccesses(const LLVMCAnalysisState &State,
+                                 const llvm::AllocaInst &Frame);
 void analyzeStoreForwarding(LLVMCAnalysisState &State, llvm::Function &Fn);
 bool analyzeVoidReturn(const LLVMCAnalysisState &State, llvm::Function &Fn);
 void analyzeVoidDeadChain(LLVMCAnalysisState &State, llvm::Function &Fn);

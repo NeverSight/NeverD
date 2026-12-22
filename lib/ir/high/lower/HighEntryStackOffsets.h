@@ -13,6 +13,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 
 #include <algorithm>
 #include <bit>
@@ -36,11 +37,16 @@ namespace neverd::detail {
 /// linear in the input IR; queries do not re-expand shared predecessors.
 class HighEntryStackOffsets {
 public:
-  HighEntryStackOffsets(const MedFunc &Function, Arch Architecture)
+  HighEntryStackOffsets(const MedFunc &Function, Arch Architecture,
+                        BinaryFormat Format = BinaryFormat::Unknown)
       : Architecture(Architecture),
         StackPointer(getTargetRegInfo(Architecture).StackPointer),
         AddressBytes(getTargetRegInfo(Architecture).addressRegisterBytes()),
         Equations(Consume) {
+    if (hasMIPS32BitAddressIn64BitGPR(Architecture) &&
+        Format == BinaryFormat::ELF && Function.FrameSize > 0 &&
+        !Function.SkippedSSA && !Function.AnalystStackFrame)
+      WordStack.emplace(Function, Architecture, Format, Function.EntryKind);
     for (const MedBlock &Block : Function.Blocks) {
       for (const PhiNode &Phi : Block.Phis)
         if (auto [It, Added] = Phis.try_emplace(identity(Phi.Output), &Phi);
@@ -65,6 +71,13 @@ public:
   const PhiNode *uniquePhi(const MedVar &Value) const {
     const auto Found = Phis.find(identity(Value));
     return Found == Phis.end() ? nullptr : Found->second;
+  }
+
+  // An n32 ADDIU adjusts the low word and sign-extends it. Only the
+  // machine stack proof knows which such expressions are stack addresses;
+  // do not make a general low-word slice an affine HighIR coordinate.
+  std::optional<int64_t> wordStackOffset(const MedVar &V) {
+    return WordStack ? WordStack->offset(V) : std::nullopt;
   }
 
   std::optional<int64_t> offset(const MedVar &Value) {
@@ -498,6 +511,7 @@ private:
   uint64_t StackPointer;
   // n32 has four-byte C pointers but eight-byte SP/address registers.
   uint16_t AddressBytes;
+  std::optional<EntryStackOffsetProof> WordStack;
   std::map<Identity, const MedOp *> Definitions;
   std::map<Identity, const PhiNode *> Phis;
   // There is no evidence allowance in this source projection. Its work is

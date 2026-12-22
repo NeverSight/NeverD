@@ -50,11 +50,7 @@ std::optional<int> catalogPops(std::string_view Name,
           libc::libcPrototype(Name, Image.abiFormat())) {
     if (!Prototype->Winapi || Prototype->Variadic)
       return 0;
-    for (uint8_t K = 0; K < Prototype->ParamCount; ++K)
-      if (libc::isFloatingType(Prototype->Params[K]) ||
-          libc::isWiderThanStackWord(Prototype->Params[K]))
-        return std::nullopt;
-    return Prototype->ParamCount * 4;
+    return libc::i386WinapiStackBytes(*Prototype);
   }
   const libc::LibCVariant Variant = libc::libcVariantOf(Image);
   if (libc::libcArity(Name, Variant) || libc::varArgFixedCount(Name, Variant))

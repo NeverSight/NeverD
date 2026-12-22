@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../CDeferredValue.h"
+#include "../CFrameMemory.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
 #include "../COFFSEHTransfer.h"
@@ -70,6 +71,7 @@
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/debug/UserPrototype.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -1798,12 +1800,13 @@ void LLVMCWriter::writeEHWrapClose(const EHWrapClause &Clause, int Indent) {
     OS << "}\n";
     break;
   case EHWrapClause::Kind::CxxCleanup:
-    if (Clause.Body.empty()) {
-      OS << "} /* unwind cleanup */\n";
-      break;
+    // As in HighC, a cleanup runs on the exceptional edge only. A plain
+    // block following a try is neither a handler nor valid C++.
+    OS << "} /* unwind cleanup */ catch (...) {\n";
+    {
+      llvm::SaveAndRestore<bool> Cleanup(InCxxCleanup, true);
+      WriteBody();
     }
-    OS << "} /* unwind cleanup */ {\n";
-    WriteBody();
     emitIndent(Indent);
     OS << "}\n";
     break;
@@ -3377,8 +3380,10 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   FrameRecord = false;
   IndirectFrameRecord = false;
   FrameRecordName.clear();
+  FrameRecordBounds.reset();
   OverlappingFrameAccessOffsets.clear();
   FrameAccessExtents.clear();
+  FrameScalarWidths.clear();
   FrameDebugCache.clear();
   ThisHomes.clear();
   ValueTypes.clear();
@@ -3386,7 +3391,6 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   ValueTexts.clear();
   AllocaTexts.clear();
   EHTryDepth = 0;
-  EHWrapIsCxx = false;
   EHBoundaryBlocks.clear();
   EHSkippedMainBlocks.clear();
   EHMainBlock = nullptr;
@@ -3515,16 +3519,81 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         Entry->second = std::move(Name);
       }
   markInlinable(Fn);
+  // A call's loader identity is independent of any debug name. For an
+  // indirect call the load, not the enclosing function, names the IAT slot.
+  auto Borrow = [&](const llvm::CallBase &Call, unsigned Operand) -> uint64_t {
+    // Before scalarization the same transfer can be an LLVM memory
+    // intrinsic, with a length operand rather than a loader identity.
+    if (const auto *MI = llvm::dyn_cast<llvm::MemIntrinsic>(&Call)) {
+      const auto ID = MI->getIntrinsicID();
+      if ((ID != llvm::Intrinsic::memset && ID != llvm::Intrinsic::memcpy &&
+           ID != llvm::Intrinsic::memmove) ||
+          MI->isVolatile() ||
+          Operand >= (ID == llvm::Intrinsic::memset ? 1u : 2u) ||
+          Call.getArgOperand(Operand)->getType()->getPointerAddressSpace())
+        return 0;
+      const auto *Count = llvm::dyn_cast<llvm::ConstantInt>(MI->getLength());
+      return Count && Count->getBitWidth() <= 64 ? Count->getZExtValue() : 0;
+    }
+    if (!Img || !Call.use_empty() ||
+        (Call.arg_size() != 2 && Call.arg_size() != 3))
+      return 0;
+    std::optional<va_t> Address;
+    if (const auto *Callee = Call.getCalledFunction()) {
+      if (!Callee->isDeclaration())
+        return 0;
+      auto VA = rewrite_source::getOriginalVA(*Callee);
+      if (!VA) {
+        llvm::consumeError(VA.takeError());
+        return 0;
+      }
+      Address = *VA;
+    } else {
+      const llvm::Value *Target = Call.getCalledOperand()->stripPointerCasts();
+      if (const auto *Cast = llvm::dyn_cast<llvm::IntToPtrInst>(Target))
+        Target = Cast->getOperand(0);
+      if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(Target);
+          Load && !Load->getPointerAddressSpace() &&
+          llvmAccessSize(Load->getType()) == Img->getPointerSize())
+        Address = imageDataVA(Load->getPointerOperand());
+    }
+    // After promotion the operand may be the external symbol itself.
+    // It must still match the one bound at this particular call site.
+    if (!Address)
+      Address = getLLVMImportSlot(Call);
+    if (!Address)
+      return 0;
+    const unsigned Count =
+        importBytePointerCount(*Img, *Address, Call.arg_size());
+    if (Operand >= Count)
+      return 0;
+    if (const auto FS = debugCallee(Call); FS && isUserFunctionDeclaration(*FS))
+      return 0;
+    const auto *Length =
+        llvm::dyn_cast<llvm::Constant>(Call.getArgOperand(Call.arg_size() - 1));
+    if (!Length)
+      return 0;
+    // Unoptimized IR can hold an integer in a layout-dependent expression
+    // such as ptrtoint(inttoptr(8)). Use the printer's guarded LLVM fold.
+    const auto *Bytes =
+        llvm::dyn_cast<llvm::ConstantInt>(foldConstantExpr(Length));
+    return Bytes && Bytes->getBitWidth() <= 64 ? Bytes->getZExtValue() : 0;
+  };
   // Analyst names still describe views of the original frame. Preserve its
   // alias/storage facts even when retaining every named store for display.
-  analyzeDeadFrameStores(Analysis, Fn);
-  if (!Opts.FrameVariables || Opts.FrameVariables->empty()) {
+  analyzeDeadFrameStores(Analysis, Fn, Borrow);
+
+  const bool HasFrameEdits =
+      Opts.FrameVariables && !Opts.FrameVariables->empty();
+  if (!HasFrameEdits) {
     analyzeStoreForwarding(Analysis, Fn);
   } else {
     Analysis.DeadFrameAllocas.clear();
     Analysis.DeadFrameStores.clear();
   }
 
+  std::map<uint64_t, uint64_t> BorrowedBytes;
+  bool OnlyByteTransfers = true;
   // A frame address passed on can reach any byte of the frame, unless a type
   // bounds the object it starts: the callee's prototype, or the debug type of
   // the local there. Named C locals would hide the other bytes from the
@@ -3568,6 +3637,14 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
              Callee->getName() == "neverd_eh_msvc_invoke_gs") &&
             Escape.Operand == windows_eh_md::MsvcSourceInvokeFrameOperand)
           return false;
+        if (Escape.BorrowedBytes) {
+          const auto &Location = *Escape.Locations.begin();
+          if (Offset < 0 || Analysis.RawFrameLocations.count(Location))
+            return false;
+          auto &Bytes = BorrowedBytes[static_cast<uint64_t>(Offset)];
+          Bytes = std::max(Bytes, Escape.BorrowedBytes);
+          return true;
+        }
         if (const TypeRef Expected = expectedCallArgType(*Call, Escape.Operand);
             Expected && Expected->Pointee && Expected->Pointee->Size)
           return true;
@@ -3580,8 +3657,11 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     };
     for (const auto &Escape : Analysis.FrameEscapes) {
       bool Unbounded = Escape.UnresolvedFrames.count(SyntheticFrame) != 0;
-      for (const auto &[Frame, Offset] : Escape.Locations)
+      for (const auto &[Frame, Offset] : Escape.Locations) {
+        if (Frame == SyntheticFrame && !Escape.BorrowedBytes)
+          OnlyByteTransfers = false;
         Unbounded |= Frame == SyntheticFrame && !Bounded(Escape, Offset);
+      }
       if (Unbounded) {
         Analysis.RawFrameAllocas.insert(SyntheticFrame);
         break;
@@ -3602,6 +3682,8 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
         Pointer = Load->getPointerOperand();
         Size = llvmAccessSize(Load->getType());
       } else if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {
+        if (!BorrowedBytes.empty() && Analysis.DeadFrameStores.count(Store))
+          continue;
         Pointer = Store->getPointerOperand();
         Size = llvmAccessSize(Store->getValueOperand()->getType());
       }
@@ -3611,6 +3693,13 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       if (!Peeled || Peeled->first != SyntheticFrame)
         continue;
       const uint64_t Offset = Peeled->second;
+      if (const auto *Load = llvm::dyn_cast<llvm::LoadInst>(&Inst))
+        OnlyByteTransfers &=
+            Load->isSimple() && Load->getType()->isIntegerTy(Size * 8);
+      else if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Inst))
+        OnlyByteTransfers &=
+            Store->isSimple() &&
+            Store->getValueOperand()->getType()->isIntegerTy(Size * 8);
       // Debug types describe views, not the extent of the machine storage.
       // A wider access cannot use a separately declared narrow local: even a
       // memcpy would overrun it. Keep one byte backing allocation for the frame
@@ -3638,6 +3727,19 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   FrameAccesses.erase(std::unique(FrameAccesses.begin(), FrameAccesses.end()),
                       FrameAccesses.end());
   FrameAccessExtents = FrameAccesses;
+  if (!BorrowedBytes.empty() &&
+      !Analysis.RawFrameAllocas.count(SyntheticFrame) &&
+      !hasOnlyBoundedFrameAccesses(Analysis, *SyntheticFrame))
+    Analysis.RawFrameAllocas.insert(SyntheticFrame);
+  // LLVM may replace a short constant fill with a narrow store. If all
+  // accesses to a private word start at the same address, its widest
+  // actual access supplies the storage, not the first access printed.
+  const bool PlainFrame = OnlyByteTransfers && SyntheticFrame &&
+                          !Fn.hasPersonalityFn() && !HasFrameEdits &&
+                          FrameSlots.empty() &&
+                          !Analysis.RawFrameAllocas.count(SyntheticFrame) &&
+                          Analysis.RawFrameLocations.empty();
+  std::optional<bool> DirectFrame;
   for (size_t First = 0; First < FrameAccesses.size();) {
     size_t End = First + 1;
     uint64_t Limit = FrameAccesses[First].second;
@@ -3645,10 +3747,84 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
       Limit = std::max(Limit, FrameAccesses[End].second);
       ++End;
     }
+    if (End - First > 1 && PlainFrame && Analysis.FrameEscapes.empty() &&
+        Limit <= FrameBaseOffset &&
+        FrameAccesses[End - 1].first == FrameAccesses[First].first &&
+        Limit - FrameAccesses[First].first <= 8) {
+      const auto Start = FrameAccesses[First].first;
+      const auto Disp = -static_cast<int64_t>(FrameBaseOffset - Start);
+      const bool Scalar = llvm::all_of(
+          llvm::ArrayRef(FrameAccesses).slice(First, End - First),
+          [&](const auto &Access) {
+            return frameScalarHoldsBytes(Disp, Access.second - Start, 1);
+          });
+      if (Scalar && !debugFrameVariable(Disp)) {
+        if (!DirectFrame)
+          DirectFrame = hasOnlyBoundedFrameAccesses(Analysis, *SyntheticFrame);
+        if (*DirectFrame) {
+          FrameScalarWidths[Start] = static_cast<uint16_t>(Limit - Start);
+          First = End;
+          continue;
+        }
+      }
+    }
     if (End - First > 1)
       for (size_t I = First; I < End; ++I)
         OverlappingFrameAccessOffsets.insert(FrameAccesses[I].first);
     First = End;
+  }
+  // The pointer itself does not prove an object. Only a disjoint,
+  // independently accessed scalar can carry every borrowed byte.
+  const bool CanCompact = PlainFrame && OverlappingFrameAccessOffsets.empty();
+  for (const auto &[Offset, Bytes] : BorrowedBytes) {
+    const auto It = std::lower_bound(FrameAccesses.begin(), FrameAccesses.end(),
+                                     std::pair{Offset, uint64_t{0}});
+    const uint64_t Size = It != FrameAccesses.end() && It->first == Offset
+                              ? It->second - Offset
+                              : 0;
+    if (Offset >= FrameBaseOffset ||
+        OverlappingFrameAccessOffsets.count(Offset) ||
+        !frameScalarHoldsBytes(static_cast<int64_t>(Offset) -
+                                   static_cast<int64_t>(FrameBaseOffset),
+                               Size, Bytes)) {
+      Analysis.RawFrameAllocas.insert(SyntheticFrame);
+      break;
+    }
+    FrameScalarWidths[Offset] = static_cast<uint16_t>(Size);
+  }
+  // An unoptimized caller can reload a separate spill across a transfer
+  // even after LLVM folds the transfer into a narrow store. Either scalar
+  // proof above confines the whole frame. Do not leave just those spills
+  // on the original allocation alongside the named operands.
+  if (CanCompact && !FrameScalarWidths.empty() &&
+      !Analysis.RawFrameAllocas.count(SyntheticFrame))
+    for (const auto &[Start, End] : FrameAccesses) {
+      if (End > FrameBaseOffset || FrameScalarWidths.count(Start))
+        continue;
+      const auto Disp = -static_cast<int64_t>(FrameBaseOffset - Start);
+      if (frameScalarHoldsBytes(Disp, End - Start, End - Start) &&
+          !debugFrameVariable(Disp))
+        FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
+    }
+  if (CanCompact && !BorrowedBytes.empty() &&
+      Analysis.RawFrameAllocas.count(SyntheticFrame)) {
+    BorrowedFrameSpan Span;
+    size_t Accounted = 0;
+    const bool Complete = llvm::all_of(FrameAccesses, [&](const auto &Access) {
+      const auto [Start, End] = Access;
+      const auto Borrow = BorrowedBytes.find(Start);
+      Accounted += Borrow != BorrowedBytes.end();
+      return End <= FrameBaseOffset &&
+             Span.add(-static_cast<int64_t>(FrameBaseOffset - Start),
+                      End - Start,
+                      Borrow == BorrowedBytes.end() ? 0 : Borrow->second);
+    });
+    if (Complete && Span.complete() && Accounted == BorrowedBytes.size()) {
+      FrameRecordBounds = {FrameAccesses.front().first,
+                           FrameAccesses.back().second};
+      for (const auto &[Start, End] : FrameAccesses)
+        FrameScalarWidths[Start] = static_cast<uint16_t>(End - Start);
+    }
   }
   // A frame that must stay one object still names its slots: as members of
   // one record laid out exactly like the frame bytes.
@@ -12212,7 +12388,6 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     // A scope table says so whatever its language handler is called: a
     // function whose handler checks a stack cookie first runs the same
     // scopes, and prints none of them here either.
-    EHWrapClause Fallback;
     const bool Cxx = functionIsCxxEH(Fn) || [&Fn]() {
       const llvm::MDNode *Payload =
           Fn.getMetadata(windows_eh_md::FunctionAttachment);
@@ -12227,8 +12402,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
       return false;
     }();
     if (Cxx) {
-      Fallback.Kind = EHWrapClause::Kind::CxxCleanup;
-      EHWraps.push_back(std::move(Fallback));
+      // A personality alone establishes neither the protected ranges nor
+      // a cleanup to run. Do not put an unmatched try around the function.
+      emitIndent(1);
+      OS << "/* neverd.cxx: not lowered: no recovered handler or cleanup "
+            "body here. */\n";
     } else {
       SEHNotLowered = true;
     }
@@ -12256,7 +12434,6 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
     OS << "/* neverd.seh: a handler's _local_unwind resumes this function at "
        << Addresses << "; nothing printed here leads to the code there. */\n";
   }
-  EHWrapIsCxx = functionIsCxxEH(Fn);
   EHTryDepth = 0;
 
   // A filter that takes the establisher frame reads the frame captured below

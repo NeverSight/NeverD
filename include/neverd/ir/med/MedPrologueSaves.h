@@ -173,6 +173,12 @@ void markUnobservedBorrowedFrameStores(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees);
 
+/// In a source projection an explicit scalar call already passes its stack
+/// arguments. Omit the duplicate stores only when all memory observations
+/// (including borrowed byte spans) are known and miss those private words.
+void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
+                                   const std::set<va_t> &UserPrototypes);
+
 /// After call argument recovery, omit each store of a scratch register's
 /// undefined incoming value (holdsUndefinedIncomingScratch), as an alignment
 /// `push rax` makes one, into the function's own frame below the entry stack

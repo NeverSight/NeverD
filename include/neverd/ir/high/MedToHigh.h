@@ -525,7 +525,8 @@ private:
     size_t CallIdx = 0;
   };
   CallTargetUseSite CallTargetUse;
-  bool memoryReadReachesCallTarget(const MedVar &Value) const;
+  bool memoryReadReachesCallTarget(const MedVar &Value,
+                                   bool ImportedSlot = false);
 
   int regToArgIdx(uint64_t RegOff) const;
   /// Map a MedIR parameter or its entry register to the ABI slot index in

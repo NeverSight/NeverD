@@ -2009,6 +2009,17 @@ instruction detail still fails before LowIR effects. The two exits retain the
 original fallback and update EAX only after an abort. This transport does not
 supply a complete machine checkpoint or qualify hardware rollback.
 
+## Mach-O object addresses
+
+The object loader keeps each section at its input address. A local
+`UNSIGNED` pointer on arm64 or x86-64 already includes the target section
+address. A local x86-64 PC-relative field already reaches its target, even
+in another section. Do not add the section address or the distance between
+sections again. For an external `SIGNED_1`, `SIGNED_2` or `SIGNED_4`,
+the field includes the negative size of the immediate that follows it.
+Undo that bias when measuring the displacement from the instruction end.
+Subtractor pairs are handled together, before standalone relocations.
+
 ## Apple arm64e analysis
 
 The Mach-O loader retains the CPU subtype, including its ABI capability bits,
@@ -5151,6 +5162,11 @@ supplies what it takes from Microsoft's SDK that mingw-w64 lacks or spells
 otherwise. Kernel generation also reads a hash-pinned, public-domain ReactOS
 filter header and phnt's native information-class enum. Export inventories
 identify missing declarations; names or ordinals alone never imply an ABI.
+The shared `rtl_memory.h` shim restores the callable RTL memory exports
+hidden by SDK macros. The Windows providers and the Win64 argument table
+agree on their fixed parameter lists. A local at the first outgoing stack
+argument offset does not extend a fixed prototype; it still belongs to the
+frame, including when the local was zeroed before a shorter copy.
 Libraries are parsed once per process and reused, without scanning a Windows
 installation or fetching declarations while decompiling.
 `scripts/generate_linux_types.py` renders what the GNU C
@@ -6190,6 +6206,48 @@ by its prototype or its decoration, pops its arguments as it returns
 the call as for a callee of the image whose `ret` pops, so the caller's
 stack accesses after it read the right slots. An i386 extern declares the convention its prototype states,
 as WINAPI's `__attribute__((stdcall))`, whose callee pops its arguments.
+An explicit i386 assembly label for the address of a fixed WINAPI import
+needs the same byte suffix as the compiled call. Both use the one-word
+parameter test in `i386WinapiStackBytes`. Reloading an import through a
+spill recovers the saved value, not a new read of the import slot. Across
+a known byte transfer its entire word must survive the argument pop and
+the destination write. Even a one-byte overlap invalidates that fact.
+
+On a register-only transfer with no outgoing home area, the target and the
+count can both be spilled. The integer ABI fixes the argument registers,
+not the number of bytes copied. A reload of an earlier constant gives a
+length only while all its bytes survive; discard scalar register facts at
+the call. Require a known stack destination and length at every intervening
+transfer. An unknown store, a released slot or a change of stack base ends
+the proof. A user prototype is not a library memory contract.
+
+When the original import read is still the target but the slot may have
+changed, HighC calls the saved value. On systems without a matching SDK,
+the fixed library prototype of that bound transfer supplies both the cast
+and the argument conversions. In particular, `(*)()` in C23 would declare
+a pointer to a function taking no arguments.
+
+Whole-module optimization can fold an immutable import load into the
+external symbol. `neverd.import-slot` pairs the original linkage name and
+slot on the call, not on the declaration shared by imports of that name.
+Record the name as a string: a reference to the LLVM value would follow
+even a replacement with a different routine. A placeholder can become a
+declaration of the same import. LLVMC still requires a matching external
+declaration and a transfer contract confirmed by the image. A same-named
+symbol alone, a changed callee or a user override cannot establish a
+bounded frame access.
+
+For a captured fixed prototype, HighC retains the admitted header's
+abstract pointer parameter spelling on the projected function type.
+The import, local pointer and argument conversions must agree on pointee
+qualifiers. A cast on the argument alone still calls through a different
+function type. No spelling changes the underlying ABI placement.
+For an ordinary Win64 header call returning a by-value C record with
+scalar arguments, LLVMC may keep the checked parameters and declare the
+integer result carrier when placement excludes a hidden result and the
+integer is exactly as wide as the record. This is not evidence for a
+user declaration, a variadic function or a C++ class with unknown passing.
+
 Where the setup of each call gives it its arguments and no summary does
 (Windows on ARM64), a prototype of integer and pointer parameters counts
 them (`CallEntryArgumentCounts`): a call to the import passes that many, a
@@ -6367,6 +6425,17 @@ some way its predecessors do not show (`lowBlocksShowEveryEntry`). Without
 the count a variadic callee reads all eight vector registers, its caller
 gains eight double parameters, and each caller of that passes eight values
 it never had.
+
+LowIR to MedIR estimates a frame's footprint along ordinary control-flow
+edges, not by replaying blocks in storage order. Entry alone supplies SP
+offset zero. The finite ends of incoming displacement ranges cover both
+arms of a join, without proving that either end is an exact address.
+Instruction scratch expires at instruction boundaries. Fixed stack
+adjustments can reserve space below entry; restoring SP does not read a
+word at its new location. Loads and stores still reserve their actual
+width, including a word that straddles entry. LLVM reserves extra space
+for a wide variadic read only on a variadic walk, not on every positive
+frame displacement.
 
 A function's frame lies within `kMaxFrameSize` (16 MiB) of its entry stack
 pointer, the bound past which a register that once held a frame address is
@@ -8298,6 +8367,61 @@ Without an authenticated return state its declaration binds no argument
 (`hasFixedPlatformCallDeclaration`), and the lift's recovery decides, as it
 does without DWARF. A unit built with `-g` keeps every declaration, `void
 f(void)` included.
+
+For a recovered platform signature, HighC retains the positions preceding
+an observed integer register or stack argument when all carriers up to
+that position match the ABI. For example, if a body
+uses only inputs one and six, the sixth stays in its original register or
+stack slot, even when none of the four intervening values is read. The
+definition and calls in the same unit use the same indices. An unused
+suffix does not establish such a position. On a positional ABI a floating
+register can occupy its integer register's slot. On an ABI with independent
+banks, the ninth double can be on the stack without using any integer
+register. Walk past the floating bank when identifying a leaf's unused
+integer positions, not when matching an integer prefix in HighC.
+
+For a direct call, index outgoing words from the ABI's call stack base
+and use its slot width, not the pointer width. A word can contain parts
+of several stores: on Darwin arm64 the end of a record and the next
+float can share a word. Use the last writer of each byte and the target
+byte order for both extraction and placement. A later full store hides
+all earlier parts. Do not widen an isolated narrow argument just because
+its slot is wider.
+
+Count stack words from the ABI's entry offset, including any register
+bias. A validated address alignment guard neither reads the bytes nor
+publishes the address. Keep the guard; count the actual load, including
+both words of an aligned vector. Trace adjustments as
+signed displacements at the width of the operation. A narrower immediate
+must have the same value under either extension, and a relocated address
+is not a displacement.
+
+Position is not evidence of a register read. A leaf can read the ninth
+word on the stack without reading any preceding register. Keep those
+positions in the signature but do not promote its padding to incoming
+registers of the caller. A forwarder, on the other hand, can pass
+registers through without reading them itself. At a direct call with a
+fixed stack summary, a missing stack store does not hide a later store.
+Keep the hole unknown unless the callee is known not to read it.
+
+When only the caller is selected, the two source paths can still read a
+bounded signature body. An export in COFF need not be a function. A direct
+call into a mapped code section at an exported entry can supply that body
+even if a leaf has no unwind record. This does not promote the export to a
+function boundary. For an unchanged integer signature, a straight-line
+leaf with no residual memory reads can prove which stack positions it
+ignores. A save to private memory is not a read. A real parameter use, a
+mutable home, a language handler or another call precludes that inference
+for the affected word. The proof never supplies missing machine state to
+binary lifting.
+
+Preserve the complete fixed integer prototype for an omitted scalar
+callee when the typed arguments match the platform register prefix and
+stack words. In C23, `f()` accepts no arguments. A variadic declaration
+is not a substitute: unnamed arguments can occupy different locations,
+as on Darwin AArch64. For this source-only proof, a complete inline
+compact ARM EHABI descriptor names an unwind personality but carries
+no language handler data. This does not relax exception recovery.
 
 Go's parameter list names no positions either: a string takes two registers.
 The DWARF parameters bind nothing (`bindDebugParams`), and the C writer prints
@@ -10678,8 +10802,13 @@ the single-function view follows destructor entries in the unwind map and
 callback RVAs in the checked ThrowInfo passed to `_CxxThrowException`.
 The view includes completely lifted callbacks as local C definitions. An
 independently selected callback has external linkage. A missing type record or
-callback produces a source refusal identifying the original address. A
-partial LLVM C selection can still show a proven catch return as the
+callback produces a source refusal identifying the original address.
+In LLVM C a C++ personality alone justifies an analysis note, not a
+`try` without a handler. A recovered exceptional cleanup instead runs
+in a catch-all and rethrows at its unwind exit. It must not execute on
+the normal continuation.
+
+A partial LLVM C selection can still show a proven catch return as the
 number its parent compares. The missing callback prevents executable
 dispatch for its group and does not authorize a cross-function label. The
 return contracts give a C++ unwind funclet a void return because the runtime
@@ -15030,6 +15159,66 @@ separate namespace from machine SSA values. A floating stack parameter whose
 number matches an intrinsic temporary therefore retains its source type and
 physical entry offset when stored; the actual call result stays a local value.
 
+Taking an address does not always expose the surrounding frame. HighC and
+LLVM C can give a disjoint scalar its own storage when all address uses
+are confined to that scalar by constant byte counts on identified copy,
+move or fill imports. The object width comes from a separate memory access,
+not the pointer width or the count. A result that can expose the destination,
+an unbounded escape, a crossing access or a runtime-shared frame prevents
+this simplification. In particular a four-byte write into an initialized
+eight-byte local preserves its other four bytes. This storage choice does
+not grant store forwarding or remove the call.
+
+LLVM can turn the same byte operation into a memory intrinsic or a
+narrow integer store. A nonvolatile intrinsic with a fixed byte count
+uses the same span check. After scalarization, integer accesses starting
+at the same address can share the widest observed word if every use of
+the frame is a direct, resolved access. In either form an independent
+spill across the transfer need not keep the original allocation alive.
+Interior and unresolved accesses still require backing storage. A partial
+write remains a partial write.
+
+When a header takes a buffer in a shared frame, a synthetic word naming
+the start of the buffer does not describe its extent. LLVM C passes the
+byte address in the backing record, so a checked header sees the remaining
+storage, not just the first member. A declared subobject retains its own
+bound. Casting a member pointer to `void *` alone does not change that
+bound.
+
+If one transfer spans adjacent fields, both writers keep their relative
+positions in one object. Only synthetic outer margins may disappear, and
+only with independent coverage of all the bytes. A callee's stack argument
+area is different: a write used to set up an already recovered argument
+can disappear only when no load, escaped address or exceptional use can
+observe it. A stack realignment separates coordinates; it does not turn
+a masked stack pointer back into the entry pointer.
+
+For a stack argument load, the last store must be in the same block.
+Its address may use a final zero extension of the native SP computation,
+or a unique full-width SSA adjustment from a predecessor. Neither rule
+forwards the contents of memory across a block boundary.
+
+Even a register-passed transfer count can be a reload of a spilled
+constant. After source ABI recovery, an exact same-block reaching store
+can supply the count across another bound transfer only if both the
+callee's stack and the complete destination interval miss the spill.
+This requires full-width pointer and count bindings and a register
+layout without outgoing home slots. The call operation and its ABI
+record must agree before and after the substitution. It does not
+replace the load, change other users or make arbitrary calls transparent.
+
+In this source view a full-width incoming pointer and its fixed field
+offsets refer to an object outside the invocation's private locals. A
+load through it stays in place, including any fault. In an ordinary
+function without handler observers, it need not keep an earlier scratch
+push alive if all paths overwrite those bytes or return without using
+them. When checking duplicate outgoing stores, a same-block reload of
+the intact incoming pointer can also identify the object. Even one
+overlapping store or call write invalidates the saved pointer. The
+reload still observes the spill. An arbitrary pointer loaded from memory
+does not have this property. This premise does not prove destruction of
+a physical register input.
+
 When HighC must keep a frame whole, it declares the frame bytes as
 `stack_storage`, one record laid out exactly like those bytes, as the LLVM C
 route prints `frame0`. Every frame access and address the writer can certify
@@ -17801,6 +17990,15 @@ place of the access through a cast of its address (`*(uint32_t
 computes, one of a function's code or of an import's slot, and the address
 of a global taken as a value, stay as they were (`&g_6e0d0`). The address
 of a function taken as a value is the address C takes of it, `&name`.
+
+In a linked x64 PE a UTF-16 literal can occupy a read-only gap between
+unwind ranges. Discovery checks the complete gap, including padding and
+any trailing code, before recording literal starts. The reader still
+requires a complete terminator, stable bytes and no conflicting runtime
+pointer slot. This is not a general scan of executable bytes for strings.
+An immutable wide format on an identified import can bound redundant
+zero arguments during call ABI recovery, including when a single-function
+view rebuilds that information. A mutable format gives no such bound.
 
 A call of a printf-family import (`LibCPrintfFormats.inc`) whose format is
 a constant C string the image never changes passes the arguments the
@@ -25297,7 +25495,36 @@ signature. Its SP must be aligned and known, the slot must exclude callee-owned
 storage, and no store or possible argument definition may expose the frame.
 Fixed scalar descriptors retain their outgoing-area bounds. External pointer
 loads gain no callee identity; partial link writes, unknown effects and escapes
-before the save still reject return qualification. `MIPSInstructionModeSource`
+before the save still reject return qualification.
+
+On n32 and n64 an imported byte routine can borrow a local destination.
+Check the actual runtime load, the destination and length at transfer
+after the delay slot, and every write's upper bound against the incoming
+link save. This permits only the destination argument, not an arbitrary
+pointer into the frame. A terminal output store of the last call's result
+can also leave the link private when its destination is independent of
+the frame and the return suffix cannot read the publication or call out.
+The opaque result itself acquires no provenance. For n32 the 64-bit GPR
+and its complete sign-extended ELF32 address describe the same location;
+this does not authorize truncating arbitrary integers.
+
+For a PIC call through a spilled global pointer, recover SSA operands
+only from exact, unique stores. Check all intervening calls with those
+operands before committing any substitution. Every saved word must
+survive the outgoing argument area and every transfer. The linked GP
+identifies a slot, not its runtime contents. On the normal continuation
+of an alignment guard a private store through a predecessor's frame
+pointer cannot change an observed import slot. An unknown store or a
+write to that slot still prevents naming the captured call.
+
+For n32, keep the exact slot address on both the word load and its
+alignment guard. When an image array covers a guarded interior address,
+the backing storage must preserve the address residue. A caller that
+reloads a saved output pointer after a direct call can be retried once
+using independently proved callees whose writes stay below their entry
+SP. This does not establish a recursive or indirect call summary.
+
+`MIPSInstructionModeSource`
 owns mode attributes
 and the numeric code-pointer source qualification boundary. Actual two/four-byte
 head and slot lengths remain in the shared LowIR instruction records.

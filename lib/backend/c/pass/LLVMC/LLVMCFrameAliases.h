@@ -206,15 +206,41 @@ inline FrameAliases peelSyntheticFrames(const llvm::Value *V,
         if (const auto *BO = llvm::dyn_cast<llvm::BinaryOperator>(Cur)) {
           const llvm::Value *LHS = BO->getOperand(0);
           const llvm::Value *RHS = BO->getOperand(1);
-          if (BO->getOpcode() == llvm::Instruction::Add) {
-            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(RHS))
+          // A disjoint OR is an addition even when optimizations left the
+          // adjustment from the incoming stack pointer in the expression.
+          if (BO->getOpcode() == llvm::Instruction::Add ||
+              (BO->getOpcode() == llvm::Instruction::Or &&
+               llvm::cast<llvm::PossiblyDisjointInst>(BO)->isDisjoint())) {
+            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(RHS);
+                CI && CI->getValue().isSignedIntN(64))
               return Adjust(LHS, CI->getSExtValue());
-            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(LHS))
+            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(LHS);
+                CI && CI->getValue().isSignedIntN(64))
               return Adjust(RHS, CI->getSExtValue());
           }
           if (BO->getOpcode() == llvm::Instruction::Sub)
-            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(RHS))
+            if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(RHS);
+                CI && CI->getValue().isSignedIntN(64))
               return Adjust(LHS, CI->getSExtValue(), true);
+          // InstCombine can set the low bits of an aligned allocation
+          // instead of adding a byte offset. A derived address need not
+          // have the allocation's alignment.
+          if (BO->getOpcode() == llvm::Instruction::Or) {
+            if (llvm::isa<llvm::ConstantInt>(LHS))
+              std::swap(LHS, RHS);
+            const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(RHS);
+            const auto *Bits = llvm::dyn_cast<llvm::PtrToIntInst>(LHS);
+            if (CI && Bits &&
+                Bits->getType()->getIntegerBitWidth() ==
+                    DL.getPointerTypeSizeInBits(
+                        Bits->getOperand(0)->getType())) {
+              const auto *Base =
+                  llvm::dyn_cast<llvm::AllocaInst>(Bits->getOperand(0));
+              if (isSyntheticFrameAlloca(Base) &&
+                  CI->getValue().ult(Base->getAlign().value()))
+                return Adjust(Base, CI->getZExtValue());
+            }
+          }
           Result.Incomplete = true;
           return;
         }

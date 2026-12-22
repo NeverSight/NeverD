@@ -447,9 +447,9 @@ TEST(RecordCallContract, LinkedLibCRecordsExecuteThroughBothCEmitters) {
         {Compiler, "-std=gnu11", Optimization, Input, Oracle, "-o", Product},
         Errors));
     ASSERT_TRUE(execute(Product, {Product}, Errors));
-    std::vector<llvm::StringRef> Link = {Compiler, "-std=gnu11", Optimization,
-                                         "-fPIC", "-shared", "-nostdlib",
-                                         "-fuse-ld=lld"};
+    std::vector<llvm::StringRef> Link = {
+        Compiler,  "-std=gnu11", Optimization,  "-fPIC",
+        "-shared", "-nostdlib",  "-fuse-ld=lld"};
     // Real PLT entries may start with a CET landing pad before the slot jump.
     if (llvm::StringRef(Optimization) == "-O2") {
       Link.push_back("-fcf-protection=branch");
@@ -774,6 +774,289 @@ struct CachedImportFixture {
     return importedCallSlotFacts(Function, Image, Signatures);
   }
 };
+
+TEST(RecordCallContract, FixedImportsPreserveARegisterNotAnArbitraryReload) {
+  for (const auto Format :
+       {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO}) {
+    SCOPED_TRACE(int(Format));
+    CachedImportFixture F(Format);
+    auto &Ops = F.Function.Blocks[0].Ops;
+    const auto Facts = [&] {
+      return importedCallSlotFacts(F.Function, F.Image, {}, nullptr,
+                                   [](va_t VA) { return VA == 0x2000; });
+    };
+    // An integer ABI alone cannot authorize a private memory reload.
+    const auto Reload = Facts();
+    EXPECT_EQ(Reload.Calls.size(), 1u);
+    EXPECT_TRUE(Reload.Reloads.empty());
+    Ops[6] = F.operation(NdOp::COPY, F.Pointer, {F.Saved});
+    F.renumber();
+    const auto Preserved = Facts();
+    ASSERT_EQ(Preserved.Calls.size(), 2u);
+    EXPECT_EQ(Preserved.Calls.at({0, 7}), 0x2000u);
+    EXPECT_TRUE(Preserved.Reloads.empty());
+    // X8, unlike X20, may be overwritten by the first call.
+    Ops[6].Inputs[0] = F.Pointer;
+    EXPECT_EQ(Facts().Calls.size(), 1u);
+    Ops[6].Inputs[0] = F.Saved;
+    Ops.insert(Ops.begin() + 6,
+               F.operation(NdOp::COPY, NdVar::reg(F.Saved.Offset, 4),
+                           {NdVar::scalar(0, 4)}));
+    F.renumber();
+    EXPECT_EQ(Facts().Calls.size(), 1u);
+    EXPECT_TRUE(importedCallSlotFacts(F.Function, F.Image, {}).Calls.empty());
+  }
+}
+
+TEST(RecordCallContract, SparseStackInputDoesNotPromoteTheCallersRegisters) {
+  // A leaf reads the ninth word and possibly the first. The caller supplies x
+  // and x+89, not its own incoming registers in between. The two SysV stack
+  // positions before the ninth word have no stores either.
+  enum class Leaf { Named, Exported, InlineUnwind, ReadsMissing };
+  auto Check = [](Arch A, size_t Split, std::vector<uint8_t> Bytes,
+                  Leaf Kind = Leaf::Named) {
+    SCOPED_TRACE(static_cast<int>(A));
+    SCOPED_TRACE(static_cast<int>(Kind));
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Format =
+        Kind == Leaf::Exported ? BinaryFormat::COFF : BinaryFormat::ELF;
+    Image.Bits = A == Arch::ARM ? Bitness::Bits32 : Bitness::Bits64;
+    Image.Base = 0x1000;
+    Image.Entry = Image.Base + Split;
+    Segment Code;
+    Code.VA = Image.Base;
+    Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Code.Data = std::move(Bytes);
+    Code.Size = Code.FileSz = Code.Data.size();
+    auto Read = Symbol::makeFunc(Image.Base, Split);
+    Read.Name = "observe";
+    auto Send = Symbol::makeFunc(Image.Entry, Code.Size - Split);
+    Send.Name = "fixture";
+    Image.Symbols = {Send};
+    if (Kind == Leaf::Exported) {
+      // No typed symbol or unwind entry: it is a direct call into .text.
+      Section Text;
+      Text.Name = ".text";
+      Text.VA = Code.VA;
+      Text.Flags = Code.Flags;
+      Text.Size = Text.FileSz = Code.Size;
+      Image.Sections.push_back(Text);
+      Image.Exports.push_back({"observe", 1, Image.Base});
+    } else {
+      Image.Symbols.push_back(Read);
+    }
+    if (Kind == Leaf::InlineUnwind) {
+      // .ARM.exidx with just FINISH opcodes names the standard personality
+      // even for a leaf with no frame and no local exception handling.
+      ARMEHABIInfo Index;
+      Index.Kind = ARMEHABIEntryKind::InlineCompact;
+      Index.IndexWord = 0x80B0B0B0;
+      Index.PersonalityIndex = 0;
+      ExceptionFunction EH;
+      EH.CodeRange = {Image.Base, Image.Entry};
+      EH.Encoding = ExceptionEncoding::ARMEHABIInline;
+      EH.Personality = ExceptionPersonality::AeabiUnwindCppPr0;
+      EH.PersonalityName = getExceptionPersonalityName(EH.Personality);
+      EH.ARMEHABI = std::move(Index);
+      Image.ExceptionMetadata.Functions.push_back(std::move(EH));
+      Image.ExceptionMetadata.rebuildIndex();
+    }
+    Image.Segments.push_back(std::move(Code));
+    if (Kind == Leaf::Exported) {
+      EXPECT_TRUE(Image.isFunctionEntryCandidateAt(Image.Base));
+      EXPECT_FALSE(Image.hasAuthenticatedFunctionEntryAt(Image.Base));
+    }
+    for (bool Selected : {false, true})
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(Selected);
+        SCOPED_TRACE(LLVM);
+        PipelineOptions Opts;
+        Opts.OnlyFunctionEntries = {Image.Entry};
+        if (!Selected)
+          Opts.OnlyFunctionEntries.insert(Image.Base);
+        Opts.EmitDumpOutput = false;
+        Opts.LiftMode = LLVM;
+        Opts.SourceProjection = LLVM;
+        llvm::LLVMContext Context;
+        auto R = Pipeline().run(Image, Context, Opts);
+        ASSERT_TRUE(R.Success) << R.Error;
+        ASSERT_EQ(R.MedFuncs.size(), Selected ? 1u : 2u);
+        for (const auto &F : R.MedFuncs)
+          EXPECT_EQ(F.Params.size(), F.Entry == Image.Entry ? 1u : 9u);
+        CEmitterOptions C;
+        C.TheArch = A;
+        C.Format = Image.Format;
+        C.Image = &Image;
+        std::string Text;
+        llvm::raw_string_ostream Out(Text);
+        if (LLVM) {
+          ASSERT_TRUE(R.LlvmModule);
+          ASSERT_TRUE(
+              LLVMCEmitter().emit(*R.LlvmModule, Out, C, nullptr, &Image));
+        } else {
+          ASSERT_TRUE(HighCEmitter().emit(R.HighFuncs, Out, C));
+        }
+        if (Kind == Leaf::ReadsMissing) {
+          EXPECT_NE(Text.find("__builtin_trap"), std::string::npos) << Text;
+          continue;
+        }
+        EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+        const auto Pos = Text.rfind(" fixture(");
+        ASSERT_NE(Pos, std::string::npos) << Text;
+        const auto Close = Text.find(')', Pos);
+        ASSERT_NE(Close, std::string::npos) << Text;
+        EXPECT_GT(Text.find(',', Pos), Close) << Text;
+        if (!Selected)
+          EXPECT_NE(Text.find("arg8"), std::string::npos) << Text;
+        else if (!LLVM) {
+          // In C23 a declaration with empty parentheses accepts no arguments.
+          const auto Prototype = Text.find(" observe(");
+          ASSERT_LT(Prototype, Pos) << Text;
+          EXPECT_EQ(llvm::StringRef(Text)
+                        .drop_front(Prototype)
+                        .split(')')
+                        .first.count(','),
+                    8u)
+              << Text;
+        }
+        const auto Call = Text.find("observe(", Close);
+        ASSERT_NE(Call, std::string::npos) << Text;
+        const llvm::StringRef Args =
+            llvm::StringRef(Text).drop_front(Call).split(';').first;
+        // A typed operand may contain another comma in a bit cast.
+        unsigned Depth = 0, Arity = 1;
+        for (char Ch : Args) {
+          if (Ch == '(')
+            ++Depth;
+          else if (Ch == ')' && --Depth == 0)
+            break;
+          else if (Ch == ',' && Depth == 1)
+            ++Arity;
+        }
+        EXPECT_EQ(Arity, 9u) << Text;
+        // The writer may name a value used for more than one argument.
+        const auto Last = Args.rsplit(',').second.trim(" )");
+        if (!Last.contains("0x59")) {
+          const auto Definition = llvm::StringRef(Text)
+                                      .split((Last + " = ").str())
+                                      .second.split(';')
+                                      .first;
+          EXPECT_TRUE(Definition.contains("0x59")) << Text;
+        }
+      }
+  };
+  // xor rdi, [rsp+24] into rax; caller stores rdi+89 at [rsp+16].
+  Check(Arch::X64, 9, {0x48, 0x8b, 0x44, 0x24, 0x18, 0x48, 0x31, 0xf8, 0xc3,
+                       0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x47, 0x59, 0x48,
+                       0x89, 0x44, 0x24, 0x10, 0xe8, 0xe5, 0xff, 0xff, 0xff,
+                       0x48, 0x83, 0xc0, 0x73, 0x48, 0x83, 0xc4, 0x18, 0xc3});
+  // The eighth word at [rsp+16] is now read but still has no store.
+  Check(Arch::X64, 11,
+        {0x48, 0x8b, 0x44, 0x24, 0x18, 0x48, 0x33, 0x44, 0x24, 0x10,
+         0xc3, 0x48, 0x83, 0xec, 0x18, 0x48, 0x8d, 0x47, 0x59, 0x48,
+         0x89, 0x44, 0x24, 0x10, 0xe8, 0xe3, 0xff, 0xff, 0xff, 0x48,
+         0x83, 0xc0, 0x73, 0x48, 0x83, 0xc4, 0x18, 0xc3},
+        Leaf::ReadsMissing);
+  // ldr x8, [sp]; eor x0, x8, x0. The caller sets no x1-x7.
+  std::vector<uint8_t> A64 = {
+      0xe8, 0x03, 0x40, 0xf9, 0x00, 0x01, 0x00, 0xca, 0xc0, 0x03, 0x5f,
+      0xd6, 0xff, 0x83, 0x00, 0xd1, 0xfd, 0x7b, 0x01, 0xa9, 0xfd, 0x43,
+      0x00, 0x91, 0x08, 0x64, 0x01, 0x91, 0xe8, 0x03, 0x00, 0xf9, 0xf8,
+      0xff, 0xff, 0x97, 0xfd, 0x7b, 0x41, 0xa9, 0x00, 0xcc, 0x01, 0x91,
+      0xff, 0x83, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6};
+  Check(Arch::AArch64, 12, A64);
+  Check(Arch::AArch64, 12, A64, Leaf::Exported);
+  // eor x0, x8, #0x7f: no register inputs and not an identity call.
+  A64[5] = 0x19;
+  A64[6] = 0x40;
+  A64[7] = 0xd2;
+  Check(Arch::AArch64, 12, A64);
+  // ldr r1, [sp,#16]; eor r0, r1, r0. r1 carries the caller's scratch.
+  const std::vector<uint8_t> ArmCode = {
+      0x10, 0x10, 0x9d, 0xe5, 0x00, 0x00, 0x21, 0xe0, 0x1e, 0xff, 0x2f,
+      0xe1, 0x00, 0x48, 0x2d, 0xe9, 0x18, 0xd0, 0x4d, 0xe2, 0x59, 0x10,
+      0x80, 0xe2, 0x10, 0x10, 0x8d, 0xe5, 0xf7, 0xff, 0xff, 0xeb, 0x73,
+      0x00, 0x80, 0xe2, 0x18, 0xd0, 0x8d, 0xe2, 0x00, 0x88, 0xbd, 0xe8};
+  Check(Arch::ARM, 12, ArmCode);
+  Check(Arch::ARM, 12, ArmCode, Leaf::InlineUnwind);
+}
+
+TEST(RecordCallContract, ARegisterTransferMaySpillItsImportAndItsCount) {
+  enum class Case {
+    Adjacent,
+    CrossesSpill,
+    ByteWrite,
+    CountChanged,
+    SizeUnknown,
+    RelocatableDelta,
+    FullWidthAddress,
+    StackReleased,
+    NoContract
+  };
+  for (auto C :
+       {Case::Adjacent, Case::CrossesSpill, Case::ByteWrite, Case::CountChanged,
+        Case::SizeUnknown, Case::RelocatableDelta, Case::FullWidthAddress,
+        Case::StackReleased, Case::NoContract}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    CachedImportFixture F(BinaryFormat::COFF);
+    auto &Import = F.Image.Imports.front();
+    Import.Module = "ntoskrnl.exe";
+    Import.Name = "RtlMoveMemory";
+    auto &Ops = F.Function.Blocks[0].Ops;
+    Ops.resize(4); // target saved at SP+32
+    const auto Dest = NdVar::reg(a64reg::X0, 8);
+    const auto Count = NdVar::reg(a64reg::X2, 8);
+    const auto W2 = NdVar::reg(a64reg::X2, 4);
+    const auto W9 = NdVar::reg(a64reg::X9, 4);
+    const auto Add = [&](NdOp Op, NdVar Out,
+                         std::initializer_list<NdVar> Args) {
+      Ops.push_back(F.operation(Op, Out, Args));
+    };
+    // The two words live across both calls. The second length itself
+    // depends on proving that the first destination missed its spill.
+    if (C != Case::SizeUnknown)
+      Add(NdOp::COPY, W9, {NdVar::scalar(8, 4)});
+    Add(NdOp::INT_ZEXT, NdVar::reg(a64reg::X9, 8), {W9});
+    Add(NdOp::COPY, W2, {W9});
+    Add(NdOp::INT_ZEXT, Count, {W2});
+    Add(NdOp::STORE, {}, {F.Stack, Count});
+    const auto Delta = C == Case::RelocatableDelta   ? NdVar::dataAddress(24, 4)
+                       : C == Case::FullWidthAddress ? NdVar::dataAddress(24, 8)
+                                                     : NdVar::scalar(24, 4);
+    Add(NdOp::INT_ADD, Dest, {F.Stack, Delta});
+    Add(NdOp::INDIR_CALL, Dest, {F.Pointer});
+    if (C == Case::ByteWrite)
+      Add(NdOp::STORE, {}, {F.Address, NdVar::scalar(0, 1)});
+    if (C == Case::CountChanged)
+      Add(NdOp::STORE, {}, {F.Stack, NdVar::scalar(0, 1)});
+    if (C == Case::StackReleased)
+      Add(NdOp::INT_ADD, F.Stack, {F.Stack, NdVar::scalar(40, 8)});
+    Add(NdOp::LOAD, F.Pointer, {F.Address});
+    Add(NdOp::LOAD, Count, {F.Stack});
+    Add(NdOp::INT_ADD, Dest,
+        {F.Stack, NdVar::scalar(C == Case::CrossesSpill ? 25 : 24, 8)});
+    Add(NdOp::INDIR_CALL, Dest, {F.Pointer});
+    Add(NdOp::LOAD, F.Pointer, {F.Address});
+    Add(NdOp::INDIR_CALL, Dest, {F.Pointer});
+    F.renumber();
+    const auto Facts = importedCallSlotFacts(
+        F.Function, F.Image, {}, nullptr, [](va_t VA) { return VA == 0x2000; },
+        [&](va_t VA) {
+          return C != Case::NoContract && VA == 0x2000 ? 24u : 0u;
+        });
+    const unsigned Expected =
+        C == Case::Adjacent                                  ? 3
+        : C == Case::CrossesSpill || C == Case::CountChanged ? 2
+                                                             : 1;
+    EXPECT_EQ(Facts.Calls.size(), Expected);
+    EXPECT_EQ(Facts.Reloads.size(), Expected - 1);
+    for (const auto &[Position, Definition] : Facts.Reloads) {
+      EXPECT_EQ(Definition.OperationIndex, 1u);
+      EXPECT_EQ(Definition.Output, F.Pointer);
+    }
+  }
+}
 
 TEST(RecordCallContract, CachedImportsRequireUnchangedPrivateBytes) {
   for (const auto Format :

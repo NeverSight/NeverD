@@ -869,6 +869,27 @@ TEST(LibCPrototype, WindowsRuntimeNamesStayInPE) {
   EXPECT_FALSE(libcArityForSymbol("terminate", LibCVariant::GNU).has_value());
 }
 
+TEST(LibCPrototype, NativeByteRoutinesKeepTheirABIWithoutWindowsHeaders) {
+  for (auto Name : {"RtlMoveMemory", "RtlZeroMemory"}) {
+    const auto *Prototype = libcPrototype(Name, BinaryFormat::COFF);
+    ASSERT_NE(Prototype, nullptr);
+    EXPECT_TRUE(Prototype->Winapi);
+    EXPECT_FALSE(Prototype->Variadic);
+    EXPECT_EQ(Prototype->Return, "void");
+    EXPECT_EQ(Prototype->Params[0], "void *");
+    if (Prototype->Name == "RtlMoveMemory") {
+      ASSERT_EQ(Prototype->ParamCount, 3u);
+      EXPECT_EQ(Prototype->Params[1], "const void *");
+    } else {
+      ASSERT_EQ(Prototype->ParamCount, 2u);
+    }
+    EXPECT_EQ(Prototype->Params[Prototype->ParamCount - 1], "size_t");
+    EXPECT_EQ(i386WinapiStackBytes(*Prototype), Prototype->ParamCount * 4u);
+    EXPECT_EQ(libcResult(Name, LibCVariant::Windows), LibCResult::Void);
+    EXPECT_FALSE(libcPrototype(Name, BinaryFormat::ELF));
+  }
+}
+
 TEST(LibCPrototype, WindowsSecurityCookieStartupTakesNoEntryRegisters) {
   const auto *Prototype =
       libcPrototype("__security_init_cookie", BinaryFormat::COFF);
