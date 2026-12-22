@@ -3959,6 +3959,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No hay mensajes anteriores que compactar.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>No se pudo verificar la respuesta con los archivos.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>Esperando a que el modelo avance · paso %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>No se pudo verificar el recuento. No se devolvió ningún número.</translation>
     </message>

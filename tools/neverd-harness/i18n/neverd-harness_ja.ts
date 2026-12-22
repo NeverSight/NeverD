@@ -3959,6 +3959,14 @@ Notes, scripts and reports appear here.</source>
         <translation>圧縮できる過去の会話がありません。</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>ファイルの内容と照合して回答を検証できませんでした。</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>モデルの応答を待っています · ステップ %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>件数を検証できなかったため、数値を返しませんでした。</translation>
     </message>

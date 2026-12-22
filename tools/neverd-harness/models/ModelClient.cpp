@@ -17,6 +17,7 @@
 #include <QTimer>
 #include <algorithm>
 #include <limits>
+#include <utility>
 
 namespace neverd::harness {
 std::optional<QNetworkRequest> modelRequest(const ModelProfile &profile,
@@ -157,6 +158,15 @@ ModelClient::ModelClient(QObject *parent) : QObject(parent) {
   QueueDeadline.setTimerType(Qt::PreciseTimer);
   connect(&Timer, &QTimer::timeout, this, &ModelClient::timeout);
   connect(&QueueDeadline, &QTimer::timeout, this, &ModelClient::timeout);
+  IdleNotice.setSingleShot(true);
+  IdleNotice.setTimerType(Qt::PreciseTimer);
+  connect(&IdleNotice, &QTimer::timeout, this, [this] {
+    ReadIdle = true;
+    emit readIdleChanged(true);
+  });
+}
+void ModelClient::watchReadProgress() {
+  IdleNotice.start(model_limits::kReadIdleNoticeMs);
 }
 void ModelClient::timeout() {
   if (!Reply)
@@ -217,6 +227,8 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
   connect(Reply, &QNetworkReply::finished, this, [this, profile, id] {
     Timer.stop();
     QueueDeadline.stop();
+    IdleNotice.stop();
+    ReadIdle = false;
     read();
     RateTimer.stop();
     LiveTps = 0;
@@ -374,6 +386,13 @@ void ModelClient::read() {
     // never its absolute deadline or a stall after the first output.
     if (Codec->started())
       QueueDeadline.stop();
+    // Headers, SSE comments and provider keep-alives aren't progress.
+    if ((ReadIdle || IdleNotice.isActive()) &&
+        previous != Codec->progressEvents()) {
+      IdleNotice.start();
+      if (std::exchange(ReadIdle, false))
+        emit readIdleChanged(false);
+    }
     if (Timer.isActive() &&
         (previous != Codec->progressEvents() ||
          (QueueDeadline.isActive() && comments != Codec->keepAlives())))

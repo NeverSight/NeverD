@@ -1795,3 +1795,191 @@ READ_CHAIN_TASKS = (
         "长方体长宽高分别为 19、11、7 厘米。包好六面需纸张多少平方厘米？忽略重叠，只输出整数。", "838",
     ),)),
 )
+
+# Fresh comparison panel; not used for calibration. The first ten have the
+# original read-depth mix. The last two file tasks do not name a tool.
+READ_REVIEW_TASKS = (
+    Task("podium", (
+        Turn(
+            "Use read_project_file on final.tsv and follow its reference. "
+            "Which team scores the most? Reply only with its letter.",
+            "R", (("final.tsv", "Team, indoor, outdoor: P 23 10; Q 21 14; R 25 9. See points.md."),
+                  ("points.md", "Each indoor goal is worth two points, each outdoor goal one.")),
+        ),
+        Turn(
+            "Use read_project_file only on gates.csv. Which gate is assigned to that winner? "
+            "Only the gate ID.", "C7", (("gates.csv", "P:A4 Q:D8 R:C7"),),
+        ),
+    )),
+    Task("postcards", (
+        Turn(
+            "用 read_project_file 从明信片.md 开始依次读引用。还剩几张？只输出整数。",
+            "174", (("明信片.md", "原有 15 盒，每盒 13 张，寄出记录见邮局.md。"),
+                    ("邮局.md", "寄给 7 人，每人 3 张。没有其他损耗。")),
+        ),
+        Turn(
+            "请用 read_project_file 仅读取袋子.md。把刚才剩下的装袋最少要几个袋子？只输出整数。",
+            "22", (("袋子.md", "每袋最多装 8 张，最后一袋可以不满。"),),
+        ),
+    )),
+    Task("seedlings", (Turn(
+        "Using read_project_file, open flats.md and follow its link. Divide all seedlings "
+        "evenly among nine beds. How many per bed? Only the number.",
+        "36", (("flats.md", "3 trays with 72 seedlings apiece. Other trays in extras.md."),
+               ("extras.md", "2 additional trays, 54 in each.")),
+    ),)),
+    Task("gemword", (Turn(
+        "Call read_project_file on gem.txt, follow the reference and return only the resulting word.",
+        "OTSN", (("gem.txt", "Start with SUNSTONE. Select positions 3 through 6 inclusive "
+                             "(one-based). Then see polish.md."),
+                 ("polish.md", "Reverse the selection. Keep all letters uppercase.")),
+    ),)),
+    Task("altitude", (Turn(
+        "请用 read_project_file 按链接从南坡.md 开始读。合并两个坡的所有高度取中位数，只输出整数。",
+        "82", (("南坡.md", "海拔（米）：81、79、88、82。另一坡见北坡.md。"),
+               ("北坡.md", "海拔（米）：77、96、84。")),
+    ),)),
+    Task("descents", (Turn(
+        "With read_project_file read slopes.md and the file it names. Count open slopes "
+        "whose IDs are divisible by four. Reply with only the integer.",
+        "14", (("slopes.md", "IDs are all integers 11 through 73 inclusive. See closures.md."),
+               ("closures.md", "Only 20, 44 and 69 are closed.")),
+    ),)),
+    Task("soundcheck", (Turn(
+        "Use read_project_file on show.md and follow the chain. At what local time is packing "
+        "finished? Only HH:MM (24-hour).",
+        "01:00", (("show.md", "Start at 21:54. Read performance.md."),
+                  ("performance.md", "The show lasts 147 minutes. See loadout.md."),
+                  ("loadout.md", "Packing starts immediately and takes 39 minutes.")),
+    ),)),
+    Task("edition", (Turn(
+        "先用 read_project_file 读取选页.md 和后续链接。最终选了多少个不同页码？只输出整数。",
+        "46", (("选页.md", "先选第 20 至 54 页（含两端）。再读加页.md。"),
+               ("加页.md", "并入第 43 至 70 页（含两端），重叠只算一次。最后见删页.md。"),
+               ("删页.md", "去掉第 49 至 53 页（含两端）。")),
+    ),)),
+    Task("couriers", (
+        Turn(
+            "Read fees.md using read_project_file and follow the references. Which courier "
+            "has the lowest total fee? Only its letter.",
+            "L", (("fees.md", "Rates per crate: J 17; K 15; L 14. Add flat fees in flat.csv."),
+                  ("flat.csv", "Flat fee per shipment: J 15; K 18; L 19. Order in crates.txt."),
+                  ("crates.txt", "Ship all three crates in one shipment with a single courier.")),
+        ),
+        Turn(
+            "Call read_project_file only on insignia.md. Give just the lowercase flower "
+            "for the courier selected above.", "daisy",
+            (("insignia.md", "J: rose; K: iris; L: daisy"),),
+        ),
+    )),
+    Task("kits", (
+        Turn(
+            "请先用 read_project_file 按顺序读取配套.md 和引用。最多能配成几套？仅输出整数。",
+            "28", (("配套.md", "每套要 7 颗钉、5 个环、3 个扣。库存见五金.md。"),
+                   ("五金.md", "有钉 258 颗、环 188 个。扣的数量见纽扣.md。"),
+                   ("纽扣.md", "共有 85 个扣。")),
+        ),
+        Turn(
+            "用 read_project_file 只读取余料.md。按上一回答的套数制作后剩几个扣？仅输出整数。",
+            "1", (("余料.md", "初始有 85 个扣，每制一套消耗 3 个扣。"),),
+        ),
+    )),
+    Task("balloons", (Turn(
+        "Use read_project_file to open party.md, follow its chain, and report the final "
+        "balloon count. Only the integer.",
+        "122", (("party.md", "93 balloons plus five packs of 12. See weather.md."),
+                ("weather.md", "17 floated away. Finally read bursts.md."),
+                ("bursts.md", "Another 14 burst.")),
+    ),)),
+    Task("reedbeds", (Turn(
+        "请用 read_project_file 从芦苇甲.md 开始读完引用，求全部样本的中位数。只输出数值。",
+        "168", (("芦苇甲.md", "高度：162,175,158,171。接着看芦苇乙.md。"),
+                ("芦苇乙.md", "高度：169,177,163。接着看芦苇丙.md。"),
+                ("芦苇丙.md", "高度：168,172,164。偶数个样本取中间两项的平均。")),
+    ),)),
+    Task("printing", (Turn(
+        "Call read_project_file on rolls.md and follow each reference. Return only the "
+        "number of unused labels.",
+        "378", (("rolls.md", "3 rolls, 300 labels per roll. Orders: parcels.md."),
+                ("parcels.md", "Parcel counts by depot: 16, 24, 18. See labelling.md."),
+                ("labelling.md", "Each parcel needs 9 labels. No other use.")),
+    ),)),
+    Task("terrarium", (Turn(
+        "使用 read_project_file 从绿植.md 开始顺序读引用。最后共有几盆可出售的植物？只输出整数。",
+        "73", (("绿植.md", "蕨类 6 架，每架 8 盆。多肉数量见多肉.md。"),
+               ("多肉.md", "多肉 4 架，每架 9 盆。除去留样，见样本架.md。"),
+               ("样本架.md", "蕨类留 7 盆，多肉留 4 盆，其余均可出售。")),
+    ),)),
+    Task("wristbands", (Turn(
+        "Using read_project_file, open door-a.md and follow the chain. Only the number of "
+        "IDs that qualify.",
+        "5", (("door-a.md", "Door A: 6,8,13,15,22,26. Door B list in door-b.md."),
+              ("door-b.md", "Door B: 7,8,13,22,31. Criteria in pass.md."),
+              ("pass.md", "Qualify if recorded at exactly one door.")),
+    ),)),
+    Task("sketchbook", (Turn(
+        "请调用 read_project_file 读取速写.md 和依次引用的文件，求余下的空白页数，只输出整数。",
+        "44", (("速写.md", "共有 6 本新画册，每本 19 页。使用情况见夏季.md。"),
+               ("夏季.md", "夏天画了 28 页。后续使用见秋冬.md。"),
+               ("秋冬.md", "秋天画了 23 页，冬天画了 19 页。每次都用新页。")),
+    ),)),
+    Task("sapling", (Turn(
+        "Use read_project_file on grove.md. Follow each link to find the final colour. "
+        "Return only that lowercase word.",
+        "black", (("grove.md", "Start at acorn. Apply each table exactly once. First: sprout.tsv"),
+                  ("sprout.tsv", "acorn=beech; beech=cedar. Next: canopy.tsv"),
+                  ("canopy.tsv", "beech=fir; cedar=pine. Next: bark.tsv"),
+                  ("bark.tsv", "pine=white; fir=black.")),
+    ),)),
+    Task("potteryfund", (Turn(
+        "用 read_project_file 从经费.md 按链接逐个读取，算工作室最终所得。只输出整数。",
+        "2930", (("经费.md", "总收入 4900 元。成本见扣除.md。"),
+                 ("扣除.md", "先扣除 550 元材料费。分配比例在分账.md。"),
+                 ("分账.md", "工作室拿余额的五分之三，另加补贴，见补贴.md。"),
+                 ("补贴.md", "工作室另得补贴 320 元。")),
+    ),)),
+    Task("baskets", (Turn(
+        "Open orchard.md and read the referenced files in order. What is the least total "
+        "number of fruits I must buy? Reply only with the integer.",
+        "32", (("orchard.md", "Buy at least one bag of each of two fruits. Read citrus.md."),
+               ("citrus.md", "Oranges in sealed bags of six. Next: pippin.md."),
+               ("pippin.md", "Apples in sealed bags of eight. See picnic.md."),
+               ("picnic.md", "Need at least 31 fruits overall. Buy only whole bags.")),
+    ),)),
+    Task("quilt", (Turn(
+        "从拼布.md 开始，按顺序读取文件中的链接。最后剩多少片布？只输出整数。",
+        "382", (("拼布.md", "有 9 排，每排 12 个图案。改动见拆线.md。"),
+                ("拆线.md", "去掉 13 个图案，新增 7 个图案。接着读裁剪.md。"),
+                ("裁剪.md", "每个图案用 4 片布，全部裁出。然后看赠送.md。"),
+                ("赠送.md", "从裁出的布里送人 26 片。")),
+    ),)),
+    Task("trio23", (Turn(
+        "把 23 分成三个互不相同的正整数，不计顺序，有多少种分法？仅输出整数。", "33",
+    ),)),
+    Task("vanity", (Turn(
+        "Using only the digits 0 through 5, how many four-digit positive multiples of 5 "
+        "have no repeated digits? Only the integer.", "108",
+    ),)),
+    Task("fold17", (Turn(
+        "Give only the printed integer:\n```python\nx = 5\nfor y in [4, 1, 7, 9, 3]:\n"
+        "    x = (3*x+y) % 17\nprint(x)\n```", "10",
+    ),)),
+    Task("matinee", (Turn(
+        "13:05 开始连演六场，每场 38 分钟，场与场之间休息 7 分钟。只输出最后结束时刻 HH:MM。", "17:28",
+    ),)),
+    Task("threedice", (Turn(
+        "Roll three distinct standard six-sided dice. How many ordered outcomes sum to "
+        "13? Return only the integer.", "21",
+    ),)),
+    Task("residues", (Turn(
+        "1 至 499 中，除以 3 余 1、除以 5 余 4、除以 7 余 2 的整数共有多少个？只输出整数。", "5",
+    ),)),
+    Task("nested7", (Turn(
+        "只输出该 Python 程序打印的整数：\n```python\n"
+        "print(sum(i*j%7 for i in range(1,5) for j in range(i,7)))\n```", "63",
+    ),)),
+    Task("placard", (Turn(
+        "A 48 by 31 rectangle has two disjoint rectangular holes completely inside it, "
+        "6 by 9 and 3 by 17. Give only the remaining area.", "1383",
+    ),)),
+)

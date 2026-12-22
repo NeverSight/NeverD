@@ -3959,6 +3959,14 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Nessun messaggio precedente da compattare.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>Non è stato possibile verificare la risposta in base ai file.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>In attesa di progressi del modello · passaggio %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>Impossibile verificare il conteggio. Non è stato restituito alcun numero.</translation>
     </message>

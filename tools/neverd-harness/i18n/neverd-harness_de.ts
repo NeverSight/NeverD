@@ -3959,6 +3959,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Keine früheren Nachrichten zum Komprimieren vorhanden.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>Die Antwort konnte nicht anhand der Dateien überprüft werden.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>Warten auf Fortschritt des Modells · Schritt %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>Die Anzahl konnte nicht überprüft werden. Es wurde keine Zahl zurückgegeben.</translation>
     </message>

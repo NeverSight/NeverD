@@ -52,6 +52,8 @@ public:
   /// End the wait, preserving a rejection already received in HTTP headers.
   void timeout();
   void cancel();
+  // Optional soft notification. Never extends the request or idle deadlines.
+  void watchReadProgress();
   bool running() const { return !Reply.isNull(); }
   bool streamingText() const {
     return running() && Streaming && Codec->plainTextStream();
@@ -66,6 +68,7 @@ signals:
   void posted(const QUuid &id, const ModelProfile &profile);
   void settled(const QUuid &id, ModelProtocol protocol, const ModelTurn &turn);
   void awaitingOutputChanged();
+  void readIdleChanged(bool idle);
   void outputRateChanged();
   void textDelta(const QString &text);
   void finished(const neverd::harness::ModelTurn &turn);
@@ -78,6 +81,8 @@ private:
       std::make_unique<QNetworkAccessManager>();
   QPointer<QNetworkReply> Reply;
   QTimer Timer, QueueDeadline;
+  QTimer IdleNotice;
+  bool ReadIdle = false;
   QTimer RateTimer;
   QElapsedTimer RequestClock;
   qint64 FirstProgressMs = -1, FirstTextMs = -1;

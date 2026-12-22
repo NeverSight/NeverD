@@ -3959,6 +3959,14 @@ Notes, scripts and reports appear here.</source>
         <translation>Нет предыдущих сообщений для сжатия.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>Не удалось проверить ответ по содержимому файлов.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>Ожидание продолжения ответа модели · шаг %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>Не удалось проверить результат подсчёта. Число не возвращено.</translation>
     </message>

@@ -84,6 +84,10 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Cuatro rondas con `morph-dsv41flash-1214`: se mantiene Auto híbrido.** En 256 intentos los aciertos pasaron de 105/128 a 115/128. En 96 pares de tareas con archivos, las cadenas de pruebas completas pasaron de 92 a 96 y los resultados que superaron el control estricto de 70 a 83. P90 en archivos: -11,78 %; tokens: -40,92 %. En 4 pares solo acertó la referencia. Un turno de texto quedó sin respuesta ni consumo comparable. La opción sigue desactivada.
 
+**Comprobación tras leer archivos (desactivada por defecto).** [`--read-review-study`](../../tools/neverd-harness/README.md#checking-answers-after-project-reads) compara la lectura secuencial anterior con el mismo método y una comprobación dentro de la solicitud existente. Harness coteja un fragmento de cada archivo en orden de lectura y verifica los valores copiados literalmente. Si las respuestas difieren, no entrega el resultado. Que coincidan no demuestra que sean correctas: se evalúan por separado la respuesta visible y la cadena de evidencias. Tras cinco segundos sin avances del modelo, Harness indica que sigue esperando y abrevia solo las instrucciones adicionales de los pasos siguientes. No reenvía solicitudes ni repite herramientas, y mantiene el esfuerzo de razonamiento y las evidencias.
+
+**Cuatro rondas nuevas: el experimento sigue desactivado.** En 256 intentos, los aciertos visibles bajaron de 119/128 a 73/128 y los aprobados estrictos de 117/128 a 70/128. En las tareas con archivos, el P90 aumentó un 8,60% y el consumo de tokens un 10,46%. El fallo más frecuente fue el formato incorrecto de la comprobación. Un aviso de espera no implica una mejora de velocidad.
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

@@ -82,6 +82,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four rounds on `morph-dsv41flash-1214`: keep hybrid Auto.** Over 256 attempts, correct replies changed from 105/128 to 115/128. On the 96 file pairs, complete evidence chains went from 92 to 96 and strict passes from 70 to 83. File P90: -11.78%; tokens: -40.92%. In 4 file pairs the baseline alone was correct. One text attempt lacked an answer and comparable usage. No automatic rollout.
 
+**Answer checks after file reads (off by default).** [`--read-review-study`](../tools/neverd-harness/README.md#checking-answers-after-project-reads) compares the earlier serial reader with the same reader plus a check in the existing model request. Harness checks one exact excerpt per read in order, checks claimed literal values against the files and withholds the answer on disagreement. Agreement is not proof: the visible answer and the full evidence chain are scored separately. After five seconds without model progress, Harness shows that it is waiting and shortens only the extra guidance for later steps. It does not resend the request, replay tools, lower effort or drop evidence.
+
+**Four new rounds: keep the experiment off.** Across 256 attempts, correct visible answers fell from 119/128 to 73/128 and strict passes from 117/128 to 70/128. File P90 rose 8.60%; file tokens rose 10.46%. The most common failure was a malformed check packet. A waiting notice is not a speedup.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

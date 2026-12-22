@@ -3959,6 +3959,14 @@ Notes, scripts and reports appear here.</source>
         <translation>沒有可壓縮的歷史對話。</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>無法根據檔案內容驗證回答。</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>正在等待模型繼續回應 · 第 %1 步</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>無法驗證計數結果，未回傳數值。</translation>
     </message>

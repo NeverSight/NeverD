@@ -204,7 +204,9 @@ private:
     qint64 CalculationCost = 0;
   };
   TurnProfile profileForTurn() const;
-  bool useSerialReadTrial() const;
+  void configureReadTrial();
+  bool reviewingReads() const { return SerialReadTrial && ReadReview; }
+  bool reviewReadReply(ModelTurn &turn);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
@@ -317,6 +319,9 @@ private:
   ToolBatch LastBatch = ToolBatch::None;
   bool FileReadsOnly = true;
   bool SerialReadTrial = false;
+  bool ReadReview = false;
+  QStringList ReadSources;
+  bool ReadIdle = false, ReadStalled = false, CompactRead = false;
   std::shared_ptr<RunBudget> Budget;
   ModelClient Client;
   QString StreamedText;

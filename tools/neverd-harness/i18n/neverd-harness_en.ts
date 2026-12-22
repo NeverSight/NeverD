@@ -3959,6 +3959,14 @@ Notes, scripts and reports appear here.</translation>
         <translation>There is no earlier conversation to compact.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>The reply could not be verified against the files.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>Waiting for model progress · step %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>The count could not be verified. No number was returned.</translation>
     </message>

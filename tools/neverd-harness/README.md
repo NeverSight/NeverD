@@ -6102,6 +6102,101 @@ though all four had complete evidence. A complete read chain is not proof
 that the model interpreted it correctly. The missing measurement and
 per-pair losses both rule out default use.
 
+### Checking answers after project reads
+
+`--read-review-study` is **opt-in and billable**. Both arms start with
+the previous experimental serial reader, **not** the default hybrid Auto
+catalog. This isolates the cost and effect of the new checks and idle
+handling together. No user profile, GUI default or manual level changes.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --read-review-study --paired-rounds 4 \
+  --samples read-review.jsonl
+```
+
+Run under the same conditions as the serial study above, with a new
+samples file. Preflight replays the **previous 24 file turns** against
+a loopback server. Only the guidance after a successful read can change:
+the reader schema, user input, history, returned data, effort and output
+cap must match. Replaying a scripted correct reply tests the client,
+not the model. The new evaluation has 32 turns per round per arm:
+24 file turns including four follow-ups, and eight text controls.
+Two file turns do not explicitly name the reader. They and the text
+controls test the unchanged path. The runner alternates order within
+each round, reverses it on the next and charges every model step,
+including any Auto assessment. Four rounds mean **256 user turns**,
+not 256 HTTP requests.
+
+**What the check enforces.** Only the experimental arm adds
+`readReview: true` to the existing scoped `serialRead` policy on
+Responses. While active, the loop buffers model text. In the existing
+answer request the model supplies one supporting excerpt per successful
+read this turn, in order, the answer and its recheck. The runtime matches
+the excerpts against the actual returned texts, rejects a wrong count,
+malformed packet or disagreement and checks a claimed literal against
+the source, not just a clipped quotation. Only the answer or a localized
+failure notice goes to the user and into the next conversation turn.
+The ordinary local response audit still contains the provider envelope;
+the exported comparison rows contain no excerpts or reply text.
+
+`matched` does **not** certify that the selected source is relevant,
+that the model actually computed independently or that its conclusion
+is true. A model can quote the right file and make the same mistake
+twice. A planted example must pass consistency but fail correctness.
+The visible answer still needs to match the independent answer key.
+Strict credit additionally requires the original receipt, order,
+forwarding and no-extra-tool checks above, and a successful consistency
+check when active. No credit for a rejected or abandoned check.
+
+**When the model is quiet.** On the previous 88 eligible experimental
+turns, P95 of the **sum** of waits for first progress was 4.164 s.
+This is not a request-level percentile or a measurement of server queue
+time. Round it up to five seconds as a conservative soft notice for
+one idle interval. If that much time passes without model progress,
+Harness reports waiting, keeps the request alive and shortens only
+the extra guidance for subsequent reads that turn. Actual stream progress
+clears the notice and restarts the interval; keep-alives do not. Hard
+deadlines, cancellation, effort, evidence, local checks and normal
+transport error handling are unchanged. The notice never starts a
+second request or replays a tool. It cannot shorten a delay that
+already happened, and a stall on the last request has no next step
+to optimize. The study records per-request `readWaits` (milliseconds to
+first progress or completion, total milliseconds, notice fired), the
+check verdict and whether subsequent steps used `compactRead`.
+
+
+**Four-round result: do not enable by default.** The live run started
+on dev `cf021bb922` with `morph-dsv41flash-1214`. Of 128 attempts per
+arm, visible answers correct fell from 119 to 73 and strict passes
+from 117 to 70. P90 rose from 6.059 to 6.454 seconds. One baseline
+text control ended after the assessment with no answer. Keep that
+failure and resume at the next task, not a repeat. For 127 complete
+pairs the token total rose from 289,213 to 318,729 (+10.21%).
+All 96 file pairs had complete usage: strict passes fell from 86 to
+38, P90 rose from 6.061 to 6.582 seconds (+8.60%) and tokens rose from
+276,039 to 304,922 (+10.46%).
+
+Among 88 eligible turns, 40 failed the packet format, seven disagreed,
+three had unsupported excerpts, one failed the literal check and one
+returned an unexpected response. Of the 36 matched checks, **three
+answers were wrong** and one more lacked a strict chain. Of 48 lost
+visible answers, 36 failed the format check. The old four losses
+concerned mapping, follow-ups and medians. On new examples of those
+kinds, correct answers changed from 4 to 2 of 4, 16 to 6 of 16 and
+4 to 3 of 8 respectively. These are not reruns of the old questions.
+
+Only one real request triggered the notice. It took 32.322 seconds
+to first progress. The next three steps used shorter guidance; the
+reply failed the format check. A single occurrence cannot establish
+a latency benefit. Even excluding that pair for diagnosis only, P90
+on the other 87 eligible pairs rose from 5.383 to 6.235 seconds. Across
+the 88 eligible pairs, output tokens rose from 18,950 to 31,606 while
+the number of requests fell from 304 to 302. The extra work was not
+an extra verification round trip. These results do not isolate the
+two changes from one another and do not support deployment.
+
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

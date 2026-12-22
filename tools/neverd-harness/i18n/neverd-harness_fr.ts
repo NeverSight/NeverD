@@ -3959,6 +3959,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Aucun échange antérieur à compacter.</translation>
     </message>
     <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>Impossible de vérifier la réponse à partir des fichiers.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>En attente de la progression du modèle · étape %1</translation>
+    </message>
+    <message>
         <source>The count could not be verified. No number was returned.</source>
         <translation>Le décompte n’a pas pu être vérifié. Aucun nombre n’a été renvoyé.</translation>
     </message>
