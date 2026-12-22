@@ -17,6 +17,7 @@
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/XBE/XBELoader.h"
@@ -193,6 +194,9 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<XBELoader>();
   else if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<PSXLoader>();
+  else if (psx::hasPlayStationDisc(
+               llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<psx::PSXDiscLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
   else

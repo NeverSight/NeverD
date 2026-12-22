@@ -15748,6 +15748,76 @@
       }
     },
     {
+      "id": "analysis.playstation-disc",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it",
+        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "Only the primary volume descriptor's tree is read: no Joliet or Rock Ridge names, and no other track of the disc.",
+        "The ELF file of a PlayStation 2 disc is the R5900's, which the ELF loader refuses by name.",
+        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.ReadsTheBootFileSystemCnfNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.RefusesADiscWhoseChecksOrBootFileFail",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.IdentifyAndALoadReadTheBootExecutable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.APlayStation2DiscNamesTheFileItsBoot2LineNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.esp-app-image",
       "kind": "analysis",
       "status": "experimental",

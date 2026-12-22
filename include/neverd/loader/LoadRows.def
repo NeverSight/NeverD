@@ -24,6 +24,7 @@ NEVERD_LOAD_ROW(NE, "ne", "Segmented executable for {0} (NE)")
 NEVERD_LOAD_ROW(XBE, "xbe", "Original Xbox executable{0} (XBE)")
 NEVERD_LOAD_ROW(PSX, "psx", "PlayStation executable (PS-X EXE){0}")
 NEVERD_LOAD_ROW(ESP, "esp", "App image for {0}{1} (ESP)")
+NEVERD_LOAD_ROW(PlayStationDisc, "psx-disc", "PlayStation{0} disc {1}: {2}")
 #undef NEVERD_LOAD_ROW
 #endif
 

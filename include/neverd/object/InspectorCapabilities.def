@@ -78,6 +78,9 @@ NEVERD_OBJECT_PROFILE("native", "esp",
                       "esp32-h2",
                       "xtensa,riscv32", "image", false, false, false, false,
                       "Checked segments loaded by neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "psx-disc", "iso9660,raw-mode1,raw-mode2",
+                      "mipsel", "image", false, false, false, false,
+                      "Boot file loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")

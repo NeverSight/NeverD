@@ -16,6 +16,7 @@
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/NE/NEModule.h"
+#include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
@@ -951,6 +952,11 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                    "A PlayStation executable (PS-X EXE): neverd decompile "
                    "loads its program; the object inspector does not read "
                    "it");
+  if (psx::hasPlayStationDisc(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "A PlayStation disc image: neverd decompile loads the "
+                   "boot file its SYSTEM.CNF names; the object inspector "
+                   "does not read it");
   if (esp::isAppImage(arrayRefFromStringRef(File)))
     return failure("unsupported_input",
                    "An ESP app image: neverd decompile loads its segments; "

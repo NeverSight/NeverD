@@ -27,6 +27,7 @@
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/ObjectFileUtils.h"
+#include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/PSX/PSXLoader.h"
 #include "neverd/loader/Raw/RawLoader.h"
@@ -250,6 +251,68 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                 .str();
       Rows.push_back(std::move(Row));
     } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
+               psx::hasPlayStationDisc(Bytes)) {
+      // The volume's system names the console; the boot file its
+      // SYSTEM.CNF names is the program, a PS-X EXE on a PlayStation disc
+      // and an ELF file on a PlayStation 2 disc, which its own row reads.
+      LoadCandidate Row;
+      Row.Row = LoadRow::PlayStationDisc;
+      Row.Format = BinaryFormat::Raw;
+      Row.Bits = 32;
+      Row.First = true;
+      llvm::Expected<psx::DiscBoot> Boot = psx::readDiscBoot(Bytes);
+      std::string Program, Volume;
+      unsigned Console = 1;
+      if (Boot) {
+        Console = Boot->Console;
+        Volume = Boot->Volume;
+        std::vector<LoadCandidate> Inner;
+        const std::string Name = Ref.getBufferIdentifier().str();
+        const llvm::MemoryBufferRef File(llvm::toStringRef(Boot->Bytes), Name);
+        if (psx::hasPSXHeader(Boot->Bytes)) {
+          LoadCandidate Executable;
+          Executable.TheArch = Arch::MIPS32EL;
+          Executable.Bits = 32;
+          llvm::Expected<psx::Executable> Exe = psx::readPSX(Boot->Bytes);
+          Executable.Loadable = static_cast<bool>(Exe);
+          Executable.Description =
+              llvm::formatv(getLoadRowText(LoadRow::PSX).data(), "").str();
+          if (!Exe)
+            Executable.Reason =
+                llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                              llvm::toString(Exe.takeError()))
+                    .str();
+          Inner.push_back(std::move(Executable));
+        } else if (magicToFormat(llvm::identify_magic(File.getBuffer())) ==
+                   BinaryFormat::ELF) {
+          ELFLoader::identify(File, Inner);
+        }
+        if (!Inner.empty()) {
+          Row.TheArch = Inner.front().TheArch;
+          Row.Bits = Inner.front().Bits;
+          Row.Loadable = Inner.front().Loadable;
+          Row.Reason = Inner.front().Reason;
+          Program = Boot->Path + ", " + Inner.front().Description;
+        } else {
+          Row.Reason =
+              llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                            "the boot file " + Boot->Path +
+                                " is no executable NeverD reads")
+                  .str();
+          Program = Boot->Path;
+        }
+      } else {
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Boot.takeError()))
+                .str();
+      }
+      Row.Description =
+          llvm::formatv(getLoadRowText(LoadRow::PlayStationDisc).data(),
+                        Console == 2 ? " 2" : "", Volume, Program)
+              .str();
+      Rows.push_back(std::move(Row));
+    } else if (const auto Bytes = llvm::arrayRefFromStringRef(Ref.getBuffer());
                psx::hasPSXHeader(Bytes)) {
       // Its header names its format, which holds code of one processor;
       // the text after its fields says which region it is for.
@@ -387,6 +450,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<XBELoader>();
     if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<PSXLoader>();
+    if (psx::hasPlayStationDisc(llvm::arrayRefFromStringRef(Bytes)))
+      return std::make_unique<psx::PSXDiscLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))

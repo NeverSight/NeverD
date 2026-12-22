@@ -24997,6 +24997,7 @@ Input format logic and output rewrite logic are deliberately separate:
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 | XBE (original Xbox) | `lib/loader/XBE` | none |
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
+| PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
@@ -25023,6 +25024,21 @@ processor's timing. `psx::readPSX` refuses an executable whose program the
 file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
+
+A PlayStation or PlayStation 2 disc image loads its boot file
+(`psx::PSXDiscLoader`), as the console's BIOS finds it: the ISO 9660
+volume whose system identifier is `PLAYSTATION`, the file the `BOOT` line
+of its `SYSTEM.CNF` names on the drive `cdrom:`, or the `BOOT2` line on the
+drive `cdrom0:` of a PlayStation 2 disc, and `PSX.EXE` on a PlayStation
+disc without that file. A PS-X EXE loads as the PS-X EXE loader loads it
+and the ELF file of a PlayStation 2 disc as the ELF loader does, which
+refuses the R5900 by name. `iso9660::Disc` reads an image of 2048-byte
+sectors, as an `.iso` file holds them, or of the raw 2352-byte sectors a
+CD holds, of Mode 1 or of Mode 2 Form 1, as a `.bin` file of the disc's
+data track does; each raw sector's sync pattern, its address and its
+error-detection code must hold, and a sector of Form 2 is no file's. It
+reads the primary volume descriptor and its directory tree; `identify`
+names the console, the volume and the boot file.
 
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each

@@ -66,6 +66,7 @@ add_neverd_unittest(NeverDNEModuleTests
 )
 
 add_neverd_unittest(NeverDXBEModuleTests
+  PSXDiscTests.cpp
   PSXExecutableTests.cpp
   ESPAppImageTests.cpp
   XBEModuleTests.cpp
