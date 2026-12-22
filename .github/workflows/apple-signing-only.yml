@@ -34,7 +34,15 @@ jobs:
           umask 077
           tmp=$(mktemp -d)
           keychain="$tmp/signing.keychain-db"
-          cleanup() { security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+          old_keychains=()
+          while IFS= read -r line; do
+            [[ -n "$line" ]] && old_keychains+=("$line")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')
+          cleanup() {
+            if (( ${#old_keychains[@]} )); then security list-keychains -d user -s "${old_keychains[@]}" >/dev/null 2>&1 || true; fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
           trap cleanup EXIT
           keypass=$(openssl rand -hex 32)
           echo "::add-mask::$keypass"
@@ -45,6 +53,7 @@ jobs:
           security create-keychain -p "$keypass" "$keychain" >/dev/null
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keypass" "$keychain"
+          security list-keychains -d user -s "$keychain"
           if ! security import "$tmp/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null 2>&1; then
             echo '::error::PKCS#12 import failed. Check certificate file and export password.'
             exit 1
@@ -56,11 +65,15 @@ jobs:
             echo '::error::Expected one valid Developer ID Application identity for the configured team.'
             exit 1
           fi
+          echo "::add-mask::$identity"
           echo 'Certificate and private key import: PASS'
           printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("Hello, signing smoke test!"); return 0; }' > "$tmp/hello.c"
           xcrun clang -arch arm64 -o "$tmp/hello" "$tmp/hello.c"
-          codesign --force --timestamp --options runtime --keychain "$keychain" --sign "$identity" "$tmp/hello"
+          echo 'Standalone program compiled: PASS'
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello"
+          echo 'Developer ID signature applied: PASS'
           codesign --verify --strict "$tmp/hello"
+          echo 'Strict signature verification: PASS'
           "$tmp/hello"
           echo 'Developer ID signing and local verification: PASS'
           echo 'Signing-only check complete. Notarization was not requested; no artifacts or product release created.'
