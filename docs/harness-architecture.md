@@ -96,6 +96,8 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Conclusions in ordinary replies (off by default).** [`--conclusion-read-study`](../tools/neverd-harness/README.md#checking-conclusions-in-ordinary-replies) checks the complete claim against the file evidence. It preserves formatting and does not require structured output. For a lookup, the row, column and direction must agree. Only a clear contradiction permits one paid recheck. Ambiguous replies stay unchanged; a local match never raises the score. [Four-round comparison with serial reads and decision](https://github.com/NeverSight/NeverD/pull/3125).
 
+**Linking sentences to file evidence (off by default).** [`--discourse-read-study`](../tools/neverd-harness/README.md#linking-evidence-across-sentences) binds a claim to the requested row and column, even if another row is mentioned last. It checks supporting facts and compares the claimed values, not keywords. Ambiguous references and competing conclusions keep the original reply. Only a clear contradiction permits one paid recheck. No structured reply or scoring change. Four rounds: 255 receipts for 256 attempts. Across 127 recorded pairs, visible correct 111 → 113, strict passes 105 → 109, P90 9.263 → 8.257 s. Tokens fell 2.30% on 124 metered pairs. Direct lookups remained 26/32 in both arms. All ten multi-clause drafts were indeterminate; no live recheck.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

@@ -6521,6 +6521,111 @@ compare visible and strict scores, nearest-rank P90 and matched provider
 tokens, including assessments and rechecks. The study does not change
 GUI, manual effort or ordinary Auto settings.
 
+### Linking evidence across sentences
+
+`--discourse-read-study` is a **billable, opt-in** comparison against the
+**serial reader alone**. Only the experimental arm adds `localRead`,
+`relationalRead`, `readConclusion` and `readDiscourse` to the scoped
+Responses policy. It uses the existing prompt, tools, effort ladder and
+read receipts. It does not request a schema, an explanation or an extra
+model pass to interpret a draft. Use a fresh file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --discourse-read-study --paired-rounds 4 \
+  --samples discourse-read.jsonl
+```
+
+The [single-claim comparison](#checking-conclusions-in-ordinary-replies)
+supplies the grammar and the original value checks. The new pass assigns
+each complete clause a role. It looks for **one consistent claim about the
+requested projection**, not an answer keyword, a convenient last number
+or the candidate that agrees with the file. This is a bounded proof over
+English and Chinese statements, not an interpretation of arbitrary prose.
+
+Suppose the user asks for the city of reference `Y4`, and the verified
+rows are `Y4 → Faro` and `Z8 → Lima`.
+
+| Ordinary reply | Interpretation |
+| --- | --- |
+| Y4 → Faro. Z8 → Lima. | The second fact is verified context. The answer is about Y4, even though it appears first. |
+| The ref is Y4. Its city is Lima. | The adjacent field belongs to the named row. The claim contradicts it. Allow **one** tool-free recheck. |
+| Z8 → Lima. Answer: Lima. | No claim can be bound unambiguously to Y4. Keep the original reply. |
+| Y4 → Faro. Y4 → Lima. | Competing claims. Do not pick either one, even though one matches the file. |
+
+A key and a value in overlapping domains need unambiguous roles.
+Explicit field assignments may appear in either order; an arrow is not
+reversed. A duplicate key cannot support a side fact. A rank explanation
+may cite verified item scores. A reduction may cite its complete input
+multiset, including repeated values. Neither constitutes the answer by
+itself. Unsupported clauses, unresolved references and even two distinct
+wrong answers cause abstention. A recheck gets the same input and effort,
+without the rejected draft or expected answer. It must still pass the
+original strict comparison. No further repair is attempted.
+
+The trial records clause counts and categories, not the draft. Matching
+a normalized value never upgrades either score. The visible answer must
+match the original digest rule. A strict pass also requires exact paths,
+successful ordered results, unique calls, full forwarding at the next
+step, no extra operations and a successful recheck if triggered.
+
+**Offline calibration.** On the earlier 84 opportunities, 17 replies had
+intact evidence but were incomparable: eight lookups, six filters and
+three rankings. Of six paired lookup regressions, five were ambiguous
+and one matched locally but missed the visible key. The old receipts
+do not contain the original wording. On those 17 inputs we injected
+linked statements, incompatible claims, a wrong claim followed by a
+valid correction, and a repeated error. The previous comparator
+abstained on the scripted wrong claims. The new one handled all four
+conditions as intended. This is not evidence of 17 live rescues.
+With correct scripted replies, all 86 previous file requests and all
+94 new-panel requests per arm were identical across policies.
+
+**Four rounds.** On dev `874b06243f`, the same Release executable used
+`morph-dsv41flash-1214` for both arms. A round has 24 file turns including
+four follow-ups and eight direct lookups, plus eight text controls per
+arm. The new prompts, case names and paths are disjoint from earlier
+panels. The 32 turns repeat; this is not 128 independent problems
+per arm or an estimate of everyday chat performance.
+
+**Decision: keep off.** Four rounds attempted all 256 slots. There are
+**255 saved receipts**, not 256 complete measurements. The third-round
+serial file control at slot 176 returned after an unpriced assessment,
+but the recorder rejected the workspace before saving the row. We did
+not recover its wording, guess a score, or bill it again. We checked the
+first 175 receipts and continued at slot 177. Three other assessment
+receipts lacked complete token usage. A missing amount is never zero.
+
+| Serial → candidate (per arm) | Visible correct | Strict passes | P90 seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| 127 pairs with both replies recorded | 111 → 113 | 105 → 109 | 9.263 → 8.257 | incomplete |
+| 124 fully metered pairs | 108 → 110 | 102 → 106 | 8.110 → 7.675 | 295,097 → 288,321 |
+| 95 file pairs | 79 → 81 | 73 → 77 | 7.503 → 7.043 | 270,191 → 265,082 |
+| 84 local proof opportunities | 68 → 70 | 68 → 70 | 6.485 → 6.063 | 201,634 → 202,115 |
+| 32 direct lookups | 26 → 26 | 26 → 26 | 6.485 → 6.109 | 80,806 → 81,153 |
+
+For all 128 attempts per arm, the missing observation bounds serial
+correctness at 111–112, strict passes at 105–106 and nearest-rank P90
+at 9.263–9.712 s. The candidate had 114 correct, 110 strict and 8.257 s.
+The full-panel checker rejects a missing row. The table uses independently
+audited pairs, not a successful full-panel qualification. The recorder
+now retains timing and answer diagnostics on an isolated file turn with
+missing assessment usage, without strict credit, a token estimate or
+session reuse. This change was tested offline, not applied retroactively.
+
+**No live recheck.** Of 84 opportunities, 70 matched literally and two
+matched in presentation only. Neither presentation match earned credit.
+All ten multi-clause drafts were indeterminate: eight contained unsupported
+clauses and two had overlapping roles. Two single-clause drafts were also
+indeterminate. Direct lookups lost four baseline passes and gained four.
+Across all groups seven previously correct replies regressed. The old
+17 unknowns and the new 12 come from different panels. The live results
+do not show that extraction or repair helped: all 84 pairs used the same
+step counts, operation categories and effort levels. Token use **rose
+0.24%** there despite falling 2.30% on the 124 metered pairs. All 21
+proof inputs passed separate post-run scripted fault tests; they are
+not extra live attempts.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
