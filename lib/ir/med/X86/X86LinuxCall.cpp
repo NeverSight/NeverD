@@ -1737,6 +1737,73 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   discardConflictingAliases(Image, Calls, Selected);
   PV.publish(Image, Calls);
 }
+// Without BTF, derive the i386 sched_class layout from the linked
+// initializers. Only the signature is shared, never the call target.
+struct I386Scheduler {
+  static constexpr llvm::StringLiteral Classes[] = {"fair", "rt", "dl"};
+  std::array<const Symbol *, 3> Tables{};
+  llvm::DenseMap<va_t, llvm::StringRef> Methods;
+  bool Ambiguous = false;
+
+  void collect(const Symbol &S) {
+    llvm::StringRef Name = S.Name;
+    if (!S.IsFunc) {
+      if (!Name.consume_back("_sched_class"))
+        return;
+      for (size_t I = 0; I < Tables.size(); ++I)
+        if (Name == Classes[I]) {
+          Ambiguous |= Tables[I] != nullptr;
+          Tables[I] = &S;
+        }
+    } else if (Name.ends_with("_fair") || Name.ends_with("_rt") ||
+               Name.ends_with("_dl")) {
+      auto [It, New] = Methods.try_emplace(S.Addr, Name);
+      if (!New && It->second != Name)
+        It->second = {};
+    }
+  }
+
+  void publish(const BinaryImage &Image, X86LinuxCalls &Calls) const {
+    if (Ambiguous || Image.IsRelocatable || !Tables.front())
+      return;
+    const auto Size = Tables.front()->Size;
+    if (!Size || Size % 4 || Size > UINT32_MAX)
+      return;
+    std::array<const uint8_t *, 3> Bytes{};
+    for (auto [I, S] : llvm::enumerate(Tables)) {
+      if (!S || S->Size != Size || !Image.isDataAddress(S->Addr) ||
+          Image.hasBytePatchIn(S->Addr, Size))
+        return;
+      Bytes[I] = Image.readVA(S->Addr, Size);
+      if (!Bytes[I])
+        return;
+    }
+    for (uint32_t Off = 0; Off < Size; Off += 4) {
+      llvm::StringRef Method;
+      for (auto [I, Data] : llvm::enumerate(Bytes)) {
+        const auto Address = llvm::support::endian::read32le(Data + Off);
+        auto Name = Methods.lookup(Address);
+        if (!Name.consume_back(Classes[I]) || !Name.consume_back("_") ||
+            !Image.isCodeAddress(Address) ||
+            Image.functionHasBytePatch(Address) || (I && Name != Method)) {
+          Method = {};
+          break;
+        }
+        Method = Name;
+      }
+      const unsigned Count =
+          llvm::StringSwitch<unsigned>(Method)
+              .Cases({"put_prev_task", "switched_from", "switched_to"}, 2)
+              .Cases({"enqueue_task", "dequeue_task", "set_next_task",
+                      "prio_changed"},
+                     3)
+              .Default(0);
+      if (Count)
+        Calls.SchedulerMethods.try_emplace(Off, Count);
+    }
+  }
+};
+
 // asm/apic.h: apic->icr_read() returns u64, not a single regparm word.
 // Derive the field from the linked initializer, not a configuration-specific
 // layout. The active table and callback remain two mutable loads.
@@ -2183,7 +2250,17 @@ void collectVoidCallbacks(const BinaryImage &Image, const X86LinuxCalls &Calls,
     }
   }
 }
+bool irqFlowHandler(llvm::StringRef Name) {
+  return Name == "handle_fasteoi_irq" || Name == "handle_level_irq" ||
+         Name == "handle_edge_irq" || Name == "handle_percpu_irq" ||
+         Name == "handle_edge_eoi_irq" || Name == "handle_fasteoi_ack_irq" ||
+         Name == "handle_fasteoi_mask_irq";
+}
 } // namespace
+
+bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
+  return Owner == "rt_mutex_setprio" || irqFlowHandler(Owner);
+}
 
 void bindX86LinuxVoidCalls(const BinaryImage &Image,
                            llvm::ArrayRef<LowFunc> LowFunctions,
@@ -2220,13 +2297,16 @@ void bindX86LinuxVoidCalls(const BinaryImage &Image,
       const bool TraceTrigger = Image.Arch == Arch::X86 &&
                                 CI.Args.size() == 4 &&
                                 F.Name == "event_triggers_post_call";
+      const bool Member = Image.Arch == Arch::X86 && CI.IsIndirect &&
+                          X86LinuxCalls::i386MemberCaller(F.Name);
       if (CI.IsIndirect && !Op.Inputs[0].isConst() &&
-          (Image.Arch == Arch::X64 || CI.Args.size() == 2 || TraceTrigger)) {
+          (Image.Arch == Arch::X64 || CI.Args.size() == 2 || TraceTrigger ||
+           Member)) {
         // The argument signature deliberately carries no result evidence.
         // Recheck the original occurrence, not the renamed SSA target.
         if (!Slots)
           Slots = x86LinuxCalls(Image);
-        if ((!TraceTrigger && !Slots->Callbacks &&
+        if ((!TraceTrigger && !Member && !Slots->Callbacks &&
              Slots->ApicMethods.empty()) ||
             Op.OriginSeq < 0 || CI.Args.size() + 1 != Op.NumInputs)
           continue;
@@ -2501,12 +2581,18 @@ struct LocalMethod {
   llvm::StringRef Record, Member;
   unsigned Loads = 2;
   uint64_t Receiver = RDI;
+  llvm::StringRef Alternate = {};
 };
 
 LocalMethod localMethod(llvm::StringRef Owner) {
   return llvm::StringSwitch<LocalMethod>(Owner)
       // pipe_buf_release(pipe, buf) loads buf->ops before clearing it.
       .Case("iov_iter_advance", {"pipe_buffer", "release", 2, RSI})
+      // put_prev_task(rq, prev) dispatches via prev->sched_class.
+      .Case("rt_mutex_setprio", {"task_struct", "put_prev_task", 2, RSI})
+      .Case("s_start", {"trace_iterator", "open", 2, RDI, "close"})
+      .Case("vchan_complete", {"dmaengine_desc_callback", "callback_result", 0})
+      .Case("alloc_fs_context", {"fs_context", "init_fs_context"})
       .Case("perf_event_mmap", {"vm_area_struct", "name"})
       .Case("regmap_irq_sync_unlock",
             {"regmap_irq_chip_data", "get_irq_reg", 1})
@@ -2530,8 +2616,45 @@ localReceiverMethod(const BinaryImage &Image,
   if (Method.Record.empty() || Image.IsRelocatable || !Target.isReg() ||
       Target.Size != 8 || Target.Offset > R15 || Target.Offset % 8 ||
       Target.Offset == RSP || Target.Offset == Method.Receiver ||
-      Index.lookup(Image, Func.Entry) != Func.Name ||
       !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+    return std::nullopt;
+
+  // A zero-depth method is an inline callback descriptor, not an
+  // object pointer. Check the result/fallback selection at the call.
+  if (!Method.Loads) {
+    if (!End)
+      return std::nullopt;
+    const auto &Result = Block.Ops[End - 1];
+    if (Result.Opcode != NdOp::SELECT || Result.Output != NdVar::reg(RSI, 8) ||
+        Result.NumInputs != 3 || !Result.Inputs[1].isReg() ||
+        Result.Inputs[2] != Result.Output)
+      return std::nullopt;
+  }
+  // Several file-local seq_operations use the name s_start. The trace
+  // iterator has its own typed reset helper. Do not transfer this
+  // contract to another seq_file just because the owner name matches.
+  if (Func.Name == "s_start") {
+    if (helperName(Image, Func.Entry) != Func.Name)
+      return std::nullopt;
+    bool Reset = false;
+    for (const auto &B : Func.Blocks) {
+      for (const auto &Op : B.Ops) {
+        if (!Work)
+          return std::nullopt;
+        --Work;
+        if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+            Op.Inputs[0].isConst() &&
+            Index.lookup(Image, Op.Inputs[0].Offset) == "tracing_iter_reset") {
+          Reset = true;
+          break;
+        }
+      }
+      if (Reset)
+        break;
+    }
+    if (!Reset)
+      return std::nullopt;
+  } else if (Index.lookup(Image, Func.Entry) != Func.Name)
     return std::nullopt;
 
   auto Receiver = NdVar::reg(Method.Receiver, 8);
@@ -2549,10 +2672,18 @@ localReceiverMethod(const BinaryImage &Image,
       if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::CALL ||
           Op.Opcode == NdOp::INDIR_CALL)
         return std::nullopt;
-      if (SavedReceiver && (Op.Opcode == NdOp::STORE ||
-                            (Op.Opcode != NdOp::LOAD &&
-                             opcodeSupportsMemoryAddressSpace(Op.Opcode))))
-        return std::nullopt;
+      if (SavedReceiver && Op.Opcode != NdOp::LOAD &&
+          opcodeSupportsMemoryAddressSpace(Op.Opcode)) {
+        if (Method.Loads || Op.Opcode != NdOp::STORE)
+          return std::nullopt;
+        const auto Store =
+            memberAddress(llvm::ArrayRef(B->Ops).take_front(End + 1));
+        if (!Store || Store->Base != NdVar::reg(RSP, 8) || *SavedReceiver < 8 ||
+            (Store->Offset < *SavedReceiver + 8 &&
+             Store->Offset + lowMemoryOperands(Op).AccessSize >
+                 *SavedReceiver - 8))
+          return std::nullopt;
+      }
       const auto &Out = Op.Output;
       if (!Out.isReg() || !Out.Size || Out.Offset > R15 + 7)
         continue;
@@ -2588,6 +2719,16 @@ localReceiverMethod(const BinaryImage &Image,
           continue;
         }
         if (At->Base.Offset == RSP) {
+          // dmaengine_desc_get_callback captures callback, callback_result
+          // and callback_param in consecutive words. Match the result
+          // slot relative to the saved argument. The selected fallback
+          // result address in a scratch GPR is not a third parameter.
+          if (!Method.Loads && SavedReceiver &&
+              At->Offset + 8 == *SavedReceiver && Offsets.empty())
+            return types::btfNamedCallback(*Index.Types, Method.Record, {8},
+                                           Method.Member, RegisterCount);
+          if (!Method.Loads)
+            return std::nullopt;
           // Both uses can reload the same local pointer. No store,
           // call or change of SP may separate the reads.
           if (!SavedReceiver || *SavedReceiver != At->Offset ||
@@ -2606,8 +2747,12 @@ localReceiverMethod(const BinaryImage &Image,
         if (Offsets.size() != Method.Loads)
           return std::nullopt;
         std::reverse(Offsets.begin(), Offsets.end());
+        auto ABI = types::btfNamedCallback(*Index.Types, Method.Record, Offsets,
+                                           Method.Member, RegisterCount);
+        if (ABI || Method.Alternate.empty())
+          return ABI;
         return types::btfNamedCallback(*Index.Types, Method.Record, Offsets,
-                                       Method.Member, RegisterCount);
+                                       Method.Alternate, RegisterCount);
       }
     }
     // Never select one reaching definition from a join.
@@ -2810,7 +2955,7 @@ bool reloadsReceiver(const BinaryImage &Image,
     return false;
   const auto SP = NdVar::reg(RSP, 8);
   auto Saved = memberAddress(Ops.take_front(2));
-  auto Reload = memberAddress(Ops.take_back(2));
+  const auto Reload = memberAddress(Ops.take_back(2));
   if (!Saved || Saved->Base != SP || Saved->Offset || !Reload ||
       Reload->Base != SP || Reload->Offset)
     return false;
@@ -2818,6 +2963,53 @@ bool reloadsReceiver(const BinaryImage &Image,
   const auto Name = Index.lookup(Image, Address);
   return !Name.empty() && helperName(Image, Address) == Name &&
          types::btfHasRecordReceiver(*Index.Types, Name, /*RegisterCount=*/1);
+}
+
+// A callback captured in a local may be restored after entering an
+// RCU read section. The no-argument observer has no outgoing stack
+// operands. Follow the saved pointer at its store, never reload its
+// source field. Reject a changed SP, any alias or any other call.
+bool reloadsLocalMethod(const BinaryImage &Image, const LowBlock &B,
+                        size_t &End, NdVar &V, size_t &Work) {
+  const auto SP = NdVar::reg(RSP, 8);
+  const auto Reload = memberAddress(llvm::ArrayRef(B.Ops).take_front(End + 1));
+  if (!Reload || Reload->Base != SP || Reload->Offset % 8)
+    return false;
+  bool Entered = false;
+  for (size_t I = End; I && Work;) {
+    --Work;
+    const auto &Op = B.Ops[--I];
+    if (Op.Output.isReg() && Op.Output.Offset / 8 == RSP / 8)
+      return false;
+    if (Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
+        Op.Inputs[0].isConst() &&
+        helperName(Image, Op.Inputs[0].Offset) == "__rcu_read_lock" &&
+        !Entered) {
+      Entered = true;
+      continue;
+    }
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC)
+      return false;
+    if (Op.Opcode == NdOp::LOAD || !opcodeSupportsMemoryAddressSpace(Op.Opcode))
+      continue;
+    if (Op.Opcode != NdOp::STORE || Op.NumInputs != 2)
+      return false;
+    const auto Slot = memberAddress(llvm::ArrayRef(B.Ops).take_front(I + 1));
+    if (!Slot || Slot->Base != SP)
+      return false;
+    const auto &Value = Op.Inputs[1];
+    if (Slot->Offset >= Reload->Offset + 8 ||
+        Slot->Offset + Value.Size <= Reload->Offset)
+      continue;
+    if (!Entered || Slot->Offset != Reload->Offset || Value.Size != 8 ||
+        !Value.isReg() || Value.Offset > R15 || Value.Offset % 8 || Value == SP)
+      return false;
+    End = I;
+    V = Value;
+    return true;
+  }
+  return false;
 }
 
 bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
@@ -2943,6 +3135,9 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         V = NdVar::reg(RDI, 8);
         continue;
       }
+      if (GlobalRoot && Calls.Callbacks && Offsets.empty() &&
+          reloadsLocalMethod(Image, B, End, V, Work))
+        continue;
       Offsets.push_back(0);
     } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
                !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
@@ -2955,8 +3150,10 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
     else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
       return false;
     V = Op.Inputs[0];
-    if (GlobalRoot && Calls.Callbacks && Offsets.empty() && V.isConst() &&
-        V.Size == 8 && Op.Opcode == NdOp::COPY && Out.isReg()) {
+    if (GlobalRoot && Calls.Callbacks && V.isConst() && V.Size == 8 &&
+        Op.Opcode == NdOp::COPY && Out.isReg() &&
+        (Offsets.empty() ||
+         (Image.isDataAddress(V.Offset) && !Image.isCodeAddress(V.Offset)))) {
       Path.Definition = true;
       return true;
     }
@@ -2976,7 +3173,9 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
                         bool GlobalRoot,
                         llvm::function_ref<bool(const CallbackPath &)> Accept,
                         X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr) {
-  if (!Work || !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)) ||
+  const CallRegisterBodyView Body(Func);
+  if (!Work || !Body.Complete || Body.UnsafeIndirectBranches ||
+      (Body.HasIndependentRoots && (!GlobalRoot || !Calls.Callbacks)) ||
       !Image.isCodeAddress(Func.Entry))
     return false;
   CallbackPath Current{Target, {}};
@@ -2986,6 +3185,20 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
   bool Found = false;
   const LowBlock *B = &Block;
   for (;;) {
+    // An address-taken continuation in a disjoint successor (e.g.
+    // __local_bh_enable_ip) cannot reach this use. Reject independent
+    // entries on every path actually read, including cached blocks.
+    if (Body.HasIndependentRoots) {
+      const auto Enters = [&](const auto &Roots) {
+        auto It = Roots.lower_bound(B->StartAddr);
+        if (It != Roots.end() && *It == Func.Entry)
+          ++It;
+        return It != Roots.end() && *It < B->EndAddr;
+      };
+      if (B->EndAddr <= B->StartAddr || Enters(Func.ModuleAnalysisRoots) ||
+          Enters(Func.OrdinaryModuleAnalysisRoots))
+        return false;
+    }
     if (!traceBlock(Image, Calls, Func, *B, Index, Current, Work, GlobalRoot,
                     Unchanged))
       return false;
@@ -3034,6 +3247,52 @@ parameterPath(const BinaryImage &Image, const X86LinuxCalls &Calls,
                           GlobalRoot, SameRoot))
     return std::nullopt;
   return Entry;
+}
+
+// The nested loops in mm/pagewalk.c can spill walk->ops. Its entry
+// and hole methods forward walk (parameter 3) as argument 4. Require
+// one member load and prove the forwarded context on all paths. Resolve
+// the member through the walker's BTF type, not through a stack offset.
+std::optional<types::BTFIntegerCallback>
+pageWalkMethod(const BinaryImage &Image, const X86LinuxCalls &Calls,
+               X86LinuxCalls::CallbackIndex &Index, const LowFunc &Func,
+               const LowBlock &Block, size_t End, const NdVar &Target,
+               unsigned RegisterCount, size_t &Work,
+               X86LinuxCalls::UnchangedGPRs &Unchanged) {
+  if (Image.IsRelocatable || !Target.isReg() || Target.Size != 8 ||
+      Index.lookup(Image, Func.Entry) != Func.Name ||
+      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+    return std::nullopt;
+  const size_t Call = End;
+  CallbackPath Member{Target, {}};
+  const auto *B = &Block;
+  while (Work && traceBlock(Image, Calls, Func, *B, End, Member, Work)) {
+    if (!Member.Offsets.empty()) {
+      if (Member.Offsets.size() != 1 || Member.Value.Offset == RSP)
+        return std::nullopt;
+      const auto Context = [](const CallbackPath &Path) {
+        return Path.Value == NdVar::reg(RDX, 8) && Path.Offsets.empty();
+      };
+      if (!visitCallbackRoots(Image, Calls, Func, Block, Call,
+                              NdVar::reg(RCX, 8), Work, false, Context,
+                              &Unchanged))
+        return std::nullopt;
+      auto ABI =
+          types::btfIntegerCallback(*Index.Types, Func.Name, 2,
+                                    {0, Member.Offsets.front()}, RegisterCount);
+      if (ABI && ABI->ResultBytes == 4 && ABI->Widths.size() == 4 &&
+          ABI->Widths.back() == 8)
+        return ABI;
+      return std::nullopt;
+    }
+    if (B->StartAddr == Func.Entry || B->Preds.size() != 1 ||
+        unsigned(B->Preds.front()) >= Func.Blocks.size() || !Work)
+      return std::nullopt;
+    --Work;
+    B = &Func.Blocks[B->Preds.front()];
+    End = B->Ops.size();
+  }
+  return std::nullopt;
 }
 
 // A compiler clone may have no BTF declaration. Require a second use
@@ -3094,6 +3353,25 @@ driverCallback(const BinaryImage &Image,
       S->Origin != NameOrigin::Stated || !Image.isDataAddress(S->Addr) ||
       Path.Offsets.empty())
     return std::nullopt;
+  if (Path.Definition) {
+    // MOV $class,reg; ...; call *member(reg) takes the address of
+    // the table itself, not the contents of a mutable pointer slot.
+    // Every reaching class must independently prove the same ABI.
+    if (!S->Size || S->Size > UINT32_MAX || !Image.readVA(S->Addr, S->Size) ||
+        Image.hasBytePatchIn(S->Addr, S->Size))
+      return std::nullopt;
+    const auto Record =
+        llvm::StringSwitch<llvm::StringRef>(S->Name)
+            .Cases({"fair_sched_class", "rt_sched_class", "dl_sched_class",
+                    "idle_sched_class", "stop_sched_class"},
+                   "sched_class")
+            .Case("event_hist_trigger_named_ops", "event_trigger_ops")
+            .Default({});
+    if (Record.empty())
+      return std::nullopt;
+    return types::btfRecordCallback(Types, Record, S->Size, Path.Offsets,
+                                    RegisterCount);
+  }
   if (S->Name == "intel_private" && Caller.starts_with("intel_") &&
       S->Size <= UINT32_MAX) {
     // intel-gtt.c: the first member of the embedded private state
@@ -3292,6 +3570,85 @@ X86LinuxCalls::slotCallback(const BinaryImage &Image, va_t Slot) const {
                      Layout.Registers);
 }
 
+static std::optional<X86LinuxCall>
+i386SchedulerCallback(const BinaryImage &Image, const X86LinuxCalls &Calls,
+                      const LowFunc &Func, const LowBlock &Block, size_t Index,
+                      const NdVar &Target, size_t &Work) {
+  // balance_callback::func is not a scheduling-class method.
+  // The list node has two words: next is captured then cleared,
+  // and func receives only the runqueue in EAX.
+  if (Target == NdVar::reg(RDX, 4) && Index >= 2) {
+    const auto &Runqueue = Block.Ops[Index - 1];
+    const auto &Clear = Block.Ops[Index - 2];
+    if (Runqueue.Opcode != NdOp::COPY || Runqueue.NumInputs != 1 ||
+        Runqueue.Output != NdVar::reg(RAX, 4) || !Runqueue.Inputs[0].isReg() ||
+        Runqueue.Inputs[0] == Target || Clear.Opcode != NdOp::STORE ||
+        Clear.NumInputs != 2 ||
+        Clear.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Clear.Inputs[1] != NdVar::cst(0, 4))
+      return std::nullopt;
+    CallbackPath Method{Target, {}}, Node{Clear.Inputs[0], {}};
+    if (!traceBlock(Image, Calls, Func, Block, Index - 2, Method, Work) ||
+        Method.Offsets.size() != 1 || Method.Offsets.front() != 4 ||
+        !traceBlock(Image, Calls, Func, Block, Index - 2, Node, Work) ||
+        !Node.Offsets.empty() || Node.Value != Method.Value)
+      return std::nullopt;
+    CallbackPath Next{Node.Value, {}};
+    if (traceBlock(Image, Calls, Func, Block, Index - 2, Next, Work) &&
+        Next.Value == Node.Value && Next.Offsets.size() == 1 &&
+        !Next.Offsets.front())
+      return registers({RAX}, std::nullopt, Volatile);
+    return std::nullopt;
+  }
+  // The class callbacks take the runqueue and task even when
+  // switched_from was loaded before a null check. The flags in
+  // ECX can remain live across a spill.
+  if (Target.Offset == RDX || Calls.SchedulerMethods.empty())
+    return std::nullopt;
+  uint32_t Prepared = 0;
+  for (size_t I = Index;
+       I && Work && Prepared != (family(RAX) | family(RDX));) {
+    --Work;
+    const auto &Op = Block.Ops[--I];
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        Op.Opcode == NdOp::INTRINSIC)
+      return std::nullopt;
+    if (!Op.Output.isReg() || Op.Output.Offset >= RDX + 4)
+      continue;
+    const auto Reg = Op.Output.Offset / 8 * 8;
+    if ((Reg != RAX && Reg != RDX) || (Prepared & family(Reg)))
+      continue;
+    if (Op.Output != NdVar::reg(Reg, 4) || Op.Opcode != NdOp::COPY ||
+        Op.NumInputs != 1 || Op.Inputs[0].isConst())
+      return std::nullopt;
+    Prepared |= family(Reg);
+  }
+  if (Prepared != (family(RAX) | family(RDX)))
+    return std::nullopt;
+  CallbackPath Member{Target, {}};
+  const auto *B = &Block;
+  while (Work && traceBlock(Image, Calls, Func, *B, Index, Member, Work)) {
+    if (!Member.Offsets.empty()) {
+      if (Member.Offsets.size() == 1 &&
+          (Member.Value.Offset == RSP || Member.Value.Offset == RBP))
+        break;
+      const auto Count = Calls.SchedulerMethods.lookup(Member.Offsets.front());
+      if (Count == 2)
+        return registers({RAX, RDX}, std::nullopt, Volatile);
+      if (Count == 3 && Target.Offset != RCX)
+        return registers({RAX, RDX, RCX}, std::nullopt, Volatile);
+      break;
+    }
+    if (!Work || B->Preds.size() != 1 || B->StartAddr == Func.Entry ||
+        unsigned(B->Preds.front()) >= Func.Blocks.size())
+      break;
+    --Work;
+    B = &Func.Blocks[B->Preds.front()];
+    Index = B->Ops.size();
+  }
+  return std::nullopt;
+}
+
 // Fixed callbacks in linked regparm kernels can have a live prefix word
 // from a predecessor (the level of a namespace walk or the port of a
 // connection). A scan of the pushes alone sees only the cdecl-looking
@@ -3400,8 +3757,8 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     const auto Word = Image.getPointerSize();
     const auto Member = Func.Name == "raw_pci_read" ? 0u : Word;
     const auto Matches = [&](const CallbackPath &Path) {
-      if (!Path.Value.isConst() || Path.Offsets.size() != 1 ||
-          Path.Offsets.front() != Member)
+      if (!Path.Value.isConst() || Path.Definition ||
+          Path.Offsets.size() != 1 || Path.Offsets.front() != Member)
         return false;
       const auto *S = Image.findSymbolAt(Path.Value.Offset);
       return S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
@@ -3431,6 +3788,41 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    if (Func.Name == "rt_mutex_setprio" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Offset != RAX &&
+        helperName(Image, Func.Entry) == Func.Name &&
+        lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+      return i386SchedulerCallback(Image, *this, Func, Block, Index, Target,
+                                   Work);
+    // kernel/irq/chip.c: the flow handlers call the chip's mask,
+    // ack, unmask and EOI methods with &desc->irq_data. The chip
+    // may have been captured before locking, or reloaded afterwards.
+    // Prove both loads from the incoming descriptor on every path;
+    // consume the actual prepared word (including a spill reload).
+    if (!Image.IsRelocatable && Target.isReg() && Target.Offset != RAX &&
+        irqFlowHandler(Func.Name) &&
+        helperName(Image, Func.Entry) == Func.Name) {
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RAX, 4) ||
+          Member->Offsets.size() != 2)
+        return std::nullopt;
+      while (Index && Work) {
+        --Work;
+        const auto &Op = Block.Ops[--Index];
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            Op.Opcode == NdOp::INTRINSIC)
+          break;
+        if (Op.Output.isReg() && Op.Output.Offset < RAX + 4) {
+          if (Op.Output == Member->Value && Op.Opcode == NdOp::COPY &&
+              Op.NumInputs == 1 && Op.Inputs[0].Size == 4 &&
+              !Op.Inputs[0].isConst() && Op.Inputs[0] != Target)
+            return registers({RAX}, std::nullopt, Volatile);
+          break;
+        }
+      }
+      return std::nullopt;
+    }
     // SFP and ethtool module queries pass the descriptor in EDX;
     // EEPROM reads also forward a buffer or extack in ECX. The receiver
     // depends on the selected table. Neither member offset is stable.
@@ -3585,9 +3977,9 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
   llvm::StringRef Name;
   const auto Resolve = [&](const CallbackPath &Path)
       -> std::optional<types::BTFIntegerCallback> {
-    if (Path.Definition) {
+    if (Path.Definition && Image.isCodeAddress(Path.Value.Offset)) {
       const auto TargetName = Callbacks->lookup(Image, Path.Value.Offset);
-      if (TargetName.empty() || !Image.isCodeAddress(Path.Value.Offset))
+      if (TargetName.empty())
         return std::nullopt;
       return types::btfDefinitionCallback(*Callbacks->Types, TargetName,
                                           Path.Offsets,
@@ -3643,12 +4035,39 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
   if (!Signature && Work)
     Signature = guardedCallback(Image, *Callbacks, Func, Block, Index, Target,
                                 Layout.Registers, Work);
+  if (!Signature && Work && Func.Name == "walk_pgd_range")
+    Signature =
+        pageWalkMethod(Image, *this, *Callbacks, Func, Block, Index, Target,
+                       Layout.Registers.size(), Work, Unchanged);
   if (!Signature && Work && Func.Name == "cpuhp_invoke_callback")
     Signature = hotplugCallback(Image, *Callbacks, Func, Block, Index, Target,
                                 Layout.Registers.size(), Work);
-  if (!Signature && Work)
-    Signature = localReceiverMethod(Image, *Callbacks, Func, Block, Index,
-                                    Target, Layout.Registers.size(), Work);
+  if (!Signature && Work) {
+    // A conditional move can select a default implementation instead
+    // of branching to a second call. The method path and the linked
+    // definition must agree; neither arm gives the other's prototype.
+    const auto *Select = Index ? &Block.Ops[Index - 1] : nullptr;
+    if (Select && Select->Opcode == NdOp::SELECT && Select->Output == Target &&
+        Select->NumInputs == 3 && Select->Inputs[2] == Target &&
+        Select->Inputs[1].isReg() && Select->Inputs[1].Size == 8) {
+      const auto Method =
+          localReceiverMethod(Image, *Callbacks, Func, Block, Index - 1, Target,
+                              Layout.Registers.size(), Work);
+      if (!Method)
+        return std::nullopt;
+      const auto Default = parameterPath(Image, *this, Func, Block, Index - 1,
+                                         Select->Inputs[1], Work,
+                                         /*GlobalRoot=*/true);
+      if (!Default || !Default->Definition || !Default->Offsets.empty())
+        return std::nullopt;
+      Signature = Resolve(*Default);
+      if (!Signature || Method->ResultBytes != Signature->ResultBytes ||
+          Method->Widths != Signature->Widths)
+        return std::nullopt;
+    } else
+      Signature = localReceiverMethod(Image, *Callbacks, Func, Block, Index,
+                                      Target, Layout.Registers.size(), Work);
+  }
   return callbackABI(Signature, Layout.Registers);
 }
 
@@ -3678,6 +4097,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     if (WidePhysical && WidePte)
       break;
   }
+  I386Scheduler Scheduler;
   I386TracePoints Trace;
   ParavirtIndex PV;
   const Symbol *Apic = nullptr, *Default = nullptr, *Read = nullptr;
@@ -3687,6 +4107,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
   for (const auto &S : Image.Symbols) {
     if (S.IsSection || S.IsBoundaryGuess || S.Origin != NameOrigin::Stated)
       continue;
+    Scheduler.collect(S);
     Trace.collect(S);
     PV.collect(Image, S);
     if (!S.IsFunc && S.Name != "swap_pages" &&
@@ -3732,6 +4153,7 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
     if (Pair)
       Calls->Pairs.insert(S.Addr);
   }
+  Scheduler.publish(Image, *Calls);
   if (!Trace.Names.empty()) {
     if (Trace.Probe != InvalidVA && !isX86LinuxPlainReturn(Image, Trace.Probe))
       Trace.Probe = InvalidVA;

@@ -9544,6 +9544,141 @@ TEST(X86LinuxKernelSource, RetpolineTailPreservesCallerContinuation) {
       }
 }
 
+TEST(X86LinuxKernelSource, I386SchedulerBalanceDetachesTheLoadedNode) {
+  for (bool Clear : {false, true}) {
+    SCOPED_TRACE(Clear);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x89, 0xf0,    // eax = current
+                    0x8b, 0x56, 4, // edx = current->func
+                    0x8b, 0x36,    // esi = current->next
+                    0xc7, 0, uint8_t(!Clear), 0, 0, 0, 0x89, 0xd8, // eax = rq
+                    0xff, 0xd2, 0xc3});
+    I.Symbols.front().Name = "rt_mutex_setprio";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Clear) << C.str();
+      if (Clear) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386SchedulerRequiresMatchingLinkedMethods) {
+  // The class layout varies with the configuration. Neither the
+  // caller nor a field displacement alone determines the callback.
+  for (bool Agree : {false, true}) {
+    SCOPED_TRACE(Agree);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x8b, 0x78, 0x0c,       // edi = [eax+12]
+                    0x89, 0xf2, 0x89, 0xd8, // edx = esi; eax = ebx
+                    0xff, 0xd7, 0xc3, 0xc3, 0xc3, 0xc3});
+    I.Symbols.front().Size = 10;
+    I.Symbols.front().Name = "rt_mutex_setprio";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    Segment Classes;
+    Classes.VA = Entry + 0x400;
+    Classes.Flags = SegmentFlags::Readable;
+    Classes.Size = Classes.FileSz = 48;
+    Classes.Data.resize(Classes.Size);
+    unsigned N = 0;
+    for (std::string Name : {"fair", "rt", "dl"}) {
+      auto Address = Entry + 10 + N;
+      I.addSymbol(Name + "_sched_class", Classes.VA + N * 16, 16, false)
+          .Origin = NameOrigin::Stated;
+      I.addSymbol((!Agree && N == 2 ? "switched_to_" : "put_prev_task_") + Name,
+                  Address, 1, true)
+          .Origin = NameOrigin::Stated;
+      llvm::support::endian::write32le(Classes.Data.data() + 16 * N + 12,
+                                       Address);
+      ++N;
+    }
+    I.Segments.push_back(std::move(Classes));
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Agree) << C.str();
+      if (Agree) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386IRQMethodDoesNotRequireARetpolineOrAPIC) {
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x8b, 0x50, 0x30, 0x8b, 0x52, 0x20, // chip and method
+                  0x8d, 0x40, 0x18, 0xff, 0xd2, 0xc3});
+  I.Symbols.front().Name = "handle_level_irq";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &CI = F.CallInfos.front();
+    const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+    ASSERT_TRUE(Op.IntegerCallSignature) << C.str();
+    EXPECT_EQ(CI.Args.size(), 1u);
+    EXPECT_FALSE(Op.Output.Size);
+    EXPECT_TRUE(C.contains("void (*)(")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386IRQMethodsTakeThePreparedDescriptorWord) {
+  // A method loaded before a lock and one reloaded afterwards need
+  // the same ABI. The saved receiver is a spill, not a stack argument.
+  for (unsigned Kind : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Kind);
+    const bool Saved = Kind == 1;
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x53,
+                              0x83, 0xec, 4,     // frame, save ebx
+                              0x89, 0xc3,        // ebx = desc
+                              0x8b, 0x50, 0x40}; // edx = [eax+64]
+    if (Kind != 2)
+      Code.insert(Code.end(), {0x8b, 0x52, 0x18}); // method, not a single load
+    Code.insert(Code.end(), {0x8d, 0x43, 0x28});   // lea eax,[ebx+40]
+    if (Saved)
+      Code.insert(Code.end(), {0x89, 0x45, 0xf8});
+    const auto Call = Code.size();
+    Code.insert(Code.end(), {0xe8, 0, 0, 0, 0});
+    if (Saved)
+      Code.insert(Code.end(),
+                  {0x8b, 0x53, 0x40, 0x8b, 0x52, 0x20, // reload method
+                   0x85, 0xd2, 0x74, 8,                // skip null
+                   0x8b, 0x45, 0xf8, 0xe8, 7, 0, 0, 0});
+    Code.insert(Code.end(), {0x31, 0xc0, 0x8b, 0x5d, 0xfc, 0xc9, 0xc3});
+    const auto Stub = Code.size();
+    Code[Call + 1] = Stub - Call - 5;
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x14, 0x24, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    if (Kind != 3)
+      I.Symbols.front().Name =
+          Saved ? "handle_fasteoi_irq" : "handle_level_irq";
+    I.addSymbol("dispatch", Entry + Stub, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), Saved ? 2u : 1u) << C.str();
+      for (const auto &CI : F.CallInfos) {
+        ASSERT_TRUE(CI.IsIndirect);
+        const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+        EXPECT_EQ(bool(Op.IntegerCallSignature), Kind < 2) << C.str();
+        if (Kind >= 2)
+          continue;
+        ASSERT_EQ(CI.Args.size(), 1u) << C.str();
+        EXPECT_EQ(CI.IntegerRegisterArgCount, 1);
+        EXPECT_FALSE(Op.Output.Size);
+        EXPECT_FALSE(C.contains("(*)()")) << C.str();
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RetpolineFrameOutputUsesTheRegparmPrefix) {
   // Pass an initialized local to a callback. The dispatch register is
   // outside the argument prefix. A literal in its place proves nothing.
@@ -13931,6 +14066,304 @@ TEST(X86LinuxKernelSource, LinkedBTFChecksTheGuardedDestinationMember) {
       EXPECT_EQ(bool(Op.IntegerCallSignature), K == Match) << C.str();
       if (K == Match)
         EXPECT_EQ(Site->Args.size(), 3u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFDisambiguatesTraceIteratorCallbacks) {
+  // Duplicate file-local seq_operations names do not establish a receiver.
+  for (bool Trace : {false, true}) {
+    SCOPED_TRACE(Trace);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48, 0x8b, 0x47, 8, // rax = iter->trace
+                    0x48, 0x8b, 0x40, 16, 0xff, 0xd0, 0xe8, 1, 0, 0, 0, 0xc3,
+                    0xc3, 0xc3});
+    I.Symbols.front().Size = 16;
+    I.Symbols.front().Name = "s_start";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol(Trace ? "tracing_iter_reset" : "other", Entry + 16, 1, true)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("s_start", Entry + 17, 1, true).Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0trace_iterator\0trace\0close";
+    const uint32_t Types[] = {
+        1, 0x04000001, 16, 16, 2, 64,  0,          0x02000000, 3,
+        0, 0x04000001, 24, 22, 4, 128, 0,          0x02000000, 5,
+        0, 0x0d000001, 0,  0,  6, 0,   0x02000000, 1};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Trace) << C.str();
+      if (Trace) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksTheSelectedSchedulingClass) {
+  // Both arms must select a declared scheduling class of the recorded
+  // size. A matching function pointer offset in unrelated data is not
+  // enough. A store of the class pointer is not a fourth argument.
+  for (unsigned Kind : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Kind);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x85, 0xff, 0x74, 9,    0x48, 0xc7, 0xc2, 0,   0,
+                    0,    0,    0xeb, 7,    0x48, 0xc7, 0xc2, 0,   0,
+                    0,    0,    0x48, 0x89, 0x56, 0x18, // save class
+                    0x48, 0x8b, 0x0a,                   // rcx = [rdx]
+                    0xba, 7,    0,    0,    0,    0xff, 0xd1, 0xc3});
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "rt_mutex_setprio";
+    Segment Classes;
+    Classes.VA = Entry + 0x400;
+    Classes.Flags = SegmentFlags::Readable;
+    Classes.Size = Classes.FileSz = 32;
+    Classes.Data.resize(Classes.Size);
+    auto *Data = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Data + 7, Classes.VA);
+    llvm::support::endian::write32le(Data + 16, Classes.VA + 16);
+    I.addSymbol("fair_sched_class", Classes.VA, 16, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Kind == 1 ? "unrelated" : "rt_sched_class", Classes.VA + 16,
+                Kind == 2 ? 8 : 16, false)
+        .Origin = NameOrigin::Stated;
+    I.Segments.push_back(std::move(Classes));
+    constexpr char Names[] = "\0sched_class\0enqueue_task\0int";
+    const uint32_t Types[] = {
+        1, 0x04000001, 16, 13, 2,          0, // sched_class
+        0, 0x02000000, 3,  0,  0x0d000003, 0, 0,         4, 0, 4, 0, 5,
+        0, 0x02000000, 0,  26, 0x01000000, 4, 0x01000020};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Kind == 0) << C.str();
+      if (!Kind) {
+        ASSERT_EQ(CI.Args.size(), 3u);
+        EXPECT_EQ(CI.Args[2].ConstVal, 7u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFSeparatesDMAResultScratchFromTheReceiver) {
+  for (bool Adjacent : {false, true}) {
+    SCOPED_TRACE(Adjacent);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48,
+                    0x83,
+                    0xec,
+                    0x38,
+                    0x48,
+                    0x8b,
+                    0x07,
+                    0x48,
+                    0x89,
+                    0x44,
+                    0x24,
+                    16,
+                    0x48,
+                    0x89,
+                    0x7c,
+                    0x24,
+                    uint8_t(Adjacent ? 24 : 32),
+                    0x48,
+                    0x8b,
+                    0x44,
+                    0x24,
+                    16, // method
+                    0x48,
+                    0xc7,
+                    0x44,
+                    0x24,
+                    40,
+                    0,
+                    0,
+                    0,
+                    0, // default result
+                    0x48,
+                    0x85,
+                    0xc0,
+                    0x74,
+                    19,
+                    0x48,
+                    0x8d,
+                    0x54,
+                    0x24,
+                    40,
+                    0x48,
+                    0x8b,
+                    0x7c,
+                    0x24,
+                    uint8_t(Adjacent ? 24 : 32),
+                    0x48,
+                    0x85,
+                    0xf6,
+                    0x48,
+                    0x0f,
+                    0x44,
+                    0xf2, // cmovz rsi,rdx
+                    0xff,
+                    0xd0,
+                    0x48,
+                    0x83,
+                    0xc4,
+                    0x38,
+                    0xc3});
+    I.Symbols.front().Name = "vchan_complete";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0dmaengine_desc_callback\0callback_result";
+    const uint32_t Types[] = {1,          0x04000001, 24, 25,         2, 64, 0,
+                              0x02000000, 3,          0,  0x0d000002, 0, 0,  4,
+                              0,          4,          0,  0x02000000, 0};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Adjacent) << C.str();
+      if (Adjacent) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_FALSE(Op.Output.Size);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFChecksBothArmsOfALocalMethodSelect) {
+  for (bool Agree : {false, true}) {
+    SCOPED_TRACE(Agree);
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48, 0x8b, 0x47, 8,                   // rax = [rdi+8]
+                    0x48, 0xc7, 0xc2, 0,    0,    0,    0, // default
+                    0x48, 0x8b, 0x40, 16,   0x48, 0x85, 0xc0, 0x48,
+                    0x0f, 0x44, 0xc2, 0xff, 0xd0, 0xc3, 0xc3});
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 7,
+                                     Entry + 24);
+    I.Symbols.front().Size = 24;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "alloc_fs_context";
+    I.addSymbol("fallback", Entry + 24, 1, true).Origin = NameOrigin::Stated;
+    constexpr char Names[] =
+        "\0fs_context\0ops\0init_fs_context\0fallback\0int";
+    const uint32_t Types[] = {
+        1,          0x04000001, 16,         12,         2,
+        64,         0,          0x02000000, 3,          0,
+        0x04000001, 24,         16,         4,          128,
+        0,          0x02000000, 5,          0,          0x0d000001,
+        7,          0,          6,          0,          0x02000000,
+        1,          41,         0x01000000, 4,          0x01000020,
+        0,          0x0d000002, 7,          0,          6,
+        0,          7,          32,         0x0c000001, Agree ? 5u : 8u};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Agree) << C.str();
+      if (Agree)
+        EXPECT_EQ(CI.Args.size(), 1u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFKeepsTheSavedMethodAcrossRCUEntry) {
+  // Get the method through an incoming record, spill, enter RCU,
+  // reload. An unknown observer or a partial overlap breaks the proof.
+  for (unsigned Kind : {0u, 1u, 2u, 3u, 4u}) {
+    SCOPED_TRACE(Kind);
+    std::vector<uint8_t> Code{
+        0x48, 0x83, 0xec, 0x18, 0x48, 0x8b, 0x47,
+        0x18, 0x48, 0x89, 0x44, 0x24, 8}; // [rsp+8] = [rdi+24]
+    if (Kind == 2)
+      Code.insert(Code.end(), {0xc6, 0x44, 0x24, 9, 0});
+    // The label either starts the epilogue or enters after the spill.
+    if (Kind == 3 || Kind == 4)
+      Code.insert(Code.end(),
+                  {0x4c, 0x8d, 5, uint8_t(Kind == 3 ? 17 : 0), 0, 0, 0});
+    Code.insert(Code.end(), {0xe8, 17,   0,    0,    0, // observer
+                             0x48, 0x8b, 0x44, 0x24, 8, // reload
+                             0xbf, 7,    0,    0,    0,    0xff, 0xd0,
+                             0x48, 0x83, 0xc4, 0x18, 0xc3, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    const auto Stub = --I.Symbols.front().Size;
+    I.Symbols.front().Name = "reader";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol(Kind == 1 ? "unknown" : "__rcu_read_lock", Entry + Stub, 1,
+                true)
+        .Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0reader\0record\0func\0int";
+    const uint32_t Types[] = {
+        20, 0x01000000, 4, 0x01000020,    // int
+        0,  0x0d000001, 1, 0,          1, // int(int)
+        0,  0x02000000, 2, 8,          0x04000001, 32, 15,
+        3,  192,        0, 0x02000000, 4,          0,  0x0d000001,
+        1,  0,          5, 1,          0x0c000001, 6};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+      const auto &CI = F.CallInfos.back();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Kind == 0 || Kind == 3)
+          << C.str();
+      if (!Kind || Kind == 3) {
+        ASSERT_EQ(CI.Args.size(), 1u);
+        EXPECT_EQ(CI.Args[0].ConstVal, 7u);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFRequiresTheWalkContextOnEveryPath) {
+  // The outer loop spills walk->ops. A later scratch spill at call-SP
+  // is not a fifth argument. The last register must forward the walk.
+  for (bool Forward : {false, true}) {
+    SCOPED_TRACE(Forward);
+    auto I =
+        image(Arch::X64, BinaryFormat::ELF,
+              {0x48, 0x83, 0xec,
+               0x18, 0x4c, 0x8b,
+               0x12, // r10 = [rdx]
+               0x4c, 0x89, 0x54,
+               0x24, 8,    0x4c,
+               0x8b, 0x54, 0x24,
+               8,    0x4d, 0x85,
+               0xd2, 0x74, 20,
+               0x49, 0x8b, 0x02, // rax = [r10]
+               0x48, 0x85, 0xc0,
+               0x74, 12,   0x4c,
+               0x89, 0x04, 0x24,                           // [rsp] = r8
+               0x48, 0x89, uint8_t(Forward ? 0xd1 : 0xf1), // rcx = rdx or rsi
+               0x48, 0x89, 0xf2,                           // rdx = rsi
+               0xff, 0xd0, 0x48,
+               0x83, 0xc4, 0x18,
+               0xc3});
+    I.Symbols.front().Name = "walk_pgd_range";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0walk_pgd_range\0mm_walk\0ops\0pgd_entry\0int";
+    const uint32_t Types[] = {
+        38, 0x01000000, 4,          0x01000020, 16,         0x04000001,
+        8,  24,         3,          0,          0,          0x02000000,
+        4,  0,          0x04000001, 8,          28,         5,
+        0,  0,          0x02000000, 6,          0,          0x0d000004,
+        1,  0,          7,          0,          7,          0,
+        7,  0,          7,          0,          0x02000000, 2,
+        0,  0x0d000003, 1,          0,          7,          0,
+        7,  0,          7,          1,          0x0c000001, 8};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Forward) << C.str();
+      if (Forward)
+        EXPECT_EQ(CI.Args.size(), 4u);
     });
   }
 }
