@@ -11,8 +11,10 @@
 /// MIPS IV's conditional moves and prefetch, as GCC describes the processor.
 /// The Emotion Engine adds its own instructions: three-operand multiply and
 /// multiply-add, a second multiply/divide pipeline with its own HI and LO,
-/// the shift-amount register, 128-bit loads and stores and the multimedia
-/// instructions on 128-bit registers, as GNU binutils encodes them.
+/// the shift-amount register, 128-bit loads and stores, the multimedia
+/// instructions on 128-bit registers, its breakpoint and performance counter
+/// registers, and the vector unit's macro instructions with the moves, loads
+/// and stores of its registers, as GNU binutils encodes them.
 //===----------------------------------------------------------------------===//
 #ifndef NEVERD_IR_INTRINSICS_MIPS_MIPSR5900_H
 #define NEVERD_IR_INTRINSICS_MIPS_MIPSR5900_H
@@ -26,9 +28,9 @@ namespace neverd::mips {
 namespace r5900 {
 inline constexpr unsigned SPECIAL = 0, REGIMM = 1, COP0 = 16, COP1 = 17,
                           COP2 = 18, COP1X = 19, MMI = 28, LQ = 30, SQ = 31,
-                          LL = 48, LWC2 = 50, PREF = 51, LLD = 52, LDC1 = 53,
-                          LQC2 = 54, SC = 56, SWC2 = 58, SCD = 60, SDC1 = 61,
-                          SQC2 = 62;
+                          CACHE = 47, LL = 48, LWC2 = 50, PREF = 51, LLD = 52,
+                          LDC1 = 53, LQC2 = 54, SC = 56, SWC2 = 58, SCD = 60,
+                          SDC1 = 61, SQC2 = 62;
 // The multimedia groups' names, by the sa field.
 inline constexpr const char *MMI0[32] = {
     "paddw",  "psubw",  "pcgtw",  "pmaxw",  "paddh",  "psubh",  "pcgth",
@@ -54,6 +56,188 @@ inline constexpr const char *MMI3[32] = {
     "pcpyud",  nullptr, nullptr, nullptr,  "por",   "pnor",    nullptr,
     nullptr,   nullptr, nullptr, nullptr,  nullptr, "pexch",   "pcpyh",
     nullptr,   nullptr, "pexcw", nullptr};
+
+/// The vector unit's macro instructions, COP2 words with bit 25 set, by
+/// the function field below 60, then by bits 10:6 and 1:0 of the rest.
+inline constexpr const char *VU0Lower[60] = {
+    "vaddx",   "vaddy",    "vaddz",  "vaddw",  "vsubx",   "vsuby",  "vsubz",
+    "vsubw",   "vmaddx",   "vmaddy", "vmaddz", "vmaddw",  "vmsubx", "vmsuby",
+    "vmsubz",  "vmsubw",   "vmaxx",  "vmaxy",  "vmaxz",   "vmaxw",  "vminix",
+    "vminiy",  "vminiz",   "vminiw", "vmulx",  "vmuly",   "vmulz",  "vmulw",
+    "vmulq",   "vmaxi",    "vmuli",  "vminii", "vaddq",   "vmaddq", "vaddi",
+    "vmaddi",  "vsubq",    "vmsubq", "vsubi",  "vmsubi",  "vadd",   "vmadd",
+    "vmul",    "vmax",     "vsub",   "vmsub",  "vopmsub", "vmini",  "viadd",
+    "visub",   "viaddi",   nullptr,  "viand",  "vior",    nullptr,  nullptr,
+    "vcallms", "vcallmsr", nullptr,  nullptr};
+inline constexpr const char *VU0Upper[68] = {
+    "vaddax",  "vadday",  "vaddaz",  "vaddaw",  "vsubax",  "vsubay",  "vsubaz",
+    "vsubaw",  "vmaddax", "vmadday", "vmaddaz", "vmaddaw", "vmsubax", "vmsubay",
+    "vmsubaz", "vmsubaw", "vitof0",  "vitof4",  "vitof12", "vitof15", "vftoi0",
+    "vftoi4",  "vftoi12", "vftoi15", "vmulax",  "vmulay",  "vmulaz",  "vmulaw",
+    "vmulaq",  "vabs",    "vmulai",  "vclipw",  "vaddaq",  "vmaddaq", "vaddai",
+    "vmaddai", "vsubaq",  "vmsubaq", "vsubai",  "vmsubai", "vadda",   "vmadda",
+    "vmula",   nullptr,   "vsuba",   "vmsuba",  "vopmula", "vnop",    "vmove",
+    "vmr32",   nullptr,   nullptr,   "vlqi",    "vsqi",    "vlqd",    "vsqd",
+    "vdiv",    "vsqrt",   "vrsqrt",  "vwaitq",  "vmtir",   "vmfir",   "vilwr",
+    "viswr",   "vrnext",  "vrget",   "vrinit",  "vrxor"};
+
+/// How a vector-unit macro instruction names its operands. VF registers
+/// are 128-bit vectors of four floats, x the lowest, which most forms
+/// write only in the components of the destination mask in bits 24:21,
+/// x the highest bit; VI registers hold 16-bit integers.
+enum class VU0Form : uint8_t {
+  None,
+  Three,          ///< .dest fd, fs, ft
+  Broadcast,      ///< .dest fd, fs, ft's component in bits 1:0
+  Quotient,       ///< .dest fd, fs, Q
+  Immediate,      ///< .dest fd, fs, I
+  Accumulate,     ///< .dest ACC, fs, ft
+  AccBroadcast,   ///< .dest ACC, fs, ft's component
+  AccQuotient,    ///< .dest ACC, fs, Q
+  AccImmediate,   ///< .dest ACC, fs, I
+  Outer,          ///< .xyz fd, fs, ft
+  AccOuter,       ///< .xyz ACC, fs, ft
+  Unary,          ///< .dest ft, fs
+  Clip,           ///< .xyz fs, ft.w
+  Integer,        ///< id, is, it
+  IntegerAdd,     ///< it, is, a signed 5-bit immediate
+  Call,           ///< an unsigned 15-bit microinstruction address / 8
+  CallRegister,   ///< is
+  Fixed,          ///< no operands
+  Divide,         ///< Q, fs's component in bits 22:21, ft's in 24:23
+  Root,           ///< Q, ft's component in bits 24:23
+  ToInteger,      ///< it, fs's component in bits 22:21
+  FromInteger,    ///< .dest ft, is
+  IntegerLoad,    ///< .one component it, (is)
+  IntegerStore,   ///< .one component it, (is)
+  LoadIncrement,  ///< .dest ft, (is++)
+  StoreIncrement, ///< .dest fs, (it++)
+  LoadDecrement,  ///< .dest ft, (--is)
+  StoreDecrement, ///< .dest fs, (--it)
+  RandomRead,     ///< .dest ft, R
+  RandomWrite,    ///< R, fs's component in bits 22:21
+};
+
+/// The operand form of the vector-unit macro instruction \p Word, or None
+/// for a word that is no such instruction or sets a field its form leaves
+/// clear.
+constexpr VU0Form r5900VU0Form(uint32_t Word) {
+  if (Word >> 26 != COP2 || !(Word >> 25 & 1))
+    return VU0Form::None;
+  const unsigned Dest = Word >> 21 & 15, FT = Word >> 16 & 31,
+                 FS = Word >> 11 & 31, Fn = Word & 63;
+  const auto Clear = [&](VU0Form Form, bool Valid) {
+    return Valid ? Form : VU0Form::None;
+  };
+  if (Fn < 60) {
+    if (!VU0Lower[Fn])
+      return VU0Form::None;
+    if (Fn < 28)
+      return VU0Form::Broadcast;
+    switch (Fn) {
+    case 28:
+    case 32:
+    case 33:
+    case 36:
+    case 37:
+      return Clear(VU0Form::Quotient, !FT);
+    case 29:
+    case 30:
+    case 31:
+    case 34:
+    case 35:
+    case 38:
+    case 39:
+      return Clear(VU0Form::Immediate, !FT);
+    case 46:
+      return Clear(VU0Form::Outer, Dest == 14);
+    case 48:
+    case 49:
+    case 52:
+    case 53:
+      return Clear(VU0Form::Integer, !Dest);
+    case 50:
+      return Clear(VU0Form::IntegerAdd, !Dest);
+    case 56:
+      return Clear(VU0Form::Call, !Dest);
+    case 57:
+      return Clear(VU0Form::CallRegister, !Dest && !FT);
+    default:
+      return VU0Form::Three;
+    }
+  }
+  const unsigned Index = (Word >> 6 & 31) << 2 | (Fn & 3);
+  if (Index >= 68 || !VU0Upper[Index])
+    return VU0Form::None;
+  const bool OneComponent = Dest == 8 || Dest == 4 || Dest == 2 || Dest == 1;
+  if (Index < 16 || (Index >= 24 && Index < 28))
+    return VU0Form::AccBroadcast;
+  switch (Index) {
+  case 28:
+  case 32:
+  case 33:
+  case 36:
+  case 37:
+    return Clear(VU0Form::AccQuotient, !FT);
+  case 30:
+  case 34:
+  case 35:
+  case 38:
+  case 39:
+    return Clear(VU0Form::AccImmediate, !FT);
+  case 31:
+    return Clear(VU0Form::Clip, Dest == 14);
+  case 40:
+  case 41:
+  case 42:
+  case 44:
+  case 45:
+    return VU0Form::Accumulate;
+  case 46:
+    return Clear(VU0Form::AccOuter, Dest == 14);
+  case 47:
+  case 59:
+    return Clear(VU0Form::Fixed, !Dest && !FT && !FS);
+  case 52:
+    return VU0Form::LoadIncrement;
+  case 53:
+    return VU0Form::StoreIncrement;
+  case 54:
+    return VU0Form::LoadDecrement;
+  case 55:
+    return VU0Form::StoreDecrement;
+  case 56:
+  case 58:
+    return VU0Form::Divide;
+  case 57:
+    return Clear(VU0Form::Root, (Dest & 3) == 1 && !FS);
+  case 60:
+    return Clear(VU0Form::ToInteger, !(Dest & 12));
+  case 61:
+    return VU0Form::FromInteger;
+  case 62:
+    return Clear(VU0Form::IntegerLoad, OneComponent);
+  case 63:
+    return Clear(VU0Form::IntegerStore, OneComponent);
+  case 64:
+  case 65:
+    return Clear(VU0Form::RandomRead, !FS);
+  case 66:
+  case 67:
+    return Clear(VU0Form::RandomWrite, !(Dest & 12) && !FT);
+  default:
+    return VU0Form::Unary;
+  }
+}
+
+/// The name of the vector-unit macro instruction \p Word without its
+/// destination mask, or null.
+constexpr const char *r5900VU0Mnemonic(uint32_t Word) {
+  if (r5900VU0Form(Word) == VU0Form::None)
+    return nullptr;
+  const unsigned Fn = Word & 63;
+  return Fn < 60 ? VU0Lower[Fn] : VU0Upper[(Word >> 6 & 31) << 2 | (Fn & 3)];
+}
 } // namespace r5900
 
 /// The name of the Emotion Engine's own instruction \p Word, or null for a
@@ -84,7 +268,53 @@ constexpr const char *r5900OwnMnemonic(uint32_t Word) {
       return "ei";
     if (Word == 0x42000039)
       return "di";
+    // The breakpoint registers, MFC0 and MTC0 of register 24 with the
+    // register selected in bits 2:0, and the performance counters,
+    // register 25 with the counter in bits 5:1 and bit 0 set for a count.
+    if ((RS == 0 || RS == 4) && RD == 24 && !(Word & 0x7f8) &&
+        (Word & 7) != 1) {
+      constexpr const char *From[8] = {"mfbpc", nullptr,  "mfiab", "mfiabm",
+                                       "mfdab", "mfdabm", "mfdvb", "mfdvbm"};
+      constexpr const char *To[8] = {"mtbpc", nullptr,  "mtiab", "mtiabm",
+                                     "mtdab", "mtdabm", "mtdvb", "mtdvbm"};
+      return RS ? To[Word & 7] : From[Word & 7];
+    }
+    if ((RS == 0 || RS == 4) && RD == 25 && !(Word & 0x7c0))
+      return RS ? (Word & 1 ? "mtpc" : "mtps") : (Word & 1 ? "mfpc" : "mfps");
+    // The branches on the condition the DMA controller drives.
+    if (RS == 8 && RT < 4) {
+      constexpr const char *Branch[4] = {"bc0f", "bc0t", "bc0fl", "bc0tl"};
+      return Branch[RT];
+    }
     return nullptr;
+  case COP2:
+    if (Word >> 25 & 1)
+      return r5900VU0Mnemonic(Word);
+    // The branches on the vector unit's condition.
+    if (RS == 8) {
+      constexpr const char *Branch[4] = {"bc2f", "bc2t", "bc2fl", "bc2tl"};
+      return RT < 4 ? Branch[RT] : nullptr;
+    }
+    // Moves between the GPRs and the vector unit's VF and control
+    // registers; bit 0 interlocks with a running microprogram.
+    if (Word & 0x7fe)
+      return nullptr;
+    switch (RS) {
+    case 1:
+      return Word & 1 ? "qmfc2.i" : "qmfc2";
+    case 2:
+      return Word & 1 ? "cfc2.i" : "cfc2";
+    case 5:
+      return Word & 1 ? "qmtc2.i" : "qmtc2";
+    case 6:
+      return Word & 1 ? "ctc2.i" : "ctc2";
+    default:
+      return nullptr;
+    }
+  case LQC2:
+    return "lqc2";
+  case SQC2:
+    return "sqc2";
   case MMI:
     switch (Fn) {
     case 0:
@@ -190,7 +420,15 @@ constexpr bool r5900StandardInstructionAvailable(uint32_t Word) {
       return !SA; // MOVZ and MOVN
     break;
   case PREF:
+  case CACHE:
     return true;
+  case COP0:
+    // Word moves of any register, the TLB instructions and ERET; no
+    // doubleword moves.
+    if ((RS == 0 || RS == 4) && !(Word & 0x7ff))
+      return true;
+    return Word == 0x42000001 || Word == 0x42000002 || Word == 0x42000006 ||
+           Word == 0x42000008 || Word == 0x42000018;
   case LL:
   case LLD:
   case SC:

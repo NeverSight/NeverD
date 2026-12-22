@@ -25,7 +25,10 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
+#include <cstring>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace neverd;
@@ -187,6 +190,101 @@ TEST(R5900Decode, ReadsItsOwnWordsAndNotThoseItLacks) {
     EXPECT_EQ(Decode(Word).first, 0) << std::hex << Word;
 }
 
+// Every word of the Emotion Engine binutils assembles has a name: its own
+// instructions, its breakpoint and performance counter registers, the
+// moves, loads and stores of the vector unit's registers and its macro
+// instructions, whose destination mask joins the mnemonic, and the
+// coprocessor instructions it shares with MIPS III. A word that sets a
+// field its form leaves clear has none.
+TEST(R5900Decode, NamesEveryEmotionEngineAndVectorUnitWord) {
+  auto File = file(kEABI64, {0x03e00008, 0});
+  ELFLoader Loader;
+  auto Image = Loader.loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+  Decoder D;
+  ASSERT_TRUE(D.init(*Image));
+  const auto Text = [&](uint32_t Word) {
+    uint8_t Bytes[4] = {uint8_t(Word), uint8_t(Word >> 8), uint8_t(Word >> 16),
+                        uint8_t(Word >> 24)};
+    DecodedInsn Out;
+    if (D.decodeOne(Bytes, 4, 0x10100, Out) != 4)
+      return std::string();
+    std::string Line = Out.Raw->mnemonic;
+    if (Out.Raw->op_str[0])
+      Line += std::string(" ") + Out.Raw->op_str;
+    return Line;
+  };
+  const std::pair<uint32_t, const char *> Named[] = {
+      {0x4be31068, "vadd.xyzw $vf1, $vf2, $vf3"},
+      {0x4b831040, "vaddx.xy $vf1, $vf2, $vf3x"},
+      {0x4a20291c, "vmulq.w $vf4, $vf5, $Q"},
+      {0x4bc0323f, "vmaddai.xyz $ACC, $vf6, $I"},
+      {0x4bc20afe, "vopmula.xyz $ACC, $vf1, $vf2"},
+      {0x4bc208ee, "vopmsub.xyz $vf3, $vf1, $vf2"},
+      {0x4bc209ff, "vclipw.xyz $vf1, $vf2w"},
+      {0x4ac111fd, "vabs.yz $vf1, $vf2"},
+      {0x4a031070, "viadd $vi1, $vi2, $vi3"},
+      {0x4a011772, "viaddi $vi1, $vi2, -3"},
+      {0x4a000838, "vcallms 0x100"},
+      {0x4a00d839, "vcallmsr $vi27"},
+      {0x4a0002ff, "vnop"},
+      {0x4a0003bf, "vwaitq"},
+      {0x4a820bbc, "vdiv $Q, $vf1x, $vf2y"},
+      {0x4b2203bd, "vsqrt $Q, $vf2z"},
+      {0x4a620bbe, "vrsqrt $Q, $vf1w, $vf2x"},
+      {0x4a2323fc, "vmtir $vi3, $vf4y"},
+      {0x4b8113fd, "vmfir.xy $vf1, $vi2"},
+      {0x4a4113fe, "vilwr.z $vi1, ($vi2)"},
+      {0x4b0113ff, "viswr.x $vi1, ($vi2)"},
+      {0x4be1137c, "vlqi.xyzw $vf1, ($vi2++)"},
+      {0x4be20b7d, "vsqi.xyzw $vf1, ($vi2++)"},
+      {0x4b01137e, "vlqd.x $vf1, (--$vi2)"},
+      {0x4a220b7f, "vsqd.w $vf1, (--$vi2)"},
+      {0x4b01043c, "vrnext.x $vf1, $R"},
+      {0x4ac1043d, "vrget.yz $vf1, $R"},
+      {0x4a000c3e, "vrinit $R, $vf1x"},
+      {0x4a60143f, "vrxor $R, $vf2w"},
+      {0x4be1113d, "vitof4.xyzw $vf1, $vf2"},
+      {0x4be1117f, "vftoi15.xyzw $vf1, $vf2"},
+      {0x4be1133c, "vmove.xyzw $vf1, $vf2"},
+      {0x4be1133d, "vmr32.xyzw $vf1, $vf2"},
+      {0x4be20abe, "vmula.xyzw $ACC, $vf1, $vf2"},
+      {0x4be112bc, "vadda.xyzw $ACC, $vf2, $vf1"},
+      {0x48220800, "qmfc2 $v0, $vf1"},
+      {0x48220801, "qmfc2.i $v0, $vf1"},
+      {0x48a20800, "qmtc2 $v0, $vf1"},
+      {0x48421800, "cfc2 $v0, $vi3"},
+      {0x48c2e001, "ctc2.i $v0, $vi28"},
+      {0xd8810010, "lqc2 $vf1, 16($a0)"},
+      {0xfbbffff0, "sqc2 $vf31, -16($sp)"},
+      {0x4002c000, "mfbpc $v0"},
+      {0x4084c007, "mtdvbm $a0"},
+      {0x4002c803, "mfpc $v0, 1"},
+      {0x4084c800, "mtps $a0, 0"},
+      {0x0000040f, "sync.p"},
+      {0x00001028, "mfsa $v0"},
+      {0x04980003, "mtsab $a0, 3"},
+      {0x42000038, "ei"},
+      {0x49010001, "bc2t 0x10108"},
+      {0x41000001, "bc0f 0x10108"}};
+  for (const auto &[Word, Line] : Named)
+    EXPECT_EQ(Text(Word), Line) << std::hex << Word;
+  // mfc0 v0, Count; cache 7, 0(a0); tlbwi; eret; sync.
+  const std::pair<uint32_t, const char *> Shared[] = {{0x40024800, "mfc0"},
+                                                      {0xbc870000, "cache"},
+                                                      {0x42000002, "tlbwi"},
+                                                      {0x42000018, "eret"},
+                                                      {0x0000000f, "sync"}};
+  for (const auto &[Word, Mnemonic] : Shared)
+    EXPECT_EQ(Text(Word).substr(0, std::strlen(Mnemonic)), Mnemonic)
+        << std::hex << Word;
+  // vmulq with ft set, vnop with fs set, a move with bit 1 set, COP2's
+  // unused rs 3 and dmfc0, which the R5900 lacks.
+  for (const uint32_t Word :
+       {0x4a21291cu, 0x4a0012ffu, 0x48220802u, 0x48600000u, 0x40224800u})
+    EXPECT_EQ(Text(Word), "") << std::hex << Word;
+}
+
 TEST(R5900Pipeline, AMultiplyThatNamesItsDestinationWritesIt) {
   // mult v0, a0, a1; jr ra; nop
   const auto L = lift(kEABI64, {0x00851018, 0x03e00008, 0});
@@ -235,6 +333,49 @@ TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
       L.Result.FunctionAudits.front().UnsupportedInstructions;
   ASSERT_EQ(Unsupported.size(), 1u);
   EXPECT_EQ(Unsupported.front(), 0x10100u);
+}
+
+// The instructions the lifter does not model are refused by name, not
+// lifted as something else: the shift-amount register, the interrupt
+// enable, the floating-point unit, whose arithmetic is not IEEE's, its
+// moves included, the vector unit and the breakpoint registers.
+TEST(R5900Pipeline, ItsOtherInstructionsAreRefusedByName) {
+  // mtsab a0, 3; mtsah a0, 5; mfsa v0; mtsa a0; ei; di; adda.s $f1, $f0;
+  // add.s $f0, $f12, $f13; c.eq.s $f12, $f13; mfc1 v0, $f12;
+  // vadd.xyzw; qmfc2 v0, $vf1; lqc2 $vf1, 16(a0); mfbpc v0
+  for (const uint32_t Word :
+       {0x04980003u, 0x04990005u, 0x00001028u, 0x00800029u, 0x42000038u,
+        0x42000039u, 0x46010018u, 0x460d6000u, 0x460d6032u, 0x44026000u,
+        0x4be31068u, 0x48220800u, 0xd8810010u, 0x4002c000u}) {
+    SCOPED_TRACE(std::to_string(Word));
+    const auto L = lift(kEABI64, {Word, 0x03e00008, 0});
+    ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;
+    EXPECT_EQ(L.Result.FunctionAudits.front().UnsupportedInstructions,
+              std::vector<va_t>{0x10100});
+  }
+}
+
+// SYNC.P waits for the instructions before it as a SYNC does. A
+// prefetch is lifted as MIPS IV's, whose source the C writer refuses as
+// it refuses every prefetch's. A branch on coprocessor 0's or 2's
+// condition carries its delay slot along and is refused by name, not
+// read as a branch on a register.
+TEST(R5900Pipeline, PipelineSyncIsLiftedAndPrefetchAsMIPSIVs) {
+  // sync.p; jr ra; nop
+  const auto L = lift(kEABI64, {0x0000040f, 0x03e00008, 0});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  // pref 0, 0(a0); jr ra; nop
+  EXPECT_THROW(lift(kEABI64, {0xcc800000, 0x03e00008, 0}), std::runtime_error);
+  // bc2f, bc2t, bc0f or bc0t over addiu v0, a0, 1; nop; jr ra; move v0, a1
+  for (const uint32_t Branch :
+       {0x49000002u, 0x49010002u, 0x41000002u, 0x41010002u}) {
+    SCOPED_TRACE(std::to_string(Branch));
+    const auto B =
+        lift(kEABI64, {Branch, 0, 0x24820001, 0x03e00008, 0x00a01025});
+    ASSERT_EQ(B.Result.FunctionAudits.size(), 1u) << B.Result.Error;
+    EXPECT_EQ(B.Result.FunctionAudits.front().UnsupportedInstructions,
+              std::vector<va_t>{0x10100});
+  }
 }
 
 TEST(R5900Pipeline, O32CodeNeedsNoMarksOfTiming) {

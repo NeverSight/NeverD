@@ -3432,25 +3432,37 @@ record placements do not describe.
 The processor's instruction set (`mips::r5900StandardInstructionAvailable`,
 shared by the decoder and the lifter) is MIPS III's without doubleword
 multiplication and division, `LL`/`SC` and their doubleword forms,
-`LDC1`/`SDC1` and the formats of double precision and long words, with MIPS
-IV's `MOVN`, `MOVZ` and `PREF`. It interlocks HI and LO and has no load
-delay, so its code carries no marks of timing and the default route lifts
-it. The Emotion Engine's own instructions (`mips::r5900OwnMnemonic`) decode
-by name: `mult` and `multu` that name a destination, `madd` and `maddu`,
-which also write it, the second multiply/divide pipeline (`mult1`,
-`multu1`, `div1`, `divu1`, `madd1`, `maddu1` and the moves of `hi1` and
-`lo1`) and `lq`/`sq` are lifted. The registers are 128 bits wide: the GPRs
-hold their low halves and `mipsreg::upper` their high halves, which
-`lq` and `sq` move with the low ones from the address without its low four
-bits; instructions of MIPS I–IV leave the high halves as they were. The
-multimedia instructions whose lanes QEMU's TX79 translator defines are
-lifted lane by lane on the two halves: `psub` and, symmetric to it, `padd`
-of words, halfwords and bytes without saturation, the signed `pcgt` and
-`pceq` that set a true lane's bits, `pand`, `por`, `pxor`, `pnor`, `ppacw`,
-`pextlw`, `pextuw`, `pextlh`, `pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and
-`prot3w`. The other multimedia instructions, the shift-amount register,
-`sync.p`, `ei` and `di`, the floating-point unit, whose arithmetic is not
-IEEE's, and the vector unit's macro instructions are refused by name.
+`LDC1`/`SDC1`, the doubleword moves of coprocessor 0 and the formats of
+double precision and long words, with MIPS IV's `MOVN`, `MOVZ` and `PREF`.
+It interlocks HI and LO and has no load delay, so its code carries no marks
+of timing and the default route lifts it. Every word GNU binutils names for
+the Emotion Engine decodes by name (`mips::r5900OwnMnemonic`): its own
+instructions, its breakpoint and performance counter registers, the vector
+unit's macro instructions with their destination masks, the moves, loads
+and stores of the vector unit's registers, and the branches on coprocessor
+0's and 2's conditions, which have delay slots. A word that sets a field
+its form leaves clear has no name.
+
+`mult` and `multu` that name a destination, `madd` and `maddu`, which also
+write it, the second multiply/divide pipeline (`mult1`, `multu1`, `div1`,
+`divu1`, `madd1`, `maddu1` and the moves of `hi1` and `lo1`) and `lq`/`sq`
+are lifted as the PCSX2 interpreter defines them; a division by zero traps,
+as MIPS III's does in the default route. The registers are 128 bits wide:
+the GPRs hold their low halves and `mipsreg::upper` their high halves,
+which `lq` and `sq` move with the low ones from the address without its low
+four bits; instructions of MIPS I–IV leave the high halves as they were, as
+that interpreter writes only the low halves. The multimedia instructions
+whose lanes QEMU's TX79 translator defines are lifted lane by lane on the
+two halves: `psub` and `padd` of words, halfwords and bytes without
+saturation, the signed `pcgt` and `pceq` that set a true lane's bits,
+`pand`, `por`, `pxor`, `pnor`, `ppacw`, `pextlw`, `pextuw`, `pextlh`,
+`pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and `prot3w`. `sync.p` is SYNC's
+encoding with its type 16 and is lifted as that SYNC. The other multimedia
+instructions, the shift-amount register, `ei` and `di`, the floating-point
+unit, whose arithmetic is not IEEE's, its moves included, the vector unit's
+instructions, coprocessor 0's registers, the TLB instructions, `ERET`,
+`CACHE` and the branches on coprocessor conditions are refused by name.
+`PREF` lifts as on other MIPS cores, whose source the C writer refuses.
 
 o32 code on the 64-bit registers saves the return address and the
 callee-saved registers with word stores and restores them with

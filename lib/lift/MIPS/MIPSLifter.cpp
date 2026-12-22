@@ -64,6 +64,9 @@ bool MIPSLifter::hasDelaySlot(uint32_t Word) {
     const unsigned RS = (Word >> 21) & 31;
     return RS == 8 || RS == 11 || RS == 15 || RS >= 24;
   }
+  // The branches on coprocessor 0's and 2's conditions, as on COP1's.
+  if (Opcode == mips::major::COP0 || Opcode == mips::r5900::COP2)
+    return ((Word >> 21) & 31) == 8;
   return (Opcode >= mips::major::J && Opcode <= mips::major::BGTZ) ||
          (Opcode >= mips::major::BEQL && Opcode <= mips::major::BGTZL);
 }
@@ -149,10 +152,11 @@ MIPSLifter::encoding(const cs_insn &Instruction) const {
     return HistoricalISA ? std::nullopt : mips16Encoding(Instruction);
   uint32_t Word = word(Instruction);
   // The R5900 has its own instruction set, a subset of MIPS IV with the
-  // Emotion Engine's instructions, which have no delay slots.
+  // Emotion Engine's instructions, of which only the branches on
+  // coprocessor 0's and 2's conditions have delay slots.
   if (R5900) {
     if (mips::r5900OwnMnemonic(Word))
-      return Encoding{Word, 0};
+      return Encoding{Word, hasDelaySlot(Word) ? 4u : 0u};
     if (!mips::r5900StandardInstructionAvailable(Word))
       return std::nullopt;
   }
@@ -757,6 +761,9 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
 bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
   if (R5900 && mips::r5900OwnMnemonic(Code.Word))
     return liftR5900(S, Code.Word);
+  // The R5900 prefetches as MIPS IV does.
+  if (R5900 && Code.Word >> 26 == mips::r5900::PREF)
+    return liftSystem(S, Code.Word);
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {
@@ -967,6 +974,13 @@ LowDelaySlot MIPSLifter::liftControl(const cs_insn &Head, const cs_insn *Slot,
                                  Condition, Test, 1)
                       : Test;
       }
+    } else if (Opcode == mips::major::COP0 || Opcode == mips::r5900::COP2) {
+      // A branch on coprocessor 0's or 2's condition tests state no source
+      // the lifter follows defines: on the R5900, the DMA controller's and
+      // the vector unit's.
+      throw UnliftedInstruction(
+          Head.address, Head.mnemonic,
+          "MIPS branch on a coprocessor 0 or 2 condition is not modeled");
     } else if (Opcode == mips::major::REGIMM) {
       Link = RT >= 16 ? 31 : 0;
       if (Link && RS == 31)

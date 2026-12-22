@@ -42,6 +42,116 @@ constexpr std::array<mips_reg, 32> GPR = {
 #define NEVERD_MIPS_GPR(Name, Index, O32, N64, Reg) Reg,
 #include "neverd/lift/MIPS/MIPSRegisters.def"
 };
+
+/// Appends the text of the vector unit's macro instruction \p Word of
+/// \p Form: its destination mask joins the mnemonic, a broadcast or
+/// selected component the register it is taken from.
+void vu0Text(uint32_t Word, mips::r5900::VU0Form Form, char *Mnemonic,
+             size_t MnemonicBytes, char *Ops, size_t N) {
+  using F = mips::r5900::VU0Form;
+  constexpr char Component[4] = {'x', 'y', 'z', 'w'};
+  const unsigned Dest = Word >> 21 & 15, FT = Word >> 16 & 31,
+                 FS = Word >> 11 & 31, FD = Word >> 6 & 31;
+  const bool Masked =
+      Form != F::Integer && Form != F::IntegerAdd && Form != F::Call &&
+      Form != F::CallRegister && Form != F::Fixed && Form != F::Divide &&
+      Form != F::Root && Form != F::ToInteger && Form != F::RandomWrite;
+  if (Masked) {
+    size_t At = std::strlen(Mnemonic);
+    if (At + 6 <= MnemonicBytes) {
+      Mnemonic[At++] = '.';
+      for (unsigned I = 0; I < 4; ++I)
+        if (Dest >> (3 - I) & 1)
+          Mnemonic[At++] = Component[I];
+      Mnemonic[At] = 0;
+    }
+  }
+  const char Bc = Component[Word & 3], Fsf = Component[Dest & 3],
+             Ftf = Component[Dest >> 2];
+  switch (Form) {
+  case F::Three:
+  case F::Outer:
+    std::snprintf(Ops, N, "$vf%u, $vf%u, $vf%u", FD, FS, FT);
+    break;
+  case F::Broadcast:
+    std::snprintf(Ops, N, "$vf%u, $vf%u, $vf%u%c", FD, FS, FT, Bc);
+    break;
+  case F::Quotient:
+  case F::Immediate:
+    std::snprintf(Ops, N, "$vf%u, $vf%u, $%c", FD, FS,
+                  Form == F::Quotient ? 'Q' : 'I');
+    break;
+  case F::Accumulate:
+  case F::AccOuter:
+    std::snprintf(Ops, N, "$ACC, $vf%u, $vf%u", FS, FT);
+    break;
+  case F::AccBroadcast:
+    std::snprintf(Ops, N, "$ACC, $vf%u, $vf%u%c", FS, FT, Bc);
+    break;
+  case F::AccQuotient:
+  case F::AccImmediate:
+    std::snprintf(Ops, N, "$ACC, $vf%u, $%c", FS,
+                  Form == F::AccQuotient ? 'Q' : 'I');
+    break;
+  case F::Unary:
+    std::snprintf(Ops, N, "$vf%u, $vf%u", FT, FS);
+    break;
+  case F::Clip:
+    std::snprintf(Ops, N, "$vf%u, $vf%uw", FS, FT);
+    break;
+  case F::Integer:
+    std::snprintf(Ops, N, "$vi%u, $vi%u, $vi%u", FD, FS, FT);
+    break;
+  case F::IntegerAdd:
+    std::snprintf(Ops, N, "$vi%u, $vi%u, %d", FT, FS,
+                  int(llvm::SignExtend32<5>(FD)));
+    break;
+  case F::Call:
+    std::snprintf(Ops, N, "0x%x", (Word >> 6 & 0x7fff) * 8);
+    break;
+  case F::CallRegister:
+    std::snprintf(Ops, N, "$vi%u", FS);
+    break;
+  case F::Divide:
+    std::snprintf(Ops, N, "$Q, $vf%u%c, $vf%u%c", FS, Fsf, FT, Ftf);
+    break;
+  case F::Root:
+    std::snprintf(Ops, N, "$Q, $vf%u%c", FT, Ftf);
+    break;
+  case F::ToInteger:
+    std::snprintf(Ops, N, "$vi%u, $vf%u%c", FT, FS, Fsf);
+    break;
+  case F::FromInteger:
+    std::snprintf(Ops, N, "$vf%u, $vi%u", FT, FS);
+    break;
+  case F::IntegerLoad:
+  case F::IntegerStore:
+    std::snprintf(Ops, N, "$vi%u, ($vi%u)", FT, FS);
+    break;
+  case F::LoadIncrement:
+    std::snprintf(Ops, N, "$vf%u, ($vi%u++)", FT, FS);
+    break;
+  case F::StoreIncrement:
+    std::snprintf(Ops, N, "$vf%u, ($vi%u++)", FS, FT);
+    break;
+  case F::LoadDecrement:
+    std::snprintf(Ops, N, "$vf%u, (--$vi%u)", FT, FS);
+    break;
+  case F::StoreDecrement:
+    std::snprintf(Ops, N, "$vf%u, (--$vi%u)", FS, FT);
+    break;
+  case F::RandomRead:
+    std::snprintf(Ops, N, "$vf%u, $R", FT);
+    break;
+  case F::RandomWrite:
+    std::snprintf(Ops, N, "$R, $vf%u%c", FS, Fsf);
+    break;
+  case F::Fixed:
+  case F::None:
+    Ops[0] = 0;
+    break;
+  }
+}
 } // namespace
 
 bool Decoder::decodeR5900(const uint8_t *Bytes, uint32_t Word, const char *Name,
@@ -66,6 +176,22 @@ bool Decoder::decodeR5900(const uint8_t *Bytes, uint32_t Word, const char *Name,
     if (Op == mips::r5900::LQ || Op == mips::r5900::SQ)
       std::snprintf(Ops, N, "$%s, %d($%s)", Reg(RT), int(int16_t(Word)),
                     Reg(RS));
+    else if (Op == mips::r5900::LQC2 || Op == mips::r5900::SQC2)
+      std::snprintf(Ops, N, "$vf%u, %d($%s)", RT, int(int16_t(Word)), Reg(RS));
+    else if ((Op == mips::r5900::COP0 || Op == mips::r5900::COP2) && RS == 8) {
+      uint64_t Target = Addr + 4 + (uint64_t(int64_t(int16_t(Word))) << 2);
+      if (hasMIPS32BitAddressIn64BitGPR(TargetArch))
+        Target = uint32_t(Target);
+      std::snprintf(Ops, N, "0x%" PRIx64, Target);
+    } else if (Op == mips::r5900::COP2 && (Word >> 25 & 1))
+      vu0Text(Word, mips::r5900::r5900VU0Form(Word), InsnBuf->mnemonic,
+              sizeof(InsnBuf->mnemonic), Ops, N);
+    else if (Op == mips::r5900::COP2)
+      std::snprintf(Ops, N, "$%s, $%s%u", Reg(RT), RS & 1 ? "vf" : "vi", RD);
+    else if (Op == mips::r5900::COP0 && RD == 25)
+      std::snprintf(Ops, N, "$%s, %u", Reg(RT), (Word >> 1) & 31);
+    else if (Op == mips::r5900::COP0 && RD == 24)
+      std::snprintf(Ops, N, "$%s", Reg(RT));
     else if (Op == mips::r5900::REGIMM)
       std::snprintf(Ops, N, "$%s, %u", Reg(RS), Word & 0xffff);
     else if (Op == mips::r5900::COP1)

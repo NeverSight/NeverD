@@ -8,10 +8,11 @@
 /// and multiply-add that also write a GPR, the second multiply/divide
 /// pipeline with its own HI and LO, the 128-bit loads and stores, and the
 /// multimedia instructions whose lanes QEMU's TX79 translator defines, with
-/// the additions symmetric to its subtractions. The
+/// the additions symmetric to its subtractions, and SYNC.P. The
 /// processor's registers are 128 bits wide; the GPRs hold their low halves
 /// and mipsreg::upper their high halves, which instructions of MIPS I-IV
-/// leave as they were. Its other instructions are refused by name.
+/// leave as they were. Its other instructions, the vector unit's included,
+/// are refused by name.
 //===----------------------------------------------------------------------===//
 
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
@@ -144,6 +145,12 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
     // MULT and MULTU that name rd also write it, with LO.
     if ((Fn == 24 || Fn == 25) && RD && !SA)
       return Multiply(false, Fn == 24, false);
+    // SYNC.P waits for the instructions before it to complete: SYNC's
+    // encoding with its type 16, which orders memory as every SYNC does.
+    if (Fn == 15) {
+      S.emitIntrinsic(Intrinsic::MIPSSync, {}, {NdVar::cst(SA, 1)});
+      return true;
+    }
     return false;
   case MMI:
     switch (Fn) {
