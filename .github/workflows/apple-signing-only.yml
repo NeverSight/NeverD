@@ -1,4 +1,4 @@
-name: Apple signing only - standalone smoke
+name: Apple signing only - Intel runner smoke
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   sign-hello:
     if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'push' }}
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 12
     steps:
       - name: Verify credentials using a harmless standalone executable
@@ -68,7 +68,8 @@ jobs:
           echo "::add-mask::$identity"
           echo 'Certificate and private key import: PASS'
           printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("Hello, signing smoke test!"); return 0; }' > "$tmp/hello.c"
-          xcrun clang -arch arm64 -o "$tmp/hello" "$tmp/hello.c"
+          [[ "$(uname -m)" == x86_64 ]]
+          xcrun clang -arch x86_64 -o "$tmp/hello" "$tmp/hello.c"
           echo 'Standalone program compiled: PASS'
           codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello"
           echo 'Developer ID signature applied: PASS'
@@ -76,4 +77,8 @@ jobs:
           echo 'Strict signature verification: PASS'
           "$tmp/hello"
           echo 'Developer ID signing and local verification: PASS'
+          xcrun clang -arch arm64 -o "$tmp/hello-arm64" "$tmp/hello.c"
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello-arm64"
+          codesign --verify --strict "$tmp/hello-arm64"
+          echo 'ARM64 Mach-O signing and strict verification: PASS'
           echo 'Signing-only check complete. Notarization was not requested; no artifacts or product release created.'
