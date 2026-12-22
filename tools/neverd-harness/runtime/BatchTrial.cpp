@@ -10,6 +10,7 @@
 #include "ExpertBatch.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QPointer>
 #include <QTimer>
 #include <QtConcurrentRun>
@@ -88,6 +89,22 @@ private:
     });
   }
 
+  // Only an opt-in item requires a structured receipt. Preserve free-form
+  // stdout for existing checkers and the actual diagnostic on nonzero exits.
+  void verifyCounts(QJsonObject &result) const {
+    if (Trial.Checks.isEmpty())
+      return;
+    const auto output = result.value("stdout").toString().toUtf8();
+    const auto counts = QJsonDocument::fromJson(output).object();
+    if (!result.value("truncated").toBool() && counts == Trial.Checks)
+      return;
+    result["exit_code"] = 1;
+    result["stderr"] =
+        "Incomplete check counts. Expected checker JSON: " +
+        QString::fromUtf8(
+            QJsonDocument(Trial.Checks).toJson(QJsonDocument::Compact));
+  }
+
   void command(const QJsonArray &argv, bool checking) {
     Stop = builtin::runCommand(
         this, Plan.ProjectRoot, argv, Trial.TimeoutMs,
@@ -110,6 +127,8 @@ private:
                         result["missing_output"] = true;
                         result["exit_code"] = 1;
                         result["stderr"] = "The runner produced no files.";
+                      } else if (success) {
+                        verifyCounts(result);
                       }
                       result["files_sha256"] = files.Digest;
                       result["files"] = files.Files;

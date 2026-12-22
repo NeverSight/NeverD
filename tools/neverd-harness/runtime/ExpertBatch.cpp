@@ -239,6 +239,7 @@ BatchTrial ExpertBatch::trial(qsizetype index, const QString &output,
           ChainHash,
           output,
           proposal,
+          Plan.Items[index].Checks,
           Limits.TimeoutMs};
 }
 
@@ -569,6 +570,8 @@ QJsonObject ExpertBatch::report() const {
       row["last_failure"] = item.Failure;
     if (!item.OutputHash.isEmpty())
       row["files_sha256"] = item.OutputHash;
+    if (item.Passed && !Plan.Items[i].Checks.isEmpty())
+      row["checks"] = Plan.Items[i].Checks;
     items.append(row);
   }
   auto result = Owner.LastBatch;

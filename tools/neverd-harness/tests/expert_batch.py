@@ -20,7 +20,7 @@ def install(w):
     shutil.copytree(EXAMPLE, w.book, dirs_exist_ok=True)
 
 
-def run(w, manifest="batch.json", *options, code=0):
+def run(w, manifest="batch.json", *options, code=0, timeout=45):
     process = subprocess.run(
         [
             w.cli,
@@ -35,7 +35,7 @@ def run(w, manifest="batch.json", *options, code=0):
         ],
         text=True,
         capture_output=True,
-        timeout=45,
+        timeout=timeout,
     )
     assert process.returncode == code, (
         process.returncode,
@@ -85,6 +85,96 @@ def no_repairs(w, server):
     assert (out / "already-good/quantity.bin").read_bytes() == b"\x03\0\0\0"
     assert path_json(rules / "widths.json") == path_json(w.book / "seed/widths.json")
     assert not server.requests and not list(w.book.rglob("subagent-*.json"))
+
+
+def required_checks(w, server):
+    # An exit-zero checker still has to cover *both* declared checks.
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    batch = path_json(path)
+    counts = {"types": 1, "machine": 32}
+    write(path, dict(batch, items=[dict(batch["items"][2], checks=counts)]))
+    checker = w.book / "accept.py"
+    checker.write_text(
+        """import json, sys
+from pathlib import Path
+width = len((Path(sys.argv[2]) / "row.csv").read_text().splitlines()[1].split(",")[0])
+print(json.dumps({"types": 1} if width == 2 else {"types": 1, "machine": 27 + width}))
+""",
+        encoding="utf-8",
+    )
+    prompts = []
+
+    def respond(body):
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Done.")
+        prompts.append(last_user(body))
+        assert "check counts" in prompts[-1] and "machine" in prompts[-1]
+        if len(prompts) == 1:
+            return submit("short", field="width", value=4)
+        assert "short" in str(body["messages"]) and "31" in prompts[-1]
+        return submit("complete", field="width", value=5)
+
+    server.respond = respond
+    result = run(w, "batch.json", "--attempts", "2")
+    assert result["accepted"] and result["updated"] and result["round"] == 2
+    assert len(prompts) == result["attempts"] == 2
+    assert result["items"][0]["checks"] == counts
+    log = Path(result["report"]).parent
+    assert "checks" not in path_json(log / "scan-1.json")["items"][0]
+    assert path_json(log / "scan-2.json")["items"][0]["checks"] == counts
+
+    # A silent or malformed checker must not move the current pointer.
+    current = w.book / "delivery/current.json"
+    before = current.read_bytes()
+    server.respond = (
+        lambda b: chat("Done")
+        if b["messages"][-1]["role"] == "tool"
+        else submit("no_evidence", field="width", value=5)
+    )
+    for line in [
+        "",
+        "OK",
+        '{"types":1,"machine":0}',
+        '{"types":1,"machine":33}',
+        '{"types":1,"machine":32,"extra":1}',
+        # A valid JSON prefix plus enough whitespace to truncate the
+        # captured stream must not count as a complete receipt.
+        json.dumps(counts) + " " * (128 * 1024),
+    ]:
+        checker.write_text(f"print({line!r})\n", encoding="utf-8")
+        failed = run(w, "batch.json", "--attempts", "1", code=1)
+        assert not failed["accepted"] and failed["status"] == "exhausted"
+        assert "checks" not in failed["items"][0]
+        assert before == current.read_bytes()
+
+    # Only the trial covers both checks. A bad merge must lose the trial's
+    # receipt on replay, not reuse it to replace the previous release.
+    checker.write_text(
+        """import json, sys
+from pathlib import Path
+code = (Path(sys.argv[2]) / "row.csv").read_text().splitlines()[1].split(",")[0]
+print(json.dumps({"types": 1, "machine": 32 if len(code) == 6 else 31}))
+""",
+        encoding="utf-8",
+    )
+    updater = w.book / "update.py"
+    updater.write_text(
+        updater.read_text(encoding="utf-8")
+        + '\ndest = pending / "widths.json"\n'
+        + "dest.write_text(json.dumps(dict(json.loads(dest.read_text()), south=7)))\n",
+        encoding="utf-8",
+    )
+    server.respond = (
+        lambda b: chat("Done")
+        if b["messages"][-1]["role"] == "tool"
+        else submit("trial_only", field="width", value=6)
+    )
+    bad_merge = run(w, "batch.json", "--attempts", "1", code=1)
+    assert bad_merge["round"] == 2 and bad_merge["status"] == "exhausted"
+    assert not bad_merge["updated"] and "checks" not in bad_merge["items"][0]
+    assert current.read_bytes() == before
 
 
 def submit(name, **values):
@@ -423,6 +513,19 @@ def invalid(w, server):
     ):
         write(path, dict(good, **bad))
         assert not w.invoke("previewBatch", "batch.json"), bad
+    for checks in (
+        None,
+        [],
+        {},
+        {"a": 0},
+        {"a": -1},
+        {"a": 1.5},
+        {"a": True},
+        {"a": "1"},
+        {"bad/name": 1},
+    ):
+        write(path, dict(good, items=[dict(good["items"][0], checks=checks)]))
+        assert not w.invoke("previewBatch", "batch.json"), checks
     write(path, dict(good, name="changed"))
     assert not w.invoke("startBatch", False, spec)
     write(path, good)
@@ -884,6 +987,7 @@ def main():
         try:
             for case in (
                 no_repairs,
+                required_checks,
                 repaired,
                 regressions,
                 failed_promotion,

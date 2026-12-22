@@ -2274,6 +2274,24 @@ within the batch and, like the pipeline name, follow the named-worker rules.
 Keep the same pipeline, item ID, conversation and expert name for rework.
 Use a distinct name for a different assignment.
 
+**Required check counts (optional).** An item can declare, for example,
+`"checks":{"types":4,"machine":128}`. Use a nonempty object, named-worker
+style keys and positive integer counts. For this item only, an exit-zero
+checker must print exactly the corresponding JSON object to stdout (key
+order is immaterial). A missing, truncated, malformed, partial or different
+receipt fails the check. Keep diagnostics on stderr. This applies equally
+to the initial scan, each attempt and the full replay. Passing items record
+`checks` in the scan and final receipt. Other items retain free-form stdout.
+Counts detect missing work; the approved checker must still perform the
+checks and reject a mismatch itself. Neither a runner nor a proposal can
+supply the receipt.
+
+The [Fast acceptance project](examples/fast-acceptance/README.md) exercises
+this contract on compiler-built inputs. It checks type boundaries and
+compares actual target instructions against recompiled Fast output in
+separate emulators. It does not require the desktop or change the default
+entry point.
+
 **Script contract.** Use Python 3 `.py` scripts (run with `-I -B`) or
 executable text scripts with a shebang. Arguments are separate absolute
 paths, not interpolated shell strings.

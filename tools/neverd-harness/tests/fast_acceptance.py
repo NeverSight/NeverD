@@ -1,0 +1,344 @@
+"""Opt-in Fast integration checks: see examples/fast-acceptance/README.md."""
+
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "examples" / "fast-acceptance")
+)
+sys.path.insert(1, str(Path(__file__).resolve().parent))
+import expert_batch as batch
+import prepare
+import contract
+import checker
+import machine
+import probes
+
+
+class FastAcceptance(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        scratch = tempfile.TemporaryDirectory(prefix="nd-accept-test-")
+        cls.addClassCleanup(scratch.cleanup)
+        cls.project = Path(scratch.name)
+        cls.tools = {
+            "nd": prepare.executable(os.environ.get("NEVERD_BIN", "neverd")),
+            "guest": prepare.executable(
+                os.environ.get("NEVERD_HARNESS_PYTHON", "neverd-harness-python")
+            ),
+            "cc": prepare.executable(os.environ.get("CC", "clang")),
+            "ld": prepare.executable("ld.lld"),
+        }
+        prepare.install(cls.project, cls.tools)
+        cls.reference = Path(prepare.fast.__file__).read_text()
+        cls.chain = cls.project / "seed"
+        cls.chain.mkdir()
+        (cls.chain / contract.SCRIPT).write_text(cls.reference)
+        cls.cases = {}
+        for item, families in (
+            ("word-copies", ("warehouse", "stocktake")),
+            ("call-slots", ("packing",)),
+        ):
+            source = cls.project / item
+            source.mkdir()
+            images = [
+                prepare.image((cls.tools, source, family, arch, "O1", 55 + n))
+                for family in families
+                for n, arch in enumerate(machine.TARGETS)
+            ]
+            job = dict(
+                item=item,
+                images=images,
+                initial=contract.function(cls.reference, contract.ITEMS[item]),
+            )
+            contract.save(source / "job.json", job)
+            out = source.with_name("clean-" + item)
+            out.mkdir()
+            cls.invoke("runner", source, cls.chain, out)
+            cls.cases[item] = (source, out, job)
+
+    @classmethod
+    def invoke(cls, module, *paths, success=True):
+        proc = subprocess.run(
+            [sys.executable, "-I", "-B", cls.project / (module + ".py"), *paths],
+            cwd=cls.project,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        if (proc.returncode == 0) != success:
+            raise AssertionError(
+                f"{module} exit {proc.returncode}: {proc.stderr[:500]}"
+            )
+        return proc.stdout if success else proc.stderr
+
+    def test_all_targets_and_typed_probes(self):
+        for item, (source, out, job) in self.cases.items():
+            counts = json.loads(self.invoke("checker", source, out))
+            expected = sum(len(d["entries"]) for d in job["images"])
+            self.assertEqual(counts["functions"], expected)
+            self.assertEqual(counts["machine"], expected * machine.TRIALS)
+            self.assertEqual(counts["listings"], 10 * len(job["images"]))
+            if item == "word-copies":
+                self.assertEqual(
+                    counts["types"],
+                    len(job["images"])
+                    + len(probes.BOUNDARY)
+                    + len(probes.COPIES)
+                    + len(probes.SNIPPETS),
+                )
+            else:
+                self.assertEqual(counts["abi"], 10)
+
+    def test_loop_preserves_record_pointer_in_word(self):
+        source, out, job = self.cases["word-copies"]
+        rows = [d for d in job["images"] if d["id"].startswith("stocktake-")]
+        self.assertEqual({r["arch"] for r in rows}, set(machine.TARGETS))
+        for img in rows:
+            with self.subTest(arch=img["arch"]):
+                tag = img["id"]
+                c = (out / (tag + ".c")).read_text()
+                # Keep the actual machine-specific registers, remove only the
+                # conversion in the copy that survives a call inside the loop.
+                changed, n = re.subn(
+                    r"^(\s*\w+ = )\(word_t\)(\w+;)$", r"\1\2", c, flags=re.M
+                )
+                self.assertGreater(n, 0)
+                with self.assertRaisesRegex(machine.Rejected, "pointer to integer"):
+                    machine.compare(
+                        self.tools,
+                        source / (tag + ".elf"),
+                        changed,
+                        img["arch"],
+                        img["entries"],
+                        img["seed"],
+                    )
+
+    def test_single_listing_uses_link_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = machine.build(
+                self.tools,
+                "unsigned long add(unsigned long x) {return x + 1;}\n"
+                "unsigned long sub(unsigned long x) {return x - 1;}\n"
+                "unsigned long deliver(unsigned long x) {return x * 3;}\n",
+                root,
+                "x86_64",
+                "deliver",
+                "O1",
+            )
+            functions = machine.Fixture(image, "x86_64").functions
+            entries = sorted(functions)
+            self.assertNotEqual(functions[entries[0]], "deliver")
+
+            def render(name):
+                args = ["--func", name] if name else []
+                machine.command(
+                    [
+                        self.tools["nd"],
+                        "fast-decompile",
+                        image.name,
+                        *args,
+                        "-o",
+                        "listing.c",
+                    ],
+                    root,
+                )
+                return (root / "listing.c").read_text()
+
+            full = render("")
+            self.assertEqual(
+                checker.listing_checks(image, full, render("deliver"), entries), 10
+            )
+            with self.assertRaises(machine.Rejected):
+                checker.listing_checks(
+                    image, full, render(functions[entries[0]]), entries
+                )
+
+    def test_reject_type_guess_in_trial(self):
+        source, _, job = self.cases["word-copies"]
+        code = job["initial"].replace(
+            "kind or dest in words", 'kind or dest in words or dest.startswith("v")'
+        )
+        bad = self.project / "guessed.json"
+        contract.save(bad, {"source": code})
+        folder = self.project / "guessed"
+        folder.mkdir()
+        self.invoke("runner", source, self.chain, folder, bad)
+        self.assertIn(
+            "types pointer v1", self.invoke("checker", source, folder, success=False)
+        )
+
+    def test_negative_type_control_requires_the_right_error(self):
+        label = "float negative"
+        for code in ["double d = 1;", "this is not C;"]:
+            with self.assertRaisesRegex(machine.Rejected, "must remain a type error"):
+                checker.typecheck(self.tools["cc"], label, code, invalid_float=True)
+
+    def test_real_call_width_trial(self):
+        source, _, job = self.cases["call-slots"]
+        code = job["initial"].replace(
+            'placed.append(" (uint64_t)(%s)"',
+            'placed.append(" (uint32_t)(uintptr_t)(%s)"',
+        )
+        bad = self.project / "narrow.json"
+        contract.save(bad, {"source": code})
+        folder = self.project / "narrowed"
+        folder.mkdir()
+        self.invoke("runner", source, self.chain, folder, bad)
+        result = contract.load(folder / "results.json")
+        self.assertTrue(all(row["status"] == 0 for row in result["images"].values()))
+        message = self.invoke("checker", source, folder, success=False)
+        self.assertIn("machine x86_64 combine", message)
+        self.assertIn("return expected=", message)
+
+    def test_cli_retries_machine_failure_before_publication(self):
+        # A deterministic protocol replay, not a model. All conversions,
+        # checker invocations, batch state transitions and writes are real.
+        cli = prepare.executable(os.environ.get("NEVERD_HARNESS", "neverd-harness"))
+        with ThreadingHTTPServer(("127.0.0.1", 0), batch.BatchModel) as server:
+            w = batch.Workspace(cli, server, self.project / "cli")
+            server.errors, server.requests = [], []
+            try:
+                w.create(dict(model="fixture", maxAgents=3, maxDepth=1))
+            finally:
+                w.close()
+            prepare.install(w.book, self.tools)
+            base = contract.Script(self.reference, self.reference)
+            correct = base.code["place_arguments"]
+            narrow = correct.replace(
+                'placed.append(" (uint64_t)(%s)"',
+                'placed.append(" (uint32_t)(uintptr_t)(%s)"',
+            )
+            base.change("call-slots", {"source": narrow})
+            (w.book / "seed").mkdir()
+            (w.book / "seed" / contract.SCRIPT).write_text(base.text())
+            prepare.make_batch(
+                w.book,
+                "batch.json",
+                {"call-slots": ("packing",)},
+                self.tools,
+                base,
+                719,
+            )
+            failed = narrow.replace("(uint32_t)", "(uint64_t)(uint32_t)")
+            prompts = []
+
+            def respond(body):
+                self.assertFalse((w.book / "delivery/current.json").exists())
+                if body["messages"][-1]["role"] == "tool":
+                    return batch.chat("Done.")
+                prompts.append(batch.last_user(body))
+                self.assertIn("machine x86_64 combine", prompts[-1])
+                self.assertIn("return expected=", prompts[-1])
+                if len(prompts) == 1:
+                    return batch.submit("still_narrow", source=failed)
+                self.assertIn("still_narrow", str(body["messages"]))
+                return batch.submit("full_width", source=correct)
+
+            server.respond = respond
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                result = batch.run(
+                    w,
+                    "batch.json",
+                    "--attempts",
+                    "2",
+                    "--check-timeout-ms",
+                    "90000",
+                    timeout=240,
+                )
+            finally:
+                server.shutdown()
+                thread.join()
+            self.assertFalse(server.errors)
+            self.assertEqual(len(prompts), 2)
+            self.assertEqual(len(list(w.book.rglob("subagent-*.json"))), 1)
+            self.assertTrue(result["accepted"] and result["updated"])
+            self.assertEqual(result["initial_passed"], 0)
+            self.assertEqual(result["round"], 2)
+            self.assertEqual(result["items"][0]["attempts"], 2)
+            self.assertEqual(
+                result["items"][0]["checks"]["machine"], 6 * 4 * machine.TRIALS
+            )
+            _, chain, _ = batch.contents(w)
+            self.assertEqual((chain / contract.SCRIPT).read_text(), self.reference)
+
+    def test_write_and_completion_are_required(self):
+        source, out, job = self.cases["call-slots"]
+        for img in job["images"]:
+            tag = img["id"]
+            c = (out / (tag + ".c")).read_text()
+            moved, substitutions = re.subn(r"\+ 8\) = v2;", "+ 16) = v2;", c)
+            self.assertEqual(substitutions, 1)
+            with (
+                self.subTest(arch=img["arch"]),
+                self.assertRaisesRegex(machine.Rejected, r"memory\["),
+            ):
+                machine.compare(
+                    self.tools,
+                    source / (tag + ".elf"),
+                    moved,
+                    img["arch"],
+                    img["entries"],
+                    img["seed"],
+                )
+        img = job["images"][0]
+        tag = img["id"]
+        c = (out / (tag + ".c")).read_text()
+        for statement, issue in [
+            ("return 0;", "execution fault"),
+            ("for (volatile unsigned i = 0;; ++i) {}", "did not return"),
+        ]:
+            changed, n = re.subn(r"return RETV\([^\n]+;", statement, c, count=1)
+            self.assertEqual(n, 1)
+            with self.assertRaisesRegex(machine.Rejected, issue):
+                machine.compare(
+                    self.tools,
+                    source / (tag + ".elf"),
+                    changed,
+                    img["arch"],
+                    img["entries"],
+                    img["seed"],
+                )
+
+    def test_proposal_scope_and_coverage(self):
+        source, out, job = self.cases["call-slots"]
+        script = contract.Script(self.reference, self.reference)
+        for proposal in [
+            {"pass": True},
+            {"source": job["initial"]},
+            {"source": "import os\n" + job["initial"]},
+            {
+                "source": 'def place_arguments(body, takes, machine, registers=None):\n    return open("file")'
+            },
+        ]:
+            with self.assertRaises(machine.Rejected):
+                script.change("call-slots", proposal)
+        with self.assertRaisesRegex(machine.Rejected, "outside"):
+            contract.Script(self.reference, self.reference + "\n# unapproved\n")
+        img = job["images"][0]
+        image = source / (img["id"] + ".elf")
+        text = (out / (img["id"] + ".c")).read_text()
+        with self.assertRaisesRegex(machine.Rejected, "coverage"):
+            machine.compare(
+                self.tools, image, text, img["arch"], img["entries"][:-1], 0
+            )
+        with self.assertRaisesRegex(machine.Rejected, "ABI"):
+            machine.Fixture(image, "aarch64")
+        with self.assertRaises(machine.Rejected):
+            probes.same_calls("CALLN_(0x1ULL, x)", "CALLN_(0x1ULL, f(x))", prepare.fast)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

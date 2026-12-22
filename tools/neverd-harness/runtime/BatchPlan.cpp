@@ -211,7 +211,7 @@ bool BatchPlan::load(const Project &project, const QString &file,
   QSet<QString> ids, names;
   for (const auto entry : root["items"].toArray()) {
     const auto item = entry.toObject();
-    if (!allowedKeys(item, {"id", "input", "expert"}, error))
+    if (!allowedKeys(item, {"id", "input", "expert", "checks"}, error))
       return false;
     const auto id = item["id"].toString();
     const auto name =
@@ -227,7 +227,13 @@ bool BatchPlan::load(const Project &project, const QString &file,
       return false;
     if (under(input, Publish) || under(Publish, input))
       return fail(error, "A batch input cannot overlap the release directory.");
-    Items.append({id, input, name});
+    const auto checks = item["checks"].toObject();
+    if (item.contains("checks") && checks.isEmpty())
+      return fail(error, "Expected a nonempty object of check counts.");
+    for (auto it = checks.begin(); it != checks.end(); ++it)
+      if (!ProjectStore::validSubagentName(it.key()) || it.value().toInt() <= 0)
+        return fail(error, "Use named, positive integer check counts.");
+    Items.append({id, input, name, checks});
   }
   Current = QDir(Publish).filePath("current.json");
   if (!pointer(*this, Previous, PointerDigest, error))

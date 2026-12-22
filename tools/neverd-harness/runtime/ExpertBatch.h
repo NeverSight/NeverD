@@ -30,6 +30,7 @@ class ResearchRuntime;
 // rejects any change to the files across the read-only verification step.
 struct BatchTrial {
   QString Input, InputHash, Toolchain, ChainHash, Output, Proposal;
+  QJsonObject Checks;
   int TimeoutMs = 0;
   builtin::Cancel run(QObject *owner, const BatchPlan &plan,
                       builtin::Done done);
