@@ -18,7 +18,6 @@ CMAKE_HELPERS = ROOT / "cmake" / "AddNeverD.cmake"
 CLANG_FORMAT_CONFIG = ROOT / ".clang-format"
 EXAMPLE_PLUGIN_CMAKE = ROOT / "plugins" / "example" / "CMakeLists.txt"
 EXAMPLE_PLUGIN_SOURCE = ROOT / "plugins" / "example" / "example_plugin.c"
-SDK_CMAKE = ROOT / "lib" / "sdk" / "CMakeLists.txt"
 SEMANTIC_CMAKE = ROOT / "unittests" / "semantic" / "CMakeLists.txt"
 SEMANTIC_PLUGIN_CMAKE = ROOT / "plugins" / "example" / "semantic" / "CMakeLists.txt"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -365,6 +364,16 @@ find() { return 0; }
                     self.assertEqual(props["TIMEOUT"], previous.get(name, 30))
                 self.assertFalse(props.get("RUN_SERIAL", False))
 
+    def assert_link_configuration(self, root: Path):
+        result = subprocess.run(
+            ["cmake", "-S", str(root), "-B", str(root / "build"),
+             *CONFIGURE_ONLY_OPTIONS],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_med_ir_exports_source_abi_and_objc_dependencies(self):
         with tempfile.TemporaryDirectory(prefix="neverd-med-ir-link-") as directory:
             root = Path(directory)
@@ -384,14 +393,7 @@ find() { return 0; }
                 'endforeach()\n',
                 encoding="utf-8",
             )
-            result = subprocess.run(
-                ["cmake", "-S", str(root), "-B", str(root / "build"),
-                 *CONFIGURE_ONLY_OPTIONS],
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assert_link_configuration(root)
 
     def test_loader_exports_its_source_abi_component_dependency(self):
         with tempfile.TemporaryDirectory(prefix="neverd-loader-link-") as directory:
@@ -410,14 +412,7 @@ find() { return 0; }
                 'endif()\n',
                 encoding="utf-8",
             )
-            result = subprocess.run(
-                ["cmake", "-S", str(root), "-B", str(root / "build"),
-                 *CONFIGURE_ONLY_OPTIONS],
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assert_link_configuration(root)
 
     def workflow_step_containing(self, source: str, needle: str) -> str:
         command_index = source.index(needle)
@@ -448,14 +443,7 @@ find() { return 0; }
                 'endforeach()\n',
                 encoding="utf-8",
             )
-            result = subprocess.run(
-                ["cmake", "-S", str(root), "-B", str(root / "build"),
-                 *CONFIGURE_ONLY_OPTIONS],
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assert_link_configuration(root)
 
     def test_llvm_style_workflow_pins_formatter_and_checks_event_diff(self):
         source = STYLE_WORKFLOW.read_text(encoding="utf-8")
@@ -1035,11 +1023,29 @@ find() { return 0; }
                 self.assertNotIn("RUNTIME_OUTPUT_DIRECTORY", source)
 
     def test_shared_plugin_runtime_links_the_platform_dynamic_loader(self):
-        source = SDK_CMAKE.read_text(encoding="utf-8")
-        marker = "target_link_libraries(neverd_shared PRIVATE\n"
-        self.assertIn(marker, source)
-        link_contract = source.split(marker, 1)[1].split(")\n", 1)[0]
-        self.assertIn("${CMAKE_DL_LIBS}", link_contract)
+        with tempfile.TemporaryDirectory(prefix="neverd-sdk-link-") as directory:
+            root = Path(directory)
+            source = textwrap.dedent(f"""\
+                cmake_minimum_required(VERSION 3.20)
+                project(SdkLoaderDependency LANGUAGES CXX)
+                add_library(capstone_static INTERFACE)
+                # Avoid fetching SQLite in this configure-only project.
+                add_library(NeverDProjectDatabase INTERFACE)
+                include("{CMAKE_HELPERS.as_posix()}")
+                # CMAKE_DL_LIBS can be empty on the host running this test.
+                set(CMAKE_DL_LIBS neverd_test_loader)
+                add_subdirectory("{(ROOT / "lib/sdk").as_posix()}" sdk)
+                get_target_property(direct neverd_shared LINK_LIBRARIES)
+                get_target_property(exported neverd_shared INTERFACE_LINK_LIBRARIES)
+                if(NOT CMAKE_DL_LIBS IN_LIST direct)
+                  message(FATAL_ERROR "neverd_shared must link CMAKE_DL_LIBS")
+                endif()
+                if(CMAKE_DL_LIBS IN_LIST exported)
+                  message(FATAL_ERROR "neverd_shared must not export CMAKE_DL_LIBS")
+                endif()
+                """)
+            (root / "CMakeLists.txt").write_text(source, encoding="utf-8")
+            self.assert_link_configuration(root)
 
     def test_native_example_documents_and_registers_its_event_handler(self):
         source = EXAMPLE_PLUGIN_SOURCE.read_text(encoding="utf-8")
