@@ -20,6 +20,8 @@ QtObject {
     readonly property FontMetrics baseMetrics: FontMetrics { font: theme.baseFont }
     readonly property int rowHeight: Math.max(34, Math.ceil(baseMetrics.height) + 12)
     readonly property int controlHeight: rowHeight + 2
+    // Menus stay compact but accommodate translated labels at large UI sizes.
+    readonly property int menuWidthLimit: Math.max(440, Math.ceil(baseMetrics.height * 19))
     // A navigation list has its own rhythm. Keep form controls, caption
     // targets and the composer independent of the list's spacing.
     readonly property int navigationHeight: Math.max(30, Math.ceil(baseMetrics.height) + 8)
@@ -87,6 +89,7 @@ QtObject {
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
+    readonly property color workbenchInk: chrome("IconLibrary")
     // Commands and headings lead; repeated directories use the quieter row ink.
     readonly property color folderInk: chrome("IconFolder")
     readonly property color folderRowInk: chrome("RowIconFolder")

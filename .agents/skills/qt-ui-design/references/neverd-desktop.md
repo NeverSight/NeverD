@@ -44,7 +44,8 @@ states").
 | `Accent` | `#007ACC` | `#007ACC` | Progress and other marks of state |
 | `TabActiveText`, `TabUnfocusedText` | `#FFFFFF`, `#C8C8C8` | `#242424`, `#494949` | Current tab in the focused pane and in another pane |
 | `TabActiveBorder` | `#6487A7` | `#587F9F` | Selected vertical tabs; high contrast uses its own top edge on every selected tab |
-| `Focus` | `#007FD4` | `#0090F1` | Keyboard focus frames |
+| `Focus` | `#007FD4` | `#0090F1` | Standard keyboard focus frames |
+| `QuietFocus` | `#9B9CA2` | `#6F7177` | Keyboard focus on compact icon tools and Quick Start actions |
 | `ListSelection`, `ListSelectionText` | `#373739`, `#FFFFFF` | `#DFE1E4`, `#292929` | Selected list, tree and table rows, including the command palette and tree indentation |
 | `ComboBoxSelection` | `#373739` | `#DFE1E4` | The candidate in a combo box popup, with `MenuSelectionText` |
 | `MenuSelection` | `#2C2D2E` | `#E8E9EA` | Highlighted menu items |
@@ -57,8 +58,8 @@ states").
 | `Input` | `#303031` | `#FFFFFF` | Resting Output command line and progress track |
 | `CommandInputActive` | `#363638` | `#FFFFFF` | Focused Output command line and search fields; use `InputBorder` for the edge |
 | `ChoiceField` | `#303031` | `#ECEDEF` | Noneditable selectors in forms |
-| `TextField` | `#1C1C1D` | `#FFFFFF` | Typing surface, unchanged under focus |
-| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#79797A` | `#C4C9CE`, `#A1A5AA`, `#797B7E` | Form edges at rest, under the pointer and on keyboard entry |
+| `TextField` | `#353536` | `#FFFFFF` | Typing surface, unchanged under focus |
+| `InputBorder`, `FieldHover`, `FieldFocus` | `#414143`, `#515154`, `#838384` | `#C4C9CE`, `#A1A5AA`, `#797B7E` | Form edges at rest, under the pointer and on keyboard entry |
 | `PlaceholderText` | `#A0A6AC` | `#656C73` | A hint in an empty field |
 | `ControlDisabled`, `ButtonPrimaryDisabled` | The button gray at 40%; the main button at 40% | The button gray at 40% inside a 4% edge; the accent at 18% | Disabled fields, standalone buttons and primary actions ("Control states") |
 
@@ -95,7 +96,7 @@ In logical pixels, which Qt scales for the screen.
 | A view's row of commands | 6 on every side, 12 between groups | `kChooserViewCommandRowMargins`, `kChooserViewCommandGroupSpacing` in `Config.h` |
 | A tab page's first row of controls | 6 below the tabs | `kTabPageControlsTop` in `ResourceLimits.h` |
 | A list's status line action | A push button's face, text only, padded 1 by 14 so it is the line's height, 6 from the line's end | `QPushButton[statusAction="true"]` in `theme.qss`; `kChooserViewStatusActionInset` in `Config.h`, a trailing space that mirrors right to left |
-| Corners | 3 for fields, push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
+| Corners | 3 for push buttons, tool buttons, check boxes, group frames and menu highlights; 6 for fields, cards and the command center; none for docks and views | `kWorkbenchStyleControlRadius` and the other radii in `Config.h`; `kTitleBarCenterRadius` |
 | Push button | Padding 4 by 14, 4 by 9 on flat commands, 4 by 4 in the inspector and comparison pair strips; a dialog's footer buttons at least 75 wide, a row of equals without icons | `theme.qss` |
 | Field | Padding 3 by 4 | `theme.qss` |
 | Check box, radio button | A 14-pixel box, 6 from its label | `theme.qss` |
@@ -128,8 +129,8 @@ In logical pixels, which Qt scales for the screen.
   mode stay away as a group; single commands disable in place
   ("Control states", "Judging a look").
 - Every state reads: hover shows on every enabled control and never on a
-  disabled one; keyboard focus draws a frame in `Focus` around the whole
-  control, and focus given by the pointer draws none; every control the style
+  disabled one; keyboard focus frames the visible face of the control,
+  and focus given by the pointer draws none; every control the style
   sheet colors has a `:disabled` rule ("Control states").
 - Command rows: commands grouped by what they act on, in the order of use, at
   their natural widths, wrapping a group whole; a command at the foot of a
@@ -557,10 +558,22 @@ and do not collapse an open report on refresh.
 
 Pair `MenuSelection` with `MenuSelectionText` in menus, submenus and
 context menus. The menu bar marks an open menu with `MenuBarSelection`.
-Only the Harness add-view menu keeps destination colors while highlighted.
-Use the same folder, navigation, list, settings, library, edit and transform
-roles on the seven glyphs. In high contrast, let selection own the foreground.
-Leave labels, disabled items, checkmarks and other menus on the menu roles.
+In Harness, the project tree's menus and the add-view menu keep their
+destination colors while highlighted. Use navigation blue for chat, list
+jade for progress, transform sand for memory, the folder role for paths
+and library cyan for a handoff to the workbench. Compare the same action in
+the sidebar, not just a palette. Leave repeated controls (back, close,
+refresh, copy and disclosure arrows) neutral. A draft, successful copy,
+pending decision or destructive action can earn color; keep the glyph or
+label meaningful without it. In high contrast the selection owns the
+foreground. Disabled items, checkmarks and other menus retain their roles.
+
+In the Harness workspace settings rail, keep each section's row icon color
+through hover, press and selection in all four themes. Change the plate and
+label instead. Check the rendered icon, not only the color assigned to its
+button. Primary and disabled controls still own their foreground.
+See [Fluent's icon families](https://fluent2.microsoft.design/iconography)
+and [VS Code's icon roles](https://code.visualstudio.com/api/references/theme-color).
 
 Review the opening command sequence as a group. Give patch edits the same
 mint as other edits, pause glyphs cyan, code blue and the change list jade.
@@ -568,7 +581,7 @@ Use `IconSet.def` tone overrides so menus, shortcut help and the palette
 agree without recoloring the folder or every transform.
 
 The command palette is a searchable list, not a menu. Use `Input` and
-`CommandInputActive` for search, not the recessed `TextField`. Its fill
+`CommandInputActive` for search, not the form `TextField`. Its fill
 should be lighter than the window in both standard themes. Keep the results
 and footer on one window surface. Inset the rounded rows and let them inherit
 `ListSelection` from the view style. The selected shortcut takes the same
@@ -698,7 +711,7 @@ rules below do, not from taste.
 
   | Palette | Typing vs choosing | Main action |
   | --- | --- | --- |
-  | Dark+ | Typing below the window tone, choices just above | Lift on hover, deepen on press |
+  | Dark+ | Typing on raised graphite, choices between the window and typing tones | Lift on hover, deepen on press |
   | Light+ | White paper for typing, a fine neutral tint for choices | Deepen on hover and again on press |
   | High contrast, dark and light | Black or white canvas; keep the arrow, distinct outlines and a visible focus edge | On black, a white primary outline stands apart from cyan secondary outlines. Change the outline on hover, the face on press. Keep 7:1 for the primary label |
   | System | Reuse the resolved palette, never a fifth set of colors | Switch schemes and contrast while the same form is open |
@@ -707,6 +720,12 @@ rules below do, not from taste.
   neutral feedback distinct from selection, high contrast needs a visible
   target even at rest. Changing a choice must not recolor the Output
   command line, progress track or selected list row.
+- In Harness `ChoiceField`, size the closed caption for its chevron but
+  size the list for the widest label, two row insets, check, gap, scroll
+  track and outer padding. Let it extend beside the trigger, within the
+  window, before wrapping. Do not force all choices onto one truncated line.
+  Check both Chinese approval choices at 1× and 2×, a long translation,
+  Arabic alignment, and keyboard navigation through a long list.
 - For a single-file path, reuse `FilePathEdit` as in Binary comparison.
   Like the [JetBrains built-in button](https://plugins.jetbrains.com/docs/intellij/built-in-button.html),
   Browse uses the trailing edge, not another column of repeated buttons.
@@ -807,11 +826,20 @@ rules below do, not from taste.
   accent tint was still blue; `#C8C8C8` in Light+ looked dull. The high
   contrast themes keep Visual Studio Code's `actionBar.toggledBackground`.
   `AppearanceTests::aToolButtonThatIsOnTakesAQuietGray` holds the rule.
+- Click a compact folder button, move the pointer away, then Tab to it.
+  A mouse click leaves no focus frame. Keyboard focus alone draws a thin
+  `QuietFocus` ring on the visible face, including when checked. Keep the
+  high-contrast focus colors and the full click target. Do not remove focus
+  or change the Tab order to hide a border.
 - Do not show commands that cannot apply yet as a block of disabled buttons.
   Hide by mode, disable by selection, as the Windows guidelines put it:
-  Binary comparison's eleven commands on a pair appear with the first
-  comparison, before which there is no function to select, and from then on
-  each disables in place. Group a row of commands by what they act on, with
+  Binary comparison starts with the two paths, formats, Settings, Compare
+  and Reopen. Center the form without changing the saved window geometry.
+  Expose cancellation while it can act or is pending. The inventory,
+  detail panes, result tools and pair commands appear with a revision, not
+  when a path is typed. A failed first load leaves the form; a cancelled
+  retry must keep the earlier result. Once visible, commands on a pair
+  disable in place. Group a row of commands by what they act on, with
   a wider gap between groups than within one, at their natural widths in a
   `FlowLayout` that wraps a group whole; a grid stretched them to its columns
   and scattered them. For a result footer, give the last item

@@ -295,6 +295,60 @@ private slots:
     }
   }
 
+  void iconToolFocusFollowsTheKeyboard_data() { addControlThemes(); }
+  void iconToolFocusFollowsTheKeyboard() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode(mode));
+    theme.apply();
+    QWidget window;
+    window.resize(200, 48);
+    QLineEdit path(&window);
+    path.setGeometry(8, 8, 142, 32);
+    QToolButton browse(&window);
+    browse.setGeometry(158, 8, 32, 32);
+    browse.setIcon(icon("open"));
+    browse.setIconSize(QSize(16, 16));
+    browse.setCheckable(true);
+    browse.setFocusPolicy(Qt::StrongFocus);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto edge = [&](const QString &state) {
+      const auto captures = qEnvironmentVariable("NEVERD_APPEARANCE_CAPTURES");
+      if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        window.grab().save(captures + '/' + QTest::currentDataTag() + state +
+                           ".png");
+      }
+      const auto image = browse.grab().toImage();
+      constexpr int face = ::neverd::limits::gui_config::kIconButtonFaceSize;
+      const QPoint left((browse.width() - face) / 2, browse.height() / 2);
+      return image.pixelColor(left * image.devicePixelRatio());
+    };
+
+    // Pointer focus must not add a ring to the selected plate.
+    path.setFocus();
+    QTest::mouseClick(&browse, Qt::LeftButton);
+    browse.setFocus(Qt::MouseFocusReason);
+    QVERIFY(browse.hasFocus() && browse.isChecked());
+    browse.setAttribute(Qt::WA_UnderMouse, false);
+    const auto clicked = edge("-click");
+    path.setFocus();
+    QTest::keyClick(&path, Qt::Key_Tab);
+    QVERIFY(browse.hasFocus() && browse.isChecked());
+    const auto tabbed = edge("-tab");
+    const auto fill = theme.chrome("ToolButtonChecked");
+    QCOMPARE(clicked, fill);
+    QVERIFY(contrast(tabbed, fill) >= 3.0);
+    if (theme.highContrast())
+      QCOMPARE(tabbed, theme.chrome("Focus"));
+    else
+      QVERIFY(withinTolerance(
+          tabbed, QColor(tabbed.red(), tabbed.red(), tabbed.red()), 10));
+  }
+
   void toolTipsOnlyOutlineInHighContrast_data() { addControlThemes(); }
   void toolTipsOnlyOutlineInHighContrast() {
     QFETCH(int, mode);
@@ -1492,7 +1546,9 @@ private slots:
       for (const auto *role : {"InputBorder", "FieldHover", "FieldFocus"})
         QVERIFY(contrast(theme.chrome(role), surface) >= 3.0);
     } else if (theme.dark()) {
-      QVERIFY(luminance(input) < luminance(surface));
+      // Lift paths and notes off a dark dialog instead of cutting black
+      // holes in it. Pickers sit between the canvas and the writing surface.
+      QVERIFY(luminance(input) > luminance(option));
       QVERIFY(luminance(option) > luminance(surface));
     } else {
       QVERIFY(luminance(input) > luminance(surface));

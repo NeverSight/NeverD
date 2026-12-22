@@ -6517,7 +6517,7 @@ private:
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(find("openProjectFilesView"));
       QVERIFY(!window->property("sideOpen").toBool());
-      // Only the add-view menu keeps its destination colors when highlighted.
+      // Shared destinations keep the same ink in both menus.
       constexpr std::pair<const char *, const char *> views[] = {
           {"openProjectFilesView", "IconFolder"},
           {"sideView-comment", "IconNavigation"},
@@ -6526,15 +6526,29 @@ private:
           {"sideView-link", "IconLibrary"},
           {"sideView-review", "IconEdit"},
           {"sideView-bookmark", "IconTransform"}};
-      for (const auto &[name, role] : views) {
+      const auto checkInk = [&](const char *name, const char *role) {
         auto *entry = find(name);
         QVERIFY2(entry, name);
         const auto ink = appearance.chromeColor(role, appearance.themeMode());
         QCOMPARE(entry->property("ink").value<QColor>(), ink);
         if (!appearance.highContrast())
           QCOMPARE(entry->property("highlightedInk").value<QColor>(), ink);
-      }
+      };
+      for (const auto &[name, role] : views)
+        checkInk(name, role);
       QTest::keyClick(window, Qt::Key_Escape);
+      auto *menu = window->findChild<QObject *>("projectContextMenu");
+      QVERIFY(menu);
+      window->setProperty("menuObject", "example");
+      QVERIFY(QMetaObject::invokeMethod(menu, "open"));
+      QTRY_VERIFY(find("projectAction-float"));
+      checkInk("projectAction-float", "IconLibrary");
+      checkInk("projectAction-open", "IconFolder");
+      checkInk("projectAction-sync", "IconList");
+      checkInk("projectAction-bookmark", "IconTransform");
+      checkInk("projectAction-comment", "IconNavigation");
+      QTest::keyClick(window, Qt::Key_Escape);
+      window->setProperty("menuObject", "");
       window->resize(800, 560);
       auto prefs = appearance.preferences();
       prefs["sidebarWidth"] = 350;
@@ -7579,6 +7593,29 @@ ChoiceField {
     engine.retranslate();
     QTRY_COMPARE(caption->property("text").toString(), "提交说明");
     QTRY_VERIFY(!caption->property("truncated").toBool());
+
+    // In settings a narrow field can fit its caption but not the padding
+    // and check in its popup. The list can use the room beside the field.
+    window.resize(400, 260);
+    picker->setWidth(96);
+    picker->setX(window.width() - picker->width());
+    picker->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Space);
+    auto *popup = picker->property("popup").value<QObject *>();
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    auto *list = popup->property("contentItem").value<QQuickItem *>();
+    QVERIFY(list);
+    QTRY_VERIFY(list->width() > picker->width());
+    const auto x = list->mapToScene({0, 0}).x();
+    QVERIFY(x >= 0 && x + list->width() <= window.width());
+    auto *row = list->property("currentItem").value<QQuickItem *>();
+    QVERIFY(row);
+    auto *text = row->property("contentItem").value<QQuickItem *>();
+    QVERIFY(text);
+    QCOMPARE(text->property("lineCount").toInt(), 1);
+    QVERIFY(!text->property("truncated").toBool());
+    QTest::keyClick(&window, Qt::Key_Escape);
     QVERIFY(useEnglish(appearance).isEmpty());
   }
 
@@ -10282,18 +10319,37 @@ ApplicationWindow {
     };
     const auto selected = navFont();
     QVERIFY(general->property("checked").toBool());
+    // Inspect the painted icon, not only the row's configured color.
+    const auto checkSectionInk = [&](QQuickItem *button) {
+      QVERIFY(button);
+      auto *body = button->property("contentItem").value<QQuickItem *>();
+      QVERIFY(body && !body->childItems().isEmpty());
+      const auto *icon = body->childItems().first();
+      QCOMPARE(icon->property("paint"), button->property("glyphColor"));
+    };
+    checkSectionInk(general);
     auto *save = find("saveWorkspaceSettings");
     QVERIFY(save);
     QTRY_VERIFY(save->width() > 0 &&
                 save->mapToScene(QPointF(save->width(), 0)).x() <
                     view->width() - 10);
+    auto *look = find("settingsAppearance");
+    QVERIFY(look);
+    look->setProperty("hoverEnabled", true);
+    QTest::mouseMove(view,
+                     look->mapToScene(look->boundingRect().center()).toPoint());
+    QTRY_VERIFY(look->property("hovered").toBool());
+    checkSectionInk(look);
     click("settingsAppearance");
     QTRY_VERIFY(find("harnessLanguage"));
+    checkSectionInk(look);
+    checkSectionInk(general);
     QVERIFY(!general->property("checked").toBool());
     QCOMPARE(navFont().weight(), selected.weight());
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
+    checkSectionInk(find("settingsMemory"));
     QTest::keyClick(view, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
     find("settingsSearch")->setProperty("text", "archiv");
@@ -10307,6 +10363,7 @@ ApplicationWindow {
     QTRY_VERIFY(!find("settingsAppearance"));
     click("settingsArchive");
     QTRY_VERIFY(find("restoreConversation"));
+    checkSectionInk(find("settingsArchive"));
     QVERIFY(!find("saveWorkspaceSettings"));
     click("exportConversation");
     QCOMPARE(window->property("action").toString(), "export:p/legacy");

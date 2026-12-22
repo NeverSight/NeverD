@@ -312,7 +312,8 @@ Surface {
                                 indent: 28
                                 readonly property bool unsent: !selected && !!modelData.hasDraft
                                 glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
-                                glyphColor: unsent && !modelData.pinned ? Theme.draftInk : Theme.quiet
+                                glyphColor: modelData.pinned ? Theme.chrome("RowIconNavigation")
+                                          : unsent ? Theme.draftInk : Theme.quiet
                                 text: sidebar.sessionTitle(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
@@ -373,6 +374,7 @@ Surface {
             ActionButton {
                 text: qsTr("Workspace settings…")
                 glyph: "settings"
+                glyphColor: Theme.chrome("IconSettings")
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 implicitHeight: Theme.navigationHeight

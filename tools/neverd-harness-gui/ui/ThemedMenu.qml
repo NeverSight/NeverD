@@ -17,9 +17,7 @@ Menu {
             if (item && item.visible)
                 widest = Math.max(widest, item.implicitWidth)
         }
-        // Keep the usual compact ceiling, but let translated commands
-        // grow with the interface font instead of cutting them at 440 px.
-        const limit = Math.max(440, Math.ceil(Theme.baseMetrics.height * 19))
+        const limit = Theme.menuWidthLimit
         width = Math.min(Math.max(180, Math.ceil(widest) + leftPadding + rightPadding), limit,
                          (parent?.Window.window?.width ?? limit + 2 * margins) - 2 * margins)
     }

@@ -10,6 +10,7 @@
 
 #include "ComparisonDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "ComparisonChangesDialog.h"
 #include "ComparisonCounterpartDialog.h"
@@ -26,6 +27,7 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
+#include "LoadHeading.h"
 #include "ModelessDialog.h"
 #include "ScreenRoom.h"
 #include "Theme.h"
@@ -39,6 +41,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QGuiApplication>
 #include <QHeaderView>
@@ -265,8 +268,33 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     resize(Restored ? size().boundedTo(Available)
                     : fitToScreen(size(), Available));
   }
-  auto *Root = new QVBoxLayout(this);
+  // Center the setup form in the saved window, then let the same controls
+  // span the review area. Never replace the fields or move keyboard focus.
+  Frame = new QGridLayout(this);
+  auto *Root = new QVBoxLayout;
+  Frame->addLayout(Root, 1, 1);
+  Frame->setColumnStretch(1, 4);
+  // Give up the side gutters before shortening paths on small screens.
+  namespace config = ::neverd::limits::gui_config;
+  const int Inset =
+      config::kWindowFrameShadowExtent + config::kWorkbenchStyleDialogMargin;
+  Frame->setColumnMinimumWidth(1, limits::kComparisonMinimumWidth - 2 * Inset);
+
+  Setup = new QWidget(this);
+  auto *Intro = new QVBoxLayout(Setup);
+  Intro->setContentsMargins(0, 0, 0, config::kWorkbenchStyleDialogSpacing);
+  auto *Title = new QLabel(windowTitle(), Setup);
+  auto *Lines = addLoadHeading(*Intro, *Title, QStringLiteral("compare"));
+  auto *Hint = label(
+      Setup,
+      tr("Compare two x86, x64 or AArch64 inputs with the same architecture "
+         "and ABI. Matching scores are heuristic."));
+  Hint->setProperty("statusLine", true);
+  Lines->addWidget(Hint);
+  Root->addWidget(Setup);
+
   auto *Inputs = new QGridLayout;
+  Inputs->setSpacing(limits::kComparisonCommandGroupSpacing);
   for (int I = 0; I < 2; ++I) {
     const auto Name = I ? tr("Secondary") : tr("Primary");
     auto *Label = new QLabel(Name, this);
@@ -302,13 +330,14 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
       if (!Selected.isEmpty())
         Path->setText(Selected);
     });
+    if (I == 0)
+      Path->setText(PrimaryPath);
     connect(Path, &QLineEdit::textChanged, this, &ComparisonDialog::update);
     connect(Loaders[I], &QComboBox::currentIndexChanged, this,
             [this, I](int Index) { Bases[I]->setVisible(Index != 0); });
   }
   Inputs->setColumnStretch(1, 1);
   Root->addLayout(Inputs);
-  Paths[0]->setText(PrimaryPath);
 
   auto *Actions = new FlowLayout;
   Actions->setHorizontalSpacing(limits::kComparisonCommandGroupSpacing);
@@ -532,13 +561,11 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   connect(SettingsButton, &QToolButton::toggled, Settings,
           &QWidget::setVisible);
 
-  Summary = label(
-      this,
-      tr("Compare two x86, x64 or AArch64 inputs with the same architecture "
-         "and ABI. Matching scores are heuristic."));
+  Summary = label(this);
   Summary->setObjectName("comparisonSummary");
   Root->addWidget(Summary);
   auto *Split = new QSplitter(this);
+  Results = Split;
   Root->addWidget(Split, 1);
   auto *Inventory = new QWidget(Split);
   auto *InventoryLayout = new QVBoxLayout(Inventory);
@@ -787,6 +814,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   auto *Footer = new QHBoxLayout;
   Status = label(this, tr("Starting comparison worker…"));
   Status->setObjectName("comparisonStatus");
+  Status->setProperty("statusLine", true);
   Progress = new QProgressBar(this);
   Progress->setTextVisible(false);
   Progress->setVisible(false);
@@ -897,6 +925,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
     if (Total)
       Progress->setValue(int(P["done"].toDouble() * 1000 / Total));
   });
+  Paths[PrimaryPath.isEmpty() ? 0 : 1]->setFocus();
   update();
 }
 void ComparisonDialog::run(const QString &Restore) {
@@ -939,17 +968,26 @@ void ComparisonDialog::run(const QString &Restore) {
       Restore);
 }
 void ComparisonDialog::update() {
-  // Input signals can arrive while the constructor is still building controls.
-  if (!findChild<QPushButton *>("comparisonStart"))
-    return;
   const bool Idle = Session.ready() && !Session.busy();
+  const bool Shown = !Session.revision().isEmpty();
+  Setup->setVisible(!Shown);
+  Summary->setVisible(Shown);
+  if (Results->isHidden() == Shown) {
+    Results->setVisible(Shown);
+    for (const int Edge : {0, 2}) {
+      Frame->setColumnStretch(Edge, Shown ? 0 : 1);
+      Frame->setRowStretch(Edge, Shown ? 0 : 1);
+    }
+  }
   Start->setEnabled(Idle && !Paths[0]->text().isEmpty() &&
                     !Paths[1]->text().isEmpty());
   Reopen->setEnabled(Start->isEnabled());
+  Cancel->setVisible(Session.cancellable() || Session.cancelRequested());
   Cancel->setEnabled(Session.cancellable() && !Session.cancelRequested());
-  Save->setEnabled(Idle && !Session.revision().isEmpty());
-  Regions->setEnabled(Idle && !Session.revision().isEmpty());
-  DataFlow->setEnabled(Idle && !Session.revision().isEmpty());
+  for (auto *Command : {Save, Regions, DataFlow}) {
+    Command->setVisible(Shown);
+    Command->setEnabled(Idle && Shown);
+  }
   const auto &S = Session.summary();
   if (RestoreSettings && Idle) {
     RestoreSettings = false;
@@ -985,7 +1023,6 @@ void ComparisonDialog::update() {
   }
   // With a comparison to review, Return in its filter or tables must not
   // start another.
-  const bool Shown = !Session.revision().isEmpty();
   Start->setDefault(!Shown);
   PairCommands->setVisible(Shown);
   const bool Editable = Idle && !S["stale"].toBool();
@@ -997,8 +1034,7 @@ void ComparisonDialog::update() {
     B->setEnabled(Editable && Pair);
   Changes->setEnabled(Editable && Pair && !Session.cancellable());
   Validate->setEnabled(Editable && Pair && !Session.cancellable());
-  Reviews->setEnabled(Editable && !Session.revision().isEmpty() &&
-                      !Session.cancellable());
+  Reviews->setEnabled(Editable && Shown && !Session.cancellable());
   Remap->setEnabled(Editable &&
                     (!PrimaryAddress.isEmpty() || !SecondaryAddress.isEmpty()));
   Impact->setEnabled(
@@ -1039,8 +1075,14 @@ void ComparisonDialog::update() {
     if (!A["discovery_complete"].toBool() || !B["discovery_complete"].toBool())
       Text += tr(" Function discovery is partial.");
     Status->setText(Text);
-  } else if (Idle)
-    Status->setText(tr("Ready to compare two native binaries."));
+  } else if (Idle) {
+    const auto PrimaryMissing = Paths[0]->text().isEmpty();
+    Status->setText(
+        PrimaryMissing || Paths[1]->text().isEmpty()
+            ? tr("Select %1 input")
+                  .arg(PrimaryMissing ? tr("Primary") : tr("Secondary"))
+            : tr("Ready to compare two native binaries."));
+  }
   if (Idle && !Session.operationMessage().isEmpty())
     Status->setText(Session.operationMessage());
 }

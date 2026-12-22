@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.95"
+  version: "1.96"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check Functions divider drags, refine the command palette and Harness view icons, and use soft fills for fields and secondary actions."
+  changelog: "Review comparison setup separately from results, distinguish writing surfaces, and size Harness choices and destination icons by context."
 ---
 # Qt UI Design
 
@@ -35,8 +35,12 @@ choose an icon. Check About and Quick Start on both sides of a theme change.
 Drag the first Functions divider both ways, then narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
-In the Harness add-view menu, move the highlight through all seven icons.
-Compare the same glyph in a regular menu before changing a shared default.
+Compare the project, object and add-view menus side by side. Color the
+destinations, not every toolbar command. Confirm disabled and high-contrast
+selections. Open object approval at a large font and in a mirrored layout;
+measure both labels inside the expanded list, not just the collapsed field.
+Check Binary comparison with one path, expanded settings, a failed attempt
+and a result. The empty form should not resemble a report with zero rows.
 Resize the command center with a long filename and a reassigned shortcut.
 Check the opening group for repeated warm icons. Keep search lighter
 than the command panel. Compare a single key with a chord and check the

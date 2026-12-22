@@ -379,7 +379,7 @@ DeviceBox disabledFace() {
 /// no frame; other disabled fields keep a faint plate (disabledFace).
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
-  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
+  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
   // Frameless read-only facts share the form surface. Focus still shows
   // where copying will act, and high contrast retains the field outline.
   if (const auto *line = qobject_cast<const QLineEdit *>(&field);
@@ -390,8 +390,11 @@ DeviceBox fieldFace(const QWidget &field) {
   }
   const bool editor = qobject_cast<const QAbstractScrollArea *>(&field);
   if (!field.isEnabled()) {
-    if (!editor)
-      return disabledFace();
+    if (!editor) {
+      auto disabled = disabledFace();
+      disabled.radius = face.radius;
+      return disabled;
+    }
     face.borderWidth = 0;
     return face;
   }
@@ -414,7 +417,6 @@ DeviceBox fieldFace(const QWidget &field) {
       (command || field.property(SearchField).toBool())) {
     // Command inputs sit above the panel. A shared lift and the search
     // lens show focus without a bright frame or a recessed editor.
-    face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
     face.fill = chrome(focus ? "CommandInputActive" : "Input");
     face.border = chrome(focus ? "InputBorder" : "Border");
     if (command && !focus)
@@ -484,13 +486,10 @@ bool compactIconTool(const QToolButton &button) {
          !button.icon().isNull() && icon.width() < side && icon.height() < side;
 }
 
-/// A tool button's face, flat until the pointer is over it: the hover gray
-/// then, the selection color while it is pressed or on, and an outline of the
-/// focus color while it has focus.  A toggle whose glyph shows its state, as
-/// a disclosure's chevron points, takes no fill for it; one that is on but
-/// cannot act keeps the faint plate of a control that cannot act
-/// (disabledFace) in place of its fill.  A tab bar's scroll arrows are square
-/// and fill with the bar.
+/// Hover and selection use fills. A pointer click can also give a button
+/// focus, but only keyboard navigation needs a frame. A disclosure shows
+/// its state in its chevron instead of a fill. A disabled checked tool keeps
+/// the faint plate of a disabled control. Tab scroll arrows stay square.
 DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
   namespace config = ::neverd::limits::gui_config;
   const auto option =
@@ -530,8 +529,9 @@ DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
       face.border = plate.border;
       face.borderWidth = plate.borderWidth;
     }
-  } else if (option.state & QStyle::State_HasFocus) {
-    face.border = chrome("Focus");
+  } else if ((option.state & QStyle::State_HasFocus) &&
+             (option.state & QStyle::State_KeyboardFocusChange)) {
+    face.border = chrome(compact ? "QuietFocus" : "Focus");
   } else if (hover) {
     face.border = chrome("ToolBarHoverBorder");
   }

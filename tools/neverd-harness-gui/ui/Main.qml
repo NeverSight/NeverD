@@ -798,6 +798,23 @@ ApplicationWindow {
     }
 
     readonly property var backend: controller
+    // A destination has the same color in the project tree and the
+    // add-view menu. The selection owns the foreground in high contrast.
+    component WorkspaceMenuItem: ThemedMenuItem {
+        objectName: "projectAction-" + glyph
+        ink: {
+            switch (glyph) {
+            case "comment": return Theme.activityInk
+            case "sync": return Theme.resultInk
+            case "bookmark": return Theme.draftInk
+            default: return Theme.isFolderGlyph(glyph) ? Theme.folderInk : Theme.secondary
+            }
+        }
+        highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
+    }
+    component ViewMenuItem: WorkspaceMenuItem {
+        objectName: "sideView-" + glyph
+    }
     ThemedMenu {
         id: sessionMenu
         property string projectId
@@ -805,32 +822,35 @@ ApplicationWindow {
         property string sessionTitle
         property bool busy
         property bool pinned
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "pinSession"
             glyph: "pin"
+            ink: sessionMenu.pinned ? Theme.activityInk : Theme.secondary
             text: sessionMenu.pinned ? qsTr("Unpin conversation") : qsTr("Pin conversation")
             onTriggered: backend.setSessionPinned(sessionMenu.projectId, sessionMenu.sessionId, !sessionMenu.pinned)
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "renameSession"
             glyph: "edit"
             text: qsTr("Rename conversation") + "…"
             onTriggered: nameDialog.begin(sessionMenu.projectId, sessionMenu.sessionId, "", sessionMenu.sessionTitle)
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "exportSession"
             glyph: "file_produce"
+            ink: Theme.chrome("IconFile")
             text: qsTr("Export conversation…")
             onTriggered: exportDialog.showFor(sessionMenu.projectId, sessionMenu.sessionId, "")
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             visible: sessionMenu.busy
             enabled: false
             glyph: "stop"
             text: qsTr("Stop the analysis first")
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "archive"
+            ink: Theme.draftInk
             text: qsTr("Archive conversation")
             enabled: !sessionMenu.busy
             onTriggered: {
@@ -840,8 +860,9 @@ ApplicationWindow {
                 }
             }
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "trash"
+            ink: Theme.error
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
             onTriggered: window.confirmDeleteSession(sessionMenu.projectId, sessionMenu.sessionId, sessionMenu.sessionTitle)
@@ -849,8 +870,9 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: contextMenu
-        ThemedMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
-        ThemedMenuItem {
+        objectName: "projectContextMenu"
+        WorkspaceMenuItem { glyph: "float"; ink: Theme.workbenchInk; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
+        WorkspaceMenuItem {
             glyph: "open"
             text: qsTr("Relocate file…")
             visible: window.menuObject.length > 0
@@ -861,21 +883,22 @@ ApplicationWindow {
                 relocateFileDialog.open()
             }
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "code"
+            ink: Theme.chrome("IconView")
             text: qsTr("ARM/Thumb function modes…")
             visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
                      && !!backend.selectedObject.canSetFunctionModes
             enabled: visible && !backend.reviewBusy
             onTriggered: functionModesDialog.show(backend.activeId, window.menuObject)
         }
-        ThemedMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
-        ThemedMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
-        ThemedMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
-        ThemedMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
-        ThemedMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
+        WorkspaceMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
+        WorkspaceMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
+        WorkspaceMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
+        WorkspaceMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
+        WorkspaceMenuItem { glyph: "file_load"; ink: Theme.chrome("IconFile"); text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
         ThemedSeparator { visible: !window.menuObject }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "close_small"
             text: qsTr("Remove project…")
             visible: !window.menuObject
@@ -884,13 +907,9 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: unavailableMenu
-        ThemedMenuItem { glyph: "refresh"; text: qsTr("Try opening again"); onTriggered: backend.openProject(window.removeDirectory) }
+        WorkspaceMenuItem { glyph: "refresh"; text: qsTr("Try opening again"); onTriggered: backend.openProject(window.removeDirectory) }
         ThemedSeparator {}
-        ThemedMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
-    }
-    component ViewMenuItem: ThemedMenuItem {
-        objectName: "sideView-" + glyph
-        highlightedInk: Theme.highContrast ? Theme.menuSelectionText : ink
+        WorkspaceMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
     }
     ThemedMenu {
         id: viewMenu
@@ -902,13 +921,11 @@ ApplicationWindow {
         }
         ViewMenuItem {
             glyph: "comment"
-            ink: Theme.activityInk
             text: qsTr("Side chat")
             onTriggered: window.openSide("chat", "")
         }
         ViewMenuItem {
             glyph: "sync"
-            ink: Theme.resultInk
             text: qsTr("Analysis progress")
             onTriggered: window.openSide("progress", backend.selectedObjectId)
         }
@@ -932,7 +949,6 @@ ApplicationWindow {
         }
         ViewMenuItem {
             glyph: "bookmark"
-            ink: Theme.draftInk
             text: qsTr("Object memory")
             onTriggered: window.openSide("memory", backend.selectedObjectId)
         }

@@ -196,7 +196,7 @@ Surface {
                 Layout.maximumWidth: panel.width - 2 * Theme.spaceMedium
                 text: qsTranslate("Main", "Add analysis object…")
                 glyph: "file_load"
-                glyphColor: Theme.activityInk
+                glyphColor: Theme.chrome("IconFile")
                 onClicked: panel.addObjectRequested()
             }
             Item { Layout.fillHeight: true }
@@ -374,7 +374,7 @@ Surface {
                         Layout.maximumWidth: progressPane.availableWidth
                         text: qsTr("Open in the NeverD workbench")
                         glyph: "float"
-                        glyphColor: Theme.activityInk
+                        glyphColor: Theme.workbenchInk
                         onClicked: panel.backend.openInGui(panel.backend.selectedObjectId)
                     }
                 }

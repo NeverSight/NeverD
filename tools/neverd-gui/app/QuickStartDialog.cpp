@@ -342,7 +342,7 @@ protected:
         ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
     if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
       DevicePixels device(painter);
-      painter.setPen(QPen(chrome("QuickStartFocus"), device.width(1)));
+      painter.setPen(QPen(chrome("QuietFocus"), device.width(1)));
       painter.setBrush(Qt::NoBrush);
       const qreal radius = device.length(
           ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
@@ -444,7 +444,7 @@ public:
     if ((option.state & QStyle::State_HasFocus) && option.widget &&
         option.widget->window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
       DevicePixels device(*painter);
-      painter->setPen(QPen(chrome("QuickStartFocus"), device.width(1)));
+      painter->setPen(QPen(chrome("QuietFocus"), device.width(1)));
       painter->setBrush(Qt::NoBrush);
       const qreal radius = device.length(
           ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
@@ -591,7 +591,7 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     painter.fillRect(rect(), chrome("Base"));
-    QPen frame(chrome("QuickStartFocus"), 1);
+    QPen frame(chrome("QuietFocus"), 1);
     frame.setDashPattern({4, 3});
     painter.setPen(frame);
     painter.setBrush(Qt::NoBrush);

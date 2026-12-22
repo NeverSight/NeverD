@@ -11,6 +11,7 @@ ToolButton {
     id: control
     property string glyph: ""
     property color glyphColor: Theme.secondary
+    property color activeGlyphColor: checked ? foreground : Theme.text
     // Software Shapes may paint through an empty viewport clip. In
     // scrolling rows isolate just the glyph, never the full-width button.
     property bool clipGlyph: false
@@ -74,8 +75,8 @@ ToolButton {
             layer.enabled: control.clipGlyph && visible && control.opacity > 0
                            && GraphicsInfo.api === GraphicsInfo.Software
             name: control.glyph
-            color: control.primary || control.checked || !control.enabled ? control.foreground
-                 : control.hovered ? Theme.text : control.glyphColor
+            color: control.primary || !control.enabled ? control.foreground
+                 : control.checked || control.hovered ? control.activeGlyphColor : control.glyphColor
             Layout.preferredWidth: Theme.iconSize
             Layout.preferredHeight: Theme.iconSize
             Layout.alignment: Qt.AlignCenter

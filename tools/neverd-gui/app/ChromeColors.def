@@ -89,6 +89,8 @@ NEVERD_CHROME_COLOR(RowIconTransform, "#7D6637", "#C0A97E", "#6D5000",
 // Workbench surfaces.
 NEVERD_CHROME_COLOR(Accent, "#007ACC", "#007ACC", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(Focus, "#0090F1", "#007FD4", "#006BBD", "#F38518")
+// Keyboard focus on compact icons and Quick Start actions.
+NEVERD_CHROME_COLOR(QuietFocus, "#6F7177", "#9B9CA2", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(Border, "#E5E5E5", "#3C3C3C", "#0F4A85", "#6FC3DF")
 // The menu bar shares the toolbar's surface, so the chrome above the windows
 // reads as one band.
@@ -202,14 +204,13 @@ NEVERD_CHROME_COLOR(CommandInputActive, "#FFFFFF", "#363638", "#FFFFFF",
 // VS Code input.background for Harness fields. The workbench command line
 // and the quieter TextField and ChoiceField pairing keep their own roles.
 NEVERD_CHROME_COLOR(ChatInput, "#FFFFFF", "#3C3C3C", "#FFFFFF", "#000000")
-// Typing sits below the panel in Dark+ and on white paper in Light+.
-// Choices sit on the other side of the panel tone. In high contrast the
-// chevron and outline identify the choice without tinting the surface.
+// Keep a writing surface lighter than its selector in both standard
+// themes. In high contrast only the chevron and outline distinguish them.
 NEVERD_CHROME_COLOR(ChoiceField, "#ECEDEF", "#303031", "#FFFFFF", "#000000")
-NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#1C1C1D", "#FFFFFF", "#000000")
+NEVERD_CHROME_COLOR(TextField, "#FFFFFF", "#353536", "#FFFFFF", "#000000")
 NEVERD_CHROME_COLOR(InputBorder, "#C4C9CE", "#414143", "#0F4A85", "#6FC3DF")
 NEVERD_CHROME_COLOR(FieldHover, "#A1A5AA", "#515154", "#292929", "#FFFFFF")
-NEVERD_CHROME_COLOR(FieldFocus, "#797B7E", "#79797A", "#006BBD", "#F38518")
+NEVERD_CHROME_COLOR(FieldFocus, "#797B7E", "#838384", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(DisabledBorder, "#E5E5E5", "#3C3C3C", "#7F7F7F", "#A5A5A5")
 // A button or field that cannot act recedes to a faint plate (#AARRGGBB): the
 // button gray at 40%, as Visual Studio Code fades a disabled button whole and
@@ -290,7 +291,6 @@ NEVERD_CHROME_COLOR(QuickStartDefaultAction, "#E9E9EB", "#2C2C2E", "#1A0F4A85",
                     "#1AFFFFFF")
 NEVERD_CHROME_COLOR(QuickStartActionHover, "#E0E1E4", "#353537", "#1A0F4A85",
                     "#1AFFFFFF")
-NEVERD_CHROME_COLOR(QuickStartFocus, "#6F7177", "#9B9CA2", "#006BBD", "#F38518")
 NEVERD_CHROME_COLOR(QuickStartPressed, "#D6D7DA", "#404043", "#330F4A85",
                     "#33FFFFFF")
 NEVERD_CHROME_COLOR(QuickStartKeyBorder, "#C6C8CC", "#515155", "#0F4A85",

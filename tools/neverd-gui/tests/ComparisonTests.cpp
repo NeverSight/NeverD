@@ -349,7 +349,19 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
     auto *Start = View.findChild<QPushButton *>("comparisonStart");
     auto *Commands = View.findChild<QWidget *>("comparisonPairCommands");
-    QVERIFY(Start && Commands);
+    auto *Inventory = View.findChild<QTableView *>("comparisonFunctions");
+    auto *Regions = View.findChild<QPushButton *>("comparisonRegionReview");
+    auto *Cancel = View.findChild<QPushButton *>("comparisonCancel");
+    auto *Reopen = View.findChild<QPushButton *>("comparisonReopen");
+    QVERIFY(Start && Commands && Inventory && Regions && Cancel && Reopen);
+    // An empty input form should not look like an empty result.
+    QVERIFY(!Inventory->isVisible());
+    QVERIFY(!Regions->isVisible());
+    QVERIFY(!Cancel->isVisible());
+    QVERIFY(Reopen->isVisible());
+    auto *Status = View.findChild<QLabel *>("comparisonStatus");
+    QVERIFY(Status);
+    QCOMPARE(Status->text(), "Select Primary input");
     // Compare alone takes the accent, whichever button the keyboard reaches;
     // the commands on a pair wait for a comparison.
     for (const auto *Button : View.findChildren<QPushButton *>()) {
@@ -359,8 +371,10 @@ private slots:
     }
     QVERIFY(!Commands->isVisible());
     View.findChild<QLineEdit *>("comparisonPrimary")->setText(A);
+    QCOMPARE(Status->text(), "Select Secondary input");
     auto *Secondary = View.findChild<QLineEdit *>("comparisonSecondary");
     Secondary->setText(B);
+    QVERIFY(!Inventory->isVisible());
     for (const auto *Name : {"primaryLoader", "secondaryLoader"}) {
       auto *Loader = View.findChild<QComboBox *>(Name);
       Loader->setCurrentIndex(Loader->findData("aarch64"));
@@ -389,12 +403,17 @@ private slots:
     QVERIFY(Session.revision().isEmpty());
     QTest::keyClick(Secondary, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(Failures.size() == 2 && !Session.busy(), Timeout);
+    QVERIFY(!Inventory->isVisible());
+    QVERIFY(!Regions->isVisible());
     Secondary->setText(B);
     QTest::keyClick(Secondary, Qt::Key_Return);
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && !Session.revision().isEmpty(),
                              Timeout);
     QCOMPARE(Failures.size(), 2);
     QVERIFY(Commands->isVisible());
+    QVERIFY(Inventory->isVisible());
+    QVERIFY(Regions->isVisible());
+    QVERIFY(!Cancel->isVisible());
     const auto PairButtons = Commands->findChildren<QPushButton *>();
     QVERIFY(!PairButtons.isEmpty());
     for (const auto *Button : PairButtons) {

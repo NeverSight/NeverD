@@ -36,7 +36,7 @@ QToolBar::separator { width: 1px; margin: 0 4px; }
 QToolBar::handle:horizontal { image: url(:/neverd/icons/grip_vertical-${Mode}.svg); width: 6px; margin: 0 2px; }
 QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.svg); height: 6px; margin: 2px 0; }
 /* The style fills a tool button under the pointer, while pressed or on, and
-   frames it while it has focus, which it takes only from the keyboard. */
+   frames it only for keyboard focus, not after a pointer click. */
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
 /* Keep the funnel within the height of the chooser's status line. */
 QToolButton#chooserFilterToggle, QToolBar#queryCommands QToolButton#qt_toolbar_ext_button { padding: 0; }

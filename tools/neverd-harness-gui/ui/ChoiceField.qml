@@ -33,13 +33,14 @@ ComboBox {
     hoverEnabled: true
     // The width that shows the longest choice whole, for a picker beside
     // its label: a fixed width cut a longer language's choices.
-    readonly property int fittingWidth: {
+    readonly property int fittingWidth: labelWidth + leftPadding + rightPadding
+    readonly property int labelWidth: {
         let widest = 0
         for (let i = 0; i < count; ++i)
             widest = Math.max(widest, choiceMetrics.advanceWidth(textAt(i)))
         // Leave a glyph before the chevron. The live metric also tracks
         // font changes; advanceWidth() alone does not notify QML.
-        return Math.ceil(widest + choiceMetrics.averageCharacterWidth) + leftPadding + rightPadding
+        return Math.ceil(widest + choiceMetrics.averageCharacterWidth)
     }
     FontMetrics { id: choiceMetrics; font: control.font }
     implicitHeight: quiet ? Theme.rowHeight : Theme.controlHeight
@@ -142,10 +143,15 @@ ComboBox {
         onClosed: control.keyboardBrowsing = false
         margins: Theme.spaceTiny
         y: control.height + 4
-        // A quiet picker is only as wide as its choice; its list is as wide
-        // as a menu.
-        width: Math.max(control.width, control.quiet ? 220 : 0)
-        padding: 4
+        // The field reserves a chevron. The list instead needs two insets,
+        // a gap and a check. Reserve the scroll track before laying out text
+        // so a wrapped row cannot make the popup repeatedly change width.
+        readonly property int rowWidth: control.labelWidth + 3 * Theme.spaceSmall
+            + Theme.iconSize + options.bar.width + leftPadding + rightPadding
+        readonly property real preferred: Math.max(control.width, control.quiet ? 220 : 0,
+                                                    Math.min(rowWidth, Theme.menuWidthLimit))
+        width: Math.min(preferred, (control.Window.window?.width ?? preferred + 2 * margins) - 2 * margins)
+        padding: Theme.spaceTiny
         implicitHeight: contentItem.implicitHeight + 8
         background: Surface {
             glass: true
