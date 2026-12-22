@@ -19597,13 +19597,17 @@ circular list head. Retained ELF `R_386_32` and `R_X86_64_32S` records can
 identify an exact operand even across a backedge or a flag-consuming
 `SETcc`. Check the encoded target and the object or section it names;
 the containing section owns the field's target, not the interior symbol.
-Without an explicit field, a branch may compare the first link directly with the
-head (no intervening memory effects), or a safe iterator may first load
-through the same SSA cursor it compares. In either case relocate the
-sentinel, not other integers with the same bits. Keep the mutable loads.
-When the linked kernel lacks relocation records, HighC's own storage
-must initialize both links to that same object. LLVMC uses the relocated
-image view for both the load and the comparison.
+Without an explicit field, a branch may compare the first link directly
+with the head (no intervening memory effects), or a safe iterator may
+first load through the same SSA cursor it compares. In either case
+relocate the sentinel, not other integers with the same bits. Keep the
+mutable loads. For a container cursor, prove the offset subtracted from
+the initial link and the subsequent link loaded through the same field.
+Compare the reconstructed link with the head, never a fabricated adjacent
+object at `head - offset`. When the linked kernel lacks relocation
+records, HighC's own storage must initialize both links to that same
+object. LLVMC uses the relocated image view for both the load and the
+comparison.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from
@@ -19611,11 +19615,13 @@ that live base and its immediate dispatch (a memory call, register call
 or matching retpoline). Do not substitute the saved frame slot's address,
 a pre-unlock value, or the method pointer for the receiver.
 
-For linked x86 calls to the raw spin lock/unlock and read semaphore
-helpers, the native-width lock argument must follow its stated data
-object when the image moves. Bind at the final call use, not by numeric
-value. A signature-owned operand and the recovered argument must agree
-before either gains pointer provenance. Do not reinterpret per-CPU offsets.
+For linked x86 calls to raw spin lock/trylock/unlock and read/write
+semaphore helpers, the native-width lock argument must follow its stated
+data object when the image moves. A zero-sized lockdep key at the same
+address is not the lock's extent. Bind at the final call use, not by
+numeric value; a PHI requires the same constant on every incoming edge. A
+signature-owned operand and the recovered argument must agree before
+either gains pointer provenance. Do not reinterpret per-CPU offsets.
 
 A guarded i386 call through `__fib6_flush_trees` takes the live network
 pointer in EAX. Follow the actual mutable slot load across the guard,

@@ -75,6 +75,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <initializer_list>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -9650,6 +9651,41 @@ TEST(X86LinuxKernelSource, I386SchedulerRequiresMatchingLinkedMethods) {
   }
 }
 
+TEST(X86LinuxKernelSource, LockArgumentMustAgreeAcrossTheJoin) {
+  for (bool Same : {true, false}) {
+    SCOPED_TRACE(Same);
+    std::vector<uint8_t> Code = {
+        0x85, 0xc0, 0x74, 7,                // test eax, eax; jz second
+        0xb8, 0,    0,    0,    0, 0xeb, 5, // mov eax, lock; jmp join
+        0xb8, 0,    0,    0,    0,          // second: mov eax, lock or other
+        0xe8, 3,    0,    0,    0,          // join: call up_read
+        0x31, 0xc0, 0xc3, 0xff, 0, 0xc3};
+    llvm::support::endian::write32le(Code.data() + 5, SiteTable);
+    llvm::support::endian::write32le(Code.data() + 12,
+                                     Same ? SiteTable : SiteData);
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data.lock", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = 24;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("up_read", Entry + 24, 3, true).Origin = NameOrigin::Stated;
+    I.addSymbol("key", SiteTable, 0, false).Origin = NameOrigin::Stated;
+    I.addSymbol("guard", SiteTable, 8, false).Origin = NameOrigin::Stated;
+    I.addSymbol("other", SiteData, 8, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_EQ(CI.Args.size(), 1u);
+      const auto &Arg = CI.Args.front();
+      EXPECT_EQ(Arg.isConst(), Same) << C.str();
+      if (Same && Arg.isConst()) {
+        EXPECT_EQ(Arg.ConstVal, SiteTable);
+        EXPECT_EQ(Arg.Provenance, ConstantAddressProvenance::DataAddress)
+            << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
   enum Case { Spin, Semaphore, OtherCallee, Guessed };
   for (auto A : {Arch::X86, Arch::X64}) {
@@ -9686,8 +9722,7 @@ TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
         // HighC can consume the final call record when lowering a
         // direct call. Check the emitted argument in that case.
         if (F.CallInfos.empty()) {
-          EXPECT_TRUE(
-              Text.contains((std::string(Name) + "((uintptr_t)&guard)")))
+          EXPECT_TRUE(Text.contains(std::string(Name) + "((uintptr_t)&guard)"))
               << Text.str();
           return;
         }
@@ -12599,6 +12634,66 @@ void addListHead(BinaryImage &I, va_t Head, va_t Prev) {
     llvm::support::endian::write32le(Data + Word, Prev);
   }
   I.addSymbol("pending", Head, 2 * Word, false).Origin = NameOrigin::Stated;
+}
+
+TEST(X86LinuxKernelSource, ListHeadContainerRequiresTheSameField) {
+  enum Case { Subtract, Lea, OtherField, OtherLimit, NotCircular };
+  for (auto A : {Arch::X86, Arch::X64}) {
+    for (auto K : {Subtract, Lea, OtherField, OtherLimit, NotCircular}) {
+      SCOPED_TRACE(K);
+      const bool Wide = A == Arch::X64;
+      SCOPED_TRACE(Wide);
+      constexpr uint32_t Head = SiteTable + 0x40;
+      std::vector<uint8_t> Code;
+      if (Wide)
+        Code = {0x48, 0x8b, 0x05}; // mov rax, [rip + head]
+      else
+        Code = {0xa1}; // mov eax, [head]
+      const auto PutWord = [&](uint32_t Value) {
+        Code.resize(Code.size() + 4);
+        llvm::support::endian::write32le(Code.data() + Code.size() - 4, Value);
+      };
+      const auto Emit = [&](std::initializer_list<uint8_t> Bytes) {
+        if (Wide)
+          Code.push_back(0x48);
+        Code.insert(Code.end(), Bytes);
+      };
+      PutWord(Wide ? Head - Entry - 7 : Head);
+      if (K == Lea)
+        Emit({0x8d, 0x40, 0xec}); // lea acc, [acc - 20]
+      else
+        Emit({0x83, 0xe8, 0x14}); // sub acc, 20
+      const auto Limit = Head - (K == OtherLimit ? 16 : 20);
+      const auto Compare = Code.size();
+      Emit({0x3d});
+      PutWord(Limit);
+      Code.insert(Code.end(), {0x74, uint8_t(Wide ? 10 : 8)}); // je done
+      Emit({0x8b, 0x40,
+            uint8_t(K == OtherField ? 16 : 20)}); // mov acc, [acc + 20]
+      Emit({0x83, 0xe8, 0x14});
+      Code.insert(Code.end(), {0xeb, uint8_t(Compare - Code.size() - 2), 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), ".data.head", 0x80);
+      I.LoadsAtLinkAddress = true;
+      addListHead(I, Head, K == NotCircular ? SiteData : Head);
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        bool Canonical = false, Original = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops) {
+            if (Op.Dead ||
+                (Op.Opcode != NdOp::INT_EQUAL &&
+                 Op.Opcode != NdOp::INT_NOTEQUAL) ||
+                !Op.Inputs[1].isConst())
+              continue;
+            const auto &V = Op.Inputs[1];
+            Canonical |= V.ConstVal == Head &&
+                         V.Provenance == ConstantAddressProvenance::DataAddress;
+            Original |= V.ConstVal == Limit;
+          }
+        EXPECT_EQ(Canonical, K == Subtract || K == Lea) << C.str();
+        EXPECT_NE(Original, Canonical) << C.str();
+      });
+    }
+  }
 }
 
 TEST(X86LinuxKernelSource, ListHeadDirectLinkUsesTheNativePointerWidth) {

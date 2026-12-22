@@ -664,7 +664,105 @@ void bindLinkedFieldCopies(MedFunc &Func, const BinaryImage &Image) {
   }
 }
 
-void bindComparedHead(MedBlock &B, const BinaryImage &Image, unsigned Word) {
+// list_for_each_entry can compare a container pointer against head -
+// offsetof(member). That number is not an address of the preceding global.
+// Prove both the initial link and the recurrence, then compare the link
+// itself to the head at the native width, leaving all other uses alone.
+void bindContainerHead(MedFunc &F, MedBlock &B, MedOp &Test,
+                       const BinaryImage &Image, unsigned Word,
+                       llvm::function_ref<int()> NewId) {
+  if (B.Preds.size() != 2 || !B.ExceptionalPreds.empty() || B.Phis.empty())
+    return;
+  const auto &Cursor = Test.Inputs[0];
+  const auto It = llvm::find_if(
+      B.Phis, [&](const PhiNode &Phi) { return Phi.Output == Cursor; });
+  if (It == B.Phis.end() || It->ExceptionalEntry || It->Output.Size != Word ||
+      It->Args.size() != 2 || It->Args[0].first == It->Args[1].first)
+    return;
+  const auto Limit = Test.Inputs[1].ConstVal;
+  const auto Mask = llvm::maskTrailingOnes<uint64_t>(8 * Word);
+  va_t Head = InvalidVA;
+  uint64_t Step = 0;
+  bool Back = false;
+  for (const auto &[Id, V] : It->Args) {
+    if (!llvm::is_contained(B.Preds, Id) || size_t(Id) >= F.Blocks.size() ||
+        F.Blocks[Id].Id != Id || V.Size != Word)
+      return;
+    auto &Pred = F.Blocks[Id];
+    const auto Def = [&](const MedVar &Arg) {
+      return localDefinition(Pred, Arg);
+    };
+    const MedOp *Adjust = Def(V);
+    if (Adjust && Adjust->Opcode == NdOp::COPY &&
+        Adjust->Inputs[0].Size == Word)
+      Adjust = Def(Adjust->Inputs[0]);
+    // i386 LEA selects the low word of a zero-extended effective address.
+    if (Word == 4 && Adjust && Adjust->Opcode == NdOp::SUBBYTES &&
+        Adjust->Inputs[1].isConst() && !Adjust->Inputs[1].ConstVal) {
+      auto *Z = Def(Adjust->Inputs[0]);
+      if (Z && Z->Opcode == NdOp::INT_ZEXT && Z->Inputs[0].Size == Word)
+        Adjust = Def(Z->Inputs[0]);
+    }
+    if (!Adjust ||
+        (Adjust->Opcode != NdOp::INT_SUB && Adjust->Opcode != NdOp::INT_ADD) ||
+        Adjust->Inputs[0].Size != Word || !Adjust->Inputs[1].isConst() ||
+        Adjust->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+      return;
+    auto Delta = Adjust->Inputs[1].ConstVal;
+    if (Adjust->Opcode == NdOp::INT_ADD)
+      Delta = -Delta;
+    Delta &= Mask;
+    if (!Delta || (Step && Step != Delta))
+      return;
+    Step = Delta;
+    const auto *Load = Def(Adjust->Inputs[0]);
+    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return;
+    const auto &Address = Load->Inputs[0];
+    if (Address.isConst()) {
+      Head = Address.ConstVal;
+      continue;
+    }
+    const auto *Field = Def(Address);
+    // A RIP-relative memory operand can retain a separate address copy.
+    if (Field && Field->Opcode == NdOp::COPY && Field->Inputs[0].isConst() &&
+        Field->Inputs[0].Size == Word &&
+        isExactAddressProvenance(Field->Inputs[0].Provenance)) {
+      Head = Field->Inputs[0].ConstVal;
+      continue;
+    }
+    if (Word == 4 && Field && Field->Opcode == NdOp::INT_ZEXT)
+      Field = Def(Field->Inputs[0]);
+    if (!Field || Field->Opcode != NdOp::INT_ADD ||
+        Field->Inputs[0] != Cursor || Field->Inputs[0].Size != Word ||
+        !Field->Inputs[1].isConst() ||
+        Field->Inputs[1].Provenance != ConstantAddressProvenance::Scalar ||
+        Field->Inputs[1].ConstVal != Step)
+      return;
+    Back = true;
+  }
+  if (!Back || Head == InvalidVA || Head < Step || Limit != Head - Step ||
+      !isX86LinuxCircularListHead(Image, Head))
+    return;
+  MedOp Link;
+  Link.Addr = Test.Addr;
+  Link.Opcode = NdOp::INT_ADD;
+  Link.Output.Kind = MedVar::Temp;
+  Link.Output.TheArch = Image.Arch;
+  Link.Output.Id = NewId();
+  Link.Output.Size = Word;
+  Link.addInput(Cursor);
+  Link.addInput(
+      MedVar::makeConst(Step, Word, ConstantAddressProvenance::Scalar));
+  Test.Inputs[0] = Link.Output;
+  Test.Inputs[1] =
+      MedVar::makeConst(Head, Word, ConstantAddressProvenance::DataAddress);
+  B.Ops.insert(B.Ops.begin() + (&Test - B.Ops.data()), std::move(Link));
+}
+
+void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
+                      unsigned Word, llvm::function_ref<int()> NewId) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
@@ -677,9 +775,12 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image, unsigned Word) {
     return;
   auto &Limit = Test->Inputs[1];
   if (Limit.isConst()) {
-    if (Limit.Provenance != ConstantAddressProvenance::Scalar ||
-        !isX86LinuxCircularListHead(Image, Limit.ConstVal))
+    if (Limit.Provenance != ConstantAddressProvenance::Scalar)
       return;
+    if (!isX86LinuxCircularListHead(Image, Limit.ConstVal)) {
+      bindContainerHead(F, B, *Test, Image, Word, NewId);
+      return;
+    }
     // list_empty compares the first link read from the head with the
     // head itself. A safe walker may instead prefetch through its cursor.
     // In both cases keep the mutable load and relocate only the sentinel.
@@ -755,13 +856,14 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image, unsigned Word) {
 // walker, require both the same PHI seed and a flat word load through
 // that very PHI before treating its equality test as a head address.
 // No other occurrence of the number acquires this provenance.
-void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
+void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
+                       llvm::function_ref<int()> NewId) {
   if (Image.functionHasBytePatch(Func.Entry))
     return;
   const auto Word = Image.getPointerSize();
   if (Word == 4) {
     for (auto &B : Func.Blocks)
-      bindComparedHead(B, Image, Word);
+      bindComparedHead(Func, B, Image, Word, NewId);
     return;
   }
   using Key = std::pair<int, int>;
@@ -774,7 +876,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
-    bindComparedHead(B, Image, Word);
+    bindComparedHead(Func, B, Image, Word, NewId);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -4422,7 +4524,7 @@ MedFunc LowToMedConverter::convertFunction(
       if (RepeatedCopies >= 2)
         bindLinkedFieldCopies(Func, *Image);
       if (!Func.SkippedSSA)
-        bindLinkedCursors(Func, *Image);
+        bindLinkedCursors(Func, *Image, [this] { return allocVarId(); });
       markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)

@@ -38,6 +38,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -2261,26 +2262,82 @@ bool irqFlowHandler(llvm::StringRef Name) {
 // The first argument may become a constant only after the last callee
 // probe. Bind the pointer at its use: the same bits in an unrelated integer
 // argument must not move with the image.
-bool isLockPointer(const BinaryImage &Image, const MedFunc &F,
-                   const MedCallInfo &CI) {
-  if (CI.IsIndirect || CI.SourceCallHint || CI.Args.size() != 1)
-    return false;
-  const auto &Arg = CI.Args.front();
-  if (!Arg.isConst() || Arg.Size != Image.getPointerSize() ||
-      Arg.Provenance != ConstantAddressProvenance::Unknown ||
-      !Image.LoadsAtLinkAddress || Image.IsRelocatable)
-    return false;
-  const auto Name = helperName(Image, CI.TargetAddr);
-  if (Name != "_raw_spin_lock" && Name != "_raw_spin_unlock" &&
-      Name != "down_read" && Name != "up_read")
-    return false;
-  const auto *Object = Image.findSymbolAt(Arg.ConstVal);
-  return Object && !Object->IsFunc && !Object->IsSection &&
-         !Object->IsBoundaryGuess && Object->Origin == NameOrigin::Stated &&
-         Object->Size >= 4 && Image.isDataAddress(Arg.ConstVal) &&
-         !isLinkedPerCpuOffset(Image, Arg.ConstVal) &&
-         !Image.functionHasBytePatch(F.Entry);
+bool lockHelper(llvm::StringRef Name) {
+  return Name == "_raw_spin_lock" || Name == "_raw_spin_unlock" ||
+         Name == "_raw_spin_trylock" || Name == "down_read" ||
+         Name == "up_read" || Name == "down_write" || Name == "up_write";
 }
+
+// Propagation preserves a join even when each incoming lock is the same.
+// Fold only this argument, and only when all ordinary edges agree. Retain
+// other users of the register and the original PHI.
+const MedVar *lockConstant(const MedBlock &B, const MedVar &Arg) {
+  if (Arg.isConst())
+    return &Arg;
+  if (!B.ExceptionalPreds.empty() || B.Preds.empty())
+    return nullptr;
+  for (const auto &Phi : B.Phis) {
+    if (Phi.Output != Arg || Phi.Output.Size != Arg.Size ||
+        Phi.ExceptionalEntry || Phi.Args.size() != B.Preds.size())
+      continue;
+    const auto &First = Phi.Args.front().second;
+    if (!First.isConst() || First.Size != Arg.Size)
+      return nullptr;
+    llvm::SmallDenseSet<int, 4> Seen;
+    for (const auto &[Id, V] : Phi.Args)
+      if (V != First || !Seen.insert(Id).second)
+        return nullptr;
+    for (int Id : B.Preds)
+      if (!Seen.erase(Id))
+        return nullptr;
+    return &First;
+  }
+  return nullptr;
+}
+
+// The symbol list is unsorted. Repeated acquisitions and releases in
+// this module should not have to look the same helper or object up again.
+struct LockBindings {
+  llvm::SmallDenseMap<va_t, bool, 8> Helpers;
+  llvm::SmallDenseMap<va_t, bool, 8> Objects;
+
+  void bind(const BinaryImage &Image, const MedFunc &F, const MedBlock &B,
+            MedOp &Op, MedCallInfo &CI) {
+    auto &Arg = CI.Args.front();
+    const auto *V = lockConstant(B, Arg);
+    if (!V || V->Provenance != ConstantAddressProvenance::Unknown ||
+        !Image.isDataAddress(V->ConstVal) ||
+        isLinkedPerCpuOffset(Image, V->ConstVal) ||
+        Image.functionHasBytePatch(F.Entry))
+      return;
+    auto [Helper, NewHelper] = Helpers.try_emplace(CI.TargetAddr, false);
+    if (NewHelper)
+      Helper->second = lockHelper(helperName(Image, CI.TargetAddr));
+    if (!Helper->second)
+      return;
+    auto [Object, NewObject] = Objects.try_emplace(V->ConstVal, false);
+    if (NewObject) {
+      // A zero-sized lockdep key may precede the actual .bss symbol at
+      // this same address. It proves neither the extent nor its absence.
+      Object->second = llvm::any_of(Image.Symbols, [&](const Symbol &S) {
+        return S.Addr == V->ConstVal && S.Size >= 4 && !S.IsFunc &&
+               !S.IsSection && !S.IsBoundaryGuess &&
+               S.Origin == NameOrigin::Stated;
+      });
+    }
+    if (!Object->second)
+      return;
+    // The signature-owned input and the recovered operand describe one
+    // occurrence. Do not repair a pre-existing disagreement.
+    if (Op.IntegerCallSignature && (Op.NumInputs != 2 || Op.Inputs[1] != Arg))
+      return;
+    if (V != &Arg)
+      Arg = *V;
+    Arg.Provenance = ConstantAddressProvenance::DataAddress;
+    if (Op.IntegerCallSignature)
+      Op.Inputs[1] = Arg;
+  }
+};
 } // namespace
 
 bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
@@ -2303,11 +2360,17 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
   // scalar arguments need six slots, as does the warning helper.
   std::array<TypeRef, 7> Signatures;
   TypeRef VectorHandler;
+  LockBindings Locks;
   for (MedFunc &F : Functions) {
     std::optional<MedBlockIdIndex> Blocks;
     std::optional<VoidCallbackSites> Callbacks;
     for (MedCallInfo &CI : F.CallInfos) {
-      const bool Lock = isLockPointer(Image, F, CI);
+      const bool Lock =
+          !CI.IsIndirect && !CI.SourceCallHint && CI.Args.size() == 1 &&
+          CI.Args.front().Size == Image.getPointerSize() &&
+          Image.LoadsAtLinkAddress && !Image.IsRelocatable &&
+          (lockHelper(CI.TargetName) ||
+           llvm::StringRef(CI.TargetName).starts_with(kAutoFuncPrefix));
       const bool BindResult = CI.ArgumentsFromPrototype && !CI.SourceCallHint &&
                               !CI.SourceCalleeType && CI.VarArgFixedCount < 0;
       if (!Lock && !BindResult)
@@ -2318,16 +2381,8 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
       if (!B || CI.OpIdx < 0 || size_t(CI.OpIdx) >= B->Ops.size())
         continue;
       MedOp &Op = F.Blocks[B - F.Blocks.data()].Ops[CI.OpIdx];
-      if (Lock) {
-        // The signature-owned input and the recovered operand describe
-        // one occurrence. Do not repair a pre-existing disagreement.
-        if (Op.IntegerCallSignature) {
-          if (Op.NumInputs != 2 || Op.Inputs[1] != CI.Args.front())
-            continue;
-          Op.Inputs[1].Provenance = ConstantAddressProvenance::DataAddress;
-        }
-        CI.Args.front().Provenance = ConstantAddressProvenance::DataAddress;
-      }
+      if (Lock && (CI.Args.front().isConst() || !F.SkippedSSA))
+        Locks.bind(Image, F, *B, Op, CI);
       if (!BindResult)
         continue;
       if (Op.Output.Size || !Op.IntegerCallSignature ||
