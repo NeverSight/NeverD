@@ -2601,6 +2601,14 @@ An alias or owner string alone does not opt a gateway into this behavior.
 On other routes, Auto prefers low for text recovery and independent summaries
 when supported. The native `thinking` switch is not sent to proxies.
 
+After a plain-text checkpoint, including when reopening the chat, **Auto**
+also uses these thinking-off settings for the first request of a quick or
+ordinary text-only answer when the effective output cap is **128 tokens or
+less**. Reasoning could otherwise consume the entire response. This does not
+increase the cap, change a manual setting, skip an eligible difficulty check
+or lower the effort for complex tasks and tool exchanges. The request record
+shows the actual level and the original Auto preference.
+
 Windows keys are encrypted with current-user DPAPI. macOS uses
 [Keychain generic-password items](https://developer.apple.com/documentation/security/adding-a-password-to-the-keychain);
 Linux uses [libsecret / Secret Service](https://gnome.pages.gitlab.gnome.org/libsecret/libsecret-c-examples.html).

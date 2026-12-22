@@ -47,7 +47,7 @@ struct ModelProfile {
   // Resolve the empty (Auto) setting only on a copy for one model request.
   enum class EffortTask { Quick, Conversation, Analysis, Deep };
   // Return the preferred level; the request may need a supported alternative.
-  QString useAutomaticEffort(EffortTask task);
+  QString useAutomaticEffort(EffortTask task, bool compactedText = false);
   void useShortReplyEffort(bool plainChat);
   // For isolated, tool-free goal or difficulty reviews.
   void useReviewEffort();
@@ -152,10 +152,10 @@ inline constexpr int kCompactOutputTokens = 4096;
 // Target the visible handoff at half the ordinary completion allowance.
 // Reasoning headroom and truncation retries must not enlarge this target.
 inline constexpr int kCheckpointTargetTokens = kCompactOutputTokens / 2;
-// At this allowance a DeepSeek summary can spend its entire first reply
-// reasoning. Aim below the hard limit so the JSON can close on the wire.
-inline constexpr int kTightCheckpointTokens = 128;
-inline constexpr int kTightCheckpointTarget = kTightCheckpointTokens / 2;
+// At this allowance DeepSeek can spend an entire summary or a routine
+// answer after compaction on reasoning. Leave room to close summary JSON.
+inline constexpr int kTightTextOutputTokens = 128;
+inline constexpr int kTightCheckpointTarget = kTightTextOutputTokens / 2;
 // Reasoning and checkpoint text share the same completion budget.
 inline constexpr int kReasoningCompactOutputTokens = 16384;
 inline constexpr int kCompactOutputDivisor = 8;

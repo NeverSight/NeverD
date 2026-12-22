@@ -39,6 +39,17 @@ bool morphDeepSeekResponses(const ModelProfile &profile) {
          url.path() == "/v1/responses" &&
          modelDefaults(profile.Model, url).DeepSeekFamily;
 }
+// Reasoning and visible text share the output window. Only opt out on
+// routes with a known wire contract, never by model name or owner alone.
+bool disableTextThinking(ModelProfile &profile) {
+  if (profile.officialDeepSeek())
+    profile.ReasoningEffort = "off";
+  else if (morphDeepSeekResponses(profile))
+    profile.ReasoningEffort = "none";
+  else
+    return false;
+  return true;
+}
 // Some model lists omit effort metadata. Use the common low/medium/high
 // subset only on verified routes, never by model family or alias alone.
 bool knownEffortLevels(const ModelProfile &profile) {
@@ -203,7 +214,7 @@ void ModelProfile::useAdvisorModel(const QString &model) {
   AdvisorModel.clear();
 }
 
-QString ModelProfile::useAutomaticEffort(EffortTask task) {
+QString ModelProfile::useAutomaticEffort(EffortTask task, bool compactedText) {
   if (!ReasoningEffort.isEmpty())
     return ReasoningEffort;
   const auto levels =
@@ -228,6 +239,14 @@ QString ModelProfile::useAutomaticEffort(EffortTask task) {
                             : task == EffortTask::Analysis || deepSeek
                                 ? "high"
                                 : "medium";
+
+  // Protect the first visible answer rather than waiting for an empty
+  // completion and paying for a retry. Keep the Auto preference for audit.
+  if (compactedText &&
+      (task == EffortTask::Quick || task == EffortTask::Conversation) &&
+      chatOutputLimit() <= model_limits::kTightTextOutputTokens &&
+      disableTextThinking(*this))
+    return preferred;
 
   // Prefer an advertised middle level over forcing an extreme. Native
   // DeepSeek maps medium and xhigh to high.
@@ -267,22 +286,13 @@ void ModelProfile::useReviewEffort() {
 }
 
 void ModelProfile::useTextContinuationEffort() {
-  // Low effort still competes with public text for the same output window.
-  // Only opt into a native switch on routes with a known wire contract.
-  if (officialDeepSeek()) {
-    ReasoningEffort = "off";
-    return;
-  }
-  if (morphDeepSeekResponses(*this)) {
-    ReasoningEffort = "none";
-    return;
-  }
-  useShortReplyEffort(true);
+  if (!disableTextThinking(*this))
+    useShortReplyEffort(true);
 }
 
 bool ModelProfile::tightChatCheckpoint() const {
   return deepSeekFamily() &&
-         compactionOutputTokens() <= model_limits::kTightCheckpointTokens;
+         compactionOutputTokens() <= model_limits::kTightTextOutputTokens;
 }
 
 void ModelProfile::usePreflightEffort(bool afterTruncation) {

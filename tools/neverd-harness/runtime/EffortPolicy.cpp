@@ -269,7 +269,13 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
 
   const auto choose = [&](Task task, const QString &reason) {
     turn.Reason = reason;
-    turn.Preferred = turn.Request.useAutomaticEffort(task);
+    // Use the same plain checkpoint marker before and after a restart.
+    // Never infer a text-only exchange from the user's wording.
+    const bool compactedText =
+        AllowTextContinuation && !CheckpointPreview.isEmpty() &&
+        Current.size() == 1 && !BeforeHandoff &&
+        (Tools.chatOnly() || TextOnlyTrial || Usage.TextOnlyHistory);
+    turn.Preferred = turn.Request.useAutomaticEffort(task, compactedText);
     return turn;
   };
   const auto prompt = QStringView(Prompt).trimmed();
