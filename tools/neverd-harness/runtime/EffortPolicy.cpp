@@ -269,7 +269,13 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
 
   const auto choose = [&](Task task, const QString &reason) {
     turn.Reason = reason;
-    turn.Preferred = turn.Request.useAutomaticEffort(task);
+    // Use the same plain checkpoint marker before and after a restart.
+    // Never infer a text-only exchange from the user's wording.
+    const bool compactedText =
+        AllowTextContinuation && !CheckpointPreview.isEmpty() &&
+        Current.size() == 1 && !BeforeHandoff &&
+        (Tools.chatOnly() || TextOnlyTrial || Usage.TextOnlyHistory);
+    turn.Preferred = turn.Request.useAutomaticEffort(task, compactedText);
     return turn;
   };
   const auto prompt = QStringView(Prompt).trimmed();
@@ -541,7 +547,7 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   // No tool dispatch, repair, retries or free-form explanations. Untrusted
   // text can only select an available automatic level for this reply.
   const auto label = turn.Text.trimmed();
-  const bool valid = turn.Error.isEmpty() && !turn.Rejected &&
+  const bool valid = !turn.TimedOut && turn.Error.isEmpty() && !turn.Rejected &&
                      !turn.OutputLimited && turn.TextOnly &&
                      turn.Calls.isEmpty() &&
                      judgeLevels(Profile).contains(label);
@@ -549,6 +555,12 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
   QJsonObject receipt{{"kind", "effort_judge_response"},
                       {"decision", EffortVerdict},
                       {"usage", Budget->Turn.Phases.Judge.toJson()}};
+  if (turn.TimedOut) {
+    receipt["timeoutStage"] = turn.TimedOutBeforeHeaders ? "before_headers"
+                              : turn.BodyMs < 0          ? "before_text"
+                                                         : "receiving_text";
+    receipt["requestMs"] = turn.RequestMs;
+  }
   if ((TextOnlyTrial || CalculationTrial) && !turn.ReportedModel.isEmpty())
     receipt["reportedModelHash"] = QString::fromLatin1(
         QCryptographicHash::hash(turn.ReportedModel.toUtf8(),
@@ -566,7 +578,11 @@ void HarnessLoop::finishEffortJudge(const ModelTurn &turn) {
     finishModelFailure({}, error);
     return;
   }
-  if (turn.RetryAfterOverflow || turn.TimedOutBeforeHeaders) {
+  // The optional classifier is not the answer. Its own deadline cannot
+  // establish a rejection. Keep the attempt charged, use the local verdict
+  // once and admit the first answer under the original chat clock.
+  if (turn.RetryAfterOverflow ||
+      (turn.TimedOutBeforeHeaders && !Profile.deepSeekFamily())) {
     rejectInput(turn.Error);
     return;
   }

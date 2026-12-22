@@ -771,12 +771,12 @@ DECIMAL_JOINS = (
 
 
 def decimal_join(p, side, mode):
-    # The same bytes can represent a model replay or an intentional edit.
-    # Only a marked response to the disputed boundary can confirm the latter.
+    # A marked edit to quoted text is distinct from a repeated number in
+    # a generated run. The join frame alone cannot authorize that repeat.
     generated = mode.startswith("generated")
     edit = mode in ("skip", "intentional_skip", "bare_edit", "changed_retry")
     clean = mode in ("space_in_source", "repeat_in_source", "pair_in_source")
-    failed = mode in ("unconfirmed", "changed_retry")
+    failed = mode in ("unconfirmed", "changed_retry", "generated_repeat")
     cap = 512 if generated else 128
 
     def fields(first, last):
@@ -875,6 +875,9 @@ def decimal_join(p, side, mode):
         assert markers[0] not in c.export(side)
         if failed:
             assert row["text"].startswith(head.rstrip()) and rest[-24:] not in row["text"]
+            if mode == "generated_repeat":
+                assert row["text"].partition("\n\n")[0] == head
+                assert row["turnUsage"]["stopReason"] == "output_limit"
         else:
             assert row["text"] == expected and expected in c.export(side)
             assert c.ask("Next.", side)["text"] == "OK"
