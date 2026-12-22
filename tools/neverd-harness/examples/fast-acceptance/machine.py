@@ -37,6 +37,7 @@ class Target:
     sp: int
     link: int | None
     slots: int
+    doubles: tuple = ()
 
 
 TARGETS = {
@@ -55,6 +56,7 @@ TARGETS = {
         x86.UC_X86_REG_RSP,
         None,
         6,
+        (x86.UC_X86_REG_XMM0, x86.UC_X86_REG_XMM1),
     ),
     "aarch64": Target(
         "EM_AARCH64",
@@ -71,6 +73,7 @@ TARGETS = {
         arm.UC_ARM64_REG_SP,
         arm.UC_ARM64_REG_LR,
         9,
+        (arm.UC_ARM64_REG_Q0, arm.UC_ARM64_REG_Q1),
     ),
     "riscv64": Target(
         "EM_RISCV",
@@ -125,14 +128,14 @@ def flags(arch):
     return options
 
 
-def command(args, root):
+def command(args, root, *, timeout=30):
     run = subprocess.run(
         args,
         cwd=root,
         capture_output=True,
         text=True,
         stdin=subprocess.DEVNULL,
-        timeout=30,
+        timeout=timeout,
     )
     if run.returncode:
         lines = run.stderr.splitlines()
@@ -180,6 +183,18 @@ def build(tools, source, root, arch, entry, opt, *, compile_flags=(), link_flags
     return root / "program.elf"
 
 
+# Frame initialization can lower to an out-of-line memset even for a leaf.
+RUNTIME = """
+uint64_t BASE_;
+int has_result_, wide_result_;
+void *memset(void *p, int c, __SIZE_TYPE__ size) {
+    unsigned char *out = p;
+    for (__SIZE_TYPE__ i = 0; i < size; ++i) out[i] = (unsigned char)c;
+    return p;
+}
+"""
+
+
 def adapter(entries, target, *, declarations="", cases=""):
     # Nested calls stay on the rewritten side unless the fixture explicitly
     # binds a sibling at an ABI boundary (see records.py).
@@ -190,14 +205,8 @@ def adapter(entries, target, *, declarations="", cases=""):
     )
     return (
         declarations
+        + RUNTIME
         + """
-uint64_t BASE_;
-int has_result_, wide_result_;
-void *memset(void *p, int c, __SIZE_TYPE__ size) {
-    unsigned char *out = p;
-    for (__SIZE_TYPE__ i = 0; i < size; ++i) out[i] = (unsigned char)c;
-    return p;
-}
 uint64_t call_machine_(uint64_t pc, uint64_t *slots) {
     const uint64_t zeros[8] = {0};
     int saved = has_result_;
@@ -295,16 +304,25 @@ class Fixture:
             stack -= 8
             cpu.mem_write(stack, struct.pack("<Q", STOP))
         cpu.reg_write(abi.sp, stack)
+        if abi.machine == "EM_X86_64":
+            # Round to nearest, ties to even, on both sides of the check.
+            cpu.reg_write(x86.UC_X86_REG_MXCSR, 0x1F80)
         self.writable.append((STACK, bytes(cpu.mem_read(STACK, STACK_SIZE))))
         self.initial = cpu.context_save()
 
-    def run(self, pc, args, data):
+    def run(self, pc, args, data, *, doubles=()):
         cpu, abi = self.cpu, self.abi
+        require(
+            len(args) <= len(abi.args) and len(doubles) <= len(abi.doubles),
+            "Unsupported fixture argument registers.",
+        )
         cpu.context_restore(self.initial)
         for addr, initial in self.writable:
             cpu.mem_write(addr, initial)
         cpu.mem_write(DATA, data)
         for reg, value in zip(abi.args, args):
+            cpu.reg_write(reg, value)
+        for reg, value in zip(abi.doubles, doubles):
             cpu.reg_write(reg, value)
         try:
             cpu.emu_start(pc, STOP, timeout=250_000, count=150_000)
@@ -314,7 +332,12 @@ class Fixture:
             ) from None
         require(cpu.reg_read(abi.pc) == STOP, "Execution timed out or did not return.")
         require(cpu.reg_read(abi.sp) == self.return_sp, "Stack not restored at return.")
-        return cpu.reg_read(abi.result), bytes(cpu.mem_read(DATA, PAGE))
+        result = (
+            cpu.reg_read(abi.doubles[0]) & ((1 << 64) - 1)
+            if doubles
+            else cpu.reg_read(abi.result)
+        )
+        return result, bytes(cpu.mem_read(DATA, PAGE))
 
 
 def states(seed, row):

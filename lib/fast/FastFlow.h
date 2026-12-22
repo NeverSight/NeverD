@@ -188,6 +188,8 @@ public:
   /// instruction wrote and nothing read since, and no path left the like
   /// in the integer one: a register written to be read again was a place
   /// to work in.
+  /// A leaf can also return its first argument unchanged on a separate
+  /// exit, or inspect the floating argument through an integer copy.
   /// Where a register stack carries the floating result, its reading says
   /// which: the result is there where the function leaves with the stack
   /// holding a value, and nowhere else.
@@ -382,6 +384,9 @@ private:
   /// Reads, LiveIn and LiveOut, from what the statements read: what a store
   /// UnreadStore names stores is read by nothing.
   void computeLiveness(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// Compare results across a leaf's exits once the forward facts agree.
+  void analyzeResultSources(const FunctionGraph &Graph,
+                            const FunctionBody &Body);
   /// Reads, and ReadsNow where it is kept, of block \p Id.
   void blockReads(const FunctionBody &Body, uint32_t Id);
   /// LiveIn and LiveOut from Reads.
@@ -402,6 +407,9 @@ private:
   const RegisterModel &Registers;
   int8_t StackResult = -1;
   bool ReturnsNothing = false;
+  bool ForwardInteger = false;
+  bool ForwardFloat = false;
+  bool PreferFloat = false;
   const ValueGraph &Values;
   const BinaryImage *Image;
   const CallFacts *Facts = nullptr;
@@ -450,7 +458,9 @@ private:
   std::vector<uint64_t> WrittenIn;
   /// By block, where it ends: whether on some path the integer result cell
   /// holds what an instruction wrote and nothing read since, and whether
-  /// on every path the floating one does.
+  /// on some or all paths the floating one does. The latter distinguishes
+  /// a fresh floating result on a subset of the paths from none at all.
+  enum : uint8_t { SomePath = 1, AllPaths = 2 };
   std::vector<uint8_t> IntegerUnread;
   std::vector<uint8_t> FloatUnread;
   /// By block: what clearedResults() answers.

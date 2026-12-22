@@ -62,6 +62,9 @@ struct Block {
   /// As a landing pad of a table of call sites
   /// (ExploredFunction::LandingRanges).
   bool LandingPad = false;
+  /// The return is part of a predicated instruction, either split from
+  /// its own guard or joined to the preceding instruction's condition.
+  bool GuardedReturn = false;
 };
 
 struct FunctionGraph {
