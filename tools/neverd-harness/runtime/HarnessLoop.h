@@ -13,6 +13,7 @@
 #include "CountCertificate.h"
 #include "EvidenceReview.h"
 #include "NphTools.h"
+#include "ReadCheck.h"
 #include "models/ModelClient.h"
 #include "project/ResearchPlan.h"
 
@@ -207,6 +208,10 @@ private:
   void configureReadTrial();
   bool reviewingReads() const { return SerialReadTrial && ReadReview; }
   bool reviewReadReply(ModelTurn &turn);
+  bool checkingRead() const {
+    return SerialReadTrial && LocalRead && LocalRead->ready();
+  }
+  bool acceptReadAnswer(ModelTurn &turn);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
@@ -320,6 +325,8 @@ private:
   bool FileReadsOnly = true;
   bool SerialReadTrial = false;
   bool ReadReview = false;
+  std::unique_ptr<ReadCheck> LocalRead;
+  bool RecheckingRead = false;
   QStringList ReadSources;
   bool ReadIdle = false, ReadStalled = false, CompactRead = false;
   std::shared_ptr<RunBudget> Budget;

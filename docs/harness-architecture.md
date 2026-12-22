@@ -86,6 +86,10 @@ Three rounds yielded 82 complete triples out of 84. Two baseline assessments lac
 
 **Four new rounds: keep the experiment off.** Across 256 attempts, correct visible answers fell from 119/128 to 73/128 and strict passes from 117/128 to 70/128. File P90 rose 8.60%; file tokens rose 10.46%. The most common failure was a malformed check packet. A waiting notice is not a speedup.
 
+**Local checks without a required format (off by default).** [`--local-read-study`](../tools/neverd-harness/README.md#local-checks-without-changing-the-answer-format) keeps the serial reader’s normal answers. Only whole, unambiguous requests for an integer aggregate or a JSON field can be checked against the actual ordered file results. If the evidence or answer is inconclusive, Harness leaves the reply alone. Only a clear contradiction permits one billable recheck without tools. The model gets neither the draft nor the expected value. If the recheck fails, Harness reports that it could not verify the answer. The strict evidence criteria still apply.
+
+**Four rounds, 256 attempts: keep off.** Visible answers correct rose from 114/128 to 118/128 and strict passes from 112/128 to 115/128. Of 52 local checks, 51 matched and one was inconclusive. No live reply was corrected, so the gain cannot be credited to rechecking. Seven previously correct answers were lost. One baseline turn lacked usage; across 127 metered pairs, P90 rose 3.66% and tokens rose 0.47%.
+
 In the main and side chats, look under the reply for the level sent on the latest request and the reason. If the initial decision differed, open the clock to compare. **Provider default** means no explicit level was sent. This display does not measure the model’s internal reasoning.
 
 ## Tool sharing is not project sharing

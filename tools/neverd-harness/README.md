@@ -6242,6 +6242,104 @@ an extra verification round trip. These results do not isolate the
 two changes from one another and do not support deployment.
 
 
+### Local checks without changing the answer format
+
+`--local-read-study` is an **opt-in, billable** comparison against
+the previous serial reader, not the structured experiment above or the
+default Auto catalog. Neither arm asks for a verification packet. Run
+under the same conditions as the serial study and use a new sample file:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --local-read-study --paired-rounds 4 \
+  --samples local-read.jsonl
+```
+
+Only the candidate adds `localRead: true` to the scoped `serialRead`
+policy. It applies to ordinary read-only Responses chats in Auto, not
+manual levels or the `readReview` experiment. It does not enable that
+experiment's waiting policy. For the same prior history and tool results,
+instructions, inputs, tool catalog, effort and output budget stay unchanged
+until a **provable contradiction**. There is no separate grading model.
+
+* Harness must understand the **entire request**, including the first
+  path, whether to follow references and which single value to return.
+  It recognizes a limited set of English and Chinese requests for the
+  sum, count, minimum, maximum or median of **all** integers, or a named
+  top-level JSON value. It does not infer a rule from the data.
+* The check uses only successful `read_project_file` receipts this turn,
+  one at a time, with distinct call IDs and paths. A reference must be
+  the last line and match the next read. The check never opens a file.
+  Integer inputs must be canonical signed 32-bit values, one per line
+  or in a final JSON array. Sums use checked 64-bit arithmetic. A
+  fractional median, duplicate JSON key, missed link, filter, mixed
+  tool batch, compaction or steering invalidates the proof.
+* Only when a complete local value is available does Harness buffer
+  the potential final text. A match or an incomparable reply is
+  released unchanged. A conflicting canonical integer, or a different
+  identifier actually present in the same JSON object, allows **one**
+  tool-free recheck at the same effort. The model sees the same input,
+  not the rejected draft or a supplied solution. A second disagreement
+  or an unverifiable correction is not delivered as an answer. The
+  runtime never substitutes its own value. Both requests count.
+* The study logs `localVerdict`, `recheckVerdict` and `recheckTokens`
+  when applicable. No check and `unknown` are not proof of correctness.
+  The independent visible-answer key, strict receipt order, full result
+  forwarding, call IDs and no-extra-tool rules above still apply. A
+  required recheck must also match. Raw replies and file contents are
+  not exported in the comparison rows.
+
+Preflight uses planted errors and a loopback replay of the previous
+24 file turns. None of those open-ended requests admitted a proof;
+all 86 requests per arm were identical. The **new** 32-turn panel has
+13 deliberately checkable file questions, 11 other file turns (including
+four follow-ups) and eight text controls. Four balanced rounds give
+256 user turns, not 256 requests. This measures an enriched mix, not
+the prevalence of checkable queries in ordinary traffic. The gate
+requires complete usage, a real recheck with no failed rechecks, no
+lost visible or strict pass, complete file chains, more strict file
+passes and lower P90 and tokens both overall and on files. It never
+changes a default automatically.
+
+**Four-round decision: keep off.** The run on dev `71117da9f8` used
+`morph-dsv41flash-1214` (Responses). Across 256 fresh attempts the
+serial arm made 408 model requests and the candidate 410. Compare
+each metric on the same population:
+
+| Population (per arm) | Visible correct | Strict passes | P90, seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: |
+| All 128 attempts | 114 → 118 | 112 → 115 | 6.756 → 6.720 | not comparable |
+| 127 metered pairs | 114 → 117 | 112 → 114 | 6.483 → 6.720 | 293,348 → 294,729 |
+| 96 file pairs | 83 → 86 | 81 → 83 | 6.756 → 6.720 | 277,156 → 278,390 |
+| 52 checkable file pairs | 46 → 51 | 46 → 51 | 6.201 → 6.771 | 142,746 → 142,651 |
+| 44 other file pairs | 37 → 35 | 35 → 32 | 7.009 → 6.336 | 134,410 → 135,739 |
+
+The last baseline text turn of round three stopped after its assessment.
+Count the failure, not zero tokens. Resume only at round four after
+checking the saved 192 attempts. The slight P90 drop across all attempts
+reverses on the metered pairs (+3.66%); tokens rose 0.47%.
+
+**No live answer was corrected.** Of 52 local comparisons, 51 matched
+and one was incomparable and passed through unchanged. None triggered
+a paid recheck. The 52 pairs had the same input counts, effort levels
+and tool sequences. The five additional correct answers in that group
+cannot be attributed to a repair. In a separate loopback fault test,
+13 conflicting drafts followed by the right value were corrected;
+13 repeated contradictions were withheld. All four subsequent
+follow-ups had identical request bodies to a clean run. Scripted tests
+establish behavior, not the model’s ability to recover.
+
+Seven previously correct replies and seven previously strict passes
+were lost, all outside local coverage. On the original file-depth mix
+strict passes fell from 37/40 to 35/40. All 88 explicit-reader chains
+per arm were intact. Including the two file controls per round,
+chains fell from 93/96 to 92/96; extra tool calls rose from three to
+six. On files, P90 of the summed waits for model progress rose from
+4.521 to 4.724 seconds; P90 tool time was 3 ms in both arms. For
+checkable files, P90 to first text rose from 6.192 to 6.762 seconds.
+Buffering may delay display, and the run does not isolate its cost from
+provider variability. There is no demonstrated latency or quality gain.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
