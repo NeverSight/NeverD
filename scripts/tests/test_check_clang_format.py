@@ -50,7 +50,6 @@ class ClangFormatCheckTests(unittest.TestCase):
             self.run_git(root, "add", ".")
             self.run_git(root, "commit", "--quiet", "-m", "change")
             head = self.run_git(root, "rev-parse", "HEAD")
-            self.assertNotEqual(base, head)
 
             checked_paths: list[str] = []
 

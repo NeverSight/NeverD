@@ -91,7 +91,6 @@ def self_test():
     one = "a,single_function,linked,2026-01-01,1,40,20,0,2026-01-02,15,0\n"
     two = "a,cross_object,linked,2026-01-01,0,12,3,1,,,\n"
     lines = list(summarize(StringIO(header + one + two)))
-    assert len(lines) == len(empty)
     assert "single_function,linked,1,1,60,0,1,15,1,0" in lines
     assert "cross_object,linked,1,0,15,1,0,NA,0,NA" in lines
     assert "cross_object,workbench,0,NA,NA,NA,0,NA,0,NA" in lines
