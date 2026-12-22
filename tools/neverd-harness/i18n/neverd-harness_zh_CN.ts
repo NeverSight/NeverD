@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>已有 %1 无新进展</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>消息操作</translation>
     </message>
@@ -1574,6 +1578,26 @@ Analysis revision %3 · %4</source>
 <context>
     <name>ExecutionView</name>
     <message>
+        <source>Queued: %1</source>
+        <translation>排队中：%1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>正在接收模型输出…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>子任务：%1/%2 已结束</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>在草稿中追问</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>请用 %1 继续处理：</translation>
+    </message>
+    <message>
         <source>Show all · %1</source>
         <translation>全部展开 · %1</translation>
     </message>
@@ -1583,7 +1607,7 @@ Analysis revision %3 · %4</source>
     </message>
     <message>
         <source>Queued</source>
-        <translation>等待中</translation>
+        <translation>排队中</translation>
     </message>
     <message>
         <source>Concluded</source>

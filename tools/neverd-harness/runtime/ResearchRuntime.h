@@ -126,14 +126,24 @@ signals:
 
 private:
   using Call = std::shared_ptr<plugin::ActionCall>;
-  HarnessLoop *node(const AnalysisObject *object, int depth, QString label,
-                    const QString &prompt, Call parent = {});
+  struct Task {
+    std::optional<AnalysisObject> Object;
+    QString Prompt;
+    int Depth = 0;
+    Call Parent;
+    QString Name, Path, Brief;
+    bool Resume = false;
+    QJsonObject Seed;
+  };
+  HarnessLoop *node(const Task &task);
   void configure(HarnessLoop *loop, const AnalysisObject *object, int depth,
                  QString &error);
   bool AdvisorUsed = false;
   void consultAdvisor(Call call, const QString &question);
   void configureSubtasks(HarnessLoop *loop, const QString &bound, int depth,
                          QString &error);
+  void queueSubtask(HarnessLoop *loop, const QString &bound, int depth,
+                    Call call, bool resume);
   void drainSubtasks();
   void configureBuiltins(HarnessLoop *loop, const QString &bound,
                          bool hostTools, QString &error);
@@ -191,8 +201,11 @@ private:
   bool EagerTools = false;
   bool ReviewAllGaps = false;
   std::shared_ptr<RunBudget> Budget;
-  QList<HarnessLoop *> Nodes;
-  QHash<HarnessLoop *, QVariantMap> Labels;
+  // Rows stay in creation order. Only live workers need a model, tools and
+  // history. The root also owns the conversation after a run finishes.
+  QMap<qsizetype, HarnessLoop *> Nodes;
+  QVariantList ProgressRows;
+  QVariantMap progressRow(qsizetype index, const HarnessLoop &loop) const;
   QHash<QString, AnalysisSession *> Engines;
   QHash<QString, QList<std::function<void(AnalysisSession *)>>> EngineWaiters;
   QHash<QString, QList<Call>> EngineCalls;
@@ -207,13 +220,8 @@ private:
   /// a mode: only they are offered assumed modes.
   QSet<QString> UnknownModeObjects;
   bool ModesRequested = false;
-  struct Subtask {
-    std::optional<AnalysisObject> Object;
-    QString Task;
-    int Depth;
-    Call Parent;
-  };
-  QList<Subtask> Subtasks;
+  QList<Task> Subtasks;
+  QSet<QString> BusySubagents;
   int StartingNodes = 0;
   QPointer<HarnessLoop> Root;
   bool PlainTurn = false, CompactIntent = false;
@@ -231,6 +239,7 @@ private:
   QString LastTool;
   int TraceRevision = 0, FinishedTools = 0, FailedTools = 0, EvidenceCount = 0;
   QElapsedTimer Clock;
+  qint64 LastActivityAtMs = 0;
   QJsonObject TurnUsage;
   bool Running = false;
   bool Cancelling = false;

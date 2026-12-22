@@ -546,6 +546,8 @@ bool SessionIndex::saveAfterDeletion(const Project &project, const QString &id,
           "side-chats.json"})
       files.append(dir.filePath(name));
     const QDir router(dir.filePath("router"));
+    for (const auto &name : ProjectStore::subagentNames(root))
+      files.append(ProjectStore::subagentPath(root, name));
     for (const auto &part : conversationParts(router))
       files.append(router.filePath(part));
     const QDir goals(dir.filePath("goals"));
@@ -646,6 +648,35 @@ QString ProjectStore::sessionDirectory(const Project &project,
     return {};
   return QDir(stateDirectory(project)).filePath("sessions/" + sessionId);
 }
+
+bool ProjectStore::validSubagentName(const QString &name) {
+  // A single portable spelling on case-sensitive and insensitive volumes.
+  // Prefixing also keeps device names such as "con" out of the file name.
+  static const QRegularExpression valid(R"(\A[a-z0-9][a-z0-9_-]*\z)");
+  return name.size() <= kSubagentNameCharacters && valid.match(name).hasMatch();
+}
+
+QString ProjectStore::subagentPath(const QString &sessionDirectory,
+                                   const QString &name) {
+  if (sessionDirectory.isEmpty() || !validSubagentName(name))
+    return {};
+  return QDir(sessionDirectory).filePath("router/subagent-" + name + ".json");
+}
+
+QStringList ProjectStore::subagentNames(const QString &sessionDirectory) {
+  const QDir router(QDir(sessionDirectory).filePath("router"));
+  QStringList names;
+  for (const auto &file :
+       router.entryInfoList({"subagent-*.json"},
+                            QDir::Files | QDir::CaseSensitive, QDir::Name)) {
+    const auto name =
+        file.completeBaseName().sliced(QStringLiteral("subagent-").size());
+    if (validSubagentName(name))
+      names.append(name);
+  }
+  return names;
+}
+
 bool ProjectStore::readConversation(const Project &project, QJsonObject &value,
                                     QString &error, const QString &sessionId) {
   const auto directory = sessionDirectory(project, sessionId);

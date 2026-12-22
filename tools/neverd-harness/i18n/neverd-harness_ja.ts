@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>%1 間更新なし</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>メッセージの操作</translation>
     </message>
@@ -1573,6 +1577,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>待機中：%1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>モデルの出力を受信中…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>終了したサブタスク：%1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>下書きで追加質問</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>%1 で続行してください：</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>すべて表示 · %1</translation>

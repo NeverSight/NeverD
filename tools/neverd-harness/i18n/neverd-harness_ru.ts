@@ -797,6 +797,10 @@
 <context>
     <name>ChatTranscript</name>
     <message>
+        <source>No update for %1</source>
+        <translation>Нет обновлений: %1</translation>
+    </message>
+    <message>
         <source>Message actions</source>
         <translation>Действия с сообщением</translation>
     </message>
@@ -1573,6 +1577,26 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ExecutionView</name>
+    <message>
+        <source>Queued: %1</source>
+        <translation>В очереди: %1</translation>
+    </message>
+    <message>
+        <source>Receiving model output…</source>
+        <translation>Получение ответа модели…</translation>
+    </message>
+    <message>
+        <source>Subtasks finished: %1/%2</source>
+        <translation>Завершено подзадач: %1/%2</translation>
+    </message>
+    <message>
+        <source>Follow up in draft</source>
+        <translation>Уточнить в черновике</translation>
+    </message>
+    <message>
+        <source>Continue with %1:</source>
+        <translation>Продолжить с %1:</translation>
+    </message>
     <message>
         <source>Show all · %1</source>
         <translation>Показать все · %1</translation>

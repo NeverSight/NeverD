@@ -34,6 +34,9 @@ ListView {
     readonly property double started: liveRun ? Date.parse(messages[messages.length - 1].createdAt) : NaN
     readonly property string elapsed: Number.isFinite(started) && clock.now >= started
                                       ? Theme.duration(clock.now - started) : ""
+    readonly property double quietCutoff: liveRun?.quietAfterMs ? Math.max(0, clock.now - liveRun.quietAfterMs) : 0
+    readonly property string quiet: liveRun?.lastActivityAtMs && liveRun.lastActivityAtMs <= quietCutoff
+                                    ? qsTr("No update for %1").arg(Theme.duration(clock.now - liveRun.lastActivityAtMs)) : ""
     Timer {
         id: clock
         property double now: 0
@@ -674,6 +677,7 @@ ListView {
                 if (messageList.elapsed) parts.push(messageList.elapsed)
                 if (run.steps > 0) parts.push(qsTranslate("ExecutionView", "Steps: %1").arg(run.steps))
                 if (run.failedTools) parts.push(qsTranslate("ExecutionView", "Failed") + ": " + run.failedTools)
+                if (messageList.quiet) parts.push(messageList.quiet)
                 return parts.join(" · ")
             }
             glyphColor: messageList.liveRun || messageList.newReply ? Theme.activityInk : Theme.secondary
@@ -682,7 +686,7 @@ ListView {
             leftPadding: labelled ? Theme.spaceSmall + Theme.spaceTiny : 7
             rightPadding: labelled ? Theme.spaceMedium : 7
             width: Math.min(implicitWidth, Math.max(height, jumpStrip.available - (backButton.visible ? backButton.width + Theme.spaceSmall : 0)))
-            hint: jumpStrip.compact && update ? qsTr("Jump to latest") + " · " + update : qsTr("Jump to latest")
+            hint: (jumpStrip.compact || messageList.quiet) && update ? qsTr("Jump to latest") + " · " + update : qsTr("Jump to latest")
             Accessible.description: update
             onClicked: {
                 messageList.destination = null
@@ -1076,6 +1080,7 @@ ListView {
                     Layout.column: 0
                     Layout.columnSpan: footer.sideLive ? 2 : 1
                     onCopyRequested: text => messageText.documentModel.copyText(text)
+                    onFollowupRequested: text => messageList.reuseRequested(text)
                     viewport: messageList
                     // Old conversations predate hasExecution. Keep their
                     // logs accessible without opening each one to count it.
@@ -1088,11 +1093,11 @@ ListView {
                     runId: messageRow.entry.runId || ""
                     active: messageRow.entry.status === "running"
                     elapsed: active && runId === messageList.liveRun?.id ? messageList.elapsed : ""
-                    usage: {
-                        if (!active || !backend) return {}
-                        const owner = messageList.sideContext ? backend.sideChat : backend
-                        return owner ? owner.contextUsage : {}
-                    }
+                    quiet: active && runId === messageList.liveRun?.id ? messageList.quiet : ""
+                    quietCutoff: active && runId === messageList.liveRun?.id ? messageList.quietCutoff : 0
+                    usage: active ? messageList.owner?.contextUsage || ({}) : ({})
+                    progress: active ? messageList.owner?.progress || [] : []
+                    sessionId: messageList.sideContext ? messageList.owner?.id : backend?.activeProject?.sessionId
                     onOpened: {
                         if (messageRow.index === messageList.count - 1) messageList.scheduleFollow()
                     }

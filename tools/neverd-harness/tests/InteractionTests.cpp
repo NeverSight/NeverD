@@ -2035,6 +2035,12 @@ private slots:
       QVERIFY(workspace.createSideChat());
       branch = state + "/sessions/" + workspace.sideChat()->id();
       workspace.sideChat()->setDraft("Side draft");
+      for (const auto &root : {state, branch})
+        QVERIFY(
+            ProjectStore::writeJson(ProjectStore::subagentPath(root, "notes"),
+                                    {{"test", true}}, error));
+      QVERIFY(ProjectStore::writeJson(state + "/router/subagent-notes.bak.json",
+                                      {{"keep", true}}, error));
       workspace.setDraft("Draft before archiving");
       QVERIFY(workspace.archiveSession(project, ""));
       replacement = workspace.activeProject()["sessionId"].toString();
@@ -2063,7 +2069,12 @@ private slots:
       QCOMPARE(workspace.draft(), "Draft before archiving");
       QVERIFY(workspace.sideChat());
       QCOMPARE(workspace.sideChat()->draft(), "Side draft");
+      for (const auto &root : {state, branch})
+        QCOMPARE(ProjectStore::subagentNames(root), QStringList{"notes"});
       QVERIFY(workspace.deleteSession(project, ""));
+      for (const auto &root : {state, branch})
+        QVERIFY(!QFileInfo::exists(ProjectStore::subagentPath(root, "notes")));
+      QVERIFY(QFileInfo::exists(state + "/router/subagent-notes.bak.json"));
       QVERIFY(!QFileInfo::exists(original));
       QVERIFY(!QFileInfo::exists(branch + "/router/conversation.json"));
       QCOMPARE(workspace.activeProject()["sessionId"].toString(), replacement);
@@ -2105,10 +2116,13 @@ private slots:
 
     // A directory in the index file's place forces QSaveFile to fail.
     const auto state = QDir(folder).filePath(".nd-harness");
+    const auto child = ProjectStore::subagentPath(state, "notes");
+    QVERIFY(ProjectStore::writeJson(child, {{"keep", true}}, error));
     QVERIFY(QDir().mkdir(state + "/sessions.json"));
     QVERIFY(!controller.setSessionPinned(project, "", true));
     QVERIFY(!controller.activeProject()["sessionPinned"].toBool());
     QVERIFY(!controller.deleteSession(project, ""));
+    QVERIFY(QFileInfo::exists(child));
     QCOMPARE(controller.messages().size(), 1);
     QVERIFY(controller.sideChat());
     QCOMPARE(controller.sideChat()->id(), branch);

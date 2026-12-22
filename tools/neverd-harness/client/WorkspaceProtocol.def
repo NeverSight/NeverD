@@ -279,5 +279,6 @@ HARNESS_SIDE_PROPERTY(QVariantList, pendingInputs, draftChanged)
 HARNESS_SIDE_PROPERTY(bool, queuePaused, draftChanged)
 HARNESS_SIDE_PROPERTY(QVariantList, draftContext, draftChanged)
 HARNESS_SIDE_PROPERTY(bool, running, runChanged)
+HARNESS_SIDE_PROPERTY(QVariantList, progress, runChanged)
 HARNESS_SIDE_PROPERTY(QVariantMap, contextUsage, runChanged)
 #endif

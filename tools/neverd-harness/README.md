@@ -72,9 +72,44 @@ object in scope has that name; a name shared by several is refused.
 An omitted ID inherits a bound or selected object, or uses a sole object.
 Without a default object, the subtask stays at project scope. An explicit
 ID can narrow the scope. A child cannot expand beyond the caller's scope.
-Each subtask starts with a fresh transcript and returns its result to the
-caller. The primary conversation owns the final answer, plan and goal.
-There is no automatic fan-out when a project contains multiple objects.
+An anonymous subtask starts fresh by default and is temporary. The primary
+conversation owns the final answer, plan and goal. There is no automatic
+fan-out when a project contains multiple objects.
+
+For repeated work in a standalone full-access chat, give a first-level
+subtask a stable `task_name`. For example, ask the model: *Delegate review
+of the failed rows to `batch_check`. Keep the delivery criteria. Later,
+have that same reviewer verify my correction.* The model tools are:
+
+- `spawn_subagent(task_name="batch_check", task="Review the failed rows")`
+  creates a new thread. Use 1–64 lowercase ASCII letters, digits, hyphens
+  or underscores, starting with a letter or digit. A second creation never
+  replaces a queued, running or saved thread.
+- An optional `brief` on creation pins a specialty and acceptance criteria
+  (up to 512 characters) outside the compactable transcript. For example:
+  `brief="Check the output schema and leading zeroes. Cite each failing row."`
+  It is user-level context, not a system instruction or permission grant.
+- `fork_turns="all"` (default for a named task in the same scope) includes
+  the parent checkpoint, retained exchanges and settled observations up to
+  delegation as historical data. It omits provider reasoning fields, pending
+  calls and sibling assignments in the batch. This is not an unlimited log:
+  compacted history stays compacted, and input counts against the run budget.
+  `fork_turns="none"` starts without that transcript. Narrowing the project to
+  one object defaults to `none` and rejects an explicit `all`.
+- `list_subagents()` lists saved names in this chat. Pass `next_offset` as
+  `offset` to continue. `followup_subagent(task_name="batch_check",
+  task="Verify the corrected rows against the same criteria")` opens the
+  saved thread even after restarting Harness. It reuses the original object
+  under the current scope and checks its ID and hash. Include new evidence in
+  the assignment: later parent turns are **not** merged into the thread.
+
+The parent waits for the results, not for a background daemon. A named or
+history-inheriting worker cannot delegate further, import objects, use
+Tool Center providers or run host commands. Its internal tool exchanges
+belong to the child context and the project's execution log, not to the
+parent's answer. Names are local to a single conversation; a side chat can
+use the same name independently. The workbench keeps anonymous delegation.
+Read-only and Chat-only modes do not expose these tools.
 
 `inspect_function` retains the requested pseudocode page and reference page
 as separate evidence. Use `read_evidence` with the relevant part's ID to read
@@ -459,6 +494,11 @@ again to return to the same draft, not to start another thread. Open the
 title in the side pane to switch chats. In the list the check marks the
 current chat; the arrow keys move the highlight. Press **Enter** to
 switch or **Esc** to keep your chat and draft.
+
+The default instructions tell the model to use the inherited chat as
+background, not as unfinished work or approval to act. Ask for any changes
+explicitly in the side chat. This instruction does not restrict tool access:
+use **Read only** or **Chat only** if you need that restriction.
 
 In the right pane, **×** closes the active tab, even the last one. Closing
 the last tab returns focus to the conversation or file preview. The arrow
@@ -2061,6 +2101,7 @@ sharing: anything already written in a message stays in the export.
   router/conversation.json    # first conversation, status and draft
   router/conversation-<sha256>.json  # optional sealed transcript segments
   router/context.json         # first conversation's model history
+  router/subagent-<name>.json # named worker's context, identity and object scope
   router/preview-usage.json   # optional summary receipts, separate from history
   router/memory.json          # shared project decisions/preferences/procedures
   router/goal.json            # first conversation's current objective
@@ -2069,6 +2110,7 @@ sharing: anything already written in a message stays in the export.
   sessions/<session-id>/      # additional main conversations and side chats
     router/conversation.json  # messages, draft and queue
     router/context.json       # independent model history
+    router/subagent-<name>.json # this chat's named workers only
     router/preview-usage.json # this conversation's receipts only
     router/goal.json          # optional goal for a main conversation
     side-chats.json           # branches of this main conversation
@@ -3143,10 +3185,20 @@ to pause automatic following; scroll to the bottom or choose **Jump to latest**
 to resume. Tool arguments and private reasoning are not displayed as answer
 text. A checked submission appears only after validation.
 
-A status line distinguishes waiting for the model, writing and tool activity.
+A status line distinguishes waiting, receiving model output, writing a reply
+and tool activity. After 15 seconds without a new event it also shows the
+time since the last update. Decoded output from a child counts for the run
+and that child, never for another worker. Network heartbeats do not count.
+Silence does not imply a timeout or trigger a retry.
 It shows the current or latest tool, concurrent calls, step, results, failures
 and saved evidence when available. Expand the arrow for the execution log and
 token usage. The folded status uses live counters without loading log details.
+For a batch it shows one pending worker, the number finished and how many
+are queued. Expand to inspect all workers. Named calls waiting for a slot
+are marked **Queued** in the execution log, too.
+In a successful named delegation's details, **Follow up
+in draft** inserts its address into this chat's composer. Add the assignment
+and review it before sending. The button does not send a message or run a tool.
 Click a finished reply's failure count to inspect just those calls. When
 available, the first line of the error appears under each failed call.
 Expand a row to see the request and result. **Copy tool call** copies one
@@ -4037,8 +4089,14 @@ Multiple subtasks can work on the same object without sharing transcripts.
 Cancelling stops model requests and propagates through NPH to children.
 An engine computation already in progress may finish after cancellation.
 
-Completed project and side conversations persist. Subtask evidence stays
-in the run log. Existing object transcripts remain on disk and are not
+Completed project and side conversations persist. After taking a slot, a
+named worker saves the assignment and context before its first model request.
+It saves again at supported effect checkpoints and on turn completion. A
+queued task cancelled before it starts leaves no new thread. Restarting
+Harness does not repeat an interrupted request: ask to continue by name.
+Archiving preserves a chat's workers. Deleting a chat removes its saved
+workers, including those of deleted side chats. Subtask evidence
+stays in the run log. Existing object transcripts remain on disk and are not
 loaded by new subtasks. Per-object long-term memory remains separate.
 
 ND analysis uses one read-only `neverd-worker` process per object in a
@@ -6001,6 +6059,9 @@ independent tasks with and without an object, five requests sharing two
 subtask slots, out-of-order completion, queued cancellation, continued
 tool use beyond the former 32-call limit, compatibility with obsolete `maxSteps`
 settings, and preservation of completed tool results after interruption.
+The `NeverDHarness.subagent_threads` loopback test checks the history sent
+by all three protocols, separate main and side threads, and recovery across
+process exits both before the first reply and after a report write.
 Tests cover bounded cross-object reads and ordering barriers between groups.
 Audit-write failure prevents
 the next invocation even when a concurrent batch is being admitted.

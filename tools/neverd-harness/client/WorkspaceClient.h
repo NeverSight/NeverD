@@ -33,6 +33,7 @@ class SideChatClient final : public QObject {
   Q_PROPERTY(bool queuePaused READ queuePaused NOTIFY draftChanged)
   Q_PROPERTY(QVariantList draftContext READ draftContext NOTIFY draftChanged)
   Q_PROPERTY(bool running READ running NOTIFY runChanged)
+  Q_PROPERTY(QVariantList progress READ progress NOTIFY runChanged)
   Q_PROPERTY(QVariantMap contextUsage READ contextUsage NOTIFY runChanged)
 
 public:

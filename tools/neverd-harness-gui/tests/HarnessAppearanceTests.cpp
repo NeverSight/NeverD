@@ -6016,13 +6016,35 @@ private slots:
                     {"steps", 1},
                     {"finishedTools", 0},
                     {"activeTools", 0}};
-    bool judging = false;
+    bool judging = false, delegating = false;
+    qint64 workerOutputAtMs = -1;
     const auto publish = [&] {
+      const auto children = [&](const QString &name) {
+        if (!delegating)
+          return QVariantList{};
+        QVariantList tasks{QVariantMap{{"runId", "live"},
+                                       {"depth", 1},
+                                       {"label", "first"},
+                                       {"state", "succeeded"}}};
+        if (workerOutputAtMs >= 0)
+          tasks.append(QVariantMap{{"runId", "live"},
+                                   {"depth", 1},
+                                   {"label", "batch_check"},
+                                   {"state", "running"},
+                                   {"modelOutputAtMs", workerOutputAtMs},
+                                   {"steps", 1}});
+        tasks.append(QVariantMap{{"runId", "live"},
+                                 {"depth", 1},
+                                 {"label", name},
+                                 {"state", "queued"}});
+        return tasks;
+      };
       const QVariantMap side{
+          {"progress", children("side_check")},
           {"contextUsage",
            QVariantMap{{"run", run}, {"judgingEffort", judging}}}};
       auto backend = side;
-      backend["progress"] = QVariantList{};
+      backend["progress"] = children(QString(64, 'm'));
       backend["sideChat"] = side;
       list->setProperty("backend", backend);
       list->setProperty("messages", QVariantList{entry});
@@ -6038,6 +6060,16 @@ private slots:
     publish();
     QTRY_COMPARE(progress(), "Waiting for the model…");
     QVERIFY(effort().isEmpty());
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
+    run["quietAfterMs"] = 15000;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for 1m "));
+    run["receiving"] = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_COMPARE(progress(), "Receiving model output…");
     judging = true;
     publish();
     QTRY_COMPARE(effort(), "Choosing reasoning effort…");
@@ -6086,11 +6118,10 @@ private slots:
     entry["text"] = "Hello";
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
-    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
-        Qt::ISODateWithMs);
     run["revision"] = 1;
-    run["activeTools"] = 2;
+    run["activeTools"] = 3;
     run["tool"] = "read_project_file";
+    delegating = true;
     auto prefs = appearance.preferences();
     for (auto *name : {"dark", "hc-dark", "light", "hc-light"}) {
       prefs["theme"] = name;
@@ -6099,6 +6130,13 @@ private slots:
       publish();
       QTRY_COMPARE(effort(), "Effort: Auto → Low · Short opening message");
       QTRY_VERIFY(progress().contains("× 2"));
+      QVERIFY(progress().contains("Subtasks finished: 1/2"));
+      QTRY_VERIFY(visibleItem(list, "subagentName"));
+      const auto *child = visibleItem(list, "subagentName");
+      QTRY_COMPARE(child->property("text").toString(),
+                   appearance.light() ? QString("side_check")
+                                      : QString(64, 'm'));
+      QTRY_VERIFY(child->width() <= 0.4 * list->width());
       QVERIFY(progress().contains("Steps: 1"));
       QTRY_VERIFY(visibleItem(list, "runElapsed") &&
                   visibleItem(list, "runElapsed")
@@ -6107,8 +6145,38 @@ private slots:
                       .startsWith("2m "));
       QVERIFY(visibleItem(list, "executionToggle"));
     }
+    // Two pending delegations, but only one is executing. The active
+    // worker has not received model output until its first decoded delta.
+    run["activeTools"] = 2;
+    run["tool"] = "spawn_subagent";
+    workerOutputAtMs = 0;
+    publish();
+    QTRY_VERIFY(progress().contains("Subtasks finished: 1/3"));
+    QVERIFY(progress().contains("Queued: 1"));
+    QVERIFY(!progress().contains("× 2"));
+    const auto childActivity = [&] {
+      auto *item = visibleItem(list, "subagentActivity");
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    workerOutputAtMs = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_COMPARE(childActivity(), "Receiving model output…");
+    // Another worker still sends deltas. Its output must not keep this
+    // worker in the receiving phase, or mark the entire run as silent.
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    workerOutputAtMs -= 65000;
+    publish();
+    QTRY_COMPARE(childActivity(), "Waiting for the model…");
+    QVERIFY(!progress().contains("No update for"));
+    run["lastActivityAtMs"] = workerOutputAtMs;
+    publish();
+    QTRY_VERIFY(progress().contains("No update for"));
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    workerOutputAtMs = -1;
     // A streaming side answer owns its Copy button. No orphan tools row
     // below the execution log, even when the effort description wraps.
+    delegating = false;
     entry["text"] = "A reply in progress";
     list->setProperty("sideContext", true);
     publish();
@@ -6142,8 +6210,11 @@ private slots:
     QTRY_VERIFY(progress().contains("Failed: 1"));
     QTRY_COMPARE(effort(), "Effort: Auto → High · Tool failure");
     run["id"] = "other";
+    delegating = true;
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch() - 65000;
     publish();
     QTRY_COMPARE(progress(), "Writing reply…");
+    QVERIFY(!visibleItem(list, "subagentName"));
     QTRY_VERIFY(effort().isEmpty());
     QVERIFY(!visibleItem(list, "runElapsed"));
     entry["status"] = "succeeded";
@@ -6198,6 +6269,80 @@ private slots:
     publish();
     QVERIFY(!visibleItem(list, "executionToggle"));
     QTRY_VERIFY(effort().isEmpty());
+
+    // The same clock should reach a reader above the tail without a second
+    // status bar or a jump back to the streaming text.
+    entry["status"] = "running";
+    entry["createdAt"] = QDateTime::currentDateTimeUtc().addSecs(-125).toString(
+        Qt::ISODateWithMs);
+    entry["text"] = QString("Earlier paragraph.\n\n").repeated(70);
+    run["id"] = "live";
+    delegating = false;
+    publish();
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height());
+    list->setProperty("followTail", false);
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    QTRY_VERIFY(visibleItem(list, "jumpToLatest"));
+    const auto activity = [&] {
+      return list->findChild<QQuickItem *>("jumpToLatest")
+          ->property("activity")
+          .toString();
+    };
+    QTRY_VERIFY(activity().contains("No update for"));
+    QVERIFY(activity().contains("Steps: 1"));
+    run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
+    publish();
+    QTRY_VERIFY(!activity().contains("No update for"));
+    QVERIFY(list->property("atYBeginning").toBool());
+    QVERIFY(!list->property("followTail").toBool());
+  }
+
+  void expandedDelegationsTrackTheLiveQueue() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/ExecutionView.qml");
+    component.setData(
+        R"(
+import QtQuick
+ExecutionView {
+    width: 420; columnWidth: width
+    property bool admitted: false
+    property int reads: 0
+    active: true; runId: "live"
+    usage: ({run: {id: runId, revision: 1}})
+    progress: [{runId, depth: 1, label: "check", taskName: "check", state: admitted ? "running" : "queued"},
+               {runId: "old", depth: 1, label: "check", taskName: "check", state: "running"}]
+    backend: QtObject {
+        property string toolAccess: "full"
+        function execution(id) {
+            reads++
+            return [{id:"a", tool:"followup_subagent", name:"followup_subagent",
+                     arguments:{task_name:"check"}, state:"running"}]
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("QueueTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickItem *>(root.get());
+    QCOMPARE(view->property("reads").toInt(), 0);
+    view->setProperty("expanded", true);
+    const auto text = [view](const char *id) {
+      const auto *item = visibleItem(view, id);
+      return item ? item->property("text").toString() : QString{};
+    };
+    QTRY_COMPARE(text("executionRow:a"), "Subtask · check");
+    QTRY_COMPARE(text("executionState:a"), "Queued");
+    view->setProperty("detailId", "a");
+    QVERIFY(!visibleItem(view, "followupSubagent:a"));
+    view->setProperty("admitted", true);
+    QTRY_COMPARE(text("executionState:a"), "Running");
+    QCOMPARE(view->property("reads").toInt(), 1);
   }
 
   void toolTipFollowsContrastWithoutAWindowFrame() {
@@ -7100,10 +7245,14 @@ ChatTranscript {
     width: 480; height: 420
     property color neutral: Theme.secondary
     property string attached: ""
+    property string draft: ""
+    onReuseRequested: prompt => draft = prompt
     property int reads: 0
     backend: QtObject {
         property bool running: false
         property bool reviewBusy: false
+        property string toolAccess: "full"
+        property var activeProject: ({sessionId: "main"})
         function attachPassage(text, title, side, id, start) { list.attached = id + ":" + start + ":" + text }
         function execution(id) {
             list.reads++
@@ -7112,6 +7261,9 @@ ChatTranscript {
                 rows.push({id: "r" + i, name: "tool", state: i === 1 ? "failed" : "succeeded",
                     elapsedMs: i * 100, arguments: {query:"item " + i}, extra:"internal",
                     result: i === 1 ? {error:"Not found"} : {truncated:true, preview:"OK"}})
+            rows[7].taskName = "batch_check"
+            rows[7].taskSessionId = "main"
+            rows[7].name = "spawn_subagent"
             return rows
         }
     }
@@ -7159,6 +7311,18 @@ ChatTranscript {
     QTRY_VERIFY(find("executionRow:r1") && find("executionRow:r8"));
     QVERIFY(!find("executionRow:r0"));
     QCOMPARE(list->property("reads").toInt(), 1);
+    click("executionRow:r7");
+    QTRY_VERIFY(find("followupSubagent:r7"));
+    QCOMPARE(list->property("draft").toString(), "");
+    click("followupSubagent:r7");
+    const auto draft = list->property("draft").toString();
+    QVERIFY(draft.contains("followup_subagent"));
+    QVERIFY(draft.contains("batch_check"));
+    QVERIFY(!draft.contains("object_id"));
+    QVERIFY(!draft.contains("item 7"));
+    eval("backend.activeProject = ({sessionId:'other'})");
+    QTRY_VERIFY(!find("followupSubagent:r7"));
+    click("executionRow:r7");
     // Copy exactly one displayed call or the failed subset, not other
     // history, non-public fields or a second synchronous read.
     const auto copied = [] {
