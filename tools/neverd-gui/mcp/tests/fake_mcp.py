@@ -14,6 +14,7 @@ if len(sys.argv) > 1 and sys.argv[1] in ("malformed", "oversized"):
 
 for line in sys.stdin:
     request = json.loads(line)
+    assert isinstance(request, dict)
     if "id" not in request:
         if request["method"] == "notifications/cancelled":
             print(json.dumps({"jsonrpc": "2.0", "id": request["params"]["requestId"],
