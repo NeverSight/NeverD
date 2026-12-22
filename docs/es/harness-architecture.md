@@ -96,6 +96,8 @@ En tres rondas se completaron 82 de 84 comparaciones. En la referencia, una eval
 
 **Cuatro rondas y 256 intentos: mantener desactivada la opción.** Las respuestas visibles correctas pasaron de 102/128 a 110/128 y los aciertos estrictos de 102/128 a 106/128, pero se perdieron cinco aciertos de referencia. Ninguna respuesta real pasó a revisión, por lo que la mejora no puede atribuirse a correcciones. Faltaron datos de consumo en un intento de referencia. En los 127 pares completos, el P90 aumentó un 1,98 % y el consumo de tokens un 1,84 %.
 
+**Conclusiones en lenguaje natural (desactivado por defecto).** [`--conclusion-read-study`](../../tools/neverd-harness/README.md#checking-conclusions-in-ordinary-replies) contrasta la afirmación completa con los archivos. Conserva el formato y no exige una salida estructurada. En las consultas comprueba la fila, la columna y el sentido de la relación. Solo una contradicción clara permite una única revisión de pago. La respuesta ambigua se conserva y la coincidencia local no mejora la puntuación. [Cuatro rondas frente a la lectura secuencial y decisión](https://github.com/NeverSight/NeverD/pull/3125).
+
 En el chat principal y en el lateral, debajo de la respuesta aparecen el nivel enviado en la última solicitud y el motivo. Si la primera elección fue distinta, pulsa el reloj para comparar. El valor predeterminado del proveedor indica que no se envió un nivel explícito. No se mide el razonamiento interno del modelo.
 
 ## Compartir herramientas no implica compartir proyectos

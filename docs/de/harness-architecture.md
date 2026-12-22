@@ -96,6 +96,8 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Vier Runden, 256 Versuche: deaktiviert lassen.** Richtige sichtbare Antworten stiegen von 102/128 auf 110/128, bestandene strenge Prüfungen von 102/128 auf 106/128. Fünf zuvor richtige Antworten gingen verloren. Es gab keine Live-Nachprüfung, der Zuwachs ist also nicht auf Korrekturen zurückzuführen. Für einen Referenzversuch fehlten Verbrauchsdaten. Bei 127 vollständigen Paaren stiegen die P90-Latenz um 1,98 % und der Tokenverbrauch um 1,84 %.
 
+**Schlussfolgerungen in frei formulierten Antworten (standardmäßig aus).** [`--conclusion-read-study`](../../tools/neverd-harness/README.md#checking-conclusions-in-ordinary-replies) gleicht die vollständige Aussage mit den Dateiinhalten ab. Das Format bleibt erhalten, strukturierte Ausgaben sind nicht nötig. Bei Tabellen zählen Zeile, Spalte und Zuordnungsrichtung. Nur ein eindeutiger Widerspruch erlaubt eine einzige kostenpflichtige Nachprüfung. Mehrdeutige Antworten bleiben unverändert. Ein lokaler Treffer erhöht die Punktzahl nicht. [Vier Runden im Vergleich zum sequenziellen Lesen und Entscheidung](https://github.com/NeverSight/NeverD/pull/3125).
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

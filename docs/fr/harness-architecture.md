@@ -96,6 +96,8 @@ Sur trois séries, 82 des 84 comparaisons étaient complètes. Une évaluation d
 
 **Quatre séries, 256 tentatives : laisser l’option désactivée.** Les réponses affichées correctes sont passées de 102/128 à 110/128 et les réussites au contrôle strict de 102/128 à 106/128, mais cinq réponses auparavant correctes ont été perdues. Aucune seconde vérification n’a eu lieu en conditions réelles : la hausse ne peut pas être attribuée à des corrections. La consommation manque pour un essai de référence. Sur les 127 paires complètes, le P90 a augmenté de 1,98 % et la consommation de jetons de 1,84 %.
 
+**Conclusions en langage naturel (désactivé par défaut).** [`--conclusion-read-study`](../../tools/neverd-harness/README.md#checking-conclusions-in-ordinary-replies) compare l’affirmation complète aux données des fichiers. Le format reste intact, sans imposer de sortie structurée. Pour une table, la vérification porte sur la ligne, la colonne et le sens de la correspondance. Seule une contradiction manifeste autorise une unique révision payante. Une réponse ambiguë reste inchangée et un accord local ne rapporte aucun point. [Comparaison avec la lecture séquentielle sur quatre manches et décision](https://github.com/NeverSight/NeverD/pull/3125).
+
 Dans la conversation principale comme dans le volet latéral, le niveau envoyé avec la dernière demande et sa justification figurent sous la réponse. Si le premier choix était différent, cliquez sur l’horloge pour comparer. Le réglage par défaut du fournisseur signifie qu’aucun niveau explicite n’a été envoyé. Il ne s’agit pas d’une mesure du raisonnement interne du modèle.
 
 ## Partager les outils ne partage pas le projet
