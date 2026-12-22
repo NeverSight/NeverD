@@ -2176,7 +2176,7 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: desktop-gui-workflow -->
 ## Windows, Linux, macOS 데스크톱 검증
 
-검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows와 Linux에서 실제 엔진으로 인계 과정을 검증합니다.
+검토할 브랜치로 `BRANCH`를 바꾸고 `gh workflow run gui.yml --ref BRANCH`를 실행합니다. 두 옵션을 모두 끄면 테스트용 SDK로 전체 데스크톱 테스트를 실행합니다. 백그라운드 테스트가 띄운 시스템 대화 상자가 부동 창의 클릭을 가로채지 않도록 오프스크린 CTest 전에 네이티브 마우스 동작을 검증합니다. CTest 결과와 네이티브 도킹 로그를 모두 확인하세요. 창을 최대화해도 스크롤 막대의 트랙은 클릭에 반응하므로 크기를 조절하려면 같은 가장자리의 노출된 부분을 드래그합니다. `handoff_only`만 켜면 Windows, Linux, macOS에서 실제 엔진으로 인계 과정을 검증합니다.
 
 Linux의 두 네이티브 테스트에서는 `run_x11_desktop.py`가 Openbox의 `--startup` 신호와 X11 화면 관리 권한을 모두 확인합니다. Openbox가 식별 정보를 공개해도 첫 창을 처리할 준비가 아직 끝나지 않았을 수 있습니다.
 

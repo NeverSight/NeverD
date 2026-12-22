@@ -3733,10 +3733,16 @@ and **Change review**, in addition to files, object progress, memory and side ch
 
 ### Qualifying the desktop handoff
 
-Run [Desktop GUI](../../.github/workflows/gui.yml) with `handoff_only=true`
-on the branch being qualified. This selects Windows and Linux with a real
-engine and worker, not the default fixture SDK matrix. No model, key or
-paid request is required.
+Run [Desktop GUI](../../.github/workflows/gui.yml) once with `handoff_only=true`
+on the branch being qualified:
+
+```sh
+gh workflow run gui.yml --ref BRANCH -f handoff_only=true
+```
+
+This tests the real engine and worker on Windows, Linux and macOS instead
+of the default fixture SDK. Each host builds the same PE input without
+executing it. No model, key or paid request is required.
 
 For a local Release desktop build with Harness and
 `NEVERD_WORKER_REAL_ENGINE_TESTS=ON`, build `NeverDHarnessHandoffTests` and

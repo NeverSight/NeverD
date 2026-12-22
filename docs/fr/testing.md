@@ -2308,7 +2308,7 @@ arrière-plan peut intercepter les clics sur un volet flottant. Consultez aussi 
 d’ancrage natif. Même si la fenêtre est agrandie, la barre de défilement reçoit les clics sur
 sa piste. Pour redimensionner la fenêtre, faites glisser une partie libre du même bord.
 Utilisez séparément `handoff_only` pour vérifier le transfert avec le moteur réel sous
-Windows et Linux.
+Windows, Linux et macOS.
 
 Sous Linux, `run_x11_desktop.py` attend le signal `--startup` d’Openbox et
 vérifie que le gestionnaire contrôle l’écran X11 avant de lancer les deux

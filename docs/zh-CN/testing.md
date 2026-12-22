@@ -2158,7 +2158,7 @@ ctest --test-dir build-release -L "^(NeverDX86ScalarMoveAuditTests|NeverDX86Lega
 <!-- i18n-section: desktop-gui-workflow -->
 ## Windows、Linux 和 macOS 桌面验证
 
-将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 可在 Windows 和 Linux 上用真实引擎验证交接。
+将 `BRANCH` 换成待审分支，运行 `gh workflow run gui.yml --ref BRANCH`。两个选项都不勾选时，用测试 SDK 运行完整桌面套件。先验证原生鼠标操作，再运行离屏 CTest，以免后台测试触发的系统弹窗拦截对浮窗的点击。除 CTest 外，还要检查原生停靠日志。窗口最大化后，滚动条仍负责响应轨道上的点击；调整大小时应拖动同一边缘未被遮挡的部分。单独启用 `handoff_only` 即可在 Windows、Linux 和 macOS 上用真实引擎验证交接。
 
 Linux 上的原生停靠和快速启动测试共用 `run_x11_desktop.py`。除了确认 Openbox 已接管 X11 屏幕，还要等它发出 `--startup` 信号。窗口管理器公布身份时，不一定已经能处理第一个窗口。
 
