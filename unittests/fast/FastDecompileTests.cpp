@@ -6139,9 +6139,11 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
       << Text;
   // The low bytes of a variable that a choice both tests and gives keep a
   // name: the choice holds two names, not a computation.
-  EXPECT_TRUE(Has("pick", "    uint32_t v1 = (uint32_t)local_20;\n"
-                          "    return (int32_t)v1 <= (int32_t)local_c ? v1 : "
-                          "local_c;\n"))
+  // A variable only read as a signed number is declared signed.
+  EXPECT_TRUE(Has("pick", "    int32_t local_c;\n"));
+  EXPECT_TRUE(Has("pick",
+                  "    uint32_t v1 = (uint32_t)local_20;\n"
+                  "    return (int32_t)v1 <= local_c ? v1 : local_c;\n"))
       << Text;
   // A floating value read from a slot keeps a name: the slot is declared
   // a whole number, and each read of it goes through a pointer.
@@ -6163,8 +6165,12 @@ TEST(FastDecompile, AFrameVariableIsReadWhereItIsUsedInTheOrderTheCodeReadIt) {
   // fails: the variable read first stands on the left.
   EXPECT_TRUE(Has("above", "    if (rdx == 0 || local_8 <= local_c) {\n"))
       << Text;
-  EXPECT_TRUE(Has("least", "    if (rdx == 0 || "
-                           "(int32_t)local_8 >= (int32_t)local_c) {\n"))
+  // Parameters kept in slots that are only read as signed numbers are
+  // declared signed.
+  EXPECT_TRUE(Has("least", "least(int32_t local_8 /* rdi */, int32_t "
+                           "local_c /* rsi */, uint32_t rdx)\n"))
+      << Text;
+  EXPECT_TRUE(Has("least", "    if (rdx == 0 || local_8 >= local_c) {\n"))
       << Text;
   EXPECT_TRUE(Has("over", "    if (rdx == 0 || local_8 <= local_c) {\n"))
       << Text;
@@ -7310,6 +7316,152 @@ TEST(FastDecompile, AFunctionWithoutTheBranchTargetMarkIsNoBranchTarget) {
   EXPECT_EQ(Shadow.find("nocf_check"), std::string::npos) << Shadow;
 }
 
+// A frame variable the code only reads as a signed number, in signed
+// comparisons, is declared signed, and read without a cast: as the source's
+// int, which a compiler compares where it lies. One read as an unsigned
+// number, or both ways, stays unsigned.
+//   sloop: push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          movl $0, -4(%rbp); movl $0, -8(%rbp); jmp 2f;
+//          1: mov -8(%rbp), %eax; add %eax, -4(%rbp); addl $1, -8(%rbp);
+//          2: mov -8(%rbp), %eax; cmp -0x14(%rbp), %eax; jl 1b;
+//          mov -4(%rbp), %eax; pop %rbp; ret
+//   uloop: as sloop, with jb
+//   mixed: push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          mov -0x14(%rbp), %eax; mov %eax, -4(%rbp);
+//          cmpl $0x7f, -4(%rbp); jg 1f; cmpl $0x40, -4(%rbp); jae 1f;
+//          mov $0, %eax; pop %rbp; ret; 1: mov $1, %eax; pop %rbp; ret
+TEST(FastDecompile, AVariableOnlyReadAsASignedNumberIsDeclaredSigned) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0xc7, 0x45, 0xfc, 0x00, 0x00,
+      0x00, 0x00, 0xc7, 0x45, 0xf8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x0a, 0x8b,
+      0x45, 0xf8, 0x01, 0x45, 0xfc, 0x83, 0x45, 0xf8, 0x01, 0x8b, 0x45, 0xf8,
+      0x3b, 0x45, 0xec, 0x7c, 0xee, 0x8b, 0x45, 0xfc, 0x5d, 0xc3, 0x66, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0xc7, 0x45, 0xfc, 0x00, 0x00,
+      0x00, 0x00, 0xc7, 0x45, 0xf8, 0x00, 0x00, 0x00, 0x00, 0xeb, 0x0a, 0x8b,
+      0x45, 0xf8, 0x01, 0x45, 0xfc, 0x83, 0x45, 0xf8, 0x01, 0x8b, 0x45, 0xf8,
+      0x3b, 0x45, 0xec, 0x72, 0xee, 0x8b, 0x45, 0xfc, 0x5d, 0xc3, 0x66, 0x90,
+      0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0x8b, 0x45, 0xec, 0x89, 0x45,
+      0xfc, 0x83, 0x7d, 0xfc, 0x7f, 0x7f, 0x0d, 0x83, 0x7d, 0xfc, 0x40, 0x73,
+      0x07, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x5d, 0xc3, 0xb8, 0x01, 0x00, 0x00,
+      0x00, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "sloop"}, {0x401030, "uloop"}, {0x401060, "mixed"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("sloop", "    int32_t local_10;\n    uint32_t local_c;\n");
+  Has("sloop", "uint32_t sloop(int32_t local_1c /* rdi */)\n");
+  Has("sloop", "    while (local_10 < local_1c) {\n");
+  Has("uloop", "    uint32_t local_10;\n");
+  Has("uloop", "    while (local_10 < local_1c) {\n");
+  Has("mixed", "    uint32_t local_c;\n");
+  Has("mixed", "    if ((int32_t)local_c > 0x7f || local_c >= 0x40) {\n");
+}
+
+// An unsigned operation on a value made of a variable declared signed casts
+// the value first, as C converts it, and a byte declared signed is promoted
+// as C promotes it:
+//   digit: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, -0x14(%rbp);
+//          mov -0x14(%rbp), %eax; mov %eax, -4(%rbp); cmpl $0, -4(%rbp);
+//          jns 1f; mov $-1, %eax; jmp 2f; 1: mov -4(%rbp), %eax;
+//          sub $0x30, %eax; cmp $9, %eax; setbe %al; movzbl %al, %eax;
+//          2: pop %rbp; ret
+//   small: endbr64; push %rbp; mov %rsp, %rbp; mov %edi, %eax;
+//          mov %al, -0x14(%rbp); movzbl -0x14(%rbp), %eax; mov %al, -1(%rbp);
+//          cmpb $0, -1(%rbp); jns 1f; cmpb $0x80, -1(%rbp); sete %al;
+//          movzbl %al, %eax; jmp 2f; 1: movsbl -1(%rbp), %eax; add $1, %eax;
+//          2: pop %rbp; ret
+TEST(FastDecompile, ASignedVariableIsCastWhereAnUnsignedOperationReadsIt) {
+  static constexpr uint8_t Code[] = {
+      0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5, 0x89, 0x7d, 0xec, 0x8b,
+      0x45, 0xec, 0x89, 0x45, 0xfc, 0x83, 0x7d, 0xfc, 0x00, 0x79, 0x07, 0xb8,
+      0xff, 0xff, 0xff, 0xff, 0xeb, 0x0f, 0x8b, 0x45, 0xfc, 0x83, 0xe8, 0x30,
+      0x83, 0xf8, 0x09, 0x0f, 0x96, 0xc0, 0x0f, 0xb6, 0xc0, 0x5d, 0xc3, 0x90,
+      0xf3, 0x0f, 0x1e, 0xfa, 0x55, 0x48, 0x89, 0xe5, 0x89, 0xf8, 0x88, 0x45,
+      0xec, 0x0f, 0xb6, 0x45, 0xec, 0x88, 0x45, 0xff, 0x80, 0x7d, 0xff, 0x00,
+      0x79, 0x0c, 0x80, 0x7d, 0xff, 0x80, 0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0,
+      0xeb, 0x07, 0x0f, 0xbe, 0x45, 0xff, 0x83, 0xc0, 0x01, 0x5d, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const std::string Text =
+      fasttest::decompile(Image, {{0x401000, "digit"}, {0x401030, "small"}});
+  const auto Has = [&](const char *Name, const char *Part) {
+    EXPECT_NE(fasttest::functionText(Text, Name).find(Part), std::string::npos)
+        << Name << " lacks " << Part << "\n"
+        << Text;
+  };
+  Has("digit", "    int32_t local_c;\n");
+  Has("digit", "    return (uint32_t)(local_c - 0x30) <= 9;\n");
+  Has("small", "uint32_t small(int8_t local_1c /* rdi */)\n");
+  Has("small", "    int8_t local_9;\n");
+  Has("small", "        return (uint8_t)local_9 == 0x80;\n");
+  Has("small", "    return (uint32_t)(local_9 + 1);\n");
+}
+
+// A routine of the library declares some of its parameters pointers: a
+// pointer read from memory is passed to one as a pointer read, as C passes
+// a pointer field, `strcmp(local_10, *(void **)local_18)`. A number the
+// library takes is passed as it is.
+//   cmpname: push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %rdi, -8(%rbp);
+//            mov %rsi, -16(%rbp); mov -16(%rbp), %rax; mov (%rax), %rdx;
+//            mov -8(%rbp), %rax; mov %rdx, %rsi; mov %rax, %rdi;
+//            call *strcmp; leave; ret
+//   counted: push %rbp; mov %rsp, %rbp; sub $16, %rsp; mov %rdi, -8(%rbp);
+//            mov -8(%rbp), %rax; mov 8(%rax), %rdi; call *abs; leave; ret
+TEST(FastDecompile, ALibraryPointerParameterIsPassedAPointerRead) {
+  static constexpr uint8_t Code[] = {
+      0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0x7d,
+      0xf8, 0x48, 0x89, 0x75, 0xf0, 0x48, 0x8b, 0x45, 0xf0, 0x48, 0x8b,
+      0x10, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x89, 0xd6, 0x48, 0x89, 0xc7,
+      0xff, 0x15, 0xd9, 0x1f, 0x00, 0x00, 0xc9, 0xc3, 0x0f, 0x1f, 0x80,
+      0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec,
+      0x10, 0x48, 0x89, 0x7d, 0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x8b,
+      0x78, 0x08, 0xff, 0x15, 0xbe, 0x1f, 0x00, 0x00, 0xc9, 0xc3};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", 0x401000,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  const uint8_t Slots[16] = {};
+  fasttest::mapBytes(Image, ".got", 0x403000,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "strcmp", 0x403000);
+  fasttest::bindImport(Image, "labs", 0x403008);
+  const std::string Text = fasttest::decompile(
+      Image, {{0x401000, "cmpname"}, {0x401030, "counted"}});
+  EXPECT_NE(fasttest::functionText(Text, "cmpname")
+                .find("    return strcmp(local_10, *(void **)local_18);\n"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(fasttest::functionText(Text, "counted")
+                .find("    return labs(*(uint64_t *)(local_10 + 8));\n"),
+            std::string::npos)
+      << Text;
+}
+
 // A global read or written whole at its own address is the item IDA names
 // by its width, which C declares of that type; an address taken, or an
 // access no such name says, stays an address.
@@ -7547,27 +7699,35 @@ TEST(FastDecompile, AGlobalReadWholeIsNamedByItsWidth) {
 //   looped: (as local) test %eax, %eax; je 1f; call get;
 //          1: mov -8(%rbp), %rax; mov 8(%rax), %rcx; imul $3, %rax, %rax;
 //          add %rcx, %rax; leave; ret
+//   linked: push %rbp; mov %rsp, %rbp; mov %rdi, -8(%rbp);
+//          1: cmpq $0, -8(%rbp); je 2f; mov -8(%rbp), %rax;
+//          mov 0x18(%rax), %rax; mov %rax, -8(%rbp); jmp 1b;
+//          2: mov -8(%rbp), %rax; pop %rbp; ret
 //   get:   mov $0, %eax; ret
 TEST(FastDecompile, ASlotARecordIsReachedThroughHoldsAPointer) {
   static constexpr uint8_t Code[] = {
       0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10, 0x48, 0x89, 0x7d, 0xf8,
       0x48, 0x8b, 0x45, 0xf8, 0x48, 0x8b, 0x40, 0x30, 0xc9, 0xc3, 0x66, 0x2e,
       0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5,
-      0x48, 0x83, 0xec, 0x10, 0xe8, 0xa3, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45,
+      0x48, 0x83, 0xec, 0x10, 0xe8, 0xd3, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45,
       0xf8, 0x48, 0x8b, 0x45, 0xf8, 0x8b, 0x40, 0x18, 0xc9, 0xc3, 0x66, 0x0f,
       0x1f, 0x44, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
-      0xe8, 0x83, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xe8, 0xb3, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
       0xf8, 0x48, 0x8b, 0x40, 0x18, 0x48, 0x8b, 0x55, 0xf8, 0x48, 0x6b, 0xd2,
       0x03, 0x48, 0x01, 0xd0, 0xc9, 0xc3, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
-      0xe8, 0x53, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
+      0xe8, 0x83, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x48, 0x8b, 0x45,
       0xf8, 0x48, 0x8b, 0x48, 0x08, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x8d, 0x15,
-      0x4c, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x04, 0x02, 0x48, 0x01, 0xc8, 0xc9,
+      0x7c, 0x00, 0x00, 0x00, 0x0f, 0xb6, 0x04, 0x02, 0x48, 0x01, 0xc8, 0xc9,
       0xc3, 0x0f, 0x1f, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x10,
-      0xe8, 0x23, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x85, 0xc0, 0x74,
-      0x05, 0xe8, 0x16, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x8b,
+      0xe8, 0x53, 0x00, 0x00, 0x00, 0x48, 0x89, 0x45, 0xf8, 0x85, 0xc0, 0x74,
+      0x05, 0xe8, 0x46, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x45, 0xf8, 0x48, 0x8b,
       0x48, 0x08, 0x48, 0x6b, 0xc0, 0x03, 0x48, 0x01, 0xc8, 0xc9, 0xc3, 0x0f,
-      0x1f, 0x44, 0x00, 0x00, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e,
+      0x1f, 0x44, 0x00, 0x00, 0x55, 0x48, 0x89, 0xe5, 0x48, 0x89, 0x7d, 0xf8,
+      0x48, 0x83, 0x7d, 0xf8, 0x00, 0x74, 0x0e, 0x48, 0x8b, 0x45, 0xf8, 0x48,
+      0x8b, 0x40, 0x18, 0x48, 0x89, 0x45, 0xf8, 0xeb, 0xeb, 0x48, 0x8b, 0x45,
+      0xf8, 0x5d, 0xc3, 0x66, 0x90, 0x66, 0x66, 0x2e, 0x0f, 0x1f, 0x84, 0x00,
+      0x00, 0x00, 0x00, 0x00, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xc3, 0x66, 0x2e,
       0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
       0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
   BinaryImage Image;
@@ -7584,7 +7744,8 @@ TEST(FastDecompile, ASlotARecordIsReachedThroughHoldsAPointer) {
                                                        {0x401040, "counted"},
                                                        {0x401070, "indexed"},
                                                        {0x4010a0, "looped"},
-                                                       {0x4010d0, "get"}});
+                                                       {0x4010d0, "linked"},
+                                                       {0x401100, "get"}});
   const std::string Rec = fasttest::functionText(Text, "rec");
   EXPECT_NE(Rec.find("rec(void *local_10 /* rdi */)"), std::string::npos)
       << Text;
@@ -7601,6 +7762,12 @@ TEST(FastDecompile, ASlotARecordIsReachedThroughHoldsAPointer) {
   // So where the slot is read again after a call, as itself.
   const std::string Looped = fasttest::functionText(Text, "looped");
   EXPECT_NE(Looped.find("(uint64_t)local_10 * 3"), std::string::npos) << Text;
+  // A pointer the slot is given from memory is read as one, which a
+  // compiler reads at a displacement from the pointer, as a field.
+  EXPECT_NE(fasttest::functionText(Text, "linked")
+                .find("        local_10 = *(void **)(local_10 + 0x18);\n"),
+            std::string::npos)
+      << Text;
   // An index is a number whatever else is read through it.
   EXPECT_NE(
       fasttest::functionText(Text, "indexed").find("    uint64_t local_10;\n"),

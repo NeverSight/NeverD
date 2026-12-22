@@ -731,7 +731,9 @@ ApplicationWindow {
     SidePanel {
         id: details
         shortcutGuide: shortcuts
-        visible: window.sideOpen
+        // Reparenting to the overlay on a resize can put the conversation
+        // rail above the modal editor. Leave its views and open state intact.
+        visible: window.sideOpen && !window.editingFiles
         floating: window.width < 1100
         parent: window.width >= 1100 ? sideSlot : Overlay.overlay
         objectName: "detailsPanel"

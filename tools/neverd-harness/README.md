@@ -549,7 +549,8 @@ To preview a project file, press **Ctrl+P** (**⌘P** on macOS) from the
 main input or file preview, or choose the magnifier in **Project files**.
 Search matches words in the relative path in any order. It uses only
 the current file list: expand folders in **Project files** to include
-their contents. Use the arrow keys and **Enter** to open a file. Append
+their contents. Use the arrow keys to move, or press **Ctrl+P** again
+to advance without clearing your search. Press **Enter** to open. Append
 `:42`, `:42:7` or `:42-48` to go to a line, place the cursor at a column
 or select a range. For example, paste `notes/book.py:42:7` to go to column
 7 of line 42. The longest exact filename wins if a name contains a colon.
@@ -604,7 +605,7 @@ macOS, except for tab cycling and the location shortcuts below).
 
 | Task | In the editor |
 | --- | --- |
-| Open or create | **Ctrl+P** searches listed paths and open tabs. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
+| Open or create | **Ctrl+P** searches open files, known Git changes and listed paths. Press it again to move down the results. **Ctrl+O** opens one or several files. **Ctrl+N** names a new file; it is created on first save. |
 | Navigate | **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle through files and the open diff. **Ctrl+L** accepts `42`, `42:7` or `42-48`. **Ctrl+Shift+C** copies a relative path with the selection’s start or line range for **Ctrl+P**. **Alt+Z** toggles wrapping. |
 | Return to a location | **Previous location** and **Next location** retrace file switches and jumps. Windows: **Alt+Left/Right**. macOS: **Control+−** and **Control+Shift+−**. Linux: **Ctrl+Alt+−** and **Ctrl+Shift+−**. Use the minus key. |
 | Indent | **Tab** indents one level; **Shift+Tab** removes a level. If the selection ends in column one, that line does not change. |
@@ -616,6 +617,16 @@ macOS, except for tab cycling and the location shortcuts below).
 | Recover a file | **Ctrl+Shift+T** (**⌘⇧T** on macOS) reopens the last closed file from disk near its previous cursor position. You can repeat this within the editor session. Discarded edits and never-saved files are not restored. |
 | Manage tabs | Right-click a tab to copy its relative path, close other saved files or reopen a file. Middle-click closes a tab with the same unsaved-changes prompt. |
 | Switch panes | **Ctrl+B** toggles the sidebar. **Ctrl+Shift+E** shows files; **Ctrl+Shift+G** opens source control. Drag the inner edge to resize each pane independently. Double-click it to reset that pane. |
+
+In the editor, **Ctrl+P** (**⌘P** on macOS) lists open files in order of
+last use. After you trust and open Git, it also includes editable changed
+paths inside collapsed folders. It uses the existing status, not another Git
+command or a recursive scan. Each path appears once. Press **Enter** to
+open the working file, or **Esc** to leave the current tab alone.
+
+When the tabs no longer fit, choose **Search open tabs** beside the strip.
+Unlike **Ctrl+P**, this list includes the read-only diff as a separate tab.
+A dot marks an unsaved file. Switching back restores its live buffer.
 
 The arrows beside the project name return to a position or selection in
 an open file, including unsaved edits. A new jump after going back replaces
@@ -659,9 +670,11 @@ Clicking the name still opens the file. Refresh the tree to see changes
 made outside the editor.
 
 Use **Filter by path** in the Git pane (**Ctrl+F** while the pane has
-focus) to narrow both lists. **Enter** shows the first available diff;
-**Shift+Enter** opens that file for editing if it still exists. The pencil
-in either list opens the working file, not an editable copy of the index.
+focus) to narrow both lists. Use **↑/↓** to select a file or **Page Up**
+and **Page Down** to move by a page. The arrows wrap and skip headings.
+**Enter** shows the highlighted version. **Shift+Enter** opens the working
+file if it still exists. The pencil in either list does the same, even for
+a staged change. Neither opens an editable copy of the index.
 If the file is open, its unsaved edits are preserved. **Esc** clears and
 closes the filter. Commit review still shows **all** staged paths.
 
@@ -675,6 +688,13 @@ and Word wrap also return to that view. **F7** and **Shift+F7** step
 through change blocks in either view. From a block header, the pencil
 opens the first change in the saved working file, not a staged or dirty
 version.
+
+To review another file, click the file counter above the diff and search
+by path. The arrows beside it and **Alt+Page Up/Down** cycle through
+files on the same side of the filter. In history, the list stays within
+the chosen commit. There is no file counter for a single file or a
+comparison with a pinned revision. On narrow screens use the counter or
+the shortcuts instead of the arrows.
 
 For a modified text file, put the cursor in a block and choose **Stage
 block** or **Unstage block** (**Ctrl+Enter**, **⌘Return** on macOS). This
@@ -701,10 +721,11 @@ staging anything. It is not shown for unsaved edits, the index or past
 commits. The editor can open either the saved or staged diff directly.
 Check both if the file appears in both lists.
 
-**Commit locally.** Enter a subject and choose **Review staged**.
-Edit the subject or add a multiline description in the review window.
-Cancel to return to your files without losing the draft. Check the list,
-then choose **Commit staged**. This includes **all** staged changes,
+**Commit locally.** Choose **Review staged** even before writing a
+subject. Press **Tab** from the description to inspect the list. Select
+a file and press **Enter** to see its staged diff. Opening a diff or
+canceling keeps your draft. Enter a subject, optionally add a multiline
+description, check the list and choose **Commit staged**. This includes **all** staged changes,
 including any staged elsewhere, and does not push. A changed branch or
 index requires another review. Finish conflicts and in-progress operations
 outside Harness. Diff previews are limited to 256 KiB of UTF-8 text.
@@ -6109,6 +6130,101 @@ The experiment lost four file answers that ordinary Auto got right, even
 though all four had complete evidence. A complete read chain is not proof
 that the model interpreted it correctly. The missing measurement and
 per-pair losses both rule out default use.
+
+### Checking answers after project reads
+
+`--read-review-study` is **opt-in and billable**. Both arms start with
+the previous experimental serial reader, **not** the default hybrid Auto
+catalog. This isolates the cost and effect of the new checks and idle
+handling together. No user profile, GUI default or manual level changes.
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --read-review-study --paired-rounds 4 \
+  --samples read-review.jsonl
+```
+
+Run under the same conditions as the serial study above, with a new
+samples file. Preflight replays the **previous 24 file turns** against
+a loopback server. Only the guidance after a successful read can change:
+the reader schema, user input, history, returned data, effort and output
+cap must match. Replaying a scripted correct reply tests the client,
+not the model. The new evaluation has 32 turns per round per arm:
+24 file turns including four follow-ups, and eight text controls.
+Two file turns do not explicitly name the reader. They and the text
+controls test the unchanged path. The runner alternates order within
+each round, reverses it on the next and charges every model step,
+including any Auto assessment. Four rounds mean **256 user turns**,
+not 256 HTTP requests.
+
+**What the check enforces.** Only the experimental arm adds
+`readReview: true` to the existing scoped `serialRead` policy on
+Responses. While active, the loop buffers model text. In the existing
+answer request the model supplies one supporting excerpt per successful
+read this turn, in order, the answer and its recheck. The runtime matches
+the excerpts against the actual returned texts, rejects a wrong count,
+malformed packet or disagreement and checks a claimed literal against
+the source, not just a clipped quotation. Only the answer or a localized
+failure notice goes to the user and into the next conversation turn.
+The ordinary local response audit still contains the provider envelope;
+the exported comparison rows contain no excerpts or reply text.
+
+`matched` does **not** certify that the selected source is relevant,
+that the model actually computed independently or that its conclusion
+is true. A model can quote the right file and make the same mistake
+twice. A planted example must pass consistency but fail correctness.
+The visible answer still needs to match the independent answer key.
+Strict credit additionally requires the original receipt, order,
+forwarding and no-extra-tool checks above, and a successful consistency
+check when active. No credit for a rejected or abandoned check.
+
+**When the model is quiet.** On the previous 88 eligible experimental
+turns, P95 of the **sum** of waits for first progress was 4.164 s.
+This is not a request-level percentile or a measurement of server queue
+time. Round it up to five seconds as a conservative soft notice for
+one idle interval. If that much time passes without model progress,
+Harness reports waiting, keeps the request alive and shortens only
+the extra guidance for subsequent reads that turn. Actual stream progress
+clears the notice and restarts the interval; keep-alives do not. Hard
+deadlines, cancellation, effort, evidence, local checks and normal
+transport error handling are unchanged. The notice never starts a
+second request or replays a tool. It cannot shorten a delay that
+already happened, and a stall on the last request has no next step
+to optimize. The study records per-request `readWaits` (milliseconds to
+first progress or completion, total milliseconds, notice fired), the
+check verdict and whether subsequent steps used `compactRead`.
+
+
+**Four-round result: do not enable by default.** The live run started
+on dev `cf021bb922` with `morph-dsv41flash-1214`. Of 128 attempts per
+arm, visible answers correct fell from 119 to 73 and strict passes
+from 117 to 70. P90 rose from 6.059 to 6.454 seconds. One baseline
+text control ended after the assessment with no answer. Keep that
+failure and resume at the next task, not a repeat. For 127 complete
+pairs the token total rose from 289,213 to 318,729 (+10.21%).
+All 96 file pairs had complete usage: strict passes fell from 86 to
+38, P90 rose from 6.061 to 6.582 seconds (+8.60%) and tokens rose from
+276,039 to 304,922 (+10.46%).
+
+Among 88 eligible turns, 40 failed the packet format, seven disagreed,
+three had unsupported excerpts, one failed the literal check and one
+returned an unexpected response. Of the 36 matched checks, **three
+answers were wrong** and one more lacked a strict chain. Of 48 lost
+visible answers, 36 failed the format check. The old four losses
+concerned mapping, follow-ups and medians. On new examples of those
+kinds, correct answers changed from 4 to 2 of 4, 16 to 6 of 16 and
+4 to 3 of 8 respectively. These are not reruns of the old questions.
+
+Only one real request triggered the notice. It took 32.322 seconds
+to first progress. The next three steps used shorter guidance; the
+reply failed the format check. A single occurrence cannot establish
+a latency benefit. Even excluding that pair for diagnosis only, P90
+on the other 87 eligible pairs rose from 5.383 to 6.235 seconds. Across
+the 88 eligible pairs, output tokens rose from 18,950 to 31,606 while
+the number of requests fell from 304 to 302. The extra work was not
+an extra verification round trip. These results do not isolate the
+two changes from one another and do not support deployment.
+
 
 ### Comparing DeepSeek pre-compaction policies
 

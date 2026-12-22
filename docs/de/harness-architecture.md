@@ -84,6 +84,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Vier Durchläufe mit `morph-dsv41flash-1214`: hybrides Auto bleibt Standard.** Bei 256 Versuchen änderte sich die Zahl der richtigen Antworten von 105/128 auf 115/128. Bei 96 Dateipaaren stieg die Zahl vollständiger Belegketten von 92 auf 96, die der bestandenen strengen Prüfungen von 70 auf 83. P90 der Dateiaufgaben: -11,78 %, Tokens: -40,92 %. Bei 4 Dateipaaren lag nur die Referenz richtig. Ein Textversuch blieb ohne Antwort und vergleichbare Verbrauchsdaten.
 
+**Antwortprüfung nach dem Lesen von Dateien (standardmäßig aus).** [`--read-review-study`](../../tools/neverd-harness/README.md#checking-answers-after-project-reads) vergleicht das bisherige sequenzielle Lesen mit derselben Methode samt Prüfung innerhalb der bestehenden Modellanfrage. Harness gleicht je einen Auszug in Lesereihenfolge sowie wörtlich übernommene Werte mit dem Original ab. Bei widersprüchlichen Ergebnissen wird die Antwort zurückgehalten. Übereinstimmung beweist keine Richtigkeit: Die sichtbare Antwort und die Vollständigkeit der Belege werden getrennt bewertet. Nach fünf Sekunden ohne Modellfortschritt zeigt Harness den Wartezustand an und kürzt nur die Zusatzhinweise für spätere Schritte. Es wiederholt weder Anfragen noch Werkzeugaufrufe und behält Denkaufwand und Belege bei.
+
+**Vier neue Runden: Der Versuch bleibt deaktiviert.** Bei 256 Versuchen sank die Zahl der richtigen sichtbaren Antworten von 119/128 auf 73/128, die der strikt bestandenen Aufgaben von 117/128 auf 70/128. Bei Dateiaufgaben stieg die P90-Latenz um 8,60% und der Tokenverbrauch um 10,46%. Häufigste Fehlerursache war ein ungültiges Prüfformat. Ein Wartehinweis ist kein Geschwindigkeitsgewinn.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.88"
+  version: "1.89"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish a new folder from a nested checkout. Separate opening a file from reviewing its diff. Share one error ink across Qt Widgets and Quick."
+  changelog: "Follow a filtered change through the list, diff and editor. Keep file versions distinct, make hidden tabs searchable and let people review the whole index before naming a commit."
 ---
 # Qt UI Design
 
@@ -116,6 +116,11 @@ Resize Files and Git independently. In a trusted repository, open both
 diffs for a mixed file from the tree. Pin a non-parent revision with
 Space and compare with Enter. Check both split headings, return to the
 same history position and verify the dirty buffer was not replaced.
+Filter a long list with a path in both groups. Wrap across both ends
+by keyboard before the filter finishes taking space. Follow that file
+in the diff and check that the row stays fully visible. Narrow the strip,
+search open tabs and switch between the dirty editor and the saved diff.
+Neither tab selection nor commit review should write to the repository.
 
 Open a project with both an object and a conversation selected. Compare
 the two resting row fills in the rendered sidebar, not just a theme swatch.

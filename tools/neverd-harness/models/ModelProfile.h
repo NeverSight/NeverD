@@ -98,6 +98,9 @@ inline constexpr int kCompactFocusCharacters = 1024;
 inline constexpr qsizetype kEffortJudgeCharacters = 2048;
 inline constexpr int kEffortJudgeOutputTokens = 128;
 inline constexpr int kEffortJudgeSeconds = 8;
+// Read-review study only. Round the previous serial arm's P95 summed
+// first-progress wait (4164 ms) up to a whole second, per idle gap.
+inline constexpr int kReadIdleNoticeMs = 5000;
 inline constexpr qint64 kMaxResponseBytes = 16 * 1024 * 1024;
 inline constexpr qint64 kMaxEventBytes = 8 * 1024 * 1024;
 // A 256k completion can repeat hundreds of bytes of SSE metadata per token.

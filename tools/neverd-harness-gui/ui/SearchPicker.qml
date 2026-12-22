@@ -11,7 +11,7 @@ Popup {
     required property string emptyMessage
     required property string titleRole
     required property string detailRole
-    property string fileRole: ""
+    property var glyphFor: null
     required property var matches
     required property int checkedIndex
     property alias input: filter
@@ -126,13 +126,13 @@ Popup {
                 contentItem: RowLayout {
                     spacing: Theme.spaceSmall
                     Loader {
-                        active: picker.fileRole !== ""
+                        active: !!picker.glyphFor
                         visible: active
                         Layout.preferredWidth: Theme.iconSize
                         Layout.preferredHeight: Theme.iconSize
                         sourceComponent: Icon {
-                            name: Theme.fileGlyph(row.modelData[picker.fileRole])
-                            color: titleLabel.color
+                            name: picker.glyphFor(row.modelData)
+                            color: Theme.highContrast ? titleLabel.color : Theme.fileInk(name)
                             layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
                                            && (row.y < list.contentY || row.y + row.height > list.contentY + list.height)
                         }

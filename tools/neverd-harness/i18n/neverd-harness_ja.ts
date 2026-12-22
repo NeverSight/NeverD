@@ -251,6 +251,17 @@
     </message>
 </context>
 <context>
+    <name>GitDiffNavigator</name>
+    <message>
+        <source>Previous changed file</source>
+        <translation>前の変更ファイル</translation>
+    </message>
+    <message>
+        <source>Next changed file</source>
+        <translation>次の変更ファイル</translation>
+    </message>
+</context>
+<context>
     <name>GitPanel</name>
     <message>
         <source>Staged</source>
@@ -3957,6 +3968,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There is no earlier conversation to compact.</source>
         <translation>圧縮できる過去の会話がありません。</translation>
+    </message>
+    <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>ファイルの内容と照合して回答を検証できませんでした。</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>モデルの応答を待っています · ステップ %1</translation>
     </message>
     <message>
         <source>The count could not be verified. No number was returned.</source>

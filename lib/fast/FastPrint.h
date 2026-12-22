@@ -478,6 +478,10 @@ private:
   /// where its text is a number, to bytes or, with \p Record, to nothing
   /// told.
   void pointerValue(Value V, bool Record = false);
+  /// Writes \p V, where it is a read of a pointer from memory that nothing
+  /// else names, as that read through \p Read, `*(void **)`, and says
+  /// whether it did.
+  bool pointerLoad(Value V, const char *Read);
   /// Finds the frame slots that are parameters of the function printed,
   /// among the integer argument registers its heading lists, which
   /// \p Listed has a bit for by position, and leaves the stores that put
@@ -808,12 +812,46 @@ private:
     uint32_t Home = 0;
     /// The lowest memory order a read of the slot was made under.
     uint32_t FirstRead = UINT32_MAX;
+    /// How many of the operations that read the slot's value whole read it
+    /// as a signed number (a signed comparison, a sign extension, a signed
+    /// division, an arithmetic shift), and how many as an unsigned one.
+    uint16_t SignedReads = 0;
+    uint16_t UnsignedReads = 0;
+    /// An operation reads the slot, or a value stored whole in it, as a
+    /// signed number, used or not.
+    bool SignedRead = false;
+    /// The first value read from the slot whole or stored in it whole.
+    Value FirstValue = UINT32_MAX;
     /// The slot is a parameter the text declares a pointer to bytes.
     bool Pointer = false;
     /// The slot is a variable the text declares a pointer to a record of
     /// which nothing is told, `void *`.
     bool Record = false;
   };
+  /// Counts the reads of each slot as a signed and as an unsigned number
+  /// that the text can show (SlotUse::SignedReads).
+  void slotSignedness(const FunctionGraph &G, const FunctionBody &B,
+                      const FunctionFlow &Fl);
+  /// What the setup's scans and slotSignedness() find of each value: an
+  /// operation reads it as a signed number, it is stored whole in a slot,
+  /// the text can show it.
+  enum : uint8_t { SeenSigned = 1, SeenStored = 2, SeenLive = 4 };
+  std::vector<uint8_t> SignedSeen;
+  /// Each value stored whole in a slot, with the slot's offset.
+  std::vector<std::pair<Value, int64_t>> StoredIn;
+  /// Whether an operation reads a slot below the entry stack pointer, or a
+  /// value stored whole in one, as a signed number.
+  bool SignedSlotRead = false;
+  /// Notes that an operation reads \p V as a signed number, and so the
+  /// slot below the entry stack pointer it may read.
+  void signedRead(Value V);
+  /// Whether \p Use, the slot at \p Offset, is a variable the text can
+  /// declare an integer of either signedness.
+  static bool integerVariable(int64_t Offset, const SlotUse &Use);
+  /// Whether the text declares \p Use, the slot at \p Offset, a signed
+  /// integer: the operations that read it as a number read it as a signed
+  /// one.
+  bool signedSlot(int64_t Offset, const SlotUse &Use) const;
   /// The frame slots read or written, by offset from the entry stack
   /// pointer.
   llvm::DenseMap<int64_t, SlotUse> SlotBytes;

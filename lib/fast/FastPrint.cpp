@@ -643,7 +643,13 @@ FunctionPrinter::Shown FunctionPrinter::memory(Value Address, unsigned Size,
       Out->append(" *)&");
     }
     slot(Offset);
-    return typed(Size, Whole ? PrecPrimary : PrecUnary);
+    Shown T = typed(Size, Whole ? PrecPrimary : PrecUnary);
+    // A slot the text declares signed reads as the signed number it holds.
+    if (Whole && signedSlot(Offset, Slot->second)) {
+      T.Signed = true;
+      T.Ext = Extension::Sign;
+    }
+    return T;
   }
   // A byte through a variable the text declares a pointer to bytes: what
   // it points to, or an element counted from there.
@@ -1036,8 +1042,186 @@ void FunctionPrinter::pointerValue(Value V, bool Record) {
     operand(Count, PrecAdditive + 1, Need::Signed);
     return;
   }
+  if (pointerLoad(V, Record ? "*(void **)" : "*(uint8_t **)"))
+    return;
   Out->append(Record ? "(void *)" : "(uint8_t *)");
   value(V, PrecUnary);
+}
+
+/// How many operands of an operation of \p Op it reads as signed numbers,
+/// whole: both sides of a signed comparison or division, the value a sign
+/// extension or an arithmetic shift takes.
+static unsigned signedOperands(NdOp Op) {
+  switch (Op) {
+  case NdOp::INT_SLESS:
+  case NdOp::INT_SLESSEQUAL:
+  case NdOp::INT_SDIV:
+  case NdOp::INT_SREM:
+    return 2;
+  case NdOp::INT_SEXT:
+  case NdOp::INT_ASHR:
+    return 1;
+  default:
+    return 0;
+  }
+}
+
+void FunctionPrinter::signedRead(Value V) {
+  SignedSeen[V] |= SeenSigned;
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Load || N.Aux != 0 || !Values.isStack(N.A))
+    return;
+  const int64_t Offset = Values.stackOffset(N.A);
+  if (Offset >= 0)
+    return;
+  // The load made the slot's entry.
+  SlotBytes.find(Offset)->second.SignedRead = true;
+  SignedSlotRead = true;
+}
+
+void FunctionPrinter::slotSignedness(const FunctionGraph &G,
+                                     const FunctionBody &B,
+                                     const FunctionFlow &Fl) {
+  // A slot is declared signed only where something reads it as a signed
+  // number, used or not: without such a reading, which the scans of the
+  // function's values and stores look for, none is.
+  if (!SignedSlotRead)
+    return;
+  // An operation reads a slot's value after the value is made: none that
+  // counts reads one made before the first value read from or stored in a
+  // slot that may be declared signed.
+  Value Lowest = UINT32_MAX;
+  for (const auto &[Offset, Use] : SlotBytes)
+    if (Use.SignedRead && integerVariable(Offset, Use))
+      Lowest = std::min(Lowest, Use.FirstValue);
+  if (Lowest == UINT32_MAX)
+    return;
+  const size_t Nodes = Values.size();
+  llvm::sort(StoredIn);
+  // What the statements and the cells blocks leave for later ones are made
+  // of: every value the text can show. A comparison nothing uses, as the
+  // flags each comparison of the machine sets, says nothing.
+  const auto Root = [&](Value X) {
+    if (X >= Lowest && X < Nodes)
+      SignedSeen[X] |= SeenLive;
+  };
+  for (const Statement &S : B.Statements) {
+    Root(S.A);
+    Root(S.B);
+    for (Value X : B.operands(S))
+      Root(X);
+  }
+  for (uint32_t Id : G.Order)
+    for (const CellValue &Left : B.outs(B.Blocks[Id]))
+      if (Left.V >= Lowest && Fl.liveOut(Id, Left.Cell))
+        Root(Left.V);
+  // Operands predate the values made of them: one scan from the last value
+  // back reaches every value the text can show.
+  for (Value V = static_cast<Value>(Nodes); V-- > Lowest;) {
+    if (!(SignedSeen[V] & SeenLive))
+      continue;
+    const ValueNode &N = Values.node(V);
+    switch (N.Kind) {
+    case ValueKind::Load:
+      Root(N.A);
+      continue;
+    case ValueKind::Piece:
+      Root(N.A);
+      Root(N.B);
+      continue;
+    case ValueKind::Operation:
+      Root(N.A);
+      Root(N.B);
+      Root(N.C);
+      break;
+    default:
+      continue;
+    }
+    // How the operation reads a slot's whole value as a number: both sides
+    // of a comparison or a division, the value an extension or a shift
+    // takes.
+    bool Signed = false, Unsigned = false, Both = false;
+    switch (N.Opcode) {
+    case NdOp::INT_SLESS:
+    case NdOp::INT_SLESSEQUAL:
+    case NdOp::INT_SDIV:
+    case NdOp::INT_SREM:
+      Signed = Both = true;
+      break;
+    case NdOp::INT_LESS:
+    case NdOp::INT_LESSEQUAL:
+    case NdOp::INT_DIV:
+    case NdOp::INT_REM:
+      Unsigned = Both = true;
+      break;
+    case NdOp::INT_SEXT:
+    case NdOp::INT_ASHR:
+      Signed = true;
+      break;
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_RIGHT:
+      Unsigned = true;
+      break;
+    default:
+      break;
+    }
+    if (!Signed && !Unsigned)
+      continue;
+    const auto Count = [&](int64_t Offset, unsigned Size) {
+      const auto Use = SlotBytes.find(Offset);
+      if (Use == SlotBytes.end() || Use->second.Bytes != Size)
+        return;
+      uint16_t &Reads =
+          Signed ? Use->second.SignedReads : Use->second.UnsignedReads;
+      Reads = static_cast<uint16_t>(std::min<unsigned>(Reads + 1, 0xFFFF));
+    };
+    for (const Value X : {N.A, Both ? N.B : NoValue}) {
+      if (X == NoValue)
+        continue;
+      const ValueNode &Read = Values.node(X);
+      if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
+          Values.isStack(Read.A))
+        Count(Values.stackOffset(Read.A), Read.Size);
+      if (SignedSeen[X] & SeenStored)
+        for (auto It = llvm::lower_bound(
+                 StoredIn, std::pair<Value, int64_t>(X, INT64_MIN));
+             It != StoredIn.end() && It->first == X; ++It)
+          Count(It->second, Read.Size);
+    }
+  }
+}
+
+bool FunctionPrinter::integerVariable(int64_t Offset, const SlotUse &Use) {
+  // A variable of the frame below where the function found the stack
+  // pointer, one the body declares or a parameter the function keeps there,
+  // which the heading declares as the slot; nothing but a variable of one of
+  // C's integer widths.
+  return Offset < 0 && !Use.Pointer && !Use.Record && !Use.Array &&
+         !Use.Inside && !Use.Span &&
+         (Use.Bytes == 1 || Use.Bytes == 2 || Use.Bytes == 4 || Use.Bytes == 8);
+}
+
+bool FunctionPrinter::signedSlot(int64_t Offset, const SlotUse &Use) const {
+  return Use.SignedReads && !Use.UnsignedReads && integerVariable(Offset, Use);
+}
+
+bool FunctionPrinter::pointerLoad(Value V, const char *Read) {
+  // A pointer read from memory that nothing else names is read as one,
+  // `*(void **)(p + 0x18)`: a compiler reads it at a displacement from the
+  // pointer, as it reads the field the address names, where a number read
+  // and then cast is first added to.
+  const ValueNode &N = Values.node(V);
+  if (N.Kind != ValueKind::Load || N.Aux != 0 ||
+      N.Size != Registers.AddressBytes || TempOf[V] != 0 ||
+      (UseAssigned && Assigned.count(V)) || Values.isStack(N.A) ||
+      (Values.isConstant(N.A) && Values.node(N.A).Aux == ValueGraph::IsAddress))
+    return false;
+  Out->append(Read);
+  const bool WasAddress = AsAddress;
+  AsAddress = true;
+  value(N.A, PrecUnary);
+  AsAddress = WasAddress;
+  return true;
 }
 
 FunctionPrinter::Shown FunctionPrinter::numberOperand(Value V, unsigned Prec) {
@@ -1084,6 +1268,12 @@ FunctionPrinter::Shown FunctionPrinter::value(Value V, unsigned Parent) {
     return typed(Bytes, PrecPrimary);
   }
   if (const uint32_t Name = TempOf[V]) {
+    // A value the text reads as the slot it was just stored in reads as
+    // the slot's type.
+    if (Name >= HeldBase) {
+      const HeldValue &Slot = Held[Name - HeldBase];
+      return memory(Slot.Address, Slot.Size, /*Space=*/0);
+    }
     temp(Name);
     return typed(Values.node(V).Size, PrecPrimary);
   }
@@ -2676,8 +2866,8 @@ void FunctionPrinter::arguments(const Statement &S) {
   bool First = true;
   // \p In is the cell an argument is passed in where the ones before it
   // do not say so.
-  auto Argument = [&](Value V, uint32_t In = UINT32_MAX,
-                      bool FloatCell = false) {
+  auto Argument = [&](Value V, uint32_t In = UINT32_MAX, bool FloatCell = false,
+                      bool Pointer = false) {
     if (!First)
       Out->append(", ");
     First = false;
@@ -2686,12 +2876,24 @@ void FunctionPrinter::arguments(const Statement &S) {
       cellName(In);
       Out->append(" */ ");
     }
-    // A floating cell passes a floating value as it is.
+    // A floating cell passes a floating value as it is, and a parameter
+    // the library declares a pointer is passed a pointer read as one.
     if (FloatCell && V < FloatOf.size() && FloatOf[V])
       floatValue(V, PrecLowest, FloatOf[V]);
-    else
+    else if (!Pointer || !pointerLoad(V, "*(void **)"))
       value(V, PrecLowest);
   };
+  // The integer argument positions a routine of the library takes a
+  // pointer at.
+  uint8_t LibraryPointers = 0;
+  if (const CalleeFacts *Callee =
+          Flow->facts() && !importCalled(S).empty()
+              ? Flow->facts()->find(S.Target, S.ThroughSlot)
+              : nullptr)
+    for (unsigned K = 0; K < kParameterFacts; ++K)
+      if (Callee->Parameters[K].Uses &
+          (ParameterFact::IsString | ParameterFact::IsPointer))
+        LibraryPointers |= uint8_t(1) << K;
   if (Shape.ResultAddress) {
     // The address the result goes to comes first. Where the callee has no
     // heading that says which register it is, the call does.
@@ -2747,7 +2949,9 @@ void FunctionPrinter::arguments(const Statement &S) {
       LeftOut = true;
       continue;
     }
-    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX);
+    Argument(Operands[I], LeftOut ? Registers.IntegerArguments[I] : UINT32_MAX,
+             /*FloatCell=*/false,
+             I < kParameterFacts && ((LibraryPointers >> I) & 1));
     LeftOut = false;
   }
   for (unsigned I = 0; I < Shape.Floats; ++I)
@@ -6710,6 +6914,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   PreparedIn.assign(Nodes, 0);
   Depth.assign(Nodes, 0);
   Reads.assign(Nodes, 0);
+  SignedSeen.assign(Nodes, 0);
+  SignedSlotRead = false;
+  StoredIn.clear();
   Stamp = 0;
   // Which values contain a read of memory, and how wide each frame slot
   // is read and written.
@@ -6734,9 +6941,10 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     case ValueKind::Load:
       Reads[V] = ReadsMemory;
       if (N.Aux == 0) {
-        if (SlotUse *Use = Slot(N.A, N.Size))
+        if (SlotUse *Use = Slot(N.A, N.Size)) {
           Use->FirstRead = std::min(Use->FirstRead, N.B);
-        else
+          Use->FirstValue = std::min(Use->FirstValue, V);
+        } else
           Dereferences.emplace_back(N.A, N.Size);
       }
       break;
@@ -6747,6 +6955,14 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       const uint8_t Of = Reads[N.A] | Reads[N.B] | Reads[N.C];
       Reads[V] = Of & ReadsMemory;
       FrameComputed |= Of;
+      // The values a signed comparison, division, extension or shift reads
+      // as a number, for slotSignedness().
+      if (const unsigned Read = signedOperands(N.Opcode);
+          Read && N.A != NoValue) {
+        signedRead(N.A);
+        if (Read == 2 && N.B != NoValue)
+          signedRead(N.B);
+      }
       break;
     }
     case ValueKind::Piece: {
@@ -6766,7 +6982,19 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       FrameComputed |= Reads[S.B];
       if (S.Space != 0)
         continue;
-      if (Slot(S.A, S.Size)) {
+      if (SlotUse *Use = Slot(S.A, S.Size)) {
+        // The slots each value is stored in whole: the text may read the
+        // value as the slot it was just stored in.
+        if (Values.node(S.B).Size == S.Size) {
+          const int64_t Offset = Values.stackOffset(S.A);
+          StoredIn.emplace_back(S.B, Offset);
+          SignedSeen[S.B] |= SeenStored;
+          Use->FirstValue = std::min(Use->FirstValue, S.B);
+          if (Offset < 0 && (SignedSeen[S.B] & SeenSigned)) {
+            Use->SignedRead = true;
+            SignedSlotRead = true;
+          }
+        }
         FrameStores[&S - B.Statements.data()] = FrameStore;
         if (S.Size == Registers.AddressBytes)
           SlotStores.push_back(static_cast<uint32_t>(&S - B.Statements.data()));
@@ -6940,6 +7168,9 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       }
     }
   }
+  // What the slots the text declares are read as, now that it is settled
+  // which of them it declares as integers.
+  slotSignedness(G, B, Fl);
   Dry = true;
   for (unsigned Round = 0;; ++Round) {
     NeedsLabel.assign(G.Blocks.size(), 0);
@@ -7014,10 +7245,21 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
       Text.append("uint8_t");
     else if (llvm::is_contained(RecordPointers, Cell))
       Text.append("void");
-    else
-      type(Cell < ParameterBytes.size() && ParameterBytes[Cell]
-               ? ParameterBytes[Cell]
-               : Registers.cellBytes(Cell));
+    else {
+      const unsigned Bytes =
+          Cell < ParameterBytes.size() && ParameterBytes[Cell]
+              ? ParameterBytes[Cell]
+              : Registers.cellBytes(Cell);
+      // A parameter kept in a slot the text declares signed is declared
+      // signed, as that slot.
+      bool Signed = false;
+      for (const auto &[Kept, Offset] : Homes)
+        if (Kept == Cell)
+          if (const auto Use = SlotBytes.find(Offset);
+              Use != SlotBytes.end() && Use->second.Bytes == Bytes)
+            Signed = signedSlot(Offset, Use->second);
+      type(Bytes, Signed);
+    }
     Text.append(llvm::is_contained(BytePointers, Cell) ||
                         llvm::is_contained(RecordPointers, Cell)
                     ? " *"
@@ -7205,7 +7447,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
     else if (Use.Record)
       Declarations.append("void *");
     else
-      type(Bytes);
+      type(Bytes, Bytes == Use.Bytes && signedSlot(Offset, Use));
     if (!Use.Pointer && !Use.Record)
       Declarations.push_back(' ');
     slot(Offset);

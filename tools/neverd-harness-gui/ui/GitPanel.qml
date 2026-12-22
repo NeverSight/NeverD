@@ -22,11 +22,11 @@ ColumnLayout {
         const prefix = root.endsWith("/") ? root : root + "/"
         const rows = new Map()
         for (const entry of repo.staged)
-            if (entry.available) rows.set(prefix + entry.path, { path: entry.path, staged: true })
+            if (entry.available) rows.set(prefix + entry.path, { path: entry.path, staged: true, canOpen: entry.canOpen })
         for (const entry of repo.changes) {
             if (!entry.available) continue
             const key = prefix + entry.path
-            rows.set(key, { path: entry.path, staged: rows.has(key), status: entry.status })
+            rows.set(key, { path: entry.path, staged: rows.has(key), status: entry.status, canOpen: entry.canOpen })
         }
         return rows
     }
@@ -36,6 +36,19 @@ ColumnLayout {
     property string notice: ""
     property bool filtering: false
     readonly property string pattern: filtering ? query.text.trim().toLowerCase() : ""
+    function matching(part) {
+        return pattern ? part.filter(item => item.path.toLowerCase().includes(pattern)) : part
+    }
+    readonly property var diffFiles: {
+        if (!viewingDiff || !hasTree) return []
+        // A pinned file comparison has no sibling patches. A later visit
+        // to the log may have selected an entirely different commit.
+        if (repo.diffCommit) {
+            if (repo.diffBase || repo.selectedCommit !== repo.diffCommit) return []
+            return repo.commitFiles.filter(item => item.available)
+        }
+        return matching(repo.diffStaged ? repo.staged : repo.changes).filter(item => item.available)
+    }
     signal returnFocus()
     function focusEntry() {
         if (setup.visible) setup.focusEntry()
@@ -54,6 +67,7 @@ ColumnLayout {
         filterButton.forceActiveFocus(Qt.ShortcutFocusReason)
         returnFocus()
     }
+    onFilteringChanged: if (!filtering) query.target = null
     onVisibleChanged: if (!visible && filtering) {
         filtering = false
         query.clear()
@@ -241,8 +255,9 @@ ColumnLayout {
         Layout.minimumWidth: 0
         text: qsTr("Review staged (%1)").arg(repo.staged.length)
         compactFace: true
-        primary: enabled
-        enabled: !repo.busy && repo.canCommit && !!message.text.trim()
+        // The rail opens a review. Reserve the primary face for the
+        // actual commit in that sheet, not for opening it.
+        enabled: !repo.busy && repo.canCommit
         onClicked: review.open()
     }
     Label {
@@ -270,26 +285,70 @@ ColumnLayout {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         placeholderText: qsTr("Filter by path")
-        readonly property var firstMatch: panel.pattern ? changes.model.find(entry => entry.available) : null
-        onAccepted: if (firstMatch) panel.compare(firstMatch)
+        // The filter owns focus. Keep the proposed path AND side through
+        // a refresh, never silently target its neighbour if it disappears.
+        readonly property var rows: panel.filtering ? changes.model.filter(row => row.available) : []
+        property var target: null
+        property int position: -1
+        readonly property var choice: rows[position]
+        Accessible.description: choice ? (choice.staged ? qsTr("Staged") : qsTr("Changes")) + " · " + choice.path : ""
+        onRowsChanged: {
+            if (target && target.pattern !== panel.pattern) target = null
+            position = target ? rows.findIndex(row => row.path === target.path && row.staged === target.staged)
+                              : rows.length ? 0 : -1
+        }
+        onAccepted: if (choice) panel.compare(choice)
         Keys.onPressed: event => {
-            if ((event.modifiers & ~Qt.KeypadModifier) === Qt.ShiftModifier
-                    && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && !inputMethodComposing) {
+            if (inputMethodComposing) return
+            const modifiers = event.modifiers & ~Qt.KeypadModifier
+            if (modifiers === Qt.ShiftModifier && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                 event.accepted = true
-                if (!repo.busy && firstMatch?.canOpen) panel.editFile(firstMatch.path)
+                if (!repo.busy && choice?.canOpen) panel.editFile(choice.path)
+            } else if (!modifiers) {
+                const next = changes.nextIndex(event.key, position, rows.length)
+                if (next === undefined) return
+                event.accepted = true
+                if (next < 0) return
+                position = next
+                target = {path: choice.path, staged: choice.staged, pattern: panel.pattern}
             }
         }
     }
     Item { visible: !panel.hasTree && !setup.visible; Layout.fillHeight: true }
-    ScrollList {
+    PickerList {
         id: changes
+        // Stack the parent below the name before both turn into ellipses.
+        readonly property bool stacked: width - bar.width < 2 * Theme.navigationHeight + 12 * Theme.baseMetrics.height
+        rowHeight: Theme.navigationHeight + (stacked ? Math.ceil(Theme.baseMetrics.height) : 0)
+        // A new diff can move the selection even when Git status is
+        // unchanged. Reveal that row once; let the wheel browse freely.
+        readonly property int selectedIndex: query.activeFocus ? (query.choice?.index ?? -1)
+            : panel.viewingDiff && !repo.diffCommit
+                ? model.findIndex(row => row.path === repo.diffPath && row.staged === repo.diffStaged) : -1
+        function reveal() {
+            if (!visible || selectedIndex < 0) return
+            stopWheel()
+            // In the two-line layout, distant rows only have estimated
+            // heights. Materialize the destination before fitting its edges.
+            if (stacked && !itemAtIndex(selectedIndex))
+                positionViewAtIndex(selectedIndex, ListView.Center)
+            positionViewAtIndex(selectedIndex, ListView.Contain)
+            if (selectedIndex > 0 && model[selectedIndex - 1].header && height >= rowHeight + Theme.navigationHeight)
+                positionViewAtIndex(selectedIndex - 1, ListView.Contain)
+        }
+        onSelectedIndexChanged: Qt.callLater(reveal)
+        onVisibleChanged: if (visible) Qt.callLater(reveal)
+        onModelChanged: if (visible) Qt.callLater(reveal)
+        // The filter takes a row on the next layout pass, sometimes
+        // after the first key has already moved to the bottom.
+        onHeightChanged: if (visible) Qt.callLater(reveal)
+        onRowHeightChanged: if (visible) Qt.callLater(reveal)
         objectName: "gitEntries"
         property bool hideStaged: false
         property bool hideWorking: false
         visible: panel.hasTree
         Layout.fillWidth: true
         Layout.fillHeight: true
-        clip: true
         enabled: !repo.busy
         model: {
             if (!panel.trusted) return []
@@ -297,14 +356,15 @@ ColumnLayout {
             for (const stage of [true, false]) {
                 const part = stage ? repo.staged : repo.changes
                 // Filter the list only. Commit review always receives the complete index.
-                const files = panel.pattern ? part.filter(item => item.path.toLowerCase().includes(panel.pattern)) : part
+                const files = panel.matching(part)
                 if (!files.length) continue
                 const collapsed = !panel.pattern && (stage ? hideStaged : hideWorking)
                 const total = panel.pattern ? files.length + " / " + part.length : part.length
-                result.push({header: (stage ? qsTr("Staged") : qsTr("Changes")) + "  ·  " + total,
+                const count = appearance.rightToLeft ? "\u2066" + total + "\u2069" : total
+                result.push({header: (stage ? qsTr("Staged") : qsTr("Changes")) + "  ·  " + count,
                              staged: stage, collapsed})
                 if (collapsed) continue
-                for (const item of files) result.push({staged: stage, path: item.path, status: item.status,
+                for (const item of files) result.push({index: result.length, staged: stage, path: item.path, status: item.status,
                                                        available: item.available, canOpen: item.canOpen})
             }
             return result
@@ -314,10 +374,10 @@ ColumnLayout {
             required property var modelData
             width: changes.width - changes.bar.width
             x: changes.LayoutMirroring.enabled ? changes.bar.width : 0
-            height: Theme.navigationHeight
+            height: stacked ? changes.rowHeight : Theme.navigationHeight
             readonly property bool header: !!modelData.header
-            readonly property bool active: panel.viewingDiff && !repo.diffCommit
-                                           && repo.diffPath === modelData.path && repo.diffStaged === modelData.staged
+            readonly property bool stacked: !header && changes.stacked && modelData.path.includes("/")
+            readonly property bool active: changes.selectedIndex === modelData.index
             ActionButton {
                 objectName: row.modelData.staged ? "foldStaged" : "foldChanges"
                 visible: row.header && !panel.pattern
@@ -349,39 +409,47 @@ ColumnLayout {
                 anchors.fill: parent
                 visible: !row.header
                 color: row.active ? Theme.rowSelected : hover.hovered ? Theme.hover : "transparent"
+                border.width: Theme.highContrast && row.active ? 1 : 0
+                border.color: Theme.toolHoverBorder
                 radius: Theme.controlRadius
                 HoverHandler { id: hover }
                 RowLayout {
                     anchors.fill: parent
-                    spacing: Theme.spaceTiny
-                    ActionButton {
+                    spacing: row.stacked ? 0 : Theme.spaceTiny
+                    readonly property int actionWidth: Math.min(Theme.navigationHeight, Theme.iconSize + 2 * Theme.spaceSmall)
+                    GitPathButton {
                         id: compare
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumWidth: 0
                         objectName: (row.modelData.staged ? "stagedDiff:" : "workingDiff:") + text
-                        glyph: Theme.fileGlyph(text)
-                        glyphColor: row.active && Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(glyph)
-                        text: row.modelData.path || ""
-                        hint: row.modelData.available ? qsTr("View diff") + " · " + text
-                                                       : qsTr("Protected or unsupported file") + " · " + text
-                        elideMode: Text.ElideMiddle
+                        entry: row.modelData
+                        stacked: row.stacked
+                        selected: row.active
+                        Accessible.selected: selected
+                        Accessible.description: row.modelData.staged ? qsTr("Staged") : qsTr("Changes")
                         clipGlyph: Theme.clipsGlyph(compare, changes)
                         onClicked: panel.compare(row.modelData)
                     }
                     FileStatus { entry: row.modelData }
-                    ActionButton {
-                        visible: !!row.modelData.canOpen
-                        objectName: (row.modelData.staged ? "editStaged:" : "editWorking:") + (row.modelData.path || "")
+                    Item {
+                        // Reserve the edit column on deletions; status letters stay aligned.
+                        Layout.preferredWidth: parent.actionWidth
                         Layout.fillHeight: true
-                        glyph: "edit"
-                        clipGlyph: Theme.clipsGlyph(this, changes)
-                        hint: qsTranslate("EditorWorkspace", "Edit file") + " · " + (row.modelData.path || "")
-                        onClicked: panel.editFile(row.modelData.path)
+                        ActionButton {
+                            anchors.fill: parent
+                            visible: !!row.modelData.canOpen
+                            objectName: (row.modelData.staged ? "editStaged:" : "editWorking:") + (row.modelData.path || "")
+                            glyph: "edit"
+                            clipGlyph: Theme.clipsGlyph(this, changes)
+                            hint: qsTranslate("EditorWorkspace", "Edit file") + " · " + (row.modelData.path || "")
+                            onClicked: panel.editFile(row.modelData.path)
+                        }
                     }
                     ActionButton {
                         objectName: (row.modelData.staged ? "unstage:" : "stage:") + (row.modelData.path || "")
                         Layout.fillHeight: true
+                        Layout.preferredWidth: parent.actionWidth
                         enabled: !!row.modelData.available && (row.modelData.staged || !panel.dirtyPaths.includes(row.modelData.path))
                         glyph: row.modelData.staged ? "remove" : "plus"
                         clipGlyph: Theme.clipsGlyph(this, changes)
@@ -408,9 +476,13 @@ ColumnLayout {
         parent: Overlay.overlay
         margins: 24
         implicitWidth: Math.max(540, Math.ceil(Theme.baseMetrics.height * 26))
+        width: Math.min(implicitWidth, parent.width - 2 * margins)
+        height: Math.min(implicitHeight, parent.height - 2 * margins)
         onOpened: {
+            stagedFiles.currentIndex = 0
             stagedFiles.positionViewAtBeginning()
-            details.forceActiveFocus(Qt.ShortcutFocusReason)
+            if (message.text.trim()) details.forceActiveFocus(Qt.ShortcutFocusReason)
+            else subject.forceActiveFocus(Qt.ShortcutFocusReason)
         }
         modal: true
         focus: true
@@ -426,6 +498,7 @@ ColumnLayout {
         contentItem: ColumnLayout {
             spacing: Theme.spaceSmall
             Field {
+                id: subject
                 objectName: "commitSubject"
                 Layout.fillWidth: true
                 text: message.text
@@ -456,46 +529,54 @@ ColumnLayout {
                     selectionColor: Theme.selection
                     selectedTextColor: Theme.selectionText
                     selectByMouse: true
+                    activeFocusOnTab: true
+                    Keys.onTabPressed: event => {
+                        if (inputMethodComposing) event.accepted = false
+                        else stagedFiles.forceActiveFocus(Qt.TabFocusReason)
+                    }
                     padding: 10
                     background: null
                     ContextMenu.menu: EditMenu { editor: details }
                 }
             }
             Label {
-                Layout.fillWidth: true
                 Layout.topMargin: Theme.spaceSmall
+                text: qsTr("Staged") + "  ·  " + repo.staged.length
                 textFormat: Text.PlainText
-                text: qsTr("Only staged changes will be committed. Nothing will be pushed.")
-                color: Theme.secondary
+                color: Theme.text
+                font.weight: Font.Medium
                 font.pointSize: Theme.smallPointSize
-                wrapMode: Text.Wrap
             }
-            ScrollList {
+            PickerList {
                 id: stagedFiles
+                objectName: "reviewStagedFiles"
+                rowHeight: Theme.navigationHeight
+                activeFocusOnTab: count > 0
+                Keys.onReturnPressed: if (currentItem) currentItem.open()
+                Keys.onEnterPressed: if (currentItem) currentItem.open()
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.minimumHeight: Theme.navigationHeight
-                Layout.preferredHeight: Math.min(review.parent.height * 0.32, count * Theme.navigationHeight)
-                clip: true
+                Layout.minimumHeight: rowHeight
+                Layout.preferredHeight: Math.min(review.parent.height * 0.32, count * rowHeight)
                 model: repo.staged
                 delegate: RowLayout {
                     id: file
                     required property var modelData
                     width: stagedFiles.width - stagedFiles.bar.width
                     x: stagedFiles.LayoutMirroring.enabled ? stagedFiles.bar.width : 0
-                    height: Theme.navigationHeight
+                    height: stagedFiles.rowHeight
                     spacing: Theme.spaceSmall
-                    ActionButton {
+                    function open() { if (patch.enabled) patch.click() }
+                    GitPathButton {
+                        id: patch
+                        focusPolicy: Qt.ClickFocus
+                        checked: stagedFiles.activeFocus && file.ListView.isCurrentItem
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.fillHeight: true
                         objectName: "reviewStaged:" + file.modelData.path
                         clipGlyph: Theme.clipsGlyph(this, stagedFiles)
-                        text: file.modelData.path
-                        glyph: Theme.fileGlyph(text)
-                        glyphColor: Theme.fileInk(glyph)
-                        hint: qsTr("View diff") + " · " + text
-                        elideMode: Text.ElideMiddle
+                        entry: file.modelData
                         onClicked: {
                             review.close()
                             repo.showDiff(file.modelData.path, true)
@@ -503,6 +584,14 @@ ColumnLayout {
                     }
                     FileStatus { entry: file.modelData }
                 }
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: qsTr("Only staged changes will be committed. Nothing will be pushed.")
+                color: Theme.secondary
+                font.pointSize: Theme.smallPointSize
+                wrapMode: Text.Wrap
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -516,7 +605,7 @@ ColumnLayout {
                     objectName: "commitStaged"
                     text: qsTr("Commit staged")
                     primary: true; compactFace: true
-                    enabled: reviewCommit.enabled
+                    enabled: reviewCommit.enabled && !!message.text.trim()
                     onClicked: {
                         review.close()
                         repo.commit(message.text + (details.text.trim() ? "\n\n" + details.text : ""))

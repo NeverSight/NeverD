@@ -2253,6 +2253,25 @@ the workbench.
   file, including from Staged. Do not offer it for deleted files. Test
   Enter and Shift+Enter on a filtered path with unsaved edits. Avoid
   claiming the previous-match shortcut while Find in chat is open.
+- Put a filename before its quieter parent path. On a narrow rail stack
+  the two lines before both become ellipses. Keep the status and actions
+  aligned across deletions. Test duplicate names, long paths, large type
+  and RTL. Keep the full path in the tooltip and accessible name.
+- A filter owns the keys, not the list. Skip headings and unavailable
+  rows. Track the path **and** the side of the index; if that row vanishes,
+  do not redirect Enter to its neighbour. Reveal the row on a selection
+  change or reflow, not on every scroll. Test a jump past uncreated rows.
+- Keep file arrows in place when an action disappears or the counter
+  changes digit count. Stay within the filtered side or the selected
+  commit. Keep hunk navigation separate. In a narrow strip, offer a
+  searchable list of open tabs; the working file and diff are distinct.
+  Dismiss without changing the active page or losing edits. Shrink a
+  docked conversation pane into a floating one with the editor open.
+  It must not cover the editor. Restore the same pane on return. Quick Open
+  may reuse the trusted status snapshot but must not start Git.
+- Allow inspection before a commit subject is written. Show the entire
+  index even under a filter. Reserve the primary action for committing
+  with a nonblank subject; following a file must keep the draft.
 - Opening Git, initializing a new repository, committing locally and
   publishing a branch are separate choices. Keep them out of model tools.
   Show the local branch and actual destination before sending. A remote

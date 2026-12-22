@@ -436,15 +436,19 @@ HarnessLoop::TurnProfile HarnessLoop::profileForTurn() const {
   return choose(Task::Conversation, "chat");
 }
 
-bool HarnessLoop::useSerialReadTrial() const {
+void HarnessLoop::configureReadTrial() {
   // Opt in per profile, not per file. Keep the ordinary Auto effort ladder
   // and the normal registry whenever the user did not request a direct read.
-  return AllowTextContinuation && Tools.readOnly() && !TextOnlyTrial &&
-         !CalculationTrial && !System.isEmpty() && !Usage.TextOnlyHistory &&
-         Profile.ReasoningEffort.isEmpty() &&
-         scopedBudget(Profile, "NEVERD_HARNESS_EFFORT_BUDGET")["serialRead"] ==
-             true &&
-         startsWithProjectRead(Prompt);
+  if (!AllowTextContinuation || !Tools.readOnly() || TextOnlyTrial ||
+      CalculationTrial || System.isEmpty() || Usage.TextOnlyHistory ||
+      !Profile.ReasoningEffort.isEmpty())
+    return;
+  const auto policy = scopedBudget(Profile, "NEVERD_HARNESS_EFFORT_BUDGET");
+  SerialReadTrial =
+      policy["serialRead"] == true && startsWithProjectRead(Prompt);
+  ReadReview = SerialReadTrial &&
+               Profile.Protocol == ModelProtocol::Responses &&
+               policy["readReview"] == true;
 }
 
 bool HarnessLoop::startEffortJudge(TurnProfile &turn) {

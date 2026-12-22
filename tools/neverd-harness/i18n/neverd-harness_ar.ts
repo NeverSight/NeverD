@@ -251,6 +251,17 @@
     </message>
 </context>
 <context>
+    <name>GitDiffNavigator</name>
+    <message>
+        <source>Previous changed file</source>
+        <translation>الملف المعدّل السابق</translation>
+    </message>
+    <message>
+        <source>Next changed file</source>
+        <translation>الملف المعدّل التالي</translation>
+    </message>
+</context>
+<context>
     <name>GitPanel</name>
     <message>
         <source>Staged</source>
@@ -3957,6 +3968,14 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>There is no earlier conversation to compact.</source>
         <translation>لا توجد رسائل سابقة لضغطها.</translation>
+    </message>
+    <message>
+        <source>The reply could not be verified against the files.</source>
+        <translation>تعذّر التحقق من الإجابة بالرجوع إلى الملفات.</translation>
+    </message>
+    <message>
+        <source>Waiting for model progress · step %1</source>
+        <translation>في انتظار تقدّم النموذج · الخطوة %1</translation>
     </message>
     <message>
         <source>The count could not be verified. No number was returned.</source>
