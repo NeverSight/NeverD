@@ -17005,6 +17005,10 @@ addresses, branch conditions, call argument registers and written registers
 with the value graph. On x64 the check gathers vector inputs from adjacent
 cells, splits writes back into cells and checks complete vector stores. It
 also checks the inputs, old word and memory result of scalar atomic operations.
+The block checker evaluates x64 scalar floating addition, subtraction,
+multiplication and division on the graph's operands using one active lane
+of the x86 evaluator. The comparison is bit-exact: the sign and payload of
+a NaN are observable and the host can produce different bits.
 Opaque intrinsic results come from the emulator after matching the effect
 and its inputs. For 64-bit repeated moves and fills the checker uses the
 bounded scalar expansion from `StringTransfer`. It checks stores in element

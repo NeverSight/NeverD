@@ -40,10 +40,11 @@ class FastCheckTests(unittest.TestCase):
             image.write_bytes(executable(bytes.fromhex(source) + b"\xc3", writable, base))
             result = subprocess.run(
                 [CHECKER, "--only", f"{base + 0x1000:x}", "--trials", "2", *options, image],
-                check=True, text=True, stdout=subprocess.PIPE,
-            ).stdout
-        self.assertIn("mismatching blocks 0", result)
-        return result
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("mismatching blocks 0", result.stdout)
+        return result.stdout
 
     def check(self, source, *options, writable=False):
         result = self.run_blocks(source, *options, writable=writable)
@@ -95,6 +96,37 @@ class FastCheckTests(unittest.TestCase):
             with self.subTest(code=code):
                 result = self.check(code)
                 self.assertRegex(result, r"checked 1, skipped 0; values compared [1-9]")
+
+    def test_scalar_arithmetic_uses_target_nan_bits(self):
+        # Seed both lanes with known bits. Read the result as an integer:
+        # equal NaN classes do not imply equal register contents.
+        for prefix, fmt in [("f3", "<f"), ("f2", "<d")]:
+            inf = float("inf")
+            for insn, x, y in [
+                ("59c1", 0.0, inf),  # zero times infinity
+                ("5ec0", 0.0, 1.0),  # zero divided by itself
+                ("58c1", inf, -inf),
+                ("5cc1", inf, inf),
+                ("51c1", 4.0, -1.0),  # square root reads the second operand
+                ("5ec1", 3.0, 2.0),  # operand order matters
+            ]:
+                with self.subTest(prefix=prefix, insn=insn):
+                    left = struct.pack(fmt, x).ljust(8, b"\0").hex()
+                    right = struct.pack(fmt, y).ljust(8, b"\0").hex()
+                    text = self.check(
+                        f"48b8{left} 66480f6ec0 48b8{right} 66480f6ec8 "
+                        f"{prefix}0f{insn} 66480f7ec0"
+                    )
+                    self.assertRegex(text, r"checked 1, skipped 0; values compared [1-9]")
+
+        # Different NaN payloads in both sources, in both operand orders.
+        for insn in ["f20f58c1", "f20f58c8"]:
+            with self.subTest(insn=insn):
+                text = self.check(
+                    "48b8010000000000f87f 66480f6ec0 "
+                    "48b8020000000000f8ff 66480f6ec8 " + insn
+                )
+                self.assertRegex(text, r"checked 1, skipped 0; values compared [1-9]")
 
     def test_ordered_string_transfers(self):
         for code in [

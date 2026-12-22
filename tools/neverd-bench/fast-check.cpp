@@ -512,6 +512,23 @@ bool BlockCheck::syncView(const NdVar &Var, bool After) {
   return true;
 }
 
+// Scalar SSE arithmetic read as plain operations by FastX86Intrinsics.
+// The value graph has only the low lane, not the state or upper lanes.
+std::optional<X86FPArithKind> x86BinaryArithmetic(NdOp Opcode) {
+  switch (Opcode) {
+  case NdOp::FLOAT_ADD:
+    return X86FPArithKind::Add;
+  case NdOp::FLOAT_SUB:
+    return X86FPArithKind::Subtract;
+  case NdOp::FLOAT_MULT:
+    return X86FPArithKind::Multiply;
+  case NdOp::FLOAT_DIV:
+    return X86FPArithKind::Divide;
+  default:
+    return std::nullopt;
+  }
+}
+
 // Recursive evaluation uses one calculator. Evaluate every child before
 // loading any of the parent's temporaries.
 constexpr uint64_t CalculationResult = TmpBase;
@@ -539,6 +556,27 @@ bool BlockCheck::calculate(const ValueNode &N) {
   }
   Calculator.reset();
   Calculator.clearSkips();
+  // The host's floating arithmetic can give a different NaN sign or
+  // payload. Evaluate the graph's own operands under the target rules,
+  // independently of the lifted instruction and its live MXCSR.
+  if (Image.Arch == Arch::X64 && Op.NumInputs == 2 &&
+      (N.Size == 4 || N.Size == 8) && Op.Inputs[0].Size == N.Size &&
+      Op.Inputs[1].Size == N.Size) {
+    if (const auto Kind = x86BinaryArithmetic(N.Opcode)) {
+      const uint16_t Control = makeX86FPArithControl(
+          *Kind, N.Size == 8, true, false, X86FPRounding::MXCSR);
+      LowOp Lane;
+      Lane.Opcode = NdOp::INTRINSIC;
+      Lane.Output = NdVar::tmp(CalculationResult, 16);
+      Lane.addInput(NdVar::cst(unsigned(Intrinsic::X86FPArith), 2));
+      Lane.addInput(NdVar::cst(Control, 2));
+      Lane.addInput(NdVar::cst(Op.Inputs[0].Offset, 16));
+      Lane.addInput(NdVar::cst(Op.Inputs[1].Offset, 16));
+      Lane.addInput(NdVar::cst(0, 16)); // No addend.
+      Lane.addInput(NdVar::cst(1, 1));  // Only lane zero.
+      return Calculator.step(Lane) && !Calculator.skips().any();
+    }
+  }
   // An x64 scalar conversion can feed a later packed instruction through
   // a pure FAST value. Evaluate one active lane with the same conversion
   // used by the scalar state operation, leaving the live MXCSR untouched.
