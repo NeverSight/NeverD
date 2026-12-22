@@ -18732,6 +18732,14 @@ was passed, it takes that register too, and its callers are told so before
 they are written. Nothing shows a function that no caller in the image reads
 the second register of to return one: it is written returning the first.
 
+On targets with two 8-byte integer result registers, the second register
+can carry a separate field of a returned record. The same evidence of a
+write on every return and a read by a caller keeps the inputs used to
+compute that field, even if the first register holds a constant. Both the
+whole-image and bounded-view summaries carry this evidence. Fast still
+prints the second result separately; it does not join the two registers
+into a 128-bit integer.
+
 A function returns nothing where no caller reads what it leaves in the
 integer result register, and some way out of it leaves that register as its
 caller had it, which a function that returns a value does on no path, or
