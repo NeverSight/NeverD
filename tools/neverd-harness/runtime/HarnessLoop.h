@@ -335,12 +335,13 @@ private:
   struct {
     qsizetype Space = -1;
     QString Omit, Keep;
-    // Exact common text produced before an unresolved, referenced gap.
+    // Exact model-written source prefix pending a fresh selection.
     QString Pending;
   } Edit;
   bool DecimalLine = false, CheckFieldSpacing = false;
   qsizetype SourceTailAt = -1;
   bool RetryingBoundary = false, VerifyFieldSuffix = false;
+  bool ReissuingWord = false;
   enum class TextFormat { Plain, Fields, Json, Csv };
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;

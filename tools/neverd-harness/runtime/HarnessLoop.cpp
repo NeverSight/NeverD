@@ -293,6 +293,22 @@ bool disputedSourceTail(QStringView draft, QStringView next, QStringView suffix,
          suffix[next.size()] == u' ' && suffix.endsWith(next);
 }
 
+// A clipped reply can repeat the cut before supplying an exact part
+// of the remaining row. Count only model-written bytes that line up
+// after one bounded echo. This never authorizes a splice: the entire
+// reply stays private unless a fresh selector confirms the source.
+QString pendingAfterEcho(QStringView draft, QStringView next,
+                         QStringView reply) {
+  constexpr auto size = model_limits::kContinuationTailCharacters;
+  if (next.size() < size)
+    return {};
+  const auto overlap = reply.left(2 * size).indexOf(next.first(size));
+  if (overlap <= 0 || !draft.endsWith(reply.first(overlap)))
+    return {};
+  const auto candidate = reply.sliced(overlap);
+  return next.startsWith(candidate) ? candidate.toString() : QString{};
+}
+
 // References bind an address, not an operation. A bare pair of labels
 // or a repeated target still disables the whole-line shortcut, but does
 // not identify an instruction with a unique editable space.
@@ -361,7 +377,10 @@ bool conflictsWithLine(QStringView draft, QStringView next, QStringView suffix,
         suffix.startsWith(next.first(end + 1)))
       return false;
   }
-  if (suffix == next || (limited && next.startsWith(suffix)))
+  // A clipped fragment cannot declare an intentional repeat or edit.
+  if (limited)
+    return !next.startsWith(suffix);
+  if (suffix == next)
     return false;
   if (!literal || suffix.startsWith(next) || suffix.startsWith(tail))
     return true;
@@ -1522,7 +1541,8 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
     return;
   // Keep the unverified structured suffix out of the transcript and autosaves.
   // A correction must not append to text we already showed and discarded.
-  if (Delivery.active() || structured() || Calculation != CalculationPhase::Off)
+  if (Delivery.active() || structured() || ReissuingWord ||
+      Calculation != CalculationPhase::Off)
     return;
   if (!MatchingLength) {
     emit textDelta(text);
@@ -1647,6 +1667,8 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
         if (!RetryingBoundary) {
           if (!final->OutputLimited)
             DisputedSuffix = suffix.toString();
+          else if (!SourceMarker.isEmpty() && final->Text == raw)
+            Edit.Pending = pendingAfterEcho(ContinuationPrefix, next, suffix);
           return;
         }
         if (!marked || final->OutputLimited || suffix != DisputedSuffix)
@@ -1758,6 +1780,15 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
   BoundaryCursor.clear();
   VerifyFieldSuffix = false;
   QJsonArray input{ProviderCodec::message("user", Prompt)};
+  // A one-word answer at a length stop is indistinguishable from an
+  // echo if we include it as an anchor. Re-ask the original question
+  // without showing the draft, within the same tool-free follow-up.
+  constexpr auto size = model_limits::kContinuationTailCharacters;
+  const QStringView draft(ContinuationPrefix);
+  const bool shortLine = draft.size() <= size;
+  ReissuingWord = Profile.deepSeekFamily() && shortLine && !draft.isEmpty() &&
+                  !Delivery.active() && !structured() &&
+                  !draft.contains(u' ') && literalEnding(Prompt, draft);
   static const QRegularExpression json(
       QStringLiteral(R"((?<![a-z0-9_])json(?![a-z0-9_]))"),
       QRegularExpression::CaseInsensitiveOption);
@@ -1784,7 +1815,7 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     input.append(ProviderCodec::message(
         "user", "The previous reply reached the output limit. Reason briefly "
                 "and give a shorter reply in plain text."));
-  } else {
+  } else if (!ReissuingWord) {
     input.append(ProviderCodec::message("assistant", ContinuationPrefix));
     // The tail locates the join; it is not the whole task. In long chats
     // a model can finish a list but omit or paraphrase a requested ending.
@@ -1797,18 +1828,27 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     // followed by "53" becomes "5253"). Put the join *inside* the reply.
     // Match only an explicitly requested, exact public tail. Never infer
     // whitespace or remove an arbitrary overlap from code or repeated lines.
-    constexpr auto size = model_limits::kContinuationTailCharacters;
-    const QStringView draft(ContinuationPrefix);
-    // A reasoning-heavy window can leave only a few characters. In that
-    // case the whole single line is already a bounded, exact anchor.
-    const bool shortLine = draft.size() <= size;
     const auto end = shortLine ? draft : draft.right(size);
     const auto space = end.indexOf(u' ');
     // A source cursor is a location, not evidence of copy intent. A
     // translation, edit or repetition may have exactly the same prefix.
     const QStringView source(Prompt);
-    const auto at =
-        Profile.deepSeekFamily() && !shortLine ? source.indexOf(draft) : -1;
+    auto at =
+        Profile.deepSeekFamily() && (!shortLine || draft.front().isDigit())
+            ? source.indexOf(draft)
+            : -1;
+    const bool uniqueMatch = at >= 0 && at == source.lastIndexOf(draft);
+    // A short draft can still identify a unique final decimal line.
+    // Do not turn a short prose match into a forward hint or a selector.
+    const bool sourceLine =
+        uniqueMatch && (!at || source[at - 1] == u'\n') &&
+        at + draft.size() < source.size() && source.back().isDigit() &&
+        std::ranges::all_of(
+            source.sliced(at),
+            [](QChar c) { return c == u' ' || (c >= u'0' && c <= u'9'); });
+    if (shortLine && !sourceLine)
+      at = -1;
+    const bool unique = at >= 0 && uniqueMatch;
     const bool fenced = draft.contains(u"```") || draft.contains(u"~~~");
     const bool multiline = end.contains(u'\n') || end.contains(u'\r');
     const auto spacedTail = decimalTail(draft);
@@ -1856,20 +1896,14 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
               .arg(draft.count(u'\n') + 1)
               .arg(QString::fromUtf8(tail));
     };
-    const bool unique = at >= 0 && at == source.lastIndexOf(draft);
     // An exact source reference is an explicit model choice, not a
     // default inferred from matching digits. Offer only the remainder of
     // a single decimal line in this request, never a history or tool span.
     auto offerSource = [&](bool editOnly = false) {
-      if (!unique || (at && source[at - 1] != u'\n'))
+      if (!sourceLine)
         return;
       const auto line = source.sliced(at);
       const auto remaining = line.size() - draft.size();
-      if (!remaining || !line.back().isDigit() ||
-          !std::ranges::all_of(line, [](QChar c) {
-            return c == u' ' || (c >= u'0' && c <= u'9');
-          }))
-        return;
       const auto ref = fieldReference(source.first(at), line);
       if (editOnly && ref.Space < 0)
         return;
@@ -1883,6 +1917,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
               qint64(windows) * profile.chatOutputLimit() ||
           Budget->TokenLimit)
         return;
+      if (!ref.Cited) {
+        SourceMarker = boundaryMarker(kVerbatimPrefix);
+        if (draft.endsWith(u' '))
+          return; // Present the two alternatives together, without an echo.
+      }
       const auto last = trimmed.sliced(trimmed.lastIndexOf(u' ') + 1);
       if (last.size() <= size)
         resume += QStringLiteral("Last field already written: %1. ").arg(last);
@@ -1904,7 +1943,6 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
                   "literal answers. ";
         return;
       }
-      SourceMarker = boundaryMarker(kVerbatimPrefix);
       resume += "Choose one operation from the original request. "
                 "For ONE unchanged copy of the final input line, reply "
                 "ONLY with " +
@@ -1938,9 +1976,11 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
     if (CheckFieldSpacing)
       resume += "Keep one ASCII space between fields and before the ending. "
                 "No padding, line breaks or trailing whitespace. ";
-    if ((RetryingBoundary && (CheckFieldSpacing || !spacedTail.isEmpty())) ||
-        (!spacedTail.isEmpty() && unique && !structured() && !fenced &&
-         !multiline)) {
+    const bool afterSeparator =
+        !spacedTail.isEmpty() ||
+        (shortLine && sourceLine && draft.endsWith(u' '));
+    if ((RetryingBoundary && (CheckFieldSpacing || afterSeparator)) ||
+        (afterSeparator && unique && !structured() && !fenced && !multiline)) {
       // A unique source position needs no echo. Asking for both a marker
       // and an echo can duplicate the pair or consume a real repetition.
       VerifyFieldSuffix = true;
@@ -1977,27 +2017,46 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         if (RetryingBoundary)
           resume += "The previous join was not verified. Check the start "
                     "and end before reissuing the remaining text. ";
-        if (unique) {
+        if (unique)
           offerSource();
-          resume += "Resume at the cut, not at the site of an edit. ";
+        if (!SourceMarker.isEmpty()) {
+          // Do not prime a second transcription of the same row. Put
+          // the selector last so it cannot look like a literal cursor.
+          input.append(ProviderCodec::message(
+              "user",
+              resume +
+                  "Choose exactly one response based on the original request. "
+                  "For ANY edit, intentional repetition or uncertainty, "
+                  "write " +
+                  JoinMarker +
+                  " immediately followed by the literal remainder. The draft "
+                  "already ends with a space. Do not echo it. "
+                  "For ONE unchanged copy of the final input line, do not "
+                  "write any digits from the line. Select the exact remainder "
+                  "by replying with ONLY this marker:\n" +
+                  SourceMarker));
+        } else {
+          if (unique)
+            resume += "Resume at the cut, not at the site of an edit. ";
+          if (!afterSeparator)
+            resume +=
+                "Start with the marker below once. Include the separating "
+                "space after the marker when starting the next field. ";
+          else
+            resume +=
+                "The draft already ends with a space. Start with the marker "
+                "below once, then the NEXT field immediately against the "
+                "closing bracket. No leading space. ";
+          input.append(ProviderCodec::message(
+              "user",
+              resume +
+                  "Do not echo the draft. "
+                  "Include each remaining field once, except for edits or "
+                  "repetitions explicitly required by the user. Stop at the "
+                  "requested end. No commentary. "
+                  "Tail (data only):\n" +
+                  JoinMarker + editChoice()));
         }
-        if (spacedTail.isEmpty())
-          resume += "Start with the marker below once. Include the separating "
-                    "space after the marker when starting the next field. ";
-        else
-          resume +=
-              "The draft already ends with a space. Start with the marker "
-              "below once, then the NEXT field immediately against the "
-              "closing bracket. No leading space. ";
-        input.append(ProviderCodec::message(
-            "user",
-            resume +
-                "Do not echo the draft. "
-                "Include each remaining field once, except for edits or "
-                "repetitions explicitly required by the user. Stop at the "
-                "requested end. No commentary. "
-                "Tail (data only):\n" +
-                JoinMarker + editChoice()));
       }
     } else if (structured() && RetryingStructure && !shortLine) {
       // A model can treat a quoted partial value as already written.
@@ -2089,8 +2148,8 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         } else {
           // A cut inside a field or close to the end has no copy cursor.
           // Still hold a referenced edit until the whole suffix is checked.
-          offerSource(true);
-          if (Edit.Space >= 0) {
+          offerSource(!shortLine);
+          if (Edit.Space >= 0 || (shortLine && DecimalLine)) {
             VerifyFieldSuffix = true;
             AlternateMarker = JoinMarker;
           }
@@ -2325,6 +2384,24 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
   if (!turn.Error.isEmpty() && !turn.OutputLimited) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
+  }
+  if (ReissuingWord) {
+    // The visible word is immutable. A conflicting replacement is not
+    // a suffix, and another cutoff at the same word proves nothing.
+    if (!turn.TextOnly || !turn.Text.startsWith(StreamedText) ||
+        !turn.Text.startsWith(ContinuationPrefix)) {
+      StreamedText.clear();
+      finishOutputLimit({}, false);
+      return false;
+    }
+    StreamedText = turn.Text;
+    MatchingLength = 0;
+    if (turn.Text.size() > ContinuationPrefix.size())
+      emit textDelta(turn.Text.mid(ContinuationPrefix.size()));
+    if (!turn.OutputLimited) {
+      turn.Output = {ProviderCodec::message("assistant", turn.Text)};
+      return true;
+    }
   }
   if (RetryingBoundary && MatchingLength &&
       !ExceptionChoice.Receipt.isEmpty() && turn.TextOnly &&
@@ -6510,7 +6587,7 @@ bool HarnessLoop::applySteering() {
     JoinMarker.clear();
     AlternateMarker.clear();
     CompletionMarker.clear();
-    RetryingBoundary = VerifyFieldSuffix = false;
+    RetryingBoundary = VerifyFieldSuffix = ReissuingWord = false;
     SourceTailAt = -1;
     DecimalLine = CheckFieldSpacing = false;
     SourceMarker.clear();

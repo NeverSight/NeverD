@@ -3535,6 +3535,16 @@ audit records `source_span_selected` and the character count. Usage counts
 the actual model request and reply. An ordinary stop, a partial selector,
 extra text or a stale selector cannot select a range.
 
+The same checks apply when only a few fields fit before the first
+cut. A short match must still locate the final decimal line uniquely;
+a short prose match does not qualify. A clipped echo is not permission
+to repeat fields. If the reply repeats a bounded tail and then supplies
+an exact prefix of the remaining line, Harness can hold that prefix
+privately for the existing boundary retry. Only a fresh, complete source
+selection can use those bytes, and the still-unwritten text must fit
+the remaining windows. A mismatch, a stale marker or a second clipped
+selection cannot publish the disputed text.
+
 A request citing two adjacent fields disables the ordinary copy shortcut.
 An instruction with exactly two decimal references can identify one
 space in the source line. References locate the space, not the intent:
@@ -3587,6 +3597,15 @@ untruncated text-only receipt
 for this draft confirms it without appending more text. A bare tail echo
 is not confirmation. The marker does not become part of the saved answer.
 This uses no extra request and does not raise the output limit.
+
+If the **whole** draft is one short word supplied at a sentence end
+in the current question, asking the model to echo it would make a
+complete answer indistinguishable from an empty continuation. Instead,
+the same tool-free follow-up asks the original question without giving
+the model its draft or an echo instruction. A complete answer must
+reproduce the word exactly or extend it from the first character.
+A conflicting answer or a second cutoff at the same word keeps the
+draft interrupted. Numbers and fragments of longer words do not qualify.
 
 For DeepSeek chats asking for JSON where the draft begins with an array
 or object, Harness buffers the final suffix and checks the joined JSON
@@ -4437,6 +4456,8 @@ panes (72 valid and 72 faulty), 72 public-source compaction/reopen controls,
 results are not live model scores. `ChatEndings` exercises 90 loopback
 cases for literal finishes, confirmations and invalid replies after a
 reasoning-only cutoff, in main and side chats over all three protocols.
+`ChatExact` adds 144 loopback cases for short copy and edit prefixes,
+repeated fields at a second cutoff and independent one-word answers.
 `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
