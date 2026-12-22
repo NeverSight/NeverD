@@ -1085,6 +1085,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>引用到新對話</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>僅將選取的文字放入草稿，不會自動傳送。附件、推理、操作和授權都不會複製。</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>未建立草稿。請在對話閒置時重新開啟預覽。</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>草稿預覽 · 已略過 %1 則訊息</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>建立草稿</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>已略過回覆 · 請檢視原文</translation>
     </message>

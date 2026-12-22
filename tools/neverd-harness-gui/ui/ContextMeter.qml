@@ -15,7 +15,7 @@ ToolButton {
     readonly property bool reached: threshold > 0 && !usage.sessionTotals?.unavailable
         && Number(usage.sessionTotals?.input || 0) + Number(usage.sessionTotals?.output || 0) >= threshold
     readonly property string warning: qsTr("Reported usage reached %1 tokens.").arg(number(threshold))
-    onReceiptKeyChanged: { costReport.close(); review.close() }
+    onReceiptKeyChanged: { costReport.close(); review.close(); transfer.close() }
     onReachedChanged: {
         ring.requestPaint()
         if (reached) budgetAlert.show(warning, 6000)
@@ -201,6 +201,18 @@ ToolButton {
                 text: qsTr("Text only in this chat: earlier replies lack native reasoning data. Start a new conversation for a clean history.")
             }
             ActionButton {
+                objectName: "previewPublicDraft"
+                visible: !!meter.usage.textOnlyHistory && typeof meter.sessionBackend?.previewPublicDraft === "function"
+                enabled: !(meter.sideContext ? meter.sessionBackend?.sideChat?.running : meter.sessionBackend?.running)
+                Layout.fillWidth: true
+                text: qsTr("Quote in a new chat")
+                onClicked: {
+                    transfer.snapshot = meter.sessionBackend.previewPublicDraft(meter.sideContext)
+                    details.close()
+                    transfer.open()
+                }
+            }
+            ActionButton {
                 visible: !!meter.usage.textOnlyHistory && !!meter.sessionBackend
                 text: qsTranslate("ProjectSidebar", "New conversation")
                 glyph: "plus"
@@ -244,6 +256,102 @@ ToolButton {
                 text: meter.usage.checkpointPreview || ""
                 maximumLineCount: 3
                 elide: Text.ElideRight
+            }
+        }
+    }
+    SheetDialog {
+        id: transfer
+        property var snapshot: ({})
+        property var ids: []
+        property bool stale: false
+        readonly property var chosen: (snapshot.choices || []).filter(m => ids.includes(m.id))
+        parent: Overlay.overlay
+        moveHandle: transferTitle
+        width: Math.min(540, parent ? parent.width - 32 : 540)
+        height: Math.min(570, parent ? parent.height - 24 : 570)
+        modal: true
+        focus: true
+        padding: Theme.dialogPadding
+        Overlay.modal: ModalDim {}
+        background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
+        onClosed: { ids = []; snapshot = ({}); stale = false }
+        contentItem: ColumnLayout {
+            spacing: Theme.spaceMedium
+            SheetHeading {
+                id: transferTitle
+                glyph: "quote"
+                padding: 0
+                Layout.fillWidth: true
+                text: qsTr("Quote in a new chat")
+            }
+            Label {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.secondary
+                text: qsTr("Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.")
+            }
+            ScrollList {
+                id: choices
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: 160
+                clip: true
+                spacing: Theme.spaceMedium
+                model: transfer.snapshot.choices || []
+                delegate: CheckField {
+                    required property var modelData
+                    required property int index
+                    objectName: "publicText" + index
+                    width: choices.width - choices.bar.width
+                    text: (modelData.role === "user" ? qsTranslate("ChatTranscript", "You")
+                          : qsTranslate("TurnUsageLabel", "Answer")) + " · " + modelData.quote.slice(0, 120)
+                          + (modelData.quote.length > 120 ? "…" : "")
+                    checked: transfer.ids.includes(modelData.id)
+                    onToggled: transfer.ids = checked ? transfer.ids.concat([modelData.id])
+                                : transfer.ids.filter(id => id !== modelData.id)
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: transfer.stale || !choices.count ? Theme.error : Theme.secondary
+                text: transfer.stale || !choices.count ? qsTr("No draft created. Reopen the preview when the chat is idle.")
+                    : qsTr("Draft preview · %1 messages omitted").arg(transfer.snapshot.total - transfer.chosen.length)
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: 150
+                clip: true
+                TextArea {
+                    objectName: "publicDraftPreview"
+                    readOnly: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    color: Theme.text
+                    background: Rectangle { radius: Theme.toolRadius; color: Theme.raised }
+                    text: transfer.chosen.map(m => m.quote).join("\n\n")
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                ActionButton {
+                    text: qsTranslate("Main", "Cancel")
+                    onClicked: transfer.close()
+                }
+                ActionButton {
+                    objectName: "confirmPublicDraft"
+                    primary: true
+                    enabled: transfer.chosen.length > 0 && !transfer.stale
+                    text: qsTr("Create draft")
+                    onClicked: {
+                        const selection = {revision: transfer.snapshot.revision, ids: transfer.ids}
+                        if (meter.sessionBackend.createPublicDraft(meter.sideContext, selection))
+                            transfer.close()
+                        else transfer.stale = true
+                    }
+                }
             }
         }
     }

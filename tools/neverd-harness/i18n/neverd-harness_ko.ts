@@ -1085,6 +1085,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>새 대화에 인용</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>선택한 텍스트만 전송되지 않은 초안에 넣습니다. 첨부 파일, 추론, 작업, 권한은 복사하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>초안이 생성되지 않았습니다. 대화가 진행 중이 아닐 때 미리보기를 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>초안 미리보기 · 메시지 %1개 제외</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>초안 만들기</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>응답 생략됨 · 원문 확인</translation>
     </message>
