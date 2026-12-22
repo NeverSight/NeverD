@@ -443,6 +443,9 @@ void HarnessLoop::configureReadTrial() {
   ReadReview = SerialReadTrial &&
                Profile.Protocol == ModelProtocol::Responses &&
                policy["readReview"] == true;
+  if (SerialReadTrial && Profile.Protocol == ModelProtocol::Responses &&
+      !ReadReview && policy["localRead"] == true)
+    LocalRead = ReadCheck::parse(Prompt);
 }
 
 bool HarnessLoop::startEffortJudge(TurnProfile &turn) {

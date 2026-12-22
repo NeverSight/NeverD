@@ -6,35 +6,16 @@
 #include "ChatDelivery.h"
 
 #include "AnswerSchema.h"
+#include "UniqueJson.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <limits>
-#include <set>
 
 namespace neverd::harness {
 namespace {
-// Never silently validate just the last of two conflicting declarations.
 using Json = nlohmann::json;
-Json parseUnique(QStringView text) {
-  QList<std::set<std::string>> objects;
-  const auto bytes = text.toUtf8();
-  return Json::parse(bytes.begin(), bytes.end(),
-                     [&](int, Json::parse_event_t event, Json &value) {
-                       if (event == Json::parse_event_t::object_start)
-                         objects.emplaceBack();
-                       else if (event == Json::parse_event_t::object_end)
-                         objects.removeLast();
-                       else if (event == Json::parse_event_t::key) {
-                         const auto &key = value.get_ref<const std::string &>();
-                         if (!objects.last().insert(key).second)
-                           throw std::invalid_argument("duplicate key");
-                       }
-                       return true;
-                     });
-}
-
 int integer(const Json &v) {
   if (!v.is_number_integer() || v < std::numeric_limits<int>::min() ||
       v > std::numeric_limits<int>::max())
@@ -108,7 +89,7 @@ std::optional<ChatDelivery> ChatDelivery::parse(QStringView prompt) {
        !prompt.sliced(close + 4).startsWith(u"\r\n")))
     return {};
   try {
-    auto spec = parseUnique(prompt.first(close));
+    auto spec = parseUniqueJson(prompt.first(close));
     const auto format = spec.at("format");
     spec.erase("format");
     if (format == "json")
@@ -181,7 +162,7 @@ bool ChatDelivery::accepts(const QString &text) const {
   QJsonArray values;
   if (Format == Kind::Json) {
     try {
-      const auto doc = parseUnique(text);
+      const auto doc = parseUniqueJson(text);
       if (Schema && !Schema->validate(text).isEmpty())
         return false;
       if (!Sequence)

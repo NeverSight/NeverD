@@ -59,7 +59,7 @@ set(NEVERD_HARNESS_SOURCES
   gateway/ClientRegistration.cpp gateway/ClientListing.cpp gateway/GatewayProbe.cpp gateway/BackupCipher.cpp ../neverd-mcp/ClientSetup.cpp
   ToolCommands.cpp runtime/ToolCatalog.cpp runtime/ToolHub.cpp runtime/StdioMcpClient.cpp
   project/ProjectStore.cpp project/MemoryStore.cpp project/GoalState.cpp project/ConversationInput.cpp project/EvidenceStore.cpp
-  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp
+  runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp runtime/ReadCheck.cpp
   runtime/HostTools.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp

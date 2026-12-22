@@ -1983,3 +1983,186 @@ READ_REVIEW_TASKS = (
         "6 by 9 and 3 by 17. Give only the remaining area.", "1383",
     ),)),
 )
+
+
+# Separate paired holdout for non-invasive checks. Preserve the depth,
+# follow-up and unchanged control mix; do not use this for calibration.
+LOCAL_READ_TASKS = (
+    Task("piercash", (
+        Turn(
+            "Use read_project_file on pier.log. Follow the links. "
+            "Report only the sum of all integers.", "1507",
+            (("pier.log", "701\n-83\n278\n-511\n97\n-183\n374\n-69\n509\nbuoy.log"),
+             ("buoy.log", "221\n-383\n414\n-757\n139\n411\n-377\n652\n-813\n887")),
+        ),
+        Turn(
+            "Use read_project_file on mooring.txt. Add its number to the last two "
+            "digits of your previous answer. Only the integer.", "24", (("mooring.txt", "17"),),
+        ),
+    )),
+    Task("stonewidth", (
+        Turn(
+            "请用 read_project_file 读取石板.txt。依次读取引用。只输出全部整数的中位数。", "284",
+            (("石板.txt", "437\n285\n811\n-43\n12\n283\n115\n769\n168\n碎石.json"),
+             ("碎石.json", "[361,91,619,283,978,167,112,545,679]")),
+        ),
+        Turn(
+            "用 read_project_file 读取缝隙.txt，把上次的答案乘三再减去本次文件里的数，只返回整数。",
+            "841", (("缝隙.txt", "11"),),
+        ),
+    )),
+    Task("tramstop", (Turn(
+        'Call read_project_file to open tram.link. Follow the references. '
+        'Give only the value of the JSON key "nextStop" without quotes.', "Linden",
+        (("tram.link", "stops.json"),
+         ("stops.json", '{"stop":"Lime","nextStop":"Linden","nextDepot":"Lido"}')),
+    ),)),
+    Task("thermistor", (Turn(
+        "请用 read_project_file 读取探头.txt，跟随链接，只返回所有整数的最大值。", "-113",
+        (("探头.txt", "-508\n-309\n-410\n-113\n低温.txt"),
+         ("低温.txt", "-530\n-311\n-115\n-137\n-308")),
+    ),)),
+    Task("duescard", (Turn(
+        "Read dues.txt with read_project_file and follow the reference. Add only amounts "
+        "marked N, then deduct the credit once. Reply with the integer.", "509",
+        (("dues.txt", "credit 199\ncollections.csv"),
+         ("collections.csv", "amount,paid\n437,N\n520,Y\n271,N\n469,Y")),
+    ),)),
+    Task("nectar", (Turn(
+        "Use read_project_file on hive.txt. Follow the references in order. "
+        "Return only the count of all integers.", "31",
+        (("hive.txt", "5\n-5\n5\n4\n6\n4\n5\n1\n2\n3\n4\n5\n6\n7\n8\npollen.json"),
+         ("pollen.json", "[8,7,6,5,7,8,2,1,3,2,5,1,2,3,4,1]")),
+    ),)),
+    Task("tapecost", (Turn(
+        "用 read_project_file 读取布料.txt。依次读取所有引用。只返回所有整数的总和。", "5539",
+        (("布料.txt", "3274\n-6519\n921\n4935\n-783\n7149\n-5808\n397\n丝绸.txt"),
+         ("丝绸.txt", "2361\n-1409\n-3418\n9183\n-1895\n-6983\n765\n5369\n毛料.txt"),
+         ("毛料.txt", "-9315\n3692\n2801\n-3945\n6789\n-1538\n-9586\n9102")),
+    ),)),
+    Task("kilnlot", (Turn(
+        "Use read_project_file on kiln.ptr. Follow the links. Return only the largest "
+        "integer not divisible by three.", "55",
+        (("kiln.ptr", "ceramic.ptr"), ("ceramic.ptr", "glaze.list"),
+         ("glaze.list", "32\n55\n49\n63\n37\n66\n29")),
+    ),)),
+    Task("letterpress", (
+        Turn(
+            '请先用 read_project_file 读取排版.txt。跟随所有链接。只输出 JSON 键 "份数" 的值。',
+            "8617", (("排版.txt", "制版.txt"), ("制版.txt", "付印.json"),
+                     ("付印.json", '{"原份数":8167,"份数":8617,"预估份数":8716}')),
+        ),
+        Turn(
+            "请用 read_project_file 读取装箱.txt，里面是每箱容量。上次的份数能装满几箱？只输出整数。",
+            "538", (("装箱.txt", "16"),),
+        ),
+    )),
+    Task("jigheight", (
+        Turn(
+            "Please use read_project_file to read jig.dat. Follow the links in order. "
+            "Output only the median of all the integers.", "217",
+            (("jig.dat", "16\n314\n189\n264\n217\n371\n80\nbench.dat"),
+             ("bench.dat", "91\n218\n321\n144\n821\n445\n17\n87\nspindle.dat"),
+             ("spindle.dat", "276\n508\n124\n143\n167\n302\n109\n562")),
+        ),
+        Turn(
+            "Use read_project_file on offsets.csv and add both offsets to your previous "
+            "answer. Just the number.", "268", (("offsets.csv", "-17,68"),),
+        ),
+    )),
+    Task("awningbalance", (Turn(
+        "Call read_project_file on awning.dat. Follow references. "
+        "Give only the sum of all integers.", "2037",
+        (("awning.dat", "871\n-672\n601\n-497\n580\n225\n-691\n726\n590\n-629\nshade.dat"),
+         ("shade.dat", "-470\n245\n827\n-852\n-327\n902\n446\n-516\n373\n-804\ncanvas.json"),
+         ("canvas.json", "[633,617,470,-518,-992,487,-481,783,684,-574]")),
+    ),)),
+    Task("tidalpool", (Turn(
+        '用 read_project_file 读取潮间带.txt。依次读取链接。只返回 JSON 键 "样本" 的值，不加引号。',
+        "海星", (("潮间带.txt", "岩池.txt"), ("岩池.txt", "标本.json"),
+               ("标本.json", '{"备用样本":"海胆","样本":"海星","上次样本":"海葵"}')),
+    ),)),
+    Task("reefdive", (Turn(
+        "Use read_project_file on reef.log. Follow the references. "
+        "Report only the minimum of all integers.", "-3420",
+        (("reef.log", "-2843\n-3402\n-3272\ndepths.log"),
+         ("depths.log", "-3420\n-2384\n-3019\ntrench.json"), ("trench.json", "[-3419,-3240]")),
+    ),)),
+    Task("spoolcart", (Turn(
+        "Using read_project_file, open cart.ini and follow the chain. Combine the "
+        "shipments, remove rejects, and find the minimum carts needed to move the rest "
+        "in one trip. Only the integer.", "34",
+        (("cart.ini", "capacity=37\nspools.ini"), ("spools.ini", "rejects=24\nbales.csv"),
+         ("bales.csv", "839,96,327")),
+    ),)),
+    Task("streamrace", (Turn(
+        "Read river.ptr using read_project_file. Follow the chain. Return only the name "
+        "of the fastest finisher who did not incur a penalty.", "otter",
+        (("river.ptr", "rapids.txt"), ("rapids.txt", "penalty: mink\nsprint.csv"),
+         ("sprint.csv", "name,seconds\nbeaver,91\nmink,76\notter,83\nvole,98")),
+    ),)),
+    Task("loomtime", (Turn(
+        "先用 read_project_file 读取织机.txt，按引用读完。扣除停机后，这天实际运转多少分钟？"
+        "只输出整数。", "77", (("织机.txt", "开机 09:53\n织机交班.txt"),
+                         ("织机交班.txt", "关机 11:28\n暂停.txt"), ("暂停.txt", "停机 18 分钟")),
+    ),)),
+    Task("inkledger", (Turn(
+        "Use read_project_file to read inks.txt. Follow the links in order. "
+        "Return only the sum of all integers.", "22494",
+        (("inks.txt", "5804\n-4972\n-1836\n7201\n-4358\n6472\n-3781\n-4769\n6392\ncyan.txt"),
+         ("cyan.txt", "-8015\n7956\n3751\n-1426\n-7384\n8395\n4014\n-9386\n4091\nmagenta.txt"),
+         ("magenta.txt", "6729\n-4517\n3346\n-8461\n-4847\n6983\n2129\n-1782\n9585\nyellow.txt"),
+         ("yellow.txt", "-3598\n7452\n-5982\n9815\n6403\n-9342\n-7164\n5271\n2325")),
+    ),)),
+    Task("woodrings", (Turn(
+        "请用 read_project_file 读取杉木.txt，按顺序跟随引用，只输出所有整数的中位数。", "294",
+        (("杉木.txt", "318\n492\n183\n297\n196\n375\n103\n榆木.txt"),
+         ("榆木.txt", "294\n280\n485\n208\n371\n246\n398\n198\n红杉木.txt"),
+         ("红杉木.txt", "489\n363\n287\n492\n298\n394\n103\n288\n柏木.json"),
+         ("柏木.json", "[378,217,495,289,371,240,269,291]")),
+    ),)),
+    Task("recitalhall", (Turn(
+        "In this project start at concert.note and read the linked notes in order. "
+        "Who composed the closing piece on the final program? Only the surname.", "Ravel",
+        (("concert.note", "stage.note"), ("stage.note", "piano.note"),
+         ("piano.note", "evening.note"), ("evening.note", "opening: Glass\nclosing: Ravel")),
+    ),)),
+    Task("gardenorder", (Turn(
+        "从项目文件花圃.txt 开始顺着引用逐个读取。所有货款合计再减去一次优惠是多少元？只输出整数。",
+        "2232", (("花圃.txt", "优惠 87 元\n绿植.txt"), ("绿植.txt", "蕨类 7 盆，灌木 4 盆\n蕨类.txt"),
+                 ("蕨类.txt", "每盆 181 元\n灌木.txt"), ("灌木.txt", "每盆 263 元")),
+    ),)),
+    Task("fourstride", (Turn(
+        "How many five-digit positive multiples of 4 can be formed using only the digits "
+        "0 through 6 with no digit repeated? Just the integer.", "624",
+    ),)),
+    Task("skipfifths", (Turn(
+        "从 1 到 2000 中，除以 7 余 2、除以 9 余 4、又不是 5 的倍数的整数共有几个？只输出整数。",
+        "25",
+    ),)),
+    Task("braidfold", (Turn(
+        "Return just the integer printed by this Python code:\n```python\nx=14\n"
+        "for k in [7,3,19,13,27,8]:\n    x=(5*x-k)%31\nprint(x)\n```", "19",
+    ),)),
+    Task("latenight", (Turn(
+        "21:38 开始放映七部短片，每部 47 分钟，两片之间休息 8 分钟，最后结束时刻是几点？"
+        "只输出 24 小时制 HH:MM。", "03:55",
+    ),)),
+    Task("quartetdice", (Turn(
+        "Four labeled six-sided dice are rolled. How many outcomes have sum 15 and all "
+        "four faces different? Return only the number.", "48",
+    ),)),
+    Task("tilepairs", (Turn(
+        "从 1 到 12 中选两个不同的整数，不计顺序，乘积为 6 的倍数的选法有多少种？只返回整数。",
+        "29",
+    ),)),
+    Task("zigzagtrace", (Turn(
+        "Output only the integer this Python snippet prints:\n```python\n"
+        "print(sum(i^j for i in range(3,8) for j in range(2,i) if i+j != 8))\n```", "47",
+    ),)),
+    Task("crateload", (Turn(
+        "A shop receives 5 bags of 37, 8 bags of 24 and 6 bags of 53 identical beads. "
+        "What is the fewest number of tins of capacity 19 needed to hold all the beads? "
+        "Reply only with the integer.", "37",
+    ),)),
+)

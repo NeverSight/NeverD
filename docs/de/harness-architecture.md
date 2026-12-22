@@ -88,6 +88,10 @@ In drei Durchläufen waren 82 von 84 Dreiervergleichen vollständig. Im Referenz
 
 **Vier neue Runden: Der Versuch bleibt deaktiviert.** Bei 256 Versuchen sank die Zahl der richtigen sichtbaren Antworten von 119/128 auf 73/128, die der strikt bestandenen Aufgaben von 117/128 auf 70/128. Bei Dateiaufgaben stieg die P90-Latenz um 8,60% und der Tokenverbrauch um 10,46%. Häufigste Fehlerursache war ein ungültiges Prüfformat. Ein Wartehinweis ist kein Geschwindigkeitsgewinn.
 
+**Lokale Prüfung ohne Formatvorgabe (standardmäßig aus).** [`--local-read-study`](../../tools/neverd-harness/README.md#local-checks-without-changing-the-answer-format) behält die normalen Antworten beim sequenziellen Lesen bei. Nur wenn die gesamte Anfrage eindeutig eine Kennzahl über ganze Zahlen oder ein JSON-Feld verlangt, prüft Harness sie anhand der tatsächlich gelesenen Dateien in Lesereihenfolge. Bei unklarer Beweislage oder nicht vergleichbarer Antwort bleibt diese unverändert. Nur ein eindeutiger Widerspruch erlaubt eine kostenpflichtige Nachprüfung ohne Werkzeuge. Das Modell sieht weder Entwurf noch Sollwert. Bei einem Fehlschlag meldet Harness, dass die Antwort nicht verifiziert werden konnte. Die strengen Nachweisanforderungen bleiben bestehen.
+
+**Vier Runden, 256 Versuche: deaktiviert lassen.** Richtige sichtbare Antworten stiegen von 114/128 auf 118/128, bestandene strenge Prüfungen von 112/128 auf 115/128. Von 52 lokalen Prüfungen ergaben 51 eine Übereinstimmung, eine blieb offen. Keine Live-Antwort wurde korrigiert. Der Zuwachs ist also nicht der Nachprüfung zuzuschreiben. Sieben zuvor richtige Antworten gingen verloren. Für einen Referenzversuch fehlten Verbrauchsdaten. Bei 127 vollständigen Paaren stiegen die P90-Latenz um 3,66 % und der Tokenverbrauch um 0,47 %.
+
 Im Haupt- und im Seitenchat stehen unter der Antwort die zuletzt gesendete Stufe und der Grund. War die erste Wahl anders, lässt sie sich über das Uhrsymbol vergleichen. Die Anbietervorgabe bedeutet, dass keine Stufe ausdrücklich gesendet wurde. Die Anzeige misst nicht den internen Denkaufwand des Modells.
 
 ## Werkzeuge freigeben heißt nicht, Projekte freizugeben
