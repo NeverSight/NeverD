@@ -67,6 +67,7 @@ add_neverd_unittest(NeverDNEModuleTests
 
 add_neverd_unittest(NeverDXBEModuleTests
   PSXExecutableTests.cpp
+  ESPAppImageTests.cpp
   XBEModuleTests.cpp
   LINK_COMPONENTS Fast Loader Support
 )

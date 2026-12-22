@@ -15748,6 +15748,88 @@
       }
     },
     {
+      "id": "analysis.esp-app-image",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "App images of the ESP32, ESP32-S2 and ESP32-S3: each segment at its address as code, constants or data by the chip's memory map, the entry, and the chip, project and version identify names",
+        "The images' Xtensa code under the windowed ABI"
+      ],
+      "docs": [
+        "docs/architecture.md",
+        "docs/xtensa.md"
+      ],
+      "limitations": [
+        "Chips whose cores are RISC-V, the ESP8266's images and whole flash dumps with a bootloader and partition table are not read as app images.",
+        "Functions are found from the entry and the calls the code makes: the image names no others.",
+        "An image whose segments, checksum or SHA-256 digest do not hold, or whose entry lies in no segment of code, does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.ReadsTheImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.RefusesWhatFailsACheck",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPImageLoader.MapsTheSegments",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPImageLoader.TheFastRouteReadsTheCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPImageLoader.IdentifyNamesTheChipAndProjectAndALoadPicksTheLoader",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.cil-source-recovery",
       "kind": "analysis",
       "status": "experimental",

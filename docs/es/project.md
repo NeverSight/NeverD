@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
+<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
 
 <div align="center">
 
@@ -68,7 +68,7 @@ Los demás objetivos tienen cada uno su propia guía:
 | **RISC-V** ELF, UEFI PE | Experimental. ELF admite RV32 (ILP32, ILP32D) y RV64 (LP64, LP64D) little-endian con las extensiones M, A y C, más funciones seleccionadas de Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm y Zicsr. Las imágenes EFI enlazadas para RV32 y RV64 utilizan la ABI de enteros con M, A, C y Zicsr. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) y SPARC64 (V9), big-endian: un subconjunto de instrucciones enteras con ranuras de retardo, ventanas de registros, importaciones PLT y código independiente de la posición de GCC. | [SPARC](../sparc.md) |
-| **Xtensa** ELF | Experimental. Código little-endian de ESP32 y ESP8266 con las ABI de ventanas y CALL0: un subconjunto de instrucciones enteras con ventanas de registros, pools de literales y bucles sin sobrecarga. | [Xtensa](../xtensa.md) |
+| **Xtensa** ELF, imagen de aplicación ESP | Experimental. Código little-endian de ESP32 y ESP8266 con las ABI de ventanas y CALL0, e imágenes de aplicación de ESP32, ESP32-S2 y ESP32-S3: ventanas de registros, pools de literales, bucles sin sobrecarga, coma flotante de precisión simple, operaciones atómicas y los registros propios del procesador. | [Xtensa](../xtensa.md) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` experimental: APK, DEX y smali → Java; IPA, `.app` y Mach-O → C, Objective-C y Swift; informes JSON. | [Resumen](mobile.md), [Android](android.md), [iOS](ios.md) |

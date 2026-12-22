@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 7fd6446aeec06536acb3f5ada1307a48f6601db010c1b0a63ae30669e1392821 -->
+<!-- i18n-source: f0c486cc89a505b8ad0fde94fb042dc47dcef05e554c708f080c7aa5796a8289 -->
 
 <div align="center">
 
@@ -68,7 +68,7 @@ NeverD — движок анализа и декомпиляции нативн
 | **RISC-V** ELF, UEFI PE | Экспериментально. ELF поддерживает little-endian RV32 (ILP32, ILP32D) и RV64 (LP64, LP64D) с расширениями M, A, C и отдельными возможностями Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm и Zicsr. Скомпонованные образы EFI для RV32 и RV64 используют целочисленный ABI с расширениями M, A, C и Zicsr. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Экспериментально. SPARC32 (V8, V8+) и SPARC64 (V9), big-endian: подмножество целочисленных инструкций со слотами задержки, регистровыми окнами, импортом через PLT и позиционно-независимым кодом GCC. | [SPARC](../sparc.md) |
-| **Xtensa** ELF | Экспериментально. Little-endian-код ESP32 и ESP8266 с оконным ABI и ABI CALL0: подмножество целочисленных инструкций с регистровыми окнами, пулами литералов и циклами без накладных расходов. | [Xtensa](../xtensa.md) |
+| **Xtensa** ELF, образ приложения ESP | Экспериментально. Little-endian-код ESP32 и ESP8266 с оконным ABI и ABI CALL0, а также образы приложений ESP32, ESP32-S2 и ESP32-S3: регистровые окна, пулы литералов, циклы без накладных расходов, вещественная арифметика одинарной точности, атомарные операции и собственные регистры процессора. | [Xtensa](../xtensa.md) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Экспериментальная команда `neverd mobile`: APK, DEX и smali → Java; IPA, `.app` и Mach-O → C, Objective-C и Swift; отчёты JSON. | [Обзор](mobile.md), [Android](android.md), [iOS](ios.md) |

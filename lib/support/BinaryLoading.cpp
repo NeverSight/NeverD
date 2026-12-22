@@ -12,6 +12,8 @@
 #include "neverd/support/BinaryLoading.h"
 
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ESP/ESPAppImage.h"
+#include "neverd/loader/ESP/ESPImageLoader.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/ObjectFileUtils.h"
@@ -191,6 +193,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<XBELoader>();
   else if (psx::hasPSXHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<PSXLoader>();
+  else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
+    TheLoader = std::make_unique<ESPImageLoader>();
   else
     TheLoader =
         RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));

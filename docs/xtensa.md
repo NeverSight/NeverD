@@ -23,6 +23,15 @@ reads through a `LITBASE` the image does not give. The loader accepts the
 machine-configuration field and the `XT_INSN` and `XT_LIT` flags of the ELF
 header and refuses any other flag, and any big-endian Xtensa file, by name.
 
+An app image of an ESP32, ESP32-S2 or ESP32-S3, the `.bin` file ESP-IDF
+flashes, loads as the chip's bootloader loads it: each segment at its
+address, as code, constants or data by the chip's memory map, and the entry
+the header names. The image is read under the windowed ABI. Its segments,
+checksum and SHA-256 digest must hold; `identify` names the chip and the
+project and version of the app's description. The images of chips whose
+cores are RISC-V, the ESP8266's and whole flash dumps are not read as app
+images.
+
 Instructions are two or three bytes long and start at any byte. The
 decoder reads the ESP32 configuration: the core instructions with the
 density, windowed, loop, multiply, division, minimum and maximum,
@@ -106,8 +115,11 @@ compare-and-swap and a float addition as C. `FastXtensaTests.cpp`, in
 results, calls through literals, loops of two- and three-byte
 instructions, immediate branches, zero-overhead loops, words on the stack,
 barriers, special registers, `s32c1i` and floating point in the fast route.
+`ESPAppImageTests.cpp`, in `NeverDXBEModuleTests`, reads app images the
+tests lay out, refuses those that fail a check, and identifies, loads and
+reads one in the fast route.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests --parallel 4
-ctest --test-dir build-release -R '^(Xtensa|Targets/XtensaTarget|FastXtensa)' --output-on-failure
+python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests NeverDXBEModuleTests --parallel 4
+ctest --test-dir build-release -R '^(Xtensa|Targets/XtensaTarget|FastXtensa|ESP)' --output-on-failure
 ```
