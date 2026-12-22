@@ -19171,6 +19171,10 @@ On i386 `netif_skb_features` returns the entire device feature mask in
 EDX:EAX. The two VLAN protocols test bits in different words. At the
 netpoll transmit dispatch require both incoming pointers and the method
 loaded through the same device; the offsets of the tables are not ABI.
+A method on a containing record can precede the embedded base. For
+`crypto_rng_reset`, prove this signed i386 load path and the matching
+receiver. Use the live EDX and ECX at the dispatch: one path replaces
+the buffer and restores the length after calls.
 Conversely, `nh_dump_filtered` consumes a byte family in CL and returns
 a boolean in AL. Copying EDX to EAX after SETcc does not return two words.
 A returned subregister is not the low word of a register pair, even when

@@ -9581,6 +9581,34 @@ TEST(X86LinuxKernelSource, I386NetpollDispatchForwardsPacketAndDevice) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ContainerCallbackRequiresTheOriginalReceiver) {
+  // The method precedes an embedded base. Neither a positive displacement
+  // nor a table reached from a different pointer establishes this ABI.
+  for (unsigned Case : {0, 1, 2}) {
+    SCOPED_TRACE(Case);
+    const uint8_t Base = Case == 1 ? 0x72 : 0x70;
+    const uint8_t Method = Case == 2 ? 12 : -12;
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x56, 0x8b, Base, 0x24, 0x8b, 0x76, Method, 0xe8,
+                    2,    0,    0,    0,    0x5e, 0xc3, 0xe8,   1,
+                    0,    0,    0,    0xcc, 0x89, 0x34, 0x24,   0xc3});
+    I.Symbols.front().Size = 14;
+    I.Symbols.front().Name = "crypto_rng_reset";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + 14, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      EXPECT_EQ(CI.Args.size(), Case == 0 ? 3u : 0u) << C.str();
+      if (Case == 0) {
+        EXPECT_EQ(CI.IntegerRegisterArgCount, 3);
+        EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386ParamCallbackUsesBufferAndParameter) {
   for (bool Store : {false, true})
     for (bool Matching : {false, true}) {

@@ -2915,7 +2915,11 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       Offsets.push_back(0);
     } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
                !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-               Op.Inputs[1].Offset <= UINT32_MAX)
+               (Op.Inputs[1].Offset <= UINT32_MAX ||
+                (TRI.PointerSize == 4 && Op.Inputs[1].Size == 4 &&
+                 Op.Inputs[1].Offset >= static_cast<uint64_t>(INT32_MIN))))
+      // An i386 displacement may be sign extended in LowIR. Preserve
+      // its full pointer-width bit pattern, not a truncated amd64 offset.
       Offsets.back() = static_cast<uint32_t>(Op.Inputs[1].Offset);
     else if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1)
       return false;
@@ -3383,6 +3387,26 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     }
     if (auto ABI = i386StackCallback(Image, Func, Block, Index, Target, Work))
       return ABI;
+    // The method of the enclosing rng_alg precedes its embedded base.
+    // Require the same incoming receiver at the call and at the root
+    // of both loads. The second argument can be replaced on one path;
+    // consume its reaching value rather than forwarding the entry EDX.
+    if (Func.Name == "crypto_rng_reset" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Offset != RAX && Target.Offset != RDX &&
+        Target.Offset != RCX && helperName(Image, Func.Entry) == Func.Name) {
+      const auto Member =
+          parameterPath(Image, *this, Func, Block, Index, Target, Work);
+      if (!Member || Member->Value != NdVar::reg(RAX, 4) ||
+          Member->Offsets.size() != 2 || Member->Offsets.front() <= INT32_MAX ||
+          Member->Offsets.back() > INT32_MAX)
+        return std::nullopt;
+      const auto Receiver = parameterPath(Image, *this, Func, Block, Index,
+                                          NdVar::reg(RAX, 4), Work);
+      if (!Receiver || Receiver->Value != Member->Value ||
+          !Receiver->Offsets.empty())
+        return std::nullopt;
+      return registers({RAX, RDX, RCX}, RAX, Volatile);
+    }
     // net/core/netpoll.c: dev->netdev_ops->ndo_start_xmit(skb, dev).
     // The table layout varies by build. Require the two loads to be
     // rooted at the incoming device and both arguments to reach the
