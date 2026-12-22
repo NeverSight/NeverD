@@ -328,7 +328,7 @@ private:
   QString CompletionMarker;
   QString BoundaryCursor, DisputedSuffix, SourceMarker;
   struct {
-    QString Suffix, Difference, Receipt;
+    QString Suffix, MissingNumber, PossibleEnding, Receipt;
   } ExceptionChoice;
   struct {
     qsizetype Space = -1;

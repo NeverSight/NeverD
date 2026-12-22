@@ -112,10 +112,13 @@ struct DecimalRun {
   QStringView Closing;
   bool AfterEnd;
 
-  // A complete candidate differing by one omission may represent an
-  // exception requested by the user. Identify the difference, not intent.
+  // A gap in the run and an intact run ending without a possible
+  // label have different evidence. Only the latter can stand on its own.
+  struct Omission {
+    QString Number, Label;
+  };
   bool accepts(QStringView suffix, bool limited,
-               QString *difference = nullptr) const {
+               Omission *difference = nullptr) const {
     auto field = Field;
     auto printed = Printed;
     while (!AfterEnd) {
@@ -124,18 +127,18 @@ struct DecimalRun {
       if (suffix.size() < remaining.size())
         return limited && remaining.startsWith(suffix);
       if (!suffix.startsWith(remaining)) {
-        if (!difference || !difference->isEmpty() || printed || field == End)
+        if (!difference || !difference->Number.isEmpty() || printed ||
+            field == End)
           return false;
-        *difference = "omits the number " + spelling;
+        difference->Number = spelling;
         field += Step;
         continue;
       }
       suffix = suffix.sliced(remaining.size());
       if (suffix.isEmpty()) {
-        if (difference && difference->isEmpty() && field == End &&
+        if (difference && difference->Number.isEmpty() && field == End &&
             !Closing.isEmpty()) {
-          *difference =
-              "ends at the last number WITHOUT the label " + Closing.toString();
+          difference->Label = Closing.toString();
           return true;
         }
         return limited || (field == End && Closing.isEmpty());
@@ -1589,21 +1592,30 @@ void HarnessLoop::appendText(const QString &text, const ModelTurn *final) {
         // The model can choose this exact, private candidate only on the
         // existing boundary retry. Do not accept mixed, partial or stale
         // replies, or give a receipt for an early stop or a duplicate.
-        if (!RetryingBoundary && !final->OutputLimited && final->Text == raw &&
-            final->Error.isEmpty() && !suffix.contains(u"[join-")) {
-          QString difference;
-          if (run->accepts(suffix, false, &difference) && !difference.isEmpty())
-            ExceptionChoice = {suffix.toString(), difference,
-                               boundaryMarker(kExceptionPrefix)};
+        bool literalEnd = false;
+        if (!RetryingBoundary && !final->OutputLimited && final->TextOnly &&
+            final->Text == raw && final->Error.isEmpty() &&
+            !suffix.contains(u"[join-")) {
+          DecimalRun::Omission missing;
+          if (run->accepts(suffix, false, &missing)) {
+            // An explicit literal finish is meaningful only after checking
+            // every field through the bound, never across a numeric gap.
+            literalEnd = marked && !missing.Label.isEmpty();
+            if (!literalEnd)
+              ExceptionChoice = {suffix.toString(), missing.Number,
+                                 missing.Label,
+                                 boundaryMarker(kExceptionPrefix)};
+          }
         }
         // The existing literal-repeat contract needs a disputed echo
         // followed by an explicit replay of that same field and the
         // independently checked remainder. A marker alone proves nothing.
         const auto pair = decimalTail(ContinuationPrefix);
-        if (!marked || !RetryingBoundary || final->OutputLimited ||
-            pair.isEmpty() || DisputedSuffix.isEmpty() ||
-            suffix !=
-                pair.sliced(pair.indexOf(u' ') + 1).toString() + DisputedSuffix)
+        if (!literalEnd &&
+            (!marked || !RetryingBoundary || final->OutputLimited ||
+             pair.isEmpty() || DisputedSuffix.isEmpty() ||
+             suffix != pair.sliced(pair.indexOf(u' ') + 1).toString() +
+                           DisputedSuffix))
           return;
       }
     }
@@ -1935,11 +1947,24 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
       if (AlternateMarker.isEmpty())
         AlternateMarker = boundaryMarker(u"[join-");
       JoinMarker = AlternateMarker;
-      if (!ExceptionChoice.Receipt.isEmpty()) {
+      if (!ExceptionChoice.PossibleEnding.isEmpty()) {
+        // The complete numeric suffix is held locally. Only ask about
+        // the ending, not for another generation of the same numbers.
+        input.append(ProviderCodec::message(
+            "user",
+            "The numbers already reach the final bound. If the original "
+            "request requires nothing after that number, reply only with " +
+                ExceptionChoice.Receipt +
+                ". Only if it requires the final label " +
+                ExceptionChoice.PossibleEnding + ", reply with " + JoinMarker +
+                " followed by one space and that label. Do not repeat the "
+                "numbers or explain."));
+      } else if (!ExceptionChoice.Receipt.isEmpty()) {
         // A single isolated decision, with no echoed answer or forward hint.
         input.append(ProviderCodec::message(
             "user",
-            "The previous complete continuation " + ExceptionChoice.Difference +
+            "The previous complete continuation omits the number " +
+                ExceptionChoice.MissingNumber +
                 ". If and only if the original user request calls for that "
                 "exception, "
                 "return ONLY " +
@@ -2112,8 +2137,16 @@ QJsonArray HarnessLoop::continuationInput(const ModelProfile &profile,
         AlternateMarker = boundaryMarker(u"[join-");
       if (!shortLine && draft.back().isDigit())
         cursor();
-      resume += "For intentional repeats send " + AlternateMarker +
-                " then the literal suffix. Otherwise: ";
+      if (run && !run->Closing.isEmpty() && !run->AfterEnd)
+        resume +=
+            "If the user wants the sequence to end at the final number "
+            "without a label, start with " +
+            AlternateMarker +
+            " then the literal remainder from the cut, preserving spacing. "
+            "Otherwise: ";
+      else
+        resume += "For intentional repeats send " + AlternateMarker +
+                  " then the literal suffix. Otherwise: ";
       // A limit can land exactly on the last token. A bare replay of the
       // requested tail is ambiguous; require a separate, per-draft receipt.
       if (!shortLine && literalEnding(Prompt, tail)) {
@@ -2293,18 +2326,38 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     complete({}, turn.Error, false, ContinuationPrefix);
     return false;
   }
-  if (RetryingBoundary && !ExceptionChoice.Receipt.isEmpty() && turn.TextOnly &&
-      !turn.OutputLimited && turn.Text == StreamedText &&
-      turn.Text == ExceptionChoice.Receipt) {
-    StreamedText = ExceptionChoice.Suffix;
-    if (!audit({{"kind", "continuation_exception_selected"},
-                {"characters", StreamedText.size()}}))
-      return false;
-    MatchingLength = 0;
-    emit textDelta(StreamedText);
-    turn.Text = ContinuationPrefix + StreamedText;
-    turn.Output = {ProviderCodec::message("assistant", turn.Text)};
-    return true; // A model choice is not independent delivery verification.
+  if (RetryingBoundary && MatchingLength &&
+      !ExceptionChoice.Receipt.isEmpty() && turn.TextOnly &&
+      !turn.OutputLimited && turn.Error.isEmpty() &&
+      turn.Text == StreamedText) {
+    const auto &choice = ExceptionChoice;
+    QString selected;
+    if (turn.Text == choice.Receipt) {
+      selected = choice.Suffix;
+    } else if (!choice.PossibleEnding.isEmpty() && !JoinMarker.isEmpty() &&
+               turn.Text.startsWith(JoinMarker)) {
+      const auto rest = QStringView(turn.Text).sliced(JoinMarker.size());
+      // An echo can confirm the previously checked bytes, not replace
+      // them. One space separating the frame from the echo cannot change
+      // the join: the original draft already contains that separator.
+      if (rest == choice.Suffix ||
+          (ContinuationPrefix.endsWith(u' ') && rest.startsWith(u' ') &&
+           rest.sliced(1) == choice.Suffix))
+        selected = choice.Suffix;
+      else if (rest.startsWith(u' ') && rest.sliced(1) == choice.PossibleEnding)
+        selected = choice.Suffix + rest.toString();
+    }
+    if (!selected.isEmpty()) {
+      StreamedText = std::move(selected);
+      if (!audit({{"kind", "continuation_exception_selected"},
+                  {"characters", StreamedText.size()}}))
+        return false;
+      MatchingLength = 0;
+      emit textDelta(StreamedText);
+      turn.Text = ContinuationPrefix + StreamedText;
+      turn.Output = {ProviderCodec::message("assistant", turn.Text)};
+      return true; // A model choice is not independent delivery verification.
+    }
   }
   const bool selected = !SourceMarker.isEmpty() && turn.Text == SourceMarker;
   const bool agreed = RetryingBoundary && VerifyFieldSuffix &&
@@ -2365,6 +2418,8 @@ bool HarnessLoop::acceptContinuation(ModelTurn &turn) {
     if (!RetryingBoundary && TextFollowups < model_limits::kMaxTextFollowups &&
         !Budget->LimitReached) {
       RetryingBoundary = true;
+      if (!ExceptionChoice.PossibleEnding.isEmpty())
+        AlternateMarker.clear(); // Do not reuse the first literal selector.
       ++TextFollowups;
       if (audit(
               {{"kind", "source_boundary_retry"}, {"attempt", TextFollowups}}))

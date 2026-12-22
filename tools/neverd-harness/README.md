@@ -3512,7 +3512,8 @@ advances by one toward the other, Harness checks the whole proposed
 suffix before showing it. A partial field can span a length stop. A
 completed reply cannot silently skip a field, stop early or go past the
 other bound. A single standalone uppercase identifier at a sentence
-end after the bounds can serve as the terminator. These are structural
+end after the bounds suggests a possible label, not a required one.
+The prompt may be asking **not** to include it. These are structural
 checks, not language-specific commands or general proof of intent.
 Short or irregular drafts, quoted source rows and ambiguous bounds do
 not establish such a run. Harness never fills in missing numbers. A
@@ -3607,6 +3608,15 @@ selector for those exact candidate bytes. A stale, clipped or mixed selector
 does not count. The other option is to issue a corrected suffix. Harness
 never inserts the number, guesses whether an ending is forbidden, or marks
 a model's selection as independently verified.
+
+If every field is present through the final number, a literal continuation
+marker can select that exact stopping point in the first reply. For an
+unmarked answer the same retry asks only whether to keep those bytes or
+append a model-supplied space and label. A marked replay of the identical
+suffix also confirms the stored candidate; the frame never replaces or
+rewrites its whitespace. A changed number, an early stop or a stale control
+cannot select that candidate. An explicit output declaration still takes
+precedence over all such choices.
 
 **Output constraints in main and side text chats.** To require a check,
 put a `neverd-output` block at the very beginning of the message, followed
@@ -4424,7 +4434,9 @@ restart, export and rejection of incorrect completed responses.
 `ChatDelivery` checks 144 declared deliveries across protocols and
 panes (72 valid and 72 faulty), 72 public-source compaction/reopen controls,
 30 exception receipt cases and 16 queue and crash checks. Its loopback
-results are not live model scores.
+results are not live model scores. `ChatEndings` exercises 90 loopback
+cases for literal finishes, confirmations and invalid replies after a
+reasoning-only cutoff, in main and side chats over all three protocols.
 `ChatAutomatic` adds 16 capacity
 trials, including loopback-only route, model and retained-cut checks.
 `ChatJoinStudy` repeats that design with a third, bounded-wait arm.
