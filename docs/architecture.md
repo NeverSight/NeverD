@@ -7664,6 +7664,12 @@ place for `fmtE` (`MOVD R10, R9; MOVD R11, R10`), both moves were deleted as
 dead, and the call passed what R9 and R10 held on entry, two other parameters
 of the caller, in place of the precision and the format.
 
+A 32-bit machine allocates its frame by adding a displacement with the sign
+bit set, as RISC-V's `addi sp, sp, -16` and Xtensa's `addi` do: the
+displacement is a constant of four bytes. `detectStackParams` reads it at
+that width, so the stack pointer goes down and the words above where the
+function started stay its caller's arguments, not slots of its own frame.
+
 Go assigns an argument the stack once its registers are taken, or where those
 left cannot hold it whole, in words above the return address, where the stack
 ABI puts every argument. `goRegisterArgumentLayout` is that layout: Go's
