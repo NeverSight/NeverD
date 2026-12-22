@@ -12675,7 +12675,10 @@ TEST(X86LinuxKernelSource, ListHeadContainerRequiresTheSameField) {
       auto I = linkedSiteImage(A, std::move(Code), ".data.head", 0x80);
       I.LoadsAtLinkAddress = true;
       addListHead(I, Head, K == NotCircular ? SiteData : Head);
+      bool SawInitializer = false;
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        SawInitializer |= C.contains(
+            ".w = { (uintptr_t)&pending.b[0], (uintptr_t)&pending.b[0] }");
         bool Canonical = false, Original = false;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops) {
@@ -12692,6 +12695,8 @@ TEST(X86LinuxKernelSource, ListHeadContainerRequiresTheSameField) {
         EXPECT_EQ(Canonical, K == Subtract || K == Lea) << C.str();
         EXPECT_NE(Original, Canonical) << C.str();
       });
+      if (K == Subtract || K == Lea)
+        EXPECT_TRUE(SawInitializer);
     }
   }
 }

@@ -19604,10 +19604,13 @@ relocate the sentinel, not other integers with the same bits. Keep the
 mutable loads. For a container cursor, prove the offset subtracted from
 the initial link and the subsequent link loaded through the same field.
 Compare the reconstructed link with the head, never a fabricated adjacent
-object at `head - offset`. When the linked kernel lacks relocation
-records, HighC's own storage must initialize both links to that same
-object. LLVMC uses the relocated image view for both the load and the
-comparison.
+object at `head - offset`. HighIR may fold `x + c == k` (or `!=`) to a
+difference only for two scalar literals. Folding a relocated address back
+into the bias loses the link even if the MedIR comparison was correct.
+
+When the linked kernel lacks relocation records, HighC's own storage must
+initialize both links to that same object. LLVMC uses the relocated image
+view for both the load and the comparison.
 
 For the i386 inline fallback in `padata_do_parallel`, the work object's
 parallel method receives the object in EAX. Require the method load from
