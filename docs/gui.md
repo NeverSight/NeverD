@@ -1104,7 +1104,8 @@ default (`#10` is decimal) and runs `g`, `x`, `n`, `c`, `d`, `f`, `graph`,
 translated or English command name, or by shortcut (for example,
 `Ctrl+Shift+P` or its native spelling). Multi-word queries also search
 command descriptions, so `view hex` finds **Hex dump**. Up and
-Down move through matches while you keep typing. The footer describes the
+Down wrap through matches. Page Up and Page Down move a page at a time.
+The search field keeps focus. The footer describes the
 selected command and shows its position in the results. Enter runs that
 command; with no match it leaves the search open. Escape dismisses it.
 The current result uses the same highlight as a selected list row. Its
@@ -1367,8 +1368,11 @@ shortcut hints. In Pathfinder, **Add a waypoint** and **Exclude a function**
 show their names because each list uses Ins for a different action. Their
 tooltips still show the key. The main toolbars use icons only, with shortcuts
 in their tooltips.
-The title-bar command center shows only the filename; Ctrl+Shift+P still opens
-the command palette. Context menus show the same keys. **Options → Shortcuts**
+The title-bar command center shows **Command palette** until you open a
+file, then shows the filename. The shortcut appears beside it when there
+is room. **Ctrl+Shift+P** opens the palette even when the hint is hidden.
+In the palette and shortcut list, use Up, Down, Page Up or Page Down
+without leaving the search field. **Options → Shortcuts**
 matches words across action, key and scope (for example, `Functions Ctrl+E`),
 includes commands with no assigned key, and distinguishes
 workbench commands from analysis-view and list commands. In the Functions

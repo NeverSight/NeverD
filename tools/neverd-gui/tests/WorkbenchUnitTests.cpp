@@ -1962,6 +1962,8 @@ private slots:
     } cases[] = {{"open", "IconFile"},
                  {"patch", "IconTransform"},
                  {"back", "IconNavigation"},
+                 {"forward", "IconNavigation"},
+                 {"jump", "IconNavigation"},
                  {"bytes", "IconView"},
                  {"search_text", "IconSearch"},
                  {"functions", "IconList"},
@@ -1974,7 +1976,15 @@ private slots:
                  {"ir_med", "IconList"},
                  {"ir_high", "IconTransform"},
                  {"copy", "IconEdit"},
-                 {"analyze", "IconAnalysis"},
+                 {"undo", "IconEdit"},
+                 {"refresh", "IconEdit"},
+                 {"save", "IconFile"},
+                 {"zoom_in", "IconSettings"},
+                 {"zoom_out", "IconSettings"},
+                 {"zoom_reset", "IconSettings"},
+                 {"window_list", "IconList"},
+                 {"analyze", "IconView"},
+                 {"cancel", "IconAnalysis"},
                  {"function_library", "IconLibrary"},
                  {"options", "IconSettings"},
                  // Tones that differ from the group's.
@@ -3114,6 +3124,25 @@ private slots:
     auto *center = button("commandCenter");
     QVERIFY(center && center->isVisible());
     QCOMPARE(center->text(), QStringLiteral("xxd"));
+    // The hint follows the action, but never registers another shortcut.
+    const auto plain = center->grab().toImage();
+    palette.setShortcut(QKeySequence("Ctrl+Shift+P"));
+    QVERIFY(center->shortcut().isEmpty());
+    QVERIFY(center->grab().toImage() != plain);
+    palette.setShortcut({});
+    QCOMPARE(center->grab().toImage(), plain);
+    // Leave both ends of a long filename alone. Check both trailing edges.
+    for (auto direction : {Qt::LeftToRight, Qt::RightToLeft}) {
+      center->setLayoutDirection(direction);
+      bar->setCommandCenterText(QString(200, 'W'), QString());
+      const auto full = center->grab().toImage();
+      palette.setShortcut(QKeySequence("Ctrl+Shift+P"));
+      QCOMPARE(center->grab().toImage(), full);
+      palette.setShortcut({});
+    }
+    center->unsetLayoutDirection();
+    bar->setCommandCenterText(QStringLiteral("xxd"),
+                              QStringLiteral("NeverD - xxd /tmp"));
     QTest::mouseClick(center, Qt::LeftButton);
     QCOMPARE(runs, 1);
     QCOMPARE(clicked, static_cast<QWidget *>(center));

@@ -1678,6 +1678,24 @@ ChatComposer {
     const auto second = scm.nextHunk(scm.nextHunk(1, false), false);
     QCOMPARE(scm.hunkAt(1), 0);
     QCOMPARE(scm.hunkAt(second + 3), 2);
+    const auto outline = scm.changeOutline({});
+    QCOMPARE(outline.size(), 3);
+    QCOMPARE(outline[0].toMap()["title"].toString(), "extra");
+    QCOMPARE(outline[1].toMap()["title"].toString(), "small change");
+    QCOMPARE(outline[1].toMap()["line"].toInt(), 26);
+    QCOMPARE(outline[1].toMap()["added"].toInt(), 1);
+    QCOMPARE(outline[1].toMap()["removed"].toInt(), 1);
+    const auto previous = scm.changeOutline("LINE 25");
+    QCOMPARE(previous.size(), 1);
+    QCOMPARE(previous.first().toMap()["title"].toString(), "line 25");
+    const auto hit = previous.first().toMap()["row"].toInt();
+    QCOMPARE(scm.lineNumbers(hit), QPoint(25, 0));
+    QCOMPARE(previous.first().toMap()["line"].toInt(), 25);
+    QCOMPARE(scm.workingLine(hit), 26);
+    QCOMPARE(outline[1].toMap()["row"].toInt(), second);
+    QCOMPARE(previous.first().toMap()["block"].toInt(), 2);
+    QVERIFY(scm.changeOutline("line 24").isEmpty()); // context
+    QVERIFY(scm.changeOutline("No newline").isEmpty());
     QCOMPARE(scm.changeAt(3).y(), 1);
     QCOMPARE(scm.changeAt(26).y(), 0);
     QVERIFY(scm.changeAt(26).x() > second);
@@ -1783,6 +1801,10 @@ ChatComposer {
     scm.showDiff(name, false);
     ready();
     QVERIFY(!scm.canStageHunk());
+    const auto removal = scm.changeOutline("outside");
+    QCOMPARE(removal.size(), 1);
+    QCOMPARE(removal.first().toMap()["title"].toString(), "outside");
+    QCOMPARE(removal.first().toMap()["added"].toInt(), 0);
     const auto deleted = scm.splitText();
     QVERIFY(deleted.first().contains("outside"));
     QVERIFY(!deleted.last().contains("outside"));
@@ -1795,6 +1817,14 @@ ChatComposer {
     QVERIFY(write("first\r\nsecond"));
     scm.showDiff(name, false);
     ready();
+    const auto edits = scm.changeOutline("second");
+    QCOMPARE(edits.size(), 1);
+    QCOMPARE(edits.first().toMap()["title"].toString(), "second");
+    QCOMPARE(edits.first().toMap()["line"].toInt(), 2);
+    QCOMPARE(scm.lineNumbers(edits.first().toMap()["row"].toInt()),
+             QPoint(0, 2));
+    QCOMPARE(edits.first().toMap()["added"].toInt(), 2);
+    QCOMPARE(edits.first().toMap()["removed"].toInt(), 3);
     const auto unequal = scm.splitText();
     QCOMPARE(unequal.size(), 2);
     QCOMPARE(unequal[0].section('\n', 1, 3), "one\ntwo\nthree");
@@ -2955,8 +2985,8 @@ ChatComposer {
 
   void reviewChangedFiles_data() {
     QTest::addColumn<QString>("action");
-    for (const auto *name :
-         {"filter", "diff", "scroll", "history", "review", "tabs", "open"})
+    for (const auto *name : {"filter", "diff", "scroll", "history", "review",
+                             "tabs", "open", "blocks"})
       QTest::newRow(name) << QString::fromLatin1(name);
   }
   void reviewChangedFiles() {
@@ -3822,14 +3852,21 @@ private:
     write("brief.md", "Draft\n");
     write("old.py", "removed\n");
     write("src/a/app.py", "original A\n");
-    write("src/b/app.py", "original B\n");
+    const auto gap = QByteArray("# unchanged\n").repeated(108) +
+                     QByteArray(340, 'w') + "\n" +
+                     QByteArray("# unchanged\n").repeated(11);
+    write("src/b/app.py", action == "blocks"
+                              ? "original B\n" + gap + "old title\n"
+                              : QByteArray("original B\n"));
     QCOMPARE(git({"add", "--", "brief.md", "old.py", "src"}), "");
     QCOMPARE(git({"commit", "-qm", "Start"}), "");
     write("brief.md", "New brief\n");
     write("src/a/app.py", "index A\n");
     QCOMPARE(git({"add", "--", "brief.md", "src/a/app.py"}), "");
     write("src/a/app.py", "working A\n");
-    write("src/b/app.py", "working B\nline 2\n");
+    write("src/b/app.py", action == "blocks"
+                              ? "working B\n" + gap + "new title\n"
+                              : QByteArray("working B\nline 2\n"));
     QVERIFY(QFile::remove(root.filePath("old.py")));
     if (action == "scroll") {
       for (int i = 0; i < 40; ++i) {
@@ -3915,6 +3952,126 @@ private:
       QTRY_VERIFY_WITH_TIMEOUT(diff().contains("-removed"), 15000);
       QVERIFY(!find("gitEditFile"));
       QVERIFY(!find("gitNextFile"));
+    } else if (action == "blocks") {
+      click("workingDiff:src/b/app.py");
+      QTRY_VERIFY_WITH_TIMEOUT(diff().contains("+new title"), 15000);
+      const auto *page = find("gitDiffPage");
+      QVERIFY(page);
+      QCOMPARE(page->property("currentHunk").toInt(), 0);
+      // Opening the outline on the file preamble must not arm staging.
+      QVERIFY(find("gitChangeList"));
+      click("gitChangeList");
+      QTRY_VERIFY(find("gitChangeQuery") &&
+                  find("gitChangeQuery")->hasActiveFocus());
+      auto *query = find("gitChangeQuery");
+      auto *matches = find("gitChangeResults");
+      QVERIFY(matches);
+      QTRY_COMPARE(matches->property("count").toInt(), 2);
+      query->setProperty("text", "unchanged");
+      QTRY_COMPARE(matches->property("count").toInt(), 0);
+      QTest::keyClick(window, Qt::Key_Return);
+      QVERIFY(query->hasActiveFocus());
+      const auto showsSide = [matches](const char *side) {
+        auto *row = matches->property("currentItem").value<QQuickItem *>();
+        if (!row)
+          return false;
+        const auto label = QCoreApplication::translate("ReviewView", side);
+        for (const auto *item : row->findChildren<QQuickItem *>())
+          if (item->isVisible() &&
+              item->property("text").toString().startsWith(label))
+            return true;
+        return false;
+      };
+      query->setProperty("text", "new title");
+      QTRY_VERIFY(showsSide("After"));
+      query->setProperty("text", "OLD TITLE");
+      QTRY_COMPARE(matches->property("count").toInt(), 1);
+      QTRY_VERIFY(showsSide("Before"));
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(!find("gitChangeQuery"));
+      QCOMPARE(page->property("currentHunk").toInt(), 2);
+      const auto cursor = find("gitDiffText")->property("cursorPosition");
+      QCOMPARE(cursor.toInt(), diff().indexOf("-old title"));
+      const auto outline = [&] {
+        QTest::keyClick(window, Qt::Key_J,
+                        Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("gitChangeQuery") &&
+                    find("gitChangeQuery")->hasActiveFocus());
+      };
+      outline();
+      QTRY_COMPARE(find("gitChangeResults")->property("currentIndex").toInt(),
+                   1);
+      QTest::keyClick(window, Qt::Key_Up);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("gitChangeQuery"));
+      QCOMPARE(find("gitDiffText")->property("cursorPosition"), cursor);
+      click("gitSplitButton");
+      QTRY_VERIFY(page->property("sideBySide").toBool());
+      outline();
+      QTest::keyClick(window, Qt::Key_Up);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_COMPARE(page->property("currentHunk").toInt(), 1);
+      QVERIFY(page->property("sideBySide").toBool());
+      click("gitEditFile");
+      QTRY_VERIFY(find("editorText") && find("editorText")->hasActiveFocus());
+      auto *text = find("editorText");
+      QVERIFY(QMetaObject::invokeMethod(text, "select", Q_ARG(int, 6),
+                                        Q_ARG(int, 2)));
+      outline();
+      find("gitChangeQuery")->setProperty("text", "new title");
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(find("gitPeekText"));
+      QVERIFY(find("gitPeekText")
+                  ->property("text")
+                  .toString()
+                  .contains("new title"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("gitPeekText") && text->hasActiveFocus());
+      QCOMPARE(text->property("cursorPosition").toInt(), 2);
+      QCOMPARE(text->property("selectedText").toString(), "rkin");
+
+      // Line previews pan, not edit or select. Esc restores the old view.
+      click("editorWrap");
+      QVERIFY(waitForFrame(*window));
+      auto *view = find("editorViewport");
+      QVERIFY(view);
+      QTRY_COMPARE(view->property("contentY").toInt(), 0);
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(find("editorFind") && find("editorFind")->hasActiveFocus());
+      auto *field = find("editorFind");
+      field->setProperty("text", "110-113");
+      QTRY_VERIFY(view->property("contentY").toInt() > 0);
+      auto *band = find("editorLinePreview");
+      QVERIFY(band);
+      QCOMPARE(text->property("cursorPosition").toInt(), 2);
+      // Line 110 wraps to fewer visual rows in a wider window.
+      const auto height = band->height();
+      const int width = window->width();
+      window->setWidth(width * 2);
+      QTRY_VERIFY(band->height() < height);
+      window->setWidth(width);
+      QTRY_COMPARE(band->height(), height);
+      field->setProperty("text", "110:999");
+      QTRY_COMPARE(view->property("contentY").toInt(), 0);
+      QVERIFY(!find("editorLinePreview"));
+      field->setProperty("text", "111:4");
+      QTRY_VERIFY(view->property("contentY").toInt() > 0);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("editorFind") && text->hasActiveFocus());
+      QCOMPARE(view->property("contentY").toInt(), 0);
+      QCOMPARE(text->property("selectedText").toString(), "rkin");
+
+      // A click in the document chooses that position, not a stale target.
+      QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+      QTRY_VERIFY(field->hasActiveFocus());
+      field->setProperty("text", "108");
+      QTRY_VERIFY(find("editorLinePreview"));
+      QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                        view->mapToScene(QPointF(40, 40)).toPoint());
+      QTRY_VERIFY(text->hasActiveFocus() && !find("editorLinePreview"));
+      QVERIFY(view->property("contentY").toInt() > 0);
+      QTest::keyClick(window, Qt::Key_X);
+      QTRY_VERIFY(!find("gitChangeList"));
     } else if (action == "diff") {
       click("gitFilterButton");
       find("gitFilter")->setProperty("text", "app.py");

@@ -11,6 +11,9 @@
    is transparent, or native where Qt then hands the box to the style. */
 QMainWindow, QDialog { background: ${Window}; }
 QDialog#commandPalette { border: 1px solid transparent; }
+/* Give native shortcut glyphs headroom, including at larger UI fonts. */
+QDialog#commandPalette QListWidget::item, QTreeWidget#shortcutsList::item { padding: 3px 0; }
+QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 5px 4px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }

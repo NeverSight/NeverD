@@ -111,6 +111,8 @@ I comandi seguono per impostazione predefinita lo schema classico di IDA più F5
 | Ctrl+W | Salvare il progetto |
 | Ctrl+Shift+P | Riquadro comandi |
 
+Il centro comandi mostra «Riquadro comandi» finché non si apre un file, poi ne mostra il nome. Se c’è spazio, accanto compare la scorciatoia. Nel riquadro comandi e nell’elenco delle scorciatoie, usa ↑, ↓, **Pag su** e **Pag giù** per scorrere i risultati senza uscire dal campo di ricerca.
+
 `;` e `/` aprono entrambi lo stesso editor di commenti. In una finestra di dialogo, Return preme il pulsante predefinito, di solito **OK**, come in IDA e su Windows. **Modifica → Copia** (Ctrl+C) copia la selezione della finestra con il focus e, in una finestra di disassemblato o di codice senza selezione, la parola sotto il cursore. **Modifica → Esporta dati** (Shift+E) esporta gli elementi selezionati o i byte esadecimali come testo esadecimale, stringa C o array C. `scripts/compare_gui_with_ida.py --ida <installation>` verifica la tabella delle scorciatoie rispetto a un’installazione di IDA.
 
 ## Caricamento di un nuovo file

@@ -85,7 +85,7 @@ QtObject {
     readonly property color emphasis: chrome("TabActiveText")
     // Give state to the workbench's icon inks, not to full-width fills.
     readonly property color activityInk: chrome("IconNavigation")
-    readonly property color draftInk: chrome("IconFile")
+    readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
     // Keep folders distinct from pending drafts, warnings and modified files.
     // Only the open branch takes the full navigation color.
@@ -165,7 +165,7 @@ QtObject {
             code: contrast ? role("Window") : role("AlternateBase"),
             syntax: {
                 inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, bright ? 0.45 : 0.36)),
-                keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("FieldFocus"), 0.58))
+                keyword: bright && !contrast ? Qt.tint(token("CodeKeyword"), tint(role("IconView"), 0.58))
                                              : token("CodeKeyword"),
                 control: token("CodeControl"), type: token("CodeType"), "function": token("CodeFunction"),
                 variable: token("CodeVariable"), constant: token("CodeConstant"),

@@ -39,7 +39,7 @@ Popup {
     property string problem
     readonly property bool blocked: tabMenu.visible || files.visible || quickOpen.visible || keys.visible
                                     || confirm.visible || gitPanel.confirming || diffFiles.choosing
-                                    || tabPicker.visible || !!current?.peeking
+                                    || tabPicker.visible || changePicker.visible || !!current?.peeking
     readonly property bool ready: opened && !blocked && !appWindow.activeFocusItem?.inputMethodComposing
     readonly property bool pending: gitPanel.trusted && gitPanel.git.busy
     anchors.centerIn: parent
@@ -287,6 +287,7 @@ Popup {
             anchors.fill: parent
             visible: workspace.current === page
             onLeavingLocation: workspace.record(page)
+            onListChanges: changePicker.show()
             // A staged snapshot has no reliable positions in a working
             // buffer. Never project it, or a saved diff over unsaved text.
             reviewed: visible && !dirty && !document.conflict && !workspace.pending && patch.diffTitle === title
@@ -338,6 +339,56 @@ Popup {
             if (firstError) workspace.problem = firstError
         }
     }
+    // Use the same reviewed rows in the unified diff, the two-column
+    // projection and the clean file. Filtering never moves the selection.
+    SearchPicker {
+        id: changePicker
+        parent: editArea
+        filterName: "gitChangeQuery"
+        listName: "gitChangeResults"
+        width: Math.min(540, Math.max(0, editArea.width - 2 * Theme.spaceMedium))
+        x: (editArea.width - width) / 2
+        y: Theme.spaceSmall
+        maximumRows: Math.max(1, Math.min(8, Math.floor(editArea.height / Theme.rowHeight) - 3))
+        placeholder: qsTranslate("CodeEditor", "Search changes in this file")
+        emptyMessage: qsTranslate("WorkspaceSettings", "No matches")
+        titleRole: "title"
+        detailRole: "detail"
+        glyphFor: entry => entry.symbol
+        inkFor: glyph => glyph === "plus" ? Theme.replySyntax.added
+                         : glyph === "remove" ? Theme.replySyntax.removed : Theme.secondary
+        readonly property var source: workspace.current?.changeSet
+        onSourceChanged: if (visible) close()
+        Connections {
+            target: gitPanel.git
+            function onBusyChanged() { if (changePicker.visible) changePicker.close() }
+        }
+        matches: {
+            if (!visible || !source) return []
+            return source.changeOutline(query).map(entry => {
+                const line = qsTr("Line %1").arg(entry.line)
+                // If searching, describe the matched side. Its line number
+                // can belong to the old file even in a mixed change.
+                if (query) {
+                    const added = source.lineNumbers(entry.row).y !== 0
+                    const side = added ? qsTranslate("ReviewView", "After") : qsTranslate("ReviewView", "Before")
+                    return {block: entry.block, row: entry.row, title: entry.title,
+                            symbol: added ? "plus" : "remove", detail: side + " · " + line}
+                }
+                const counts = "\u2066+" + entry.added + "  −" + entry.removed + "\u2069"
+                return {block: entry.block, row: entry.row, title: entry.title || line,
+                        symbol: !entry.removed ? "plus" : !entry.added ? "remove" : "diff",
+                        detail: entry.title ? line + "  ·  " + counts : counts}
+            })
+        }
+        checkedIndex: matches.findIndex(entry => entry.block === workspace.current?.markedBlock)
+        onChosen: entry => {
+            if (!source || source.busy) return
+            if (workspace.viewingDiff) patch.focusChange(entry.row)
+            else workspace.current.previewChange(entry.row)
+        }
+    }
+
     SearchPicker {
         id: tabPicker
         parent: moreTabs
@@ -904,6 +955,7 @@ Popup {
                     Layout.fillHeight: true
                     CodeEditor {
                         id: patch
+                        onListChanges: changePicker.show()
                         acceptShortcuts: workspace.ready && !gitScope.activeFocus
                         anchors.fill: parent
                         visible: workspace.viewingDiff

@@ -115,6 +115,10 @@
         <translation>%1 行 %2 列</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>このファイルの変更箇所を検索</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>この変更をステージ</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>ファイルを編集</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>%1 行目</translation>
     </message>
     <message>
         <source>New file</source>

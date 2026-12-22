@@ -115,6 +115,10 @@
         <translation>سطر %1، عمود %2</translation>
     </message>
     <message>
+        <source>Search changes in this file</source>
+        <translation>البحث في تغييرات هذا الملف</translation>
+    </message>
+    <message>
         <source>Stage block</source>
         <translation>تجهيز المقطع</translation>
     </message>
@@ -180,6 +184,10 @@
     <message>
         <source>Edit file</source>
         <translation>تحرير الملف</translation>
+    </message>
+    <message>
+        <source>Line %1</source>
+        <translation>السطر %1</translation>
     </message>
     <message>
         <source>New file</source>

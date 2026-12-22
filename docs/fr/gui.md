@@ -111,6 +111,8 @@ Les commandes suivent par défaut le schéma historique d’IDA, plus F5, Tab et
 | Ctrl+W | Enregistrer le projet |
 | Ctrl+Shift+P | Palette de commandes |
 
+Le centre de commandes affiche « Palette de commandes » puis le nom du fichier ouvert. Le raccourci apparaît si la place le permet. Dans la palette et la liste des raccourcis, utilisez ↑, ↓, **Page précédente** et **Page suivante** pour parcourir les résultats sans quitter le champ de recherche.
+
 `;` et `/` ouvrent tous deux le même éditeur de commentaire. Dans une boîte de dialogue, Return actionne le bouton par défaut, généralement **OK**, comme dans IDA et sous Windows. **Édition → Copier** (Ctrl+C) copie la sélection de la fenêtre qui a le focus et, dans une fenêtre de désassemblage ou de code sans sélection, le mot sous le curseur. **Édition → Exporter les données** (Shift+E) exporte les éléments sélectionnés ou les octets de la vue hexadécimale sous forme de texte hexadécimal, de chaîne C ou de tableaux C. `scripts/compare_gui_with_ida.py --ida <installation>` compare le tableau des raccourcis à une installation d’IDA.
 
 ## Chargement d’un nouveau fichier

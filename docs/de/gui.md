@@ -111,6 +111,8 @@ Die Standardbefehle folgen dem klassischen IDA-Schema plus F5, Tab und Ctrl+F5 d
 | Ctrl+W | Das Projekt speichern |
 | Ctrl+Shift+P | Befehlspalette |
 
+Die Titelleiste zeigt zunächst „Befehlspalette“, nach dem Öffnen einer Datei deren Namen. Bei genügend Platz erscheint daneben das Tastenkürzel. In der Befehlspalette und der Tastenkürzelliste blättern Sie mit ↑, ↓, **Bild auf** und **Bild ab** durch die Treffer, ohne das Suchfeld zu verlassen.
+
 `;` und `/` öffnen beide denselben Kommentareditor. In einem Dialog betätigt Return die Standardschaltfläche, meist **OK**, wie in IDA und unter Windows. **Bearbeiten → Kopieren** (Ctrl+C) kopiert die Auswahl des fokussierten Fensters und in einem Disassemblierungs- oder Codefenster ohne Auswahl das Wort unter dem Cursor. **Bearbeiten → Daten exportieren** (Shift+E) exportiert die ausgewählten Elemente oder Hex-Bytes als Hexadezimaltext, C-Zeichenkette oder C-Arrays. `scripts/compare_gui_with_ida.py --ida <installation>` prüft die Kürzeltabelle gegen eine IDA-Installation.
 
 ## Neue Datei laden

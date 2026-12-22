@@ -104,6 +104,8 @@ public:
   Q_INVOKABLE int workingLine(int row) const;
   Q_INVOKABLE int nextHunk(int row, bool backward) const;
   Q_INVOKABLE int hunkAt(int row) const;
+  /// One result per matching block of the reviewed patch. Ignore context.
+  Q_INVOKABLE QVariantList changeOutline(const QString &query) const;
   /// Exact reviewed hunk, including its @@ header. One-based ordinal.
   Q_INVOKABLE QString hunkText(int hunk) const;
   /// TextEdit projection; zero selects the full patch, not a hunk.

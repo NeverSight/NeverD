@@ -12,21 +12,21 @@ namespace neverd::gui {
 class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;
-  enum class SelectedHint { Dimmed, FullContrast };
+  enum class Hint { Dimmed, FullContrast, Shortcut };
   enum class Priority { Hint, Title };
 
   /// \p font, when given, is the font the secondary text prints in.
-  explicit SecondaryTextDelegate(
-      std::optional<QFont> font = std::nullopt, QObject *parent = nullptr,
-      SelectedHint selectedHint = SelectedHint::Dimmed,
-      Priority priority = Priority::Hint);
+  explicit SecondaryTextDelegate(std::optional<QFont> font = std::nullopt,
+                                 QObject *parent = nullptr,
+                                 Hint hint = Hint::Dimmed,
+                                 Priority priority = Priority::Hint);
 
   void paint(QPainter *painter, const QStyleOptionViewItem &option,
              const QModelIndex &index) const override;
 
 private:
   std::optional<QFont> font_;
-  SelectedHint selectedHint_;
+  Hint hint_;
   Priority priority_;
 };
 

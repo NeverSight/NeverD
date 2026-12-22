@@ -84,6 +84,7 @@
 #include "neverd/sdk/SupportNote.h"
 #include "neverd/support/NumericInput.h"
 
+#include <QAbstractItemView>
 #include <QAbstractTableModel>
 #include <QAction>
 #include <QActionGroup>
@@ -243,6 +244,62 @@ bool matchesCommand(const QStringList &words, const QString &fields) {
   });
 }
 
+/// Keep typing in the query. The view knows which rows are hidden and how
+/// many fit on a page, even after the user resizes the dialog.
+class FilterNavigation final : public QObject {
+public:
+  FilterNavigation(QLineEdit &filter, QAbstractItemView &view)
+      : QObject(&view), view_(view) {
+    filter.installEventFilter(this);
+  }
+
+protected:
+  bool eventFilter(QObject *, QEvent *event) override {
+    if (event->type() != QEvent::ShortcutOverride &&
+        event->type() != QEvent::KeyPress)
+      return false;
+    const auto *key = static_cast<QKeyEvent *>(event);
+    const int code = key->key();
+    if ((key->modifiers() & ~Qt::KeypadModifier) ||
+        (code != Qt::Key_Up && code != Qt::Key_Down && code != Qt::Key_PageUp &&
+         code != Qt::Key_PageDown))
+      return false;
+    event->accept();
+    if (event->type() == QEvent::ShortcutOverride)
+      return true;
+    // The palette has only matching commands. Wrap one step, never a page.
+    if (auto *list = qobject_cast<QListWidget *>(&view_)) {
+      if (!list->count())
+        return true;
+      if (code == Qt::Key_Up && list->currentRow() == 0) {
+        list->setCurrentRow(list->count() - 1);
+        return true;
+      }
+      if (code == Qt::Key_Down && list->currentRow() == list->count() - 1) {
+        list->setCurrentRow(0);
+        return true;
+      }
+    }
+    QKeyEvent move(QEvent::KeyPress, code, Qt::NoModifier);
+    QApplication::sendEvent(&view_, &move);
+    return true;
+  }
+
+private:
+  QAbstractItemView &view_;
+};
+
+/// Open on whole rows once the count or the first status tip is in place.
+/// Filtering and manual resizing must not move the dialog.
+void fitCommandRows(QDialog &dialog, QAbstractItemView &view,
+                    int headerHeight = 0) {
+  dialog.layout()->activate();
+  const int row = view.sizeHintForRow(0);
+  const int room = view.contentsRect().height() - headerHeight;
+  if (row > 0 && room >= row)
+    dialog.resize(dialog.width(), dialog.height() - room % row);
+}
+
 /// A popup must consume shortcuts before its owning analysis pane sees them.
 class CommandPaletteDialog final : public QDialog {
 public:
@@ -250,22 +307,6 @@ public:
   QListWidget *const commands = new QListWidget(this);
 
 protected:
-  // Navigate results without moving focus or the caret out of the query.
-  bool eventFilter(QObject *object, QEvent *event) override {
-    if (event->type() == QEvent::KeyPress) {
-      auto *key = static_cast<QKeyEvent *>(event);
-      if (key->modifiers() == Qt::NoModifier &&
-          (key->key() == Qt::Key_Up || key->key() == Qt::Key_Down)) {
-        const int step = key->key() == Qt::Key_Up ? -1 : 1;
-        if (commands->count())
-          commands->setCurrentRow(std::clamp(commands->currentRow() + step, 0,
-                                             commands->count() - 1));
-        return true;
-      }
-    }
-    return QDialog::eventFilter(object, event);
-  }
-
   bool event(QEvent *event) override {
     if (event->type() == QEvent::ShortcutOverride) {
       event->accept();
@@ -594,6 +635,46 @@ class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
   using QStyledItemDelegate::QStyledItemDelegate;
+
+  QSize sizeHint(const QStyleOptionViewItem &option,
+                 const QModelIndex &index) const override {
+    auto size = QStyledItemDelegate::sizeHint(option, index);
+    if (index.column() == 1 && !index.data(UnassignedRole).toBool())
+      size = size.expandedTo(
+          keyHintSize(option.fontMetrics, index.data().toString()) +
+          QSize(2 * margin, 0));
+    return size;
+  }
+
+  void paint(QPainter *painter, const QStyleOptionViewItem &option,
+             const QModelIndex &index) const override {
+    if (index.column() != 1 || index.data(UnassignedRole).toBool())
+      return QStyledItemDelegate::paint(painter, option, index);
+    QStyleOptionViewItem item = option;
+    initStyleOption(&item, index);
+    const auto keys = item.text;
+    const auto bounds = item.rect.adjusted(margin, 0, -margin, 0);
+    const auto size = keyHintSize(item.fontMetrics, keys);
+    if (size.width() > bounds.width())
+      return QStyledItemDelegate::paint(painter, option, index);
+    // Let the view paint selection and focus; the cap is just the label.
+    item.text.clear();
+    const auto *style =
+        item.widget ? item.widget->style() : QApplication::style();
+    style->drawControl(QStyle::CE_ItemViewItem, &item, painter, item.widget);
+    const auto hint = QStyle::alignedRect(
+        item.direction, Qt::AlignLeading | Qt::AlignVCenter, size, bounds);
+    const auto role = item.state & QStyle::State_Selected
+                          ? QPalette::HighlightedText
+                          : QPalette::Text;
+    painter->save();
+    painter->setFont(item.font);
+    paintKeyHint(*painter, hint, keys, item.palette.color(role));
+    painter->restore();
+  }
+
+private:
+  static constexpr int margin = ::neverd::limits::gui_config::kKeyHintInset;
 
 protected:
   void initStyleOption(QStyleOptionViewItem *option,
@@ -3447,6 +3528,7 @@ void MainWindow::updateTitle() {
   QString shown = QStringLiteral("NeverD");
   if (!session_.loaded()) {
     setWindowTitle(shown);
+    shown = tr("Command palette");
   } else {
     // Like a classic title bar: the database, then the input it describes.
     const QString database = session_.databasePath();
@@ -5368,6 +5450,9 @@ void MainWindow::showShortcuts() {
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
   tree->setItemDelegate(new ShortcutDelegate(tree));
+  new FilterNavigation(*filter, *tree);
+  // The first item fixes the uniform height, including style sheet padding.
+  tree->ensurePolished();
   // An entry without an icon keeps the icon's room, so every name lines up.
   const int iconSize =
       tree->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, tree);
@@ -5454,6 +5539,7 @@ void MainWindow::showShortcuts() {
     const auto words =
         filter->text().simplified().split(QLatin1Char(' '), Qt::SkipEmptyParts);
     const int total = tree->topLevelItemCount();
+    QTreeWidgetItem *first = nullptr;
     int visible = 0;
     for (int row = 0; row < total; ++row) {
       auto *item = tree->topLevelItem(row);
@@ -5462,8 +5548,12 @@ void MainWindow::showShortcuts() {
            !item->data(1, ShortcutDelegate::UnassignedRole).toBool()) &&
           matchesCommand(words, item->data(1, Qt::UserRole).toString());
       item->setHidden(!matches);
+      if (matches && !first)
+        first = item;
       visible += matches;
     }
+    if (!tree->currentItem() || tree->currentItem()->isHidden())
+      tree->setCurrentItem(first);
     empty->setVisible(!visible);
     count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
   };
@@ -5474,6 +5564,8 @@ void MainWindow::showShortcuts() {
   // it keeps the accent, as the way on from a list that is only read.
   leaveWithoutDefaultButton(*dialog);
   showAsMainAction(*buttons->button(QDialogButtonBox::Close));
+  dialog->ensurePolished();
+  fitCommandRows(*dialog, *tree, header->sizeHint().height());
   filter->setFocus();
   showModelessDialog(dialog, dialog->parentWidget());
 }
@@ -5497,12 +5589,13 @@ void MainWindow::showCommandPalette() {
   auto *filter = makeFilterEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
-  filter->installEventFilter(dialog);
   auto *list = dialog->commands;
+  new FilterNavigation(*filter, *list);
   activateOnReturn(*list);
   // Shortcuts line up at the right of their commands.
   list->setItemDelegate(new SecondaryTextDelegate(
-      std::nullopt, list, SecondaryTextDelegate::SelectedHint::FullContrast));
+      std::nullopt, list, SecondaryTextDelegate::Hint::Shortcut,
+      SecondaryTextDelegate::Priority::Title));
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   auto *footer = new QHBoxLayout;
@@ -5558,7 +5651,11 @@ void MainWindow::showCommandPalette() {
       list->setCurrentRow(std::max(0, exact));
     empty->setVisible(!list->count());
   };
+  // Apply the row padding before selecting the first result. Otherwise
+  // the list can cache the unstyled row positions until the next query.
+  dialog->ensurePolished();
   populate({});
+  fitCommandRows(*dialog, *list);
   connect(filter, &QLineEdit::textChanged, dialog, populate);
   connect(filter, &QLineEdit::returnPressed, dialog, [dialog, list] {
     if (list->currentItem())

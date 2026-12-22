@@ -59,6 +59,13 @@ when the destination or action matters more: Imports is blue in the menu,
 toolbar and tab, and a removal is red. Thunks use the same drawing as
 Imports but have their own name to keep their teal in a list of functions.
 
+In Dark+ and Light+, Open and Save share the file blue, Back and Forward
+keep navigation blue, Copy and Refresh use edit green and Zoom uses the
+settings blue. Search is apricot and lists are teal. Keep each family
+recognizable without giving every action a different color. Only unavailable
+commands dim; `IconForeground` is the fallback for an unknown role. Both
+high-contrast themes keep their own palette.
+
 `rowIcon()` uses the matching `RowIcon<Group>` role unless the record
 specifies a `NEVERD_ICON_ROW_TONE`. Repeated rows are quieter than commands
 in standard themes. Selection changes the background, not the icon color.
