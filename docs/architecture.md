@@ -19536,6 +19536,14 @@ not evidence for dropping operands. On amd64 a logger's register save
 area is not a list of required words. Keep the named prefix and use the
 same SSA setup proof for direct-only selections and mixed selections.
 A previous call clobber on every path cannot supply an unnamed argument.
+A terminal consumer can take a private SysV `va_list` by address at the
+call SP. Check all three fields and keep their stores for list recovery;
+they are not three extra stack arguments. In an audit loop, all reaching
+writes of the format word must select immutable strings of the same
+arity. A netdev name scan requires the checked first percent, conversion
+byte, absent second percent and the same input template on every path.
+Neither rule makes an arbitrary runtime format a literal.
+
 An indexed data section starting at zero must not turn an unrelated null
 format into a pointer to the section. For an untyped SysV callback, the
 load can also precede the call in its only normal predecessor. An actual
@@ -19604,12 +19612,45 @@ exact full-sized REP copy in the reverse direction between those two
 stated objects. Keep the field length and all REP completion results;
 this proves the base address, not the number of bytes copied at runtime.
 
-A safe list iterator can read the next pointer before checking for the
-end of the list. In a linked x86-64 kernel, an unpatched two-pointer
-data object whose initial links both point back to itself identifies a
-circular head. Rebase a branch comparison with that head only if the
-same block also reads a flat pointer through the exact SSA cursor being
-compared. The initial links do not justify folding either runtime load.
+In a linked x86 kernel, a stated, unpatched data object of exactly two
+native pointers whose initial links point back to itself identifies a
+circular list head. Retained ELF `R_386_32` and `R_X86_64_32S` records can
+identify an exact operand even across a backedge or a flag-consuming
+`SETcc`. Check the encoded target and the object or section it names;
+the containing section owns the field's target, not the interior symbol.
+Without an explicit field, a branch may compare the first link directly
+with the head (no intervening memory effects), or a safe iterator may
+first load through the same SSA cursor it compares. In either case
+relocate the sentinel, not other integers with the same bits. Keep the
+mutable loads. For a container cursor, prove the offset subtracted from
+the initial link and the subsequent link loaded through the same field.
+Compare the reconstructed link with the head, never a fabricated adjacent
+object at `head - offset`. HighIR may fold `x + c == k` (or `!=`) to a
+difference only for two scalar literals. Folding a relocated address back
+into the bias loses the link even if the MedIR comparison was correct.
+
+When the linked kernel lacks relocation records, HighC's own storage must
+initialize both links to that same object. LLVMC uses the relocated image
+view for both the load and the comparison.
+
+For the i386 inline fallback in `padata_do_parallel`, the work object's
+parallel method receives the object in EAX. Require the method load from
+that live base and its immediate dispatch (a memory call, register call
+or matching retpoline). Do not substitute the saved frame slot's address,
+a pre-unlock value, or the method pointer for the receiver.
+
+For linked x86 calls to raw spin lock/trylock/unlock and read/write
+semaphore helpers, the native-width lock argument must follow its stated
+data object when the image moves. A zero-sized lockdep key at the same
+address is not the lock's extent. Bind at the final call use, not by
+numeric value; a PHI requires the same constant on every incoming edge. A
+signature-owned operand and the recovered argument must agree before
+either gains pointer provenance. Do not reinterpret per-CPU offsets.
+
+A guarded i386 call through `__fib6_flush_trees` takes the live network
+pointer in EAX. Follow the actual mutable slot load across the guard,
+including a retpoline, without devirtualizing it. A different slot, a
+partial overwrite or conflicting incoming targets cannot supply this ABI.
 
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.

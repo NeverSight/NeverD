@@ -89,6 +89,7 @@
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/support/Parallel.h"
 
 #include "llvm/ADT/APFloat.h"
@@ -5102,6 +5103,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       }
       Backing.PointerSlots.push_back(*Slot);
     }
+    // A statically linked kernel can omit both relocation records.
+    // Rebase the initial links together with the compared address, but
+    // never replace an explicit binding or an original-image view.
+    if (!Backing.UsesOriginalAddress && Backing.PointerSlots.empty() &&
+        GroupEnd - GroupBase == 2 * PointerBytes &&
+        First != ImageObjects.end() && First->second.AddressTaken &&
+        isX86LinuxCircularListHead(*Opts.Image, GroupBase))
+      Backing.PointerSlots = {GroupBase, GroupBase + PointerBytes};
     if (!Backing.PointerSlots.empty()) {
       Backing.Words = Backing.Name;
       Backing.Name += ".b";
@@ -5698,7 +5707,12 @@ std::optional<std::string> HighCWriter::relocatedSlotTarget(va_t Slot) const {
                (Entry != Target ? " + 1" : "");
     return std::nullopt;
   }
-  if (!Opts.Image->DataPtrRelocSlots.count(Slot))
+  // The only implicit slots are the two links of a proven circular
+  // head. A failed external binding is not evidence for a local link.
+  if (!Opts.Image->DataPtrRelocSlots.count(Slot) &&
+      (DataSymbolBindings->count(Slot) ||
+       (Slot != Target && Slot - Target != PointerBytes) ||
+       !isX86LinuxCircularListHead(*Opts.Image, Target)))
     return std::nullopt;
   if (auto Backed = imageBackingAddress(Target))
     return "(uintptr_t)" + *Backed;

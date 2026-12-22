@@ -113,7 +113,6 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Debug.h"
-#include "llvm/Support/Endian.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -571,23 +570,6 @@ bool inheritedHead(const BinaryImage &Image,
   return false;
 }
 
-// A safe list walk may prefetch cursor->next before testing cursor
-// against the head. Its two initial links prove the identity of the
-// head, never the runtime contents of either mutable link.
-bool isCircularListHead(const BinaryImage &Image, va_t Head) {
-  if (!Head || Head % 8 || !Image.LoadsAtLinkAddress || Image.IsRelocatable)
-    return false;
-  const auto *S = Image.findSymbolAt(Head);
-  if (!S || S->Size != 16 || S->Name.empty() || S->IsFunc || S->IsSection ||
-      S->IsBoundaryGuess || S->Origin != NameOrigin::Stated ||
-      !Image.isDataAddress(Head) || Image.hasBytePatchIn(Head, 16) ||
-      isLinkedPerCpuOffset(Image, Head))
-    return false;
-  const auto *Data = Image.readVA(Head, 16);
-  return Data && llvm::support::endian::read64le(Data) == Head &&
-         llvm::support::endian::read64le(Data + 8) == Head;
-}
-
 MedOp *localDefinition(MedBlock &B, const MedVar &V) {
   if (V.isConst())
     return nullptr;
@@ -682,7 +664,105 @@ void bindLinkedFieldCopies(MedFunc &Func, const BinaryImage &Image) {
   }
 }
 
-void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
+// list_for_each_entry can compare a container pointer against head -
+// offsetof(member). That number is not an address of the preceding global.
+// Prove both the initial link and the recurrence, then compare the link
+// itself to the head at the native width, leaving all other uses alone.
+void bindContainerHead(MedFunc &F, MedBlock &B, MedOp &Test,
+                       const BinaryImage &Image, unsigned Word,
+                       llvm::function_ref<int()> NewId) {
+  if (B.Preds.size() != 2 || !B.ExceptionalPreds.empty() || B.Phis.empty())
+    return;
+  const auto &Cursor = Test.Inputs[0];
+  const auto It = llvm::find_if(
+      B.Phis, [&](const PhiNode &Phi) { return Phi.Output == Cursor; });
+  if (It == B.Phis.end() || It->ExceptionalEntry || It->Output.Size != Word ||
+      It->Args.size() != 2 || It->Args[0].first == It->Args[1].first)
+    return;
+  const auto Limit = Test.Inputs[1].ConstVal;
+  const auto Mask = llvm::maskTrailingOnes<uint64_t>(8 * Word);
+  va_t Head = InvalidVA;
+  uint64_t Step = 0;
+  bool Back = false;
+  for (const auto &[Id, V] : It->Args) {
+    if (!llvm::is_contained(B.Preds, Id) || size_t(Id) >= F.Blocks.size() ||
+        F.Blocks[Id].Id != Id || V.Size != Word)
+      return;
+    auto &Pred = F.Blocks[Id];
+    const auto Def = [&](const MedVar &Arg) {
+      return localDefinition(Pred, Arg);
+    };
+    const MedOp *Adjust = Def(V);
+    if (Adjust && Adjust->Opcode == NdOp::COPY &&
+        Adjust->Inputs[0].Size == Word)
+      Adjust = Def(Adjust->Inputs[0]);
+    // i386 LEA selects the low word of a zero-extended effective address.
+    if (Word == 4 && Adjust && Adjust->Opcode == NdOp::SUBBYTES &&
+        Adjust->Inputs[1].isConst() && !Adjust->Inputs[1].ConstVal) {
+      auto *Z = Def(Adjust->Inputs[0]);
+      if (Z && Z->Opcode == NdOp::INT_ZEXT && Z->Inputs[0].Size == Word)
+        Adjust = Def(Z->Inputs[0]);
+    }
+    if (!Adjust ||
+        (Adjust->Opcode != NdOp::INT_SUB && Adjust->Opcode != NdOp::INT_ADD) ||
+        Adjust->Inputs[0].Size != Word || !Adjust->Inputs[1].isConst() ||
+        Adjust->Inputs[1].Provenance != ConstantAddressProvenance::Scalar)
+      return;
+    auto Delta = Adjust->Inputs[1].ConstVal;
+    if (Adjust->Opcode == NdOp::INT_ADD)
+      Delta = -Delta;
+    Delta &= Mask;
+    if (!Delta || (Step && Step != Delta))
+      return;
+    Step = Delta;
+    const auto *Load = Def(Adjust->Inputs[0]);
+    if (!Load || Load->Opcode != NdOp::LOAD || Load->NumInputs != 1 ||
+        Load->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return;
+    const auto &Address = Load->Inputs[0];
+    if (Address.isConst()) {
+      Head = Address.ConstVal;
+      continue;
+    }
+    const auto *Field = Def(Address);
+    // A RIP-relative memory operand can retain a separate address copy.
+    if (Field && Field->Opcode == NdOp::COPY && Field->Inputs[0].isConst() &&
+        Field->Inputs[0].Size == Word &&
+        isExactAddressProvenance(Field->Inputs[0].Provenance)) {
+      Head = Field->Inputs[0].ConstVal;
+      continue;
+    }
+    if (Word == 4 && Field && Field->Opcode == NdOp::INT_ZEXT)
+      Field = Def(Field->Inputs[0]);
+    if (!Field || Field->Opcode != NdOp::INT_ADD ||
+        Field->Inputs[0] != Cursor || Field->Inputs[0].Size != Word ||
+        !Field->Inputs[1].isConst() ||
+        Field->Inputs[1].Provenance != ConstantAddressProvenance::Scalar ||
+        Field->Inputs[1].ConstVal != Step)
+      return;
+    Back = true;
+  }
+  if (!Back || Head == InvalidVA || Head < Step || Limit != Head - Step ||
+      !isX86LinuxCircularListHead(Image, Head))
+    return;
+  MedOp Link;
+  Link.Addr = Test.Addr;
+  Link.Opcode = NdOp::INT_ADD;
+  Link.Output.Kind = MedVar::Temp;
+  Link.Output.TheArch = Image.Arch;
+  Link.Output.Id = NewId();
+  Link.Output.Size = Word;
+  Link.addInput(Cursor);
+  Link.addInput(
+      MedVar::makeConst(Step, Word, ConstantAddressProvenance::Scalar));
+  Test.Inputs[0] = Link.Output;
+  Test.Inputs[1] =
+      MedVar::makeConst(Head, Word, ConstantAddressProvenance::DataAddress);
+  B.Ops.insert(B.Ops.begin() + (&Test - B.Ops.data()), std::move(Link));
+}
+
+void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
+                      unsigned Word, llvm::function_ref<int()> NewId) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
       B.Ops.back().NumInputs != 2)
     return;
@@ -690,22 +770,45 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
   auto *Test = Def(B.Ops.back().Inputs[1]);
   if (!Test ||
       (Test->Opcode != NdOp::INT_EQUAL && Test->Opcode != NdOp::INT_NOTEQUAL) ||
-      Test->NumInputs != 2 || Test->Inputs[0].Size != 8 ||
-      Test->Inputs[1].Size != 8 || Test->Inputs[0].isConst())
+      Test->NumInputs != 2 || Test->Inputs[0].Size != Word ||
+      Test->Inputs[1].Size != Word || Test->Inputs[0].isConst())
     return;
   auto &Limit = Test->Inputs[1];
   if (Limit.isConst()) {
-    if (Limit.Provenance == ConstantAddressProvenance::Scalar &&
-        isCircularListHead(Image, Limit.ConstVal) &&
-        llvm::any_of(B.Ops, [&](const MedOp &Op) {
-          return !Op.Dead && Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
-                 Op.Output.Size == 8 &&
-                 Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-                 Op.Inputs[0] == Test->Inputs[0];
-        }))
-      Limit.Provenance = ConstantAddressProvenance::DataAddress;
+    if (Limit.Provenance != ConstantAddressProvenance::Scalar)
+      return;
+    if (!isX86LinuxCircularListHead(Image, Limit.ConstVal)) {
+      bindContainerHead(F, B, *Test, Image, Word, NewId);
+      return;
+    }
+    // list_empty compares the first link read from the head with the
+    // head itself. A safe walker may instead prefetch through its cursor.
+    // In both cases keep the mutable load and relocate only the sentinel.
+    const auto &Cursor = Test->Inputs[0];
+    bool Direct = true;
+    for (const auto &Op : llvm::reverse(B.Ops)) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::LOAD && Op.NumInputs == 1 &&
+          Op.Output.Size == Word &&
+          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+        const auto &Address = Op.Inputs[0];
+        if (Address == Cursor ||
+            (Direct && Op.Output == Cursor && Address.isConst() &&
+             Address.ConstVal == Limit.ConstVal)) {
+          Limit.Provenance = ConstantAddressProvenance::DataAddress;
+          return;
+        }
+      }
+      if (opcodeSupportsMemoryAddressSpace(Op.Opcode) ||
+          Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+          Op.Opcode == NdOp::INTRINSIC)
+        Direct = false;
+    }
     return;
   }
+  if (Word != 8)
+    return;
 
   // A compiler can form both (base + index) and (base + field + index)
   // independently and test whether the pointer read at the latter address
@@ -753,9 +856,16 @@ void bindComparedHead(MedBlock &B, const BinaryImage &Image) {
 // walker, require both the same PHI seed and a flat word load through
 // that very PHI before treating its equality test as a head address.
 // No other occurrence of the number acquires this provenance.
-void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
+void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
+                       llvm::function_ref<int()> NewId) {
   if (Image.functionHasBytePatch(Func.Entry))
     return;
+  const auto Word = Image.getPointerSize();
+  if (Word == 4) {
+    for (auto &B : Func.Blocks)
+      bindComparedHead(Func, B, Image, Word, NewId);
+    return;
+  }
   using Key = std::pair<int, int>;
   struct Head {
     MedVar *Seed;
@@ -766,7 +876,7 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image) {
   };
   llvm::SmallDenseMap<Key, Head, 4> Candidates;
   for (auto &B : Func.Blocks) {
-    bindComparedHead(B, Image);
+    bindComparedHead(Func, B, Image, Word, NewId);
     if (B.Preds.size() != 2)
       continue;
     for (auto &Phi : B.Phis) {
@@ -3068,12 +3178,15 @@ MedFunc LowToMedConverter::convertFunction(
             ((ResolvedCall && Physical.Opcode == NdOp::CALL) ||
              (Physical.Opcode == NdOp::INDIR_CALL &&
               (!LinuxCalls->ApicMethods.empty() ||
+               LinuxCalls->Fib6FlushSlot != InvalidVA ||
                X86LinuxCalls::i386MemberCaller(Func.Name))))));
       if (LinuxCalls && Image && (LookupCallback || LinuxCalls->HyperVPage) &&
           SourceReturnProjectionEnabled &&
           (!CachedTarget ||
            (CachedTarget->ThroughSlot &&
-            ((LinuxCalls->Callbacks && Physical.Opcode == NdOp::INDIR_CALL) ||
+            (((LinuxCalls->Callbacks ||
+               LinuxCalls->Fib6FlushSlot == CachedTarget->Address) &&
+              Physical.Opcode == NdOp::INDIR_CALL) ||
              LinuxCalls->HyperVPage == CachedTarget->Address))) &&
           MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
           !MOp.IntegerCallSignature && !MOp.ScalarCallSignature &&
@@ -3115,7 +3228,7 @@ MedFunc LowToMedConverter::convertFunction(
           // A sibling transfer still feeds the physical return. As for
           // direct integer signatures, keep the full AX carrier for a
           // result. A typed void callback clobbers AX even on a jump;
-          // bindX86LinuxVoidCalls rechecks the actual indirect site.
+          // bindX86LinuxCallContracts rechecks the actual indirect site.
           bindIntegerCall(MB, MOp, LOp, ABI->Arguments, TailCall);
           if (TheArch == Arch::X86 && ABI->Result && ABI->ResultBytes == 8)
             LinuxWideSites.push_back(MOp.Addr);
@@ -4410,8 +4523,8 @@ MedFunc LowToMedConverter::convertFunction(
         bindPerCpuOffsets(Func, *Image);
       if (RepeatedCopies >= 2)
         bindLinkedFieldCopies(Func, *Image);
-      if (TheArch == Arch::X64 && !Func.SkippedSSA)
-        bindLinkedCursors(Func, *Image);
+      if (!Func.SkippedSSA)
+        bindLinkedCursors(Func, *Image, [this] { return allocVarId(); });
       markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)

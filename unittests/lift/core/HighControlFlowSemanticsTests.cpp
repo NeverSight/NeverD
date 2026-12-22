@@ -2435,6 +2435,28 @@ TEST(HighControlFlowSemantics, SimplifierReportsInPlaceOperandChanges) {
   EXPECT_FALSE(simplifyAllExprs(F.Body));
 }
 
+TEST(HighControlFlowSemantics, SimplifierKeepsRelocatableSumOperands) {
+  for (const auto Op : {NdOp::INT_EQUAL, NdOp::INT_NOTEQUAL}) {
+    for (bool OnRight : {true, false}) {
+      auto Address = HighExpr::makeConst(
+          0x2040, 8, ConstantAddressProvenance::DataAddress);
+      auto Offset =
+          HighExpr::makeConst(20, 8, ConstantAddressProvenance::Scalar);
+      const auto Sum = HighExpr::makeBinop(NdOp::INT_ADD, local(0),
+                                           OnRight ? Offset : Address);
+      const auto Comparison =
+          HighExpr::makeBinop(Op, Sum, OnRight ? Address : Offset);
+      HighFunc F;
+      F.Body = {result(0x1000, Comparison)};
+      simplifyAllExprs(F.Body);
+      ASSERT_EQ(F.Body[0].RetVal, Comparison);
+      ASSERT_EQ(Comparison->Operands[0], Sum);
+      EXPECT_EQ(Comparison->Operands[1], OnRight ? Address : Offset);
+      EXPECT_EQ(Sum->Operands[1], OnRight ? Offset : Address);
+    }
+  }
+}
+
 TEST(HighControlFlowSemantics, SimplifierComparesASumByItsOtherTerm) {
   // Compilers test for -1 as `x + 1 == 0`.  The sum wraps at its width, so
   // its equality with a constant is its other term's with the difference,
