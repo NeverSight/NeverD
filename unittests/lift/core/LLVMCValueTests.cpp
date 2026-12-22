@@ -8110,6 +8110,69 @@ TEST(LLVMCValues, KernelLevelIsLiteralOnlyInAnImmutableKernelImage) {
   EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
 }
 
+TEST(LLVMCValues, KernelTableMergeInstallsTheSameAddressItDispatchesThrough) {
+  using namespace neverd;
+  constexpr auto IR = R"ir(
+@__nd_data_2000 = external global [64 x i8], !neverd.source.image-storage !0
+!0 = !{}
+define void @dispatch(i1 %flag, ptr %slot) {
+entry:
+  br i1 %flag, label %left, label %right
+left:
+  br label %join
+right:
+  br label %join
+join:
+  %table = phi i64 [ 8208, %left ], [ 8224, %right ]
+  store i64 %table, ptr %slot
+  %address = inttoptr i64 %table to ptr
+  %bits = load i64, ptr %address
+  %callback = inttoptr i64 %bits to ptr
+  call void %callback()
+  ret void
+}
+define i64 @numeric(i1 %flag, ptr %slot) {
+  %number = select i1 %flag, i64 8208, i64 8224
+  store i64 %number, ptr %slot
+  ret i64 %number
+}
+)ir";
+  for (bool Stated : {false, true}) {
+    SCOPED_TRACE(Stated);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Bits = Bitness::Bits64;
+    Image.X86LinuxSites = std::make_shared<X86LinuxPatchSites>();
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Data.resize(64);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Image.Segments.push_back(std::move(Data));
+    Image.addSymbol("left_table", 8208, 16, false).Origin =
+        Stated ? NameOrigin::Stated : NameOrigin::Analysis;
+    Image.addSymbol("right_table", 8224, 16, false).Origin = NameOrigin::Stated;
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto M = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(M) << Diagnostic.getMessage().str();
+    ASSERT_FALSE(llvm::verifyModule(*M));
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.PreserveLLVMFunctionTypes = true;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVMCEmitter().emit(*M, Out, Options, nullptr, &Image));
+    EXPECT_EQ(Source.find("unk_2000 + 16") != std::string::npos, Stated)
+        << Source;
+    EXPECT_NE(Source.find("unk_2000 + 32"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("0x2010"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("0x2020"), std::string::npos) << Source;
+  }
+}
+
 TEST(LLVMCValues, KernelStringArgumentsRequireAnExclusiveStringConsumer) {
   using namespace neverd;
   constexpr auto IR = R"ir(
