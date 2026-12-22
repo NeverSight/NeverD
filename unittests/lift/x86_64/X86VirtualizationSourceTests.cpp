@@ -9557,6 +9557,65 @@ TEST(X86LinuxKernelSource, I386ModuleQueryKeepsOnlyProvedForwardedWords) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386ConsoleCallbacksSeparatePushesFromFrameSpills) {
+  // con_getxy: restore the second word and pass one more on the stack.
+  // con_putcs: EDX is already live, and there are two real pushes. An
+  // adjacent saved word is not an argument of either callback.
+  for (unsigned Words : {0u, 1u, 2u, 3u}) {
+    SCOPED_TRACE(Words);
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x53, // frame, save EBX
+                              0x83, 0xec, 12,         // fixed frame
+                              0x89, 0x55, 0xf0, // save EDX at the frame bottom
+                              0x8b, 0x18,       // mov ebx,[eax]
+                              0x85, 0xdb, 0x74, 0}; // test ebx,ebx; jz done
+    const auto Branch = Code.size();
+    if (Words == 1)
+      Code.insert(Code.end(), {0x8d, 0x4d, 0xf8, 0x8b, 0x55, 0xf0});
+    else
+      Code.insert(Code.end(), {0xb9, 3, 0, 0, 0});
+    for (unsigned I = Words; I; --I)
+      Code.insert(Code.end(), {0x6a, uint8_t(3 + I)});
+    Code.insert(Code.end(), {0xb8, 1, 0, 0, 0, 0xe8, 7, 0, 0, 0});
+    Code[Branch - 1] = Code.size() - Branch;
+    Code.insert(Code.end(), {0x31, 0xc0, 0x8b, 0x5d, 0xfc, 0xc9, 0xc3});
+    const auto Stub = Code.size();
+    Code.insert(Code.end(), {0xe8, 1, 0, 0, 0, 0xcc, 0x89, 0x1c, 0x24, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Stub;
+    I.Symbols.front().Name = "do_update_region";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("dispatch", Entry + Stub, 10, true);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &Call = F.CallInfos.front();
+      ASSERT_TRUE(Call.IsIndirect);
+      if (!Words || Words > 2) {
+        EXPECT_FALSE(Call.SourceCalleeType) << C.str();
+        return;
+      }
+      ASSERT_TRUE(Call.SourceCalleeType) << C.str();
+      ASSERT_EQ(Call.IntegerRegisterArgCount, 3) << C.str();
+      ASSERT_EQ(Call.Args.size(), 3u + Words) << C.str();
+      ASSERT_EQ(Call.StackArgumentOffsets.size(), Words);
+      EXPECT_EQ(Call.StackArgumentOffsets.front(), 0);
+      EXPECT_EQ(Call.Args[3].ConstVal, 4u);
+      if (Words == 2) {
+        EXPECT_EQ(Call.StackArgumentOffsets.back(), 4);
+        EXPECT_TRUE(C.contains("((void (*)(uint32_t,")) << C.str();
+        // At O0 the older push may reach the call through a frame load.
+        if (!C.contains(", 4, 5)")) {
+          const auto Store = C.find(" = 5;");
+          ASSERT_NE(Store, llvm::StringRef::npos) << C.str();
+          const auto Slot = C.take_front(Store).rsplit(' ').second;
+          ASSERT_FALSE(Slot.empty());
+          EXPECT_TRUE(C.drop_front(Store).contains(Slot)) << C.str();
+        }
+      }
+      EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, RetpolineFrameOutputSeparatesDispatchSpillFromPush) {
   // The dispatch pointer is saved to the bottom of the fixed frame
   // before the null test and reloaded for the call. Another word

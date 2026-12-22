@@ -3299,7 +3299,7 @@ static std::optional<X86LinuxCall>
 i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
                   const LowBlock &Block, size_t Index, const NdVar &Target,
                   size_t &Work) {
-  enum class Kind { None, Walk, Connect, Nvmem, Header, Trigger };
+  enum class Kind { None, Walk, Connect, Nvmem, Header, Trigger, Console };
   const auto Contract = llvm::StringSwitch<Kind>(Func.Name)
                             .Case("acpi_ns_walk_namespace", Kind::Walk)
                             .Case("__inet_hash_connect", Kind::Connect)
@@ -3308,13 +3308,16 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
                                    Kind::Nvmem)
                             .Case("neigh_connected_output", Kind::Header)
                             .Case("event_triggers_post_call", Kind::Trigger)
+                            .Case("do_update_region", Kind::Console)
                             .Default(Kind::None);
   if (Contract == Kind::None || !Target.isReg() || Target.Size != 4 ||
       (Target.Offset != RBX && Target.Offset != RSI && Target.Offset != RDI) ||
       Image.IsRelocatable || helperName(Image, Func.Entry) != Func.Name)
     return std::nullopt;
   const auto SP = NdVar::reg(RSP, 4);
-  const unsigned Words = Contract == Kind::Header ? 3 : 1;
+  const unsigned MaxWords = Contract == Kind::Header    ? 3
+                            : Contract == Kind::Console ? 2
+                                                        : 1;
   unsigned Pushed = 0;
   uint32_t Prepared = 0;
   while (Index && Work) {
@@ -3324,7 +3327,7 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
         Op.Opcode == NdOp::INTRINSIC || Op.Output == SP)
       break;
     if (Op.Opcode == NdOp::STORE && Op.NumInputs == 2 && Op.Inputs[0] == SP) {
-      if (!Index || !Work || Op.Inputs[1].Size != 4 || Pushed == Words)
+      if (!Index || !Work || Op.Inputs[1].Size != 4 || Pushed == MaxWords)
         return std::nullopt;
       --Work;
       const auto &Sub = Block.Ops[--Index];
@@ -3346,11 +3349,17 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
       Prepared |= family(Op.Output.Offset);
     }
   }
+  // drivers/tty/vt/vt.c: con_getxy returns the new start and pushes
+  // the last coordinate pointer. con_putcs passes two coordinates on
+  // the stack, keeps the string in EDX and has no result. A spill at
+  // the bottom of the fixed frame is not another push.
+  const bool PutChars = Contract == Kind::Console && Pushed == 2;
+  const unsigned Words = Contract == Kind::Console && !PutChars ? 1 : MaxWords;
   // The ACPI level and header device may already be live in EDX;
   // check_established can inherit the port in ECX. Only the trigger
   // takes a live EAX and requires two explicitly cleared registers.
   uint32_t Required = family(RAX) | family(RDX) | family(RCX);
-  if (Contract == Kind::Walk || Contract == Kind::Header)
+  if (Contract == Kind::Walk || Contract == Kind::Header || PutChars)
     Required &= ~family(RDX);
   else if (Contract == Kind::Connect)
     Required &= ~family(RCX);
@@ -3361,6 +3370,10 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
   if (Contract == Kind::Header)
     return sixRegparmWords();
   auto ABI = fourRegparmWords();
+  if (PutChars) {
+    ABI.Arguments.Parameters.push_back({SourceABICarrierKind::Stack, 0, 8, 4});
+    ABI.Result.reset();
+  }
   if (Contract == Kind::Trigger) {
     if (Prepared & family(RAX))
       return std::nullopt;

@@ -19177,7 +19177,14 @@ for the explicit restore. The view alone proves no forwarding, and
 stack arguments must follow the recovered register prefix. A callback
 can reload its dispatch pointer from the bottom of the frame. Match
 the target load to the stack slot rather than comparing the values of
-two pointers, and keep separately pushed arguments.
+two pointers, and keep separately pushed arguments. In the linked i386
+console update path, distinguish the single pushed output of `con_getxy`
+from the two pushed coordinates of `con_putcs`. The latter consumes a
+live string pointer in EDX and returns void. Only real pushes count, not
+the fixed frame spill of the previous start pointer. Preserve the
+proven register convention in the indirect function type even for a
+void result. Do not rely on a compiler inferring the calling convention
+from an old-style call without a prototype.
 
 Constant folding can leave a synthetic low register copy immediately
 after a full x86 argument write. Recover the full constant from that

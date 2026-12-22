@@ -2383,8 +2383,10 @@ void recoverCallAbi(
         // An unprototyped indirect call cannot express the kernel's
         // regparm convention. A direct binding of all the input words
         // in that order carries enough information for a fixed pointer.
-        if (KernelRegparm && CI.IsIndirect && Op.Output.Size == 4 &&
-            !Op.SourceCallHint && !CI.Args.empty() &&
+        // The same register order applies to a bound void method.
+        if (KernelRegparm && CI.IsIndirect &&
+            (!Op.Output.Size || Op.Output.Size == 4) && !Op.SourceCallHint &&
+            !CI.Args.empty() &&
             (i386LinuxWordRegparm(Img, Op, CI.Args.size()) ||
              llvm::all_of(
                  llvm::enumerate(Op.IntegerCallSignature->Parameters),
@@ -2403,7 +2405,7 @@ void recoverCallAbi(
                                   (Index - Regs.size()) * Layout.SlotBytes;
                  })))
           CI.SourceCalleeType = NdType::makeFunc(
-              NdType::makeInt(4, false),
+              Op.Output.Size ? NdType::makeInt(4, false) : NdType::makeVoid(),
               std::vector<TypeRef>(CI.Args.size(), NdType::makeInt(4, false)));
         Func.CallInfos.push_back(std::move(CI));
         continue;
