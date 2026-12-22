@@ -17134,7 +17134,7 @@ it answers as the ordinary scan of every relocation does:
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
 | Text | `FastPrint` | Nested statements and expressions. |
-| Driver | `FastDecompile`, `FastSummary` | Two passes over the functions, with the facts of each kept between them. |
+| Driver | `FastDecompile`, `FastSummary`, `FastTextStore` | Two passes over the functions, with the facts of each kept between them, and the finished texts until all are written. |
 
 For a whole-image read, the driver merges the sorted entries and unwind
 ranges once when the ranges are valid and disjoint. The resulting table
@@ -17148,6 +17148,13 @@ short walks in batches. Each block drains its touched register mask in
 cell order, including on failure. The printer follows operands in
 reverse value order and allocates floating-point votes only for register
 cells and live selections of a supported width.
+
+The text of a whole image is written in entry order once every function is
+done, and a later round may write a caller again, so each finished text is
+kept until then. Memory keeps them up to `kHeldTextBytes`; the rest wait in
+a temporary file, read back in order at the end (`FastTextStore`). A file on
+tmpfs or ramfs would spare no memory, so there, and where no temporary file
+can be made or written, memory keeps them all.
 
 The x86 lifter rejects PadLock instructions whose implicit memory and
 register effects it cannot model. Discovery can follow their decoded
