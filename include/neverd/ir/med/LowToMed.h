@@ -43,6 +43,7 @@ class LowSEHRuntimeMemory;
 class ELFIndexedData;
 
 struct BinaryImage;
+struct X86LinuxCall;
 struct X86LinuxCalls;
 
 class LowToMedConverter {
@@ -469,6 +470,11 @@ private:
   /// Runs before buildSsa; no-op when StackProbeSlots is null/empty.  See
   /// setStackProbeSlots.
   void neutralizeStackProbeCalls(MedFunc &Func);
+  /// Removes the calls ARM64EC code makes of its call checkers
+  /// (BinaryImage::HybridCallCheckers), which keep the registers that pass
+  /// arguments and give back in x11 what to call: the call of x11 after one
+  /// is the destination's.  Runs before buildSsa.
+  void removeHybridCallCheckerCalls(MedFunc &Func);
   /// Rewrite each direct call to a runtime routine whose whole contract an
   /// intrinsic models (RuntimeRoutineIntrinsics.def), `bl __aeabi_read_tp`,
   /// into that intrinsic: it takes no argument and clobbers no register but
@@ -519,7 +525,8 @@ private:
   void resolveCxxContinuationExits(MedFunc &Func, const LowFunc &Low,
                                    uint16_t PointerSize);
   void detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
-                const FixedIntegerCallArguments *BoundEntry);
+                const FixedIntegerCallArguments *BoundEntry,
+                const X86LinuxCall *LinuxEntry);
   void simplifyCfg(MedFunc &Func);
   /// Split an ARM instruction-local predicate guard from the effects it
   /// controls before SSA construction.  The skip and effect edges then receive

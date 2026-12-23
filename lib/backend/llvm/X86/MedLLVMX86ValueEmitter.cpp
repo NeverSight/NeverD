@@ -606,6 +606,26 @@ llvm::Value *MedLLVMEmitter::emitX86IntrinsicValue(const MedOp &Op,
                              x86_linux::StackReadConstraints, true),
         {}, "interrupted.esp");
   }
+  if (IC == I::X86LinuxWarnCompare) {
+    if (Op.NumInputs != 4 || Op.Output.Size != 1 ||
+        Op.Inputs[1].Size != Op.Inputs[2].Size || !Op.Inputs[3].isConst() ||
+        Op.Inputs[3].Size != 1)
+      throw std::invalid_argument("invalid x86 Linux warning comparison");
+    const auto &Form =
+        x86_linux::warnCompare(Op.Inputs[3].ConstVal, Op.Inputs[1].Size);
+    auto *Word = Builder.getIntNTy(8 * Form.Bytes);
+    auto *Type =
+        llvm::FunctionType::get(Builder.getInt8Ty(), {Word, Word}, false);
+    const auto Operand = [&](const MedVar &V) {
+      auto *Value = getVar(V, Builder);
+      return Value->getType()->isPointerTy()
+                 ? Builder.CreatePtrToInt(Value, Word)
+                 : Builder.CreateZExtOrTrunc(Value, Word);
+    };
+    return Builder.CreateCall(
+        llvm::InlineAsm::get(Type, Form.Assembly, Form.constraints(), false),
+        {Operand(Op.Inputs[1]), Operand(Op.Inputs[2])}, "warn.cmp");
+  }
   if (IC == I::X86LinuxJumpLabel) {
     if (Op.Output.Size != 4 || Op.NumInputs != 4 || !Op.Inputs[1].isConst() ||
         Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||

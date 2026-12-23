@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QStringList>
 #include <algorithm>
+#include <utility>
 
 namespace neverd::harness {
 namespace {
@@ -275,7 +276,7 @@ bool ReadCheck::listsSelection(QString value) const {
   return true;
 }
 
-static QStringList clauses(const QString &text) {
+QStringList ReadCheck::statements(const QString &text) {
   // Keep decimal points and dots within identifiers. Retain terminal
   // punctuation for compareValue's check of ambiguous identifier endings.
   static const QRegularExpression boundary(R"((?<=。)|(?<=\.)(?=\s)|[\n;；])");
@@ -289,11 +290,11 @@ static QStringList clauses(const QString &text) {
 // A discourse is a set of compatible claims about one projection, not a
 // search for a sentence that looks like an answer. Consume every clause.
 // Unrelated assertions can be evidence only if the table proves them.
-ReadCheck::Comparison ReadCheck::discourse(const QString &text,
-                                           QString *claim) const {
+ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
+                                           bool *support) const {
   if (!claim && text == Expected)
     return {Verdict::Match, "literal", 1};
-  const auto parts = clauses(text);
+  const auto parts = statements(text);
   const auto count = std::max<qsizetype>(1, parts.size());
   const auto abstain = [count](const char *reason) -> Comparison {
     return {Verdict::Unknown, reason, count};
@@ -417,6 +418,10 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text,
     asserted = value;
     decision = claim;
   }
+  // Only the checks above can certify a complete supporting fact, never
+  // a merely plausible assertion or an unresolved topic.
+  if (support)
+    *support = context && asserted.isEmpty() && subject.isEmpty();
   if (!subject.isEmpty() || asserted.isEmpty() ||
       (lookup && context && !targetRow))
     return abstain("unresolved_reference");
@@ -435,9 +440,9 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text,
 // The local proof establishes what a complete assertion would mean, not
 // whether the author endorses it. Do not pay a reader to pick between
 // competing values, to fill in missing data, or to solve a problem.
-ReadCheck::Witness ReadCheck::witness(const QString &answer) const {
+ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
   Witness result;
-  result.Clauses = clauses(answer);
+  result.Clauses = std::move(statements);
   const auto &parts = result.Clauses;
   const bool lookup = Op == Operation::Lookup;
   QString residue;
@@ -526,5 +531,57 @@ ReadCheck::Witness ReadCheck::witness(const QString &answer) const {
       if (residue.contains(it.key()))
         return {};
   return result;
+}
+
+// A selection is an untrusted address, not an answer. It may identify a
+// span worth checking but cannot make the surrounding evidence disappear.
+ReadCheck::Comparison
+ReadCheck::verifyCandidate(QStringList parts, const QString &selection) const {
+  const auto count = parts.size();
+  const auto reject = [count](const char *form) -> Comparison {
+    return {Verdict::Unknown, form, count};
+  };
+  if (selection == "?")
+    return reject("declined");
+  const auto fields = selection.split(u'|');
+  const bool lookup = Op == Operation::Lookup;
+  int line;
+  if (fields.size() != (lookup ? 3 : 2) || !integer(fields.first(), line) ||
+      line < 1 || line > count || fields.last().isEmpty())
+    return reject("malformed");
+  if (lookup && fields.at(1) != Equal)
+    return reject("wrong_source");
+  const auto &value = fields.last();
+  const auto index = line - 1;
+  if (!parts.at(index).contains(value))
+    return reject("unanchored");
+
+  // Preserve clause positions and adjacency. A repeated bare identifier
+  // can corroborate a directed statement, never supply either role. A
+  // different identifier, an unverified list, or an unsupported score
+  // must still block the proof. Never discard a competing assertion.
+  for (qsizetype i = 0; i < count; ++i) {
+    if (i == index)
+      continue;
+    auto &part = parts[i];
+    if (lookup && token(value) &&
+        (part == value || part == value + u'。' ||
+         (part == value + u'.' && !Alternatives.contains(part) &&
+          !Bindings.contains(part)))) {
+      part.clear();
+      continue;
+    }
+    bool support = false;
+    discourse(part, nullptr, &support);
+    if (support)
+      part.clear();
+  }
+
+  // Reparse whole assertions, including both named fields in overlapping
+  // domains. A substring hit alone (e.g. 61 inside -61) proves nothing.
+  const auto proof = witness(std::move(parts));
+  if (proof.Label != selection || proof.Status == Verdict::Unknown)
+    return reject("unproved");
+  return {proof.Status, "verified", count};
 }
 } // namespace neverd::harness

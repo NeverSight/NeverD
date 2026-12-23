@@ -477,8 +477,22 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (Name == "verbose" && Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr))
       VerifierLogs.push_back(S.Addr);
+    // GCC may bake the literal into a variadic callee. It keeps the
+    // original va_start position and the caller still passes the format.
+    // Do not generalize this to clones with a different calling convention.
+    auto Routine = Name;
+    if (Name.starts_with("devkmsg_emit.") ||
+        Name.starts_with("test_can_verify_check.")) {
+      const auto [Base, Suffix] = Name.split(".constprop.");
+      unsigned Clone;
+      if (!Suffix.empty() && !Suffix.getAsInteger(10, Clone))
+        Routine = Base;
+    }
     const auto Contract =
-        llvm::StringSwitch<Logger>(Name)
+        llvm::StringSwitch<Logger>(Routine)
+            .Case("devkmsg_emit", {3, true, Logger::Prefix::FacilityLevel})
+            .Case("test_can_verify_check",
+                  {1, true, Logger::Prefix::CursorReader})
             .Cases({"_printk", "_printk_deferred"}, {1, true})
             .Case("sscanf", {2, true, Logger::Prefix::Context, true})
             .Case("xenbus_scanf", {4, true, Logger::Prefix::LeadingWord, true})
@@ -670,17 +684,22 @@ bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size) {
 
 bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
                             unsigned Arity, unsigned Index) {
-  // AML evaluation consumes a method path and the EFI flag check logs
-  // the service name. Neither retains the pointer.
-  if (!Image.X86LinuxSites || Index != 1 || (Arity != 4 && Arity != 2))
+  // A comparison consumes text by value, even when the C emitter has
+  // disambiguated the linked symbol from a header declaration. Never
+  // reinterpret the count as a string or a pointer-identity comparison.
+  if (!Image.X86LinuxSites || Index > 1 || Arity < 2 || Arity > 4)
     return false;
   const auto *S = Image.findSymbolAt(Target);
-  return S && S->IsFunc && !S->IsBoundaryGuess && !S->IsSection &&
-         S->Origin == NameOrigin::Stated && S->Size &&
-         ((Arity == 4 && (S->Name == "acpi_evaluate_integer" ||
-                          S->Name == "acpi_evaluate_object")) ||
-          (Arity == 2 && S->Name == "efi_call_virt_check_flags")) &&
-         Image.isCodeRange(Target, S->Size) &&
+  if (!S || !S->IsFunc || S->IsBoundaryGuess || S->IsSection ||
+      S->Origin != NameOrigin::Stated || !S->Size)
+    return false;
+  const bool Compare = (Arity == 2 && S->Name == "strcmp") ||
+                       (Arity == 3 && S->Name == "strncmp");
+  const bool Path =
+      Index == 1 && ((Arity == 4 && (S->Name == "acpi_evaluate_integer" ||
+                                     S->Name == "acpi_evaluate_object")) ||
+                     (Arity == 2 && S->Name == "efi_call_virt_check_flags"));
+  return (Compare || Path) && Image.isCodeRange(Target, S->Size) &&
          !Image.functionHasBytePatch(Target);
 }
 

@@ -45,8 +45,14 @@ add_neverd_unittest(NeverDReadOnlyBytesTests
 
 add_neverd_unittest(NeverDPEHeaderMappingTests
   PEHeaderMappingTests.cpp
+  PEHybridTests.cpp
   LINK_COMPONENTS Loader Support
 )
+# The hybrid images are built by Clang and lld-link when both are present.
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDPEHeaderMappingTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()
 
 add_neverd_unittest(NeverDIDADatabaseTests
   IDADatabaseTests.cpp

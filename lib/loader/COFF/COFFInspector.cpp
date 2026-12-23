@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../object/ObjectInspectorInternal.h"
+#include "PEHybrid.h"
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
@@ -283,22 +284,8 @@ Error peImports(const COFFObjectFile &Obj, Report &Out,
   Image.Format = BinaryFormat::COFF;
   Image.Bits = Obj.is64() ? Bitness::Bits64 : Bitness::Bits32;
   Image.Base = Obj.getImageBase();
-  switch (Obj.getMachine()) {
-  case COFF::IMAGE_FILE_MACHINE_I386:
-    Image.Arch = Arch::X86;
-    break;
-  case COFF::IMAGE_FILE_MACHINE_AMD64:
-    Image.Arch = Arch::X64;
-    break;
-  case COFF::IMAGE_FILE_MACHINE_ARMNT:
-    Image.Arch = Arch::ARM;
-    break;
-  case COFF::IMAGE_FILE_MACHINE_ARM64:
-    Image.Arch = Arch::AArch64;
-    break;
-  default:
-    break;
-  }
+  // The processor the loader reads the image as.
+  Image.Arch = coff_loader::objectArchitecture(Obj);
   coff_loader::parseImports(Obj, Image);
   for (const auto &Diagnostic : Image.LoadDiagnostics)
     Out.diagnostic(Diagnostic.Code, Diagnostic.Message);
@@ -349,6 +336,62 @@ Error peExports(const COFFObjectFile &Obj, Report &Out,
   return Error::success();
 }
 
+/// The CHPE metadata of an ARM64EC or ARM64X image, as the loader reads
+/// it: what machine each range of its code is for, where its x64 thunks
+/// lead, and the auxiliary IAT slots its ARM64EC code calls imports through.
+Error peHybrid(const COFFObjectFile &Obj, Report &Out,
+               ArrayRef<Mapping> Sections) {
+  BinaryImage Image;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Obj.is64() ? Bitness::Bits64 : Bitness::Bits32;
+  Image.Base = Obj.getImageBase();
+  Image.Arch = coff_loader::objectArchitecture(Obj);
+  if (Error Failure = coff_loader::readHybridMetadata(Obj, Image, Image.Base)) {
+    Out.diagnostic("pe.hybrid_metadata_invalid", toString(std::move(Failure)));
+    return Error::success();
+  }
+  coff_loader::parseImports(Obj, Image);
+  coff_loader::readHybridImportSlots(Obj, Image, Image.Base);
+  static const char *const Machines[] = {"ARM64", "ARM64EC", "x64"};
+  for (const HybridCodeRange &Range : Image.HybridCodeRanges) {
+    if (Out.stopped())
+      return Error::success();
+    const uint64_t RVA = Range.Start - Image.Base;
+    const uint64_t Size = Range.End - Range.Start;
+    Field Row{"pe.hybrid.code." + hex(RVA),
+              Machines[static_cast<unsigned>(Range.Kind)], hex(Size),
+              Range.Kind == HybridCodeKind::Amd64
+                  ? "Code for x64, which NeverD does not read"
+                  : "Code NeverD reads as AArch64"};
+    peAddress(Out, Row, Sections, Image.Base, RVA, Size);
+    Out.add(std::move(Row));
+  }
+  for (const auto &[Thunk, Code] : Image.HybridRedirections) {
+    if (Out.stopped())
+      return Error::success();
+    const uint64_t RVA = Thunk - Image.Base;
+    Field Row{"pe.hybrid.redirect." + hex(RVA), "x64 thunk",
+              hex(Code - Image.Base),
+              "Leads x64 callers to the ARM64EC code at this RVA"};
+    peAddress(Out, Row, Sections, Image.Base, RVA, 1);
+    Out.add(std::move(Row));
+  }
+  for (const auto &[Mirror, Slot] : Image.HybridAuxiliaryImportSlots) {
+    if (Out.stopped())
+      return Error::success();
+    const Import *Imp = Image.findImportAt(Mirror);
+    const uint64_t RVA = Mirror - Image.Base;
+    Field Row{"pe.hybrid.aux." + hex(RVA),
+              Imp ? Imp->Module + "!" + Imp->Name : std::string("Import"),
+              hex(Slot - Image.Base),
+              "Auxiliary IAT slot ARM64EC code calls through, mirroring the "
+              "IAT slot at this RVA"};
+    peAddress(Out, Row, Sections, Image.Base, RVA, Image.getPointerSize());
+    Out.add(std::move(Row));
+  }
+  return Error::success();
+}
+
 } // namespace
 
 Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
@@ -386,10 +429,16 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
                 {"imports", "Imports"},
                 {"exports", "Exports"},
                 {"overlay", "File Overlay"}});
+  const bool Hybrid = PE && Obj.getCHPEMetadata() &&
+                      (Obj.getMachine() == COFF::IMAGE_FILE_MACHINE_ARM64EC ||
+                       Obj.getMachine() == COFF::IMAGE_FILE_MACHINE_ARM64X);
+  if (Hybrid)
+    Out.tables({{"hybrid", "Hybrid Code"}});
 
   std::vector<Mapping> Sections;
-  if (PE && (Out.wants("headers") || Out.wants("directories") ||
-             Out.wants("imports") || Out.wants("exports"))) {
+  if (PE &&
+      (Out.wants("headers") || Out.wants("directories") ||
+       Out.wants("imports") || Out.wants("exports") || Out.wants("hybrid"))) {
     for (const auto &Sec : Obj.sections()) {
       if (Out.stopped())
         return Error::success();
@@ -421,6 +470,8 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
     return peImports(Obj, Out, Sections);
   } else if (PE && Out.wants("exports")) {
     return peExports(Obj, Out, Sections);
+  } else if (Hybrid && Out.wants("hybrid")) {
+    return peHybrid(Obj, Out, Sections);
   } else if (Out.wants("sections") || Out.wants("relocations") ||
              Out.wants("overlay")) {
     uint64_t OverlayStart = 0;

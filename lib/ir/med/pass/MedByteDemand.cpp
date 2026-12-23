@@ -179,10 +179,21 @@ void inputDemand(const MedOp &Op, MedByteMask Bytes, NeedFn &&Need,
       }
       break;
     case NdOp::INT_LEFT:
-      // A left shift moves bits up only, whatever the amount.
+      // A variable left shift moves bits up only. For a known count
+      // translate the observed byte lanes back to the exact source lanes.
       if (Op.NumInputs == 2 && Word(Op.Output)) {
-        Need(Op.Inputs[0], throughHighest(Bytes));
-        Need(Op.Inputs[1], medBytesOf(Op.Inputs[1]));
+        if (Op.Inputs[0].Size == Op.Output.Size &&
+            scalarLiteral(Op.Inputs[1]) &&
+            Op.Inputs[1].ConstVal < 8u * Op.Output.Size) {
+          const unsigned Bits = static_cast<unsigned>(Op.Inputs[1].ConstVal);
+          MedByteMask Read = Bytes >> (Bits / 8);
+          if (Bits % 8)
+            Read |= Read >> 1;
+          Need(Op.Inputs[0], Read);
+        } else {
+          Need(Op.Inputs[0], throughHighest(Bytes));
+          Need(Op.Inputs[1], medBytesOf(Op.Inputs[1]));
+        }
         return;
       }
       break;
@@ -328,6 +339,34 @@ void MedByteDemand::handBack(const MedVar &Value, uint16_t Bytes) {
 bool MedByteDemand::handsBack(const MedVar &Value) const {
   const auto Found = Index.find(medValueKey(Value));
   return Found != Index.end() && Nodes[Found->second].HandedBack;
+}
+
+void MedByteDemand::settle(const MedFunc &Func, size_t Count) {
+  reserve(Count);
+  for (const auto &Call : Func.CallInfos)
+    for (const auto &Arg : Call.Args)
+      need(Arg, medBytesOf(Arg));
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      define(Phi);
+    for (const auto &Op : B.Ops) {
+      // The return instruction may still carry the full machine word
+      // even when every exit proves only its low bytes are a result.
+      if (Op.Opcode == NdOp::RETURN && Op.NumInputs == 1 &&
+          Func.DefinedReturnBytes &&
+          Func.DefinedReturnBytes < Op.Inputs[0].Size &&
+          Func.DefinedReturnBytes < kMedByteMaskBytes && Func.ReturnType &&
+          Func.ReturnType->Kind == NdTypeKind::Int &&
+          Func.ReturnType->Size == Func.DefinedReturnBytes &&
+          !Func.SourceTypeHint && Func.MultiReturn.empty()) {
+        use(Op.Inputs[0]);
+        need(Op.Inputs[0], (MedByteMask(1) << Func.DefinedReturnBytes) - 1);
+      } else {
+        define(Op);
+      }
+    }
+  }
+  settle();
 }
 
 void MedByteDemand::settle() {

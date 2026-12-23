@@ -19265,6 +19265,24 @@ The same rule applies to typed members of the linked `pv_ops` object.
 An untyped `paravirt_callee_save.func` does not establish a normal
 callback ABI. Site-specific paravirt contracts still take precedence.
 
+For a linked amd64 out-of-line paravirt wrapper, match the patch
+record to the indirect call and the exact extent of a returning
+function. The only optional prefix is a self-move that zero-extends
+EDI for a 32-bit first argument. Require the BTF definition and the
+typed slot to agree on all physical widths and the result. A numeric
+`.constprop` suffix alone is not evidence of the original ABI. Use this
+same contract for a direct call, a register-only sibling jump and an
+independently selected definition. Do not freeze the slot's value.
+While tracing the receiver through a retry loop, a parameterless
+`PAUSE` preserves the registers; still check every predecessor.
+
+On i386, `genlmsg_put` and `__nlmsg_put` take three register arguments
+and three stack words. In particular the port ID and sequence can pass
+through EDX and ECX without any local assignment. `access_remote_vm`
+passes the buffer in ECX before the length and flags on the stack.
+A selection that excludes these linked definitions must not collapse
+the argument list to the pushed suffix.
+
 A declared stack argument need not exhaust the integer register bank.
 Use the same physical word order at a call and a co-selected definition.
 For example, a SysV amd64 `ZSTD_customMem` descriptor occupies three
@@ -19391,6 +19409,16 @@ the incoming status on success; `FNSAVE; FWAIT` skips the wait only on
 fault. Source re-emission describes the allocated status register and the
 new fault and continuation labels, not a copied offset into the old image.
 This is not generic recovery for other `__ex_table` handlers.
+
+Before source emission, keep the terminal comparison guarding a
+linked Linux WARN when earlier range checks could fold it away.
+This covers a rechecked byte selector or unsigned bound, a word
+sentinel, a shifted length and the sign of a selected count. Both
+source routes consume the same two SSA operands, in the original
+order and width, and read the appropriate x86 condition code. This
+does not add a volatile read, force either branch, or turn a BUG
+into a resumable warning. Check the linked table after recompilation
+as well as the emitted C: a marker in the text alone is insufficient.
 
 Direct parent branches into a matched `.cold` partition retain the live
 frame, including branches back to its start from inside the partition.
@@ -19607,9 +19635,24 @@ prototype; unrelated slots do not declare a shared external function.
 A linked nullary C helper takes no arguments on a sibling jump. For
 example, Xen grant-table version negotiation returns void, while setup
 and resume return a 32-bit status. An empty BTF record alone is not such
-a contract for an assembly routine.
+a contract for an assembly routine. The x86 hibernation entry points
+`swsusp_arch_suspend` and `restore_image` have explicit `int(void)`
+declarations. Saving the processor context does not add C parameters.
+The jump from `restore_image` into the relocated wakeup code is a
+different boundary. Keep the indirect destination and bind the private
+state only after proving its register loads from the corresponding
+linked data slots. Both variants pass the resume address, CR3 and CR4
+features; only amd64 also passes the temporary root and page list.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
+For a separate x86 cold entry, a leading JNE can use the ZF from a
+parent's adjacent accumulator CMP and JBE. The taken unsigned bound is
+not an equality test. Rebuild the equality comparison from the entry AX
+word only for a unique edge, with no branch bypassing the CMP. Keep an
+unresolved flag when that proof is missing. In the standalone C projection
+the accumulator is an explicit continuation input: a compiler can reuse
+RAX to fetch stack parameters before even the first asm statement.
+
 An independently selected amd64 cold partition can read part or all
 of the first word at the parent's stack pointer. Require a direct branch
 with a consistent allocated frame before exposing this continuation
@@ -19679,7 +19722,7 @@ that live base and its immediate dispatch (a memory call, register call
 or matching retpoline). Do not substitute the saved frame slot's address,
 a pre-unlock value, or the method pointer for the receiver.
 
-For linked x86 calls to raw spin lock/trylock/unlock and read/write
+For linked x86 calls to raw spin lock/trylock/unlock, mutex and read/write
 semaphore helpers, the native-width lock argument must follow its stated
 data object when the image moves. A zero-sized lockdep key at the same
 address is not the lock's extent. Bind at the final call use, not by
@@ -20112,6 +20155,10 @@ preserve those registers. A verified void call with no result register
 uses a void declaration on both C routes. Its clobber can reach a return
 through a join; an intervening EAX write establishes a new result. An
 unused call result alone does not prove void.
+The amd64 CR2 read is a distinct, nullary callee-save operation. Require
+the patch record, mutable slot, native CR2-to-AX instruction and plain
+return. Keep the indirect call and pass its other live GPRs through;
+a CR3 read or a CR2 write cannot establish that contract.
 For a callee-save vCPU predicate or queued spin unlock, the thunk must
 save and restore the complete register set around the matching native
 call. Unlock consumes DI and keeps DX live across the call. AX is scratch,
@@ -20248,6 +20295,22 @@ For an untyped i386 kernel call modeled with an EDX:EAX result, a caller
 reading EAX alone and one reading both halves must agree on one integer
 declaration. The emitter collects the call widths and fixed argument
 prefix once per unit, before splitting the LLVM bodies across shards.
+A fixed integer parameter count must not change the return carrier.
+Reading EDX to *preserve* bytes while updating DL does not prove a
+second return word. Trace demand through masks, slices and constant
+shifts; keep the pair when a preserved byte is actually consumed. At a
+return, restrict demand to the proved bytes only when the integer result
+type agrees. A low view of an extracted register field must not read
+beyond the field's SSA storage, even before LLVM optimization.
+
+A nonvolatile save can feed a private i386 register argument. If a
+recovered call reads the restored word, retain its matching stack store
+and capture the original live-in in both projections. Capture adjacent
+i386 guest words in one asm with memory outputs; a C assignment between
+two separate captures can reuse a still-unread register even at O0.
+A plain dead
+restore remains a prologue detail.
+
 Explicit result fields, source signatures and floating results remain
 separate. A CPU query itself only writes one native accumulator, not a
 pair just because the operation also writes EDX.
@@ -20259,6 +20322,9 @@ fail. For a frozen field extracted after a join of aggregate calls, the
 definedness check visits every producer and its inputs under one budget.
 A plain word declaration takes a string's address through uintptr_t,
 including an address inside a pooled string or at its terminator.
+For linked x86 kernel strcmp and strncmp calls, check the original
+target, arity and read-only string rather than the disambiguated C name.
+Only the two text arguments are eligible, never the count.
 For a call in a loop, a negative immediate added to SP can establish
 the fixed frame above the call only through an exact native-width offset
 proof. This does not assume a negative allocation for a variable operand
@@ -25132,6 +25198,37 @@ Input format logic and output rewrite logic are deliberately separate:
 | PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
+
+A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
+(`coff_loader::readHybridMetadata`). The code map of its CHPE metadata says
+which ranges hold ARM64, ARM64EC and x64 code. The x64 ranges are no code of
+the image's processor (`BinaryImage::foreignHybridCodeAt`): discovery and
+both routes leave them out, and an export or entry that names one of the x64
+thunks x64 callers enter the image by is the ARM64EC code the redirection
+metadata leads that thunk to. An ARM64EC image's header says AMD64. An
+ARM64X image's header is its native view's; its x64 view's export table,
+which its dynamic value relocations name, adds the ARM64EC functions, each
+at its code and named `#` and its name where the native view exports the
+name elsewhere, as ARM64EC names its code. Its ARM64EC code calls imports
+through the auxiliary IAT, whose slots are the imports of the IAT slots they
+mirror (`BinaryImage::hybridImportSlot`); `neverd inspect` lists the code
+map, the thunks and those slots as its Hybrid Code table. An ARM64EC image's
+function records are the CHPE metadata's ExtraRFETable: its exception
+directory, the x64 view's, holds its x64 code's. ARM64EC code is read under
+the Windows ARM64 convention, which it follows but for variadic calls. It
+calls a function through a pointer by a call checker the system fills
+(`BinaryImage::HybridCallCheckers`, the slots the metadata names, or an
+ARM64EC object's externs by name): the checker gives back in x11 what to
+call for the destination x11 names and keeps the registers that pass
+arguments, so both routes read the checker's call as nothing and the call of
+x11 after it as the destination's (`removeHybridCallCheckerCalls`). An entry
+thunk calls the x9 it is entered with. A variadic call of ARM64EC code
+passes four integer registers, the floating arguments among them, and the
+rest on the stack with x4 pointing at them; NeverD reads it as Windows ARM64
+passes eight. A code map that names code for a machine of no known kind,
+ranges that overlap, or a thunk led to two places is refused, and a hybrid
+image is not rewritten. Its x64 code, the x64 view's own entry, and the
+CHPE images of 32-bit x86 are not read.
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each

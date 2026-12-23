@@ -12,28 +12,27 @@
 
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/lift/AVR/AVRLifter.h"
 #include "neverd/lift/AVR/AVRRegisters.h"
 #include "neverd/loader/BinaryImage.h"
+
+#include "llvm/ADT/SmallVector.h"
 
 namespace neverd {
 
 namespace {
 
-/// The word of RETI, which returns from an interrupt.
-constexpr uint16_t RetiWord = 0x9518;
-
-/// Whether \p Func is an interrupt handler: one of its returns is RETI,
-/// which enables interrupts where it returns, or avr-gcc names it
-/// __vector_N.
+/// Whether \p Func is an interrupt handler (avr::interruptHandler).
 bool interruptHandler(const MedFunc &Func, const BinaryImage *Image) {
+  llvm::SmallVector<uint16_t, 4> ReturnWords;
   if (Image)
     for (const MedBlock &Block : Func.Blocks)
       for (const MedOp &Op : Block.Ops)
         if (Op.Opcode == NdOp::RETURN)
-          if (const uint8_t *Word = Image->readVA(Op.Addr, 2);
-              Word && (Word[0] | Word[1] << 8) == RetiWord)
-            return true;
-  return llvm::StringRef(Func.Name).starts_with("__vector_");
+          if (const uint8_t *Word = Image->readVA(Op.Addr, 2))
+            ReturnWords.push_back(
+                static_cast<uint16_t>(Word[0] | Word[1] << 8));
+  return avr::interruptHandler(Func.Name, ReturnWords);
 }
 
 } // namespace

@@ -2809,7 +2809,7 @@ std::string LLVMCWriter::boundImportCallee(const llvm::CallBase &Call) const {
   // starts at that routine (ownRoutineOfImport).
   const auto OwnRoutineSlot = [&] {
     const Import *Imp = Img->findImportAt(*SlotVA);
-    return Imp && Imp->IATAddr == *SlotVA &&
+    return Imp && Imp->IATAddr == Img->hybridImportSlot(*SlotVA) &&
            ownRoutineOfImport(*Img, *Imp).has_value();
   };
   if (!CalledSymbol &&

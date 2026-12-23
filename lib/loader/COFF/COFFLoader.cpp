@@ -17,6 +17,7 @@
 #include "COFFObjectExterns.h"
 #include "COFFObjectView.h"
 #include "PEHeaderMapping.h"
+#include "PEHybrid.h"
 
 #include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
@@ -212,6 +213,9 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     return llvm::make_error<llvm::StringError>(
         "coff: unsupported machine 0x" + llvm::utohexstr(Obj.getMachine()),
         llvm::inconvertibleErrorCode());
+  if (llvm::Error Failure =
+          coff_loader::readHybridMetadata(Obj, Img, Obj.getImageBase()))
+    return std::move(Failure);
   if (Img.Arch == Arch::ARM) {
     Img.Mode = InstructionMode::Thumb;
     Img.ARMRequiredMode = InstructionMode::Thumb;
@@ -264,7 +268,8 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
         !Relocations || Relocations->Size == 0;
   }
   if (!IsRelocatable) {
-    Img.Entry = normalizeCodeAddress(Img.Entry, Img.Arch, Img.Mode);
+    Img.Entry = coff_loader::hybridEntry(
+        Img, normalizeCodeAddress(Img.Entry, Img.Arch, Img.Mode));
     Img.COFFRichHeader =
         decodeRichHeader(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
   }
@@ -415,6 +420,15 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
       return PlanOr.takeError();
     Externs = std::move(*PlanOr);
     coff_loader::addObjectExterns(Externs, Img.Arch, Img);
+    // An ARM64EC object calls its call checkers through externs of their
+    // names; a linked image's CHPE metadata names their slots instead.
+    if (Obj.getMachine() == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC) {
+      for (const llvm::StringRef Name : coff_loader::HybridCallCheckerNames)
+        if (const auto It = Externs.SymbolSlots.find(Name.str());
+            It != Externs.SymbolSlots.end())
+          Img.HybridCallCheckers.push_back(It->second);
+      llvm::sort(Img.HybridCallCheckers);
+    }
   }
 
   Progress.check();
@@ -1068,6 +1082,7 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   // --- Imports ---
   Progress.report("parse", 0, 1, "PE/COFF imports");
   coff_loader::parseImports(Obj, Img);
+  coff_loader::readHybridImportSlots(Obj, Img, ImageBase);
 
   if (Img.Entry &&
       (!Img.isCodeAddress(Img.Entry) || !Img.readVA(Img.Entry, 1))) {
@@ -1114,7 +1129,9 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
       bool Forwarded = false;
       if (auto Err = I->isForwarder(Forwarded))
         return std::move(Err);
-      const va_t CodeAddr = normalizeCodeAddress(RawAddr, Img.Arch, Img.Mode);
+      // An x64 thunk of a hybrid image exports the ARM64EC code it leads to.
+      const va_t CodeAddr = coff_loader::hybridEntry(
+          Img, normalizeCodeAddress(RawAddr, Img.Arch, Img.Mode));
       if (Forwarded)
         // A merged .edata section can be executable. The export names a
         // forwarder string, so entry recovery must not assign it a code ABI.
@@ -1129,6 +1146,10 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
     Exp.Addr = Addr;
     Img.Exports.push_back(std::move(Exp));
   }
+
+  if (llvm::Error Failure =
+          coff_loader::addHybridViewExports(Obj, Img, ImageBase))
+    return std::move(Failure);
 
   Progress.check();
   // --- Delay Imports ---

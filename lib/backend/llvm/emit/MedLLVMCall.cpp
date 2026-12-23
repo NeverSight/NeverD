@@ -1825,6 +1825,20 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // is declared `(i128,...)->i64`, so the double args go in
       // integer/vector registers (pow reads garbage d0/d1) and the double
       // result is read from x0 -- patched math returns wrong values.
+      // Two SUBBYTES of an i386 wide integer call are the halves of
+      // EDX:EAX, not an LLVM struct. Keep the full result at every
+      // declaration, even if this caller observes only the low word.
+      const DirectCallShape *Shape = nullptr;
+      if (CI && !CI->IsIndirect)
+        if (auto It = UnitDirectCalls->find(CI->TargetAddr);
+            It != UnitDirectCalls->end())
+          Shape = &It->second;
+      const bool IntegerPair =
+          Shape && Shape->IntegerPair && !Op.RegisterReturnFields &&
+          !Op.ScalarCallSignature && !Op.SourceCallHint && !Op.X87ArgumentInput;
+      // Fixed integer arity constrains only the parameters. Every caller
+      // must use the same return carrier, including low-word-only sites.
+      auto *IntegerRetTy = IntegerPair ? I64Ty : DefaultRetTy;
       if (!Callee && !CalleeName.empty()) {
         // The user's prototype of an import is declared from its calls.
         std::optional<libc::LibCArity> Arity;
@@ -1858,7 +1872,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           const std::vector<llvm::Type *> Parameters(
               Arity->IntArgs,
               sizeToType(getTargetRegInfo(TargetArch).PointerSize));
-          auto *FT = llvm::FunctionType::get(DefaultRetTy, Parameters, false);
+          auto *FT = llvm::FunctionType::get(IntegerRetTy, Parameters, false);
           Callee = llvm::Function::Create(
               FT, llvm::GlobalValue::ExternalLinkage, CalleeName, Mod);
           Callee->setCallingConv(llvm::CallingConv::C);
@@ -1923,18 +1937,6 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // variadic: a declaration from this call's would cut a longer call's.
       auto undescribedCalleeType = [&](bool VarArg) {
         std::vector<llvm::Type *> Fixed = ArgTypes;
-        // Two SUBBYTES of an i386 wide integer call are the halves of
-        // EDX:EAX, not an LLVM struct. Keep the full result at every
-        // declaration, even if this caller observes only the low word.
-        const DirectCallShape *Shape = nullptr;
-        if (CI && !CI->IsIndirect)
-          if (auto It = UnitDirectCalls->find(CI->TargetAddr);
-              It != UnitDirectCalls->end())
-            Shape = &It->second;
-        const bool IntegerPair = Shape && Shape->IntegerPair &&
-                                 !Op.RegisterReturnFields &&
-                                 !Op.ScalarCallSignature &&
-                                 !Op.SourceCallHint && !Op.X87ArgumentInput;
         // A bound register list describes this occurrence. When the
         // same external entry has more than one verified shape (e.g. a
         // static-call trampoline), only their common prefix is fixed.
@@ -1945,8 +1947,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           VarArg = true;
           Fixed.resize(std::min(Fixed.size(), Shape->Minimum));
         }
-        return llvm::FunctionType::get(IntegerPair ? I64Ty : DefaultRetTy,
-                                       Fixed, VarArg);
+        return llvm::FunctionType::get(IntegerRetTy, Fixed, VarArg);
       };
       if (!Callee && !CalleeName.empty()) {
         bool UseVarArg = !Op.IntegerCallSignature &&
@@ -2582,7 +2583,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           It != EffectiveImportStorageSlots.end() && It->second.Addend == 0)
         Routine = It->second.Name;
       else if (const Import *Imp = Img ? Img->findImportAt(Slot) : nullptr;
-               Imp && Imp->IATAddr == Slot)
+               Imp && Imp->IATAddr == Img->hybridImportSlot(Slot))
         Routine = Imp->Name;
     }
     if (Routine.empty() && KnownTarget) {

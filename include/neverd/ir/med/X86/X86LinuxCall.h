@@ -30,6 +30,12 @@ struct LowBlock;
 struct X86LinuxCalls;
 struct NdVar;
 
+/// Private register inputs to the relocated x86 wakeup routine. The
+/// destination remains the actual pointer loaded at run time.
+std::optional<FixedIntegerCallArguments>
+x86LinuxRestoreTransfer(const BinaryImage &Image, const LowFunc &Func,
+                        const LowBlock &Block, size_t Index, size_t &Work);
+
 /// Dispatch register of a verified direct call to an x86 kernel thunk.
 std::optional<uint64_t> x86LinuxDispatchRegister(const BinaryImage &Image,
                                                  const MedOp &Call);
@@ -124,7 +130,8 @@ struct X86LinuxCalls {
       VcpuPreempted,
       SpinUnlock,
       Void,
-      VoidDI
+      VoidDI,
+      ReadCR2
     };
     Contract ABI;
 
@@ -141,7 +148,7 @@ struct X86LinuxCalls {
     bool calleeSave() const {
       return ABI == Contract::CalleeSaveVoid || ABI == Contract::Flags ||
              ABI == Contract::PageWord || ABI == Contract::VcpuPreempted ||
-             ABI == Contract::SpinUnlock;
+             ABI == Contract::SpinUnlock || ABI == Contract::ReadCR2;
     }
   };
   llvm::DenseMap<va_t, Paravirt> ParavirtSites;
@@ -177,6 +184,11 @@ struct X86LinuxCalls {
   std::shared_ptr<CallbackIndex> Callbacks;
   std::optional<X86LinuxCall> slotCallback(const BinaryImage &Image,
                                            va_t Slot) const;
+  // Only the address pair is indexed eagerly. The two BTF prototypes
+  // are checked on demand, with the same index as indirect calls.
+  llvm::DenseMap<va_t, va_t> ParavirtWrappers;
+  std::optional<X86LinuxCall> paravirtWrapper(const BinaryImage &Image,
+                                              va_t Entry) const;
   // Local to one walk of one immutable LowFunc. Bits certify only that
   // a complete block passes that register through unchanged.
   using UnchangedGPRs = llvm::DenseMap<const LowBlock *, uint32_t>;
@@ -218,8 +230,8 @@ TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
 /// Direct-only x86 Linux source projections can keep the exact operands
 /// in the operation without a separate MedCallInfo.
-void bindX86LinuxDirectLocks(const BinaryImage &Image,
-                             llvm::MutableArrayRef<MedFunc> Functions);
+void bindX86LinuxDirectOperands(const BinaryImage &Image,
+                                llvm::MutableArrayRef<MedFunc> Functions);
 
 /// Publish proved pointer arguments and void results after final ABI recovery.
 void bindX86LinuxCallContracts(const BinaryImage &Image,
@@ -230,8 +242,9 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
 /// retain every implicit input. The original native effect stays in the IR.
 void bindX86LinuxExchanges(const BinaryImage &Image, MedFunc &Func);
 
-/// Preserve repeated guard reads and discarded post-write readbacks.
-void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch);
+/// Preserve repeated guard reads, post-write readbacks and linked
+/// warning checks whose predicates can fold away during source emission.
+void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch);
 
 /// After binding actual call operands, the unread high bytes of a
 /// byte or word merge no longer require the previous whole register.

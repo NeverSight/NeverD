@@ -26,6 +26,7 @@
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 
 #include <optional>
@@ -122,6 +123,20 @@ bool fuseAVRRuns(ExploredFunction &Function, const FunctionGraph &Graph,
   return true;
 }
 
+bool keepsAVRConvention(const ExploredFunction &Function, llvm::StringRef Name,
+                        const BinaryImage &Image, std::string &Why) {
+  llvm::SmallVector<uint16_t, 4> ReturnWords;
+  for (const ExploredInstruction &Insn : Function.Instructions)
+    if (Insn.Leaves == Transfer::Return)
+      if (const uint8_t *Word = Image.readVA(Insn.Address, 2))
+        ReturnWords.push_back(static_cast<uint16_t>(Word[0] | Word[1] << 8));
+  if (!avr::interruptHandler(Name, ReturnWords))
+    return true;
+  Why = "it is an interrupt handler, which keeps every register of the "
+        "code it interrupts";
+  return false;
+}
+
 } // namespace
 
 RegisterModel neverd::fast::avrRegisterModel(const BinaryImage &Image) {
@@ -135,14 +150,32 @@ RegisterModel neverd::fast::avrRegisterModel(const BinaryImage &Image) {
   Model.Ranges.push_back({avr::reg::RAMPZ, avr::reg::FlagsEnd,
                           PairCells + (avr::reg::RAMPZ - avr::reg::SP) / 4, 1});
   Model.bindConvention();
-  // avr-gcc's convention keeps r1 zero; an interrupt handler clears it
-  // itself before it reads it.
+  // avr-gcc's convention keeps r1 zero where a function starts; the route
+  // leaves out interrupt handlers, which start with whatever r1 held.
   uint32_t Cell = 0;
   unsigned Within = 0;
   if (Model.locate(avr::reg::r(1), Cell, Within))
     Model.EntryBytes.push_back({Cell, static_cast<uint8_t>(Within), 0});
+  // avr-gcc saves r8-r17, which also carry arguments, by pushing their
+  // bytes: a push nothing reads back but to put the register back is no
+  // read of the argument.
+  Model.PushesUnreadArguments = true;
+  // An 8-bit variable in one byte of a pair keeps the other byte.
+  Model.WritesArgumentBytes = true;
+  // The stack lies in the data space, which 16-bit pointers reach.
+  Model.StackWindowBase = avr::reg::DataSpace;
+  Model.StackWindowBytes = 2;
+  Model.KeepsConvention = keepsAVRConvention;
   Model.FuseRuns = fuseAVRRuns;
-  if (Image.abiFormat() == BinaryFormat::ELF)
+  // Arguments on the stack lie two bytes each, as wide as a pair, above
+  // the address the call returns to: three bytes on the cores with a
+  // 22-bit program counter, as GCC lays them out there too.
+  Model.StackWordBytes = 2;
+  if (Image.abiFormat() == BinaryFormat::ELF) {
     Model.listStackArgumentsByLayout();
+    if (Image.AVR)
+      Model.StackArgumentsAtEntry =
+          Model.StackArgumentsFrom + Image.AVR->returnAddressBytes();
+  }
   return Model;
 }

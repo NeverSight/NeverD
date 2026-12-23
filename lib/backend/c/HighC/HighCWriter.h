@@ -2354,6 +2354,8 @@ public:
       &OwnedDataSymbolBindings;
   std::set<va_t> UsedDataBindings;
   std::map<std::string, std::string> ExternalDataNames;
+  // A linker label in .text is an address, not a copy of the instructions.
+  std::map<va_t, std::string> TextLabels;
   std::optional<std::string> dataSymbolAddress(va_t Slot) const;
   /// The address \p Load prints as when it reads whole a read-only slot that
   /// a data symbol binds, as an integer conversion of the symbol's address.

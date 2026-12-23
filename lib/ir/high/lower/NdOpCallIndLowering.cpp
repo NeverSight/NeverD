@@ -96,8 +96,10 @@ static bool tryResolveLoadedSlot(va_t Slot,
         Image->collectImportStorageSlot(Slot);
     if (Storage.Conflicts.count(Slot))
       return false;
+    // A slot of a hybrid image's auxiliary IAT is the IAT slot it mirrors.
     const Import *Imp = Image->findImportAt(Slot);
-    const bool DirectorySlot = Imp && Imp->IATAddr == Slot;
+    const bool DirectorySlot =
+        Imp && Imp->IATAddr == Image->hybridImportSlot(Slot);
     std::string Name = DirectorySlot ? Imp->Name : std::string();
     // An import directory entry can carry no name (API-set and delay-load
     // imports often do); the symbol for its slot names the import. The linker

@@ -236,10 +236,29 @@ struct RegisterModel {
   }
 
   /// Compilers store an argument register they have no use for in the
-  /// frame, to keep the stack aligned or to make room there. A store of an
-  /// argument as it was passed, into a slot of the frame nothing reads, is
-  /// then no read of the argument, and is not written.
+  /// frame, to keep the stack aligned or to make room there, or to save it
+  /// where the convention also keeps it across calls, as the AVR's r8-r17.
+  /// A store of an argument as it was passed, or of bytes of it, into a
+  /// slot of the frame nothing reads, is then no read of the argument, and
+  /// is not written.
   bool PushesUnreadArguments = false;
+  /// Code writes bytes of the registers that carry arguments one at a time,
+  /// as the AVR's do a register pair's: a write of some of a cell's bytes
+  /// keeps the others, and a cell whose incoming bytes nothing reads is no
+  /// argument (FunctionFlow::undemandedArguments).
+  bool WritesArgumentBytes = false;
+  /// Where the stack lies in a window of the address space that pointers
+  /// narrower than an address reach: the AVR's 16-bit data pointers reach
+  /// its data space, at 0x800000 in the image. A frame address cut to such
+  /// a pointer and moved back into the window is the frame address. No
+  /// window where StackWindowBytes is zero.
+  uint64_t StackWindowBase = 0;
+  unsigned StackWindowBytes = 0;
+  /// The slots ARM64EC code calls its call checkers through, sorted
+  /// (BinaryImage::HybridCallCheckers): a call through one is nothing to
+  /// the route, as the checker gives back in x11 what to call for the
+  /// destination x11 names and keeps the registers that pass arguments.
+  std::vector<va_t> CallCheckers;
   /// The caller keeps room on its stack for the arguments it passes in
   /// registers, and a function with a variable argument list puts them
   /// there: such a function has no save area in a frame of its own.
@@ -293,12 +312,24 @@ struct RegisterModel {
   /// result cell then holds its low half and IntegerResultHigh its high
   /// half; a big-endian machine returns them the other way round.
   bool LittleEndian = true;
+  /// Whether the convention returns the high half of a value of two
+  /// registers in the integer result cell whatever the byte order, as the
+  /// AVR returns a 32-bit value in r25:r24 above r23:r22
+  /// (TargetRegInfo::IntegerReturnPairHighFirst).
+  bool ResultHighHalfFirst = false;
+  /// Whether the integer result cell holds the low half of a value of two
+  /// registers.
+  bool resultCellHoldsLowHalf() const {
+    return LittleEndian && !ResultHighHalfFirst;
+  }
   /// Whether a function may return one value in the integer result cell
-  /// and IntegerResultHigh together: a value of 64 bits where registers
-  /// have four bytes.
+  /// and IntegerResultHigh together: a value twice as wide as registers of
+  /// four bytes, or of two as the AVR's pairs.
   bool returnsPairs() const {
-    return IntegerResult != UINT32_MAX && IntegerResultHigh != UINT32_MAX &&
-           cellBytes(IntegerResult) == 4 && cellBytes(IntegerResultHigh) == 4;
+    if (IntegerResult == UINT32_MAX || IntegerResultHigh == UINT32_MAX)
+      return false;
+    const unsigned Width = cellBytes(IntegerResult);
+    return (Width == 4 || Width == 2) && cellBytes(IntegerResultHigh) == Width;
   }
   /// A run of the register file the route does not follow, with what it
   /// holds; empty when it follows all of it. On x86 the x87 register
@@ -403,6 +434,13 @@ struct RegisterModel {
     uint8_t Bits;
   };
   llvm::SmallVector<EntryByte, 1> EntryBytes;
+  /// False, with \p Why, for a function named \p Name (empty where it has
+  /// none) that does not keep the convention the route reads functions
+  /// by, as an AVR interrupt handler keeps every register of the code it
+  /// interrupts: called with each round's graph.
+  bool (*KeepsConvention)(const ExploredFunction &Function,
+                          llvm::StringRef Name, const BinaryImage &Image,
+                          std::string &Why) = nullptr;
   /// Lifts again as one operation the instructions of a block of \p Graph
   /// that are one operation on the machine's register pairs, as the AVR's
   /// byte instructions are: called with each round's graph before the
@@ -475,6 +513,13 @@ struct RegisterModel {
   bool ListsStackArguments = false;
   unsigned StackArgumentsFrom = 0;
   unsigned StackArgumentsAtEntry = 0;
+  /// How wide each such word is where that is not as wide as an address:
+  /// the AVR passes its arguments on the stack two bytes each, as wide as
+  /// its register pairs, below addresses of four.
+  unsigned StackWordBytes = 0;
+  unsigned stackWord() const {
+    return StackWordBytes ? StackWordBytes : AddressBytes;
+  }
   /// A floating argument past the floating argument registers goes where
   /// an integer would, in the next integer register while one is left and
   /// only then on the stack, as RISC-V's convention passes it.

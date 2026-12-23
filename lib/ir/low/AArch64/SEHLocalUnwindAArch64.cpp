@@ -583,7 +583,7 @@ const Import *aarch64VeneerImport(const BinaryImage &Image, va_t Address) {
       ((*W)[2] & 0xfffffc1fu) != 0xd61f0000u || (((*W)[2] >> 5) & 0x1f) != Reg)
     return nullptr;
   for (const Import &Imported : Image.Imports)
-    if (Imported.IATAddr == *Slot)
+    if (Imported.IATAddr == Image.hybridImportSlot(*Slot))
       return &Imported;
   return nullptr;
 }

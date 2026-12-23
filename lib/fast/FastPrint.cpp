@@ -6001,6 +6001,8 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
     /// does, as a path that leaves early saves the register again.
     uint32_t Cell = UINT32_MAX;
     bool Several = false;
+    /// It saves bytes of the cell, not all of it.
+    bool Piece = false;
   };
   llvm::DenseMap<int64_t, SaveSlot> Slot;
   // The stores of a register's value where a path from the start may have
@@ -6110,6 +6112,18 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
         // What a call must give back as it found it, and where a call
         // left the address it returns to; and, where frames are linked,
         // the stack pointer the function started with.
+        // Bytes of a preserved register's incoming value, as the AVR
+        // pushes a register pair's bytes one at a time.
+        uint32_t PieceOf = UINT32_MAX;
+        if (Stored.Kind == ValueKind::Operation &&
+            Stored.Opcode == NdOp::SUBBYTES && Values.isConstant(Stored.B))
+          if (const ValueNode &Of = Values.node(Stored.A);
+              Of.Kind == ValueKind::Entry && Of.B == Id &&
+              Values.constantBits(Stored.B) + S.Size <=
+                  Registers.cellBytes(Of.A) &&
+              Of.A != Registers.StackPointer && Registers.CallPreserved[Of.A] &&
+              !Flow->writtenOnEntry(Id, Of.A))
+            PieceOf = Of.A;
         const bool Incoming =
             (Stored.Kind == ValueKind::Entry && (Stored.B == Id || FromPad) &&
              S.Size == Registers.cellBytes(Stored.A) &&
@@ -6117,6 +6131,7 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
              (Registers.CallPreserved[Stored.A] ||
               Stored.A == Registers.LinkRegister) &&
              !Flow->writtenOnEntry(Stored.B, Stored.A)) ||
+            PieceOf != UINT32_MAX ||
             (Registers.LinksFrames && Stored.Kind == ValueKind::Stack &&
              Values.stackOffset(S.B) == 0 &&
              S.Size == Registers.AddressBytes) ||
@@ -6133,15 +6148,20 @@ void FunctionPrinter::findSaves(FunctionFlow &Fl) {
         if (Again)
           Resaves.push_back({I, Id, Stored.A, Values.stackOffset(S.A)});
         const uint32_t Saved =
-            (Incoming || Again) && Stored.Kind == ValueKind::Entry ? Stored.A
-                                                                   : UINT32_MAX;
+            PieceOf != UINT32_MAX ? PieceOf
+            : (Incoming || Again) && Stored.Kind == ValueKind::Entry
+                ? Stored.A
+                : UINT32_MAX;
         const auto [Known, New] = Slot.try_emplace(
             Values.stackOffset(S.A),
-            SaveSlot{Incoming || Again ? I : NoStatement, S.Size, Saved});
+            SaveSlot{Incoming || Again ? I : NoStatement, S.Size, Saved, false,
+                     PieceOf != UINT32_MAX});
         if (!New) {
+          // A slot two stores save bytes of a register to is no save.
           SaveSlot &Save = Known->second;
           if (Saved != UINT32_MAX && Save.Statement != NoStatement &&
-              Save.Cell == Saved && Save.Size == S.Size)
+              Save.Cell == Saved && Save.Size == S.Size && !Save.Piece &&
+              PieceOf == UINT32_MAX)
             Save.Several = true;
           else
             Save.Statement = NoStatement;
@@ -7518,7 +7538,7 @@ void FunctionPrinter::print(const ExploredFunction &F, const FunctionGraph &G,
   // to.
   if (const CalleeFacts *Known =
           Fl.facts() ? Fl.facts()->find(F.Entry, false) : nullptr) {
-    const unsigned Word = Registers.AddressBytes;
+    const unsigned Word = Registers.stackWord();
     for (unsigned K = 0; K < Known->Arguments.Stack; ++K) {
       // A word it does not take is no parameter.
       if (stackWordSkipped(Known->Arguments, K))

@@ -436,10 +436,31 @@ void applyUnwindCodes(ExceptionFunction &EF, bool IsAArch64,
   }
 }
 
+/// Where the function records of \p Img's code lie: its exception
+/// directory, but in an ARM64EC image, whose header is its x64 view's: its
+/// exception directory holds its x64 code's records, and the CHPE
+/// metadata's ExtraRFETable those of its ARM64EC code, which NeverD reads.
+std::optional<data_directory> functionRecordTable(const COFFObjectFile &Obj,
+                                                  const BinaryImage &Img) {
+  if (Img.HybridMachine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC) {
+    const chpe_metadata *Metadata = Obj.getCHPEMetadata();
+    if (!Metadata)
+      return std::nullopt;
+    data_directory Extra;
+    Extra.RelativeVirtualAddress = Metadata->ExtraRFETable;
+    Extra.Size = Metadata->ExtraRFETableSize;
+    return Extra;
+  }
+  if (const data_directory *ExcDir =
+          Obj.getDataDirectory(llvm::COFF::EXCEPTION_TABLE))
+    return *ExcDir;
+  return std::nullopt;
+}
+
 void parseARMExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
                         uint64_t ImageBase) {
-  const data_directory *ExcDir =
-      Obj.getDataDirectory(llvm::COFF::EXCEPTION_TABLE);
+  const std::optional<data_directory> Table = functionRecordTable(Obj, Img);
+  const data_directory *ExcDir = Table ? &*Table : nullptr;
   if (!ExcDir || ExcDir->RelativeVirtualAddress == 0 || ExcDir->Size == 0)
     return;
 
@@ -1015,10 +1036,10 @@ void parseExceptions(const COFFObjectFile &Obj, BinaryImage &Img,
   Img.ExceptionMetadata = ExceptionInfo{};
   // Establish the directory owner before aggregating localized frame faults.
   Img.ExceptionMetadata.captureUnstructuredParseContributions();
-  if (const data_directory *ExcDir =
-          Obj.getDataDirectory(llvm::COFF::EXCEPTION_TABLE)) {
-    Img.ExceptionMetadata.DirectoryRVA = ExcDir->RelativeVirtualAddress;
-    Img.ExceptionMetadata.DirectorySize = ExcDir->Size;
+  if (const std::optional<data_directory> Table =
+          functionRecordTable(Obj, Img)) {
+    Img.ExceptionMetadata.DirectoryRVA = Table->RelativeVirtualAddress;
+    Img.ExceptionMetadata.DirectorySize = Table->Size;
   }
   if (Img.Arch == Arch::X64)
     parseX64Exceptions(Obj, Img, ImageBase);

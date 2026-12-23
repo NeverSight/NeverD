@@ -276,6 +276,13 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
     if (Kind == NoAddressKind)
       return NoValue;
   }
+  // Two numbers side by side, the first the high one, are one number.
+  if (Opcode == NdOp::CONCAT && B != NoValue) {
+    const unsigned LowBits = Nodes[B].Size * 8;
+    return constant((LowBits >= 64 ? 0 : constantBits(A) << LowBits) |
+                        constantBits(B),
+                    Size);
+  }
   LowOp Op;
   Op.Opcode = Opcode;
   Op.Output = NdVar::tmp(0, static_cast<uint16_t>(Size));
@@ -290,6 +297,41 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
   if (!Result)
     return NoValue;
   return constant(*Result, Size, Kind);
+}
+
+Value ValueGraph::intoStackWindow(const ValueNode &N, unsigned Size,
+                                  uint64_t Added) {
+  // A frame address cut to a pointer's width.
+  const auto Cut = [&](const ValueNode &M) -> Value {
+    if (M.Kind != ValueKind::Operation || M.Opcode != NdOp::SUBBYTES ||
+        M.Size != StackWindowBytes || constantBits(M.B) != 0)
+      return NoValue;
+    return Nodes[M.A].Kind == ValueKind::Stack ? M.A : NoValue;
+  };
+  // Cut, then moved: the cut of the frame address moved as far, as the low
+  // bytes of a sum are those of the sum of the low bytes.
+  if (Size == StackWindowBytes) {
+    const Value Frame = Cut(N);
+    if (Frame == NoValue || Size >= 8)
+      return NoValue;
+    const unsigned Shift = 64 - Size * 8;
+    const int64_t By = static_cast<int64_t>(Added << Shift) >> Shift;
+    return bytes(
+        stack(stackOffset(Frame) + By, Nodes[Frame].Size, Nodes[Frame].C), 0,
+        StackWindowBytes);
+  }
+  // Cut, widened again and moved back into the window: the frame address,
+  // as the stack lies within the window.
+  if (N.Kind != ValueKind::Operation || N.Opcode != NdOp::INT_ZEXT ||
+      Size != AddressBytes || N.Size != Size)
+    return NoValue;
+  const Value Frame = Cut(Nodes[N.A]);
+  if (Frame == NoValue || Nodes[Frame].Size != Size ||
+      Added < StackWindowBase ||
+      Added - StackWindowBase >= (uint64_t(1) << (8 * StackWindowBytes)))
+    return NoValue;
+  return stack(stackOffset(Frame) + int64_t(Added - StackWindowBase), Size,
+               Nodes[Frame].C);
 }
 
 bool ValueGraph::asDifference(Value V, Value &Left, Value &Right) {
@@ -476,6 +518,8 @@ Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
 Value ValueGraph::joined(Value High, Value Low) {
   const unsigned LowSize = Nodes[Low].Size;
   const unsigned Size = LowSize + Nodes[High].Size;
+  if (const Value V = folded(NdOp::CONCAT, Size, High, Low))
+    return V;
   // The two halves of one value, in place, are that value.
   const ValueNode H = Nodes[High], L = Nodes[Low];
   if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::SUBBYTES &&
@@ -919,6 +963,9 @@ Value ValueGraph::simplify(NdOp Opcode, unsigned Size, Value A, Value B,
       const ValueNode N = Nodes[A];
       if (N.Kind == ValueKind::Stack && Size == N.Size)
         return stack(stackOffset(A) + signedConstant(B), Size, N.C);
+      if (StackWindowBytes)
+        if (const Value Frame = intoStackWindow(N, Size, *KB); Frame != NoValue)
+          return Frame;
       if (N.Kind == ValueKind::Operation && N.Opcode == NdOp::INT_ADD &&
           isConstant(N.B) && Size <= 8)
         if (const uint8_t Kind = addressSum(Nodes[N.B].Aux, Nodes[B].Aux);

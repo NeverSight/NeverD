@@ -163,6 +163,14 @@ public:
   void setAddressBytes(unsigned Bytes) { AddressBytes = Bytes; }
   /// Whether the machine keeps the low byte of a value first in memory.
   void setLittleEndian(bool Little) { LittleEndian = Little; }
+  /// Where the stack lies in a window of the address space that pointers
+  /// narrower than an address reach, \p Bytes wide from \p Base, as the
+  /// AVR's data space at 0x800000 does (RegisterModel::StackWindowBase);
+  /// none where \p Bytes is zero.
+  void setStackWindow(uint64_t Base, unsigned Bytes) {
+    StackWindowBase = Base;
+    StackWindowBytes = Bytes;
+  }
 
   /// A constant of at most eight bytes read as a signed number of its own
   /// width.
@@ -237,10 +245,17 @@ private:
   /// \p Holds says, and \p Cond itself that truth value, through at most
   /// \p Budget operations.
   Value assumed(Value V, Value Cond, bool Holds, unsigned &Budget);
+  /// \p N, made of a frame address cut to a pointer's width, moved by
+  /// \p Added, as a value of \p Size bytes: the frame address it is where
+  /// the stack lies in a window pointers that narrow reach
+  /// (setStackWindow()), or NoValue.
+  Value intoStackWindow(const ValueNode &N, unsigned Size, uint64_t Added);
   void rebuildIndex(size_t Slots);
 
   unsigned AddressBytes = 8;
   bool LittleEndian = true;
+  uint64_t StackWindowBase = 0;
+  unsigned StackWindowBytes = 0;
   /// assumed() is rewriting: a choice it makes is not rewritten again.
   bool Assuming = false;
   /// A general lookup or a rebuild includes every earlier first read.

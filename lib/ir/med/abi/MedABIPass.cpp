@@ -35,6 +35,7 @@
 #include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedGoResults.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnArguments.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -6676,6 +6677,9 @@ void recoverCallAbi(
           CI.OpIdx += Delta;
     }
   }
+
+  if (KernelRegparm)
+    retainI386RegisterArgumentSaves(Func);
 
   // Surface tail-call-forwarded incoming stack arguments as parameters so the
   // function receives them and forwards them on.  Each slot index is the

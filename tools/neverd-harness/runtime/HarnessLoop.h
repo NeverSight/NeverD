@@ -196,6 +196,17 @@ signals:
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
+  static constexpr auto kTaskInProgress =
+      "Task in progress; continue from the checkpoint.";
+  static QString stateHash(const QJsonObject &state);
+  static bool publicAnswer(const QJsonObject &reply, const QString &answer,
+                           bool deepSeekChat);
+  static bool publicPair(const QJsonObject &group, const QString &answer,
+                         bool deepSeekChat);
+  static qsizetype appendRequestTimeline(QJsonArray &messages,
+                                         const QJsonArray &groups,
+                                         qsizetype first,
+                                         qsizetype pairedFrom = 0);
   void startTurn();
   struct TurnProfile {
     ModelProfile Request;
@@ -222,7 +233,7 @@ private:
     return SerialReadTrial && LocalRead && LocalRead->ready();
   }
   bool acceptReadAnswer(ModelTurn &turn);
-  bool startReadJudge(ModelTurn &turn);
+  bool startReadJudge(ModelTurn &turn, const char *initialForm);
   bool finishReadJudge(ModelTurn &turn, ReadCheck::Comparison &comparison);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
@@ -340,7 +351,7 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
-  bool ReadSemantic = false;
+  bool ReadSemantic = false, ReadCandidate = false;
   struct ReadJudgment {
     ModelTurn Draft;
     ReadCheck::Witness Witness;

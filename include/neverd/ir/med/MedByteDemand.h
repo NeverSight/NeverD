@@ -131,6 +131,9 @@ public:
   /// Reads whole each value nothing reads that something unseen may, then
   /// carries every need back to the values it rests on.
   void settle();
+  /// Define a whole function, including recovered call arguments, and
+  /// settle its demand. Count is the number of operations and PHIs.
+  void settle(const MedFunc &Func, size_t Count);
   /// The bytes of \p Value that reach an observation (after settle).
   MedByteMask bytesRead(const MedVar &Value) const;
   /// Whether something depends on a byte of \p Value (after settle).

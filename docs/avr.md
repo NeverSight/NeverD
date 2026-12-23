@@ -81,8 +81,20 @@ Both routes read a register pair's byte instructions as one 16-bit
 operation where nothing enters between them, from the same lifting
 (`avr::liftRun`): the default route once the CFG builder's blocks are final,
 the fast route with each round's graph, where a jump a later round finds
-into such a pair leaves the function out and says why. The fast route takes
-r1 as zero where a function starts and reads the pairs as two-byte cells.
+into such a pair leaves the function out and says why. Both take an
+interrupt handler by the same test (`avr::interruptHandler`): the default
+route writes it keeping every register, and the fast route leaves it out
+and says so.
+
+The fast route reads the pairs as two-byte cells and takes r1 as zero where
+a function starts. It returns a 32-bit value in r25:r24 above r23:r22 where
+a caller reads r23:r22 after the call. A push of r8–r17, which carry
+arguments and which a function keeps for its caller, is no read of an
+argument where nothing reads it back but the pop that puts the register
+back; nor is a write of one byte of a pair that keeps the other, unread. It
+reads the low 16 bits of a frame address, moved back into the data space,
+as the frame address, so that Y names the frame. Arguments on the stack lie
+two bytes each above the two or three bytes of the return address.
 
 ## Limits
 
@@ -100,6 +112,12 @@ r1 as zero where a function starts and reads the pairs as two-byte cells.
 - The LLVM C route (`--llvm`) refuses a function that reaches memory through
   such a pointer or an I/O register's address, which it cannot yet place;
   the default C route and `neverd lift` write it.
+- Both routes place stack arguments as GCC does. Clang's code for the cores
+  with a 22-bit program counter reads them one byte lower; its functions
+  then read slots beside the parameters their headings name.
+- The fast route names no stack argument of a function that takes the
+  address of one, as a variadic function's `va_list` does: its C reads them
+  as slots of the frame its caller passed.
 
 ## Tests
 
@@ -110,7 +128,9 @@ manual's equations, the pair operations against their instructions lifted
 alone, the stack frame, stack arguments, 32-bit results and interrupt
 handlers, and writes functions of linked AVR executables as C.
 `FastAVRTests.cpp`, in `NeverDFastDecompileTests`, covers the fast route:
-a pair's addition, a comparison against r1 and a pair's loads.
+a pair's addition, a comparison against r1, a pair's loads, a 32-bit
+result, an interrupt handler left out, a comparison of pairs before a
+branch, registers saved a byte at a time, and an argument read through Y.
 
 ```sh
 python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests --parallel 4

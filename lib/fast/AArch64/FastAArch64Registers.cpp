@@ -68,5 +68,7 @@ RegisterModel neverd::fast::aarch64RegisterModel(const BinaryImage &Image) {
   unsigned Within = 0;
   if (Model.locate(a64reg::X0 + 8, Second, Within))
     Model.IntegerResultHigh = Second;
+  // ARM64EC code calls its call checkers through these slots.
+  Model.CallCheckers = Image.HybridCallCheckers;
   return Model;
 }

@@ -16069,6 +16069,112 @@
       }
     },
     {
+      "id": "analysis.pe-hybrid",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "ARM64EC images, whose header says AMD64, and ARM64X images, which hold a native ARM64 view and an x64 one: their ARM64 and ARM64EC code read as AArch64 code by the CHPE code map, their x64 code left out",
+        "Exports and entries that name an x64 thunk, at the ARM64EC code the redirection metadata leads it to; an ARM64X image's x64-view exports beside its native ones",
+        "Calls through the auxiliary IAT, by the import of the IAT slot each of its slots mirrors",
+    "The function records of an ARM64EC image's ARM64EC code, from the CHPE metadata's ExtraRFETable",
+    "Calls through ARM64EC's call checkers, read as the call of the destination x11 names"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "x64 code in a hybrid image, the CHPE images of 32-bit x86 and the auxiliary IAT of delay-loaded imports are not read. ARM64EC code is read under the Windows ARM64 convention: a variadic call, which ARM64EC passes in four integer registers and on the stack through x4, is read as Windows ARM64 passes eight, and an entry thunk calls the x9 it is entered with.",
+        "A hybrid image is not rewritten: its code map and dynamic value relocations would have to follow the code.",
+        "A code map that names code for a machine of no known kind, ranges that overlap, or a thunk led to two places does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.AnARM64ECImageIsAArch64CodeWithoutItsX64Code",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.AnARM64XImageExportsTheFunctionsOfBothViews",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.ACodeMapOfNoKnownMachineIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.ACallThroughTheAuxiliaryIATIsACallOfTheImport",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.AnARM64ECImagesFunctionRecordsAreItsExtraTable",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.TheCallCheckersSlotsAreRecorded",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDFastDecompileTests",
+        "source": "unittests/fast/FastHybridTests.cpp",
+        "filter": "FastHybrid.ACallThroughTheCallCheckerIsACallOfThePointer",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.xbox-disc",
       "kind": "analysis",
       "status": "experimental",
@@ -26461,10 +26567,13 @@
         "Linked MIPS ELF images in either byte order, including n32 and classic MIPS III o32 with wide registers",
         "Linked 32-bit and 64-bit PowerPC ELF images in either byte order",
         "Linked 32-bit and 64-bit RISC-V ELF images",
+        "Linked 32-bit and 64-bit SPARC ELF images and Xtensa ELF images under the windowed or CALL0 ABI",
+        "Linked AVR ELF images of the classic and enhanced cores, a register pair's byte instructions read as one 16-bit operation",
         "EVM bytecode with the selected fork and Solana SBF programs"
       ],
       "docs": [
         "docs/architecture.md",
+        "docs/avr.md",
         "docs/gui.md",
         "docs/testing.md"
       ],
@@ -26919,6 +27028,61 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastRISCVTests.cpp",
           "filter": "FastRISCV.AcceptsTheRegisterModelOfTheLoadedImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.APairsBytesInTurnAreOneAddition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AThirtyTwoBitResultIsBothPairs",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AnInterruptHandlerIsLeftOutWithItsReason",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.ARegisterSavedAByteAtATimeIsNoArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AFramePointersReadIsAStackArgument",
           "platforms": [
             "darwin",
             "linux",

@@ -107,6 +107,7 @@ BlockEvaluator::BlockEvaluator(const RegisterModel &Registers,
   EntryFacts.resize(Registers.CellCount);
   Values.setAddressBytes(Registers.AddressBytes);
   Values.setLittleEndian(Registers.LittleEndian);
+  Values.setStackWindow(Registers.StackWindowBase, Registers.StackWindowBytes);
   uint8_t Position = 0;
   for (uint32_t Cell : Registers.IntegerArguments)
     ArgumentPosition[Cell] = ++Position;
@@ -297,9 +298,9 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE void BlockEvaluator::settle(uint32_t Cell) {
         Body->Statements[By].Size == 2 * Width) {
       // A half of the one value of two registers the call returned: the
       // integer result cell holds the low half where the machine keeps the
-      // low byte first.
-      const bool Low =
-          (Cell == Registers.IntegerResult) == Registers.LittleEndian;
+      // low byte first and its convention puts no high half there.
+      const bool Low = (Cell == Registers.IntegerResult) ==
+                       Registers.resultCellHoldsLowHalf();
       S.V =
           Values.bytes(Values.result(By, 0, 2 * Width), Low ? 0 : Width, Width);
     } else if (Cell == Registers.IntegerResult) {
@@ -956,7 +957,7 @@ std::optional<double> BlockEvaluator::positiveBound(Value K) const {
 uint32_t BlockEvaluator::incomingWords(int64_t Offset, unsigned Size) const {
   if (!Registers.ListsStackArguments || Size == 0)
     return 0;
-  const int64_t Word = Registers.AddressBytes;
+  const int64_t Word = Registers.stackWord();
   // A word past the last a call lists is none.
   const int64_t First = Registers.StackArgumentsAtEntry;
   const int64_t Last = First + int64_t(fast::limits::kMaxStackArguments) * Word;
@@ -1182,7 +1183,8 @@ void BlockEvaluator::formatArguments(Statement &S) {
 }
 
 void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
-  const unsigned Word = Registers.AddressBytes;
+  const unsigned Word = Registers.stackWord();
+  const unsigned Address = Registers.AddressBytes;
   // A call's words start at the stack pointer, past any room the
   // convention keeps there for registers. A jump that leaves the function
   // has given its frame back: the words lie above the address the
@@ -1190,9 +1192,9 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
   const unsigned Past =
       Leaves ? Registers.StackArgumentsAtEntry : Registers.StackArgumentsFrom;
   const auto First = [&] {
-    return Past ? Values.operation(NdOp::INT_ADD, Word,
+    return Past ? Values.operation(NdOp::INT_ADD, Address,
                                    cell(Registers.StackPointer),
-                                   Values.constant(Past, Word))
+                                   Values.constant(Past, Address))
                 : cell(Registers.StackPointer);
   };
   // Where arguments are pushed, what the call shows: the words from the
@@ -1251,7 +1253,7 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
                I < Widths->Integers && I < Widths->RegisterBytes.size(); ++I) {
             const unsigned Bytes = Widths->RegisterBytes[I];
             Value &V = Body->Operands[S.FirstOperand + I];
-            if (Bytes && Bytes < Word &&
+            if (Bytes && Bytes < Address &&
                 Values.node(V).Kind == ValueKind::Piece)
               V = Values.bytes(V, 0, Bytes);
           }
@@ -1283,21 +1285,22 @@ void BlockEvaluator::listStackArguments(uint32_t Id, bool Leaves) {
       Body->Operands.push_back(NoValue);
       continue;
     }
-    const Value Address = Values.operation(
-        NdOp::INT_ADD, Word, Top, Values.constant(uint64_t(K) * Word, Word));
+    const Value At =
+        Values.operation(NdOp::INT_ADD, Address, Top,
+                         Values.constant(uint64_t(K) * Word, Address));
     unsigned Bytes = Widths ? stackArgumentBytes(*Widths, K, Word) : Word;
     // A word the block stored as wide as the callee reads it or wider, as
     // a push stores a whole word for a narrower argument, is passed as it
     // was stored: what the callee reads of it is that value's.
-    if (Bytes < Word && Values.isStackRelative(Address))
-      if (const Value V = storedInFrame(Values.stackOffset(Address),
-                                        Values.stackAfter(Address));
+    if (Bytes < Word && Values.isStackRelative(At))
+      if (const Value V =
+              storedInFrame(Values.stackOffset(At), Values.stackAfter(At));
           V != NoValue) {
         const unsigned Stored = Values.node(V).Size;
         if (Stored > Bytes && Stored <= Word)
           Bytes = Stored;
       }
-    Body->Operands.push_back(loadAt(Address, Bytes, 0));
+    Body->Operands.push_back(loadAt(At, Bytes, 0));
   }
   Statement &S = Body->Statements[Id];
   S.StackArguments = static_cast<uint8_t>(Count);
@@ -1316,8 +1319,9 @@ void BlockEvaluator::snapshotResults(Statement &S) {
   if (ReturnsPair) {
     Value &Integer = Body->Operands[S.FirstOperand];
     const Value Second = Body->Operands[S.FirstOperand + 1];
-    Integer = Registers.LittleEndian ? Values.joined(Second, Integer)
-                                     : Values.joined(Integer, Second);
+    Integer = Registers.resultCellHoldsLowHalf()
+                  ? Values.joined(Second, Integer)
+                  : Values.joined(Integer, Second);
   }
   Body->Operands.push_back(cell(Registers.StackPointer));
   S.OperandCount =
@@ -2281,6 +2285,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (!Op.Inputs[0].isConst() &&
           (Destination = read(Op.Inputs[0])) == NoValue)
         return false;
+      // ARM64EC code calls a checker the system fills, with x11 naming the
+      // destination: it gives back in x11 what to call for it and keeps the
+      // registers that pass arguments. As a call it is nothing; the call of
+      // x11 after it calls the destination.
+      if (Calls && Destination != NoValue && !Registers.CallCheckers.empty()) {
+        const ValueNode &Read =
+            Values.node(jumpTarget(Values, Registers, Destination));
+        if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
+            Read.Size == Registers.AddressBytes)
+          if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
+              Slot && std::binary_search(Registers.CallCheckers.begin(),
+                                         Registers.CallCheckers.end(), *Slot))
+            break;
+      }
 
       // The address the transfer goes to where that is a constant: a
       // direct call's operand, or what earlier instructions of the block

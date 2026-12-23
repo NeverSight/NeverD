@@ -175,6 +175,7 @@ void RegisterModel::bindConvention() {
   IntegerResult = CellOf(Target->IntReturnReg);
   IntegerResultHigh =
       Target->IntReturnReg2 ? CellOf(Target->IntReturnReg2) : UINT32_MAX;
+  ResultHighHalfFirst = Target->IntegerReturnPairHighFirst;
   FloatResult = Target->FPReturnReg ? CellOf(Target->FPReturnReg) : UINT32_MAX;
   const std::pair<uint64_t, uint64_t> Pad = landingPadRegisters(*Target);
   ExceptionObject = CellOf(Pad.first);

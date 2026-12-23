@@ -60,6 +60,8 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
     return NdType::makeInt(Index == 1 ? 4 : 2, false);
   case Prefix::Worker:
     return NdType::makeInt(4, Index + 2 != Logger.FixedCount);
+  case Prefix::FacilityLevel:
+    return NdType::makeInt(4, true);
   case Prefix::ContextInts:
   case Prefix::Audit:
     if (Index)
@@ -111,6 +113,7 @@ inline TypeRef x86LinuxLoggerParameter(const X86LinuxPatchSites::Logger &Logger,
   case Prefix::Factory:
   case Prefix::Kobject:
   case Prefix::MemberDetail:
+  case Prefix::CursorReader:
   case Prefix::Context:
     break;
   }

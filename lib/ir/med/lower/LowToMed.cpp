@@ -44,6 +44,7 @@
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
+#include "neverd/ir/intrinsics/X86/X86SgxLeaves.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
@@ -395,6 +396,103 @@ void LowToMedConverter::modelArmDivModCalls(MedFunc &Func) {
 // Stack-probe (chkstk) call neutralization
 //===----------------------------------------------------------------------===//
 
+namespace {
+
+/// The pointer slot the call at \p CI of \p Blk loads its destination
+/// from, or the destination itself where the call names a constant.
+std::optional<va_t> calledSlot(const MedBlock &Blk, size_t CI) {
+  const MedOp &Op = Blk.Ops[CI];
+  if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+      Op.NumInputs < 1)
+    return std::nullopt;
+
+  // Within-block backward def of a register/temp var, searching only the
+  // ops BEFORE position \p Before.  Pre-SSA a register Id is shared by
+  // every write (e.g. `adrp x16` then `ldr x16,[x16,#off]` both define
+  // x16), so the search must start above each use site rather than always
+  // above the call — otherwise resolving the load address's base would
+  // re-find the load itself.  Returns {def, its index}.  A GOT-load target
+  // chain lives entirely in its block, so the within-block scope is
+  // sufficient and safe.
+  auto findDefBefore = [&](const MedVar &V,
+                           size_t Before) -> std::pair<const MedOp *, size_t> {
+    if (!V.isConst())
+      for (size_t J = Before; J-- > 0;) {
+        const MedOp &O = Blk.Ops[J];
+        if (O.Output.Size > 0 && O.Output.Kind == V.Kind && O.Output.Id == V.Id)
+          return {&O, J};
+      }
+    return {nullptr, 0};
+  };
+
+  // Resolve a var to a constant address, threading copies/width casts and a
+  // folded `GOT_base + slot_offset` add (mirrors the emitter's constAddr in
+  // isStackProbeCall, but with the position-aware within-block def finder).
+  std::function<bool(const MedVar &, uint64_t &, int, size_t)> constAddr =
+      [&](const MedVar &V, uint64_t &Out, int Depth, size_t Before) -> bool {
+    if (Depth >
+        ::neverd::limits::ir::
+            kLowToMedConverterNeutralizeStackProbeCallsConstAddrDepthLimit)
+      return false;
+    if (V.isConst()) {
+      Out = V.ConstVal;
+      return true;
+    }
+    auto [D, DIdx] = findDefBefore(V, Before);
+    if (!D || D->NumInputs < 1)
+      return false;
+    switch (D->Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_SEXT:
+      return constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
+    case NdOp::SUBBYTES:
+      return D->NumInputs >= 2 && D->Inputs[1].isConst() &&
+             D->Inputs[1].ConstVal == 0 &&
+             constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
+    case NdOp::INT_ADD: {
+      uint64_t A = 0, B = 0;
+      if (D->NumInputs >= 2 && constAddr(D->Inputs[0], A, Depth + 1, DIdx) &&
+          constAddr(D->Inputs[1], B, Depth + 1, DIdx)) {
+        Out = A + B;
+        return true;
+      }
+      return false;
+    }
+    default:
+      return false;
+    }
+  };
+
+  // The call target is `LOAD <slot>` (possibly threaded through copies); a
+  // direct CALL to the routine's own address has no GOT indirection.
+  uint64_t SlotAddr = 0;
+  auto [D, DIdx] = findDefBefore(Op.Inputs[0], CI);
+  for (int Guard = 0;
+       D &&
+       Guard <=
+           ::neverd::limits::ir::
+               kLowToMedLowToMedConverterNeutralizeStackProbeCallsGuardLimit;
+       ++Guard) {
+    if (D->Opcode == NdOp::COPY && D->NumInputs >= 1) {
+      auto Next = findDefBefore(D->Inputs[0], DIdx);
+      D = Next.first;
+      DIdx = Next.second;
+      continue;
+    }
+    if (D->Opcode == NdOp::LOAD && D->NumInputs >= 1 &&
+        D->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        constAddr(D->Inputs[0], SlotAddr, 0, DIdx))
+      return static_cast<va_t>(SlotAddr);
+    break;
+  }
+  if (Op.Inputs[0].isConst())
+    return static_cast<va_t>(Op.Inputs[0].ConstVal);
+  return std::nullopt;
+}
+
+} // namespace
+
 void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   if (!StackProbeSlots || StackProbeSlots->empty())
     return;
@@ -402,100 +500,10 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   for (auto &Blk : Func.Blocks) {
     for (size_t CI = 0; CI < Blk.Ops.size(); ++CI) {
       MedOp &Op = Blk.Ops[CI];
-      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
-          Op.NumInputs < 1 || Op.Output.Size == 0)
+      if (Op.Output.Size == 0)
         continue;
-
-      // Within-block backward def of a register/temp var, searching only the
-      // ops BEFORE position \p Before.  Pre-SSA a register Id is shared by
-      // every write (e.g. `adrp x16` then `ldr x16,[x16,#off]` both define
-      // x16), so the search must start above each use site rather than always
-      // above the call — otherwise resolving the load address's base would
-      // re-find the load itself.  Returns {def, its index}.  The probe's
-      // GOT-load target chain lives entirely in the prologue (entry) block, so
-      // the within-block scope is sufficient and safe.
-      auto findDefBefore =
-          [&](const MedVar &V,
-              size_t Before) -> std::pair<const MedOp *, size_t> {
-        if (!V.isConst())
-          for (size_t J = Before; J-- > 0;) {
-            const MedOp &O = Blk.Ops[J];
-            if (O.Output.Size > 0 && O.Output.Kind == V.Kind &&
-                O.Output.Id == V.Id)
-              return {&O, J};
-          }
-        return {nullptr, 0};
-      };
-
-      // Resolve a var to a constant address, threading copies/width casts and a
-      // folded `GOT_base + slot_offset` add (mirrors the emitter's constAddr in
-      // isStackProbeCall, but with the position-aware within-block def finder).
-      std::function<bool(const MedVar &, uint64_t &, int, size_t)> constAddr =
-          [&](const MedVar &V, uint64_t &Out, int Depth,
-              size_t Before) -> bool {
-        if (Depth >
-            ::neverd::limits::ir::
-                kLowToMedConverterNeutralizeStackProbeCallsConstAddrDepthLimit)
-          return false;
-        if (V.isConst()) {
-          Out = V.ConstVal;
-          return true;
-        }
-        auto [D, DIdx] = findDefBefore(V, Before);
-        if (!D || D->NumInputs < 1)
-          return false;
-        switch (D->Opcode) {
-        case NdOp::COPY:
-        case NdOp::INT_ZEXT:
-        case NdOp::INT_SEXT:
-          return constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
-        case NdOp::SUBBYTES:
-          return D->NumInputs >= 2 && D->Inputs[1].isConst() &&
-                 D->Inputs[1].ConstVal == 0 &&
-                 constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
-        case NdOp::INT_ADD: {
-          uint64_t A = 0, B = 0;
-          if (D->NumInputs >= 2 &&
-              constAddr(D->Inputs[0], A, Depth + 1, DIdx) &&
-              constAddr(D->Inputs[1], B, Depth + 1, DIdx)) {
-            Out = A + B;
-            return true;
-          }
-          return false;
-        }
-        default:
-          return false;
-        }
-      };
-
-      // The call target is `LOAD <slot>` (possibly threaded through copies); a
-      // direct CALL to the routine's own address has no GOT indirection.
-      uint64_t SlotAddr = 0;
-      bool HaveSlot = false;
-      auto [D, DIdx] = findDefBefore(Op.Inputs[0], CI);
-      for (
-          int Guard = 0;
-          D &&
-          Guard <=
-              ::neverd::limits::ir::
-                  kLowToMedLowToMedConverterNeutralizeStackProbeCallsGuardLimit;
-          ++Guard) {
-        if (D->Opcode == NdOp::COPY && D->NumInputs >= 1) {
-          auto Next = findDefBefore(D->Inputs[0], DIdx);
-          D = Next.first;
-          DIdx = Next.second;
-          continue;
-        }
-        if (D->Opcode == NdOp::LOAD && D->NumInputs >= 1 &&
-            D->MemoryAddressSpace == NdMemoryAddressSpace::Default)
-          HaveSlot = constAddr(D->Inputs[0], SlotAddr, 0, DIdx);
-        break;
-      }
-      if (!HaveSlot && Op.Inputs[0].isConst()) {
-        SlotAddr = Op.Inputs[0].ConstVal;
-        HaveSlot = true;
-      }
-      if (!HaveSlot || !StackProbeSlots->count(static_cast<va_t>(SlotAddr)))
+      const std::optional<va_t> Slot = calledSlot(Blk, CI);
+      if (!Slot || !StackProbeSlots->count(*Slot))
         continue;
 
       // Neutralize: the probe preserves argument registers, so its modeled x0
@@ -511,13 +519,186 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   }
 }
 
+void LowToMedConverter::removeHybridCallCheckerCalls(MedFunc &Func) {
+  if (!Image || Image->HybridCallCheckers.empty())
+    return;
+  // ARM64EC code calls a checker the system fills with x11 naming the
+  // destination: the checker gives back in x11 the address to call for it,
+  // the destination or the thunk that calls it, and keeps the registers
+  // that pass arguments. As a call it is nothing; the call of x11 after it
+  // calls the destination.
+  for (auto &Blk : Func.Blocks)
+    for (size_t CI = 0; CI < Blk.Ops.size();) {
+      const std::optional<va_t> Slot = calledSlot(Blk, CI);
+      if (Slot && Image->hybridCallChecker(*Slot))
+        Blk.Ops.erase(Blk.Ops.begin() + CI);
+      else
+        ++CI;
+    }
+}
+
 namespace {
+// Resolve the guards emitted by emitSgx before return discovery. Otherwise
+// even a dead RDX arm is a read of a preceding call's second result. Use only
+// the immediately preceding definition in this block: the ordinary post-SSA
+// fold still handles more distant constants and dynamic leaves keep the tests.
+void specializeSgxInputs(MedBlock &Block, const MedOp &Call, Intrinsic Id) {
+  llvm::MutableArrayRef<MedOp> Ops(Block.Ops);
+  size_t Start = Ops.size();
+  while (Start && Ops[Start - 1].Addr == Call.Addr)
+    --Start;
+  if (!Start)
+    return;
+  auto Setup = Ops.take_front(Start);
+  auto IsAx = [](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == x86reg::RAX && V.Size >= 4;
+  };
+  // MOV to EAX zero extends into RAX in long mode.
+  const auto &Last = Setup.back();
+  if (Last.Opcode == NdOp::INT_ZEXT && Last.NumInputs == 1 &&
+      IsAx(Last.Output) && IsAx(Last.Inputs[0]))
+    Setup = Setup.drop_back();
+  if (Setup.empty())
+    return;
+  const auto &Def = Setup.back();
+  if (Def.Opcode != NdOp::COPY || !IsAx(Def.Output) || Def.NumInputs != 1 ||
+      !Def.Inputs[0].isConst())
+    return;
+  const uint32_t Leaf = Def.Inputs[0].ConstVal;
+  if (Leaf >= X86SgxLeafMaskBits)
+    return;
+  const auto &Masks = Id == Intrinsic::X86Enclv ? X86EnclvInputLeafMasks
+                                                : X86EnclsInputLeafMasks;
+  for (auto &Guard : Ops.drop_front(Start)) {
+    if (Guard.Opcode != NdOp::SELECT || Guard.Output.Kind != MedVar::Temp ||
+        Guard.NumInputs != 3 || !Guard.Inputs[2].isConst() ||
+        Guard.Inputs[2].ConstVal)
+      continue;
+    for (unsigned I = 0; I < Masks.size(); ++I)
+      if (!(Masks[I] & (uint32_t{1} << Leaf)) &&
+          Call.Inputs[2 + I].Kind == MedVar::Temp &&
+          Call.Inputs[2 + I].Id == Guard.Output.Id)
+        Guard.Inputs[1] = Guard.Inputs[2];
+  }
+}
+
 // The argument plan alone doesn't say how much of AX the declaration
 // returns. Keep a known int result the same width at both ends of a
 // linked amd64 call, including a tail transfer to a method.
 bool linkedEAXResult(Arch A, const X86LinuxCall &ABI) {
   return A == Arch::X64 && ABI.BindDefinition && ABI.Result == x86reg::RAX &&
          ABI.ResultBytes == 4 && !ABI.Preserved;
+}
+
+// A cold continuation can start with JNE on the same comparison that
+// entered it via JBE. The unsigned bound does not imply equality. Recover
+// ZF only from an adjacent CMP of the live accumulator, with no other
+// edge to the conditional branch or the continuation.
+void bindColdEntryComparison(MedFunc &Func, const BinaryImage &Image) {
+  if (Func.Blocks.empty() || Func.SourceTypeHint ||
+      Func.SourceParametersBound || Func.StackArgumentsOnly ||
+      !Func.IntegerArgumentRegisters.empty())
+    return;
+  auto &First = Func.Blocks.front();
+  if (First.StartAddr != Func.Entry || !First.Preds.empty() ||
+      !First.ExceptionalPreds.empty() || First.Ops.size() < 2)
+    return;
+  auto &Branch = First.Ops.back();
+  auto &Not = First.Ops[First.Ops.size() - 2];
+  if (Branch.Addr != Func.Entry || Branch.Opcode != NdOp::COND_BR ||
+      Branch.NumInputs != 2 || Not.Addr != Func.Entry ||
+      Not.Opcode != NdOp::BOOL_NOT || Not.NumInputs != 1 ||
+      Branch.Inputs[1] != Not.Output || Not.Inputs[0].Kind != MedVar::Flag ||
+      Not.Inputs[0].RegOff != x86reg::ZF || Not.Inputs[0].SSAVer)
+    return;
+  const auto *Part = x86LinuxColdPart(Image, Func.Entry);
+  if (!Part || Part->ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
+      Part->Size > limits::ir::kSourceFrameAnalysisRemaining - Part->ParentSize)
+    return;
+  const auto Word = Image.getPointerSize();
+  const MedVar *Accumulator = nullptr;
+  for (const auto &Op : llvm::ArrayRef(First.Ops).drop_back(2)) {
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 || Op.Output.SSAVer)
+      return;
+    // MedSSA seeds DF with zero rather than a self-copy when a later
+    // string instruction needs the direction flag.
+    if (Op.Output.Kind == MedVar::Flag && Op.Output.RegOff == x86reg::DF &&
+        Op.Inputs[0].isConst() && !Op.Inputs[0].ConstVal)
+      continue;
+    if (Op.Output != Op.Inputs[0])
+      return;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == x86reg::RAX &&
+        Op.Output.Size == Word)
+      Accumulator = &Op.Output;
+  }
+  if (!Accumulator)
+    return;
+
+  Decoder Dec;
+  if (!Dec.init(Image.Arch))
+    return;
+  std::optional<va_t> Edge;
+  uint64_t Limit = 0;
+  llvm::SmallDenseSet<va_t, 16> Targets;
+  for (const va_t Start : {Part->Parent, Func.Entry}) {
+    const auto Size = Start == Func.Entry ? Part->Size : Part->ParentSize;
+    const auto *Bytes = Image.readVA(Start, Size);
+    if (!Bytes || Image.hasBytePatchIn(Start, Size))
+      return;
+    std::optional<uint64_t> Compare;
+    for (uint64_t At = 0; At < Size;) {
+      const va_t PC = Start + At;
+      DecodedInsn I;
+      if (!Dec.decodeOne(Bytes + At, Size - At, PC, I))
+        return;
+      At += I.Size;
+      const auto &X = I.Raw->detail->x86;
+      const auto &A = X.operands[0], &B = X.operands[1];
+      const bool Jump = cs_insn_group(Dec.getHandle(), I.Raw, CS_GRP_JUMP);
+      if (Jump || I.Id == X86_INS_CALL) {
+        if (X.op_count != 1 || A.type != X86_OP_IMM)
+          return;
+        const va_t Target = Word == 8 ? va_t(A.imm) : uint32_t(A.imm);
+        if (Target == Func.Entry) {
+          if (Edge || !Compare || I.Id != X86_INS_JBE || Start != Part->Parent)
+            return;
+          Edge = PC;
+          Limit = *Compare;
+        }
+        Targets.insert(Target);
+      }
+      if (Start == Part->Parent && Start + At == Func.Entry &&
+          I.Id != X86_INS_RET && I.Id != X86_INS_JMP)
+        return;
+      Compare.reset();
+      if (I.Id == X86_INS_CMP && X.op_count == 2 && A.type == X86_OP_REG &&
+          A.reg == (Word == 8 ? X86_REG_RAX : X86_REG_EAX) &&
+          B.type == X86_OP_IMM)
+        Compare = Word == 8 ? uint64_t(B.imm) : uint32_t(B.imm);
+    }
+  }
+  if (!Edge || Targets.contains(*Edge))
+    return;
+  for (const auto &J : Image.X86LinuxSites->Jumps)
+    if (J.Target == Func.Entry || J.Target == *Edge || J.Site == *Edge)
+      return;
+  Not.Opcode = NdOp::INT_NOTEQUAL;
+  Not.Inputs[0] = *Accumulator;
+  Not.addInput(
+      MedVar::makeConst(Limit, Word, ConstantAddressProvenance::Scalar));
+
+  // An independently selected continuation takes the compared word as
+  // input. i386 regparm already starts with AX. In a 64-bit C prologue,
+  // even materializing stacked parameters can reuse RAX before the first
+  // inline asm. Bind the live word before argument and stack recovery.
+  if (Image.Arch == Arch::X64) {
+    const auto Layout =
+        getTargetRegInfo(Image.Arch).integerArgumentLayout(BinaryFormat::ELF);
+    Func.IntegerArgumentRegisters.push_back(x86reg::RAX);
+    Func.IntegerArgumentRegisters.insert(Func.IntegerArgumentRegisters.end(),
+                                         Layout.Registers.begin(),
+                                         Layout.Registers.end());
+  }
 }
 
 // A separately selected cold part can jump back into the parent's
@@ -3170,6 +3351,16 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
+      if (LinuxCalls && Image && SourceReturnProjectionEnabled && TailCall &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          Func.Name == "restore_image" && !MOp.IntegerCallSignature &&
+          !MOp.ScalarCallSignature && !MOp.SourceCallHint && !X87Arguments &&
+          (!SourceEntryTypeHints ||
+           !SourceEntryTypeHints->contains(Func.Entry)) &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry)))
+        if (auto Args = x86LinuxRestoreTransfer(*Image, Low, LB, LowOpIndex,
+                                                CallTargetWork))
+          bindIntegerCall(MB, MOp, LOp, *Args, true);
       const bool LookupCallback =
           LinuxCalls &&
           (LinuxCalls->Callbacks ||
@@ -3344,6 +3535,12 @@ MedFunc LowToMedConverter::convertFunction(
             BindKernel(It->second);
             if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
               LinuxWideSites.push_back(MOp.Addr);
+          } else if (Image && SourceReturnProjectionEnabled &&
+                     LinuxCalls->ParavirtWrappers.contains(Target) &&
+                     (!SourceEntryTypeHints ||
+                      !SourceEntryTypeHints->contains(Target))) {
+            if (auto ABI = LinuxCalls->paravirtWrapper(*Image, Target))
+              BindKernel(*ABI);
           } else if (Image && Image->X86LinuxSites &&
                      Image->X86LinuxSites->isVoidLogger(Target) &&
                      !Image->functionHasBytePatch(Target)) {
@@ -3462,6 +3659,8 @@ MedFunc LowToMedConverter::convertFunction(
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs > 0 &&
           LOp.Inputs[0].isConst()) {
         const auto Id = static_cast<Intrinsic>(LOp.Inputs[0].Offset);
+        if (isX86SgxIntrinsic(Id))
+          specializeSgxInputs(MB, MOp, Id);
         const uint8_t Count = intrinsicOutputCount(Id);
         for (const auto &Source : collectLowIntrinsicOutputBindings(
                  LOp, llvm::ArrayRef(LB.Ops).drop_front(LowOpIndex + 1), Count))
@@ -3863,6 +4062,8 @@ MedFunc LowToMedConverter::convertFunction(
             return ndVarToMedVar(NdVar::reg(mipsreg::w(Even), 8));
           });
 
+    const X86LinuxCall *LinuxEntry = nullptr;
+    std::optional<X86LinuxCall> Wrapper;
     // A selected definition must agree with the fixed void or zero-argument
     // contract used at its callers. A stack reservation made with PUSH
     // is not an additional C parameter. For a boolean result observe
@@ -3875,11 +4076,16 @@ MedFunc LowToMedConverter::convertFunction(
         (!UserPrototypeCallees ||
          !UserPrototypeCallees->contains(Func.Entry))) {
       auto It = LinuxCalls->Direct.find(Func.Entry);
-      if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
-           It->second.BindDefinition ||
-           It->second.UserStore != X86LinuxCall::Store::None)) {
-        const auto &ABI = It->second;
+      if (It == LinuxCalls->Direct.end() && Image &&
+          !LinuxCalls->ParavirtWrappers.empty())
+        Wrapper = LinuxCalls->paravirtWrapper(*Image, Func.Entry);
+      if (Wrapper ||
+          (It != LinuxCalls->Direct.end() &&
+           (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+            It->second.BindDefinition ||
+            It->second.UserStore != X86LinuxCall::Store::None))) {
+        const auto &ABI = Wrapper ? *Wrapper : It->second;
+        LinuxEntry = &ABI;
         BoundEntry = &ABI.Arguments;
         // A selected null static-call trampoline executes RET without
         // writing its result. Preserve the incoming physical lanes, not
@@ -4001,6 +4207,8 @@ MedFunc LowToMedConverter::convertFunction(
     // provided the chkstk slot set (Mach-O only).
     neutralizeStackProbeCalls(Func);
     debugVerifyMedFunc(Func, "neutralizeStackProbeCalls");
+    removeHybridCallCheckerCalls(Func);
+    debugVerifyMedFunc(Func, "removeHybridCallCheckerCalls");
     liftRuntimeRoutineCalls(Func);
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
     modelArmDivModCalls(Func);
@@ -4364,7 +4572,10 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "AVR folds before ABI recovery");
     }
-    detectCc(Func, TheArch, Fmt, BoundEntry);
+    if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
+        !BoundEntry)
+      bindColdEntryComparison(Func, *Image);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
     // An interrupt handler takes no arguments: what it reads of the
     // registers is the state of the code it interrupts, which it keeps.
     if (Func.PreservesAllRegisters) {
@@ -4555,7 +4766,7 @@ MedFunc LowToMedConverter::convertFunction(
         runDce(Func);
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
-      markX86LinuxObservedLoads(Func, TheArch);
+      preserveX86LinuxObservations(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);

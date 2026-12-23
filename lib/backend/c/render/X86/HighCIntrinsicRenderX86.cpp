@@ -1906,6 +1906,17 @@ std::string renderX86TypedIntrinsicCall(
     return TheArch == Arch::X64 ? x86_linux::irqStackC(Values)
                                 : x86_linux::stackCallC(Values);
   }
+  if (Call.IntrinsicId == I::X86LinuxWarnCompare) {
+    const auto &Args = Call.Operands;
+    if (Args.size() != 3 || !Args[0] || !Args[1] || !Args[2] ||
+        !Args[0]->Type || !Args[1]->Type ||
+        Args[0]->Type->Size != Args[1]->Type->Size ||
+        Args[2]->Kind != ExprKind::Const || Call.DoesNotReturn)
+      throw std::invalid_argument("invalid x86 Linux warning comparison");
+    const auto &Form =
+        x86_linux::warnCompare(Args[2]->ConstVal, Args[0]->Type->Size);
+    return x86_linux::warnCompareC(Form, ExprFn(*Args[0]), ExprFn(*Args[1]));
+  }
   if (Call.IntrinsicId == I::X86LinuxWarn ||
       Call.IntrinsicId == I::X86LinuxJumpLabel) {
     const bool Label = Call.IntrinsicId == I::X86LinuxJumpLabel;

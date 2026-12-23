@@ -20,6 +20,7 @@
 #include "neverd/lift/IntegerControl.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/StringRef.h"
 
 #include <capstone/capstone.h>
 #include <vector>
@@ -48,6 +49,17 @@ bool lift(const Profile &Core, const cs_insn &Insn, std::vector<LowOp> &Ops);
 /// lifted; none, with nothing appended, where they are no such operation.
 unsigned liftRun(const Profile &Core, va_t Address,
                  llvm::ArrayRef<Instruction> Run, std::vector<LowOp> &Ops);
+
+/// RETI: the instruction word an interrupt handler returns with.
+inline constexpr uint16_t ReturnFromInterruptWord = 0x9518;
+
+/// Whether a function is an interrupt handler: one named \p Name as
+/// avr-gcc names a vector's handler, or one that returns with RETI, as
+/// \p ReturnWords gives the instruction word of each of its returns. A
+/// handler starts with whatever r1 held where it interrupted, keeps every
+/// register of the code it interrupts, takes nothing and returns nothing.
+bool interruptHandler(llvm::StringRef Name,
+                      llvm::ArrayRef<uint16_t> ReturnWords);
 
 } // namespace neverd::avr
 

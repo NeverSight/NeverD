@@ -1023,10 +1023,15 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // (goRegisterArgumentLayout).
   const std::optional<IntegerArgumentLayout> GoRegisters =
       goRegisterArgumentLayout(TargetArch, Func.IntegerArgumentRegisters);
-  const auto Layout = Func.StackArgumentsOnly
-                          ? goStackArgumentLayout(TargetArch)
-                      : GoRegisters ? *GoRegisters
-                                    : TRI.integerArgumentLayout(Fmt);
+  auto Layout = Func.StackArgumentsOnly ? goStackArgumentLayout(TargetArch)
+                : GoRegisters           ? *GoRegisters
+                                        : TRI.integerArgumentLayout(Fmt);
+  // A private Linux continuation may have a leading register before
+  // the ABI arguments. Don't synthesize a second SysV prefix when it
+  // also reads a stack slot. The physical stack base hasn't changed.
+  if (LinuxCalls && TargetArch == Arch::X64 && !GoRegisters &&
+      !Func.StackArgumentsOnly && !Func.IntegerArgumentRegisters.empty())
+    Layout.Registers = Func.IntegerArgumentRegisters;
   // A declared MEMORY argument need not exhaust the integer registers.
   // Its first word follows the declared prefix, just as at the call site.
   const auto ParamRegs = BoundStackWords
@@ -1790,7 +1795,8 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
 //===----------------------------------------------------------------------===//
 
 void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
-                                 const FixedIntegerCallArguments *BoundEntry) {
+                                 const FixedIntegerCallArguments *BoundEntry,
+                                 const X86LinuxCall *LinuxEntry) {
   const auto &TRI = getTargetRegInfo(TheArch);
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
@@ -1806,6 +1812,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   std::vector<uint64_t> ParamRegs;
   llvm::ArrayRef<uint64_t> IntegerRegs =
       TRI.integerArgumentLayout(Fmt).Registers;
+  // A proved hot-to-cold comparison can already have established a
+  // private continuation order. Ordinary callees retain the ABI order.
+  if (TheArch == Arch::X64 && LinuxCalls && SourceReturnProjectionEnabled &&
+      !Func.IntegerArgumentRegisters.empty())
+    IntegerRegs = Func.IntegerArgumentRegisters;
   // A function that reads at entry, as a value and not as scratch, a
   // register only the convention's alternate order has takes its arguments
   // in that order (GCC's i386 regparm EAX, EDX, ECX).  A push that only
@@ -1940,17 +1951,12 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // Only a declaration selected for this definition can replace the
   // platform register order. In particular a store through CX takes
   // AX and CX, not the first four SysV parameters up to CX.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
-    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
-      Func.IntegerArgumentRegisters.clear();
-      for (const auto &P : BoundEntry->Parameters)
-        Func.IntegerArgumentRegisters.push_back(P.Register);
-      IntegerRegs = Func.IntegerArgumentRegisters;
-    }
+  const bool BoundLinuxEntry = LinuxEntry != nullptr;
+  if (LinuxEntry && LinuxEntry->UserStore != X86LinuxCall::Store::None) {
+    Func.IntegerArgumentRegisters.clear();
+    for (const auto &P : LinuxEntry->Arguments.Parameters)
+      Func.IntegerArgumentRegisters.push_back(P.Register);
+    IntegerRegs = Func.IntegerArgumentRegisters;
   }
   const auto Frame =
       KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;

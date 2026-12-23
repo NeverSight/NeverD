@@ -23,6 +23,7 @@
 #include "neverd/lift/AVR/AVRRegisters.h"
 #include "neverd/lift/LiftCommon.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/Endian.h"
 
 #include <optional>
@@ -1120,6 +1121,12 @@ unsigned liftRun(const Profile &Core, va_t Address,
   if (const unsigned Count = liftStackPointerWrite(Address, Run, Ops))
     return Count;
   return liftPair(Core, Address, Run[0], Run[1], Ops) ? 2 : 0;
+}
+
+bool interruptHandler(llvm::StringRef Name,
+                      llvm::ArrayRef<uint16_t> ReturnWords) {
+  return Name.starts_with("__vector_") ||
+         llvm::is_contained(ReturnWords, ReturnFromInterruptWord);
 }
 
 } // namespace neverd::avr
