@@ -19265,6 +19265,24 @@ The same rule applies to typed members of the linked `pv_ops` object.
 An untyped `paravirt_callee_save.func` does not establish a normal
 callback ABI. Site-specific paravirt contracts still take precedence.
 
+For a linked amd64 out-of-line paravirt wrapper, match the patch
+record to the indirect call and the exact extent of a returning
+function. The only optional prefix is a self-move that zero-extends
+EDI for a 32-bit first argument. Require the BTF definition and the
+typed slot to agree on all physical widths and the result. A numeric
+`.constprop` suffix alone is not evidence of the original ABI. Use this
+same contract for a direct call, a register-only sibling jump and an
+independently selected definition. Do not freeze the slot's value.
+While tracing the receiver through a retry loop, a parameterless
+`PAUSE` preserves the registers; still check every predecessor.
+
+On i386, `genlmsg_put` and `__nlmsg_put` take three register arguments
+and three stack words. In particular the port ID and sequence can pass
+through EDX and ECX without any local assignment. `access_remote_vm`
+passes the buffer in ECX before the length and flags on the stack.
+A selection that excludes these linked definitions must not collapse
+the argument list to the pushed suffix.
+
 A declared stack argument need not exhaust the integer register bank.
 Use the same physical word order at a call and a co-selected definition.
 For example, a SysV amd64 `ZSTD_customMem` descriptor occupies three
@@ -19391,6 +19409,16 @@ the incoming status on success; `FNSAVE; FWAIT` skips the wait only on
 fault. Source re-emission describes the allocated status register and the
 new fault and continuation labels, not a copied offset into the old image.
 This is not generic recovery for other `__ex_table` handlers.
+
+Before source emission, keep the terminal comparison guarding a
+linked Linux WARN when earlier range checks could fold it away.
+This covers a rechecked byte selector or unsigned bound, a word
+sentinel, a shifted length and the sign of a selected count. Both
+source routes consume the same two SSA operands, in the original
+order and width, and read the appropriate x86 condition code. This
+does not add a volatile read, force either branch, or turn a BUG
+into a resumable warning. Check the linked table after recompilation
+as well as the emitted C: a marker in the text alone is insufficient.
 
 Direct parent branches into a matched `.cold` partition retain the live
 frame, including branches back to its start from inside the partition.

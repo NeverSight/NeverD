@@ -96,6 +96,7 @@ struct CNameTable {
     C(Intrinsic::X86LinuxVaStart, "neverd_x86_linux_va_start");
     C(Intrinsic::X86LinuxEncls, "neverd_x86_linux_encls");
     C(Intrinsic::X86LinuxVaEnd, "neverd_x86_linux_va_end");
+    C(Intrinsic::X86LinuxWarnCompare, "neverd_x86_linux_warn_compare");
     C(Intrinsic::X86LinuxWarn, "neverd_x86_linux_warn");
     C(Intrinsic::X86LinuxJumpLabel, "neverd_x86_linux_jump_label");
 #define NEVERD_LINUX_XSTATE(Id, IA32, AMD64, Mnemonic, Mask, Trap, Replaces)   \

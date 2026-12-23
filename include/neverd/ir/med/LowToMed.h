@@ -43,6 +43,7 @@ class LowSEHRuntimeMemory;
 class ELFIndexedData;
 
 struct BinaryImage;
+struct X86LinuxCall;
 struct X86LinuxCalls;
 
 class LowToMedConverter {
@@ -524,7 +525,8 @@ private:
   void resolveCxxContinuationExits(MedFunc &Func, const LowFunc &Low,
                                    uint16_t PointerSize);
   void detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
-                const FixedIntegerCallArguments *BoundEntry);
+                const FixedIntegerCallArguments *BoundEntry,
+                const X86LinuxCall *LinuxEntry);
   void simplifyCfg(MedFunc &Func);
   /// Split an ARM instruction-local predicate guard from the effects it
   /// controls before SSA construction.  The skip and effect edges then receive

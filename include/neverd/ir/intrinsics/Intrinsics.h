@@ -640,6 +640,10 @@ enum class Intrinsic : uint16_t {
   // supplies AX, independently of the success-only leaf flag result.
   X86LinuxEncls = 18153,
 
+  // Source-only predicate on a linked WARN edge. Compare two equal-width
+  // integers using the supplied NdOp, yielding a byte (zero or one).
+  X86LinuxWarnCompare = 18154,
+
   _Count = 21000
 };
 
