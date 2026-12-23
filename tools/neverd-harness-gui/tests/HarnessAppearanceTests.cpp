@@ -11455,6 +11455,8 @@ FormScrollView {
     QVariantList models;
     for (int i = 0; i < 40; ++i)
       models.append(QVariantMap{{"id", QString("model-%1").arg(i)}});
+    const QString longId = "model-1/" + QString(85, 'm') + "-editor";
+    models[1] = QVariantMap{{"id", longId}};
     QQmlComponent component(
         &engine, QUrl::fromLocalFile(QFINDTESTDATA("../ui/ModelPicker.qml")));
     std::unique_ptr<QObject> picker(component.createWithInitialProperties(
@@ -11471,6 +11473,18 @@ FormScrollView {
     QTRY_COMPARE(list->property("count").toInt(), 40);
     QTRY_COMPARE(list->height(),
                  7 * list->property("contentHeight").toReal() / models.size());
+    const auto origin = list->mapToScene(QPointF());
+    QTest::keyClick(&window, Qt::Key_Down);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    auto *preview = picker->findChild<QQuickItem *>("pickerPreview");
+    QVERIFY(preview);
+    QTRY_VERIFY(preview->isVisible());
+    QCOMPARE(preview->property("text").toString(), longId);
+    QCOMPARE(picker->property("currentId").toString(), "model-0");
+    QCOMPARE(list->mapToScene(QPointF()), origin);
+    QTest::keyClick(&window, Qt::Key_Up);
+    QTRY_VERIFY(!preview->isVisible());
+    QCOMPARE(list->mapToScene(QPointF()), origin);
     QCoreApplication::processEvents();
     const auto scroll = [&](int angle, int pixels,
                             Qt::ScrollPhase phase = Qt::NoScrollPhase) {

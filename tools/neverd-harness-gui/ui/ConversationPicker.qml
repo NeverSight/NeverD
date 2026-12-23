@@ -144,6 +144,9 @@ SearchPicker {
         required property int index
         readonly property bool current: index === picker.checkedIndex
         readonly property bool hot: hovered || pencil.hovered || pinButton.hovered
+        readonly property string overflow: label.truncated
+            ? (detail.truncated ? label.text + "\n" + detail.text : label.text)
+            : detail.truncated ? detail.text : ""
         // Software Shapes can paint through an empty clip. Keep the slots
         // but cull offscreen icons together: changing layers on delegates
         // awaiting deletion can outlive the popup window.
@@ -168,7 +171,7 @@ SearchPicker {
         onClicked: picker.choose(index)
         background: Rectangle {
             radius: Theme.toolRadius
-            color: row.highlighted ? Theme.menuSelection : row.hot ? Theme.hover : "transparent"
+            color: row.hot && !row.highlighted ? Theme.hover : "transparent"
             border.width: Theme.highContrast && (row.highlighted || row.hot) ? 1 : 0
             border.color: row.highlighted ? Theme.menuSelectionBorder : Theme.toolHoverBorder
         }
@@ -250,7 +253,8 @@ SearchPicker {
             }
         }
         ThemedToolTip {
-            visible: row.hovered && !pencil.hovered && !pinButton.hovered && !picker.results.scrolling && (label.truncated || detail.truncated)
+            visible: row.hovered && !pencil.hovered && !pinButton.hovered && !picker.results.scrolling
+                     && row.overflow !== "" && !(row.highlighted && picker.showingPreview)
             text: label.text + "\n" + detail.text
         }
     }

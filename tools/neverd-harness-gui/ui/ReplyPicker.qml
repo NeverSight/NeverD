@@ -38,6 +38,7 @@ Popup {
         editor.copyText(text)
     }
     onOpened: {
+        rows.singleStep = false
         rows.currentIndex = 0
         rows.positionViewAtBeginning()
         rows.forceActiveFocus()
@@ -106,34 +107,16 @@ Popup {
             Layout.fillWidth: true
             Layout.fillHeight: true
             model: picker.parts
-            // Move only the paper on a single, adjacent key step. The
-            // current row, Enter and the clipboard always change immediately.
-            property bool step: false
-            highlightFollowsCurrentItem: false
-            highlight: Rectangle {
-                id: selection
-                width: rows.currentItem?.width ?? 0
-                height: rows.rowHeight
-                y: rows.currentItem?.y ?? 0
-                radius: Theme.toolRadius
-                color: Theme.pickerRow
-                Behavior on y {
-                    id: slide
-                    enabled: picker.opened && rows.step && !Theme.highContrast
-                             && Application.styleHints.accessibility.motionPreference !== Qt.MotionPreference.ReducedMotion
-                             && Math.abs(slide.targetValue - selection.y) <= rows.rowHeight
-                    NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
-                }
-            }
+            selectionFill: Theme.pickerRow
             Keys.onPressed: event => {
                 if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier) return
-                step = !event.isAutoRepeat && !scrolling && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)
                 if (event.key === Qt.Key_Home || event.key === Qt.Key_End) {
+                    singleStep = false
                     stopWheel()
                     currentIndex = event.key === Qt.Key_Home ? 0 : count - 1
                     positionViewAtIndex(currentIndex, ListView.Contain)
                     event.accepted = true
-                } else if (navigate(event.key)) event.accepted = true
+                } else if (navigate(event.key, event.isAutoRepeat)) event.accepted = true
                 else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
                     event.accepted = true
                     if (!event.isAutoRepeat && currentIndex >= 0) picker.choose(picker.parts[currentIndex])

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.115"
+  version: "1.116"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep Find options together on resize. Check language glyphs, clipped rows and jump targets in reply and history pickers."
+  changelog: "Keep shortcut matches in view, explain translated command hits and reveal clipped picker labels without moving the rows."
 ---
 # Qt UI Design
 
@@ -29,6 +29,10 @@ and Downloads by shape alone? Compare the closed path with the popup,
 then try an empty folder, a filter miss and Save. In a new project, look
 for competing folder marks near Browse. Check the files pane with no files,
 then with a long path; give the path the space between compact actions.
+Search for a documented English command in a translated workbench. Can
+you see why it matched? Clear a filter that isolated a late shortcut and
+check where the selection is. In Harness, compare two nearly identical
+long names by keyboard, then hold the key and filter down to no matches.
 Stretch Find in view, then narrow it. Does the input take the space
 without separating the three options? In Harness, open /copy on a reply
 with a quote and several languages. Inspect the gap above the composer

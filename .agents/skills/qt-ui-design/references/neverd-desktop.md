@@ -250,6 +250,9 @@ judge each change in the real window.
 - In the command palette and shortcut help, show “No results” over the
   empty list, not in a dummy row. Clear the filter and check that the
   message disappears and the palette has a current command again.
+  Short results free the space below the command palette. Keep the
+  field anchored, restore the full row budget on clear and never
+  resize the separate Shortcuts window while filtering.
 - Every list shows each row's icon in the first column (`itemIcon` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
   Functions and Names by kind (`functions`,
@@ -1385,7 +1388,12 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   after filtering and after clearing it. Do not resize on filtering.
   Use the selected action's own status tip and a quiet position count.
   Search translated and source names and both native and portable keys.
-  Do not change shortcut routing or command ownership.
+  Do not change shortcut routing or command ownership. If a search term
+  matched only the original command name, show that name in the space
+  left after the translation and keycap. Omit the entire alias rather
+  than shortening the command. Test a search by key alone and a narrow
+  RTL column. In Shortcuts, clear a filter that left a match near the
+  end: retain its identity and bring it back into view if necessary.
 - Bound the File menu by eliding **display** paths on the left, escaping
   mnemonics after elision and keeping the full path available on hover.
   The original path belongs in action data, never reconstructed from text.
@@ -3120,10 +3128,19 @@ the workbench.
   inspect the gap above the composer for stray marks. Clip the glyphs
   crossing the viewport, not every visible row. Keep the Enter hint and
   the history arrow at 14 px; the arrow still needs a 28 px hit target.
-- For a single arrow step in **/copy**, move just the selection fill
-  for 90 ms, easing out. Never defer the Enter target or move the type.
-  Check key repeat, Home/End, paging, high contrast and reduced motion
-  without a glide. For multi-line or elided code, use spare room above
+- In search pickers and **/copy**, move just the selection fill on
+  a single arrow step between adjacent visible rows (90 ms, easing out).
+  Never defer the Enter target or move the type. Check key repeat,
+  filtering, Home/End, paging, high contrast and reduced motion without
+  a glide. Keep selection distinct from the saved choice.
+- Try two similar file names and a long conversation or model ID without
+  a pointer. If the current label elides and there is space below the
+  list, show the clipped text there, not in front of other choices.
+  Keep the input and the first row anchored. Test a short window, a wheel
+  scroll away from the selection, and zero results. Use plain text, not
+  rich text. Show folder names, not a column of repeated `./` at the
+  project root. Do not read a file to preview its name.
+- In **/copy**, for multi-line or elided code, use spare room above
   the picker for up to three plain, monospaced lines. Keep the list
   rooted at the composer. Copy the original with its indentation, not
   the preview. Do not turn an anchored hint into a pointer-following card.

@@ -51,6 +51,7 @@
 #include "QuickStartDialog.h"
 #include "RenamedPages.h"
 #include "ResourceLimits.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "SessionTestAccess.h"
 #include "SetTypeDialog.h"
@@ -3726,6 +3727,12 @@ private slots:
       QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),
                command->objectName());
       QCOMPARE(list->currentItem()->text(), command->text());
+      QCOMPARE(list->currentItem()
+                   ->data(SecondaryTextDelegate::SearchAliasRole)
+                   .toString(),
+               query.startsWith("palette")
+                   ? command->property("sourceTitle").toString()
+                   : QString());
       QCOMPARE(tip->accessibleName(), command->statusTip());
     }
     filter->setText(QStringLiteral("view hex"));
@@ -3762,6 +3769,16 @@ private slots:
     QVERIFY(row > 0);
     QCOMPARE(commands->visualItemRect(commands->item(1)).top(), row);
     QCOMPARE(commands->viewport()->height() % row, 0);
+    const int full = palette->height();
+    const auto anchor = filter->mapToGlobal(QPoint());
+    filter->setText("Ctrl+Shift+P");
+    QTRY_COMPARE(commands->count(), 1);
+    QTRY_VERIFY(palette->height() < full);
+    QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
+    QVERIFY(commands->viewport()->height() >= row);
+    filter->clear();
+    QTRY_COMPARE(palette->height(), full);
+    QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
     QTest::keyClick(filter, Qt::Key_Up);
     QCOMPARE(commands->currentRow(), commands->count() - 1);
     QTest::keyClick(filter, Qt::Key_Down);
@@ -3784,6 +3801,15 @@ private slots:
     const int initial = tree->visualItemRect(tree->currentItem()).height();
     QVERIFY(initial > 0);
     QCOMPARE(tree->viewport()->height() % initial, 0);
+    // A late match is still the current row after clearing. It must
+    // actually be on screen before the reader tries the next command.
+    filter->setText("Ctrl+Shift+P");
+    auto *match = tree->currentItem();
+    QVERIFY(match && !match->isHidden());
+    filter->clear();
+    QCOMPARE(tree->currentItem(), match);
+    QTRY_VERIFY(
+        tree->viewport()->rect().intersects(tree->visualItemRect(match)));
     filter->setText("Ctrl+E");
     filter->setCursorPosition(2);
     const auto *first = tree->currentItem();

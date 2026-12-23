@@ -12,6 +12,7 @@ namespace neverd::gui {
 class SecondaryTextDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int SecondaryTextRole = Qt::UserRole + 100;
+  static constexpr int SearchAliasRole = Qt::UserRole + 101;
   enum class Hint { Dimmed, FullContrast, Shortcut };
   enum class Priority { Hint, Title };
 

@@ -19,6 +19,7 @@ Popup {
     property Component filters
     property alias results: list
     property int maximumRows: 7
+    readonly property bool showingPreview: preview.visible && !preview.truncated
     property alias filterName: filter.objectName
     property alias listName: list.objectName
     readonly property string query: filter.text.trim().toLowerCase()
@@ -32,6 +33,7 @@ Popup {
         open()
     }
     function highlightCurrent() {
+        list.singleStep = false
         list.currentIndex = list.count ? (query ? 0 : Math.max(0, checkedIndex)) : -1
         if (!opened || list.currentIndex < 0) return
         if (list.currentIndex < list.visibleRows) list.positionViewAtBeginning()
@@ -79,7 +81,7 @@ Popup {
                 placeholderText: picker.placeholder
                 Keys.onPressed: event => {
                     if (!inputMethodComposing && !(event.modifiers & ~Qt.KeypadModifier))
-                        event.accepted = list.navigate(event.key)
+                        event.accepted = list.navigate(event.key, event.isAutoRepeat)
                 }
                 onAccepted: picker.choose(list.currentIndex)
             }
@@ -100,6 +102,7 @@ Popup {
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
         PickerList {
             id: list
+            selectionFill: Theme.menuSelection
             readonly property int visibleRows: Math.min(picker.maximumRows, Math.max(1, count))
             Layout.fillWidth: true
             Layout.preferredHeight: count ? rowHeight * visibleRows
@@ -121,6 +124,9 @@ Popup {
                 rightPadding: !mirrored && list.count > list.visibleRows ? Theme.spaceMedium : Theme.spaceSmall
                 text: modelData[picker.titleRole]
                 highlighted: ListView.isCurrentItem
+                readonly property string overflow: titleLabel.truncated
+                    ? (detail.truncated ? row.text + "\n" + detail.text : row.text)
+                    : detail.truncated ? detail.text : ""
                 Accessible.selected: index === picker.checkedIndex
                 Accessible.description: detail.text
                 onClicked: picker.choose(index)
@@ -170,12 +176,13 @@ Popup {
                     }
                 }
                 ThemedToolTip {
-                    visible: row.hovered && !list.scrolling && (titleLabel.truncated || detail.truncated)
+                    visible: row.hovered && !list.scrolling && row.overflow !== ""
+                             && !(row.highlighted && picker.showingPreview)
                     text: detail.text ? titleLabel.text + "\n" + detail.text : titleLabel.text
                 }
                 background: Rectangle {
                     radius: Theme.toolRadius
-                    color: row.highlighted ? Theme.menuSelection : row.hovered ? Theme.hover : "transparent"
+                    color: row.hovered && !row.highlighted ? Theme.hover : "transparent"
                     border.width: Theme.highContrast && (row.highlighted || row.hovered) ? 1 : 0
                     border.color: row.highlighted ? Theme.menuSelectionBorder : Theme.toolHoverBorder
                 }
@@ -191,6 +198,31 @@ Popup {
                 text: picker.emptyMessage
                 color: Theme.secondary
             }
+        }
+        // Reveal a clipped keyboard target without a floating tooltip
+        // over its neighbours. Grow down only if the list can stay put.
+        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Label {
+            id: preview
+            objectName: "pickerPreview"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            Layout.leftMargin: Theme.spaceSmall
+            Layout.rightMargin: Theme.spaceSmall
+            readonly property real anchorTop: picker.parent?.mapToItem(null, 0, picker.y).y ?? 0
+            readonly property real space: (Overlay.overlay?.height ?? 0) - anchorTop - picker.margins
+                    - picker.padding * 2 - list.y - list.height - 2 * Theme.spaceTiny - 1
+            visible: !!text && implicitHeight <= space && !list.scrolling && !!list.currentItem
+                     && list.currentItem.y >= list.contentY
+                     && list.currentItem.y + list.rowHeight <= list.contentY + list.height
+            text: list.currentItem?.overflow ?? ""
+            textFormat: Text.PlainText
+            font.pointSize: Theme.smallPointSize
+            horizontalAlignment: Text.AlignLeft
+            wrapMode: Text.Wrap
+            maximumLineCount: 3
+            elide: Text.ElideRight
+            color: Theme.secondary
         }
     }
 }
