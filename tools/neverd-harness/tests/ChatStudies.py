@@ -484,13 +484,15 @@ def run(args, model, server=None, output=None):
     return 0 if result["qualified"] else 1
 
 
-def main(runner=run, description=__doc__, *, join_study=False):
+def main(runner=run, description=__doc__, *, join_study=False, shards=()):
     parser = argparse.ArgumentParser(description=description)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--self-test", action="store_true")
     modes.add_argument("--live", choices=["morph"])
     parser.add_argument("cli", type=Path)
     parser.add_argument("--samples", type=Path)
+    if shards:
+        parser.add_argument("--shard", choices=shards, help="one offline replay partition")
     if join_study:
         comparison = parser.add_mutually_exclusive_group()
         comparison.add_argument("--include-bounded", action="store_true")
@@ -501,6 +503,8 @@ def main(runner=run, description=__doc__, *, join_study=False):
         parser.error("enable assertions")
     if args.usd_per_million and not all(math.isfinite(v) and v >= 0 for v in args.usd_per_million):
         parser.error("invalid prices")
+    if shards and args.shard and not args.self_test:
+        parser.error("--shard only applies to --self-test")
     if args.self_test:
         model = dict(
             url="https://api.morphllm.com", model=live.replay.MORPH_FLASH, protocol="responses"

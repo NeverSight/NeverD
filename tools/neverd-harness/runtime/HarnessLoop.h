@@ -196,6 +196,17 @@ signals:
   void finished(const QString &text, const QString &error, bool cancelled);
 
 private:
+  static constexpr auto kTaskInProgress =
+      "Task in progress; continue from the checkpoint.";
+  static QString stateHash(const QJsonObject &state);
+  static bool publicAnswer(const QJsonObject &reply, const QString &answer,
+                           bool deepSeekChat);
+  static bool publicPair(const QJsonObject &group, const QString &answer,
+                         bool deepSeekChat);
+  static qsizetype appendRequestTimeline(QJsonArray &messages,
+                                         const QJsonArray &groups,
+                                         qsizetype first,
+                                         qsizetype pairedFrom = 0);
   void startTurn();
   struct TurnProfile {
     ModelProfile Request;
