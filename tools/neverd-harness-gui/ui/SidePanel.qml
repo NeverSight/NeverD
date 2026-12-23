@@ -399,7 +399,12 @@ Surface {
                 visible: panel.activeView.kind === "memory" && objectPicker.count > 0
                 Layout.fillWidth: true
                 spacing: 4
-                ActionButton { text: qsTr("Add…"); glyph: "comment"; onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId) }
+                ActionButton {
+                    text: qsTr("Add…")
+                    glyph: "plus"
+                    glyphColor: Theme.workspaceInk(glyph)
+                    onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId)
+                }
                 ActionButton { text: qsTr("Import…"); glyph: "file_load"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, true) }
                 ActionButton { text: qsTr("Export…"); glyph: "file_produce"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, false) }
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh memory"); onClicked: panel.backend.refreshMemory() }

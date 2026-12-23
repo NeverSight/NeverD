@@ -178,7 +178,7 @@ SearchPicker {
                 opacity: row.showIcons ? 1 : 0
                 name: row.current ? "check" : row.modelData.hasDraft ? "edit" : "comment"
                 color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText
-                     : row.current ? Theme.activityInk : row.modelData.hasDraft ? Theme.draftInk : detail.color
+                     : row.current ? Theme.activityInk : row.modelData.hasDraft ? Theme.draftInk : Theme.chatRowInk
             }
             ColumnLayout {
                 Layout.fillWidth: true

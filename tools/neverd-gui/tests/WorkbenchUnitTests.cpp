@@ -230,10 +230,11 @@ QList<QKeySequence> idaKeys(QLatin1StringView spelling) {
 
 /// Whether an icon recorded with \p source in IconSet.def draws in
 /// `currentColor`, which the icon engine paints in the color of the icon's
-/// group: a Codicon or outlined text, as against the icons NeverD drew.
+/// group: a Codicon, outlined text or a NeverD command.
 bool drawsInCurrentColor(const QString &source) {
   return source.startsWith(QLatin1String("Codicons: ")) ||
-         source.startsWith(QLatin1String("JetBrains Mono NL: "));
+         source.startsWith(QLatin1String("JetBrains Mono NL: ")) ||
+         source.startsWith(QLatin1String("NeverD: command: "));
 }
 
 /// The colors of the pixels of \p pixmap that its drawing covers whole.
@@ -1822,10 +1823,9 @@ private slots:
   groups.insert(QStringLiteral(Name), QStringLiteral(#Group));                 \
   sources.insert(QStringLiteral(Name), QStringLiteral(Source));
 #include "IconSet.def"
-    // A Codicon or outlined text draws in currentColor, which the icon engine
-    // paints in its group's color; an icon NeverD drew keeps colors from the
-    // record.  None has a raster image, text, an external reference, a script
-    // or editor metadata.
+    // The icon engine paints currentColor in the group's color. Other
+    // artwork keeps its recorded palette. Neither may include raster images,
+    // text, external references, scripts or editor metadata.
     static const QRegularExpression Foreign(
         QStringLiteral("<image|<text|<foreignObject|<metadata|<script|href=|"
                        "url\\(|@import|style=|rgb\\(|inkscape:|sodipodi:"),

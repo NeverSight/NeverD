@@ -300,7 +300,13 @@ ColumnLayout {
                             Qt.callLater(() => messageList.jumpToPrompt(id))
                         }
                     }
-                    ActionButton { visible: view.chat && view.chat.running; glyph: "stop"; hint: qsTr("Stop and pause the queue"); onClicked: view.chat.cancel() }
+                    ActionButton {
+                        visible: view.chat && view.chat.running
+                        glyph: "stop"
+                        glyphColor: Theme.workspaceInk(glyph)
+                        hint: qsTr("Stop and pause the queue")
+                        onClicked: view.chat.cancel()
+                    }
                     ActionButton {
                         primary: true
                         round: true

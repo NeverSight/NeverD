@@ -585,15 +585,20 @@ ApplicationWindow {
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
+                        // Only the two destinations echo the sidebar. Keep the
+                        // surrounding tools and window controls neutral.
                         TitleAction {
                             objectName: "projectFilesButton"
+                            glyphColor: Theme.folderRowInk
                             visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
                             onClicked: window.toggleFiles()
                         }
                         TitleAction {
+                            objectName: "sideChatButton"
                             glyph: "comment"
+                            glyphColor: Theme.chatRowInk
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
                             hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
@@ -1260,8 +1265,8 @@ ApplicationWindow {
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
-        glyph: "file"
-        ink: Theme.resultInk
+        glyph: window.memoryRecordId ? "edit" : "plus"
+        ink: Theme.workspaceInk(glyph)
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
         contentItem: ColumnLayout {
             spacing: 12

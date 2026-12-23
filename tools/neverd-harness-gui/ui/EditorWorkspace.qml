@@ -436,6 +436,7 @@ Popup {
             objectName: "tabCopyPath"
             text: qsTr("Copy relative path")
             glyph: "copy"
+            ink: Theme.chrome("IconEdit")
             onTriggered: tabMenu.page.copyPath()
         }
         ThemedMenuItem {
@@ -444,12 +445,14 @@ Popup {
             text: qsTranslate("SourceBar", "Copy file location")
             keyHint: tabMenu.page === workspace.current ? workspace.backend.shortcutText("Ctrl+Shift+C") : ""
             glyph: "go_to"
+            ink: Theme.activityInk
             onTriggered: tabMenu.page.copyLocation()
         }
         ThemedMenuItem {
             objectName: "tabFileHistory"
             text: qsTranslate("GitHistoryDialog", "File history")
             glyph: "clock"
+            ink: Theme.resultInk
             visible: gitPanel.hasTree
             enabled: gitPanel.canBrowse && !!tabMenu.page && !tabMenu.page.document.newFile
             onTriggered: gitPanel.history(tabMenu.page.title)
@@ -472,6 +475,7 @@ Popup {
         ThemedMenuItem {
             objectName: "tabReopen"
             glyph: "discard"
+            ink: Theme.activityInk
             text: workspace.reopenLabel
             keyHint: workspace.reopenKeys
             enabled: !!workspace.closedFiles.length
@@ -558,6 +562,7 @@ Popup {
                 ActionButton {
                     objectName: "backToConversation"
                     glyph: "comment"; hint: qsTr("Back to conversation")
+                    glyphColor: Theme.chatRowInk
                     enabled: !workspace.pending
                     onClicked: workspace.requestExit(false)
                 }
@@ -1017,6 +1022,7 @@ Popup {
         parent: Overlay.overlay
         implicitWidth: 500
         width: Math.min(implicitWidth, workspace.width - 48)
+        height: Math.min(implicitHeight, workspace.height - Theme.spaceLarge)
         modal: true
         focus: true
         padding: Theme.dialogPadding
@@ -1026,18 +1032,84 @@ Popup {
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         header: SheetHeading {
             glyph: confirm.reload ? "refresh" : "save"
+            ink: confirm.reload ? Theme.resultInk : Theme.activityInk
             text: confirm.reload ? qsTr("Discard edits and reload?") : qsTr("Save changes before closing?")
         }
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
-            Label {
-                text: confirm.page ? confirm.page.title : workspace.dirtyPaths.join("\n")
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                maximumLineCount: 6
-                elide: Text.ElideMiddle
+            // A summary capped at six lines could omit files that Save all
+            // or Discard would affect. Limit the viewport, not the list.
+            ScrollList {
+                id: reviewList
+                objectName: "pendingFiles"
                 Layout.fillWidth: true
-                color: Theme.secondary
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                Layout.preferredHeight: Math.min(contentHeight, 6 * Theme.navigationHeight)
+                clip: true
+                activeFocusOnTab: true
+                bar.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                model: !confirm.visible ? [] : confirm.page ? [confirm.page.title] : workspace.dirtyPaths
+                Keys.onPressed: event => {
+                    if (event.key !== Qt.Key_Home && event.key !== Qt.Key_End) return
+                    currentIndex = event.key === Qt.Key_Home ? 0 : count - 1
+                    positionViewAtIndex(currentIndex, ListView.Contain)
+                    event.accepted = true
+                }
+                delegate: Rectangle {
+                    id: file
+                    required property string modelData
+                    objectName: "pendingFile:" + modelData
+                    readonly property int split: modelData.lastIndexOf("/")
+                    readonly property bool focused: reviewList.activeFocus && ListView.isCurrentItem
+                    width: reviewList.width - reviewList.bar.width
+                    transform: reviewList.rowInset
+                    height: Theme.navigationHeight
+                    radius: Theme.iconFaceRadius
+                    color: focused ? Theme.rowSelected : "transparent"
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: modelData
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.spaceTiny
+                        anchors.rightMargin: Theme.spaceTiny
+                        spacing: Theme.spaceSmall
+                        Icon {
+                            id: fileGlyph
+                            name: Theme.fileGlyph(file.modelData)
+                            layer.enabled: Theme.clipsGlyph(fileGlyph, reviewList)
+                            color: file.focused && Theme.highContrast ? Theme.rowSelectedText : Theme.fileInk(name)
+                        }
+                        Label {
+                            id: leaf
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: file.modelData.slice(file.split + 1)
+                            textFormat: Text.PlainText
+                            // Keep Latin names next to the glyph in mirrored layouts.
+                            horizontalAlignment: Text.AlignLeft
+                            elide: Text.ElideMiddle
+                            color: file.focused ? Theme.rowSelectedText : Theme.text
+                        }
+                        Label {
+                            id: folder
+                            visible: file.split > 0
+                            Layout.minimumWidth: 0
+                            Layout.maximumWidth: file.width / 2
+                            text: file.split > 0 ? file.modelData.slice(0, file.split) : ""
+                            textFormat: Text.PlainText
+                            font.pointSize: Theme.smallPointSize
+                            elide: Text.ElideMiddle
+                            color: file.focused && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                        }
+                    }
+                    HoverHandler { id: pathHover }
+                    ThemedToolTip {
+                        visible: (pathHover.hovered || file.focused) && (leaf.truncated || folder.truncated)
+                        text: file.modelData
+                        pathLeaf: leaf.text
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true

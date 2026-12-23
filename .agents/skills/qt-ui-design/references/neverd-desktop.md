@@ -343,6 +343,12 @@ judge each change in the real window.
   arrow. Compare Settings in the comparison dialog with the Pathfinder
   panel headings, open and closed, in both layout directions. Keep the
   icon-only sidebar and paging arrows independent.
+- In a floating caption, group Lock and Dock before the window controls.
+  Mirror the layout as a unit. Use 16 px marks on 36 px targets, with an
+  8 px gap between the groups. A maximized pane needs two distinct actions:
+  Dock puts the pane back in the workbench (inward arrow into a split
+  window, also in the tab menu); Restore changes only the window size
+  (overlapping windows). Keep the window controls neutral.
 - Give popups room and a soft shape. Menus have a 4-pixel inset, item
   highlights with a 3-pixel radius, and separators inset from the menu's
   edges; tooltips pad their text. Keep radii small and consistent, and do not
@@ -1848,6 +1854,18 @@ a different hue for each position and a gray row of unrelated commands.
   the branch and remote; a history clock is not an unsent draft. Leave
   disclosure, overflow and ordinary Close neutral. Removing a project
   and dismissing a tab are different actions even with the same glyph.
+- The Harness title bar has two wayfinding marks: Files in the folder
+  row ink and Side chat in the conversation row ink. Echo these quieter
+  marks in the file tree, editor return button and conversation picker.
+  Keep search, the goal control, add-object and panel toggles neutral here.
+  Do not paint every plus, clock or cross by glyph name. Inline export
+  is secondary. Distinguish Restore (muted teal) from ordinary Refresh.
+  In a memory row, group the small edit pencil and forget bin. An ordinary
+  close cross must not stand for forgetting. Keep Stop and deletion in the
+  muted error ink. Use shape and accessible wording in addition to colour.
+  Compare a whole screen and the actual strip with the pointer over a
+  destination. A dark theme must not wash the hovered glyph to white;
+  an inverted high-contrast row still owns its paired foreground.
 - Match repeated destinations through `Theme.workspaceInk` in workspace
   menus and slash commands. A folder stays wheat when the cursor moves.
   Use the dashboard for effort and sliders for model settings. Match each
@@ -2484,6 +2502,15 @@ the workbench.
   A lone file sits flush with the canvas. For several tabs, inset one
   neutral face around the active label and close action, like sidebar
   tabs. Keep both targets separate. No raised tab or coloured top rule.
+- In an editor close or reload dialog, limit the height, not the number
+  of paths. Show up to six rows before scrolling, fewer on a short screen.
+  Pair each format glyph and filename with its quieter parent directory.
+  Reveal a truncated path on hover and keyboard focus. Use the mirrored
+  scrollbar gutter and clip software glyphs at both edges. With duplicate
+  names, check the first and last rows using Home and End, the selected
+  foreground in high contrast, and the buttons below the list. In the
+  tab menu, colour commands by role (edit, navigation, history), not
+  the ordinary close actions.
 - Make right-click and the menu key act on the indicated tab, not
   necessarily the active one. Middle-click uses the ordinary close guard.
   Offer Reopen even after the last tab closes. Remember locations within

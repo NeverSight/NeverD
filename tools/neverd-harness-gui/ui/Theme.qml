@@ -93,6 +93,7 @@ QtObject {
     // Commands and headings lead; repeated directories use the quieter row ink.
     readonly property color folderInk: chrome("IconFolder")
     readonly property color folderRowInk: chrome("RowIconFolder")
+    readonly property color chatRowInk: chrome("RowIconNavigation")
     function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
     // The workspace menus and / commands lead to the same places. Keep
     // their marks stable; search, history and other utility tools recede.

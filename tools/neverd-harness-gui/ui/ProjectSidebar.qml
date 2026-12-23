@@ -319,7 +319,7 @@ Surface {
                                 readonly property bool unsent: !selected && !!modelData.hasDraft
                                 glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
                                 glyphColor: unsent && !modelData.pinned ? Theme.draftInk
-                                          : Theme.chrome("RowIconNavigation")
+                                          : Theme.chatRowInk
                                 text: sidebar.sessionTitle(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval

@@ -512,6 +512,7 @@ Popup {
                                     ActionButton {
                                         objectName: "restoreConversation"
                                         glyph: "refresh"
+                                        glyphColor: Theme.chrome("RowIconList")
                                         hint: qsTr("Restore conversation")
                                         text: settings.narrow ? "" : hint
                                         onClicked: settings.backend.restoreSession(entry.modelData.projectId, entry.modelData.id)
@@ -525,6 +526,7 @@ Popup {
                                     ActionButton {
                                         objectName: "deleteConversation"
                                         glyph: "trash"
+                                        glyphColor: Theme.workspaceInk(glyph)
                                         hint: qsTranslate("Main", "Delete conversation…")
                                         onClicked: settings.deleteRequested(entry.modelData.projectId, entry.modelData.id, entry.modelData.title)
                                     }

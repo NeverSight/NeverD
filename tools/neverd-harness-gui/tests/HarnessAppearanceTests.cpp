@@ -3404,6 +3404,7 @@ ChatComposer {
     checkMainWindow(WindowCheck::NestedRepository);
   }
   void editInWorkspace() { checkMainWindow(WindowCheck::Editor); }
+  void reviewUnsavedFiles() { checkMainWindow(WindowCheck::UnsavedFiles); }
   void pickPathsInWindow() { checkMainWindow(WindowCheck::Paths); }
   void longProjectPathLeavesTheRemovalChoiceVisible() {
     checkMainWindow(WindowCheck::RemoveLocation);
@@ -3456,6 +3457,7 @@ private:
     Paths,
     RemoveLocation,
     Editor,
+    UnsavedFiles,
     SourceControl,
     ChangedFiles,
     NestedRepository,
@@ -4860,6 +4862,7 @@ private:
       return;
     }
     if (check == WindowCheck::Editor || check == WindowCheck::SourceControl ||
+        check == WindowCheck::UnsavedFiles ||
         check == WindowCheck::ChangedFiles ||
         check == WindowCheck::NestedRepository) {
       const QDir root(directory.filePath("project"));
@@ -4951,6 +4954,54 @@ private:
       constexpr auto cycle = Qt::ControlModifier;
 #endif
       QVERIFY(!find("fileStatus:notes.py"));
+      if (check == WindowCheck::UnsavedFiles) {
+        auto *host = window->findChild<QObject *>("editorWorkspace");
+        QVERIFY(host);
+        type("# Draft");
+        // The same leaf in several folders must not become one choice or
+        // disappear beyond a six-line summary. Keep the last path reachable.
+        for (int i = 1; i <= 9; ++i) {
+          const auto folder = QString("chapter-%1").arg(i);
+          QVERIFY(root.mkpath(folder));
+          const auto path = folder + "/notes.py";
+          QVERIFY(QMetaObject::invokeMethod(
+              host, "openFile", Q_ARG(QVariant, path), Q_ARG(QVariant, 0),
+              Q_ARG(QVariant, true)));
+          QTRY_VERIFY(find("editorText") &&
+                      find("editorText")->hasActiveFocus());
+          type("# Draft");
+          QTRY_VERIFY(find("editorSave")->isEnabled());
+        }
+        click("backToConversation");
+        QTRY_VERIFY(find("saveEdits"));
+        auto *list = find("pendingFiles");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 10);
+        QVERIFY(list->property("contentHeight").toReal() > list->height());
+        list->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_End);
+        QTRY_COMPARE(list->property("currentIndex").toInt(), 9);
+        QTRY_VERIFY(list->property("atYEnd").toBool());
+        auto *last = find("pendingFile:chapter-9/notes.py");
+        QVERIFY(last);
+        QCOMPARE(last->property("modelData").toString(), "chapter-9/notes.py");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!find("saveEdits"));
+        QVERIFY(find("editorSave")->isEnabled());
+        click("editorReload");
+        QTRY_VERIFY(find("discardEdits"));
+        QVERIFY(!find("saveEdits"));
+        QTRY_VERIFY(find("pendingFiles"));
+        QCOMPARE(find("pendingFiles")->property("count").toInt(), 1);
+        QVERIFY(find("pendingFile:chapter-9/notes.py"));
+        click("cancelEdits");
+        click("backToConversation");
+        click("discardEdits");
+        QTRY_VERIFY(!find("editorText"));
+        QCOMPARE(read(), lines);
+        QVERIFY(!QFile::exists(root.filePath("chapter-9/notes.py")));
+        return;
+      }
       if (check == WindowCheck::ChangedFiles) {
         checkChangedFiles(window, root);
         QCOMPARE(composer->property("text").toString(), "Keep the draft");
@@ -6113,6 +6164,28 @@ private:
       return;
     }
     if (check == WindowCheck::SideChat) {
+      // The two destinations keep their identity. Utility commands and
+      // window controls don't compete with them for attention.
+      auto *files = visibleItem(window->contentItem(), "projectFilesButton");
+      auto *chat = visibleItem(window->contentItem(), "sideChatButton");
+      auto *goal = visibleItem(window->contentItem(), "goalButton");
+      QVERIFY(files && chat && goal);
+      for (auto *button : {files, chat}) {
+        const auto role =
+            button == files ? "RowIconFolder" : "RowIconNavigation";
+        const auto ink = appearance.chromeColor(role, appearance.themeMode());
+        auto *body = button->property("contentItem").value<QQuickItem *>();
+        QVERIFY(body && !body->childItems().isEmpty());
+        const auto *icon = body->childItems().first();
+        QCOMPARE(icon->property("paint").value<QColor>(), ink);
+        button->setProperty("hoverEnabled", true);
+        QTest::mouseMove(
+            window,
+            button->mapToScene(button->boundingRect().center()).toPoint());
+        QTRY_VERIFY(button->property("hovered").toBool());
+        QCOMPARE(icon->property("paint").value<QColor>(), ink);
+        QVERIFY(goal->property("glyphColor").value<QColor>() != ink);
+      }
       auto *main = visibleItem(window->contentItem(), "requestComposer");
       QVERIFY(main);
       main->forceActiveFocus();
@@ -11028,6 +11101,15 @@ ApplicationWindow {
     click("settingsArchive");
     QTRY_VERIFY(find("restoreConversation"));
     checkSectionInk(find("settingsArchive"));
+    auto *restore = find("restoreConversation");
+    auto *remove = find("deleteConversation");
+    QVERIFY(restore && remove);
+    QCOMPARE(restore->property("glyphColor").value<QColor>(),
+             appearance.chromeColor("RowIconList", appearance.themeMode()));
+    QCOMPARE(remove->property("glyphColor").value<QColor>(),
+             appearance.chromeColor("IconError", appearance.themeMode()));
+    checkSectionInk(restore);
+    checkSectionInk(remove);
     QVERIFY(!find("saveWorkspaceSettings"));
     click("exportConversation");
     QCOMPARE(window->property("action").toString(), "export:p/legacy");

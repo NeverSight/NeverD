@@ -17,14 +17,14 @@
 /// icon engine (Icons.cpp) paints in the color of the icon's group under the
 /// current theme: an Icon... role of ChromeColors.def.  The operand formats
 /// are outlines of JetBrains Mono NL text, under the SIL Open Font License.
-/// The control chrome and the quick start's glyphs, which the themes draw, and
-/// the logo are NeverD's, under the project's license; they keep the colors
-/// they are drawn in.
+/// NeverD's command icons take their group's color too. Its control chrome,
+/// quick start glyphs and logo keep their own colors. All NeverD artwork is
+/// under the project's license.
 ///
 /// The workbench unit tests fail when an icon is missing from this record or
 /// listed without its file, is recorded without whose it is, leaves the 16 px
-/// grid, is not drawn in what its owner calls for (`currentColor` for a
-/// Codicon or outlined text, a listed color for NeverD's), or embeds a raster
+/// grid, is not drawn in its recorded colors (`currentColor` for Codicons,
+/// outlined text and commands, listed colors otherwise), or embeds a raster
 /// image, text, an external reference, a script or an editor's metadata.
 /// scripts/check_gui_icons.py fails when a straight stroke or an unstroked
 /// fill edge falls between two pixels at the size the icon is drawn on, its
@@ -37,7 +37,8 @@
 // (its Icon<Group> role in ChromeColors.def), and whose it is, named first:
 // "Codicons: <name>" for the file of that name in @vscode/codicons,
 // "JetBrains Mono NL: <text>" for that text outlined, "NeverD: <what it
-// shows>" for what NeverD draws itself.  The Chrome, Glyph and Brand groups
+// shows>" for what NeverD draws itself. "NeverD: command: " identifies
+// a command that takes its group's color. The Chrome, Glyph and Brand groups
 // have no role: their icons keep their colors.
 #ifndef NEVERD_ICON_COLOR
 #define NEVERD_ICON_COLOR(Hex, Use)
@@ -190,6 +191,8 @@ NEVERD_ICON("window_list", List, "Codicons: multiple-windows")
 NEVERD_ICON("maximize", List, "Codicons: window")
 NEVERD_ICON("restore", List, "Codicons: chrome-restore")
 NEVERD_ICON("float", List, "Codicons: link-external")
+NEVERD_ICON("dock_back", Navigation,
+            "NeverD: command: return a pane to its window")
 NEVERD_ICON("tile", List, "Codicons: layout")
 NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
 NEVERD_ICON("close_small", List, "NeverD: a small cross")

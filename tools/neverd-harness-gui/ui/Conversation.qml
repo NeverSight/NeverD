@@ -615,6 +615,7 @@ Surface {
                         }
                         ActionButton {
                             visible: conversation.backend.running
+                            glyphColor: Theme.workspaceInk(glyph)
                             glyph: "stop"; hint: qsTr("Stop the current task and pause the queue")
                             onClicked: conversation.backend.cancelRun()
                         }

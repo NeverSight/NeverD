@@ -66,13 +66,22 @@ ColumnLayout {
                 color: Theme.secondary; Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }
-            ActionButton {
-                glyph: "comment"; hint: qsTr("Edit or confirm this version…")
-                onClicked: view.editRequested(entry.scopeId, entry.record.id, entry.record.text)
-            }
-            ActionButton {
-                glyph: "close_small"; hint: qsTr("Forget, and stop automatic organizing from adding it back")
-                onClicked: view.backend.forgetMemory(entry.scopeId, entry.record.id)
+            RowLayout {
+                spacing: 0
+                ActionButton {
+                    groupedTool: true
+                    glyph: "edit"
+                    glyphColor: Theme.chrome("RowIconEdit")
+                    hint: qsTr("Edit or confirm this version…")
+                    onClicked: view.editRequested(entry.scopeId, entry.record.id, entry.record.text)
+                }
+                ActionButton {
+                    groupedTool: true
+                    glyph: "trash"
+                    glyphColor: Theme.workspaceInk(glyph)
+                    hint: qsTr("Forget, and stop automatic organizing from adding it back")
+                    onClicked: view.backend.forgetMemory(entry.scopeId, entry.record.id)
+                }
             }
         }
         ActionButton {
@@ -125,7 +134,12 @@ ColumnLayout {
             RowLayout {
                 Layout.fillWidth: true
                 Label { textFormat: Text.PlainText; text: qsTr("Project memory"); color: Theme.secondary; Layout.fillWidth: true }
-                ActionButton { glyph: "plus"; hint: qsTr("Add project memory…"); onClicked: view.addRequested("") }
+                ActionButton {
+                    glyph: "plus"
+                    glyphColor: Theme.workspaceInk(glyph)
+                    hint: qsTr("Add project memory…")
+                    onClicked: view.addRequested("")
+                }
             }
             Label {
                 textFormat: Text.PlainText

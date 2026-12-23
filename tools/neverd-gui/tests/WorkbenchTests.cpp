@@ -969,7 +969,9 @@ private slots:
           select.stop();
           for (auto *action : menu->actions())
             if (action->objectName() == QStringLiteral("dockBack")) {
-              offered = true;
+              offered =
+                  !action->icon().isNull() &&
+                  action->icon().cacheKey() == icon("dock_back").cacheKey();
               QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
                                 menu->actionGeometry(action).center());
               return;

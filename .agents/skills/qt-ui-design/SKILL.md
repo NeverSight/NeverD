@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.110"
+  version: "1.111"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep long file choices readable and chat quote rows stable. Test the full draft separately from the list excerpt."
+  changelog: "Keep the same destination ink across the title bar and sidebar. Distinguish Dock from Restore and review every unsaved file."
 ---
 # Qt UI Design
 
@@ -24,6 +24,13 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Compare the Files and Side chat marks in the title bar with their sidebar
+counterparts. Keep utilities neutral. Distinguish a destructive command from
+a dismiss button by shape, even without colour.
+Maximize a detached pane. Can you tell Dock from Restore by shape alone?
+In the editor, close a workspace with same-name files in different folders.
+Reach the last pending file by keyboard in a short window, then cancel and
+check that the edits are still there.
 Load a library with several long, similar member paths. Check the fifth
 row and the final keyboard selection. In Harness, pick a multi-line reply
 and a question in reverse order. Check the row positions, the preview's
