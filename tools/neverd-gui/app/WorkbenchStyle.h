@@ -1,11 +1,30 @@
 #pragma once
 
+#include <QList>
 #include <QProxyStyle>
+#include <initializer_list>
 
 class QLineEdit;
 class QPushButton;
+class QTableView;
+class QToolButton;
 
 namespace neverd::gui {
+
+/// Share spare viewport width among the text columns until a reader
+/// drags one of them. Unlike QHeaderView::Stretch, all stay interactive.
+class TableTextWidths {
+public:
+  TableTextWidths(std::initializer_list<int> columns);
+  void fit(QTableView &table);
+
+private:
+  struct Column {
+    int index;
+    int fitted;
+  };
+  QList<Column> columns_;
+};
 
 /// Inset the paint and focus outline without shrinking the button.
 QRect iconButtonFaceRect(const QRect &target, int side);
@@ -22,6 +41,10 @@ void paintSearchLens(QPainter &painter, qreal left, qreal middle,
 /// A list filter, with a passive leading magnifier and Qt's trailing clear
 /// button. Ordinary form fields, even clearable ones, stay plain.
 QLineEdit *makeFilterEdit(QWidget *parent);
+
+/// Share a compact glyph and a full keyboard/pointer target. The caller
+/// chooses the command icon for an action or the quieter ink of a list row.
+QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol);
 
 /// An icon and a verb identify a secondary command in a strip. Keep the
 /// existing button, including its text, menu, shortcuts and Return behavior.

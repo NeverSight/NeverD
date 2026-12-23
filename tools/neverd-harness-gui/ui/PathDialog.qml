@@ -183,11 +183,11 @@ Dialog {
             // or read its contents just to choose a glyph.
             FontMetrics { id: placeMetrics; font.pointSize: Theme.smallPointSize }
             property string problem
-            property string replacePath
+            property var replacement: null
             property bool creating: false
             property bool sortSize: false
             property bool descending: false
-            readonly property bool question: !!replacePath || creating
+            readonly property bool question: !!replacement || creating
             readonly property string pattern: filters.visible ? filters.currentText : ""
             readonly property string suffix: filters.currentIndex > 0 && dialog.defaultSuffix.includes(".")
                                              ? dialog.defaultSuffix.split(".").pop() : dialog.defaultSuffix
@@ -309,8 +309,8 @@ Dialog {
                         problem = qsTr("A file already exists at this path.")
                         return
                     }
-                    if (dialog.saving && entry.exists && (!confirmed || replacePath !== entry.path)) {
-                        replacePath = entry.path
+                    if (dialog.saving && entry.exists && (!confirmed || replacement?.path !== entry.path)) {
+                        replacement = entry
                         decline.forceActiveFocus()
                         return
                     }
@@ -321,7 +321,7 @@ Dialog {
             }
             function dismiss() {
                 creating = false
-                replacePath = ""
+                replacement = null
                 problem = ""
                 fileName.forceActiveFocus()
             }
@@ -386,16 +386,21 @@ Dialog {
                 spacing: 0
                 enabled: !form.question
                 ActionButton {
+                    groupedTool: true
+                    glyphColor: Theme.activityInk
                     glyph: "back"; hint: qsTr("Back")
                     enabled: form.previous.length > 0
                     onClicked: form.back()
                 }
                 ActionButton {
+                    groupedTool: true
+                    glyphColor: Theme.activityInk
                     glyph: "parent_dir"; hint: qsTr("Parent folder")
                     enabled: directory.ancestors.length > 1
                     onClicked: form.navigate("..")
                 }
                 ActionButton {
+                    groupedTool: true
                     glyph: "refresh"; hint: qsTr("Refresh")
                     onClicked: form.navigate(".")
                 }
@@ -431,12 +436,14 @@ Dialog {
                     }
                 }
                 ActionButton {
+                    groupedTool: true
                     id: hidden
                     checkable: true
                     glyph: "hidden_files"; hint: qsTr("Show hidden files")
                     onClicked: form.navigate(".")
                 }
                 ActionButton {
+                    groupedTool: true
                     id: makeFolder
                     objectName: "pickerNewFolder"
                     glyph: "folder_new"; hint: qsTr("New folder")
@@ -460,7 +467,7 @@ Dialog {
                     onTextEdited: form.filterRows()
                     onTextChanged: if (text === "") form.filterRows()
                     onAccepted: if (rows.count === 1) form.activate(0)
-                    Keys.onDownPressed: { rows.forceActiveFocus(); form.pick(0, 0) }
+                    Keys.onDownPressed: rows.focusRow(0)
                 }
             }
             Rule {}
@@ -518,7 +525,7 @@ Dialog {
                                 height: Theme.navigationHeight
                                 clipGlyph: Theme.clipsGlyph(this, place.ListView.view)
                                 glyph: place.modelData.project ? "open" : place.modelData.glyph
-                                glyphColor: place.modelData.project || glyph === "folder" ? Theme.folderInk : Theme.secondary
+                                glyphColor: Theme.isFolderGlyph(glyph) ? Theme.folderRowInk : Theme.secondary
                                 text: place.modelData.title
                                 font.pointSize: Theme.smallPointSize
                                 hint: place.modelData.path
@@ -538,13 +545,16 @@ Dialog {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: Theme.content
-                    border.color: rows.activeFocus && rows.currentIndex < 0 ? Theme.focusBorder : "transparent"
-                    Label {
-                        anchors.centerIn: parent
-                        color: Theme.secondary
+                    border.color: rows.activeFocus && rows.currentIndex < 0 ? Theme.quietFocus : "transparent"
+                    PaneHint {
+                        anchors.centerIn: rows
+                        width: rows.width
                         visible: rows.count === 0
-                        textFormat: Text.PlainText
-                        text: directory.loading ? qsTr("Loading…") : qsTr("No items")
+                        glyph: directory.loading ? "refresh" : search.length ? "search" : "folder"
+                        ink: search.length || directory.loading ? Theme.secondary : Theme.folderRowInk
+                        text: directory.loading ? qsTr("Loading…")
+                              : search.length ? qsTranslate("WorkspaceSettings", "No matches")
+                              : qsTr("No items")
                     }
                     RowLayout {
                         id: columns
@@ -596,6 +606,11 @@ Dialog {
                         id: rows
                         objectName: "pickerEntries"
                         property bool keyboardSelection: false
+                        function focusRow(index) {
+                            keyboardSelection = true
+                            forceActiveFocus(Qt.TabFocusReason)
+                            form.pick(index, 0)
+                        }
                         anchors.top: columns.bottom
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
@@ -675,7 +690,20 @@ Dialog {
                                     horizontalAlignment: Text.AlignLeft
                                     elide: Text.ElideMiddle
                                     color: entry.picked ? Theme.rowSelectedText : Theme.text
-                                    ThemedToolTip { visible: entry.hovered && nameText.truncated; text: entry.entryName }
+                                    ThemedToolTip {
+                                        objectName: "pickerEntryHint"
+                                        parent: entry
+                                        // Leave both the row and the column headings readable.
+                                        y: entry.y - rows.contentY < height + Theme.spaceTiny
+                                           ? entry.height + Theme.spaceTiny : -height - Theme.spaceTiny
+                                        pathLeaf: entry.entryName
+                                        visible: entry.enabled && !entry.pressed && nameText.truncated
+                                                 && (entry.hovered || (rows.activeFocus && rows.keyboardSelection
+                                                     && entry.ListView.isCurrentItem))
+                                                 && !rows.moving && entry.y + entry.height > rows.contentY
+                                                 && entry.y < rows.contentY + rows.height
+                                        text: entry.entryName
+                                    }
                                 }
                                 Label {
                                     textFormat: Text.PlainText
@@ -688,7 +716,7 @@ Dialog {
                                 radius: Theme.iconFaceRadius
                                 color: entry.picked ? Theme.rowSelected : entry.hovered ? Theme.hover : "transparent"
                                 border.color: entry.ListView.isCurrentItem && rows.activeFocus && (!entry.picked || rows.keyboardSelection || Theme.highContrast)
-                                              ? Theme.focusBorder : "transparent"
+                                              ? Theme.quietFocus : "transparent"
                             }
                         }
                     }
@@ -734,16 +762,18 @@ Dialog {
                     Accessible.name: placeholderText
                     onTextEdited: form.clearSelectionForTyping()
                     onAccepted: form.submit()
-                    Keys.onUpPressed: {
-                        rows.forceActiveFocus()
-                        form.pick(rows.currentIndex < 0 ? 0 : rows.currentIndex, 0)
-                    }
+                    Keys.onUpPressed: rows.focusRow(Math.max(0, rows.currentIndex))
                 }
                 ChoiceField {
                     id: filters
                     visible: dialog.nameFilters.length > 0
                     model: dialog.nameFilters
-                    Layout.preferredWidth: Math.min(230, form.width * 0.28)
+                    implicitHeight: Theme.navigationHeight
+                    font.pointSize: Theme.smallPointSize
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.preferredWidth: fittingWidth
+                    Layout.maximumWidth: fittingWidth
                     onActivated: form.filterRows()
                 }
                 PickerButton {
@@ -769,6 +799,7 @@ Dialog {
                 spacing: Theme.spaceSmall
                 Field {
                     id: folderName
+                    implicitHeight: Theme.navigationHeight
                     objectName: "pickerFolderName"
                     visible: form.creating
                     Layout.fillWidth: true
@@ -776,15 +807,40 @@ Dialog {
                     Accessible.name: placeholderText
                     onAccepted: if (length) form.create()
                 }
-                Label {
-                    visible: !!form.replacePath
+                ColumnLayout {
+                    visible: !!form.replacement
                     Layout.fillWidth: true
-                    text: qsTr("Replace existing file?") + "\n" + form.replacePath
-                    textFormat: Text.PlainText
-                    elide: Text.ElideMiddle
-                    maximumLineCount: 3
-                    wrapMode: Text.WrapAnywhere
-                    color: Theme.text
+                    Layout.minimumWidth: 0
+                    spacing: Theme.spaceTiny
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Replace existing file?")
+                        textFormat: Text.PlainText
+                        font.weight: Font.Medium
+                        color: Theme.emphasis
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: form.replacement?.name ?? ""
+                        textFormat: Text.PlainText
+                        color: Theme.text
+                        wrapMode: Text.WrapAnywhere
+                    }
+                    Label {
+                        id: parentPath
+                        Layout.fillWidth: true
+                        text: form.replacement?.parentPath ?? ""
+                        textFormat: Text.PlainText
+                        font.pointSize: Theme.smallPointSize
+                        color: Theme.secondary
+                        elide: Text.ElideMiddle
+                        HoverHandler { id: pathHover }
+                        ThemedToolTip {
+                            visible: pathHover.hovered && parentPath.truncated
+                            text: parentPath.text
+                        }
+                    }
                 }
                 PickerButton {
                     id: decline

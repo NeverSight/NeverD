@@ -17,6 +17,7 @@
 #include "ItemViewActivation.h"
 #include "LineageSession.h"
 #include "SingleLineText.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -41,7 +42,11 @@ namespace neverd::gui {
 namespace {
 class EvidenceTable final : public QTableView {
 public:
-  using QTableView::QTableView;
+  EvidenceTable(QWidget *Parent, std::initializer_list<int> Columns)
+      : QTableView(Parent), Text(Columns) {}
+
+private:
+  TableTextWidths Text;
 
 protected:
   void resizeEvent(QResizeEvent *Event) override {
@@ -49,6 +54,7 @@ protected:
     const bool Visible = Before.isValid() && Before.top() >= 0 &&
                          Before.bottom() < Event->oldSize().height();
     QTableView::resizeEvent(Event);
+    Text.fit(*this);
     const auto After = visualRect(currentIndex());
     if (Visible &&
         (After.top() < 0 || After.bottom() >= viewport()->height())) {
@@ -136,13 +142,14 @@ QString identity(const QJsonObject &Row) {
 } // namespace
 
 LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
-                                 const QStringList &Fields, QWidget *Parent)
+                                 const QStringList &Fields, QWidget *Parent,
+                                 std::initializer_list<int> TextColumns)
     : QWidget(Parent), Session(S), Keys(Fields) {
   auto *Root = new QVBoxLayout(this);
   Root->setContentsMargins(0, 0, 0, 0);
   Model = new QStandardItemModel(this);
   Model->setHorizontalHeaderLabels(Headers);
-  Table = new EvidenceTable(this);
+  Table = new EvidenceTable(this, TextColumns);
   Table->setModel(Model);
   Table->setSelectionBehavior(QAbstractItemView::SelectRows);
   Table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -152,8 +159,10 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   Table->setTextElideMode(Qt::ElideMiddle);
   Table->verticalHeader()->hide();
   Table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-  Table->horizontalHeader()->setStretchLastSection(true);
-  const auto Metrics = Table->horizontalHeader()->fontMetrics();
+  auto *Header = Table->horizontalHeader();
+  Header->ensurePolished();
+  Header->setStretchLastSection(TextColumns.size() == 0);
+  const auto Metrics = Header->fontMetrics();
   for (int I = 0; I < Headers.size(); ++I)
     Table->setColumnWidth(I, std::max(Table->columnWidth(I),
                                       Metrics.horizontalAdvance(Headers[I]) +
@@ -191,19 +200,20 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
   RowsPerPage->setRange(1, ::neverd::limits::diff::kMaxPageSize);
   RowsPerPage->setValue(::neverd::limits::gui::kComparisonPageSize);
   RowsPerPage->setKeyboardTracking(false);
-  Previous = new QToolButton(this);
-  Next = new QToolButton(this);
+  Previous = makeRowTool(this, {});
+  Next = makeRowTool(this, {});
   Previous->setObjectName("lineagePreviousPage");
   Next->setObjectName("lineageNextPage");
   Previous->setAccessibleName(tr("Previous page"));
   Previous->setToolTip(tr("Previous page"));
   Next->setAccessibleName(tr("Next page"));
   Next->setToolTip(tr("Next page"));
-  Retry = new QToolButton(this);
-  Retry->setIcon(icon("refresh"));
+  Retry = makeRowTool(this, icon("refresh"));
   Retry->setAccessibleName(tr("Refresh page"));
   Retry->setToolTip(tr("Refresh page"));
+  Navigation->setSpacing(0);
   Navigation->addWidget(RowsPerPage);
+  Navigation->addSpacing(::neverd::limits::gui::kTabPageControlsTop);
   Navigation->addStretch();
   Navigation->addWidget(Previous);
   Navigation->addWidget(Next);
@@ -243,6 +253,7 @@ LineagePageView::LineagePageView(LineageSession &S, const QStringList &Headers,
                   QJsonDocument(selected()).toJson(QJsonDocument::Indented)));
           });
   updateTableMinimumHeight();
+  updateArrows();
   buttons();
 }
 QJsonObject LineagePageView::selected() const {
@@ -274,7 +285,7 @@ void LineagePageView::refresh() { page(Offset); }
 void LineagePageView::changeEvent(QEvent *Event) {
   QWidget::changeEvent(Event);
   if (Event->type() == QEvent::LayoutDirectionChange)
-    buttons();
+    updateArrows();
   if (Event->type() == QEvent::FontChange ||
       Event->type() == QEvent::StyleChange)
     updateTableMinimumHeight();
@@ -290,9 +301,11 @@ void LineagePageView::updateTableMinimumHeight() {
                           Table->horizontalScrollBar()->sizeHint().height() +
                           Table->frameWidth() * 2);
 }
+void LineagePageView::updateArrows() {
+  Previous->setIcon(icon(isRightToLeft() ? "forward" : "back"));
+  Next->setIcon(icon(isRightToLeft() ? "back" : "forward"));
+}
 void LineagePageView::buttons() {
-  Previous->setArrowType(isRightToLeft() ? Qt::RightArrow : Qt::LeftArrow);
-  Next->setArrowType(isRightToLeft() ? Qt::LeftArrow : Qt::RightArrow);
   // Until a page has a query its pane already explains what to select.
   // Keep the controls in place during loading, on errors and for zero hits.
   const bool HasQuery = !Query.isEmpty();

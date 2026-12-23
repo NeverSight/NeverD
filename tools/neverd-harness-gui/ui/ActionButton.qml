@@ -5,16 +5,24 @@ import NeverD.Harness
 
 // Three button faces. A command with a glyph is a tool button: flat until
 // hovered, a quiet fill while it is on, and with a label also a row of a list.
-// Text commands have a fine edge unless quiet. Only the primary action
+// Text commands use a soft fill unless quiet. Only the primary action
 // reverses ink and paper, independent of its shape or location.
 ToolButton {
     id: control
     property string glyph: ""
-    property color glyphColor: Theme.secondary
+    // Neutral tools follow the label. An explicit ink identifies the
+    // command, so hover and selection change the face, not that ink.
+    property color glyphColor: checked ? foreground : hovered ? Theme.text : Theme.secondary
+    // Adjacent tools share a strip with no layout gap. A 24 px hover
+    // face leaves 4 px between faces without any dead space for clicks.
+    property bool groupedTool: false
+    property int glyphSize: groupedTool ? Theme.iconSize - 2 : Theme.iconSize
     // Software Shapes may paint through an empty viewport clip. In
     // scrolling rows isolate just the glyph, never the full-width button.
     property bool clipGlyph: false
     property string hint: text
+    // Only file captions disclose a clipped name on keyboard focus.
+    property bool pathHint: false
     property bool primary: false
     property bool quiet: false
     // A glyph in a disc, for Send and Jump to latest.
@@ -47,9 +55,10 @@ ToolButton {
     implicitHeight: push && !round
         ? Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
         : Theme.rowHeight
-    // A glyph alone sits in a square; a push button is never narrower than
+    // Standalone tools stay square. A push button is never narrower than
     // a short word and its padding.
-    implicitWidth: Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
+    implicitWidth: groupedTool ? Theme.iconFaceSize + Theme.spaceTiny
+                 : Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
                             contentItem.implicitWidth + leftPadding + rightPadding)
     leftPadding: compactPush ? 9 : push && labelled ? 14 : labelled ? 8 : 7
     rightPadding: push && labelled ? leftPadding : labelled ? 10 : 7
@@ -61,11 +70,15 @@ ToolButton {
     // so it never covers a menu the button opened.
     property bool hintAnswered: false
     onHoveredChanged: if (!hovered) hintAnswered = false
+    onVisualFocusChanged: if (visualFocus && pathHint) hintAnswered = false
     onPressed: hintAnswered = true
     ThemedToolTip {
-        visible: control.hovered && !control.hintAnswered && !!control.hint
-                 && (control.hint !== control.text || caption.truncated)
+        objectName: control.pathHint ? "filePathHint" : ""
+        visible: !control.hintAnswered && !!control.hint
+                 && ((control.hovered && (control.hint !== control.text || caption.truncated))
+                     || (control.pathHint && control.visualFocus && caption.truncated))
         text: control.hint
+        pathLeaf: control.pathHint && (control.hovered || control.visualFocus) ? control.text : ""
     }
     contentItem: RowLayout {
         spacing: 8
@@ -74,10 +87,9 @@ ToolButton {
             layer.enabled: control.clipGlyph && visible && control.opacity > 0
                            && GraphicsInfo.api === GraphicsInfo.Software
             name: control.glyph
-            color: control.primary || control.checked || !control.enabled ? control.foreground
-                 : control.hovered ? Theme.text : control.glyphColor
-            Layout.preferredWidth: Theme.iconSize
-            Layout.preferredHeight: Theme.iconSize
+            color: control.primary || !control.enabled ? control.foreground : control.glyphColor
+            Layout.preferredWidth: control.glyphSize
+            Layout.preferredHeight: control.glyphSize
             Layout.alignment: Qt.AlignCenter
         }
         Text {
@@ -100,25 +112,27 @@ ToolButton {
                                   : control.down ? Theme.primaryPressed
                                   : control.hovered ? Theme.primaryHover : Theme.primary)
              : !control.enabled ? (control.push ? Theme.controlDisabled : "transparent")
-             : control.down ? Theme.pressed
-             : control.push ? (control.hovered ? Theme.buttonHover : Theme.button)
+             : control.push ? (control.down ? Theme.pressed
+                               : control.hovered ? Theme.buttonHover : Theme.button)
              : control.checked ? Theme.rowSelected
+             : control.down && (!control.labelled || control.chip) ? Theme.pressed
              : control.hovered ? (control.compactFace ? Theme.iconHover : Theme.hover) : "transparent"
+        // Rows keep their hover fill until selection. Interpolating a
+        // translucent hover into the opaque selection flashes mid-transition.
         Behavior on color {
-            enabled: !control.primary && !Theme.highContrast
+            enabled: control.push && !control.primary && !Theme.highContrast
             ColorAnimation { duration: 90 }
         }
-        border.width: control.visualFocus || (control.push && !control.primary && control.enabled)
-                      || (Theme.highContrast && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
+        // Mouse feedback lives in the fill, not a second outline.
+        border.width: control.visualFocus || (Theme.highContrast
+                      && (control.push || control.checked || control.hovered || control.down)) ? 1 : 0
         // Composite the keyboard ring against the page, not the reversed
         // primary face. The two compact actions need the same visible edge.
-        border.color: control.visualFocus && control.compactPush ? Theme.compactFocus
-                    : control.visualFocus && control.compactFace && !control.labelled ? Theme.quietFocus
-                    : control.visualFocus ? Theme.focusBorder
+        border.color: control.visualFocus && control.push && control.labelled ? Theme.buttonFocus
+                    : control.visualFocus ? Theme.quietFocus
                     : !control.enabled ? Theme.disabledEdge
                     : Theme.highContrast && control.hovered ? Theme.toolHoverBorder
                     : control.primary ? Theme.primaryBorder
-                    : control.compactPush && Theme.graphite ? Theme.inputLine
                     : control.push ? Theme.buttonEdge : Theme.toolHoverBorder
     }
 }

@@ -11,6 +11,7 @@
 #include "AnalysisProgress.h"
 
 #include "../Config.h"
+#include "Icons.h"
 #include "Theme.h"
 
 #include <QEvent>
@@ -417,12 +418,21 @@ LoadProgressCard::LoadProgressCard(AnalysisProgress &progress, QWidget &window)
   layout->setSpacing(config::kLoadProgressCardSpacing);
   // Long names and details are cut short with an ellipsis rather than
   // widening the card.
+  auto *heading = new QHBoxLayout;
+  heading->setSpacing(config::kLoadProgressCardSpacing);
+  symbol_ = new QLabel(this);
+  symbol_->setFixedSize(config::kWorkbenchStyleSmallIconSize,
+                        config::kWorkbenchStyleSmallIconSize);
   title_ = new QLabel(this);
+  title_->setTextFormat(Qt::PlainText);
   title_->setObjectName(QStringLiteral("loadProgressTitle"));
   title_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+  heading->addWidget(symbol_, 0, Qt::AlignVCenter);
+  heading->addWidget(title_, 1);
   auto *row = new QHBoxLayout;
   row->setSpacing(config::kLoadProgressCardSpacing);
   step_ = new QLabel(this);
+  step_->setTextFormat(Qt::PlainText);
   step_->setObjectName(QStringLiteral("loadProgressStep"));
   step_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
   elapsed_ = new QLabel(this);
@@ -431,7 +441,7 @@ LoadProgressCard::LoadProgressCard(AnalysisProgress &progress, QWidget &window)
   row->addWidget(elapsed_);
   strip_ = new ProgressStrip(this);
   strip_->setSweepTime(config::kLoadProgressCardSweepMs);
-  layout->addWidget(title_);
+  layout->addLayout(heading);
   layout->addLayout(row);
   layout->addWidget(strip_);
   hide();
@@ -451,6 +461,8 @@ LoadProgressCard::LoadProgressCard(AnalysisProgress &progress, QWidget &window)
   clock_.setInterval(1000);
   connect(&clock_, &QTimer::timeout, this, &LoadProgressCard::tick);
   connect(&progress_, &AnalysisProgress::changed, this,
+          &LoadProgressCard::refresh);
+  connect(&Theme::instance(), &Theme::changed, this,
           &LoadProgressCard::refresh);
 }
 
@@ -491,28 +503,38 @@ void LoadProgressCard::refresh() {
                                  window_.contentsRect().width() -
                                      2 * config::kLoadProgressCardMargin);
   setFixedWidth(cardWidth);
-  // The card's width less its margins; the labels' own widths are settled
-  // only once the card has laid them out.
-  const int width = cardWidth - 2 * config::kLoadProgressCardMargin;
+  const auto name = progress_.fileName();
+  symbol_->setPixmap(fileIconForName(QFileInfo(name))
+                         .pixmap(symbol_->size(), devicePixelRatioF()));
+  // Both the frame and the layout inset the text.
+  const int width =
+      contentsRect().marginsRemoved(layout()->contentsMargins()).width() -
+      symbol_->width() - config::kLoadProgressCardSpacing;
   // A long name loses its middle and keeps its extension.
   const auto title = tr("Opening %1");
   const auto titleMetrics = title_->fontMetrics();
   const int around = titleMetrics.horizontalAdvance(
       QString(title).remove(QLatin1String("%1")));
   title_->setText(title.arg(titleMetrics.elidedText(
-      progress_.fileName(), Qt::ElideMiddle, std::max(0, width - around))));
+      name, Qt::ElideMiddle, std::max(0, width - around))));
+  tick();
+  strip_->setFraction(progress_.fraction());
+  place();
+}
+
+void LoadProgressCard::tick() {
+  elapsed_->setText(
+      tr("%1 s").arg(QLocale().toString(progress_.elapsedMs() / 1000)));
+  // Another digit in the time takes space from the step.
   const auto detail = progress_.detail();
   const QString step =
       detail.isEmpty()
           ? progress_.stepText()
           : QStringLiteral("%1 · %2").arg(progress_.stepText(), detail);
-  tick();
-  // The step shares its line with the time.
   const int room =
-      width - config::kLoadProgressCardSpacing - elapsed_->sizeHint().width();
+      contentsRect().marginsRemoved(layout()->contentsMargins()).width() -
+      config::kLoadProgressCardSpacing - elapsed_->sizeHint().width();
   step_->setText(step_->fontMetrics().elidedText(step, Qt::ElideRight, room));
-  strip_->setFraction(progress_.fraction());
-  place();
 }
 
 void LoadProgressCard::place() {
@@ -531,14 +553,10 @@ void LoadProgressCard::place() {
                   std::max(bounds.top(), bounds.bottom() + 1 - height())));
 }
 
-void LoadProgressCard::tick() {
-  elapsed_->setText(
-      tr("%1 s").arg(QLocale().toString(progress_.elapsedMs() / 1000)));
-}
-
 bool LoadProgressCard::eventFilter(QObject *object, QEvent *event) {
   // The window's width sets the card's, and with it where the texts are cut.
-  if (object == &window_ && event->type() == QEvent::Resize)
+  if (object == &window_ && (event->type() == QEvent::Resize ||
+                             event->type() == QEvent::DevicePixelRatioChange))
     refresh();
   else if ((object == &window_ || object == anchor_) &&
            (event->type() == QEvent::Resize || event->type() == QEvent::Move ||

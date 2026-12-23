@@ -1097,6 +1097,10 @@
         <translation>Kein Entwurf erstellt. Öffne die Vorschau erneut, wenn der Chat nicht mehr aktiv ist.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Wählen Sie oben Nachrichten aus, um den Entwurf zu prüfen.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Entwurfsvorschau · %1 Nachrichten ausgelassen</translation>
     </message>

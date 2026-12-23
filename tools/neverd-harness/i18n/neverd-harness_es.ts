@@ -1097,6 +1097,10 @@
         <translation>No se creó el borrador. Vuelve a abrir la vista previa cuando el chat esté inactivo.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Selecciona mensajes arriba para ver el borrador.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Vista previa del borrador · %1 mensajes omitidos</translation>
     </message>

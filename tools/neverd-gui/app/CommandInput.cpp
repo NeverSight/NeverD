@@ -48,6 +48,10 @@ QString commandInput(QWidget *parent, const CommandPrompt &prompt,
   QInputDialog dialog(parent);
   dialog.setWindowTitle(prompt.Title);
   dialog.setTextValue(initial);
+  // Give the editor its role before Qt measures it for the button box.
+  auto *field = dialog.findChild<QLineEdit *>();
+  if (field)
+    field->setObjectName(QStringLiteral("commandInputField"));
   dialog.setOkButtonText(prompt.Action);
   auto *heading = inputHeading(dialog, prompt.Label, prompt.Glyph);
   if (heading && prompt.Rename) {
@@ -71,10 +75,8 @@ QString commandInput(QWidget *parent, const CommandPrompt &prompt,
       heading->addWidget(hint);
     }
   }
-  auto *field = dialog.findChild<QLineEdit *>();
   auto *box = dialog.findChild<QDialogButtonBox *>();
   if (field && box) {
-    field->setObjectName(QStringLiteral("commandInputField"));
     field->setAccessibleName(prompt.Label);
     field->setClearButtonEnabled(true);
     field->setAccessibleDescription(prompt.Rename ? initial : prompt.Hint);

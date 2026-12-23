@@ -33,7 +33,6 @@ SheetDialog {
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: SheetHeading { glyph: "bookmark"; ink: Theme.draftInk; text: qsTr("Persistent goal") }
     onOpened: {
-        form.scrollToStart()
         editing = !!goal.id && goal.status !== "completed" && !goal.reviewLimitReached
         objective.text = initialObjective || goal.objective || ""
         initialObjective = ""
@@ -41,6 +40,9 @@ SheetDialog {
         tokens.text = budget === 0 ? "" : String(budget)
         rounds.text = String(editing ? goal.roundLimit : goal.defaultRoundLimit)
         if (objective.enabled) objective.forceActiveFocus()
+        // Let the nested text viewport and the review finish their first
+        // layout before returning to the objective.
+        Qt.callLater(form.scrollToStart)
     }
     contentItem: FormScrollView {
         id: form
@@ -67,6 +69,7 @@ SheetDialog {
                 Layout.fillWidth: true; Layout.preferredHeight: Math.max(104, 5 * Theme.baseMetrics.height); clip: true
                 TextArea {
                     id: objective
+                    objectName: "goalObjective"
                     ContextMenu.menu: EditMenu { editor: objective }
                     enabled: !editor.backend.running
                     placeholderText: qsTr("Describe the expected outcome and when it is complete…")
@@ -156,7 +159,11 @@ SheetDialog {
                 visible: editor.goal.reviewCount > 0
                 Layout.fillWidth: true
                 spacing: Theme.spaceSmall
-                Icon { name: editor.goal.status === "completed" ? "check" : "review" }
+                Icon {
+                    name: editor.goal.status === "completed" ? "check" : "review"
+                    color: Theme.highContrast ? Theme.text
+                         : editor.goal.status === "completed" ? Theme.resultInk : Theme.workbenchInk
+                }
                 Label {
                     objectName: "goalReviewHeading"
                     Layout.fillWidth: true

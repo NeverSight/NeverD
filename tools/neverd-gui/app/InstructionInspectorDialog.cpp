@@ -281,8 +281,10 @@ InstructionInspectorDialog::InstructionInspectorDialog(Session &session,
   body->setChildrenCollapsible(false);
   body->addWidget(tabs_);
   body->addWidget(irHelp_);
-  body->setStretchFactor(0, 3);
-  body->setStretchFactor(1, 2);
+  // The tab bar and table header already occupy part of the upper half.
+  // Give the first paragraph below them room even in a compact inspector.
+  body->setStretchFactor(0, 1);
+  body->setStretchFactor(1, 1);
   layout->addWidget(body, 1);
   follow_->setObjectName(QStringLiteral("instructionInspectorFollow"));
   follow_->setChecked(true);
@@ -388,7 +390,7 @@ void InstructionInspectorDialog::applyStyle() {
   // The explanation is rich text, so its look comes from a style sheet of the
   // workbench's colors and the disassembly font, not from fixed values; the IR
   // explanation under the tables has the same look.
-  explanation_->document()->setDefaultStyleSheet(IRHelpView::styleSheet());
+  IRHelpView::styleDocument(*explanation_->document());
   if (document_.found)
     renderHelp();
 }

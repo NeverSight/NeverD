@@ -20,6 +20,8 @@ QtObject {
     readonly property FontMetrics baseMetrics: FontMetrics { font: theme.baseFont }
     readonly property int rowHeight: Math.max(34, Math.ceil(baseMetrics.height) + 12)
     readonly property int controlHeight: rowHeight + 2
+    // Menus stay compact but accommodate translated labels at large UI sizes.
+    readonly property int menuWidthLimit: Math.max(440, Math.ceil(baseMetrics.height * 19))
     // A navigation list has its own rhythm. Keep form controls, caption
     // targets and the composer independent of the list's spacing.
     readonly property int navigationHeight: Math.max(30, Math.ceil(baseMetrics.height) + 8)
@@ -87,9 +89,40 @@ QtObject {
     readonly property color activityInk: chrome("IconNavigation")
     readonly property color draftInk: chrome("IconTransform")
     readonly property color resultInk: chrome("IconList")
-    // Keep folders distinct from pending drafts, warnings and modified files.
-    // Only the open branch takes the full navigation color.
-    readonly property color folderInk: highContrast ? text : Qt.tint(text, tint(activityInk, 0.25))
+    readonly property color workbenchInk: chrome("IconLibrary")
+    // Commands and headings lead; repeated directories use the quieter row ink.
+    readonly property color folderInk: chrome("IconFolder")
+    readonly property color folderRowInk: chrome("RowIconFolder")
+    readonly property color chatRowInk: chrome("RowIconNavigation")
+    function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
+    // The workspace menus and / commands lead to the same places. Keep
+    // their marks stable; search, history and other utility tools recede.
+    function workspaceInk(glyph) {
+        switch (glyph) {
+        case "plus":
+        case "pin":
+        case "comment": return activityInk
+        case "options":
+        case "settings":
+        case "outline": return chrome("IconSettings")
+        case "file_load":
+        case "file_produce": return chrome("IconFile")
+        case "edit":
+        case "review": return chrome("IconEdit")
+        case "dashboard":
+        case "link":
+        case "float": return workbenchInk
+        case "check":
+        case "refresh":
+        case "sync": return resultInk
+        case "archive":
+        case "bookmark": return draftInk
+        case "stop":
+        case "close_small":
+        case "trash": return error
+        default: return isFolderGlyph(glyph) ? folderInk : secondary
+        }
+    }
 
     // Match only the basename, never headings, truncated labels or a parent
     // folder's extension. A full filename wins over the longest suffix.
@@ -121,8 +154,7 @@ QtObject {
         muted: secondary
     })
     function fileInk(glyph) {
-        if (glyph === "folder") return folderInk
-        if (glyph === "open") return highContrast ? folderInk : activityInk
+        if (isFolderGlyph(glyph)) return folderRowInk
         if (highContrast) return text
         const icon = glyph.startsWith("_") ? Seti.icons[glyph] : null
         return icon ? filePalette[icon[1]] : activityInk
@@ -133,12 +165,12 @@ QtObject {
     readonly property color raised: chrome("ChatInput")
     // Keep the large draft on the same neutral scale as the conversation.
     // A small change of depth signals focus without recoloring the perimeter.
-    readonly property color composer: highContrast ? raised : light ? ink(0.027) : Qt.tint(raised, tint(content, 0.60))
+    readonly property color composer: highContrast ? raised : ink(light ? 0.088 : 0.056)
     readonly property color composerActive: graphite ? Qt.tint(raised, tint(content, 0.40)) : raised
-    // A short field among similar neighbours needs a larger step than a draft.
-    readonly property color fieldPaper: highContrast ? raised : light ? ink(0.055) : composer
+    // Separate stacked fields from the rail by their fill, not a bright rim.
+    readonly property color fieldPaper: highContrast ? raised : ink(light ? 0.105 : 0.076)
     readonly property color fieldActive: highContrast ? raised : light ? content : ink(0.117)
-    readonly property color draftLine: highContrast ? inputLine : ink(light ? 0.18 : 0.105)
+    readonly property color draftLine: highContrast ? inputLine : composer
     readonly property color userBubble: highContrast ? chrome("Window") : ink(light ? 0.063 : 0.093)
     readonly property color assistantBubble: "transparent"
     readonly property color bubbleBorder: highContrast ? chrome("Border") : "transparent"
@@ -147,6 +179,9 @@ QtObject {
     readonly property color inlineCode: highContrast ? content : ink(light ? 0.075 : 0.098)
     readonly property color proseLink: link
     readonly property color replyHeader: highContrast ? code : ink(light ? 0.053 : 0.065)
+    // The light navigation panel and a reply header have almost the same
+    // value. A detail card needs to stand apart on both reading surfaces.
+    readonly property color detailPaper: highContrast ? surface : light ? fieldPaper : replyHeader
     readonly property color tableRule: highContrast ? border : ink(light ? 0.122 : 0.095)
 
     // The settings sample must use the same paper, type and syntax as
@@ -180,10 +215,9 @@ QtObject {
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
-    readonly property color compactFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
-    // Flatten against the idle field once. A translucent edge over a changing
-    // fill would light up all four sides on focus.
-    readonly property color fieldLine: highContrast ? inputLine : Qt.tint(fieldPaper, tint(emphasis, light ? 0.14 : 0.085))
+    readonly property color buttonFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
+    // Keep the resting paper at the perimeter even when the center lifts.
+    readonly property color fieldLine: highContrast ? inputLine : fieldPaper
     readonly property color chip: highContrast ? surface : tint(emphasis, 0.055)
     readonly property color hover: highContrast ? chrome("Hover") : tint(emphasis, 0.055)
     readonly property color pressed: highContrast ? chrome("ButtonPressed") : tint(emphasis, 0.155)
@@ -239,9 +273,10 @@ QtObject {
     readonly property color primaryText: highContrast ? chrome("ButtonPrimaryText") : content
     readonly property color primaryDisabled: highContrast ? chrome("ButtonPrimaryDisabled") : tint(emphasis, 0.08)
     readonly property color primaryDisabledText: highContrast ? chrome("ButtonPrimaryDisabledText") : disabledText
-    readonly property color button: highContrast ? chrome("Button") : tint(emphasis, 0.035)
-    readonly property color buttonHover: highContrast ? chrome("ButtonHover") : hover
-    readonly property color buttonEdge: highContrast ? chrome("ButtonBorder") : tint(emphasis, 0.16)
+    // Secondary actions step from a soft face to hover, then pressed.
+    readonly property color button: highContrast ? chrome("Button") : hover
+    readonly property color buttonHover: highContrast ? chrome("ButtonHover") : tint(emphasis, 0.10)
+    readonly property color buttonEdge: highContrast ? chrome("ButtonBorder") : "transparent"
     readonly property color disabledEdge: highContrast ? chrome("ButtonPrimaryDisabledBorder") : "transparent"
     readonly property color buttonText: highContrast ? chrome("ButtonText") : text
     readonly property color controlDisabled: highContrast ? chrome("ControlDisabled") : tint(emphasis, 0.035)

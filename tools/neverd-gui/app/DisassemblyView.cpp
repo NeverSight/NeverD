@@ -8,8 +8,12 @@
 #include "ShrinkableRow.h"
 #include "Theme.h"
 
+#include <QHelpEvent>
 #include <QLabel>
+#include <QPainter>
 #include <QStackedWidget>
+#include <QTextDocument>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <iterator>
@@ -17,6 +21,40 @@
 namespace neverd::gui {
 namespace {
 constexpr int FileOffsetDigits = 8;
+
+// Elide only the paint, never the selectable location or the accessible text.
+class LocationStatus final : public QLabel {
+public:
+  explicit LocationStatus(QWidget *parent) : QLabel(parent) {
+    setTextFormat(Qt::PlainText);
+    setTextInteractionFlags(Qt::TextSelectableByMouse);
+    makeStatusLine(*this);
+  }
+
+protected:
+  void paintEvent(QPaintEvent *event) override {
+    if (hasSelectedText() || sizeHint().width() <= width()) {
+      QLabel::paintEvent(event);
+      return;
+    }
+    QFrame::paintEvent(event);
+    QPainter painter(this);
+    painter.setPen(palette().color(foregroundRole()));
+    painter.drawText(contentsRect(), alignment() | Qt::TextSingleLine,
+                     fontMetrics().elidedText(text(), Qt::ElideRight,
+                                              contentsRect().width()));
+  }
+
+  bool event(QEvent *event) override {
+    if (event->type() == QEvent::ToolTip && sizeHint().width() > width()) {
+      auto *help = static_cast<QHelpEvent *>(event);
+      QToolTip::showText(help->globalPos(), Qt::convertFromPlainText(text()),
+                         this);
+      return true;
+    }
+    return QLabel::event(event);
+  }
+};
 } // namespace
 
 DisassemblyView::DisassemblyView(Session &session, const AddressSpace &space,
@@ -24,15 +62,13 @@ DisassemblyView::DisassemblyView(Session &session, const AddressSpace &space,
     : QWidget(parent), session_(session), space_(space),
       stack_(new QStackedWidget(this)),
       listing_(new ListingView(session, space, this)),
-      graph_(new GraphView(session, this)), status_(new QLabel(this)) {
+      graph_(new GraphView(session, this)), status_(new LocationStatus(this)) {
   auto *layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
   layout->setSpacing(0);
   stack_->addWidget(listing_);
   stack_->addWidget(graph_);
   layout->addWidget(stack_, 1);
-  status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-  makeStatusLine(*status_);
   layout->addWidget(status_);
   const auto applyFont = [this] {
     QFont font = Theme::instance().codeFont();

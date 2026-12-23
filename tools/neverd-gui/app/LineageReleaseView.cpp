@@ -10,9 +10,11 @@
 
 #include "LineageReleaseView.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "ElidedLabel.h"
 #include "FlowLayout.h"
+#include "Icons.h"
 #include "LineagePageView.h"
 #include "LineageSession.h"
 #include "ShrinkableRow.h"
@@ -25,6 +27,7 @@
 #include <QEvent>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QLabel>
 #include <QLineEdit>
@@ -50,9 +53,9 @@ QPushButton *button(const QString &Text, const char *Name, QWidget *Owner) {
   return B;
 }
 LineagePageView *page(LineageSession &Session, const QStringList &Headers,
-                      const QStringList &Keys, const char *Name,
-                      QWidget *Owner) {
-  auto *P = new LineagePageView(Session, Headers, Keys, Owner);
+                      const QStringList &Keys, const char *Name, QWidget *Owner,
+                      std::initializer_list<int> TextColumns = {}) {
+  auto *P = new LineagePageView(Session, Headers, Keys, Owner, TextColumns);
   P->setObjectName(Name);
   P->table()->setObjectName(QString::fromLatin1(Name) + "Table");
   P->table()->setAccessibleName(Headers.join(", "));
@@ -65,6 +68,7 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
     : QWidget(Owner), Session(S) {
   setObjectName("lineageReleaseView");
   auto *Root = new QVBoxLayout(this);
+  Root->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   Status = new QLabel(this);
   Status->setObjectName("lineageReleaseStatus");
   Status->setTextFormat(Qt::PlainText);
@@ -78,6 +82,7 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
   Root->addWidget(Relations, 1);
   auto *Upper = new QWidget(Relations);
   auto *UL = new QVBoxLayout(Upper);
+  UL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   Search = makeFilterEdit(Upper);
   Search->setObjectName("lineageReleaseSearch");
   Search->setPlaceholderText(tr("Find a release or branch"));
@@ -88,7 +93,7 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
                    tr("Snapshot"), tr("Parents"), tr("Children")},
                   {"label", "branch", "published_at", "version_label",
                    "parent_count", "child_count"},
-                  "lineageReleases", Upper);
+                  "lineageReleases", Upper, {0, 3});
   UL->addWidget(Releases, 1);
   // Two rows of two across the page, under the list they act on.
   auto *Actions = new QGridLayout;
@@ -109,11 +114,12 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
   Relations->addTab(Upper, tr("Timeline"));
   auto *ParentPane = new QWidget(Relations);
   auto *PL = new QVBoxLayout(ParentPane);
+  PL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   Parents = page(
       Session,
       {tr("Release"), tr("Branch"), tr("Published (UTC)"), tr("Release ID")},
       {"label", "branch", "published_at", "id"}, "lineageReleaseParents",
-      ParentPane);
+      ParentPane, {0, 1});
   PL->addWidget(Parents, 1);
   auto *ParentActions = new FlowLayout;
   AddParent = button(tr("Add parent…"), "lineageReleaseAddParent", ParentPane);
@@ -129,8 +135,35 @@ LineageReleaseView::LineageReleaseView(LineageSession &S, QWidget *Owner)
       Session,
       {tr("Release"), tr("Branch"), tr("Published (UTC)"), tr("Release ID")},
       {"label", "branch", "published_at", "id"}, "lineageReleaseChildren",
-      Relations);
+      Relations, {0, 1});
+  Children->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   Relations->addTab(Children, tr("Declared children"));
+
+  // The version number often sits in the middle of otherwise identical
+  // labels. At minimum width, scroll before shortening every name.
+  auto *Timeline = Releases->table();
+  auto *Header = Timeline->horizontalHeader();
+  const auto BranchWidth = Timeline->columnWidth(1);
+  const auto Font = Timeline->fontMetrics();
+  Header->setDefaultSectionSize(
+      std::max(Header->defaultSectionSize(),
+               Font.horizontalAdvance(QString(18, '0')) + Font.height()));
+  Timeline->setColumnWidth(1, BranchWidth);
+  for (int I : {4, 5})
+    Timeline->setColumnWidth(
+        I, std::max(Header->sectionSizeHint(I),
+                    Font.horizontalAdvance(QStringLiteral("00000")) +
+                        Font.height()));
+
+  // Reserve a UTC timestamp on the timeline and both relation pages.
+  for (auto *Page : {Releases, Parents, Children}) {
+    auto *Table = Page->table();
+    const auto Metrics = Table->fontMetrics();
+    const int TimeWidth =
+        Metrics.horizontalAdvance(QStringLiteral("2000-12-31T23:59:59Z")) +
+        Metrics.height();
+    Table->setColumnWidth(2, std::max(Table->columnWidth(2), TimeWidth));
+  }
   Filter.setSingleShot(true);
   Filter.setInterval(limits::kChooserViewFilterDebounceMs);
   connect(Search, &QLineEdit::textChanged, &Filter,
@@ -299,13 +332,15 @@ QJsonObject LineageReleaseView::choose(const QString &Kind,
   D.resize(limits::kLineageReleaseChooserWidth,
            limits::kLineageReleaseChooserHeight);
   auto *L = new QVBoxLayout(&D);
-  auto *Find = new QLineEdit(&D);
+  D.setWindowIcon(icon("open"));
+  auto *Find = makeFilterEdit(&D);
   Find->setObjectName("lineageReleaseChooserSearch");
   Find->setPlaceholderText(tr("Find a release or branch"));
   Find->setVisible(Kind == "releases");
   L->addWidget(Find);
-  auto *P = page(Session, {tr("Label"), tr("Branch"), tr("ID")},
-                 {"label", "branch", "id"}, "lineageReleaseChoices", &D);
+  auto *P =
+      page(Session, {tr("Label"), tr("Branch"), tr("ID")},
+           {"label", "branch", "id"}, "lineageReleaseChoices", &D, {0, 1});
   L->addWidget(P, 1);
   auto *Buttons =
       new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &D);
@@ -344,6 +379,8 @@ void LineageReleaseView::edit(bool Existing) {
       Existing ? Row["version_label"].toString() : SnapshotLabel;
   QDialog D(this);
   D.setObjectName("lineageReleaseEditor");
+  D.setWindowIcon(icon(Existing ? "function_edit" : "function_create"));
+  D.setMinimumWidth(::neverd::limits::gui_config::kMainWindowInputDialogWidth);
   D.setWindowTitle(Existing ? tr("Edit release") : tr("Add release"));
   auto *L = new QFormLayout(&D);
   auto *Name = new QLineEdit(Row["label"].toString(), &D);
@@ -358,10 +395,15 @@ void LineageReleaseView::edit(bool Existing) {
   auto *SL = new QHBoxLayout(SnapshotRow);
   SL->setContentsMargins(0, 0, 0, 0);
   auto *Value = new ElidedLabel(SnapshotRow);
+  // A long translated "Choose" must not take all the room from the
+  // snapshot. Bound the reservation by the font, not untrusted metadata.
+  Value->setMinimumWidth(
+      Value->fontMetrics().horizontalAdvance(QString(16, 'M')));
   Value->setFullText(VersionLabel);
   SL->addWidget(Value, 1);
   auto *Change =
       button(tr("Choose…"), "lineageReleaseChooseSnapshot", SnapshotRow);
+  styleCommandButton(*Change, "open");
   SL->addWidget(Change);
   L->addRow(tr("Snapshot"), SnapshotRow);
   connect(Change, &QPushButton::clicked, &D, [&] {

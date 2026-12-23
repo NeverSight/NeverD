@@ -16,6 +16,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -25,6 +26,7 @@
 #include <QSignalBlocker>
 #include <QSize>
 #include <QStyle>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -90,7 +92,13 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   name->setObjectName(QStringLiteral("loadFileName"));
   name->setFullText(file.fileName());
   name->setToolTip(path);
-  auto *identity = addLoadHeading(*layout, *name, QStringLiteral("file_load"));
+  const bool archive =
+      std::any_of(rows_.cbegin(), rows_.cend(), [](const QJsonValue &value) {
+        return value.toObject().contains("archive_member");
+      });
+  auto *identity = addLoadHeading(*layout, *name,
+                                  archive ? QStringLiteral("package")
+                                          : QStringLiteral("file_load"));
   if (file.fileName() != path) {
     auto *folder = new ElidedLabel(this);
     folder->setObjectName(QStringLiteral("loadFileFolder"));
@@ -106,6 +114,10 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
   loaders_->setObjectName(QStringLiteral("loaders"));
   const int side = style()->pixelMetric(QStyle::PM_SmallIconSize);
   loaders_->setIconSize(QSize(side, side));
+  // A long member path must not steal the fifth row for a horizontal
+  // scrollbar. The leaf and format distinguish members with a shared path.
+  loaders_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+  loaders_->setTextElideMode(archive ? Qt::ElideLeft : Qt::ElideMiddle);
   loaders_->setToolTip(tr("The input file possibly has the listed formats"));
   heading->setBuddy(loaders_);
   for (const auto &value : rows_) {
@@ -126,6 +138,8 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
     } else if (row.value("by_name").toBool()) {
       item->setToolTip(tr("Listed for the file's name alone; its contents do "
                           "not show this format"));
+    } else {
+      item->setToolTip(Qt::convertFromPlainText(text));
     }
   }
   const int shown = std::clamp(loaders_->count(), 1, ListedRows);
@@ -156,7 +170,11 @@ LoadFileDialog::LoadFileDialog(const QString &path, const QJsonArray &rows,
       }
   }
   processors_->expandAll();
-  processors_->resizeColumnToContents(0);
+  // Give translated descriptions the flexible column. Keep short names
+  // together at the trailing edge instead of crowding long descriptions.
+  processors_->header()->setStretchLastSection(false);
+  processors_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+  processors_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
   auto *processorRow = new QHBoxLayout;
   processorRow->addWidget(processorHeading_);
   processorSummary_ = new QLabel(this);

@@ -285,10 +285,11 @@ protected:
     bool dockBack = false;
     {
       QMenu menu(this);
-      auto *restore = menu.addAction(
+      auto *target = menu.addAction(
+          icon(QStringLiteral("dock_back")),
           QCoreApplication::translate("Docking", "Dock back into main window"));
-      restore->setObjectName(QStringLiteral("dockBack"));
-      dockBack = menu.exec(event->globalPos()) == restore;
+      target->setObjectName(QStringLiteral("dockBack"));
+      dockBack = menu.exec(event->globalPos()) == target;
     }
     // Docking can delete this tab bar and its floating parent.
     if (dockBack)
@@ -384,9 +385,11 @@ protected:
     default:
       neverd::gui::TitleBar::paintWindowControlFace(painter, *this, false);
       constexpr int size = ::neverd::limits::gui_config::kTitleBarIconSize;
-      neverd::gui::icon("restore").paint(
-          &painter,
-          QRect((width() - size) / 2, (height() - size) / 2, size, size));
+      // Dock and Restore can be visible at the same time.
+      const auto mark =
+          neverd::gui::icon(type_ == Type::Float ? "dock_back" : "restore");
+      mark.paint(&painter, QRect((width() - size) / 2, (height() - size) / 2,
+                                 size, size));
       break;
     }
   }
@@ -468,6 +471,7 @@ protected:
     maximize_->setObjectName(QStringLiteral("floatingMaximizeButton"));
     m_minimizeButton->setObjectName(QStringLiteral("floatingMinimizeButton"));
     m_closeButton->setObjectName(QStringLiteral("floatingCloseButton"));
+    m_floatButton->setObjectName(QStringLiteral("floatingDockButton"));
     m_layout->insertWidget(m_layout->indexOf(m_floatButton), maximize_);
     m_layout->setContentsMargins(
         ::neverd::limits::gui_config::kTitleBarTitlePadding, 0, 0, 0);
@@ -480,7 +484,13 @@ protected:
     lock_->setProperty("glyphToggle", true);
     lock_->setFixedSize(::neverd::limits::gui_config::kTitleBarHeight,
                         ::neverd::limits::gui_config::kTitleBarHeight);
+    constexpr int iconSize = ::neverd::limits::gui_config::kTitleBarIconSize;
+    lock_->setIconSize(QSize(iconSize, iconSize));
+    // Keep pane actions together, then the same Minimize / Maximize / Close
+    // cluster as the main window. The layout mirrors both groups in RTL.
+    m_layout->removeWidget(m_floatButton);
     m_layout->insertWidget(m_layout->indexOf(m_minimizeButton), lock_);
+    m_layout->insertWidget(m_layout->indexOf(m_minimizeButton), m_floatButton);
     moveArea_ = new QWidget(this);
     moveArea_->setObjectName(QStringLiteral("floatingWindowMoveArea"));
     moveArea_->installEventFilter(this);
@@ -493,6 +503,8 @@ protected:
         m_layout->insertWidget(i, moveArea_, 1);
         break;
       }
+    m_layout->insertSpacing(m_layout->indexOf(m_minimizeButton),
+                            ::neverd::limits::gui_config::kTitleBarGap);
     moveArea_->show();
     connect(lock_, &QToolButton::toggled, this, [this](bool locked) {
       QWidget::window()->setProperty(FloatingLocked, locked);

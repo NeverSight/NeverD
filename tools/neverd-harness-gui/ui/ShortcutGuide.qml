@@ -203,7 +203,7 @@ SheetDialog {
                 required property var modelData
                 required property int index
                 width: rows.width - rows.bar.width
-                x: rows.LayoutMirroring.enabled ? rows.bar.width : 0
+                transform: rows.rowInset
                 RowLayout {
                     width: row.width
                     spacing: Theme.spaceSmall

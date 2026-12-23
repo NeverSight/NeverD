@@ -47,6 +47,7 @@ SheetDialog {
     header: SheetHeading {
         objectName: "modelSettingsHeading"
         glyph: "options"
+        ink: Theme.workspaceInk(glyph)
         text: qsTr("Model and analysis settings")
     }
     function values() {
@@ -515,7 +516,6 @@ SheetDialog {
                     Accessible.expanded: expanded
                     text: qsTr("Advanced run settings")
                     font.weight: Font.DemiBold
-                    glyphColor: Theme.activityInk
                     glyph: expanded ? "chevron_down" : "chevron_right"
                     onClicked: expanded = !expanded
                     Layout.maximumWidth: form.availableWidth

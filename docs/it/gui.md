@@ -70,6 +70,10 @@ L’apertura di un file non blocca mai l’ambiente di lavoro con una finestra d
 
 Le nuove sottoviste, come quelle delle stringhe e dei tipi locali, si aprono nel gruppo di schede del disassemblato in uso. Se la vista del disassemblato è chiusa, viene riutilizzato un altro gruppo di documenti, se disponibile. Se il desktop lo consente, le finestre di salto, riferimenti incrociati e ricerca si aprono sopra il riquadro da cui sono state richiamate.
 
+Se dopo il ripristino del desktop le stringhe compaiono sotto il disassemblato, fai clic sul pulsante delle stringhe nella barra degli strumenti o premi Shift+F12. Al primo richiamo la scheda torna nel gruppo del disassemblato, anche se era chiusa al salvataggio. Il menu delle finestre cambia vista senza spostarla.
+
+Premere F5 o Tab nel disassemblato. Il primo documento di pseudocodice o IR si apre a destra, anche se nella disposizione salvata si trovava in basso. I successivi si aprono in schede della stessa colonna.
+
 Le attività dei plugin si aprono in una scheda dello stesso gruppo. I risultati della ricerca appaiono sotto il documento, così il disassemblato rimane visibile mentre si scorrono le corrispondenze.
 
 ## Viste
@@ -165,6 +169,8 @@ HighC segue i puntatori ai record attraverso copie locali, salvataggi privati de
 L’interfaccia parte in inglese e include tutte le 11 lingue del progetto; **Opzioni → Lingua** cambia subito senza ricaricare l’analisi e l’arabo riflette la cornice della finestra mentre codice e indirizzi restano da sinistra a destra. **Opzioni → Generale** sceglie il tema (Dark+, Light+, Scuro a contrasto elevato, Chiaro a contrasto elevato o Sistema, che segue la modalità chiara o scura del desktop e la sua impostazione di contrasto elevato).
 
 **Visualizza → Apri sottoviste → Query di analisi** esegue le query integrate su metadati dell’immagine, funzioni e stringhe, e **Importa query** aggiunge definizioni di query di sola lettura da un file JSON con versione; non possono eseguire script (vedere lo schema del manifest nel [protocollo del worker](../../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests)). La CLI espone le stesse categorie, ciascuna con `--json`:
+
+All’apertura il cursore è nell’elenco delle query. Usa i tasti freccia per selezionarne una. L’elenco si allarga per mostrare i comandi se lo spazio lo consente. Trascina il divisore per regolare la larghezza.
 
 | Operazione di query | Esempio CLI |
 |---|---|

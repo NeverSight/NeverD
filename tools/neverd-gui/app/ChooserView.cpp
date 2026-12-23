@@ -33,6 +33,7 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScrollBar>
 #include <QStyle>
 #include <QStyledItemDelegate>
@@ -985,6 +986,10 @@ protected:
     const auto format = model_.column(index.column()).format;
     if (leftToRightFormat(format))
       option->text = leftToRight(option->text);
+    // A segment prefix and leading zeroes can be identical for many rows.
+    // Keep the distinguishing low digits even in a hand-narrowed column.
+    if (format == ChooserModel::Format::SegmentAddress)
+      option->textElideMode = Qt::ElideMiddle;
     // Keep the string's icon with the text if its address has stood aside.
     if (format == ChooserModel::Format::Literal && table_->isColumnHidden(0)) {
       option->icon =
@@ -1154,7 +1159,11 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     // Let the status text set the line height. A platform tool button can
     // otherwise be taller than Cancel, moving the rows on every keystroke.
     filterToggle_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
-    filterToggle_->setIconSize(table_->iconSize());
+    constexpr int glyph =
+        ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize - 2;
+    filterToggle_->setIconSize(QSize(glyph, glyph));
+    filterToggle_->setMinimumWidth(
+        ::neverd::limits::gui_config::kIconButtonFaceSize + 4);
     filterToggle_->setIcon(rowIcon(QStringLiteral("filter")));
     filterToggle_->setCursor(Qt::PointingHandCursor);
     statusLine->addWidget(filterToggle_);
@@ -1229,7 +1238,7 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
             updateStatus();
           });
   // Size supporting columns by format and font, allowing for the row icon
-  // in the first. The primary column stretches to fill the remaining space.
+  // in the first. The primary column initially takes the remaining space.
   const int textDigit =
       table_->fontMetrics().horizontalAdvance(QLatin1Char('0'));
   const int codeDigit =
@@ -1274,8 +1283,21 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
   }
   if (!keptColumns_.isEmpty()) {
     header->setStretchLastSection(false);
-    header->setSectionResizeMode(primary, QHeaderView::Stretch);
     columnWidths_.resize(model_->columnCount());
+    if (kind == ChooserKind::Functions) {
+      // Stretch disables the grip between Name and Segment. Leave it
+      // interactive and remember a chosen width (zero means automatic).
+      header->setSectionResizeMode(primary, QHeaderView::Interactive);
+      connect(header, &QHeaderView::sectionResized, this,
+              [this](int column, int, int width) {
+                // A hidden sidebar can fit its headings while loading.
+                // That is not a choice of width for the first reveal.
+                if (column == 0 && table_->isVisible())
+                  columnWidths_[0] = width;
+              });
+    } else {
+      header->setSectionResizeMode(primary, QHeaderView::Stretch);
+    }
     connect(header, &QHeaderView::sortIndicatorChanged, this,
             [this] { fitColumns(); });
   }
@@ -1476,21 +1498,30 @@ void ChooserView::fitColumns() {
   // Reserve the primary text first. Keep a prefix of the ordered columns
   // so a less important field never displaces a more important one.
   const int room = table_->viewport()->width();
-  int used = primaryLeast_;
+  int remaining = room;
   QVector<bool> shown(header->count(), false);
   // Remember manual widths even when several columns go at once.
   for (const int column : order)
     if (!header->isSectionHidden(column))
       columnWidths_[column] = header->sectionSize(column);
   for (const int column : order) {
-    used += columnWidths_.at(column);
-    if (used > room)
+    if (remaining - columnWidths_.at(column) < primaryLeast_)
       break;
+    remaining -= columnWidths_.at(column);
     shown[column] = true;
   }
   for (const int column : keptColumns_)
     if (header->isSectionHidden(column) == shown.at(column))
       header->setSectionHidden(column, !shown.at(column));
+  if (model_->kind() == ChooserKind::Functions) {
+    // resizeSection also emits sectionResized. A narrow dock can borrow
+    // the whole row for the name without losing the user's wider layout.
+    const QScopedValueRollback<int> keepPreference(columnWidths_[0]);
+    const int preferred = columnWidths_.at(0);
+    const bool usePreferred =
+        remaining < room && preferred > 0 && preferred < room;
+    header->resizeSection(0, usePreferred ? preferred : remaining);
+  }
   const auto current = table_->currentIndex();
   if (current.isValid() && header->isSectionHidden(current.column()))
     table_->selectionModel()->setCurrentIndex(rowAnchor(*table_, current.row()),

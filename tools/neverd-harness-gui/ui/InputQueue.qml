@@ -41,6 +41,7 @@ Rectangle {
     }
 
     component QueueTool: ActionButton {
+        groupedTool: true
         implicitHeight: Theme.navigationHeight
         clipGlyph: Theme.clipsGlyph(this, rows)
     }
@@ -149,6 +150,7 @@ Rectangle {
                         Layout.rightMargin: Theme.spaceSmall
                     }
                     Label {
+                        id: preview
                         objectName: "queuedPreview-" + row.index
                         textFormat: Text.PlainText
                         text: row.modelData.text.trim().replace(/\s+/g, " ")
@@ -157,6 +159,16 @@ Rectangle {
                         font.pointSize: Theme.smallPointSize
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
+                        // Keep the same excerpt when hover or keyboard focus reveals the arrows.
+                        Layout.rightMargin: rows.count > 1 && !row.controls
+                                          ? upButton.implicitWidth + downButton.implicitWidth : 0
+                        HoverHandler { id: previewHover }
+                        ThemedToolTip {
+                            visible: preview.truncated && previewHover.hovered && !editor.visible
+                            text: preview.text
+                            maximumLineCount: 3
+                            elide: Text.ElideRight
+                        }
                     }
                     QueueTool {
                         id: upButton

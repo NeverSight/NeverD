@@ -178,7 +178,7 @@ SearchPicker {
                 opacity: row.showIcons ? 1 : 0
                 name: row.current ? "check" : row.modelData.hasDraft ? "edit" : "comment"
                 color: row.highlighted && Theme.highContrast ? Theme.menuSelectionText
-                     : row.current ? Theme.activityInk : row.modelData.hasDraft ? Theme.draftInk : detail.color
+                     : row.current ? Theme.activityInk : row.modelData.hasDraft ? Theme.draftInk : Theme.chatRowInk
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -228,6 +228,7 @@ SearchPicker {
                 implicitWidth: Theme.navigationHeight
                 implicitHeight: Theme.navigationHeight
                 glyph: "pin"
+                glyphColor: Theme.activityInk
                 checked: !!row.modelData.pinned
                 opacity: row.showIcons && (checked || row.hot || row.highlighted) ? 1 : 0
                 hint: (checked ? qsTranslate("Main", "Unpin conversation") : qsTranslate("Main", "Pin conversation"))
@@ -241,6 +242,7 @@ SearchPicker {
                 implicitHeight: Theme.navigationHeight
                 objectName: "editChatName"
                 glyph: "edit"
+                glyphColor: Theme.chrome("IconEdit")
                 hint: qsTranslate("Main", "Rename conversation") + " · F2"
                 opacity: row.showIcons && (row.hot || row.highlighted) ? 1 : 0
                 focusPolicy: Qt.NoFocus

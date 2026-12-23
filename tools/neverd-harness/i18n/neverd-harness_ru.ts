@@ -1097,6 +1097,10 @@
         <translation>Черновик не создан. Снова откройте предпросмотр, когда чат завершит обработку.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Выберите сообщения выше, чтобы просмотреть черновик.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Предпросмотр черновика · пропущено сообщений: %1</translation>
     </message>

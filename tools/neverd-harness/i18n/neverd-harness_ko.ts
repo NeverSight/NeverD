@@ -1097,6 +1097,10 @@
         <translation>초안이 생성되지 않았습니다. 대화가 진행 중이 아닐 때 미리보기를 다시 여세요.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>위에서 메시지를 선택하면 여기에 초안이 표시됩니다.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>초안 미리보기 · 메시지 %1개 제외</translation>
     </message>

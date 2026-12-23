@@ -91,7 +91,7 @@ private:
   bool Ready = false, Populating = false, Descending = false;
   qint64 Offset = 0, Total = 0;
   QComboBox *Slices;
-  QLabel *Summary, *Status;
+  QLabel *Summary, *Status, *StructureHint;
   QLineEdit *Filter, *StructureFilter;
   QTreeWidget *Structure;
   QTableWidget *Table;

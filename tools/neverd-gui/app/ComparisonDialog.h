@@ -19,6 +19,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -60,7 +61,8 @@ private:
   QSpinBox *Timeout, *FlowFunctions;
   QTableView *FunctionTable, *InstructionTable;
   QLabel *Summary, *Status, *FunctionTitle;
-  QWidget *PairCommands;
+  QGridLayout *Frame;
+  QWidget *Setup, *Results, *PairCommands;
   QPlainTextEdit *Evidence;
   ComparisonSourceView *Source;
   QPushButton *Start, *Cancel, *Save, *Reopen, *Undo, *Redo, *Confirm, *Unmatch,

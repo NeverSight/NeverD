@@ -301,6 +301,7 @@ ColumnLayout {
             ActionButton {
                 id: failureFilter
                 objectName: "failedExecutions"
+                glyphSize: Theme.iconSize - 2
                 glyph: "filter"
                 glyphColor: Theme.attention
                 clipGlyph: Theme.clipsGlyph(this, trace.viewport)
@@ -317,6 +318,7 @@ ColumnLayout {
             Item { Layout.fillWidth: true }
             ActionButton {
                 objectName: "copyFailedExecutions"
+                glyphSize: Theme.iconSize - 2
                 readonly property bool done: trace.copied === "failures"
                 glyph: done ? "check" : "copy"
                 glyphColor: done ? Theme.resultInk : Theme.secondary
@@ -392,6 +394,7 @@ ColumnLayout {
                     }
                     ActionButton {
                         objectName: "copyExecution:" + row.modelData.id
+                        groupedTool: true
                         readonly property bool done: trace.copied === "call:" + row.modelData.id
                         clipGlyph: Theme.clipsGlyph(this, trace.viewport)
                         glyph: done ? "check" : "copy"
@@ -459,7 +462,11 @@ ColumnLayout {
                             color: row.advisor ? Theme.text : Theme.secondary
                             font.family: row.advisor ? appearance.interfaceFont.family : "JetBrains Mono NL"
                             font.pointSize: Theme.codePointSize
-                            background: Rectangle { color: Theme.code; radius: Theme.controlRadius; border.width: 1; border.color: Theme.border }
+                            background: Rectangle {
+                                color: Theme.detailPaper; radius: Theme.controlRadius
+                                border.width: Theme.highContrast ? 1 : 0
+                                border.color: Theme.border
+                            }
                         }
                     }
                 }

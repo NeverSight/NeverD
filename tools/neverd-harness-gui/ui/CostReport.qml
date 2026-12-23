@@ -72,24 +72,39 @@ SheetDialog {
     }
     ThemedToolTip { id: feedback; parent: refreshButton; delay: 0 }
     contentItem: ColumnLayout {
-        spacing: Theme.spaceMedium
-        Detail {
+        spacing: Theme.spaceSmall
+        SheetHeading {
             id: costTitle
-            color: Theme.text
-            font.weight: Font.Medium
+            Layout.fillWidth: true
+            glyph: "dashboard"
+            ink: Theme.resultInk
+            padding: 0
+            text: qsTranslate("ContextMeter", "Session costs and alerts")
+        }
+        Detail {
+            id: route
+            maximumLineCount: 2
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignLeft
             text: sheet.report.active ? sheet.report.active.provider + " · " + sheet.report.active.model
                 : qsTranslate("ContextMeter", "Session usage unavailable")
+            HoverHandler { id: routeHover }
+            ThemedToolTip { visible: route.truncated && routeHover.hovered; text: route.text }
         }
         Detail {
             visible: !!sheet.report.active
             text: qsTr("USD per million tokens · Effective from (UTC) · Blank = unknown")
         }
-        RowLayout {
+        GridLayout {
             visible: !!sheet.report.active
             Layout.fillWidth: true
+            uniformCellWidths: true
+            columns: sheet.availableWidth >= 4 * from.implicitWidth + 3 * columnSpacing ? 4 : 2
             Field {
                 id: from
-                Layout.preferredWidth: 118
+                Layout.fillWidth: true
+                implicitWidth: Math.max(118, Math.ceil(dateWidth.advanceWidth) + leftPadding + rightPadding)
+                TextMetrics { id: dateWidth; font: from.font; text: "0000-00-00" }
                 placeholderText: "YYYY-MM-DD"
                 Accessible.name: placeholderText
             }
@@ -112,12 +127,22 @@ SheetDialog {
             ActionButton {
                 id: refreshButton
                 objectName: "priceReceipts"
+                glyph: "refresh"
+                glyphSize: Theme.iconSize - 2
                 text: qsTranslate("ReviewView", "Refresh")
                 onClicked: sheet.refresh()
             }
         }
         Detail {
             objectName: "sessionPrice"
+            Layout.topMargin: Theme.spaceTiny
+            padding: Theme.spaceSmall
+            background: Rectangle {
+                radius: Theme.controlRadius
+                color: Theme.detailPaper
+                border.width: Theme.highContrast ? 1 : 0
+                border.color: Theme.borderStrong
+            }
             text: sheet.total(sheet.report.session)
             color: Theme.text
             visible: !!sheet.report.session
@@ -129,21 +154,32 @@ SheetDialog {
             clip: true
             spacing: Theme.spaceMedium
             model: sheet.report.turns || []
-            delegate: Label {
+            Layout.topMargin: Theme.spaceTiny
+            delegate: Column {
+                id: entry
                 required property var modelData
                 required property int index
                 width: turns.width - turns.bar.width
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: "#" + (index + 1) + " · " + modelData.utc + "\n" + sheet.total(modelData)
-                font.pointSize: Theme.smallPointSize
-                color: Theme.secondary
+                transform: turns.rowInset
+                spacing: Theme.spaceTiny
+                Detail {
+                    width: parent.width
+                    horizontalAlignment: Text.AlignLeft
+                    text: "#" + (entry.index + 1) + " · " + entry.modelData.utc
+                    color: Theme.quiet
+                }
+                Detail {
+                    width: parent.width
+                    text: sheet.total(entry.modelData)
+                }
             }
         }
         RowLayout {
             Layout.fillWidth: true
             ActionButton {
                 objectName: "copyUsageReport"
+                glyph: "copy"
+                glyphSize: Theme.iconSize - 2
                 visible: !!sheet.report.session
                 text: qsTranslate("ChatTranscript", "Copy") + " JSON"
                 onClicked: {

@@ -49,7 +49,8 @@ ActionButton {
         Icon { name: "chevron_down"; color: Theme.quiet }
     }
     onClicked: {
-        menu.popup(control.LayoutMirroring.enabled ? control.width - menu.width : 0, -menu.height - Theme.spaceTiny)
+        // Open towards the settings column, not the outer window edge.
+        menu.popup(control.mirrored ? 0 : control.width - menu.width, -menu.height - Theme.spaceTiny)
         menu.currentIndex = selected + 1
     }
     Menu {
@@ -116,7 +117,8 @@ ActionButton {
                     Icon {
                         name: "check"
                         opacity: option.active ? 1 : 0
-                        color: option.lit ? Theme.menuSelectionText : Theme.menuText
+                        color: !Theme.highContrast ? Theme.resultInk
+                             : option.lit ? Theme.menuSelectionText : Theme.menuText
                     }
                 }
             }

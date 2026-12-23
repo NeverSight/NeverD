@@ -10,6 +10,7 @@
 
 #include "LineageDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
 #include "ElidedLabel.h"
@@ -68,8 +69,9 @@ QPushButton *button(const QString &Text, const char *Name, QWidget *Parent) {
 }
 LineagePageView *page(LineageSession &Session, const QStringList &Titles,
                       const QStringList &Keys, const char *Name,
-                      QWidget *Parent) {
-  auto *P = new LineagePageView(Session, Titles, Keys, Parent);
+                      QWidget *Parent,
+                      std::initializer_list<int> TextColumns = {}) {
+  auto *P = new LineagePageView(Session, Titles, Keys, Parent, TextColumns);
   P->setObjectName(Name);
   P->table()->setObjectName(QString::fromLatin1(Name) + "Table");
   P->table()->setAccessibleName(Titles.join(", "));
@@ -100,7 +102,6 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   auto *Root = new QVBoxLayout(this);
   auto *Actions = new FlowLayout;
   Add = button(tr("&Add comparisons…"), "lineageAdd", this);
-  Add->setIcon(icon("open"));
   Open = button(tr("&Open graph…"), "lineageOpen", this);
   Save = button(tr("&Save graph…"), "lineageSave", this);
   OptionsButton = button(tr("Resource settings…"), "lineageOptions", this);
@@ -139,18 +140,19 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   auto *LeftLayout = new QVBoxLayout(Left);
   LeftLayout->setContentsMargins(0, 0, 0, 0);
   LeftLayout->addWidget(label(tr("Analyzed snapshots"), Left));
-  Versions = page(Session, {tr("Label"), tr("Branch"), tr("Functions")},
-                  {"label", "branch", "functions"}, "lineageVersions", Left);
-  // The label and branch share the snapshot pane. A fixed default width
-  // for each caused a scrollbar even when no snapshots had been added.
+  Versions =
+      page(Session, {tr("Label"), tr("Branch"), tr("Functions")},
+           {"label", "branch", "functions"}, "lineageVersions", Left, {0, 1});
+  // Let the two labels share even a narrow rail without locking
+  // either divider in Stretch mode.
   auto *Snapshots = Versions->table()->horizontalHeader();
-  Snapshots->ensurePolished();
-  Snapshots->setStretchLastSection(false);
-  Snapshots->setMinimumSectionSize(
+  Snapshots->setDefaultSectionSize(
       std::max(Snapshots->sectionSizeHint(0), Snapshots->sectionSizeHint(1)));
-  Snapshots->setSectionResizeMode(0, QHeaderView::Stretch);
-  Snapshots->setSectionResizeMode(1, QHeaderView::Stretch);
-  Snapshots->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  Snapshots->resizeSection(2,
+                           std::max(Snapshots->sectionSizeHint(2),
+                                    Snapshots->fontMetrics().horizontalAdvance(
+                                        QStringLiteral("00000")) +
+                                        Snapshots->fontMetrics().height()));
   LeftLayout->addWidget(Versions, 1);
   // The command under a list spans it, as the list's foot: at its own width
   // it left the pane looking empty, and the user asked for this back.
@@ -174,13 +176,8 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Functions = page(
       Session, {tr("Function"), tr("Address"), tr("Size"), tr("Instructions")},
       {"name", "address", "size", "instructions"}, "lineageFunctions",
-      FunctionPane);
-  // The name, not the instruction count, benefits from the wider pane.
+      FunctionPane, {0});
   auto *Columns = Functions->table()->horizontalHeader();
-  Columns->ensurePolished();
-  Columns->setStretchLastSection(false);
-  Columns->setMinimumSectionSize(Columns->sectionSizeHint(0));
-  Columns->setSectionResizeMode(0, QHeaderView::Stretch);
   Columns->resizeSection(1, std::max(Columns->sectionSizeHint(1),
                                      Columns->fontMetrics().horizontalAdvance(
                                          QStringLiteral("0x0000000000000000")) +
@@ -192,6 +189,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Tabs->addTab(FunctionPane, icon("functions"), tr("Functions"));
   auto *TracePane = new QWidget(Tabs);
   auto *TL = new QVBoxLayout(TracePane);
+  TL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   TraceTitle = new ElidedLabel(TracePane);
   TraceTitle->setFullText(
       tr("Trace a function to see every reachable association "
@@ -229,6 +227,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Tabs->addTab(TracePane, icon("xrefs"), tr("Trace"));
   auto *SourcesPane = new QWidget(Tabs);
   auto *SL = new QVBoxLayout(SourcesPane);
+  SL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   SL->addWidget(label(tr("Diagram of the current source-report page; "
                          "layout does not indicate release order."),
                       SourcesPane));
@@ -254,7 +253,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
             tr("State"), tr("Matches"), tr("Incomplete")},
            {"id", "primary_label", "secondary_label", "state", "matches",
             "incomplete"},
-           "lineageSources", SourceSplit);
+           "lineageSources", SourceSplit, {1, 2});
   SourceSplit->setStretchFactor(0, 1);
   SourceSplit->setStretchFactor(1, 1);
   SourceSplit->setSizes({limits::kLineageGraphInitialHeight,
@@ -272,6 +271,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Tabs->addTab(SourcesPane, icon("graph"), tr("Graph / sources"));
   auto *ConflictPane = new QWidget(Tabs);
   auto *CL = new QVBoxLayout(ConflictPane);
+  CL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   CL->addWidget(label(tr("Multiple functions from one snapshot, or an "
                          "explicitly rejected pair reached through other "
                          "reports, remain visible as conflicting evidence."),
@@ -289,6 +289,7 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
   Tabs->addTab(ConflictPane, icon("message_warning"), tr("Conflicts"));
   auto *ReviewPane = new QWidget(Tabs);
   auto *RL = new QVBoxLayout(ReviewPane);
+  RL->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   RL->addWidget(label(tr("Latest manual assessments stay attached to their "
                          "original report and function pair. They do not "
                          "establish a patch verdict in other snapshots."),
@@ -434,7 +435,10 @@ LineageDialog::LineageDialog(const QString &Worker, QWidget *Parent)
           [this] { trace(Functions->selected()); });
   connect(Functions, &LineagePageView::activated, this, &LineageDialog::trace);
   connect(Sources, &LineagePageView::selectionChanged, this,
-          [this] { update(); });
+          [this](const QJsonObject &Row) {
+            Graph->setCurrentReport(Row["id"].toString());
+            update();
+          });
   connect(Sources, &LineagePageView::pageChanged, this,
           [this](const QJsonArray &Rows) {
             Graph->setReports(Rows);
@@ -531,6 +535,7 @@ void LineageDialog::loaded(bool Appended) {
   }
   if (!Appended || Session.summary()["versions"].toInteger() == 0) {
     CurrentVersion.clear();
+    Graph->setCurrentVersion({});
     TraceVersion.clear();
     TraceAddress.clear();
     FunctionTitle->setFullText(
@@ -547,6 +552,7 @@ void LineageDialog::loaded(bool Appended) {
   for (auto *P : {Versions, Functions, Sources, Conflicts, Reviews, TraceNodes,
                   TraceEdges, TraceConflicts})
     P->clear();
+  Graph->setCurrentReport({});
   Graph->setReports({});
   Details->clear();
   Versions->setQuery({{"kind", "versions"}}, SelectedVersion, VersionOffset);
@@ -604,6 +610,7 @@ void LineageDialog::selectVersion(const QString &ID) {
   if (ID.isEmpty())
     return;
   CurrentVersion = ID;
+  Graph->setCurrentVersion(ID);
   updateTitles();
   Functions->setQuery(
       {{"kind", "functions"}, {"version", ID}, {"search", Search->text()}});
@@ -830,6 +837,8 @@ void LineageDialog::metadata() {
     return;
   QDialog D(this);
   D.setWindowTitle(tr("Snapshot label and branch"));
+  D.setWindowIcon(icon("rename"));
+  D.setMinimumWidth(::neverd::limits::gui_config::kMainWindowInputDialogWidth);
   auto *L = new QFormLayout(&D);
   auto *Name = new QLineEdit(Row["label"].toString(), &D);
   auto *Branch = new QLineEdit(Row["branch"].toString(), &D);
@@ -862,6 +871,8 @@ void LineageDialog::metadata() {
 void LineageDialog::options() {
   QDialog D(this);
   D.setWindowTitle(tr("Version graph resource settings"));
+  D.setWindowIcon(icon("options"));
+  D.setMinimumWidth(::neverd::limits::gui_config::kMainWindowInputDialogWidth);
   auto *L = new QFormLayout(&D);
   QMap<QString, QLineEdit *> Inputs;
   const auto AddField = [&](const QString &Key, const QString &Title,

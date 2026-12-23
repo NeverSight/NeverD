@@ -10,10 +10,13 @@
    strength.  Their rules keep the box model: a border of the same width that
    is transparent, or native where Qt then hands the box to the style. */
 QMainWindow, QDialog { background: ${Window}; }
-QDialog#commandPalette { border: 1px solid transparent; }
+QDialog#commandPalette { background: transparent; border: 1px solid transparent; }
+QDialog#commandPalette QListWidget { background: ${Window}; }
 /* Give native shortcut glyphs headroom, including at larger UI fonts. */
-QDialog#commandPalette QListWidget::item, QTreeWidget#shortcutsList::item { padding: 3px 0; }
-QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter { padding: 5px 4px; }
+QListWidget#jumpMatches { padding: 4px; }
+QDialog#commandPalette QListWidget::item, QListWidget#jumpMatches::item { border-radius: 5px; padding: 5px 6px; }
+QTreeWidget#shortcutsList::item { padding: 3px 0; }
+QDialog#commandPalette QLineEdit, QLineEdit#shortcutsFilter, QLineEdit#jumpInput { padding: 6px 7px; }
 QFrame#patchEditor { background: transparent; border: 1px solid transparent; }
 QMenuBar { background: ${MenuBar}; color: ${MenuBarText}; border: none; padding: 0 2px; }
 QMenuBar::item { background: transparent; padding: 4px 8px; border-radius: 3px; }
@@ -34,7 +37,7 @@ QToolBar::separator { width: 1px; margin: 0 4px; }
 QToolBar::handle:horizontal { image: url(:/neverd/icons/grip_vertical-${Mode}.svg); width: 6px; margin: 0 2px; }
 QToolBar::handle:vertical { image: url(:/neverd/icons/grip_horizontal-${Mode}.svg); height: 6px; margin: 2px 0; }
 /* The style fills a tool button under the pointer, while pressed or on, and
-   frames it while it has focus, which it takes only from the keyboard. */
+   frames it only for keyboard focus, not after a pointer click. */
 QToolButton { background: transparent; color: ${WindowText}; border: 1px solid transparent; padding: 2px; }
 /* Keep the funnel within the height of the chooser's status line. */
 QToolButton#chooserFilterToggle, QToolBar#queryCommands QToolButton#qt_toolbar_ext_button { padding: 0; }
@@ -52,6 +55,13 @@ QToolButton::up-arrow { image: url(:/neverd/icons/chevron_up-${Mode}.svg); }
 QToolButton::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); }
 QToolButton::left-arrow { image: url(:/neverd/icons/chevron_left-${Mode}.svg); }
 QToolButton::right-arrow { image: url(:/neverd/icons/chevron_right-${Mode}.svg); }
+/* A disclosure beside a label should not inherit the platform's large
+   tool glyph. Give the space back to the target, not to the arrow.
+   Icon-only sidebar toggles and paging arrows keep their own sizes. */
+QToolButton[glyphToggle="true"][toolButtonStyle="ToolButtonTextBesideIcon"] {
+    icon-size: 12px;
+    padding: 4px 7px;
+}
 /* A toggle whose glyph shows its state, as a disclosure's chevron points or a
    padlock closes, takes no fill for it, not even while pressed. */
 QToolButton[glyphToggle="true"]:checked, QToolButton[glyphToggle="true"]:pressed { color: ${WindowText}; }
@@ -78,6 +88,8 @@ QTreeView::item, QListView::item { padding: 1px 0; }
    same padding for Places, List and Details without changing completions. */
 QFileDialog QListView#sidebar::item, QFileDialog QListView#listView::item,
 QFileDialog QTreeView#treeView::item { padding: 2px 4px; }
+/* Follow the file chooser's insets for the format and processor lists. */
+QListWidget#loaders::item, QTreeWidget#processors::item { padding: 2px 4px; }
 QTreeView::item:hover, QListView::item:hover { background: ${Hover}; }
 QTreeView::item:selected, QListView::item:selected { background: ${ListSelection}; color: ${ListSelectionText}; }
 QTreeView:disabled, QListView:disabled, QTableView:disabled { color: ${DisabledText}; }
@@ -94,6 +106,10 @@ QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); w
    color's outline while it has focus, and a faint plate while it cannot take
    input, as Windows 11 keeps one under a disabled text box or combo box.  A
    text edit that only shows text keeps the rule's fill and its corners. */
+QLineEdit#outputCommand { padding: 3px 8px; }
+QInputDialog > QLineEdit, QLineEdit#bookmarkDescription,
+QLineEdit#findInViewText { padding: 5px 8px; }
+QLineEdit#chooserFilter { padding: 4px; }
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
 /* Leave the command row breathing room without reducing the visible log. */
@@ -153,8 +169,10 @@ QDialogButtonBox { dialogbuttonbox-buttons-have-icons: 0; }
    button, 75 pixels with their padding and border, so OK and Cancel, or Yes
    and No, line up as a row of equals. */
 QDialogButtonBox QPushButton { min-width: 45px; }
+QDialogButtonBox QPushButton[copyCommand="true"] { padding: 4px 12px; }
 QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
+QLabel#calculatorExpression { background: ${ChoiceField}; padding: 5px 8px; border-radius: 5px; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }
 /* What a list with nothing to show says over its empty rows. */
 QLabel[emptyState="true"] { color: ${SecondaryText}; }
@@ -207,5 +225,5 @@ QLabel#quickStartVersion { color: ${QuickStartMetadataText}; }
 QLabel#quickStartSection { color: ${QuickStartTitle}; }
 QPushButton#quickStartAction, QPushButton#quickStartAction:default { background: transparent; border: none; padding: 0; }
 QListWidget#quickStartRecent { background: transparent; border: none; outline: none; }
-QScrollBar#quickStartScrollBar:vertical { width: 10px; }
-QScrollBar#quickStartScrollBar::handle:vertical { border-radius: 3px; margin: 2px; min-height: 32px; }
+QDialog#commandPalette QScrollBar:vertical, QScrollBar#quickStartScrollBar:vertical { width: 10px; }
+QDialog#commandPalette QScrollBar::handle:vertical, QScrollBar#quickStartScrollBar::handle:vertical { border-radius: 3px; margin: 2px; min-height: 32px; }

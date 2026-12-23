@@ -224,9 +224,13 @@ ColumnLayout {
         id: totals
         Layout.fillWidth: true
         visible: !page.protecting
-        columns: page.previewing || page.history || width >= historyButton.implicitWidth + refreshButton.implicitWidth + 220 ? 3 : 2
+        // The collapsed grid is only as wide as its two tools. Decide
+        // whether to unfold using the space the page actually offers.
+        columns: !page.browsing || page.width >= totalsText.implicitWidth
+                 + historyButton.implicitWidth + refreshButton.implicitWidth + 2 * columnSpacing ? 3 : 2
         columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
         Label {
+            id: totalsText
             objectName: "backupTotals"
             Layout.columnSpan: page.previewing || page.history ? 3 : totals.columns === 2 ? 2 : 1
             Layout.fillWidth: true
@@ -244,6 +248,7 @@ ColumnLayout {
         ActionButton {
             id: historyButton
             objectName: "restoreHistory"
+            glyph: "clock"
             visible: page.browsing
             enabled: page.batches.length > 0 && !page.report.locked && !page.report.rotating
             text: qsTranslate("ToolCenter", "Restore history")
@@ -286,6 +291,9 @@ ColumnLayout {
     }
     BackupKeys {
         id: keys
+        // The scrolling form supplies its own dialog insets and bar gutter.
+        Layout.leftMargin: -Theme.dialogPadding
+        Layout.rightMargin: -Theme.dialogPadding
         Layout.fillWidth: true
         Layout.fillHeight: true
         visible: page.managingKeys
@@ -296,11 +304,12 @@ ColumnLayout {
     GridLayout {
         Layout.fillWidth: true
         visible: page.browsing
-        columns: width >= encryptButton.implicitWidth + keysButton.implicitWidth + Theme.spaceSmall ? 2 : 1
+        columns: page.width >= encryptButton.implicitWidth + keysButton.implicitWidth + columnSpacing ? 2 : 1
         columnSpacing: Theme.spaceSmall
         ActionButton {
             id: encryptButton
             objectName: "encryptBackups"
+            compactFace: true
             enabled: !!page.report.clients && !page.report.locked && !page.report.rotating
             text: page.report.encrypted ? qsTr("Verify encryption…") : qsTr("Encrypt backups…")
             onClicked: page.protecting = true
@@ -308,6 +317,7 @@ ColumnLayout {
         ActionButton {
             id: keysButton
             objectName: "manageBackupKeys"
+            compactFace: true
             visible: !!page.report.encrypted
             text: qsTranslate("BackupKeys", "Keys and transfer")
             onClicked: {
@@ -346,6 +356,7 @@ ColumnLayout {
         }
         ActionButton {
             objectName: "previewRetention"
+            compactFace: true
             text: qsTr("Set limit…")
             hint: limit.Accessible.name
             enabled: page.selected.length > 0 && limit.acceptableInput

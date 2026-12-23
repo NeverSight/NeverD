@@ -70,6 +70,10 @@ Das Öffnen einer Datei blockiert die Arbeitsumgebung nie mit einem Wartedialog:
 
 Neue Unteransichten wie Zeichenketten und lokale Typen öffnen sich als Tabs in der zuletzt verwendeten Disassemblierungsgruppe. Ist die Disassemblierung geschlossen, wird nach Möglichkeit eine andere Dokumentgruppe genutzt. Die Dialoge für Sprünge, Querverweise und Suche erscheinen über dem Bereich, aus dem Sie sie aufrufen, sofern die Fensterverwaltung das zulässt.
 
+Wenn Zeichenketten nach dem Wiederherstellen des Desktops unter der Disassemblierung stehen, klicken Sie in der Symbolleiste auf Zeichenketten oder drücken Sie Shift+F12. Der erste Aufruf holt den Tab in die Gruppe der Disassemblierung, auch wenn er beim Speichern geschlossen war. Das Fenstermenü wechselt nur die Ansicht.
+
+Drücken Sie in der Disassemblierung F5 oder Tab. Das erste Pseudocode- oder IR-Dokument öffnet sich rechts, auch wenn es im gespeicherten Layout unter der Disassemblierung lag. Weitere Dokumente teilen sich diese Spalte als Registerkarten.
+
 Die Pluginaufgaben öffnen sich als Tab in derselben Gruppe. Die Suchergebnisse erscheinen unter dem Dokument, damit die Disassemblierung beim Durchgehen der Treffer sichtbar bleibt.
 
 ## Ansichten
@@ -165,6 +169,8 @@ HighC verfolgt Record-Zeiger über lokale Kopien, private Stack-Sicherungen und 
 Die Oberfläche startet auf Englisch und enthält alle 11 Projektsprachen; **Optionen → Sprache** schaltet sofort um, ohne die Analyse neu zu laden, und Arabisch spiegelt den Fensterrahmen, während Code und Adressen von links nach rechts bleiben. **Optionen → Allgemein** wählt das Design (Dark+, Light+, Dunkel mit hohem Kontrast, Hell mit hohem Kontrast oder System, das dem hellen oder dunklen Modus des Desktops und dessen Hochkontrast-Einstellung folgt).
 
 **Ansicht → Unteransichten öffnen → Analyseabfragen** führt die eingebauten Abfragen zu Image-Metadaten, Funktionen und Zeichenketten aus, und **Abfragen importieren** fügt schreibgeschützte Abfragedefinitionen aus einer versionierten JSON-Datei hinzu; sie können keine Skripte ausführen (das Manifestschema steht im [Worker-Protokoll](../../tools/neverd-worker/PROTOCOL.md#declarative-contribution-manifests)). Die CLI bietet dieselben Kategorien, jeweils mit `--json`:
+
+Der Fokus liegt zunächst auf der Abfrageliste. Mit den Pfeiltasten wählen Sie eine Abfrage aus. Die Liste wird bei genügend Platz breiter, damit die Befehle sichtbar sind. Ziehen Sie die Trennlinie, um die Breite selbst zu wählen.
 
 | Abfrageoperation | CLI-Beispiel |
 |---|---|

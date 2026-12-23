@@ -16,6 +16,7 @@
 #include "KeepTranslated.h"
 #include "ListingView.h"
 #include "ShortcutHint.h"
+#include "WorkbenchStyle.h"
 
 #include <QAbstractButton>
 #include <QCheckBox>
@@ -37,8 +38,8 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
       MatchCase(new QCheckBox(this)), WholeWords(new QCheckBox(this)),
       Wrap(new QCheckBox(this)), ScopeIcon(new IconLabel({}, this)),
       Scope(new QLabel(this)), Status(new QLabel(this)),
-      Relax(new QToolButton(this)), Previous(new QPushButton(this)),
-      Next(new QPushButton(this)) {
+      Relax(makeRowTool(this, rowIcon(QStringLiteral("undo")))),
+      Previous(new QPushButton(this)), Next(new QPushButton(this)) {
   setObjectName(QStringLiteral("findInViewDialog"));
   setWindowFlag(Qt::Tool);
   setWindowIcon(icon(QStringLiteral("search_text")));
@@ -51,6 +52,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Wrap->setChecked(true);
   Status->setObjectName(QStringLiteral("findInViewStatus"));
   Status->setTextFormat(Qt::PlainText);
+  Status->setProperty("statusLine", true);
   ScopeIcon->setObjectName(QStringLiteral("findInViewScopeIcon"));
   Scope->setObjectName(QStringLiteral("findInViewScope"));
   Scope->setTextFormat(Qt::PlainText);
@@ -58,6 +60,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Previous->setObjectName(QStringLiteral("findInViewPrevious"));
   Next->setObjectName(QStringLiteral("findInViewNext"));
   Next->setDefault(true);
+  Previous->setFlat(true);
 
   auto *layout = new QVBoxLayout(this);
   layout->setSizeConstraint(QLayout::SetMinimumSize);
@@ -72,6 +75,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   row->addWidget(Input, 1);
   layout->addLayout(row);
   auto *options = new QHBoxLayout;
+  options->setSpacing(2 * layout->spacing());
   options->addWidget(MatchCase);
   options->addWidget(WholeWords);
   options->addWidget(Wrap);
@@ -80,13 +84,11 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   // A boundary message used to take width from Previous. Reserve one
   // result line even when there are no restrictions to clear.
   auto *result = new QHBoxLayout;
-  result->addWidget(new IconLabel(icon(QStringLiteral("search_text")), this));
+  // The title identifies Find; keep the result aligned with the scope
+  // rather than repeating the title's magnifier on every update.
   result->addWidget(Status, 1);
   Relax->setObjectName(QStringLiteral("findInViewRelax"));
-  Relax->setIcon(icon(QStringLiteral("undo")));
   Relax->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  Relax->setAutoRaise(true);
-  Relax->setFocusPolicy(Qt::StrongFocus);
   auto policy = Relax->sizePolicy();
   policy.setRetainSizeWhenHidden(true);
   Relax->setSizePolicy(policy);
@@ -98,6 +100,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   buttons->addWidget(Next);
   auto *close = new QPushButton(this);
   close->setObjectName(QStringLiteral("findInViewClose"));
+  close->setFlat(true);
   buttons->addWidget(close);
   layout->addLayout(buttons);
   keepTranslated(*this, [this, label, close] {

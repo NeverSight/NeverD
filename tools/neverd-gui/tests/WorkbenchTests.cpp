@@ -969,7 +969,9 @@ private slots:
           select.stop();
           for (auto *action : menu->actions())
             if (action->objectName() == QStringLiteral("dockBack")) {
-              offered = true;
+              offered =
+                  !action->icon().isNull() &&
+                  action->icon().cacheKey() == icon("dock_back").cacheKey();
               QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
                                 menu->actionGeometry(action).center());
               return;
@@ -2443,6 +2445,174 @@ private slots:
     QCOMPARE(output->size(), outputSize);
   }
 
+  void stringsRejoinTheListingOnRequest_data() {
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("visible-lower-pane") << false;
+    QTest::newRow("closed-lower-pane") << true;
+  }
+
+  void stringsRejoinTheListingOnRequest() {
+    QFETCH(bool, closed);
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("desktop.json");
+    const auto file = writeFixture(directory, "tabs.bin");
+    const auto stringsIn = [](const Workbench &bench) -> ChooserView * {
+      for (auto *pane : bench.window->findChildren<ChooserView *>())
+        if (pane->model().kind() == ChooserKind::Strings)
+          return pane;
+      return nullptr;
+    };
+    LoadDialogAcceptor loads;
+    {
+      Workbench previous;
+      previous.window->setLayoutPath(desktop);
+      previous.window->openFile(file);
+      QTRY_VERIFY_WITH_TIMEOUT(previous.session.loaded(), OpenTimeoutMs);
+      previous.action(ActionId::ViewStrings)->trigger();
+      auto *strings = previous.dockFor(stringsIn(previous));
+      auto *listing = previous.dockFor(previous.window->disassembly());
+      QVERIFY(strings && listing);
+      previous.window->addDockWidget(strings, KDDockWidgets::Location_OnBottom,
+                                     listing);
+      // Removing the last tab can select its neighbour (Exports).
+      listing->setAsCurrentTab();
+      QTRY_VERIFY(strings->widget()->isVisible() &&
+                  listing->widget()->isVisible());
+      if (closed)
+        strings->forceClose();
+      previous.action(ActionId::WindowsSaveDesktop)->trigger();
+      QVERIFY(QFile::exists(desktop));
+    }
+
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    bench.window->setLayoutPath(desktop);
+    bench.window->initializeLayout();
+    bench.window->show();
+    bench.window->openFile(file);
+    QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+    auto *listing = bench.dockFor(bench.window->disassembly());
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(listing && output && bench.functions());
+    QTRY_VERIFY(listing->widget()->isVisible());
+    if (!closed) {
+      // Loading the desktop alone must not rearrange its panes.
+      QVERIFY(stringsIn(bench) && stringsIn(bench)->isVisible());
+      QVERIFY(bench.dockFor(stringsIn(bench))->group() != listing->group());
+    }
+    const auto outputSize = output->size();
+    const auto functionsSize = bench.functions()->size();
+    QToolButton *button = nullptr;
+    for (auto *item : bench.window->findChildren<QToolButton *>())
+      if (item->isVisible() &&
+          item->defaultAction() == bench.action(ActionId::ViewStrings))
+        button = item;
+    QVERIFY(button);
+    QTest::mouseClick(button, Qt::LeftButton);
+    auto *view = stringsIn(bench);
+    QVERIFY(view && view->isVisible());
+    auto *strings = bench.dockFor(view);
+    QVERIFY(strings && strings->group() == listing->group());
+    QVERIFY(!listing->widget()->isVisible());
+    QCOMPARE(output->size(), outputSize);
+    QCOMPARE(bench.functions()->size(), functionsSize);
+    // Reselecting and reopening reuse this tab, not the old split.
+    QTest::mouseClick(button, Qt::LeftButton);
+    strings->forceClose();
+    QVERIFY(!strings->isOpen());
+    listing->setAsCurrentTab();
+    QTRY_VERIFY(listing->widget()->isVisible());
+    bench.action(ActionId::ViewStrings)->trigger();
+    QTRY_VERIFY(view->isVisible());
+    QVERIFY(strings->group() == listing->group());
+  }
+
+  void codeReopensBesideTheListing_data() {
+    QTest::addColumn<int>("command");
+    QTest::addColumn<bool>("closed");
+    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false;
+    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true;
+    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false;
+  }
+
+  void codeReopensBesideTheListing() {
+    QFETCH(int, command);
+    QFETCH(bool, closed);
+    const auto action = ActionId(command);
+    const auto representation = action == ActionId::ViewMedIR
+                                    ? QStringLiteral("med")
+                                    : QStringLiteral("source");
+    QTemporaryDir directory;
+    const auto desktop = directory.filePath("desktop.json");
+    const auto file = writeFixture(directory, "code-numbers.bin");
+    LoadDialogAcceptor loads;
+    const auto load = [&](Workbench &bench) {
+      bench.window->setLayoutPath(desktop);
+      bench.window->initializeLayout();
+      bench.window->show();
+      bench.window->openFile(file);
+      QTRY_VERIFY_WITH_TIMEOUT(bench.session.loaded(), OpenTimeoutMs);
+      auto *assembly = bench.window->disassembly();
+      assembly->navigate(Base + 0x140);
+      QTRY_COMPARE(assembly->currentFunction(),
+                   std::optional<Address>(Base + 0x140));
+      QTRY_VERIFY(ListingViewTestAccess::settled(*assembly->listing()));
+      QVERIFY(activateTestWindow(bench.window.get()));
+      assembly->focusContent();
+    };
+    {
+      Workbench previous(QString::fromLocal8Bit(TEST_WORKER), false);
+      load(previous);
+      previous.action(action)->trigger();
+      QTRY_VERIFY(previous.codeView(representation));
+      auto *code = previous.dockFor(previous.codeView(representation));
+      auto *listing = previous.dockFor(previous.window->disassembly());
+      QVERIFY(code && listing);
+      previous.window->addDockWidget(code, KDDockWidgets::Location_OnBottom,
+                                     listing);
+      QTRY_VERIFY(code->mapToGlobal(QPoint()).y() >
+                  listing->mapToGlobal(QPoint()).y());
+      if (closed)
+        code->forceClose();
+      previous.action(ActionId::WindowsSaveDesktop)->trigger();
+      QVERIFY(QFile::exists(desktop));
+    }
+    Workbench bench(QString::fromLocal8Bit(TEST_WORKER), false);
+    load(bench);
+    auto *assembly = bench.window->disassembly();
+    auto *output = bench.window->findChild<OutputWindow *>();
+    QVERIFY(output && bench.functions());
+    const auto functionsWidth = bench.functions()->width();
+    const auto outputSize = output->size();
+    if (action == ActionId::ViewMedIR)
+      bench.action(action)->trigger();
+    else
+      QTest::keyClick(assembly->listing(), action == ActionId::JumpPseudocode
+                                               ? Qt::Key_Tab
+                                               : Qt::Key_F5);
+    QTRY_VERIFY(bench.codeView(representation));
+    auto *view = bench.codeView(representation);
+    QTRY_VERIFY(view->isVisible() && assembly->isVisible());
+    const auto left = assembly->mapToGlobal(QPoint());
+    const auto right = view->mapToGlobal(QPoint());
+    QCOMPARE(right.y(), left.y());
+    QVERIFY(right.x() >= left.x() + assembly->width());
+    QCOMPARE(view->height(), assembly->height());
+    QCOMPARE(bench.functions()->width(), functionsWidth);
+    QCOMPARE(output->size(), outputSize);
+    QTRY_VERIFY(view->text()->hasFocus());
+    // Additional documents share the right column, not a third split.
+    bench
+        .action(action == ActionId::ViewMedIR ? ActionId::ViewPseudocode
+                                              : ActionId::ViewMedIR)
+        ->trigger();
+    auto *other =
+        bench.codeView(action == ActionId::ViewMedIR ? QStringLiteral("source")
+                                                     : QStringLiteral("med"));
+    QVERIFY(other && other->isVisible());
+    QVERIFY(bench.dockFor(other)->group() == bench.dockFor(view)->group());
+    QCOMPARE(other->mapToGlobal(QPoint()), right);
+  }
+
   void subviewsFollowTheWorkingListing() {
     QTemporaryDir directory;
     Workbench bench;
@@ -3352,6 +3522,8 @@ private slots:
     QVERIFY(activateTestWindow(bench.window.get()));
     QTRY_VERIFY(toggle->isVisible());
     QVERIFY(!toggle->icon().isNull());
+    QVERIFY(toggle->iconSize().width() < toggle->height());
+    QVERIFY(toggle->width() >= 24);
     QCOMPARE(toggle->accessibleName(), field->placeholderText());
     QTest::mouseClick(toggle, Qt::LeftButton);
     QTRY_VERIFY(field->hasFocus());
@@ -4410,6 +4582,11 @@ private slots:
     auto *next = view.findChild<QPushButton *>("objectNextPage");
     auto *status = view.findChild<QLabel *>("objectStatus");
     QVERIFY(previous && next && status);
+    auto *plan =
+        view.findChild<QToolButton *>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(plan && plan->menu());
+    QCOMPARE(plan->iconSize(), QSize(14, 14));
+    QVERIFY(plan->minimumHeight() >= 28);
     view.show();
     QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
     QVERIFY(!previous->isVisible() && !next->isVisible());
@@ -4474,6 +4651,8 @@ private slots:
         QVERIFY2(button, qPrintable(names[i]));
         QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
         QCOMPARE(button->text(), keys[i].toString(QKeySequence::NativeText));
+        QCOMPARE(button->iconSize(), QSize(14, 14));
+        QVERIFY(button->minimumHeight() >= 28);
         QVERIFY(!button->accessibleName().isEmpty());
       }
       if (!captures.isEmpty()) {
@@ -4491,6 +4670,8 @@ private slots:
     auto *back = bench.window->findChild<QToolButton *>("localTypesBack");
     QVERIFY(back);
     QCOMPARE(back->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QCOMPARE(back->iconSize(), QSize(14, 14));
+    QVERIFY(back->minimumWidth() >= 28);
     QVERIFY(!back->accessibleName().isEmpty());
     inspect(ActionId::ViewTypeLibraries,
             {"typeLibrariesAdd", "typeLibrariesRemove"},
@@ -4542,6 +4723,10 @@ private slots:
     auto *close = find->findChild<QPushButton *>("findInViewClose");
     QVERIFY(close);
     QCOMPARE(close->text(), QStringLiteral("Close"));
+    auto *input = find->findChild<QLineEdit *>("findInViewText");
+    QVERIFY(input);
+    QVERIFY(input->height() > QLineEdit().sizeHint().height());
+    QVERIFY(close->isFlat());
     QTest::keyClick(close, Qt::Key_Escape);
     QVERIFY(!find->isVisible());
     DeclareTypesDialog declarations(
@@ -15805,14 +15990,34 @@ private slots:
   }
 
   void aboutShowsCreditsAndCopiesOnlyBuildInfo() {
+    const auto oldVersion = QCoreApplication::applicationVersion();
+    const auto reset = qScopeGuard(
+        [&] { QCoreApplication::setApplicationVersion(oldVersion); });
+    QCoreApplication::setApplicationVersion(QStringLiteral("12.34.5"));
     Workbench bench;
     bench.action(ActionId::HelpAbout)->trigger();
     QTRY_VERIFY(visibleDialog(QStringLiteral("aboutDialog")));
     auto *dialog = visibleDialog(QStringLiteral("aboutDialog"));
     auto *buttons = dialog->findChild<QDialogButtonBox *>();
-    auto *copy =
-        dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
-    QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    QVERIFY(buttons);
+    QVERIFY(!dialog->findChild<QToolButton *>("aboutCopyVersion"));
+    auto *version = dialog->findChild<QLabel *>("aboutVersion");
+    auto *runtime = dialog->findChild<QLabel *>("aboutRuntime");
+    for (auto *line : {version, runtime}) {
+      QVERIFY(line && line->isVisible());
+      QVERIFY(line->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+      QVERIFY(
+          line->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+    }
+    auto *product = dialog->findChild<QLabel *>("aboutProduct");
+    auto *description = dialog->findChild<QLabel *>("aboutDescription");
+    QVERIFY(product && description);
+    QCOMPARE(version->text(), QCoreApplication::applicationVersion());
+    QCOMPARE(product->y(), version->y());
+    QCOMPARE(description->y(), runtime->y());
+    QCOMPARE(version->geometry().right(), runtime->geometry().right());
+    QCOMPARE(version->geometry().right(), buttons->geometry().right());
+    QVERIFY(description->geometry().right() < runtime->x());
     auto *logo = dialog->findChild<QLabel *>("aboutLogo");
     QVERIFY(logo && !logo->pixmap().isNull());
     QVERIFY(logo->pixmap().deviceIndependentSize().width() >
@@ -15841,13 +16046,19 @@ private slots:
 
     // Only write to the isolated test clipboard, never a desktop session.
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
-      copy->setFocus();
-      QTest::keyClick(copy, Qt::Key_Space);
+      QVERIFY(activateTestWindow(dialog));
+      auto *ok = buttons->button(QDialogButtonBox::Ok);
+      ok->setFocus();
+      QTest::keySequence(ok, QKeySequence::Copy);
       QCOMPARE(QApplication::clipboard()->text(),
                QStringLiteral("NeverD %1\nQt %2 · %3")
                    .arg(QCoreApplication::applicationVersion(),
                         QString::fromLatin1(qVersion()),
                         QSysInfo::buildCpuArchitecture()));
+      runtime->setFocus();
+      runtime->setSelection(runtime->text().indexOf(QLatin1String("Qt")), 2);
+      QTest::keySequence(runtime, QKeySequence::Copy);
+      QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Qt"));
       QVERIFY(dialog->isVisible());
     }
     dialog->reject();
@@ -21545,6 +21756,9 @@ private slots:
     auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
     auto *target = dialog.findChild<QLabel *>("jumpTarget");
     QVERIFY(hint && target && hint->isVisible() && matches->isVisible());
+    QVERIFY(input->textMargins().left() + input->textMargins().right() > 0);
+    QVERIFY(matches->visualItemRect(matches->item(0)).height() >
+            matches->fontMetrics().height());
     QTest::keyClick(input, Qt::Key_Down);
     QTRY_COMPARE(target->text(), displayAddress(Base + 0x40, 16));
     QVERIFY(!hint->isVisible());
@@ -22580,6 +22794,7 @@ private slots:
   }
 
   void calculatorKeepsTheExpressionAndCopiesOneValue() {
+    Theme::instance().apply();
     Workbench bench;
     const auto evaluate = [&](const QString &text) {
       bench.action(ActionId::ViewCalculator)->trigger();
@@ -22588,6 +22803,7 @@ private slots:
       QVERIFY(input);
       auto *edit = input->findChild<QLineEdit *>("calculatorInput");
       QVERIFY(edit && edit->isClearButtonEnabled());
+      QVERIFY(edit->height() > QLineEdit().sizeHint().height());
       edit->setText(text);
       input->accept();
     };
@@ -22607,6 +22823,10 @@ private slots:
       auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
       auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
       QVERIFY(label && copy && !copy->accessibleName().isEmpty());
+      constexpr int face = ::neverd::limits::gui_config::kIconButtonFaceSize;
+      QVERIFY(copy->width() >= face && copy->height() >= face);
+      QVERIFY(copy->iconSize().width() <=
+              ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize);
       QCOMPARE(label->text(), value);
       if (right < 0)
         right = label->geometry().right();
@@ -22638,6 +22858,7 @@ private slots:
   }
 
   void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -22667,6 +22888,7 @@ private slots:
         auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
         QVERIFY(label && field);
         QCOMPARE(label->text(), here);
+        QVERIFY(field->height() > QLineEdit().sizeHint().height());
         QCOMPARE(field->selectedText(), rename ? description : here);
         field->setText(rename ? QStringLiteral("Discarded") : description);
         inspected = true;
@@ -23384,10 +23606,19 @@ private slots:
     ExtensionsView view(session);
     auto *splitter = view.findChild<QSplitter *>();
     auto *bar = view.findChild<QToolBar *>("queryCommands");
-    QVERIFY(splitter && bar);
-    view.resize(960, 180);
+    auto *queries = view.findChild<QListWidget *>();
+    QVERIFY(splitter && bar && queries);
+    // A restored tab can start narrow before joining the listing.
+    view.resize(240, 180);
     view.show();
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    view.resize(960, 180);
+    QTRY_VERIFY(splitter->sizes().first() >= queries->sizeHint().width());
+    QVERIFY(splitter->sizes().last() >= splitter->sizes().first());
+    QTRY_COMPARE(bar->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
     QCOMPARE(bar->actions().size(), 3);
+    view.setFocus();
+    QCOMPARE(view.focusWidget(), queries);
     auto *result = view.findChild<QPlainTextEdit *>();
     QVERIFY(result);
     auto *empty = result->findChild<QLabel *>("queryResultHint");

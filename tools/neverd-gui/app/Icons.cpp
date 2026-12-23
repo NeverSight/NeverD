@@ -143,7 +143,7 @@ public:
       return gui::icon(QStringLiteral("drive"));
     case Folder:
     case Network:
-      return gui::icon(QStringLiteral("folder"));
+      return gui::rowIcon(QStringLiteral("folder"));
     case File:
       return gui::icon(QStringLiteral("file"));
     case Trashcan:

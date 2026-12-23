@@ -42,6 +42,7 @@ SheetDialog {
         SheetHeading {
             id: heading
             glyph: "edit"
+            ink: Theme.workspaceInk(glyph)
             padding: 0
             text: qsTranslate("Main", "Rename conversation")
             Layout.fillWidth: true
@@ -49,7 +50,10 @@ SheetDialog {
         RowLayout {
             Layout.fillWidth: true
             spacing: Theme.spaceSmall
-            Icon { name: dialog.sideChatId ? "comment" : "folder"; color: dialog.sideChatId ? Theme.secondary : Theme.folderInk }
+            Icon {
+                name: dialog.sideChatId ? "comment" : "folder"
+                color: dialog.sideChatId ? Theme.chatRowInk : Theme.folderInk
+            }
             Label {
                 Layout.fillWidth: true
                 textFormat: Text.PlainText

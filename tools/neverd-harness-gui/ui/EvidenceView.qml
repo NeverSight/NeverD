@@ -55,7 +55,7 @@ ColumnLayout {
         spacing: 6
         visible: !!view.record.id; Layout.fillWidth: true
         ActionButton { quiet: true; glyph: "plus"; text: qsTr("Attach as reference"); onClicked: view.backend.attachEvidence(view.record.id) }
-        ActionButton { objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
+        ActionButton { objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; glyphColor: Theme.workbenchInk; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
     }
     Label {
         visible: !!view.record.workbenchHint && !view.record.issue; Layout.fillWidth: true

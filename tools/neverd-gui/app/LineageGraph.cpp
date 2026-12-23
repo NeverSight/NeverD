@@ -22,6 +22,8 @@
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QResizeEvent>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
@@ -46,6 +48,30 @@ void LineageGraph::setLabels(const QMap<QString, QString> &Names) {
   Labels = Names;
   rebuild();
 }
+void LineageGraph::setCurrentReport(const QString &ID) {
+  const auto &Theme = Theme::instance();
+  if (auto *Old = Paths.value(CurrentReport)) {
+    Old->setPen(QPen(Theme.color(ColorRole::GraphEdgeNormal)));
+    Old->setZValue(-2);
+  }
+  CurrentReport = ID;
+  if (auto *Line = Paths.value(ID)) {
+    Line->setPen(QPen(Theme.color(ColorRole::GraphEdgeSelected), 2));
+    Line->setZValue(-1);
+  }
+}
+void LineageGraph::setCurrentVersion(const QString &ID) {
+  const auto &Theme = Theme::instance();
+  if (auto *Old = Nodes.value(CurrentVersion)) {
+    Old->setPen(QPen(Theme.color(ColorRole::GraphNodeBorder)));
+    Old->setBrush(Theme.color(ColorRole::GraphNodeBody));
+  }
+  CurrentVersion = ID;
+  if (auto *Node = Nodes.value(ID)) {
+    Node->setPen(QPen(Theme.color(ColorRole::GraphNodeBorderSelected), 2));
+    Node->setBrush(Theme.color(ColorRole::GraphNodeTitle));
+  }
+}
 void LineageGraph::fit() {
   AutoFit = true;
   if (scene()->items().isEmpty())
@@ -68,6 +94,8 @@ void LineageGraph::zoom(bool In) {
   scale(Target / Current, Target / Current);
 }
 void LineageGraph::rebuild() {
+  Paths.clear();
+  Nodes.clear();
   scene()->clear();
   QMap<QString, QPointF> Positions;
   QMap<QString, QString> Names = Labels;
@@ -81,20 +109,28 @@ void LineageGraph::rebuild() {
         Names[R[Side + "_version"].toString()] = R[Side + "_label"].toString();
   }
   Positions.remove(QString());
-  const QFontMetricsF Metrics(font());
+  auto TitleFont = font();
+  TitleFont.setWeight(QFont::Medium);
+  const QFontMetricsF Metrics(TitleFont);
   const auto Height = Metrics.height() * 3;
   const auto Width = Metrics.horizontalAdvance(QString(24, 'M'));
+  // Lay out unit boxes first. A chord of sqrt(2) separates neighbors by
+  // at least one full box on one axis. A pair needs only horizontal room.
+  const auto Count = Positions.size();
   const auto Radius =
-      std::max(Width / 2, Positions.size() * Width / (2 * std::numbers::pi));
+      Count <= 1 ? 0.0
+      : Count == 2
+          ? 0.5
+          : std::numbers::sqrt2 / (2 * std::sin(std::numbers::pi / Count));
   int N = 0;
   for (auto It = Positions.begin(); It != Positions.end(); ++It, ++N) {
-    const auto Angle = 2 * std::numbers::pi * N / Positions.size();
-    It.value() = Positions.size() == 1 ? QPointF()
-                                       : QPointF(Radius * std::cos(Angle),
-                                                 Radius * std::sin(Angle));
+    const auto Angle = 2 * std::numbers::pi * N / Count;
+    It.value() =
+        QPointF((Width + Height) * Radius * std::cos(Angle),
+                (Height + Metrics.height() * 1.5) * Radius * std::sin(Angle));
   }
   const auto &Theme = Theme::instance();
-  setBackgroundBrush(Theme.chrome("Base"));
+  setBackgroundBrush(Theme.color(ColorRole::GraphBackground));
   QMap<QString, int> Parallel;
   for (const auto &Value : Reports) {
     const auto R = Value.toObject();
@@ -117,31 +153,50 @@ void LineageGraph::rebuild() {
                       QPointF(-Delta.y(), Delta.x()) * (Bend / Length),
                   End);
     }
-    auto *Line = scene()->addPath(Path, QPen(Theme.chrome("Accent"), 1));
+    auto *Line =
+        scene()->addPath(Path, QPen(Theme.color(ColorRole::GraphEdgeNormal)));
+    Line->setZValue(-2);
+    Paths.insert(R["id"].toString(), Line);
     Line->setToolTip(tr("Source report: %1\nComparison direction: %2 → %3")
                          .arg(R["id"].toString(), A, B));
     Line->setData(0, "report");
     Line->setData(1, R["id"].toString());
   }
   for (auto It = Positions.begin(); It != Positions.end(); ++It) {
-    auto *Node = scene()->addRect(
-        QRectF(-Width / 2, -Height / 2, Width, Height),
-        QPen(Theme.chrome("Border")), QBrush(Theme.chrome("Base")));
+    auto *Node =
+        scene()->addRect(QRectF(-Width / 2, -Height / 2, Width, Height),
+                         QPen(Theme.color(ColorRole::GraphNodeBorder)),
+                         QBrush(Theme.color(ColorRole::GraphNodeBody)));
+    Nodes.insert(It.key(), Node);
     Node->setPos(It.value());
     Node->setData(0, "version");
     Node->setData(1, It.key());
     Node->setToolTip(Names.value(It.key(), It.key()) + '\n' + It.key());
     auto *Text = new QGraphicsTextItem(Node);
     Text->setFont(font());
+    Text->document()->setDocumentMargin(0);
     Text->setDefaultTextColor(Theme.chrome("Text"));
+    const auto Inset = Metrics.height() * 0.65;
     const auto Label = Metrics.elidedText(
         singleLineDisplayText(Names.value(It.key(), It.key())), Qt::ElideMiddle,
-        Width - Metrics.height());
-    Text->setPlainText(Label + '\n' + It.key().left(16));
-    Text->setPos(-Width / 2 + Metrics.height() / 3, -Height / 2);
+        Width - 2 * Inset);
+    QTextCursor Cursor(Text->document());
+    QTextCharFormat Title;
+    Title.setFont(TitleFont);
+    Cursor.insertText(Label, Title);
+    QTextCharFormat Digest;
+    Digest.setForeground(Theme.chrome("SecondaryText"));
+    Cursor.insertBlock();
+    Cursor.insertText(
+        It.key().left(::neverd::limits::gui::kLineageDigestDisplayCharacters),
+        Digest);
+    Text->setPos(-Width / 2 + Inset, -Text->boundingRect().height() / 2);
   }
+  setCurrentReport(CurrentReport);
+  setCurrentVersion(CurrentVersion);
+  const auto Margin = Metrics.height();
   scene()->setSceneRect(
-      scene()->itemsBoundingRect().adjusted(-Height, -Height, Height, Height));
+      scene()->itemsBoundingRect().adjusted(-Margin, -Margin, Margin, Margin));
 }
 void LineageGraph::mouseDoubleClickEvent(QMouseEvent *Event) {
   auto *Item = itemAt(Event->pos());

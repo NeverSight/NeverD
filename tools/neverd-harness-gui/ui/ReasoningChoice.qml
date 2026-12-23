@@ -137,7 +137,7 @@ ChoiceField {
         : clippedHint
 
     function command(openSettings) {
-        return {key: "effort", icon: "options", label: title, acceptsText: true, run: openSettings,
+        return {key: "effort", icon: "dashboard", label: title, acceptsText: true, run: openSettings,
             options: !visible || !enabled ? [] : levels.map((key, index) => ({
                 key: "effort " + (key || "auto"), token: key || "auto", label: model[index],
                 aliases: key ? [] : ["default", qsTranslate("ModelSettings", "Default")],

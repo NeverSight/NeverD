@@ -503,8 +503,18 @@ private slots:
     auto *close = floating->findChild<QAbstractButton *>(
         QStringLiteral("floatingCloseButton"));
     QVERIFY(close && close->isVisible());
+    auto *dock = floating->findChild<QAbstractButton *>(
+        QStringLiteral("floatingDockButton"));
+    QVERIFY(dock && dock->isVisible());
+    const auto *lockButton = desktop.lockButton();
+    QCOMPARE(lockButton->iconSize(), QSize(16, 16));
+    // Read the two pane actions together. Restore and Close must stay
+    // adjacent, including when the caption is mirrored.
+    QCOMPARE(qAbs(dock->x() - lockButton->x()), dock->width());
+    QVERIFY(qAbs(minimize->x() - dock->x()) > dock->width());
+    QCOMPARE(qAbs(maximize->x() - close->x()), maximize->width());
     // The floating caption uses the same square targets as the main window.
-    for (auto *button : {minimize, maximize, close})
+    for (auto *button : {minimize, maximize, close, dock, desktop.lockButton()})
       QCOMPARE(button->size(), QSize(36, 36));
     // A shrink can be followed by input before the next paint. A stale drag
     // region must not cover any controls in that interval.
@@ -512,7 +522,8 @@ private slots:
     for (const int width : {900, 450}) {
       floating->resize(width, 350);
       QCoreApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
-      for (auto *button : {maximize, minimize, close, desktop.lockButton()})
+      for (auto *button :
+           {maximize, minimize, close, dock, desktop.lockButton()})
         QCOMPARE(
             floating->childAt(button->mapTo(floating, button->rect().center())),
             button);

@@ -8,6 +8,7 @@ import NeverD.Harness
 // component cannot fit. Earlier folders remain accessible in the menu.
 Item {
     id: trail
+    objectName: "pickerTrail"
     required property var parts
     signal browse(string path)
     signal editPath()
@@ -64,7 +65,10 @@ Item {
                 required property var modelData
                 readonly property bool current: index + trail.first === trail.parts.length - 1
                 spacing: 0
-                Layout.fillWidth: false
+                // Only the destination may shrink. Never slide the pencil
+                // out of the trail and over Show hidden files.
+                Layout.fillWidth: current
+                Layout.maximumWidth: implicitWidth
                 Layout.minimumWidth: 0
                 Icon {
                     name: "chevron_right"
@@ -83,6 +87,7 @@ Item {
                     font.weight: part.current ? Font.Medium : Font.Normal
                     elideMode: Text.ElideMiddle
                     hint: part.modelData.path
+                    pathHint: true
                     onClicked: part.current ? trail.editPath() : trail.browse(part.modelData.path)
                 }
             }
@@ -91,8 +96,9 @@ Item {
         ActionButton {
             id: edit
             objectName: "pickerPathEdit"
+            groupedTool: true
             glyph: "edit"
-            glyphColor: Theme.quiet
+            glyphColor: Theme.activityInk
             hint: qsTranslate("PathDialog", "Folder path")
             onClicked: trail.editPath()
         }

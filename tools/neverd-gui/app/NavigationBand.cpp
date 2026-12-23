@@ -13,8 +13,11 @@
 #include <QJsonObject>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QStyle>
 #include <QToolTip>
+#include <array>
 #include <cmath>
+#include <numeric>
 
 namespace neverd::gui {
 namespace {
@@ -36,6 +39,56 @@ constexpr LegendEntry Legend[] = {
     {AddressClass::External,
      QT_TRANSLATE_NOOP("NavigationBand", "External symbol")},
 };
+
+struct LegendCell {
+  QString text;
+  QRect slot;
+};
+
+// Use the same geometry for the toolbar hint, paint and tooltip. Fit whole
+// rows of six, three, two or one; avoid leaving a lone key on a second line.
+constexpr int LegendCount = std::size(Legend);
+constexpr int CaptionInset =
+    ::neverd::limits::gui_config::kNavigationBandSwatchSize +
+    ::neverd::limits::gui_config::kNavigationBandSwatchGap;
+auto legendCells(const QFontMetrics &metrics, const QRect &track) {
+  namespace config = ::neverd::limits::gui_config;
+  const int line =
+      std::max(config::kNavigationBandLegendHeight, metrics.height() + 2);
+  const int gap = config::kNavigationBandLegendEntryGap;
+  std::array<LegendCell, LegendCount> cells;
+  for (int i = 0; i < LegendCount; ++i) {
+    auto &cell = cells[i];
+    cell.text = QCoreApplication::translate("NavigationBand", Legend[i].text);
+    cell.slot.setSize(
+        QSize(std::min(track.width(),
+                       CaptionInset + metrics.horizontalAdvance(cell.text) + 2),
+              line));
+  }
+
+  std::array<int, LegendCount> widths;
+  int columns = LegendCount;
+  for (;; --columns) {
+    if (LegendCount % columns)
+      continue;
+    widths.fill(0);
+    for (int i = 0; i < LegendCount; ++i)
+      widths[i % columns] =
+          std::max(widths[i % columns], cells[i].slot.width());
+    if (columns == 1 || std::accumulate(widths.begin(), widths.end(), 0) +
+                                (columns - 1) * gap <=
+                            track.width())
+      break;
+  }
+  int x = track.left();
+  for (int i = 0; i < LegendCount; ++i) {
+    if (i % columns == 0)
+      x = track.left();
+    cells[i].slot.moveTo(x, track.bottom() + 1 + (i / columns) * line);
+    x += widths[i % columns] + gap;
+  }
+  return cells;
+}
 } // namespace
 
 NavigationBand::NavigationBand(Session &session, AddressSpace &space,
@@ -72,9 +125,8 @@ QSize NavigationBand::sizeHint() const {
   return {800, minimumSizeHint().height()};
 }
 QSize NavigationBand::minimumSizeHint() const {
-  namespace config = ::neverd::limits::gui_config;
-  return {120, config::kNavigationBandRowHeight +
-                   config::kNavigationBandLegendHeight};
+  return {120,
+          legendCells(fontMetrics(), trackRect()).back().slot.bottom() + 1};
 }
 
 QRect NavigationBand::trackRect() const {
@@ -120,7 +172,10 @@ std::optional<Address> NavigationBand::addressAtX(int x) const {
 
 void NavigationBand::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
-  refresh_.start();
+  if (event->size().width() != event->oldSize().width()) {
+    updateGeometry();
+    refresh_.start();
+  }
 }
 
 void NavigationBand::paintEvent(QPaintEvent *) {
@@ -164,40 +219,31 @@ void NavigationBand::paintEvent(QPaintEvent *) {
     painter.fillRect(QRectF(x - 1, band.top(), 2, band.height()),
                      theme.color(ColorRole::NavCursor));
   }
-  // Legend, in secondary text so the key stays quieter than the band.
+  // Mirror only the legend. Address order on the track does not change.
   painter.setRenderHint(QPainter::Antialiasing);
-  const QFontMetrics metrics(font());
-  const QColor legendText = theme.chrome(QStringLiteral("SecondaryText"));
-  int x = ::neverd::limits::gui_config::kNavigationBandMargin;
-  const int y = track.bottom() + 2;
-  for (const auto &entry : Legend) {
-    const QString text =
-        QCoreApplication::translate("NavigationBand", entry.text);
-    const QRectF swatch(
-        x,
-        y + (::neverd::limits::gui_config::kNavigationBandLegendHeight -
-             ::neverd::limits::gui_config::kNavigationBandSwatchSize) /
-                2,
-        ::neverd::limits::gui_config::kNavigationBandSwatchSize,
-        ::neverd::limits::gui_config::kNavigationBandSwatchSize);
+  const auto metrics = fontMetrics();
+  const auto cells = legendCells(metrics, track);
+  const int side = config::kNavigationBandSwatchSize;
+  const auto ink = theme.chrome(QStringLiteral("SecondaryText"));
+  for (int i = 0; i < LegendCount; ++i) {
+    const auto &cell = cells[i];
+    const QRect swatch(cell.slot.left(),
+                       cell.slot.top() + (cell.slot.height() - side) / 2, side,
+                       side);
+    const auto label = cell.slot.adjusted(CaptionInset, 0, 0, 0);
     painter.setPen(Qt::NoPen);
     painter.setBrush(
-        theme.navigationColor(static_cast<int>(entry.addressClass)));
+        theme.navigationColor(static_cast<int>(Legend[i].addressClass)));
     painter.drawRoundedRect(
-        swatch, ::neverd::limits::gui_config::kNavigationBandSwatchRadius,
-        ::neverd::limits::gui_config::kNavigationBandSwatchRadius);
-    const int textLeft =
-        x + ::neverd::limits::gui_config::kNavigationBandSwatchSize +
-        ::neverd::limits::gui_config::kNavigationBandSwatchGap;
-    painter.setPen(legendText);
+        QStyle::visualRect(layoutDirection(), rect(), swatch),
+        config::kNavigationBandSwatchRadius,
+        config::kNavigationBandSwatchRadius);
+    painter.setPen(ink);
     painter.drawText(
-        QRect(textLeft, y, metrics.horizontalAdvance(text) + 2,
-              ::neverd::limits::gui_config::kNavigationBandLegendHeight),
-        Qt::AlignVCenter | Qt::AlignLeft, text);
-    x = textLeft + metrics.horizontalAdvance(text) +
-        ::neverd::limits::gui_config::kNavigationBandLegendEntryGap;
-    if (x > width())
-      break;
+        QStyle::visualRect(layoutDirection(), rect(), label),
+        QStyle::visualAlignment(layoutDirection(), Qt::AlignLeft) |
+            Qt::AlignVCenter,
+        metrics.elidedText(cell.text, Qt::ElideRight, label.width()));
   }
 }
 
@@ -226,6 +272,18 @@ bool NavigationBand::event(QEvent *event) {
             this);
         return true;
       }
+    if (help->pos().y() > trackRect().bottom()) {
+      for (const auto &cell : legendCells(fontMetrics(), trackRect())) {
+        const auto slot =
+            QStyle::visualRect(layoutDirection(), rect(), cell.slot);
+        if (slot.contains(help->pos()) &&
+            fontMetrics().horizontalAdvance(cell.text) >
+                slot.width() - CaptionInset) {
+          QToolTip::showText(help->globalPos(), cell.text, this, slot);
+          return true;
+        }
+      }
+    }
     QToolTip::hideText();
     return true;
   }

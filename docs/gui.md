@@ -276,8 +276,9 @@ use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → About NeverD** lists the product version, Qt runtime and build
-architecture above the license and credits. **Copy version info** copies just
-those two lines, without the open file, paths or machine name.
+architecture above the license and credits. Select text in either build line
+to copy it. With no selection, **Ctrl+C** (**⌘C** on macOS) copies both
+lines without the open file, paths or machine name.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
@@ -316,7 +317,9 @@ The workbench opens with the default desktop:
   their own, such as String references, Cross references, Search results,
   Bookmarks and Patched bytes, its own icon on each row. Next to the teal
   function cubes, imports are blue, exports amber, segments and data cyan,
-  and strings orange. The same symbols keep their colors in Names and jump
+  and strings orange. String references and Pathfinder are blue. Narrow
+  addresses with a segment name keep the last digits visible.
+  The same symbols keep their colors in Names and jump
   results. The menu, toolbar and tab for a subview use the same color as
   one another. LowIR, MedIR and HighIR tabs use their commands' layer icons.
   In the standard themes, repeated icons, addresses and lengths
@@ -391,6 +394,15 @@ Open **Strings**, **Local types**, **Pathfinder** or **Analysis queries**
 to add a tab to the disassembly group you were using. If its disassembly
 is closed, the workbench reuses another document group instead of adding
 rows under Output. Adding a waypoint leaves the source tab in front.
+
+If a saved desktop put **Strings** below the listing, click the Strings
+toolbar button or press **Shift+F12**. The first request brings the tab
+back into the listing group, even if it was closed when you saved. The
+**Windows** menu just switches panes. You can still drag tabs apart.
+
+For side-by-side reading, press **F5** or **Tab** in disassembly. The
+first pseudocode or IR document opens to the right, even if the saved
+desktop had it below the listing. Further documents share that column.
 
 **Plugin tasks** also opens as a tab. **Search results** opens below
 the document so you can follow matches without hiding the listing.
@@ -1323,8 +1335,13 @@ Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,
 scroll the table horizontally to see the other side.
 
-In the version comparison graph, extra space goes to snapshot labels, branches
-and function names. Paging controls appear when a page is requested. They stay
+In the version comparison graph, selecting a report highlights its line.
+The selected snapshot has a separate outline. Selecting either keeps the
+current zoom. Positions do not indicate release order.
+
+Widen the window to see more of each snapshot, function or release name.
+Drag a column divider to keep a custom width as the window changes size.
+Paging controls appear when a page is requested. They stay
 available for an empty result or a failed request so you can change the page
 size or retry. Each pane shows the range beside the controls when there is
 room. Longer messages wrap above the controls.
@@ -2342,6 +2359,9 @@ Only **OK** applies the changes to the workbench;
 **View → Open subviews → Analysis queries** runs the built-in image metadata,
 functions and strings queries. Each row shows the query name, with its group
 and kind at the other end when space permits. Hover for the full details.
+The list gets focus first, so you can use the arrow keys right away.
+It widens to fit the commands when space permits. Drag the divider to
+choose your own width.
 As the pane narrows, the toolbar shows just the icons, then moves commands
 that no longer fit into its overflow menu. **Import queries…** adds query
 definitions from a versioned JSON file.

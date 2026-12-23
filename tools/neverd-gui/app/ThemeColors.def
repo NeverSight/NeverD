@@ -114,14 +114,14 @@ NEVERD_THEME_COLOR(PrefixExternal, "#AF00DB", "#C586C0", "#811F3F", "#C586C0")
 
 // Navigation band: one per entry of AddressClasses.def, plus markers.
 NEVERD_THEME_COLOR(NavUnmapped, "#E5E5E5", "#252526", "#E5E5E5", "#252526")
-NEVERD_THEME_COLOR(NavRegularFunction, "#3C79A9", "#5185B0", "#007ACC",
-                   "#3F85C4")
-NEVERD_THEME_COLOR(NavLibraryFunction, "#4EC9B0", "#53AB97", "#4EC9B0",
-                   "#53AB97")
-NEVERD_THEME_COLOR(NavInstruction, "#C97C55", "#BA836D", "#C97C55", "#BA836D")
-NEVERD_THEME_COLOR(NavData, "#A0A0A0", "#696969", "#A0A0A0", "#696969")
-NEVERD_THEME_COLOR(NavUnexplored, "#B4B464", "#77784E", "#B4B464", "#77784E")
-NEVERD_THEME_COLOR(NavExternal, "#C586C0", "#B17EAD", "#C586C0", "#B17EAD")
+NEVERD_THEME_COLOR(NavRegularFunction, "#3C79A9", "#5185B0", "#075B9E",
+                   "#72B8F5")
+NEVERD_THEME_COLOR(NavLibraryFunction, "#228470", "#53AB97", "#006C5E",
+                   "#59D0B5")
+NEVERD_THEME_COLOR(NavInstruction, "#B56D47", "#BA836D", "#984420", "#F3A074")
+NEVERD_THEME_COLOR(NavData, "#848484", "#7D7D7D", "#626262", "#B5B5B5")
+NEVERD_THEME_COLOR(NavUnexplored, "#82803C", "#929058", "#696712", "#C1BD69")
+NEVERD_THEME_COLOR(NavExternal, "#A864A3", "#B17EAD", "#813B7B", "#DF9DD8")
 NEVERD_THEME_COLOR(NavCursor, "#FFCC00", "#FFD700", "#FFCC00", "#FFD700")
 NEVERD_THEME_COLOR(NavCursorOutline, "#3B3B3B", "#000000", "#292929", "#000000")
 
@@ -136,22 +136,22 @@ NEVERD_THEME_COLOR(ChooserLibraryRow, "#E7F6F3", "#1F2D2B", "#E7F6F3",
 NEVERD_THEME_COLOR(GraphBackground, "#F3F3F3", "#181818", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(GraphNodeBody, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(GraphNodeTitle, "#E8E8E8", "#2D2D2D", "#FFFFFF", "#000000")
-NEVERD_THEME_COLOR(GraphNodeTitleCurrent, "#CCE4F7", "#04395E", "#1A0F4A85",
+NEVERD_THEME_COLOR(GraphNodeTitleCurrent, "#DFE5E9", "#394147", "#1A0F4A85",
                    "#1AFFFFFF")
 NEVERD_THEME_COLOR(GraphNodeBorder, "#C8C8C8", "#454545", "#0F4A85", "#6FC3DF")
-NEVERD_THEME_COLOR(GraphNodeBorderSelected, "#0090F1", "#007FD4", "#006BBD",
+NEVERD_THEME_COLOR(GraphNodeBorderSelected, "#5C7283", "#90A3B1", "#006BBD",
                    "#F38518")
 NEVERD_THEME_COLOR(GraphNodeShadow, "#D6D6D6", "#0A0A0A", "#00000000",
                    "#00000000")
 NEVERD_THEME_COLOR(GraphEdgeNormal, "#0070C1", "#569CD6", "#0F4A85", "#569CD6")
 NEVERD_THEME_COLOR(GraphEdgeTrue, "#388A34", "#89D185", "#007100", "#73C991")
 NEVERD_THEME_COLOR(GraphEdgeFalse, "#CD3131", "#F48771", "#B5200D", "#F48771")
-NEVERD_THEME_COLOR(GraphEdgeHighlight, "#E2A700", "#FFD700", "#895503",
+NEVERD_THEME_COLOR(GraphEdgeHighlight, "#946120", "#D4AD71", "#895503",
                    "#FFD370")
 // The edge a click selected, apart from the current block's edges.
-NEVERD_THEME_COLOR(GraphEdgeSelected, "#E8590C", "#FF922B", "#006BBD",
+NEVERD_THEME_COLOR(GraphEdgeSelected, "#B44732", "#E98974", "#006BBD",
                    "#F38518")
-NEVERD_THEME_COLOR(GraphOverviewViewport, "#0090F1", "#007FD4", "#006BBD",
+NEVERD_THEME_COLOR(GraphOverviewViewport, "#5C7283", "#90A3B1", "#006BBD",
                    "#F38518")
 NEVERD_THEME_COLOR(GraphOverviewNode, "#A6A6A6", "#6E7681", "#7F7F7F",
                    "#A5A5A5")
@@ -160,11 +160,11 @@ NEVERD_THEME_COLOR(GraphOverviewNode, "#A6A6A6", "#6E7681", "#7F7F7F",
 NEVERD_THEME_COLOR(HexBackground, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")
 NEVERD_THEME_COLOR(HexAddress, "#237893", "#858585", "#292929", "#FFFFFF")
 NEVERD_THEME_COLOR(HexByte, "#3B3B3B", "#D4D4D4", "#292929", "#FFFFFF")
-NEVERD_THEME_COLOR(HexZero, "#A0A0A0", "#6E6E6E", "#7F7F7F", "#A5A5A5")
+NEVERD_THEME_COLOR(HexZero, "#707070", "#909090", "#595959", "#B8B8B8")
 NEVERD_THEME_COLOR(HexAscii, "#A31515", "#CE9178", "#0F4A85", "#CE9178")
-NEVERD_THEME_COLOR(HexUnmapped, "#C8C8C8", "#4A4A4A", "#7F7F7F", "#A5A5A5")
-NEVERD_THEME_COLOR(HexCurrent, "#ADD6FF", "#264F78", "#0F4A85", "#FFFFFF")
-NEVERD_THEME_COLOR(HexCurrentText, "#000000", "#FFFFFF", "#FFFFFF", "#000000")
+NEVERD_THEME_COLOR(HexUnmapped, "#767676", "#858585", "#595959", "#B8B8B8")
+NEVERD_THEME_COLOR(HexCurrent, "#1D5481", "#89B7DD", "#0F4A85", "#FFFFFF")
+NEVERD_THEME_COLOR(HexCurrentText, "#FFFFFF", "#000000", "#FFFFFF", "#000000")
 
 // Pseudocode and IR text.
 NEVERD_THEME_COLOR(CodeBackground, "#FFFFFF", "#1E1E1E", "#FFFFFF", "#000000")

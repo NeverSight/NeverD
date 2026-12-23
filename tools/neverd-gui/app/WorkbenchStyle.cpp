@@ -17,9 +17,12 @@
 #include <QEvent>
 #include <QFileDialog>
 #include <QFileSystemModel>
+#include <QFocusEvent>
 #include <QFontDialog>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -39,6 +42,7 @@
 #include <QStyleOption>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTableView>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
@@ -49,6 +53,8 @@
 
 namespace neverd::gui {
 namespace {
+/// The location combo and its navigation and view tools in Qt's file dialog.
+constexpr char FileDialogTools[] = "hboxLayout";
 /// The object name of Qt's file dialog places pane.
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
@@ -59,6 +65,10 @@ constexpr char FittedPlaces[] = "neverdFittedPlaces";
 constexpr char FittedColumns[] = "neverdFittedColumns";
 /// Marks a header whose columns keep their headings whole.
 constexpr char FittedHeadings[] = "neverdFittedHeadings";
+/// A filter has its own focus cue, the lens.
+constexpr char SearchField[] = "neverdSearchField";
+/// Remember keyboard entry while a popup temporarily takes focus.
+constexpr char KeyboardEntry[] = "neverdKeyboardEntry";
 /// The object names of the widgets whose boxes the theme style sheet names:
 /// the Quick Start dialog's actions, which paint themselves, the patch
 /// editor, the card a file's loading shows on, and the command palette.
@@ -66,6 +76,23 @@ constexpr char QuickStartAction[] = "quickStartAction";
 constexpr char PatchEditor[] = "patchEditor";
 constexpr char LoadProgressCard[] = "loadProgressCard";
 constexpr char CommandPalette[] = "commandPalette";
+
+/// Keep the six tools together and leave the extra width to the path.
+void fitFileTools(QFileDialog &dialog) {
+  auto *row = dialog.findChild<QHBoxLayout *>(QLatin1String(FileDialogTools));
+  if (!row)
+    return;
+  namespace config = ::neverd::limits::gui_config;
+  constexpr int side = config::kRowToolGlyph;
+  constexpr int target = config::kRowToolTarget;
+  row->setSpacing(0);
+  for (int i = 0; i < row->count(); ++i) {
+    if (auto *tool = qobject_cast<QToolButton *>(row->itemAt(i)->widget())) {
+      tool->setIconSize(QSize(side, side));
+      tool->setFixedSize(target, target);
+    }
+  }
+}
 
 /// Give common folder names room without letting a long favorite take
 /// over the file list. Change the initial split, not the pane's minimum.
@@ -90,39 +117,76 @@ void fitFilePlaces(QFileDialog &dialog) {
     split->setSizes({width, room - width});
 }
 
-/// Lets a file dialog's names take the width its size, type and date leave.
-/// Qt sizes those three from samples narrower than what it shows ("128.88
-/// GB", "mp3Folder"), so sizes, types and dates lose their middles.
-void fitFileColumns(QFileDialog &dialog, QTreeView &details) {
-  auto *header = details.header();
-  if (header->count() == 0)
-    return;
-  header->setStretchLastSection(false);
-  header->setSectionResizeMode(0, QHeaderView::Stretch);
-  auto *files = dialog.findChild<QFileSystemModel *>();
-  if (!files || details.property(FittedColumns).toBool())
-    return;
-  details.setProperty(FittedColumns, true);
-  // The columns follow the folder shown, once its entries have arrived.
-  auto *fit = new QTimer(&details);
-  fit->setSingleShot(true);
-  QObject::connect(fit, &QTimer::timeout, &details, [&details] {
-    for (int column = 1; column < details.header()->count(); ++column) {
-      if (details.header()->isSectionHidden(column))
-        continue;
-      details.resizeColumnToContents(column);
-      details.setColumnWidth(
-          column, std::min(details.columnWidth(column),
-                           ::neverd::limits::gui_config::
-                               kWorkbenchStyleFileColumnMaximumWidth));
+/// Qt's file type descriptions can be longer than the file names. Measure
+/// metadata once when a directory fills, not on every splitter movement.
+class FileColumns final : public QObject {
+public:
+  FileColumns(QTreeView &details, QFileSystemModel &files)
+      : QObject(&details), details_(details) {
+    auto *header = details.header();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(0, QHeaderView::Interactive);
+    connect(header, &QHeaderView::geometriesChanged, this, [this] {
+      if (details_.viewport()->width() != width_)
+        fitName();
+    });
+    auto *fit = new QTimer(this);
+    fit->setSingleShot(true);
+    connect(fit, &QTimer::timeout, this, [this] {
+      for (int column = 1; column < details_.header()->count(); ++column) {
+        if (details_.isColumnHidden(column))
+          continue;
+        details_.resizeColumnToContents(column);
+        details_.setColumnWidth(
+            column, std::min(details_.columnWidth(column),
+                             ::neverd::limits::gui_config::
+                                 kWorkbenchStyleFileColumnMaximumWidth));
+      }
+      typeWidth_ = details_.columnWidth(Type);
+      fitName();
+    });
+    const auto refit = [fit] { fit->start(0); };
+    connect(&files, &QFileSystemModel::rootPathChanged, fit, refit);
+    connect(&files, &QFileSystemModel::directoryLoaded, fit, refit);
+    connect(&files, &QAbstractItemModel::rowsInserted, fit, refit);
+    refit();
+  }
+
+private:
+  void fitName() {
+    namespace config = ::neverd::limits::gui_config;
+    auto *header = details_.header();
+    // Late model notifications must not undo a drag in the same viewport.
+    if (width_ == details_.viewport()->width() &&
+        details_.columnWidth(0) != fittedName_)
+      return;
+    width_ = details_.viewport()->width();
+    const int name = std::max(
+        header->sectionSizeHint(0),
+        config::kWorkbenchStyleFileNameDigits *
+                details_.fontMetrics().horizontalAdvance(QLatin1Char('0')) +
+            config::kWorkbenchStyleSmallIconSize +
+            config::kWorkbenchStyleDialogSpacing);
+    int room = width_ - (header->length() - details_.columnWidth(0));
+    // Keep the size and date intact. Let the type yield to the name first,
+    // then scroll. Neither the name nor the places divider is locked.
+    if (typeWidth_ && !details_.isColumnHidden(Type)) {
+      room += details_.columnWidth(Type);
+      const int type = std::max(header->sectionSizeHint(Type),
+                                std::min(typeWidth_, room - name));
+      details_.setColumnWidth(Type, type);
+      room -= type;
     }
-  });
-  const auto refit = [fit] { fit->start(0); };
-  QObject::connect(files, &QFileSystemModel::rootPathChanged, fit, refit);
-  QObject::connect(files, &QFileSystemModel::directoryLoaded, fit, refit);
-  QObject::connect(files, &QAbstractItemModel::rowsInserted, fit, refit);
-  refit();
-}
+    details_.setColumnWidth(0, std::max(name, room));
+    fittedName_ = details_.columnWidth(0);
+  }
+
+  static constexpr int Type = 2; // QFileSystemModel: name, size, type, date.
+  QTreeView &details_;
+  int typeWidth_ = 0;
+  int fittedName_ = 0;
+  int width_ = -1;
+};
 
 /// Opens Qt's file and font dialogs with room for their lists; their
 /// layouts' least sizes show only a few rows.
@@ -370,11 +434,11 @@ DeviceBox disabledFace() {
 }
 
 /// Distinguish typing from choosing in a form. An editor or the Output
-/// command line takes an outline only on focus. A disabled editor shows
+/// command line takes an edge only on focus. A disabled editor shows
 /// no frame; other disabled fields keep a faint plate (disabledFace).
 DeviceBox fieldFace(const QWidget &field) {
   DeviceBox face;
-  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleControlRadius;
+  face.radius = ::neverd::limits::gui_config::kWorkbenchStyleCardRadius;
   // Frameless read-only facts share the form surface. Focus still shows
   // where copying will act, and high contrast retains the field outline.
   if (const auto *line = qobject_cast<const QLineEdit *>(&field);
@@ -385,8 +449,11 @@ DeviceBox fieldFace(const QWidget &field) {
   }
   const bool editor = qobject_cast<const QAbstractScrollArea *>(&field);
   if (!field.isEnabled()) {
-    if (!editor)
-      return disabledFace();
+    if (!editor) {
+      auto disabled = disabledFace();
+      disabled.radius = face.radius;
+      return disabled;
+    }
     face.borderWidth = 0;
     return face;
   }
@@ -403,24 +470,43 @@ DeviceBox fieldFace(const QWidget &field) {
       face.border = chrome("FieldFocus");
     return face;
   }
-  const bool command = field.objectName() == QLatin1String("outputCommand") &&
-                       !Theme::instance().highContrast();
   const bool focus = field.hasFocus();
+  // Direct single-line prompts only, not a combo's internal editor or a
+  // multi-line comment. Match the prompt padding in theme.qss.
+  const bool command =
+      field.objectName() == QLatin1String("outputCommand") ||
+      field.objectName() == QLatin1String("bookmarkDescription") ||
+      field.objectName() == QLatin1String("findInViewText") ||
+      (qobject_cast<const QLineEdit *>(&field) &&
+       qobject_cast<QInputDialog *>(field.parentWidget()));
+  if (!Theme::instance().highContrast() &&
+      (command || field.property(SearchField).toBool())) {
+    // Command inputs sit above the panel. A shared lift and the search
+    // lens show focus without a bright frame or a recessed editor.
+    face.fill = chrome(focus ? "CommandInputActive" : "Input");
+    face.border = chrome(focus ? "InputBorder" : "Border");
+    if (command && !focus)
+      face.borderWidth = 0;
+    return face;
+  }
   // Paint the outer box once, including for spin boxes and editable combos.
   const bool choice = combo && !combo->isEditable();
-  face.fill = chrome(command ? "Input" : choice ? "ChoiceField" : "TextField");
-  if (focus)
-    face.border = chrome("FieldFocus");
-  else if (editor || command)
+  face.fill = chrome(choice ? "ChoiceField" : "TextField");
+  if (focus) {
+    const bool ring = Theme::instance().highContrast() ||
+                      field.property(KeyboardEntry).toBool();
+    face.border = chrome(ring ? "FieldFocus" : "FieldHover");
+  } else if (editor)
     face.borderWidth = 0;
   else
     face.border = chrome(field.underMouse() ? "FieldHover" : "InputBorder");
   return face;
 }
 
-/// Only the primary action has a fill at rest. A standalone button keeps
-/// an edge. Flat commands need one only in high contrast. None of these
-/// choices changes Return or keyboard focus.
+/// A standalone action keeps an edge. Flat commands need one only in high
+/// contrast. A standard Cancel or a copy action beside Close has a quiet
+/// face, not a second primary action. None of these choices changes Return or
+/// keyboard focus.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -448,8 +534,16 @@ DeviceBox pushButtonFace(const QPushButton &button) {
     return flat ? face : disabledFace();
 
   const bool pressed = option.state & (QStyle::State_Sunken | QStyle::State_On);
-  if (!flat)
+  const auto *box =
+      qobject_cast<const QDialogButtonBox *>(button.parentWidget());
+  if (box && !Theme::instance().highContrast() &&
+      (box->button(QDialogButtonBox::Cancel) == &button ||
+       (flat && button.property("copyCommand").toBool()))) {
+    face.fill = chrome("ChoiceField");
+    face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  } else if (!flat) {
     face.border = chrome("ButtonBorder");
+  }
   if (hover || pressed) {
     face.fill = chrome(pressed ? "ButtonPressed" : "ButtonHover");
     face.border = chromeOr("ButtonHoverBorder", face.border);
@@ -467,13 +561,10 @@ bool compactIconTool(const QToolButton &button) {
          !button.icon().isNull() && icon.width() < side && icon.height() < side;
 }
 
-/// A tool button's face, flat until the pointer is over it: the hover gray
-/// then, the selection color while it is pressed or on, and an outline of the
-/// focus color while it has focus.  A toggle whose glyph shows its state, as
-/// a disclosure's chevron points, takes no fill for it; one that is on but
-/// cannot act keeps the faint plate of a control that cannot act
-/// (disabledFace) in place of its fill.  A tab bar's scroll arrows are square
-/// and fill with the bar.
+/// Hover and selection use fills. A pointer click can also give a button
+/// focus, but only keyboard navigation needs a frame. A disclosure shows
+/// its state in its chevron instead of a fill. A disabled checked tool keeps
+/// the faint plate of a disabled control. Tab scroll arrows stay square.
 DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
   namespace config = ::neverd::limits::gui_config;
   const auto option =
@@ -513,8 +604,9 @@ DeviceBox toolButtonFace(const QToolButton &button, QRect &bounds) {
       face.border = plate.border;
       face.borderWidth = plate.borderWidth;
     }
-  } else if (option.state & QStyle::State_HasFocus) {
-    face.border = chrome("Focus");
+  } else if ((option.state & QStyle::State_HasFocus) &&
+             (option.state & QStyle::State_KeyboardFocusChange)) {
+    face.border = chrome("QuietFocus");
   } else if (hover) {
     face.border = chrome("ToolBarHoverBorder");
   }
@@ -556,9 +648,9 @@ std::optional<DeviceBox> faceOf(const QWidget &widget, QRect &bounds) {
   if (name == QLatin1String(LoadProgressCard))
     return DeviceBox{chrome("Menu"), chrome("Border"), 1, DeviceBox().edges,
                      config::kWorkbenchStyleCardRadius};
-  // The palette is a window; its own fill is the window's.
   if (name == QLatin1String(CommandPalette))
-    return DeviceBox{QColor(), chrome("MenuSeparator")};
+    return DeviceBox{chrome("Window"), chrome("Border"), 1, DeviceBox().edges,
+                     config::kWorkbenchStyleCardRadius};
   return std::nullopt;
 }
 
@@ -687,6 +779,7 @@ void insetSpinBoxText(QLineEdit &editor, const QAbstractSpinBox &box) {
 class FilterEdit final : public QLineEdit {
 public:
   explicit FilterEdit(QWidget *parent) : QLineEdit(parent) {
+    setProperty(SearchField, true);
     setClearButtonEnabled(true);
     reserveLens();
   }
@@ -703,8 +796,11 @@ protected:
     constexpr int inset = ::neverd::limits::gui_config::kTitleBarCenterPadding;
     constexpr int lens = ::neverd::limits::gui_config::kTitleBarLensSize;
     QPainter painter(this);
+    const bool active = hasFocus() && !Theme::instance().highContrast();
+    const QColor ink = active ? chrome("IconSettings")
+                              : palette().color(QPalette::PlaceholderText);
     paintSearchLens(painter, isRightToLeft() ? width() - inset - lens : inset,
-                    height() / 2.0, palette().color(QPalette::PlaceholderText));
+                    height() / 2.0, ink);
   }
 
 private:
@@ -728,8 +824,9 @@ QRect iconButtonFaceRect(const QRect &target, int side) {
 
 QSize keyHintSize(const QFontMetrics &metrics, const QString &keys) {
   namespace config = ::neverd::limits::gui_config;
-  return {metrics.horizontalAdvance(keys) + 2 * config::kKeyHintInset,
-          metrics.height() + 2 * config::kKeyHintVerticalInset};
+  const int height = metrics.height() + 2 * config::kKeyHintVerticalInset;
+  const int width = metrics.horizontalAdvance(keys) + 2 * config::kKeyHintInset;
+  return {std::max(width, height), height};
 }
 
 void paintKeyHint(QPainter &painter, const QRect &bounds, const QString &keys,
@@ -756,10 +853,52 @@ void paintSearchLens(QPainter &painter, qreal left, qreal middle,
   painter.restore();
 }
 
+TableTextWidths::TableTextWidths(std::initializer_list<int> columns) {
+  for (int index : columns)
+    columns_.append(Column{index, 0});
+}
+
+void TableTextWidths::fit(QTableView &table) {
+  if (columns_.isEmpty())
+    return;
+  auto *header = table.horizontalHeader();
+  int space = table.viewport()->width() - header->length();
+  for (const auto &[index, fitted] : columns_) {
+    const auto width = table.columnWidth(index);
+    if (table.isColumnHidden(index) || (fitted && width != fitted))
+      return;
+    space += width;
+  }
+  int left = static_cast<int>(columns_.size());
+  for (auto &[index, fitted] : columns_) {
+    fitted = std::max({header->sectionSizeHint(index),
+                       header->defaultSectionSize(), space / left});
+    table.setColumnWidth(index, fitted);
+    space -= fitted;
+    --left;
+  }
+}
+
 QLineEdit *makeFilterEdit(QWidget *parent) { return new FilterEdit(parent); }
 
+QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol) {
+  namespace config = ::neverd::limits::gui_config;
+  constexpr int glyph = config::kRowToolGlyph;
+  constexpr int target = config::kRowToolTarget;
+  auto *tool = new QToolButton(parent);
+  tool->setIconSize(QSize(glyph, glyph));
+  tool->setMinimumSize(target, target);
+  tool->setAutoRaise(true);
+  tool->setFocusPolicy(Qt::StrongFocus);
+  tool->setIcon(symbol);
+  return tool;
+}
+
 void styleCommandButton(QPushButton &button, const QString &iconName) {
-  button.setIcon(icon(iconName));
+  const bool copy = iconName == QLatin1String("copy");
+  button.setIcon(copy ? rowIcon(iconName) : icon(iconName));
+  if (copy)
+    button.setProperty("copyCommand", true);
   button.setFlat(true);
 }
 
@@ -780,6 +919,15 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_LayoutVerticalSpacing:
     if (qobject_cast<const QDialog *>(widget))
       return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+    break;
+  // Keep captions dominant. A flat command uses the smaller row glyph.
+  case PM_ButtonIconSize:
+    if (const auto *button = qobject_cast<const QPushButton *>(widget);
+        button && !button->text().isEmpty()) {
+      constexpr int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      return button->isFlat() ? side - 2 : side;
+    }
     break;
   // Keep list rows and one-line prompts on the same grid as Functions.
   // A message box uses the standard glyph beside the text, not as artwork.
@@ -918,7 +1066,10 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
     DevicePixels device(*painter);
     painter->setRenderHint(QPainter::Antialiasing);
     const qreal width = device.width(config::kWorkbenchStyleFocusFrameWidth);
-    QPen pen(Theme::instance().chrome(QStringLiteral("Focus")));
+    const auto *push = qobject_cast<const QPushButton *>(widget);
+    const bool tool =
+        qobject_cast<const QToolButton *>(widget) || (push && push->isFlat());
+    QPen pen(chrome(tool ? "QuietFocus" : "Focus"));
     pen.setWidthF(width);
     painter->setPen(pen);
     painter->setBrush(Qt::NoBrush);
@@ -930,7 +1081,7 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
     // A push button keeps a line of the surface it stands on between the
     // frame and its face, as Visual Studio Code sets its focus border off a
     // button, so the frame shows on a primary button's accent too.
-    if (qobject_cast<const QPushButton *>(widget)) {
+    if (push) {
       const qreal gap = device.width(config::kWorkbenchStyleFocusFrameGap);
       pen.setColor(surfaceBehind(widget));
       painter->setPen(pen);
@@ -1279,9 +1430,10 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_DirClosedIcon:
   case SP_DirLinkIcon:
   case SP_DirHomeIcon:
-    return icon(QStringLiteral("folder"));
+    return rowIcon(QStringLiteral("folder"));
   case SP_DirOpenIcon:
   case SP_DirLinkOpenIcon:
+    return rowIcon(QStringLiteral("open"));
   case SP_DialogOpenButton:
     return icon(QStringLiteral("open"));
   case SP_FileIcon:
@@ -1461,6 +1613,17 @@ void WorkbenchStyle::unpolish(QApplication *application) {
 
 bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
   switch (event->type()) {
+  case QEvent::FocusIn: {
+    const auto reason = static_cast<QFocusEvent *>(event)->reason();
+    if (reason != Qt::PopupFocusReason &&
+        reason != Qt::ActiveWindowFocusReason && watched->isWidgetType() &&
+        isField(*static_cast<QWidget *>(watched)))
+      watched->setProperty(KeyboardEntry,
+                           reason == Qt::TabFocusReason ||
+                               reason == Qt::BacktabFocusReason ||
+                               reason == Qt::ShortcutFocusReason);
+    break;
+  }
   case QEvent::KeyPress:
     if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Alt) {
       heldByMenu_ = false;
@@ -1509,10 +1672,16 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
         qobject_cast<QFontDialog *>(dialog)) {
       openWithRoom(*dialog);
       if (auto *files = qobject_cast<QFileDialog *>(dialog)) {
+        fitFileTools(*files);
         fitFilePlaces(*files);
         if (auto *details =
-                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails)))
-          fitFileColumns(*files, *details);
+                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails));
+            details && !details->property(FittedColumns).toBool()) {
+          if (auto *model = files->findChild<QFileSystemModel *>()) {
+            details->setProperty(FittedColumns, true);
+            new FileColumns(*details, *model);
+          }
+        }
       }
     }
     break;

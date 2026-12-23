@@ -20,7 +20,7 @@ Surface {
     readonly property bool browsingFiles: activeView.kind === "files"
     readonly property string directory: backend.activeProject.directory || ""
     signal searchFilesRequested()
-    signal editorRequested(bool git)
+    signal editorRequested(bool git, int reason)
     signal closeRequested()
     signal newViewRequested(var origin)
     signal addObjectRequested()
@@ -109,6 +109,11 @@ Surface {
         }
     }
 
+    component FileTool: ActionButton {
+        visible: panel.browsingFiles
+        groupedTool: true
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: Theme.spaceMedium - Theme.spaceTiny
@@ -128,13 +133,18 @@ Surface {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.spaceSmall
-            Icon { name: "folder"; color: Theme.folderInk }
+            spacing: 0
+            Icon {
+                name: "folder"
+                color: Theme.folderInk
+                Layout.rightMargin: Theme.spaceSmall
+            }
             Label {
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
                 horizontalAlignment: Text.AlignLeft
                 color: panel.browsingFiles ? Theme.text : Theme.secondary
+                Layout.rightMargin: panel.browsingFiles ? Theme.spaceTiny : 0
                 font.weight: panel.browsingFiles ? Font.Medium : Font.Normal
                 font.pointSize: Theme.smallPointSize
                 Layout.fillWidth: true
@@ -143,32 +153,30 @@ Surface {
                 HoverHandler { id: projectHover }
                 ThemedToolTip { visible: projectHover.hovered && parent.truncated; text: parent.text }
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "openCodeEditor"
                 glyph: "edit"
                 glyphColor: Theme.activityInk
                 hint: qsTranslate("EditorWorkspace", "Code editor")
                 enabled: !!panel.directory
-                onClicked: panel.editorRequested(false)
+                onClicked: panel.editorRequested(false, focusReason)
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "openSourceControl"
                 glyph: "git"
+                glyphColor: Theme.resultInk
                 hint: qsTranslate("EditorWorkspace", "Source control") + " · " + panel.backend.shortcutText("Ctrl+Shift+G")
                 enabled: !!panel.directory
-                onClicked: panel.editorRequested(true)
+                onClicked: panel.editorRequested(true, focusReason)
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
                 objectName: "searchProjectFiles"
                 glyph: "search"
                 hint: panel.fileSearchHint
                 onClicked: panel.searchFilesRequested()
             }
-            ActionButton {
-                visible: panel.browsingFiles
+            FileTool {
+                objectName: "refreshProjectFiles"
                 glyph: "refresh"
                 hint: qsTr("Refresh files")
                 onClicked: panel.backend.refreshFiles()
@@ -196,7 +204,7 @@ Surface {
                 Layout.maximumWidth: panel.width - 2 * Theme.spaceMedium
                 text: qsTranslate("Main", "Add analysis object…")
                 glyph: "file_load"
-                glyphColor: Theme.activityInk
+                glyphColor: Theme.chrome("IconFile")
                 onClicked: panel.addObjectRequested()
             }
             Item { Layout.fillHeight: true }
@@ -374,7 +382,7 @@ Surface {
                         Layout.maximumWidth: progressPane.availableWidth
                         text: qsTr("Open in the NeverD workbench")
                         glyph: "float"
-                        glyphColor: Theme.activityInk
+                        glyphColor: Theme.workbenchInk
                         onClicked: panel.backend.openInGui(panel.backend.selectedObjectId)
                     }
                 }
@@ -391,7 +399,12 @@ Surface {
                 visible: panel.activeView.kind === "memory" && objectPicker.count > 0
                 Layout.fillWidth: true
                 spacing: 4
-                ActionButton { text: qsTr("Add…"); glyph: "comment"; onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId) }
+                ActionButton {
+                    text: qsTr("Add…")
+                    glyph: "plus"
+                    glyphColor: Theme.workspaceInk(glyph)
+                    onClicked: panel.addMemoryRequested(panel.backend.selectedObjectId)
+                }
                 ActionButton { text: qsTr("Import…"); glyph: "file_load"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, true) }
                 ActionButton { text: qsTr("Export…"); glyph: "file_produce"; onClicked: panel.transferRequested(panel.backend.selectedObjectId, false) }
                 ActionButton { glyph: "refresh"; hint: qsTr("Refresh memory"); onClicked: panel.backend.refreshMemory() }

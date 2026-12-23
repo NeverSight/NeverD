@@ -1097,6 +1097,10 @@
         <translation>未创建草稿。请在会话空闲时重新打开预览。</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>勾选上方的消息，即可在这里预览草稿。</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>草稿预览 · 已省略 %1 条消息</translation>
     </message>

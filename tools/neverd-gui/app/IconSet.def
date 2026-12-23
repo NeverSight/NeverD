@@ -17,14 +17,14 @@
 /// icon engine (Icons.cpp) paints in the color of the icon's group under the
 /// current theme: an Icon... role of ChromeColors.def.  The operand formats
 /// are outlines of JetBrains Mono NL text, under the SIL Open Font License.
-/// The control chrome and the quick start's glyphs, which the themes draw, and
-/// the logo are NeverD's, under the project's license; they keep the colors
-/// they are drawn in.
+/// NeverD's command icons take their group's color too. Its control chrome,
+/// quick start glyphs and logo keep their own colors. All NeverD artwork is
+/// under the project's license.
 ///
 /// The workbench unit tests fail when an icon is missing from this record or
 /// listed without its file, is recorded without whose it is, leaves the 16 px
-/// grid, is not drawn in what its owner calls for (`currentColor` for a
-/// Codicon or outlined text, a listed color for NeverD's), or embeds a raster
+/// grid, is not drawn in its recorded colors (`currentColor` for Codicons,
+/// outlined text and commands, listed colors otherwise), or embeds a raster
 /// image, text, an external reference, a script or an editor's metadata.
 /// scripts/check_gui_icons.py fails when a straight stroke or an unstroked
 /// fill edge falls between two pixels at the size the icon is drawn on, its
@@ -37,7 +37,8 @@
 // (its Icon<Group> role in ChromeColors.def), and whose it is, named first:
 // "Codicons: <name>" for the file of that name in @vscode/codicons,
 // "JetBrains Mono NL: <text>" for that text outlined, "NeverD: <what it
-// shows>" for what NeverD draws itself.  The Chrome, Glyph and Brand groups
+// shows>" for what NeverD draws itself. "NeverD: command: " identifies
+// a command that takes its group's color. The Chrome, Glyph and Brand groups
 // have no role: their icons keep their colors.
 #ifndef NEVERD_ICON_COLOR
 #define NEVERD_ICON_COLOR(Hex, Use)
@@ -82,9 +83,9 @@ NEVERD_ICON("compare", Navigation, "Codicons: diff")
 NEVERD_ICON("lineage", List, "Codicons: git-compare")
 NEVERD_ICON("package", Search, "Codicons: package")
 NEVERD_ICON("new_instance", File, "Codicons: empty-window")
-NEVERD_ICON("open", File, "Codicons: folder-opened")
-NEVERD_ICON("folder", File, "Codicons: folder")
-NEVERD_ICON("folder_new", File, "Codicons: new-folder")
+NEVERD_ICON("open", Folder, "Codicons: folder-opened")
+NEVERD_ICON("folder", Folder, "Codicons: folder")
+NEVERD_ICON("folder_new", Folder, "Codicons: new-folder")
 NEVERD_ICON("file", File, "Codicons: file")
 NEVERD_ICON("file_load", File, "Codicons: go-to-file")
 NEVERD_ICON("file_produce", File, "Codicons: export")
@@ -190,6 +191,8 @@ NEVERD_ICON("window_list", List, "Codicons: multiple-windows")
 NEVERD_ICON("maximize", List, "Codicons: window")
 NEVERD_ICON("restore", List, "Codicons: chrome-restore")
 NEVERD_ICON("float", List, "Codicons: link-external")
+NEVERD_ICON("dock_back", Navigation,
+            "NeverD: command: return a pane to its window")
 NEVERD_ICON("tile", List, "Codicons: layout")
 NEVERD_ICON("subviews", List, "Codicons: split-horizontal")
 NEVERD_ICON("close_small", List, "NeverD: a small cross")
@@ -320,6 +323,9 @@ NEVERD_ICON_TONE("data_item", Library)
 NEVERD_ICON_TONE("strings", Search)
 NEVERD_ICON_TONE("names", Transform)
 NEVERD_ICON_TONE("xrefs", Navigation)
+NEVERD_ICON_TONE("string_references", Navigation)
+NEVERD_ICON_TONE("pathfinder", Navigation)
+NEVERD_ICON_TONE("extensions", Library)
 NEVERD_ICON_TONE("local_types", Navigation)
 NEVERD_ICON_TONE("type_libraries", Library)
 NEVERD_ICON_TONE("jump_function", List)
@@ -336,13 +342,11 @@ NEVERD_ICON_TONE("ir_high", Transform)
 NEVERD_ICON_ROW_TONE("segment", Library)
 NEVERD_ICON_ROW_TONE("string_item", Search)
 NEVERD_ICON_ROW_TONE("type_typedef", Library)
-NEVERD_ICON_ROW_TONE("extensions", Library)
 // A saved project follows Quick Start's warm badge, not the Pack command.
 NEVERD_ICON_ROW_TONE("pack_database", Transform)
 
-// Distinguish files from folders, and creation from inspection.
+// Distinguish file types from one another.
 NEVERD_ICON_TONE("file", Navigation)
-NEVERD_ICON_TONE("folder_new", Edit)
 NEVERD_ICON_TONE("symbol_file", Navigation)
 NEVERD_ICON_TONE("dwarf_file", Library)
 NEVERD_ICON_TONE("map_file", List)
@@ -358,14 +362,20 @@ NEVERD_ICON_TONE("operand_negate", Transform)
 NEVERD_ICON_TONE("operand_invert", Transform)
 NEVERD_ICON_TONE("source_optimize", Library)
 NEVERD_ICON_TONE("source_control_flow", Library)
+// These commands recur next to each other at the top of the palette.
+// Keep edits mint and distinguish the two other glyphs with cyan and blue.
+NEVERD_ICON_TONE("patch", Edit)
 NEVERD_ICON_TONE("patch_assemble", Navigation)
-NEVERD_ICON_TONE("patch_nop", Search)
+NEVERD_ICON_TONE("patch_nop", Library)
 NEVERD_ICON_TONE("patch_revert", Edit)
+NEVERD_ICON_TONE("patched_bytes", List)
 NEVERD_ICON_TONE("extensions_import", File)
 NEVERD_ICON_TONE("extensions_tasks", Edit)
 NEVERD_ICON_TONE("extensions_menus", Navigation)
 NEVERD_ICON_TONE("palette", Navigation)
 NEVERD_ICON_TONE("palette_repeat", Navigation)
+// History in Jump reads separately from the blue destination.
+NEVERD_ICON_ROW_TONE("palette_repeat", Transform)
 NEVERD_ICON_TONE("colors", File)
 NEVERD_ICON_TONE("font", List)
 NEVERD_ICON_TONE("language", List)

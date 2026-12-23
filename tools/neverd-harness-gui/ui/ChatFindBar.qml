@@ -295,6 +295,7 @@ FocusScope {
         anchors.rightMargin: Theme.spaceTiny
         spacing: 0
         ActionButton {
+            groupedTool: true
             id: filterButton
             objectName: "findOptions"
             glyph: "filter"
@@ -358,6 +359,7 @@ FocusScope {
             Layout.rightMargin: Theme.spaceTiny
         }
         ActionButton {
+            groupedTool: true
             glyph: "chevron_down"
             rotation: 180
             hint: qsTr("Previous match")
@@ -365,12 +367,14 @@ FocusScope {
             onClicked: { bar.moveBy(-1); query.forceActiveFocus() }
         }
         ActionButton {
+            groupedTool: true
             glyph: "chevron_down"
             hint: qsTr("Next match")
             enabled: bar.matchCount > 0
             onClicked: { bar.moveBy(1); query.forceActiveFocus() }
         }
         ActionButton {
+            groupedTool: true
             glyph: "close_small"
             hint: qsTr("Close search")
             onClicked: bar.dismiss()

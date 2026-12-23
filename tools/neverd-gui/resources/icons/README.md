@@ -9,6 +9,7 @@ commands whose color it takes, and where it comes from.
 | Codicons | 145 icons, 127 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
 | Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
 | Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
+| Dock command | `dock_back` | NeverD | AGPL-3.0-only |
 | Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |
 
 ## Codicons
@@ -72,6 +73,11 @@ in standard themes. Selection changes the background, not the icon color.
 
 A plugin's own icons (`iconFromFile`) keep the colors they were drawn in.
 
+NeverD's `dock_back` draws a pane and an inward arrow on the 16 px grid.
+It uses `currentColor` (the Navigation role) both in the floating title bar
+and in the menu. The `NeverD: command:` prefix marks this distinction from
+the fixed-color artwork below.
+
 Quick Start paints its own line glyphs in the actions' colors. The control
 chrome that the theme style sheets draw (`check`, `check_partial`,
 `radio_dot`, chevrons, toolbar grips and the menu check mark) uses single-color
@@ -93,9 +99,10 @@ in common (`NEVERD_MENU_ICON` in `app/Menus.def`).
 The workbench unit tests fail when an icon file is not in the record or a
 recorded icon has no file, when an icon leaves the 16 px grid (a chrome glyph
 takes the size of the control part it draws), when it is not drawn in what its
-source calls for (`currentColor` for a Codicon or outlined text, a listed color
-for NeverD's), when a group has no color in a theme or an icon does not take
-its group's color, when the record omits whose the icon is, and when one embeds
+source calls for (`currentColor` for Codicons, outlined text and NeverD
+commands, listed colors otherwise), when a theme lacks a group color or an
+icon does not take its group's color, when the record omits the owner, or
+when an icon embeds
 a raster image, text, an external reference, a script or an editor's metadata.
 
 `scripts/check_gui_icons.py`, run by the GUI workflow, fails when a horizontal

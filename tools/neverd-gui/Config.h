@@ -341,6 +341,8 @@ inline constexpr QSize kWorkbenchStyleFontDialogSize{600, 460};
 /// The widest a file dialog's size, type or date column fits its contents,
 /// so that one long type cannot crowd out the names.
 inline constexpr int kWorkbenchStyleFileColumnMaximumWidth = 200;
+/// Digits to leave beside the file icon before the details scroll.
+inline constexpr int kWorkbenchStyleFileNameDigits = 16;
 /// Keyboard focus frames a control with a line of the focus color this wide
 /// and corners of this radius, as Visual Studio Code draws its focus border.
 inline constexpr int kWorkbenchStyleFocusFrameWidth = 1;
@@ -386,6 +388,9 @@ inline constexpr qreal kWorkbenchStyleControlRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleToolButtonRadius = 3.0;
 /// Regular icon commands have a larger face than the window controls.
 inline constexpr int kIconButtonFaceSize = 24;
+/// Adjacent tools share a pointer target larger than the hover face.
+inline constexpr int kRowToolTarget = kIconButtonFaceSize + 4;
+inline constexpr int kRowToolGlyph = kWorkbenchStyleSmallIconSize - 2;
 inline constexpr qreal kIconButtonFaceRadius = 5.0;
 inline constexpr qreal kWorkbenchStyleCheckBoxRadius = 3.0;
 inline constexpr qreal kWorkbenchStyleGroupBoxRadius = 3.0;

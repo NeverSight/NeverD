@@ -1097,6 +1097,10 @@
         <translation>Aucun brouillon créé. Rouvrez l’aperçu quand la discussion est inactive.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Sélectionnez les messages ci-dessus pour prévisualiser le brouillon.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Aperçu du brouillon · %1 messages omis</translation>
     </message>

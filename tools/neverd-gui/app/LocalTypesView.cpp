@@ -302,11 +302,10 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   for (const auto &entry : Origins)
     origin_->addItem(tr(entry.title), QString::fromLatin1(entry.id));
   auto *commands = new QHBoxLayout;
+  commands->setSpacing(2);
   commands->addStretch(1);
   const auto commandButton = [&](TypesCommand command, const char *iconName) {
-    auto *button = new QToolButton(filterRow);
-    button->setIcon(icon(QString::fromLatin1(iconName)));
-    button->setAutoRaise(true);
+    auto *button = makeRowTool(filterRow, icon(QString::fromLatin1(iconName)));
     connect(button, &QToolButton::clicked, this,
             [this, command] { run(command); });
     commands->addWidget(button);
@@ -376,9 +375,9 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   pagination_ = new QWidget(left);
   auto *pagination = new QHBoxLayout(pagination_);
   pagination->setContentsMargins(0, 0, 0, 0);
-  previousPage_ = new QToolButton(pagination_);
+  previousPage_ = makeRowTool(pagination_, QIcon());
   previousPage_->setObjectName(QStringLiteral("localTypesPreviousPage"));
-  nextPage_ = new QToolButton(pagination_);
+  nextPage_ = makeRowTool(pagination_, QIcon());
   nextPage_->setObjectName(QStringLiteral("localTypesNextPage"));
   listPage_ = new QSpinBox(pagination_);
   listPage_->setObjectName(QStringLiteral("localTypesPage"));
@@ -413,10 +412,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   summary_->setWordWrap(true);
   makeRowShrinkable(*summary_);
   footer->addWidget(summary_, 1);
-  details_ = new QToolButton(left);
+  details_ = makeRowTool(left, rowIcon(QStringLiteral("about")));
   details_->setObjectName(QStringLiteral("localTypesDetails"));
-  details_->setIcon(rowIcon(QStringLiteral("about")));
-  details_->setAutoRaise(true);
   details_->setCheckable(true);
   details_->hide();
   footer->addWidget(details_);
@@ -440,10 +437,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   auto *headingRow = new QWidget(right);
   auto *headingLayout = new QHBoxLayout(headingRow);
   headingLayout->setContentsMargins(0, 0, 0, 0);
-  back_ = new QToolButton(headingRow);
+  back_ = makeRowTool(headingRow, QIcon());
   back_->setObjectName(QStringLiteral("localTypesBack"));
-  back_->setIcon(icon(QStringLiteral("back")));
-  back_->setAutoRaise(true);
   heading_ = new QLabel(headingRow);
   heading_->setObjectName(QStringLiteral("localTypesHeading"));
   heading_->setWordWrap(true);
@@ -464,6 +459,7 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   auto *tabRow = new QWidget(right);
   auto *tabLayout = new QHBoxLayout(tabRow);
   tabLayout->setContentsMargins(0, 0, 0, 0);
+  tabLayout->setSpacing(2);
   tabs_ = new QTabBar(tabRow);
   tabs_->setObjectName(QStringLiteral("localTypesTabs"));
   tabs_->setDrawBase(false);
@@ -471,12 +467,8 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   tabs_->addTab(QString());
   for (const auto &language : Languages)
     tabs_->addTab(QString::fromLatin1(language.title));
-  copy_ = new QToolButton(tabRow);
-  copy_->setIcon(icon(QStringLiteral("copy")));
-  copy_->setAutoRaise(true);
-  export_ = new QToolButton(tabRow);
-  export_->setIcon(icon(QStringLiteral("file_produce")));
-  export_->setAutoRaise(true);
+  copy_ = makeRowTool(tabRow, rowIcon(QStringLiteral("copy")));
+  export_ = makeRowTool(tabRow, icon(QStringLiteral("file_produce")));
   export_->setPopupMode(QToolButton::InstantPopup);
   auto *exportMenu = new QMenu(export_);
   auto *exportOne = exportMenu->addAction(QString());
@@ -495,6 +487,7 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
   auto *optionRow = new QWidget(right);
   optionRow->setObjectName(QStringLiteral("localTypesOptions"));
   auto *optionLayout = new FlowLayout(optionRow);
+  optionLayout->setHorizontalSpacing(12);
   spelling_ = new QComboBox(optionRow);
   spelling_->setFrame(false);
   spelling_->setObjectName(QStringLiteral("localTypesSpelling"));
@@ -722,7 +715,6 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
                             Qt::TextAlignmentRole);
     const auto pageButton = [](QToolButton *button, const QString &label,
                                const QString &arrow) {
-      button->setAutoRaise(true);
       button->setToolTip(label);
       button->setAccessibleName(label);
       button->setIcon(rowIcon(arrow));
@@ -734,11 +726,14 @@ LocalTypesView::LocalTypesView(Session &session, QWidget *parent)
     details_->setToolTip(tr("Type sources and data model"));
     details_->setAccessibleName(details_->toolTip());
     listPage_->setPrefix(tr("Page "));
+    back_->setIcon(rowIcon(isRightToLeft() ? forward : back));
     back_->setToolTip(tr("Back to the type shown before (Esc)"));
     back_->setAccessibleName(back_->toolTip());
     tabs_->setTabText(0, tr("Layout"));
     copy_->setToolTip(tr("Copy the layout or the source"));
     export_->setToolTip(tr("Export types as source"));
+    copy_->setAccessibleName(copy_->toolTip());
+    export_->setAccessibleName(export_->toolTip());
     exportOne->setText(tr("Export this type…"));
     exportSelected->setText(tr("Export selected types…"));
     exportAll->setText(tr("Export all types…"));
@@ -1439,8 +1434,13 @@ void LocalTypesView::fitLayoutColumns() {
   if (!layout_->isVisible())
     return;
   const int widest = layout_->viewport()->width() * 2 / 5;
-  if (layout_->columnWidth(MemberColumn) > widest && widest > 0)
-    layout_->setColumnWidth(MemberColumn, widest);
+  // Leave a code cell between a member and its type, even when the
+  // longest name is also the one in the first visible row.
+  if (widest > 0) {
+    const int name = layout_->columnWidth(MemberColumn);
+    const int gap = layout_->fontMetrics().horizontalAdvance(QLatin1Char('M'));
+    layout_->setColumnWidth(MemberColumn, std::min(name + gap, widest));
+  }
 }
 
 void LocalTypesView::addMembers(QTreeWidgetItem *parent,

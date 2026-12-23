@@ -105,6 +105,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -370,14 +371,11 @@ std::optional<QString> editName(QWidget *parent, const QString &title,
     field->setAccessibleDescription(target);
     field->setClearButtonEnabled(true);
     if (!current.isEmpty()) {
-      auto *restore = new QToolButton(&dialog);
+      auto *restore = makeRowTool(&dialog, rowIcon(QStringLiteral("undo")));
       restore->setObjectName(QStringLiteral("renameRestore"));
       restore->setToolTip(MainWindow::tr("Restore original name"));
       restore->setAccessibleName(restore->toolTip());
       restore->setAccessibleDescription(current);
-      restore->setIcon(icon(QStringLiteral("undo")));
-      restore->setAutoRaise(true);
-      restore->setFocusPolicy(Qt::StrongFocus);
       restore->setEnabled(false);
       details->addWidget(restore);
       auto *original = new ElidedLabel(&dialog);
@@ -1334,6 +1332,27 @@ MainWindow::Dock *MainWindow::subviewAnchor() const {
   return best;
 }
 
+void MainWindow::rememberDesktopPositions() {
+  restoredDocks_.clear();
+  for (auto *dock : std::as_const(docks_))
+    if (dock->dockWidget()->wasRestored())
+      restoredDocks_.insert(dock);
+}
+
+void MainWindow::openSubview(Dock *dock) {
+  // Older desktops put subviews below the listing, even leaving a slot
+  // there for a closed tab. Reuse the view, not that slot, on the first
+  // explicit Open subview command. Windows merely activates a pane.
+  if (restoredDocks_.remove(dock) &&
+      (!dock->isOpen() || dock->QWidget::window() == this)) {
+    if (auto *anchor = subviewAnchor(); anchor &&
+                                        anchor->QWidget::window() == this &&
+                                        anchor->group() != dock->group())
+      anchor->addDockWidgetAsTab(dock);
+  }
+  openDock(dock);
+}
+
 void MainWindow::addSubview(Dock *dock, InitialOption option) {
   if (auto *anchor = subviewAnchor()) {
     anchor->addDockWidgetAsTab(dock, option);
@@ -1724,6 +1743,8 @@ void MainWindow::initializeLayout() {
       !KDDockWidgets::LayoutSaver(kPaneRestoreOptions)
            .restoreFromFile(layoutPath()))
     applyDefaultLayout();
+  else
+    rememberDesktopPositions();
   // Query and generated views reopen through an explicit analysis command.
   closeTransientDocks();
 }
@@ -2991,7 +3012,7 @@ void MainWindow::connectActions() {
     choosers_.value(int(ChooserKind::Bookmarks))
         ->model()
         .setLocalRows(bookmarks());
-    openDock(dock);
+    openSubview(dock);
   });
 
   on(ActionId::SearchText,
@@ -3068,7 +3089,7 @@ void MainWindow::connectActions() {
     hex_->setFocus();
   });
   const auto openChooser = [this](ChooserKind kind) {
-    openDock(chooserDock(kind));
+    openSubview(chooserDock(kind));
   };
   on(ActionId::ViewExports,
      [openChooser] { openChooser(ChooserKind::Exports); });
@@ -3099,7 +3120,7 @@ void MainWindow::connectActions() {
   on(ActionId::EditCopyLink, [this] { copyLink(); });
   on(ActionId::JumpLink, [this] { jumpToLink(); });
   on(ActionId::ViewPathfinder, [this] {
-    openDock(dockNamed(QString::fromLatin1(PathfinderDock)));
+    openSubview(dockNamed(QString::fromLatin1(PathfinderDock)));
     pathfinder_->waypointList()->setFocus();
   });
   // The view the command came from keeps the focus, so that more of its
@@ -3127,14 +3148,14 @@ void MainWindow::connectActions() {
   });
   on(ActionId::ViewConnections, [this] { showConnections(); });
   on(ActionId::ViewExtensions,
-     [this] { openDock(dockNamed(QString::fromLatin1(ExtensionsDock))); });
+     [this] { openSubview(dockNamed(QString::fromLatin1(ExtensionsDock))); });
   // A tab beside the disassembly, as IDA opens its subviews.
   on(ActionId::ViewLocalTypes, [this] {
-    openDock(dockNamed(QString::fromLatin1(LocalTypesDock)));
+    openSubview(dockNamed(QString::fromLatin1(LocalTypesDock)));
     localTypes_->focusFilter();
   });
   on(ActionId::ViewTypeLibraries, [this] {
-    openDock(dockNamed(QString::fromLatin1(TypeLibrariesDock)));
+    openSubview(dockNamed(QString::fromLatin1(TypeLibrariesDock)));
     typeLibraries_->table()->setFocus();
   });
   on(ActionId::ViewUndoHistory, [this] {
@@ -4698,10 +4719,8 @@ void MainWindow::showPseudocode(const QString &representation, CodeOpen mode) {
 }
 
 void MainWindow::openCodeDock(Dock *dock) {
-  Dock *assembly = nullptr;
-  for (auto *candidate : std::as_const(docks_))
-    if (candidate->widget() == disassembly_)
-      assembly = candidate;
+  auto *assembly = dockForView(disassembly_);
+  const bool restored = restoredDocks_.remove(dock);
   if (!dock->isOpen()) {
     // Subsequent documents become tabs, so generating several functions does
     // not divide the work area into ever narrower columns. Prefer the code
@@ -4742,7 +4761,14 @@ void MainWindow::openCodeDock(Dock *dock) {
         functions && functions->isOpen()
             ? functions->dockWidget()->sizeInLayout().width()
             : 0;
-    openDock(dock, KDDockWidgets::Location_OnRight);
+    // A desktop can remember a closed code pane below the listing.
+    // Place the first document beside its listing before openDock can
+    // revive that slot. Subsequent closes keep the user's current split.
+    if (restored && assembly && assembly->isOpen() &&
+        assembly->QWidget::window() == this)
+      addDockWidget(dock, KDDockWidgets::Location_OnRight, assembly);
+    else
+      openDock(dock, KDDockWidgets::Location_OnRight);
     if (functionsWidth)
       functions->dockWidget()->resizeInLayout(
           0, 0,
@@ -5041,60 +5067,69 @@ void MainWindow::showAbout() {
   auto *dialog = new QDialog(commandView());
   dialog->setObjectName(QStringLiteral("aboutDialog"));
   auto *layout = new QVBoxLayout(dialog);
-  layout->setSpacing(12);
-  auto *header = new QHBoxLayout;
-  header->setSpacing(12);
-  const QString version =
-      QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
-  const QString runtime = QStringLiteral("Qt %1 · %2")
-                              .arg(QString::fromLatin1(qVersion()),
-                                   QSysInfo::buildCpuArchitecture());
-  auto *build = new QVBoxLayout;
-  build->setSpacing(2);
-  auto *title = new QLabel(leftToRight(version), dialog);
-  title->setTextFormat(Qt::PlainText);
+  layout->setSpacing(16);
+  auto *header = new QGridLayout;
+  header->setHorizontalSpacing(12);
+  header->setVerticalSpacing(2);
+  header->setColumnStretch(1, 1);
+
+  auto *product = new QLabel(QStringLiteral("NeverD"), dialog);
+  product->setObjectName(QStringLiteral("aboutProduct"));
   QFont font = dialog->font();
   font.setPixelSize(dialog->fontMetrics().height());
   font.setWeight(QFont::DemiBold);
-  title->setFont(font);
-  auto *detail = new QLabel(leftToRight(runtime), dialog);
-  detail->setProperty("statusLine", true);
-  build->addWidget(title);
-  build->addWidget(detail);
-  // The brand sits beside both version lines, not a one-line status glyph.
-  auto *logo = new BrandLabel(build->sizeHint().height(), dialog);
-  logo->setObjectName(QStringLiteral("aboutLogo"));
-  header->addWidget(logo);
-  header->addLayout(build);
-  header->addStretch();
+  product->setFont(font);
+  auto *description = new QLabel(dialog);
+  description->setObjectName(QStringLiteral("aboutDescription"));
+  description->setWordWrap(true);
+  description->setAlignment(Qt::AlignLeading | Qt::AlignTop);
 
-  auto *copied = new QLabel(dialog);
-  copied->setProperty("statusLine", true);
-  auto policy = copied->sizePolicy();
-  policy.setRetainSizeWhenHidden(true);
-  copied->setSizePolicy(policy);
-  copied->hide();
-  auto *copy = new QToolButton(dialog);
-  copy->setObjectName(QStringLiteral("aboutCopyVersion"));
-  copy->setIcon(icon(QStringLiteral("copy")));
-  copy->setAutoRaise(true);
-  copy->setFocusPolicy(Qt::StrongFocus);
-  auto *reset = new QTimer(dialog);
-  reset->setSingleShot(true);
-  connect(reset, &QTimer::timeout, copied, &QWidget::hide);
-  connect(copy, &QToolButton::clicked, dialog,
-          [version, runtime, copied, reset] {
-            QApplication::clipboard()->setText(version + u'\n' + runtime);
-            copied->show();
-            reset->start(std::chrono::seconds(2));
-          });
-  header->addWidget(copied);
-  header->addWidget(copy);
+  const auto version = QCoreApplication::applicationVersion();
+  const QString runtime = QStringLiteral("Qt %1 · %2")
+                              .arg(QString::fromLatin1(qVersion()),
+                                   QSysInfo::buildCpuArchitecture());
+  auto *release = new QLabel(leftToRight(version), dialog);
+  release->setObjectName(QStringLiteral("aboutVersion"));
+  font.setWeight(QFont::Medium);
+  release->setFont(font);
+  auto *detail = new QLabel(leftToRight(runtime), dialog);
+  detail->setObjectName(QStringLiteral("aboutRuntime"));
+  detail->setProperty("statusLine", true);
+  for (auto *line : {release, detail}) {
+    line->setTextFormat(Qt::PlainText);
+    line->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                  Qt::TextSelectableByKeyboard);
+  }
+
+  // Align the two pairs even when a longer translation wraps. Keep the
+  // mark sized to two lines, independent of the translated description.
+  auto *logo =
+      new BrandLabel(product->sizeHint().height() + header->verticalSpacing() +
+                         detail->sizeHint().height(),
+                     dialog);
+  logo->setObjectName(QStringLiteral("aboutLogo"));
+  header->addWidget(logo, 0, 0, 2, 1, Qt::AlignTop);
+  header->addWidget(product, 0, 1, Qt::AlignLeading);
+  header->addWidget(description, 1, 1);
+  header->addWidget(release, 0, 2, Qt::AlignTrailing);
+  header->addWidget(detail, 1, 2, Qt::AlignTrailing | Qt::AlignTop);
   layout->addLayout(header);
 
-  auto *description = new QLabel(dialog);
-  description->setWordWrap(true);
-  layout->addWidget(description);
+  // Copy the selected text or, without a selection, the public build facts.
+  auto *copy = new QShortcut(QKeySequence::Copy, dialog);
+  copy->setContext(Qt::WidgetWithChildrenShortcut);
+  connect(copy, &QShortcut::activated, dialog,
+          [release, detail, version, runtime] {
+            for (const auto *line : {release, detail}) {
+              if (line->hasSelectedText()) {
+                QApplication::clipboard()->setText(line->selectedText());
+                return;
+              }
+            }
+            QApplication::clipboard()->setText(
+                QStringLiteral("NeverD %1\n%2").arg(version, runtime));
+          });
+
   auto *credits = new QLabel(dialog);
   credits->setProperty("statusLine", true);
   credits->setTextFormat(Qt::RichText);
@@ -5118,11 +5153,8 @@ void MainWindow::showAbout() {
   footer->addWidget(buttons);
   layout->addLayout(footer);
 
-  keepTranslated(*dialog, [dialog, layout, copy, copied, description, credits] {
+  keepTranslated(*dialog, [dialog, layout, description, credits] {
     dialog->setWindowTitle(tr("About NeverD"));
-    copy->setToolTip(tr("Copy version info"));
-    copy->setAccessibleName(copy->toolTip());
-    copied->setText(tr("Copied"));
     description->setText(
         tr("Interactive disassembler and decompiler workbench."));
     credits->setText(
@@ -5134,11 +5166,11 @@ void MainWindow::showAbout() {
            "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
            "the control chrome, quick start glyphs and the logo are "
            "NeverD's."));
-    // The custom frame takes space inside the window. Measure at the actual
-    // text width after polish, including when a translation adds a line.
+    // Let longer translations use the header's preferred width before
+    // measuring the wrapped text inside the custom frame.
     dialog->ensurePolished();
     layout->activate();
-    const int width = layout->totalMinimumSize().width();
+    const int width = layout->totalSizeHint().width();
     dialog->setFixedSize(width, layout->totalHeightForWidth(width));
   });
   auto *ok = buttons->button(QDialogButtonBox::Ok);
@@ -5673,12 +5705,16 @@ void MainWindow::showCommandPalette() {
   auto *dialog =
       new CommandPaletteDialog(owner, Qt::Popup | Qt::FramelessWindowHint);
   dialog->setObjectName(QStringLiteral("commandPalette"));
+  dialog->setAttribute(Qt::WA_TranslucentBackground);
   dialog->setWindowTitle(tr("Command palette"));
   const QSize size = ::neverd::limits::gui_config::kCommandPaletteSize;
   dialog->resize(center ? std::max(size.width(), center->width())
                         : size.width(),
                  size.height());
   auto *layout = new QVBoxLayout(dialog);
+  constexpr int inset =
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+  layout->setContentsMargins(inset, inset, inset, inset);
   auto *filter = makeFilterEdit(dialog);
   filter->setPlaceholderText(tr("Type a command"));
   filter->setAccessibleName(dialog->windowTitle());
@@ -5692,6 +5728,7 @@ void MainWindow::showCommandPalette() {
   layout->addWidget(filter);
   layout->addWidget(list, 1);
   auto *footer = new QHBoxLayout;
+  footer->setContentsMargins(inset, 0, inset, 0);
   auto *description = new ElidedLabel(dialog);
   description->setObjectName(QStringLiteral("commandDescription"));
   description->setProperty("statusLine", true);
@@ -7331,6 +7368,7 @@ void MainWindow::resetWorkspaceHistory() {
 }
 
 void MainWindow::closeDesktopPanes() {
+  restoredDocks_.clear();
   defaultSizesPending_ = false;
   // Keep the views (and their documents) alive. A pane made after the target
   // snapshot would otherwise be left in a floating window on restore.
@@ -7412,6 +7450,8 @@ void MainWindow::restoreDesktop() {
   resetWorkspaceHistory();
   if (!KDDockWidgets::LayoutSaver().restoreFromFile(layoutPath()))
     output_->append(tr("No saved desktop"), 1);
+  else
+    rememberDesktopPositions();
   closeTransientDocks(false);
 }
 
@@ -7602,10 +7642,13 @@ void MainWindow::restoreProjectState() {
     pathfinder_->restoreState(pathfinderState_);
   if (const auto desktop =
           state.value(QString::fromLatin1(ProjectDatabase::DesktopState));
-      !desktop.isEmpty() &&
-      !KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(desktop))
-    output_->append(
-        tr("The saved desktop of this database could not be restored."), 1);
+      !desktop.isEmpty()) {
+    if (KDDockWidgets::LayoutSaver(kPaneRestoreOptions).restoreLayout(desktop))
+      rememberDesktopPositions();
+    else
+      output_->append(
+          tr("The saved desktop of this database could not be restored."), 1);
+  }
   const auto address = addressValue(location.value(QStringLiteral("address")));
   initialAddress_ = address.value_or(session_.entryAddress());
   restoreGraph_ = location.value(QStringLiteral("graph")).toBool();

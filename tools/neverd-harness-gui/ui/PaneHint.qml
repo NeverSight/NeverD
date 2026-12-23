@@ -6,6 +6,7 @@ import NeverD.Harness
 Label {
     id: hint
     required property string glyph
+    property color ink: Theme.workspaceInk(glyph)
     horizontalAlignment: Text.AlignHCenter
     wrapMode: Text.Wrap
     textFormat: Text.PlainText
@@ -16,6 +17,6 @@ Label {
     Icon {
         anchors.horizontalCenter: parent.horizontalCenter
         name: hint.glyph
-        color: Theme.highContrast ? Theme.text : Theme.activityInk
+        color: Theme.highContrast ? Theme.text : hint.ink
     }
 }

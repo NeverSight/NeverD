@@ -134,8 +134,6 @@ Popup {
         Layout.fillWidth: true
         text: settings.names[number]
         implicitHeight: Theme.navigationHeight
-        // The neutral fill marks selection without widening the label.
-        glyphColor: Theme.secondary
         font.weight: Font.Normal
         checked: settings.page === number
         visible: settings.matches(number, keywords)
@@ -247,6 +245,7 @@ Popup {
                             objectName: "settingsGeneral"
                             number: 0
                             glyph: "options"
+                            glyphColor: Theme.chrome("RowIconNavigation")
                             keywords: [modelLink.hint, toolLink.text, toolsLabel.text, accessLabel.text, accessChoice.choices.map(c => c.label).join(' '), permissionLabel.text, guiLabel.text, dataLabel.text, "API"].join(" ")
                         }
                         SectionButton {
@@ -254,6 +253,7 @@ Popup {
                             objectName: "settingsAppearance"
                             number: 1
                             glyph: "sun"
+                            glyphColor: Theme.chrome("RowIconSearch")
                             keywords: [qsTranslate("AppearanceSettings", "Language"), qsTranslate("AppearanceSettings", "Theme"),
                                        qsTranslate("AppearanceSettings", "Interface font size"),
                                        qsTranslate("AppearanceSettings", "Conversation font size"),
@@ -272,6 +272,7 @@ Popup {
                             objectName: "settingsMemory"
                             number: 2
                             glyph: "bookmark"
+                            glyphColor: Theme.chrome("RowIconTransform")
                             keywords: [sharingCheck.title, useMemoryCheck.title, generateMemoryCheck.title].join(" ")
                         }
                         SectionButton {
@@ -279,6 +280,7 @@ Popup {
                             objectName: "settingsArchive"
                             number: 3
                             glyph: "archive"
+                            glyphColor: Theme.chrome("RowIconLibrary")
                         }
                         Caption {
                             Layout.topMargin: 16
@@ -421,6 +423,7 @@ Popup {
                                 readonly property real menuWidth: Math.min(Math.max(fittingWidth, accessChoice.implicitWidth),
                                                                            content.availableWidth * 0.48)
                                 Layout.preferredWidth: menuWidth
+                                popup.x: mirrored ? 0 : width - popup.width
                                 Accessible.name: permissionLabel.text
                             }
                         }
@@ -509,6 +512,7 @@ Popup {
                                     ActionButton {
                                         objectName: "restoreConversation"
                                         glyph: "refresh"
+                                        glyphColor: Theme.chrome("RowIconList")
                                         hint: qsTr("Restore conversation")
                                         text: settings.narrow ? "" : hint
                                         onClicked: settings.backend.restoreSession(entry.modelData.projectId, entry.modelData.id)
@@ -522,6 +526,7 @@ Popup {
                                     ActionButton {
                                         objectName: "deleteConversation"
                                         glyph: "trash"
+                                        glyphColor: Theme.workspaceInk(glyph)
                                         hint: qsTranslate("Main", "Delete conversation…")
                                         onClicked: settings.deleteRequested(entry.modelData.projectId, entry.modelData.id, entry.modelData.title)
                                     }
@@ -533,6 +538,7 @@ Popup {
                             Layout.topMargin: Theme.spaceLarge
                             visible: results.count === 0
                             glyph: settings.archives.length ? "search" : "archive"
+                            ink: settings.archives.length ? Theme.secondary : archiveTab.glyphColor
                             text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
                         }
                     }

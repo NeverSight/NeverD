@@ -226,7 +226,7 @@ SheetDialog {
                     spacing: Theme.spaceSmall
                     Icon {
                         name: sheet.fileOnly ? Theme.fileGlyph(sheet.activePath) : "git"
-                        color: sheet.fileOnly ? Theme.fileInk(name) : Theme.activityInk
+                        color: sheet.fileOnly ? Theme.fileInk(name) : Theme.resultInk
                     }
                     Caption {
                         id: scopeName
@@ -241,7 +241,8 @@ SheetDialog {
                         objectName: "gitHistoryScope"
                         visible: !!sheet.activePath
                         enabled: !sheet.repo.busy
-                        glyph: sheet.fileOnly ? "git" : "file"
+                        glyph: sheet.fileOnly ? "git" : sheet.activePath ? Theme.fileGlyph(sheet.activePath) : "file"
+                        glyphColor: sheet.fileOnly ? Theme.resultInk : Theme.fileInk(glyph)
                         hint: text + " · " + (sheet.fileOnly ? sheet.repo.branch : sheet.activePath)
                         text: sheet.fileOnly ? qsTr("Commit history") : qsTr("File history")
                         Layout.maximumWidth: parent.width * 0.44
@@ -310,7 +311,10 @@ SheetDialog {
                         required property int index
                         readonly property bool pinned: sheet.baseId === modelData.id
                         readonly property bool chosen: sheet.fileOnly ? pinned : sheet.repo.selectedCommit === modelData.id
-                        readonly property bool copiedId: !sheet.fileOnly && copied.running && copied.commitId === modelData.id
+                        readonly property color detailInk: highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                        // Inspected commits and file revisions already have a
+                        // copy button. Only a cursor elsewhere needs a receipt.
+                        readonly property bool copiedId: !sheet.fileOnly && !chosen && copied.running && copied.commitId === modelData.id
                         readonly property bool current: log.activeFocus && ListView.isCurrentItem
                         // Arrows browse without changing the file pane. The
                         // cursor gets the row fill; the inspected ID stays
@@ -319,7 +323,7 @@ SheetDialog {
                         readonly property string stamp: Qt.formatDateTime(new Date(Number(modelData.time) * 1000), "yyyy-MM-dd hh:mm")
                         objectName: "gitCommit:" + modelData.id
                         width: log.width - log.bar.width
-                        x: log.LayoutMirroring.enabled ? log.bar.width : 0
+                        transform: log.rowInset
                         height: implicitContentHeight + 2 * Theme.spaceSmall
                         focusPolicy: Qt.NoFocus
                         padding: Theme.spaceSmall
@@ -352,10 +356,9 @@ SheetDialog {
                         contentItem: RowLayout {
                             spacing: Theme.spaceSmall
                             Icon {
-                                name: revision.pinned || revision.copiedId ? "check" : "commit"
-                                color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText
-                                     : revision.pinned || revision.copiedId ? Theme.resultInk
-                                     : revision.highlighted ? Theme.activityInk : Theme.quiet
+                                objectName: "gitRevisionMark"
+                                name: revision.pinned ? "diff" : "commit"
+                                color: revision.pinned && !Theme.highContrast ? Theme.activityInk : revision.detailInk
                                 layer.enabled: Theme.clipsGlyph(revision, log) && GraphicsInfo.api === GraphicsInfo.Software
                             }
                             ColumnLayout {
@@ -369,48 +372,65 @@ SheetDialog {
                                     font.pointSize: Theme.basePointSize
                                     font.weight: revision.highlighted ? Font.Medium : Font.Normal
                                 }
-                                Caption {
-                                    id: author
-                                    text: revision.modelData.author + "  ·  " + revision.stamp
-                                    color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.spaceSmall
+                                    Caption {
+                                        id: author
+                                        text: revision.modelData.author
+                                        color: revision.detailInk
+                                        elide: Text.ElideRight
+                                    }
+                                    Caption {
+                                        id: date
+                                        Layout.fillWidth: false
+                                        text: revision.stamp
+                                        color: revision.detailInk
+                                    }
                                 }
                             }
                             Icon {
                                 // Reserve the slot so key repeat never re-elides a subject.
                                 visible: !sheet.fileOnly
-                                opacity: !revision.copiedId && (revision.chosen || revision.current) ? 1 : 0
-                                name: revision.chosen ? "check" : "enter"
-                                color: revision.highlighted && Theme.highContrast ? Theme.rowSelectedText
-                                     : revision.chosen ? Theme.activityInk : Theme.secondary
+                                opacity: revision.chosen || revision.current || revision.copiedId ? 1 : 0
+                                name: revision.chosen ? "check" : revision.copiedId ? "copy" : "enter"
+                                color: (revision.chosen || revision.copiedId) && !Theme.highContrast
+                                     ? Theme.resultInk : revision.detailInk
                                 layer.enabled: Theme.clipsGlyph(revision, log) && GraphicsInfo.api === GraphicsInfo.Software
                             }
-                            CopyHash {
+                            RowLayout {
                                 visible: sheet.fileOnly
-                                objectName: "gitCopy:" + hash
-                                hash: revision.modelData.id
-                                text: log.width >= Theme.baseMetrics.height * 23 ? hash.slice(0, 8) : ""
-                                font.family: "JetBrains Mono NL"
-                                font.pointSize: Theme.smallPointSize
-                                clipGlyph: Theme.clipsGlyph(revision, log)
-                                focusPolicy: Qt.NoFocus
-                            }
-                            ActionButton {
-                                visible: sheet.canCompare
-                                objectName: "gitPin:" + revision.modelData.id
-                                checked: revision.pinned
-                                glyph: "pin"
-                                focusPolicy: Qt.NoFocus
-                                enabled: !sheet.repo.busy
-                                hint: checked ? qsTr("Clear comparison base") : qsTr("Set as comparison base")
-                                clipGlyph: Theme.clipsGlyph(revision, log)
-                                onClicked: {
-                                    log.currentIndex = revision.index
-                                    sheet.pin(revision.modelData.id)
+                                spacing: 0
+                                CopyHash {
+                                    objectName: "gitCopy:" + hash
+                                    hash: revision.modelData.id
+                                    glyphColor: done && !Theme.highContrast ? Theme.resultInk : revision.detailInk
+                                    text: log.width >= Theme.baseMetrics.height * 23 ? hash.slice(0, 8) : ""
+                                    font.family: "JetBrains Mono NL"
+                                    font.pointSize: Theme.smallPointSize
+                                    clipGlyph: Theme.clipsGlyph(revision, log)
+                                    focusPolicy: Qt.NoFocus
+                                }
+                                ActionButton {
+                                    visible: sheet.canCompare
+                                    groupedTool: true
+                                    glyphColor: revision.pinned && !Theme.highContrast ? Theme.activityInk : revision.detailInk
+                                    objectName: "gitPin:" + revision.modelData.id
+                                    checked: revision.pinned
+                                    glyph: "pin"
+                                    focusPolicy: Qt.NoFocus
+                                    enabled: !sheet.repo.busy
+                                    hint: checked ? qsTr("Clear comparison base") : qsTr("Set as comparison base")
+                                    clipGlyph: Theme.clipsGlyph(revision, log)
+                                    onClicked: {
+                                        log.currentIndex = revision.index
+                                        sheet.pin(revision.modelData.id)
+                                    }
                                 }
                             }
                         }
                         ThemedToolTip {
-                            visible: revision.hovered && (subject.truncated || author.truncated)
+                            visible: revision.hovered && (subject.truncated || author.truncated || date.truncated)
                             text: revision.Accessible.name
                         }
                     }
@@ -467,7 +487,7 @@ SheetDialog {
                         id: file
                         required property var modelData
                         width: files.width - files.bar.width
-                        x: files.LayoutMirroring.enabled ? files.bar.width : 0
+                        transform: files.rowInset
                         height: files.rowHeight
                         spacing: Theme.spaceTiny
                         function open() { if (patch.enabled) patch.click() }

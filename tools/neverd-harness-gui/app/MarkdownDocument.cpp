@@ -258,7 +258,6 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
     format.setProperty(kCodeLanguageProperty, language.toString());
     format.setPadding(std::clamp(qRound(line * 0.7), 10, 18));
     format.setTopMargin(std::max(32, QFontMetrics(font).height() + 12));
-    format.setBottomMargin(6);
     format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
     auto *frame = cursor.insertFrame(format);
     // Qt inserts empty outer paragraphs to delimit a frame. They are layout
@@ -303,6 +302,10 @@ void MarkdownDocument::render(const QString &source, bool markdown, QColor text,
             syntax::fence(cursor.currentFrame()->frameFormat().stringProperty(
                 kCodeLanguageProperty));
       }
+      // A fence is one source listing. Even punctuation-only lines
+      // (notably a closing brace) belong at the source edge in RTL chat.
+      format.setLayoutDirection(Qt::LeftToRight);
+      format.setAlignment(Qt::AlignLeft | Qt::AlignAbsolute);
       format.clearBackground();
       format.setLeftMargin(0);
       format.setRightMargin(0);

@@ -11,7 +11,9 @@
 
 #include "ObjectInspectorView.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
+#include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
@@ -109,6 +111,7 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   auto *Controls = new FlowLayout;
   auto *Search = new QHBoxLayout;
   auto *Commands = new QHBoxLayout;
+  Commands->setSpacing(2);
   Slices = new QComboBox(this);
   Slices->setAccessibleName(tr("Architecture slice"));
   Slices->hide();
@@ -119,9 +122,8 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Filter->setPlaceholderText(tr("Filter fields and press Enter"));
   Search->addWidget(Filter, 1);
   Controls->addLayout(Search);
-  PlanMenu = new QToolButton(this);
+  PlanMenu = makeRowTool(this, icon(QStringLiteral("extensions_tasks")));
   PlanMenu->setText(tr("Edit Plan"));
-  PlanMenu->setIcon(icon("extensions_tasks"));
   PlanMenu->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   PlanMenu->setPopupMode(QToolButton::InstantPopup);
   setupPlanMenu();
@@ -152,6 +154,9 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Structure->setObjectName(QStringLiteral("objectStructure"));
   Structure->setHeaderLabels({tr("Structure")});
   Structure->setRootIsDecorated(false);
+  StructureHint = emptyStateLabel(*Structure, tr("No matching tables"),
+                                  rowIcon(QStringLiteral("search_text")));
+  StructureHint->setObjectName(QStringLiteral("objectStructureHint"));
   // Let the filter set the initial sidebar width, not QTreeView's generic
   // hint. The splitter still lets the reader give long table names room.
   Structure->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
@@ -197,6 +202,8 @@ ObjectInspectorView::ObjectInspectorView(const QString &Worker, QWidget *Parent)
   Hex->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
   Hex->setReadOnly(true);
   Hex->setLineWrapMode(QPlainTextEdit::NoWrap);
+  // These are reading modes, not commands. Keep their translated names
+  // visible side by side even when the structure pane takes some width.
   Details->addTab(FieldDetails, tr("Details"));
   Details->addTab(Hex, tr("File Hex"));
   EditPreview = new QPlainTextEdit(Details);
@@ -359,6 +366,7 @@ void ObjectInspectorView::setInput(QString Path) {
   Populating = true;
   Filter->clear();
   StructureFilter->clear();
+  StructureHint->hide();
   Table->horizontalHeader()->setSortIndicatorShown(false);
   Slices->clear();
   Slices->hide();
@@ -595,6 +603,9 @@ void ObjectInspectorView::filterStructure() {
     if (Match && !First)
       First = Item;
   }
+  const bool FilteredOut =
+      !First && !Text.isEmpty() && Structure->topLevelItemCount() > 0;
+  StructureHint->setVisible(FilteredOut);
   const auto *Current = Structure->currentItem();
   if (First && (!Current || Current->isHidden()))
     Structure->setCurrentItem(First);
@@ -603,8 +614,9 @@ void ObjectInspectorView::filterStructure() {
       clearRequest();
     Structure->setCurrentItem(nullptr);
     Table->setRowCount(0);
-    Status->setText(Text.isEmpty() ? tr("No structure tables")
-                                   : tr("No matching tables"));
+    // A filter miss belongs under the filter, not at the opposite edge of
+    // the window. An input with no tables still reports its own status.
+    Status->setText(FilteredOut ? QString() : tr("No structure tables"));
     showField();
   }
 }
@@ -856,7 +868,10 @@ void ObjectInspectorView::startPlan() {
 void ObjectInspectorView::changeOptions() {
   QDialog Dialog(this);
   Dialog.setWindowTitle(tr("Artifact input options"));
+  Dialog.setWindowIcon(icon("options"));
   auto *Layout = new QFormLayout(&Dialog);
+  Layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+  Layout->setRowWrapPolicy(QFormLayout::WrapLongRows);
   QComboBox Family;
   for (const auto *Kind :
        {"auto", "raw", "elf", "dyld-cache", "sbf", "evm", "model", "web", "jvm",
@@ -872,6 +887,9 @@ void ObjectInspectorView::changeOptions() {
   const auto Mapping = InputOptions["mapping"].toObject();
   QLineEdit Architecture(Mapping["architecture"].toString());
   QLineEdit Base(Mapping["base"].toString());
+  // Reserve a full address and its text insets even with long form labels.
+  Base.setMinimumWidth(Base.fontMetrics().horizontalAdvance(
+      QStringLiteral("  0xFFFFFFFFFFFFFFFF  ")));
   QLineEdit Offset(Mapping["file_offset"].toString());
   QLineEdit Size(Mapping["size"].toString());
   Layout->addRow(tr("Input kind"), &Family);
@@ -889,6 +907,8 @@ void ObjectInspectorView::changeOptions() {
   connect(Buttons, &QDialogButtonBox::accepted, &Dialog, &QDialog::accept);
   connect(Buttons, &QDialogButtonBox::rejected, &Dialog, &QDialog::reject);
   Layout->addRow(Buttons);
+  Dialog.resize(Dialog.sizeHint().expandedTo(
+      QSize(::neverd::limits::gui_config::kMainWindowInputDialogWidth, 0)));
   if (Dialog.exec() != QDialog::Accepted)
     return;
   InputOptions = {};
@@ -920,6 +940,7 @@ void ObjectInspectorView::changeOptions() {
   }
   invalidatePreview();
   this->Offset = Total = 0;
+  StructureHint->hide();
   Populating = true;
   Slices->clear();
   Slices->hide();

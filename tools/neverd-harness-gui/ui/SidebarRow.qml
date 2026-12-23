@@ -46,11 +46,9 @@ Item {
         // Inset only the highlight so leaf rows read as a group.
         anchors.leftMargin: row.indent
         radius: Theme.spaceSmall
-        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
-             : pointer.hovered ? Theme.chip : "transparent"
-        Behavior on color { enabled: !Theme.highContrast; ColorAnimation { duration: 105 } }
+        color: row.selected ? Theme.rowSelected : pointer.hovered ? Theme.chip : "transparent"
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0
-        border.color: nameButton.visualFocus ? Theme.focusBorder : Theme.toolHoverBorder
+        border.color: nameButton.visualFocus ? Theme.quietFocus : Theme.toolHoverBorder
     }
     RowLayout {
         anchors.fill: parent
@@ -87,9 +85,8 @@ Item {
                 height: width
                 name: row.glyph
                 layer.enabled: row.clipped
-                color: row.selected && !Theme.highContrast ? Theme.link
-                     : row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
-                     : pointer.hovered ? Theme.text : row.glyphColor
+                color: row.selected && Theme.highContrast ? Theme.rowSelectedText
+                     : row.dimmed ? Theme.quiet : row.glyphColor
             }
             Accessible.name: row.text
             // What the tool tip says, for a reader that cannot hover: where

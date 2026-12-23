@@ -1097,6 +1097,10 @@
         <translation>未建立草稿。請在對話閒置時重新開啟預覽。</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>勾選上方的訊息，即可在這裡預覽草稿。</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>草稿預覽 · 已略過 %1 則訊息</translation>
     </message>

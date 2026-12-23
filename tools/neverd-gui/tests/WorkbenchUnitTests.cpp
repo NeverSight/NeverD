@@ -230,10 +230,11 @@ QList<QKeySequence> idaKeys(QLatin1StringView spelling) {
 
 /// Whether an icon recorded with \p source in IconSet.def draws in
 /// `currentColor`, which the icon engine paints in the color of the icon's
-/// group: a Codicon or outlined text, as against the icons NeverD drew.
+/// group: a Codicon, outlined text or a NeverD command.
 bool drawsInCurrentColor(const QString &source) {
   return source.startsWith(QLatin1String("Codicons: ")) ||
-         source.startsWith(QLatin1String("JetBrains Mono NL: "));
+         source.startsWith(QLatin1String("JetBrains Mono NL: ")) ||
+         source.startsWith(QLatin1String("NeverD: command: "));
 }
 
 /// The colors of the pixels of \p pixmap that its drawing covers whole.
@@ -1822,10 +1823,9 @@ private slots:
   groups.insert(QStringLiteral(Name), QStringLiteral(#Group));                 \
   sources.insert(QStringLiteral(Name), QStringLiteral(Source));
 #include "IconSet.def"
-    // A Codicon or outlined text draws in currentColor, which the icon engine
-    // paints in its group's color; an icon NeverD drew keeps colors from the
-    // record.  None has a raster image, text, an external reference, a script
-    // or editor metadata.
+    // The icon engine paints currentColor in the group's color. Other
+    // artwork keeps its recorded palette. Neither may include raster images,
+    // text, external references, scripts or editor metadata.
     static const QRegularExpression Foreign(
         QStringLiteral("<image|<text|<foreignObject|<metadata|<script|href=|"
                        "url\\(|@import|style=|rgb\\(|inkscape:|sodipodi:"),
@@ -1982,8 +1982,10 @@ private slots:
     static const struct {
       const char *name;
       const char *role;
-    } cases[] = {{"open", "IconFile"},
-                 {"patch", "IconTransform"},
+    } cases[] = {{"open", "IconFolder"},
+                 {"folder", "IconFolder"},
+                 {"folder_new", "IconFolder"},
+                 {"patch", "IconEdit"},
                  {"back", "IconNavigation"},
                  {"forward", "IconNavigation"},
                  {"jump", "IconNavigation"},
@@ -1992,7 +1994,7 @@ private slots:
                  {"functions", "IconList"},
                  {"function_thunk", "IconList"},
                  {"segments", "IconLibrary"},
-                 {"patch_nop", "IconSearch"},
+                 {"patch_nop", "IconLibrary"},
                  {"patch_assemble", "IconNavigation"},
                  {"patch_revert", "IconEdit"},
                  {"hex", "IconLibrary"},
@@ -2055,23 +2057,28 @@ private slots:
       const char *name;
       const char *commandTone;
       const char *rowTone;
-    } cases[] = {{"functions", "List", "List"},
+    } cases[] = {{"folder", "Folder", "Folder"},
+                 {"open", "Folder", "Folder"},
+                 {"functions", "List", "List"},
                  {"imports", "Navigation", "Navigation"},
                  {"exports", "Transform", "Transform"},
+                 {"palette_repeat", "Navigation", "Transform"},
                  {"segment", "List", "Library"},
                  {"data_item", "Library", "Library"},
                  {"strings", "Search", "Search"},
                  {"string_item", "List", "Search"},
                  {"names", "Transform", "Transform"},
                  {"xrefs", "Navigation", "Navigation"},
+                 {"string_references", "Navigation", "Navigation"},
+                 {"pathfinder", "Navigation", "Navigation"},
                  {"local_types", "Navigation", "Navigation"},
                  {"type_libraries", "Library", "Library"},
                  {"type_struct", "Navigation", "Navigation"},
                  {"type_typedef", "List", "Library"},
-                 {"extensions", "Settings", "Library"},
+                 {"extensions", "Library", "Library"},
                  {"bookmark", "Edit", "Edit"},
                  {"search_text", "Search", "Search"},
-                 {"patched_bytes", "Transform", "Transform"}};
+                 {"patched_bytes", "List", "List"}};
     for (const auto &[name, commandTone, rowTone] : cases) {
       const auto command = icon(QLatin1String(name));
       const auto row = rowIcon(QLatin1String(name));
@@ -2568,6 +2575,42 @@ private slots:
     list->setCurrentRow(1);
     QCOMPARE(base->text(), QStringLiteral("0x120"));
     QVERIFY(!modes->isVisible());
+  }
+
+  void loadDialogLeavesFiveWholeRowsForLongMemberNames() {
+    const auto path = QStringLiteral("chapters/").repeated(14);
+    QJsonArray rows;
+    for (int i = 0; i < 7; ++i) {
+      const auto name = path + QStringLiteral("part-%1.o").arg(i);
+      rows.append(QJsonObject{
+          {"loader", "archive"},
+          {"archive_member", name},
+          {"text",
+           QStringLiteral("Member %1 of a static library: ELF64").arg(name)},
+          {"processor", "x86_64"},
+          {"loadable", true}});
+    }
+    LoadFileDialog dialog(QStringLiteral("/test/book.a"), rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list);
+    QVERIFY(!list->horizontalScrollBar()->isVisible());
+    QCOMPARE(list->horizontalScrollBar()->maximum(), 0);
+    // Qt reports the natural, unelided width. The whole row height must
+    // fit in the viewport, both initially and after keyboard scrolling.
+    const auto visible = [list](int row) {
+      const QRect rect = list->visualItemRect(list->item(row));
+      return rect.height() > 0 && rect.top() >= 0 &&
+             rect.bottom() < list->viewport()->height();
+    };
+    QVERIFY(visible(0));
+    QVERIFY(visible(4));
+    QVERIFY(list->item(4)->toolTip().contains(path + "part-4.o"));
+    list->setFocus();
+    QTest::keyClick(list, Qt::Key_End);
+    QCOMPARE(dialog.options().archiveMember, QJsonValue(path + "part-6.o"));
+    QTRY_VERIFY(visible(6));
   }
 
   void loadDialogReadsTheMemberItsRowNames() {
@@ -3681,6 +3724,25 @@ private slots:
       if (label->isVisible())
         QVERIFY2(label->width() >= label->sizeHint().width(),
                  qPrintable(label->text()));
+  }
+
+  void loadCardKeepsTheNameAndStepLiteral() {
+    QWidget window;
+    window.resize(600, 340);
+    AnalysisProgress progress;
+    auto *card = new LoadProgressCard(progress, window);
+    window.show();
+    progress.update(true, false, true, "/data/Notes <br> 1.nddb", {});
+    progress.loadProgress("parse", 0.4, "<b>Notes</b>");
+    QTRY_VERIFY(card->isVisible());
+    for (const auto *id : {"loadProgressTitle", "loadProgressStep"}) {
+      auto *line = card->findChild<QLabel *>(id);
+      QVERIFY(line);
+      QCOMPARE(line->textFormat(), Qt::PlainText);
+      QVERIFY(line->text().contains('<'));
+    }
+    QCOMPARE(card->title(), QStringLiteral("Opening Notes <br> 1.nddb"));
+    QVERIFY(card->step().endsWith("<b>Notes</b>"));
   }
 
   void loadCardShortensALongName() {

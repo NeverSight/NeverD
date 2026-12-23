@@ -11,6 +11,10 @@ Flickable {
     property var references: []
     property var transcript: null
     property bool removable: true
+    function referenceInk(glyph) {
+        if (glyph === "quote" || glyph === "link") return Theme.chrome("RowIconLibrary")
+        return Theme.fileInk(glyph)
+    }
     function previewReference(reference, stale = false) {
         details.reference = reference
         details.stale = stale
@@ -74,6 +78,8 @@ Flickable {
                     height: parent.height
                     glyph: referenceRow.excerpt ? "quote" : referenceRow.modelData.kind === "file"
                            ? Theme.fileGlyph(referenceRow.modelData.path || referenceRow.modelData.title) : "link"
+                    glyphColor: chips.referenceInk(glyph)
+                    glyphSize: Theme.iconSize - 2
                     clipGlyph: referenceRow.clipped
                     font.pointSize: Theme.smallPointSize
                     text: referenceRow.caption
@@ -104,7 +110,8 @@ Flickable {
                     anchors.right: parent.right
                     anchors.rightMargin: 2
                     visible: chips.removable
-                    width: visible ? height : 0
+                    groupedTool: true
+                    width: visible ? implicitWidth : 0
                     height: parent.height
                     glyph: "close_small"
                     clipGlyph: referenceRow.clipped
@@ -130,7 +137,7 @@ Flickable {
         focus: true
         onClosed: { reference = null; raw.checked = false }
         Overlay.modal: ModalDim {}
-        background: Surface { glass: true }
+        background: Surface { glass: true; color: Theme.background }
         contentItem: ColumnLayout {
             objectName: "referencePreviewPanel"
             spacing: Theme.spaceSmall
@@ -139,6 +146,7 @@ Flickable {
                 Icon {
                     name: details.reference?.kind === "selection" ? "quote" : details.readable
                           ? Theme.fileGlyph(details.reference.path || details.reference.title) : "link"
+                    color: chips.referenceInk(name)
                 }
                 Label {
                     Layout.fillWidth: true
@@ -161,6 +169,7 @@ Flickable {
                 }
                 ActionButton {
                     glyph: "close_small"
+                    groupedTool: true
                     hint: qsTranslate("ContextPicker", "Close")
                     onClicked: details.close()
                 }
@@ -195,8 +204,9 @@ Flickable {
                     padding: 12
                     background: Rectangle {
                         radius: Theme.controlRadius
-                        color: Theme.content
-                        border.color: Theme.highContrast ? Theme.borderStrong : Theme.softLine
+                        color: Theme.replyHeader
+                        border.width: Theme.highContrast ? 1 : 0
+                        border.color: Theme.borderStrong
                     }
                     ContextMenu.menu: EditMenu { editor: referenceText }
                 }

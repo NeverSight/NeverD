@@ -134,9 +134,13 @@ ColumnLayout {
             Layout.minimumWidth: 0
             Layout.minimumHeight: Theme.rowHeight
             spacing: Theme.spaceTiny
+            // During setup the path below already identifies the folder.
+            // Align its title with the path instead of repeating Files.
+            Layout.leftMargin: panel.hasTree ? 0 : Theme.spaceSmall
             Icon {
-                name: panel.hasTree ? "git" : "folder"
-                color: panel.hasTree ? Theme.activityInk : Theme.folderInk
+                visible: panel.hasTree
+                name: "git"
+                color: Theme.resultInk
             }
             Label {
                 id: branchName
@@ -156,8 +160,9 @@ ColumnLayout {
         }
         RowLayout {
             id: gitActions
-            spacing: Theme.spaceTiny
+            spacing: 0
             ActionButton {
+                groupedTool: true
                 objectName: "gitHistory"
                 visible: panel.hasTree
                 glyph: "clock"
@@ -166,14 +171,17 @@ ColumnLayout {
                 onClicked: panel.history()
             }
             ActionButton {
+                groupedTool: true
                 objectName: "gitRemote"
                 visible: panel.hasTree
                 glyph: "repo_push"
+                glyphColor: Theme.chrome("IconFile")
                 hint: qsTr("Fetch or push…")
                 enabled: !repo.busy
                 onClicked: remoteDialog.begin()
             }
             ActionButton {
+                groupedTool: true
                 id: filterButton
                 visible: panel.hasTree
                 objectName: "gitFilterButton"
@@ -183,6 +191,7 @@ ColumnLayout {
                 onClicked: panel.filtering ? panel.closeFilter() : panel.showFilter()
             }
             ActionButton {
+                groupedTool: true
                 id: refreshButton
                 objectName: "refreshGit"
                 visible: panel.trusted
@@ -373,7 +382,7 @@ ColumnLayout {
             id: row
             required property var modelData
             width: changes.width - changes.bar.width
-            x: changes.LayoutMirroring.enabled ? changes.bar.width : 0
+            transform: changes.rowInset
             height: stacked ? changes.rowHeight : Theme.navigationHeight
             readonly property bool header: !!modelData.header
             readonly property bool stacked: !header && changes.stacked && modelData.path.includes("/")
@@ -563,7 +572,7 @@ ColumnLayout {
                     id: file
                     required property var modelData
                     width: stagedFiles.width - stagedFiles.bar.width
-                    x: stagedFiles.LayoutMirroring.enabled ? stagedFiles.bar.width : 0
+                    transform: stagedFiles.rowInset
                     height: stagedFiles.rowHeight
                     spacing: Theme.spaceSmall
                     function open() { if (patch.enabled) patch.click() }

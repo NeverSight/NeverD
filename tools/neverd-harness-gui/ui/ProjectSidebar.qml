@@ -73,6 +73,7 @@ Surface {
         required property string label
         required property int count
         required property bool expanded
+        required property color addInk
         required property string addHint
         required property string addName
         signal toggled()
@@ -103,7 +104,7 @@ Surface {
         ActionButton {
             objectName: group.addName
             clipGlyph: Theme.clipsGlyph(this, tree.contentItem)
-            glyphColor: Theme.quiet
+            glyphColor: group.addInk
             glyph: "plus"
             hint: group.addHint
             implicitWidth: 28
@@ -148,6 +149,7 @@ Surface {
             spacing: 1
             ActionButton {
                 implicitHeight: Theme.navigationHeight
+                objectName: "sidebarNewProject"
                 glyph: "folder_new"
                 glyphColor: Theme.folderInk
                 text: qsTr("New project")
@@ -156,6 +158,7 @@ Surface {
             }
             ActionButton {
                 implicitHeight: Theme.navigationHeight
+                objectName: "sidebarOpenProject"
                 glyph: "open"
                 glyphColor: Theme.folderInk
                 text: qsTr("Open project…")
@@ -217,11 +220,12 @@ Surface {
                         Layout.fillWidth: true
                         spacing: 1
                         SidebarRow {
+                            objectName: "project:" + projectNode.projectId
                             viewport: tree.contentItem
                             Layout.fillWidth: true
                             text: projectNode.modelData.name
-                            glyph: "folder"
-                            glyphColor: Theme.fileInk(projectNode.open ? "open" : "folder")
+                            glyph: projectNode.expanded ? "open" : "folder"
+                            glyphColor: projectNode.open ? Theme.folderInk : Theme.folderRowInk
                             hint: projectNode.modelData.name + "\n" + projectNode.modelData.directory
                                   + (projectNode.waiting ? "\n" + qsTr("Approval request pending") : "")
                             foldable: true
@@ -242,6 +246,7 @@ Surface {
                             label: qsTr("Analysis objects")
                             count: projectNode.modelData.objects.length
                             expanded: !sidebar.folded.includes(groupKey)
+                            addInk: Theme.chrome("IconFile")
                             addName: "addObject:" + projectNode.projectId
                             addHint: qsTr("Add analysis object…")
                             onToggled: sidebar.setExpanded(groupKey, !expanded)
@@ -260,6 +265,7 @@ Surface {
                                 viewport: tree.contentItem
                                 indent: 28
                                 glyph: Theme.fileGlyph(modelData.name)
+                                glyphColor: Theme.fileInk(glyph)
                                 text: modelData.name
                                 elideMode: Text.ElideMiddle
                                 hint: modelData.path
@@ -292,6 +298,7 @@ Surface {
                             label: qsTr("Conversations")
                             count: projectNode.sessions.length
                             expanded: !sidebar.folded.includes(groupKey)
+                            addInk: Theme.activityInk
                             addName: "newSession:" + projectNode.projectId
                             addHint: qsTr("New conversation")
                             onToggled: sidebar.setExpanded(groupKey, !expanded)
@@ -311,7 +318,8 @@ Surface {
                                 indent: 28
                                 readonly property bool unsent: !selected && !!modelData.hasDraft
                                 glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
-                                glyphColor: unsent && !modelData.pinned ? Theme.draftInk : Theme.quiet
+                                glyphColor: unsent && !modelData.pinned ? Theme.draftInk
+                                          : Theme.chatRowInk
                                 text: sidebar.sessionTitle(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
@@ -372,6 +380,7 @@ Surface {
             ActionButton {
                 text: qsTr("Workspace settings…")
                 glyph: "settings"
+                glyphColor: Theme.chrome("IconSettings")
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 implicitHeight: Theme.navigationHeight

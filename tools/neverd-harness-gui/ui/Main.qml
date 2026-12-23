@@ -156,10 +156,10 @@ ApplicationWindow {
         if (initialSidePanel) openSide(initialSidePanel, "")
     }
     readonly property bool editingFiles: !!editorHost.item?.visible
-    function beginEditing(path, location, git) {
+    function beginEditing(path, location, git, reason = Qt.ShortcutFocusReason) {
         if (!backend.activeProject.directory || editingFiles) return
         editorHost.active = true
-        editorHost.item.begin(path, location, git)
+        editorHost.item.begin(path, location, git, reason)
     }
     onClosing: close => {
         if (editingFiles) {
@@ -487,7 +487,7 @@ ApplicationWindow {
                             name: heading.pinned ? "pin" : "folder"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            color: Theme.activityInk
+                            color: heading.pinned ? Theme.activityInk : Theme.folderInk
                         }
                         Label {
                             id: projectLabel
@@ -585,15 +585,20 @@ ApplicationWindow {
                             hint: qsTr("Add analysis object…")
                             onClicked: objectFileDialog.open()
                         }
+                        // Only the two destinations echo the sidebar. Keep the
+                        // surrounding tools and window controls neutral.
                         TitleAction {
                             objectName: "projectFilesButton"
+                            glyphColor: Theme.folderRowInk
                             visible: !!backend.activeId
                             glyph: "folder"
                             hint: qsTr("Project files") + " · " + fileTreeKey.nativeText
                             onClicked: window.toggleFiles()
                         }
                         TitleAction {
+                            objectName: "sideChatButton"
                             glyph: "comment"
+                            glyphColor: Theme.chatRowInk
                             readonly property bool waiting: backend.analysisObjectApprovals.some(request =>
                                 request.projectId === backend.activeId && request.sessionId === backend.activeProject.sessionId && !!request.sideChatId)
                             hint: (waiting ? qsTr("Side chat · Approval request pending") : qsTr("Side chat"))
@@ -731,8 +736,9 @@ ApplicationWindow {
     SidePanel {
         id: details
         shortcutGuide: shortcuts
-        // Reparenting to the overlay on a resize can put the conversation
-        // rail above the modal editor. Leave its views and open state intact.
+        // A resize can reparent the rail after a popup has opened. Keep it
+        // below the popup and its dimmer regardless of insertion order.
+        z: floating ? -1 : 0
         visible: window.sideOpen && !window.editingFiles
         floating: window.width < 1100
         parent: window.width >= 1100 ? sideSlot : Overlay.overlay
@@ -765,7 +771,7 @@ ApplicationWindow {
         views: window.sideViews
         fileSearchHint: filePicker.placeholder + " · " + quickFiles.nativeText
         onSearchFilesRequested: filePicker.browse()
-        onEditorRequested: git => window.beginEditing(git ? "" : backend.previewPath, 1, git)
+        onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
         onEffortRequested: modelSettingsDialog.openEffort()
@@ -798,39 +804,50 @@ ApplicationWindow {
     }
 
     readonly property var backend: controller
+    // A destination has the same color in the project tree and the
+    // add-view menu. The selection owns the foreground in high contrast.
+    component WorkspaceMenuItem: ThemedMenuItem {
+        objectName: "projectAction-" + glyph
+        ink: Theme.workspaceInk(glyph)
+    }
+    component ViewMenuItem: WorkspaceMenuItem {
+        objectName: "sideView-" + glyph
+    }
     ThemedMenu {
         id: sessionMenu
+        objectName: "sessionContextMenu"
         property string projectId
         property string sessionId
         property string sessionTitle
         property bool busy
         property bool pinned
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "pinSession"
             glyph: "pin"
             text: sessionMenu.pinned ? qsTr("Unpin conversation") : qsTr("Pin conversation")
             onTriggered: backend.setSessionPinned(sessionMenu.projectId, sessionMenu.sessionId, !sessionMenu.pinned)
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "renameSession"
             glyph: "edit"
             text: qsTr("Rename conversation") + "…"
             onTriggered: nameDialog.begin(sessionMenu.projectId, sessionMenu.sessionId, "", sessionMenu.sessionTitle)
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             objectName: "exportSession"
             glyph: "file_produce"
             text: qsTr("Export conversation…")
             onTriggered: exportDialog.showFor(sessionMenu.projectId, sessionMenu.sessionId, "")
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             visible: sessionMenu.busy
             enabled: false
             glyph: "stop"
             text: qsTr("Stop the analysis first")
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "archive"
+            ink: Theme.draftInk
             text: qsTr("Archive conversation")
             enabled: !sessionMenu.busy
             onTriggered: {
@@ -840,7 +857,7 @@ ApplicationWindow {
                 }
             }
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "trash"
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
@@ -849,8 +866,9 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: contextMenu
-        ThemedMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
-        ThemedMenuItem {
+        objectName: "projectContextMenu"
+        WorkspaceMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
+        WorkspaceMenuItem {
             glyph: "open"
             text: qsTr("Relocate file…")
             visible: window.menuObject.length > 0
@@ -861,21 +879,22 @@ ApplicationWindow {
                 relocateFileDialog.open()
             }
         }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "code"
+            ink: Theme.chrome("IconView")
             text: qsTr("ARM/Thumb function modes…")
             visible: !!window.menuObject && backend.selectedObject.id === window.menuObject
                      && !!backend.selectedObject.canSetFunctionModes
             enabled: visible && !backend.reviewBusy
             onTriggered: functionModesDialog.show(backend.activeId, window.menuObject)
         }
-        ThemedMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
-        ThemedMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
-        ThemedMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
-        ThemedMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
-        ThemedMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
+        WorkspaceMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
+        WorkspaceMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
+        WorkspaceMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
+        WorkspaceMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
+        WorkspaceMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
         ThemedSeparator { visible: !window.menuObject }
-        ThemedMenuItem {
+        WorkspaceMenuItem {
             glyph: "close_small"
             text: qsTr("Remove project…")
             visible: !window.menuObject
@@ -884,24 +903,48 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: unavailableMenu
-        ThemedMenuItem { glyph: "refresh"; text: qsTr("Try opening again"); onTriggered: backend.openProject(window.removeDirectory) }
+        WorkspaceMenuItem { glyph: "refresh"; text: qsTr("Try opening again"); onTriggered: backend.openProject(window.removeDirectory) }
         ThemedSeparator {}
-        ThemedMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
+        WorkspaceMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
     }
     ThemedMenu {
         id: viewMenu
-        ThemedMenuItem {
+        ViewMenuItem {
             objectName: "openProjectFilesView"
             glyph: "folder"
             text: qsTr("Project files")
             onTriggered: window.openSide("files", "")
         }
-        ThemedMenuItem { glyph: "comment"; text: qsTr("Side chat"); onTriggered: window.openSide("chat", "") }
-        ThemedMenuItem { glyph: "sync"; text: qsTr("Analysis progress"); onTriggered: window.openSide("progress", backend.selectedObjectId) }
-        ThemedMenuItem { glyph: "outline"; text: qsTr("Research log"); onTriggered: window.openSide("research", "") }
-        ThemedMenuItem { glyph: "link"; text: qsTr("Function evidence"); onTriggered: window.openSide("evidence", backend.selectedObjectId) }
-        ThemedMenuItem { glyph: "review"; text: qsTr("Change review"); onTriggered: window.openSide("review", "") }
-        ThemedMenuItem { glyph: "bookmark"; text: qsTr("Object memory"); onTriggered: window.openSide("memory", backend.selectedObjectId) }
+        ViewMenuItem {
+            glyph: "comment"
+            text: qsTr("Side chat")
+            onTriggered: window.openSide("chat", "")
+        }
+        ViewMenuItem {
+            glyph: "sync"
+            text: qsTr("Analysis progress")
+            onTriggered: window.openSide("progress", backend.selectedObjectId)
+        }
+        ViewMenuItem {
+            glyph: "outline"
+            text: qsTr("Research log")
+            onTriggered: window.openSide("research", "")
+        }
+        ViewMenuItem {
+            glyph: "link"
+            text: qsTr("Function evidence")
+            onTriggered: window.openSide("evidence", backend.selectedObjectId)
+        }
+        ViewMenuItem {
+            glyph: "review"
+            text: qsTr("Change review")
+            onTriggered: window.openSide("review", "")
+        }
+        ViewMenuItem {
+            glyph: "bookmark"
+            text: qsTr("Object memory")
+            onTriggered: window.openSide("memory", backend.selectedObjectId)
+        }
     }
 
     PathDialog {
@@ -1012,18 +1055,31 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }
-            Label {
-                text: window.removeDirectory
-                textFormat: Text.PlainText
-                color: Theme.secondary
+            // Keep the location readable without floating a tooltip over
+            // the deletion choice. Only very long paths need to scroll.
+            ScrollPane {
+                objectName: "removeLocation"
                 Layout.fillWidth: true
-                // A path reads left to right; it still starts where the
-                // sentence above it does.
-                horizontalAlignment: Text.AlignLeft
-                elide: Text.ElideMiddle
+                Layout.preferredHeight: Math.min(contentHeight, 3 * Math.ceil(Theme.baseMetrics.height))
+                contentWidth: availableWidth
+                contentHeight: removePath.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                bar.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                onVisibleChanged: if (visible) scrollToStart()
+                Label {
+                    id: removePath
+                    width: parent.width
+                    text: window.removeDirectory
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    // Preserve path order while aligning with the prose.
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
+                }
             }
             CheckField {
                 id: removeRecords
+                objectName: "removeProjectRecords"
                 visible: window.removeHasRecords
                 text: qsTr("Also delete the Harness's records of this project (the .nd-harness folder)")
                 Layout.fillWidth: true
@@ -1055,6 +1111,8 @@ ApplicationWindow {
     Sheet {
         id: functionModesDialog
         glyph: "code"
+        height: Math.min(implicitHeight, parent.height - 48)
+        horizontalPadding: 0
         property string projectId
         property string objectId
         title: qsTr("ARM/Thumb function modes")
@@ -1207,8 +1265,8 @@ ApplicationWindow {
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
-        glyph: "file"
-        ink: Theme.resultInk
+        glyph: window.memoryRecordId ? "edit" : "plus"
+        ink: Theme.workspaceInk(glyph)
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
         contentItem: ColumnLayout {
             spacing: 12

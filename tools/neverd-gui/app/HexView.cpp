@@ -355,6 +355,9 @@ void HexView::paintEvent(QPaintEvent *) {
   const qreal asciiLeft = hexLeft + (BytesPerRow * 3 + 2) * charWidth_;
   const qint64 first = verticalScrollBar()->value();
   const auto Selected = selection();
+  const auto selectionText = theme.color(ColorRole::ListingSelectionText);
+  const auto selectionInk =
+      selectionText.alpha() ? selectionText : theme.color(ColorRole::HexByte);
   for (int i = 0; i <= visibleRows(); ++i) {
     const auto rowAddress = addressOfRow(first + i);
     if (!rowAddress)
@@ -364,11 +367,13 @@ void HexView::paintEvent(QPaintEvent *) {
       painter.fillRect(QRectF(::neverd::limits::gui_config::kHexViewMargin, y,
                               digits * charWidth_, lineHeight_),
                        theme.color(ColorRole::ListingSelection));
-    // A high contrast theme's selection takes a text color of its own.
-    const QColor selectionText = theme.color(ColorRole::ListingSelectionText);
-    painter.setPen(addressRow_ == rowAddress && selectionText.alpha() > 0
-                       ? selectionText
-                       : theme.color(ColorRole::HexAddress));
+    // Give the current row a stronger address, not a wash across every byte.
+    const bool here = current_ && *current_ >= *rowAddress &&
+                      *current_ - *rowAddress < BytesPerRow;
+    painter.setPen(
+        addressRow_ == rowAddress
+            ? selectionInk
+            : theme.color(here ? ColorRole::HexByte : ColorRole::HexAddress));
     painter.drawText(
         QPointF(::neverd::limits::gui_config::kHexViewMargin, y + ascent_),
         displayAddress(*rowAddress, digits));
@@ -395,10 +400,21 @@ void HexView::paintEvent(QPaintEvent *) {
                       : current ? ColorRole::HexCurrent
                                 : ColorRole::ListingSelection);
       const qreal x = hexLeft + (b * 3 + (b >= HexGroup ? 1 : 0)) * charWidth_;
-      painter.fillRect(
-          QRectF(x - charWidth_ / 4, y, charWidth_ * 2.5, lineHeight_), fill);
-      painter.fillRect(
-          QRectF(asciiLeft + b * charWidth_, y, charWidth_, lineHeight_), fill);
+      const QRectF byteCell(x - charWidth_ / 4, y, charWidth_ * 2.5,
+                            lineHeight_);
+      const QRectF textCell(asciiLeft + b * charWidth_, y, charWidth_,
+                            lineHeight_);
+      painter.fillRect(byteCell, fill);
+      painter.fillRect(textCell, fill);
+      // In high contrast and on patched bytes the endpoint shares the
+      // range fill. Only those cases need a second, non-color cue.
+      if (Selected && address == current_ &&
+          (patched || theme.highContrast())) {
+        painter.setPen(patched ? theme.color(ColorRole::HexByte)
+                               : theme.color(ColorRole::HexCurrentText));
+        painter.drawRect(byteCell.adjusted(0.5, 0.5, -0.5, -0.5));
+        painter.drawRect(textCell.adjusted(0.5, 0.5, -0.5, -0.5));
+      }
     }
     for (int b = 0; b < BytesPerRow; ++b) {
       const Address address = *rowAddress + b;
@@ -413,33 +429,28 @@ void HexView::paintEvent(QPaintEvent *) {
       const bool mapped = source && offset < source->mapped;
       const bool current =
           isCurrent(address) && !session_.hasBytePatch(address);
-      if (!source) {
-        painter.setPen(theme.color(ColorRole::HexUnmapped));
-        painter.drawText(QPointF(x, y + ascent_), QStringLiteral(".."));
-        continue;
-      }
+      const bool selected =
+          !current && isSelected(address) && !session_.hasBytePatch(address);
+      const auto ink = [&](ColorRole normal) {
+        return current    ? theme.color(ColorRole::HexCurrentText)
+               : selected ? selectionInk
+                          : theme.color(normal);
+      };
       if (!mapped) {
-        painter.setPen(theme.color(ColorRole::HexUnmapped));
-        painter.drawText(QPointF(x, y + ascent_), QStringLiteral("??"));
+        painter.setPen(ink(ColorRole::HexUnmapped));
+        painter.drawText(QPointF(x, y + ascent_),
+                         source ? QStringLiteral("??") : QStringLiteral(".."));
         continue;
       }
       const auto value = static_cast<unsigned char>(source->data.at(offset));
-      const bool selected = !current && isSelected(address) &&
-                            !session_.hasBytePatch(address) &&
-                            selectionText.alpha() > 0;
-      painter.setPen(current    ? theme.color(ColorRole::HexCurrentText)
-                     : selected ? selectionText
-                     : value    ? theme.color(ColorRole::HexByte)
-                                : theme.color(ColorRole::HexZero));
+      painter.setPen(ink(value ? ColorRole::HexByte : ColorRole::HexZero));
       if (session_.hasBytePatch(address))
         painter.drawLine(QPointF(x, y + lineHeight_ - 1),
                          QPointF(x + 2 * charWidth_, y + lineHeight_ - 1));
       painter.drawText(
           QPointF(x, y + ascent_),
           QStringLiteral("%1").arg(value, 2, 16, QLatin1Char('0')).toUpper());
-      painter.setPen(current    ? theme.color(ColorRole::HexCurrentText)
-                     : selected ? selectionText
-                                : theme.color(ColorRole::HexAscii));
+      painter.setPen(ink(ColorRole::HexAscii));
       if (!source->cells.isEmpty()) {
         // A character's continuation bytes show nothing of their own.
         if (const auto &cell = source->cells.at(offset); !cell.isEmpty())

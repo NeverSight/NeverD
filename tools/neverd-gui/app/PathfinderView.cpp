@@ -17,6 +17,7 @@
 #include "Session.h"
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
+#include "WorkbenchStyle.h"
 
 #include <QAction>
 #include <QApplication>
@@ -123,10 +124,9 @@ PathfinderView::PathfinderView(Session &session, const AddressSpace &space,
   auto *commandLayout = new FlowLayout(commands);
   const auto commandButton = [](QLayout *row, const char *iconName,
                                 const char *name) {
-    auto *button = new QToolButton(row->parentWidget());
+    auto *button =
+        makeRowTool(row->parentWidget(), icon(QString::fromLatin1(iconName)));
     button->setObjectName(QString::fromLatin1(name));
-    button->setIcon(icon(QString::fromLatin1(iconName)));
-    button->setAutoRaise(true);
     row->addWidget(button);
     return button;
   };
@@ -137,6 +137,7 @@ PathfinderView::PathfinderView(Session &session, const AddressSpace &space,
   auto *tools = new QWidget(commands);
   auto *toolLayout = new QHBoxLayout(tools);
   toolLayout->setContentsMargins(0, 0, 0, 0);
+  toolLayout->setSpacing(2);
   remove_ = commandButton(toolLayout, "function_delete", "pathfinderRemove");
   up_ = commandButton(toolLayout, "up", "pathfinderUp");
   down_ = commandButton(toolLayout, "down", "pathfinderDown");
