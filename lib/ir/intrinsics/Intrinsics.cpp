@@ -50,10 +50,14 @@ namespace {
 
 struct CNameTable {
   const char *names[kCount] = {};
+  size_t Duplicate = kCount;
 
   constexpr CNameTable() {
     auto C = [this](Intrinsic Id, const char *N) {
-      names[static_cast<size_t>(Id)] = N;
+      const auto Index = static_cast<size_t>(Id);
+      if (names[Index])
+        Duplicate = Index;
+      names[Index] = N;
     };
 #define NEVERD_X87_PORTABLE_HELPER(Role, Name, ...)                            \
   C(Intrinsic::PortableX87##Role, #Name);
@@ -90,6 +94,7 @@ struct CNameTable {
     C(Intrinsic::X86LinuxStackPointer, "neverd_x86_linux_stack_pointer");
     C(Intrinsic::X86LinuxStackCall, "neverd_x86_linux_stack_call");
     C(Intrinsic::X86LinuxVaStart, "neverd_x86_linux_va_start");
+    C(Intrinsic::X86LinuxEncls, "neverd_x86_linux_encls");
     C(Intrinsic::X86LinuxVaEnd, "neverd_x86_linux_va_end");
     C(Intrinsic::X86LinuxWarn, "neverd_x86_linux_warn");
     C(Intrinsic::X86LinuxJumpLabel, "neverd_x86_linux_jump_label");
@@ -112,6 +117,7 @@ struct CNameTable {
 };
 
 constexpr CNameTable kCNames;
+static_assert(kCNames.Duplicate == kCount, "duplicate intrinsic ID in C names");
 
 } // anonymous namespace
 
@@ -219,6 +225,7 @@ struct SideEffectTable {
     SIDEEFFECT(Intrinsic::X86LinuxStackPointer);
     SIDEEFFECT(Intrinsic::X86LinuxStackCall);
     SIDEEFFECT(Intrinsic::X86LinuxVaStart);
+    SIDEEFFECT(Intrinsic::X86LinuxEncls);
     SIDEEFFECT(Intrinsic::X86LinuxVaEnd);
     SIDEEFFECT(Intrinsic::X86LinuxWarn);
     SIDEEFFECT(Intrinsic::X86LinuxJumpLabel);

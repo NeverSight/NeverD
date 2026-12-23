@@ -12,6 +12,7 @@
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 
 #include "../abi/MedABIPassDetail.h"
+#include "../pass/MedEntryStackOffsets.h"
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
@@ -27,6 +28,7 @@
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/ir/med/MedCallTarget.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -1576,7 +1578,7 @@ void indexExceptionFrames(const BinaryImage &Image, X86LinuxCalls &Calls,
 void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   std::optional<va_t> ExceptionEntry;
   const Symbol *Return = nullptr, *Kernel = nullptr, *User = nullptr;
-  bool AmbiguousReturn = false, AmbiguousPage = false;
+  bool AmbiguousReturn = false, AmbiguousPage = false, AmbiguousThunk = false;
   llvm::SmallVector<const Symbol *, 32> Entries;
   using ABI = X86LinuxCalls::Paravirt::Contract;
   ParavirtIndex PV;
@@ -1663,6 +1665,13 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
       Calls.XenTrampoline = S.Addr;
       continue;
     }
+    if (S.IsFunc && S.Name == "__efi64_thunk" && !Image.IsRelocatable &&
+        S.Size && Image.isCodeRange(S.Addr, S.Size) &&
+        Image.BytePatchRanges.empty()) {
+      AmbiguousThunk |= Calls.EfiThunk && *Calls.EfiThunk != S.Addr;
+      Calls.EfiThunk = S.Addr;
+      continue;
+    }
     if (S.IsFunc && S.Name == "__efi_call" && !Image.IsRelocatable && S.Size &&
         Image.isCodeRange(S.Addr, S.Size) && Image.BytePatchRanges.empty()) {
       Calls.EfiCall = S.Addr;
@@ -1729,6 +1738,11 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
   }
   if (AmbiguousPage)
     Calls.HyperVPage.reset();
+  if (Calls.EfiThunk && Calls.EfiThunk == Calls.EfiCall) {
+    Calls.EfiCall.reset();
+    Calls.EfiThunk.reset();
+  } else if (AmbiguousThunk)
+    Calls.EfiThunk.reset();
   if (!AmbiguousReturn && Return && Kernel && User &&
       restoresExceptionFrame(Image, *Return, Kernel->Addr, User->Addr))
     Calls.ExceptionReturn = Return->Addr;
@@ -3609,14 +3623,27 @@ std::optional<X86LinuxCall>
 X86LinuxCalls::efiRuntimeCall(const BinaryImage &Image, const LowFunc &Func,
                               const LowBlock &Block, size_t Index,
                               size_t &Work) const {
-  const auto Bind = [](unsigned Words) {
+  const bool Mixed = Block.Ops[Index].Inputs[0].Offset == EfiThunk;
+  const auto Bind = [Mixed](unsigned Words) {
     // efi_stub_64.S reshuffles the SysV arguments to the firmware ABI.
     // Its unconditional shadow-space copies do not extend a short service.
     X86LinuxCall Call;
     constexpr uint64_t Inputs[] = {RDI, RSI, RDX, RCX, R8, R9};
+    const uint16_t Width = Mixed ? 4 : 8;
     for (auto Reg : llvm::ArrayRef(Inputs).take_front(1 + Words))
       Call.Arguments.Parameters.push_back(
-          {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+          {SourceABICarrierKind::IntegerRegister, Reg, 0, Width});
+    if (Mixed) {
+      // efi64_thunk appends one pointer to the caller's padding array.
+      // The three unconditional stack reads in efi_thunk_64.S are not
+      // three additional arguments. The pad itself is a native pointer.
+      if (1 + Words < std::size(Inputs))
+        Call.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::IntegerRegister, Inputs[1 + Words], 0, 8});
+      else
+        Call.Arguments.Parameters.push_back(
+            {SourceABICarrierKind::Stack, 0, 8, 8});
+    }
     Call.Result = RAX;
     Call.ResultBytes = 8;
     return Call;
@@ -3624,7 +3651,7 @@ X86LinuxCalls::efiRuntimeCall(const BinaryImage &Image, const LowFunc &Func,
   // drivers/acpi/prmt.c calls a PRM handler, not an entry in efi.runtime.
   // Its arguments are the parameter buffer and context. Require both
   // pointer loads from the same handler and the stack context setup.
-  if (Func.Name == "acpi_platformrt_space_handler" &&
+  if (!Mixed && Func.Name == "acpi_platformrt_space_handler" &&
       helperName(Image, Func.Entry) == Func.Name) {
     auto Ops = llvm::ArrayRef(Block.Ops).take_front(Index);
     const auto SP = NdVar::reg(RSP, 8);
@@ -3670,6 +3697,42 @@ X86LinuxCalls::efiRuntimeCall(const BinaryImage &Image, const LowFunc &Func,
     return std::nullopt;
   }
   CallbackPath Service{NdVar::reg(RDI, 8), {}};
+  if (Mixed) {
+    // The table base is a native pointer, but mixed_mode.func is u32.
+    // Peel just that final field load. A partial register write, a call
+    // or an implicit clobber cannot establish the service selector.
+    while (Index && Work) {
+      --Work;
+      const auto &Op = Block.Ops[--Index];
+      if (Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::CALL ||
+          Op.Opcode == NdOp::INDIR_CALL)
+        return std::nullopt;
+      if (!Op.Output.isReg() || Op.Output.Offset < RDI ||
+          Op.Output.Offset >= RDI + 8)
+        continue;
+      if (Index < 4 || Work < 4 || Op.Opcode != NdOp::INT_ZEXT ||
+          Op.Output != Service.Value || Op.NumInputs != 1 ||
+          Op.Inputs[0] != NdVar::reg(RDI, 4))
+        return std::nullopt;
+      const auto &Copy = Block.Ops[Index - 1];
+      const auto &Load = Block.Ops[Index - 2];
+      if (Copy.Addr != Op.Addr || Copy.Opcode != NdOp::COPY ||
+          Copy.Output != Op.Inputs[0] || Copy.NumInputs != 1 ||
+          Load.Addr != Op.Addr || Load.Opcode != NdOp::LOAD ||
+          Load.Output != Copy.Inputs[0] || Load.Output.Size != 4)
+        return std::nullopt;
+      const auto Field =
+          memberAddress(llvm::ArrayRef(Block.Ops).take_front(Index - 1));
+      if (!Field || !Field->Offset)
+        return std::nullopt;
+      Service = {Field->Base, {Field->Offset}};
+      Index -= 4;
+      Work -= 4;
+      break;
+    }
+    if (Service.Offsets.empty())
+      return std::nullopt;
+  }
   if (!traceBlock(Image, *this, Func, Block, Index, Service, Work,
                   /*GlobalRoot=*/true) ||
       !Service.Value.isConst() || Service.Offsets.size() != 1)
@@ -3685,9 +3748,15 @@ X86LinuxCalls::efiRuntimeCall(const BinaryImage &Image, const LowFunc &Func,
   constexpr unsigned Header = 24;
   constexpr uint8_t Payload[] = {2, 1, 3, 2, 4, 0, 5, 3, 5, 1, 4, 3, 4, 4};
   const unsigned Offset = Service.Offsets.front();
-  if (Offset < Header || Offset % 8)
+  const unsigned Stride = Mixed ? 4 : 8;
+  if (Offset < Header || Offset % Stride)
     return std::nullopt;
-  const unsigned Slot = (Offset - Header) / 8;
+  const unsigned Slot = (Offset - Header) / Stride;
+  // Only services with a word-for-word mixed-mode wrapper in efi_64.c.
+  // Do not infer the packing of other firmware calls from the native ABI.
+  if (Mixed && Slot != 4 && Slot != 6 && Slot != 7 && Slot != 8 && Slot != 10 &&
+      Slot != 13)
+    return std::nullopt;
   if (Slot >= std::size(Payload) || !Payload[Slot])
     return std::nullopt;
   return Bind(Payload[Slot]);
@@ -5096,6 +5165,125 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
       Second->Load->SourceObservedLoad = true;
     }
   }
+}
+
+// savesegment() defines a 16-bit selector. GCC may spill a 32-bit view of
+// that scratch GPR and reload it across the mixed-mode call. Project only
+// the dead padding of that spill, never the architectural MOV or the call.
+bool X86LinuxCalls::foldEfiSelectorSpill(MedFunc &Func) const {
+  if (Func.SkippedSSA || Func.AnalystStackFrame || !EfiThunk)
+    return false;
+  const auto Segment = [](const MedOp &Op, Intrinsic Id) {
+    return Op.Opcode == NdOp::INTRINSIC && hasValidMedIntrinsicId(Op) &&
+           Op.Inputs[0].ConstVal == unsigned(Id) && Op.NumInputs >= 2 &&
+           Op.Inputs[1].isConst();
+  };
+  MedOp *Merge = nullptr, *Save = nullptr, *Reload = nullptr;
+  MedEntryStackOffsets Offsets(Func, Arch::X64, BinaryFormat::ELF);
+  std::optional<int64_t> Slot;
+  size_t Count = 0;
+  for (auto &B : Func.Blocks) {
+    if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty())
+      return false;
+    Count += B.Ops.size() + B.Phis.size();
+    const MedOp *Read = nullptr;
+    bool Called = false, Restored = false;
+    for (size_t I = 0; I < B.Ops.size(); ++I) {
+      auto &Op = B.Ops[I];
+      if (Op.Dead)
+        continue;
+      if (Segment(Op, Intrinsic::ReadSegment)) {
+        if (!Save && (Op.Inputs[1].ConstVal == 0 || Op.Inputs[1].ConstVal == 3))
+          Read = &Op;
+      } else if (Read && !Save && Op.Opcode == NdOp::STORE && I >= 2 &&
+                 Op.NumInputs == 2 && Op.Inputs[1].Size == 4) {
+        auto &M = B.Ops[I - 1];
+        if (M.Opcode != NdOp::CONCAT || M.NumInputs != 2 ||
+            M.Output.Kind != MedVar::Temp || M.Output != Op.Inputs[1] ||
+            M.Inputs[1].Size != 2 || M.Inputs[1] != Read->Output)
+          continue;
+        // Do not alter a known high half, even when only the selector
+        // is needed. Require an actual caller-clobbered register slice.
+        const auto &Hi = B.Ops[I - 2];
+        if (Hi.Opcode != NdOp::SUBBYTES || Hi.NumInputs != 2 ||
+            Hi.Output != M.Inputs[0] || !immediate(Hi.Inputs[1], 2) ||
+            Hi.Inputs[0].Kind != MedVar::Reg || Hi.Inputs[0].Size != 4 ||
+            !llvm::any_of(Func.CallClobbers, [&](const MedCallClobber &C) {
+              return C.Value == Hi.Inputs[0] && !C.PreservedPrefixSize;
+            }))
+          continue;
+        Slot = Offsets.query(Op.Inputs[0]);
+        if (!Slot || !isSourcePrivateFrameAccess(Func, Arch::X64,
+                                                 BinaryFormat::ELF, *Slot, 4))
+          return false;
+        Merge = &M;
+        Save = &Op;
+      } else if (Read && Save && !Restored &&
+                 (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)) {
+        if (Called || Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+            !Op.Inputs[0].isConst() || Op.Inputs[0].ConstVal != EfiThunk ||
+            !Op.IntegerCallSignature)
+          return false;
+        Called = true;
+      } else if (Called && !Reload && Op.Opcode == NdOp::LOAD &&
+                 Op.Output.Size == 4 && Offsets.query(Op.Inputs[0]) == Slot) {
+        Reload = &Op;
+      } else if (Called && Reload && Segment(Op, Intrinsic::WriteSegment) &&
+                 Op.Inputs[1].ConstVal == Read->Inputs[1].ConstVal)
+        Restored = true;
+    }
+    if (Read && Save && !Restored)
+      return false;
+  }
+  if (!Reload)
+    return false;
+
+  // The save must be the only consumer of this merge. Reject overlapping
+  // memory operations, address-taken copies and wider reload consumers.
+  auto Escapes = [&](const MedVar &V) {
+    if (V == Merge->Output)
+      return true;
+    if (V.isConst() || V.Size != 8)
+      return false;
+    const auto At = Offsets.query(V);
+    return At && *At >= *Slot && *At < *Slot + 4;
+  };
+  for (const auto &Call : Func.CallInfos)
+    if (llvm::any_of(Call.Args, Escapes))
+      return false;
+  for (const auto &B : Func.Blocks) {
+    for (const auto &Phi : B.Phis)
+      for (const auto &Arg : Phi.Args)
+        if (Escapes(Arg.second))
+          return false;
+    for (const auto &Op : B.Ops) {
+      const bool Memory = Op.Opcode == NdOp::LOAD || Op.Opcode == NdOp::STORE;
+      if (Memory) {
+        if (&Op == Save || &Op == Reload) {
+          if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+              Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+            return false;
+          continue;
+        }
+        const auto At = Offsets.query(Op.Inputs[0]);
+        const auto Bytes =
+            Op.Opcode == NdOp::LOAD ? Op.Output.Size : Op.Inputs[1].Size;
+        if (At && *At < *Slot + 4 && *At > *Slot - Bytes)
+          return false;
+      }
+      for (unsigned J = Memory; J < Op.NumInputs; ++J)
+        if (Escapes(Op.Inputs[J]))
+          return false;
+    }
+  }
+  MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
+  settleByteDemand(Func, Demand, Count);
+  if (Demand.bytesRead(Reload->Output) != medBytesOf(Merge->Inputs[1]))
+    return false;
+  Merge->Opcode = NdOp::INT_ZEXT;
+  Merge->Inputs[0] = Merge->Inputs[1];
+  Merge->NumInputs = 1;
+  return true;
 }
 
 void foldX86LinuxUnreadMerges(MedFunc &Func, Arch TheArch) {

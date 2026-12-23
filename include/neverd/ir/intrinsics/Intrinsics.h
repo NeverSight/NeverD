@@ -636,6 +636,10 @@ enum class Intrinsic : uint16_t {
   // function; whether it reaches the caller again is unknown.
   X86ReturnTransfer = 18122,
 
+  // ENCLS with a linked EX_TYPE_FAULT_SGX continuation. The handler
+  // supplies AX, independently of the success-only leaf flag result.
+  X86LinuxEncls = 18153,
+
   _Count = 21000
 };
 

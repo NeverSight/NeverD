@@ -2365,6 +2365,7 @@ MedFunc LowToMedConverter::convertFunction(
   size_t CallTargetWork = limits::ir::kSourceFrameAnalysisRemaining;
   size_t CallbackWork = limits::ir::kConstantRegisterCallOperations;
   X86LinuxCalls::UnchangedGPRs CallbackTransit;
+  bool HasMixedEfiCall = false;
 
   const auto CachedImports =
       Image && Image->Arch == TheArch && Image->abiFormat() == Fmt &&
@@ -3372,10 +3373,19 @@ MedFunc LowToMedConverter::convertFunction(
             const bool SourceSite = SourceReturnProjectionEnabled &&
                                     (!SourceEntryTypeHints ||
                                      !SourceEntryTypeHints->contains(Target));
-            if (!TailCall && SourceSite && Target == LinuxCalls->EfiCall) {
+            if (!TailCall && SourceSite &&
+                (Target == LinuxCalls->EfiCall ||
+                 Target == LinuxCalls->EfiThunk)) {
               if (auto ABI = LinuxCalls->efiRuntimeCall(
-                      *Image, Low, LB, LowOpIndex, CallTargetWork))
+                      *Image, Low, LB, LowOpIndex, CallTargetWork)) {
                 BindKernel(*ABI);
+                if (Target == LinuxCalls->EfiThunk) {
+                  // Only the u32 service is fixed. The native pad pointer
+                  // can occupy the same slot as another service's u32.
+                  MOp.CalleeVariadicRegisterFrom = 1;
+                  HasMixedEfiCall = true;
+                }
+              }
             } else if (auto ABI = LinuxCalls->siteCall(Func, MB, MOp, Selector,
                                                        SourceSite))
               BindKernel(*ABI);
@@ -4535,6 +4545,10 @@ MedFunc LowToMedConverter::convertFunction(
         bindLinkedFieldCopies(Func, *Image);
       if (!Func.SkippedSSA)
         bindLinkedCursors(Func, *Image, [this] { return allocVarId(); });
+      if (HasMixedEfiCall && LinuxCalls->foldEfiSelectorSpill(Func)) {
+        runDce(Func);
+        debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
+      }
       markX86LinuxObservedLoads(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)

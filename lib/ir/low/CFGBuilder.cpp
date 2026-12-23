@@ -64,6 +64,7 @@
 
 #include <algorithm>
 #include <capstone/arm.h>
+#include <capstone/x86.h>
 #include <cassert>
 #include <compare>
 #include <cstring>
@@ -3039,7 +3040,10 @@ void CFGBuilder::explore(const BinaryImage &Img, Decoder &Dec, va_t Addr,
       if (Img.X86LinuxSites) {
         if (!X86Labels.empty())
           liftX86LinuxJumpLabel(Img, X86Labels, Cur, Rec.Size, Rec.Ops);
-        liftX86LinuxXstateFixup(Img, Cur, Rec.Size, Rec.Ops);
+        if (DI.Id == X86_INS_ENCLS)
+          liftX86LinuxEnclsFixup(Img, Cur, Rec.Size, Rec.Ops);
+        else
+          liftX86LinuxXstateFixup(Img, Cur, Rec.Size, Rec.Ops);
       }
       classifyInsn(Rec);
       foldXtensaLiteralRead(Img, Rec);

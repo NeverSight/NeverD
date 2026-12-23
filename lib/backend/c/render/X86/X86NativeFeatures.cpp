@@ -176,7 +176,8 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &E) {
     if (!E)
       return;
-    HasSite |= E->IntrinsicId == Intrinsic::X86LinuxWarn ||
+    HasSite |= E->IntrinsicId == Intrinsic::X86LinuxEncls ||
+               E->IntrinsicId == Intrinsic::X86LinuxWarn ||
                E->IntrinsicId == Intrinsic::X86LinuxJumpLabel;
     Atomic |= isX86AtomicIntrinsic(E->IntrinsicId);
     NativeCall |= E->IntrinsicId == Intrinsic::X64CallRCX;
@@ -191,7 +192,8 @@ std::string x86NativeFunctionPreamble(const HighFunc &Function,
       FourSource = true;
       Required.insert("avx512f");
     }
-    Sgx |= isX86SgxIntrinsic(E->IntrinsicId);
+    Sgx |= isX86SgxIntrinsic(E->IntrinsicId) &&
+           E->IntrinsicId != Intrinsic::X86LinuxEncls;
     if (E->IntrinsicId == Intrinsic::X86SgxTransferAtContext) {
       Required.insert("sgx");
       Required.insert("xsave");
@@ -297,7 +299,8 @@ std::string x86NativeFunctionPreamble(const llvm::Function &Function,
         if (Call->cannotDuplicate() &&
             Call->hasFnAttr(llvm::Attribute::NoMerge))
           HasSite |= Text.contains(".pushsection __jump_table,") ||
-                     Text.contains(".pushsection __bug_table,");
+                     Text.contains(".pushsection __bug_table,") ||
+                     Text.contains(".pushsection __ex_table,");
         Sgx |= Mnemonic == "encls" || Mnemonic == "enclv";
         if (Text.starts_with("# saveprevssp\n"))
           Required.insert("shstk");

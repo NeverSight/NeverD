@@ -81,6 +81,8 @@ struct X86LinuxCalls {
                  const LowBlock &Block, size_t Index, const NdVar &Target,
                  std::optional<va_t> Slot, size_t &Work) const;
   std::optional<va_t> EfiCall;
+  std::optional<va_t> EfiThunk;
+  bool foldEfiSelectorSpill(MedFunc &Func) const;
   std::optional<X86LinuxCall> efiRuntimeCall(const BinaryImage &Image,
                                              const LowFunc &Func,
                                              const LowBlock &Block,

@@ -20,7 +20,8 @@
 
 namespace neverd {
 inline std::string x86SgxNativeName(Intrinsic Id, Arch A) {
-  if (!isX86SgxIntrinsic(Id) || (A != Arch::X86 && A != Arch::X64))
+  if (!isX86SgxIntrinsic(Id) || Id == Intrinsic::X86LinuxEncls ||
+      (A != Arch::X86 && A != Arch::X64))
     return {};
   return std::string(Id == Intrinsic::X86Encls ? "llvm.x86.encls"
                                                : "llvm.x86.enclv") +

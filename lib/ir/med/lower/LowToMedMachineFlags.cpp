@@ -106,38 +106,49 @@ struct ValueGraph {
     return It->second.front();
   }
 
+  // An entry flag can have an explicit v0 = COPY v0. That is an
+  // incoming value, not a computed bit or a loop through a PHI.
+  bool nativeRoot(const MedVar &V) const {
+    if (V.Kind == MedVar::Unspecified || MachineFlags.contains(keyOf(V)))
+      return true;
+    if (V.SSAVer != 0 || (V.Kind != MedVar::Flag && V.Kind != MedVar::Reg))
+      return false;
+    if (const auto *Op = def(V))
+      return Op->Opcode == NdOp::COPY && Op->NumInputs == 1 &&
+             Op->Inputs[0] == V;
+    return !PhiDefs.contains(keyOf(V));
+  }
+
   /// True when the machine holds flag value \p V: no modelled instruction
   /// defined it since its root was entered (the incoming version, or copies
   /// of it), an unmodelled effect left it unspecified, or every path brings
   /// one of those.  ARM's GE flags lie outside its flag range, as registers.
   bool machineHolds(const MedVar &V, std::set<ValueKey> &Seen,
-                    bool *HasCallInput) const {
-    if (V.Kind == MedVar::Unspecified)
+                    bool *HasNativeInput) const {
+    if (nativeRoot(V)) {
+      if (HasNativeInput)
+        *HasNativeInput = true;
       return true;
+    }
     if (V.Kind != MedVar::Flag && V.Kind != MedVar::Reg)
       return false;
     if (!Seen.insert(keyOf(V)).second)
       return true;
     if (const MedOp *Op = def(V))
       return Op->Opcode == NdOp::COPY && Op->NumInputs == 1 &&
-             machineHolds(Op->Inputs[0], Seen, HasCallInput);
+             machineHolds(Op->Inputs[0], Seen, HasNativeInput);
     if (auto It = PhiDefs.find(keyOf(V)); It != PhiDefs.end()) {
       bool All = true;
       for (const auto &Arg : It->second->Args) {
-        All &= machineHolds(Arg.second, Seen, HasCallInput);
+        All &= machineHolds(Arg.second, Seen, HasNativeInput);
         // A mixed PUSHF also needs to know whether a later arm comes
-        // from a call. Do not build shadow PHIs for ordinary flag joins.
-        if (!All && (!HasCallInput || *HasCallInput))
+        // from a native source, even without a preceding call.
+        if (!All && (!HasNativeInput || *HasNativeInput))
           return false;
       }
       return All;
     }
-    if (MachineFlags.contains(keyOf(V))) {
-      if (HasCallInput)
-        *HasCallInput = true;
-      return true;
-    }
-    return V.SSAVer == 0;
+    return false;
   }
 
   /// True when flag value \p V is zero on every path.
@@ -270,7 +281,7 @@ struct StatusJoins {
     const auto Zero = MedVar::makeConst(0, 1);
     if (V.isConst())
       return {V, Zero};
-    if (V.Kind == MedVar::Unspecified || Graph.MachineFlags.contains(keyOf(V)))
+    if (Graph.nativeRoot(V))
       return {Zero, MedVar::makeConst(1, 1)};
     if (V.Kind != MedVar::Flag)
       return {V, Zero};
@@ -280,10 +291,7 @@ struct StatusJoins {
       return {V, Zero};
     }
     const auto It = Graph.PhiDefs.find(keyOf(V));
-    if (It == Graph.PhiDefs.end())
-      return V.SSAVer == 0 ? Bits{Zero, MedVar::makeConst(1, 1)}
-                           : Bits{V, Zero};
-    if (It->second->ExceptionalEntry)
+    if (It == Graph.PhiDefs.end() || It->second->ExceptionalEntry)
       return {V, Zero};
     // Install the two definitions before descending through a backedge.
     auto [Pos, New] = Joins.try_emplace(keyOf(V));
@@ -410,18 +418,16 @@ void foldMachineFlagsIntoStatusImages(MedFunc &Func, int &NextVarId) {
         continue;
       std::set<ValueKey> Seen;
       bool FromMachine;
-      bool HasCallInput = false;
+      bool HasNativeInput = false;
       if (Register && Term.Flag.RegOff == Status.ClearFlag)
         // C keeps DF clear outside its own string operations, as the
         // machine does whenever the modelled DF is zero.
         FromMachine = Graph.isZero(Term.Flag, Seen);
       else
         FromMachine = Graph.machineHolds(
-            Term.Flag, Seen,
-            Status.ClearFlag && !Graph.MachineFlags.empty() ? &HasCallInput
-                                                            : nullptr);
+            Term.Flag, Seen, Status.ClearFlag ? &HasNativeInput : nullptr);
       if (!FromMachine) {
-        if (HasCallInput)
+        if (HasNativeInput)
           Mixed.merge(Term, Machine, Bit);
         continue;
       }

@@ -2582,6 +2582,9 @@ void recoverCallAbi(
       if (hasBoundIntegerCallArguments(Op)) {
         // This operand list was bound to an explicit machine signature
         // before SSA, not inferred from the caller's register setup.
+        // A complete list at this occurrence need not be a fixed prototype
+        // at every other call to the same entry.
+        CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
         CI.ArgumentsFromPrototype = true;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.IntegerRegisterArgCount = 0;

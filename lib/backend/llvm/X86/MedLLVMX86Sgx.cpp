@@ -33,8 +33,9 @@ llvm::Value *MedLLVMEmitter::emitX86Sgx(const MedOp &Op, Intrinsic Id,
                             ? B.CreatePtrToInt(V, Word)
                             : B.CreateZExtOrTrunc(V, Word));
   }
-  const auto NativeID =
-      llvm::Intrinsic::lookupIntrinsicID(x86SgxNativeName(Id, TargetArch));
+  const auto Name = x86SgxNativeName(Id, TargetArch);
+  const auto NativeID = Name.empty() ? llvm::Intrinsic::not_intrinsic
+                                     : llvm::Intrinsic::lookupIntrinsicID(Name);
   if (NativeID) {
     auto *Function = B.GetInsertBlock()->getParent();
     auto Features =
@@ -58,6 +59,10 @@ llvm::Value *MedLLVMEmitter::emitX86Sgx(const MedOp &Op, Intrinsic Id,
       Result, std::vector<llvm::Type *>(Arguments.size(), Word), false);
   auto *Asm = llvm::InlineAsm::get(Signature, P->Text, P->Constraints, true);
   auto *Call = B.CreateCall(Asm, Arguments);
+  if (P->LinuxFixup) {
+    Call->addFnAttr(llvm::Attribute::NoDuplicate);
+    Call->addFnAttr(llvm::Attribute::NoMerge);
+  }
   PendingIntrinsicCount = X86SgxAuxiliaryOutputs;
   for (unsigned I = 0; I < X86SgxAuxiliaryOutputs; ++I)
     PendingIntrinsicOutputs[I] = B.CreateExtractValue(Call, I + 1);
