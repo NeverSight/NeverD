@@ -7344,6 +7344,99 @@ the other 40 pairs saved 5,565. Nine previously correct replies and
 11 strict passes regressed on individual pairs. Lookups gained five
 but lost seven. No default change or claim of a speedup.
 
+### Locating answers by fragment ID
+
+`--locator-read-study` is an opt-in, **billable** comparison against the
+same serial reader without verification. It adds `readLocator` to the
+[quotation experiment](#extracting-a-candidate-before-local-proof).
+It changes neither regular Auto nor the GUI, manual effort, the main
+answer format or earlier experiments.
+
+* **Locate, don't transcribe.** A complete ordered read chain and an
+  unresolved multi-clause answer are prerequisites. Number the original
+  clauses starting at 1. The same authorized model gets just the question,
+  the numbered fragments and, for a lookup, the two field names from the
+  query. The draft itself may quote file contents. No files, tools, prior
+  conversation, answer key or local nomination are added. This private
+  request shares the effort classifier's single slot, the 2,048 UTF-16
+  unit question-plus-draft limit, 128 output tokens and eight seconds.
+* **Resolve addresses locally.** The reader replies with one integer for
+  a complete conclusion, a pair `[sourceID,targetID]` for a lookup, or
+  `?`. It never supplies the key, value or correctness decision. The
+  endpoints refer to whole statements, not character offsets. For
+  `I checked. destination=B, origin=A.`, both roles are in fragment 2:
+  `[2,2]`. For `I checked. origin=A. Its destination is B.`, use `[2,3]`.
+  The source must be the explicit topic immediately before its property
+  or part of the same claim. No reverse or nonadjacent joins. An echo
+  cannot bind a role; where identifiers overlap, require both field roles.
+* **Prove before rechecking.** Parse the selected statement(s) locally,
+  require the whole literal in the target and apply the original evidence
+  checks to the entire draft. Selecting one statement cannot suppress
+  a competing assertion, invalid row, score or incomplete multiset. A
+  malformed address, unsupported claim, abstention, incomplete reader
+  receipt or match leaves the original answer alone. Only a proven
+  conflict permits one tool-free recheck with the original effort and
+  input, without the rejected answer or a hint. The exact answer and
+  full read chain still count separately. Neither agreement nor an
+  extracted value earns credit.
+
+`extraction` distinguishes invalid receipts, declines, malformed replies,
+out-of-range indices, unbound roles or values, insufficient proof and
+verified claims. These are categories, not stored quotations. Both the
+locator and any recheck count toward elapsed time and provider usage.
+
+With a configured Morph Responses profile and a **new** receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --locator-read-study --paired-rounds 4 \
+  --samples locator-read.jsonl
+```
+
+**Offline calibration.** The preceding 11 malformed lookup selections
+came from five inputs; four began with overlapping roles. The old
+records did not contain either reply. Scripted probes on those inputs
+covered same-fragment and adjacent bindings, reversed and stale IDs,
+competing values, successful correction and repeated error. This is not
+a replay of the lost wording. With correct scripted replies the two
+arms and unmodified serial reader sent identical requests: 86 per arm
+on the old file panel and 94 on the new full panel.
+
+**Four rounds: leave off.** The Release run used `morph-dsv41flash-1214`
+on Responses and a single frozen executable for both arms. Each arm
+repeated the same 32 fresh turns four times in balanced order (24 file
+turns including four follow-ups and eight direct lookups, plus eight text
+controls). These are 128 paired observations, not 128 different questions.
+The run started on dev `725cd1a238` with the change at `1c0b06de4e`.
+The later dev continuation split was integrated and checked offline,
+not by repeating paid turns.
+
+| Serial → locator | Pairs | Visible correct | Strict passes | P90 seconds | Input + output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All attempts | 128 | 95 → 97 | 89 → 91 | 7.976 → 7.746 | not comparable |
+| Comparable pairs | 125 | 94 → 97 | 88 → 91 | 7.487 → 7.682 | 320,671 → 325,408 |
+| Comparable files | 95 | 65 → 67 | 59 → 61 | 5.958 → 6.448 | 278,335 → 285,094 |
+| Direct lookups | 32 | 16 → 18 | 16 → 18 | 5.054 → 5.444 | 83,074 → 86,668 |
+| Overlapping domains | 20 | 5 → 8 | 5 → 8 | 4.550 → 5.835 | 50,026 → 53,082 |
+
+Every slot ran once. One baseline file turn lacked a complete receipt.
+Three text controls used recovery instead of the required single answer
+request. All four retain their observed time and visible score, without
+strict credit or a substituted price. They affect three pairs, excluded
+on **both** sides for like-for-like comparison. P90 fell 2.88% over
+all attempts but rose 2.60% over the comparable pairs. Comparable token
+use rose 1.48%. File P90 rose in every round.
+
+All 14 lookup replies to the locator were syntactically readable. One
+index was out of range; 13 failed to bind the directed claim locally.
+Across all 21 locator calls, 18 could not be bound, two failed the
+whole-draft proof and one was out of range. No live recheck occurred.
+The locator used 5,735 tokens and 11.203 seconds in total, already
+included in the measurements. There were nine lost visible successes
+and ten lost strict passes in comparable pairs. There is no evidence
+that locating claims caused the small net accuracy gain. The older
+11 malformed selections came from a different panel.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
