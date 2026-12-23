@@ -246,6 +246,11 @@ void configureOptions(QCommandLineParser &parser) {
        HarnessServer::tr("Token budget across all attempts (0: no limit)."),
        "count", QString::number(kDefaultExpertTokens)});
   parser.addOption(
+      {"repair-reserve-tokens",
+       HarnessServer::tr("Hold back part of each batch item's --expert-tokens "
+                         "until a checked proposal or its replay fails."),
+       "count", "0"});
+  parser.addOption(
       {"check-timeout-ms",
        HarnessServer::tr("Timeout for each script invocation in milliseconds."),
        "ms", QString::number(plugin::limits::kDefaultActionTimeoutMs)});
@@ -276,12 +281,15 @@ int run(const QString &home, QCommandLineParser &parser) {
   const bool batch = parser.isSet("batch");
   QVariantMap assignment;
   if (direct || batch) {
-    bool attemptsOk, timeoutOk, tokensOk;
+    bool attemptsOk, timeoutOk, tokensOk, reserveOk;
     const int attempts = parser.value("attempts").toInt(&attemptsOk);
     const int timeout = parser.value("check-timeout-ms").toInt(&timeoutOk);
     const auto tokens = parser.value("expert-tokens").toLongLong(&tokensOk);
+    const auto reserve =
+        parser.value("repair-reserve-tokens").toLongLong(&reserveOk);
     if (!attemptsOk || !timeoutOk || !tokensOk || attempts < 0 ||
-        timeout <= 0 || tokens < 0)
+        timeout <= 0 || tokens < 0 || !reserveOk || reserve < 0 ||
+        (reserve && reserve >= tokens))
       parser.showHelp(2);
     assignment = {{"taskName", parser.value("expert")},
                   {"task", parser.value("prompt")},
@@ -290,6 +298,8 @@ int run(const QString &home, QCommandLineParser &parser) {
                   {"attempts", attempts},
                   {"timeoutMs", timeout},
                   {"tokenBudget", tokens}};
+    if (reserve)
+      assignment["repairReserveTokens"] = reserve;
   }
   const auto project = parser.value("project");
   const auto object = parser.value("object");
@@ -476,6 +486,10 @@ int main(int argc, char **argv) {
   const auto commands = parser.positionalArguments();
   const bool direct = parser.isSet("expert");
   const bool batch = parser.isSet("batch");
+  if (parser.isSet("repair-reserve-tokens") &&
+      (!batch || !parser.isSet("expert-tokens") ||
+       parser.isSet("rollback-release")))
+    parser.showHelp(2);
   if (parser.isSet("rollback-release") &&
       (!batch || parser.value("rollback-release").isEmpty() ||
        parser.isSet("attempts") || parser.isSet("expert-tokens") ||

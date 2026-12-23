@@ -17145,6 +17145,22 @@ of the right width, the expected memory effects and agreement with the
 original machine code **and** an independent answer. The receipt counts
 22 single-entry programs, 44 listings and 1,408 execution pairs.
 
+The [numeric kernel batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-numeric-kernels-again-on-replay)
+requires 640 ordinary pairs and 256 additional pairs from the same
+unmodified output tree. The second check exercises logarithms, including
+positive infinity and quiet NaN payloads. Compare the original and rebuilt
+return bits, not the host math library's approximation. In particular,
+testing the exponent in an integer register is not evidence that the
+exponent is the return value. The native `FastFloat` cases also check
+the opposite: reading the register for an unrelated computation does
+not justify ignoring an integer result.
+
+For saturating casts the generated C compares against the exact power of
+two just beyond the integer range. Converting the upper integer bound
+to double can round it out of range; a long double comparison can bring
+in quad-precision helpers on AArch64. The acceptance test compiles and
+runs the actual prelude at the signed and unsigned width boundaries.
+
 ```sh
 build-release/bin/neverd fast-decompile image -o image.c
 tools/neverd-bench/fast_text_check.py image image.c

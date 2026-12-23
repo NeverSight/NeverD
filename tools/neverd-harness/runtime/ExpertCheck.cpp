@@ -174,14 +174,19 @@ QJsonObject ExpertCheck::description() const {
     result["batch_id"] = BatchId;
     result["batch_scope"] = BatchScope;
     result["last_failure"] = InitialFailure;
+    if (RepairReserve)
+      result["repair_reserve_tokens"] = RepairReserve;
   }
   return result;
 }
 
 QJsonObject ExpertCheck::readCandidate() const {
-  return {{"target", Target},
-          {"content", QString::fromUtf8(Candidate)},
-          {"sha256", QString::fromLatin1(digest(Candidate))}};
+  QJsonObject result{{"target", Target},
+                     {"content", QString::fromUtf8(Candidate)},
+                     {"sha256", QString::fromLatin1(digest(Candidate))}};
+  if (!ProposalGuide.isEmpty())
+    result["proposal_guide"] = ProposalGuide;
+  return result;
 }
 
 QJsonObject ExpertCheck::writeCandidate(const QString &text) {
@@ -247,7 +252,8 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
     done(std::move(result));
   };
   if (batch())
-    return Batch->testRepair(owner, Item, Stage, std::move(completed));
+    return Batch->testRepair(owner, Item, Stage, Candidate,
+                             std::move(completed));
   auto argv = Script.Command;
   argv.append(Stage);
   return builtin::runCommand(owner, Directory, argv, Limits.TimeoutMs,

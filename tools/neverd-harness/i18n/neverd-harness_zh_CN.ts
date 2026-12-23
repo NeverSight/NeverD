@@ -4220,6 +4220,10 @@ Notes, scripts and reports appear here.</source>
         <translation>所有尝试共用的 token 预算（0：不限）。</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>从每项的 --expert-tokens 总额中预留一部分，候选方案验收或回放失败后自动启用。</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>脚本单次运行的超时时间（毫秒）。</translation>
     </message>
@@ -6923,12 +6927,32 @@ Notes, scripts and reports appear here.</source>
         <translation>退出码：%1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>回放验收未通过</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>上一次未通过的原因</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>撤销授权</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>修复预留额度（token）</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>请先设置总预算，预留额度须小于总预算。</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>从总预算中预留，验收失败后自动启用。</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>初始可用：%1 token</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

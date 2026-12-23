@@ -4220,6 +4220,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>Token budget across all attempts (0: no limit).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Timeout for each script invocation in milliseconds.</translation>
     </message>
@@ -6923,12 +6927,32 @@ Notes, scripts and reports appear here.</translation>
         <translation>Exit code: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Replay check failed</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Last rejection</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Revoke</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Repair reserve (tokens)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>Set a reserve below the total budget.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Part of the total budget, held until a check fails.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Initial allowance: %1 tokens</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

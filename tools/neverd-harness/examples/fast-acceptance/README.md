@@ -44,10 +44,13 @@ The default source is the repository checker, not a deliberately broken
 tool. A clean run should need **no** expert calls. To qualify a prior
 release, pass `--seed /path/to/fast_text_check.py` at preparation. It must
 match the reviewed base outside `word_copies` and `place_arguments`.
-Only the designated seed function and bounded diagnostics should be
-included in a provider-facing assignment; review them for sensitive data.
-The current installed toolchain, original source, project seed and approved
-checks are not editable by an expert.
+Preparation builds each item's `proposal_guide` from the approved function
+signature, its source length limit and the helpers actually loaded into its
+guest. For example, only `call-slots` has the two parsing helpers. Use
+`read_candidate` to retrieve the guide and the exact previous proposal.
+Review the task, guide, designated seed function and bounded diagnostics
+before sharing them with a provider. Experts cannot edit the installed
+toolchain, original source, project seed or approved checks.
 
 ## Require one publication for every family
 
@@ -150,6 +153,46 @@ The rule recognizing the high half of an unsigned product is part of the
 reviewed checker, not an editable skip list. A native result-selection or
 printing error requires a reviewed Fast rebuild and fresh listings before
 this gate can pass.
+
+## Check numeric kernels again on replay
+
+In a **fresh** project, use the same compiler, SQLite amalgamation and Zig
+libc directory as for `--scalars`. With the two source paths set as above:
+
+```sh
+P="$HOME/nd-fast-kernels"
+python3 -I -B tools/neverd-harness/examples/fast-acceptance/prepare.py "$P" \
+  --nd "$(command -v neverd)" --guest "$(command -v neverd-harness-python)" \
+  --kernels "$SQLITE_C" "$ZIG_LIBC"
+neverd-harness run --project "$P" --batch kernels.json --check-timeout-ms 300000 \
+  --attempts 6 --expert-tokens 150000 --repair-reserve-tokens 90000
+```
+
+The reserve is **part of** the 150,000-token limit, not an extension.
+A checked rejection can unlock it for the same expert. Neither retries nor
+new jobs after replay reset the item's charges or attempt count.
+
+The runner converts all 14
+freestanding x86-64 and AArch64 images into one output tree. The ordinary
+checker covers ten images: SQLite real-to-integer conversion and integer
+comparison against a double, plus musl's reduced-angle sine, cosine and
+tangent kernels. The argument and result registers can be in different
+banks. The mixed integer results are checked against Python integer
+arithmetic as well as the original program.
+
+The same checker receives `--replay` to qualify the other four images,
+`log1p` and `log10` for each target. It must return **additional** counts:
+8 listings, 4 type checks, 4 functions and 256 machine pairs, on top of
+20 listings, 10 type checks, 10 functions and 640 machine pairs in the
+ordinary suite. Numeric kernels use the compiled target's answer, not
+the host math library: every return bit and byte of the data page must
+match. The logarithms include positive infinity and quiet NaNs with distinct
+signs and payloads. Finite inputs alone can miss an exceptional path that
+returns the exponent bits instead of the untouched argument.
+A skipped suite, missing return or changed output blocks promotion.
+A failure in the extra suite makes it mandatory on subsequent repairs.
+As above, a frozen listing from a faulty producer cannot be repaired by
+editing a test, changing a compiler flag or submitting a numeric answer.
 
 ## What is checked in the default and combined batches
 

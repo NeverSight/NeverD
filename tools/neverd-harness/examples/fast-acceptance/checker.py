@@ -162,7 +162,7 @@ def listing_checks(image, full, single, entries, *, real_only=False):
     return count
 
 
-def accept(source, out, job, tools):
+def accept(source, out, job, tools, *, replay=False):
     results = k.load(out / "results.json")
     tags = [d["id"] for d in job["images"]]
     require(
@@ -175,10 +175,12 @@ def accept(source, out, job, tools):
     )
     checks = dict(types=0, listings=0, functions=0, machine=0)
     profile = job.get("profile")
+    require(not replay or profile == "kernels", "Unexpected replay suite.")
     compare = {
         None: machine.compare,
         "records": records.compare,
         "scalars": scalars.compare,
+        "kernels": scalars.compare,
     }[profile]
     if profile == "records":
         checks["calls"] = 0
@@ -186,6 +188,8 @@ def accept(source, out, job, tools):
         checks["types"] += copy_checks(tools["cc"], results)
     evidence = []
     for d in job["images"]:
+        if profile == "kernels" and d.get("replay_only", False) != replay:
+            continue
         tag = d["id"]
         image = source / (tag + ".elf")
         require(k.digest(image.read_bytes()) == d["elf_sha256"], "ELF digest changed.")
@@ -222,6 +226,7 @@ def accept(source, out, job, tools):
         checks["functions"] += record["functions"]
         checks["machine"] += record["pairs"]
         evidence.append(dict(id=tag, **record))
+    require(evidence, "No machine cases were checked.")
     if profile is None:
         require(
             any(row["changed_pages"] for row in evidence),
@@ -233,10 +238,13 @@ def accept(source, out, job, tools):
 
 
 def main():
-    source, out = map(Path, sys.argv[1:])
+    source, out = map(Path, sys.argv[1:3])
+    require(sys.argv[3:] in ([], ["--replay"]), "Unexpected checker arguments.")
     job = k.load(source / "job.json")
     try:
-        checks, _ = accept(source, out, job, k.load(k.ROOT / "tools.json"))
+        checks, _ = accept(
+            source, out, job, k.load(k.ROOT / "tools.json"), replay=bool(sys.argv[3:])
+        )
         print(json.dumps(checks))
     except (ValueError, TypeError, KeyError, RecursionError) as exc:
         print(job["initial"])

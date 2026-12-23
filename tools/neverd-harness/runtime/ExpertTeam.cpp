@@ -252,7 +252,8 @@ public:
       const auto description = Worker.Delivery->description();
       for (auto it = description.begin(); it != description.end(); ++it)
         Entry[it.key()] = it.value();
-      Worker.Budget->TokenLimit = Worker.Delivery->tokenBudget();
+      Worker.Budget->TokenLimit =
+          Worker.Delivery->tokenBudget() - Worker.Delivery->repairReserve();
     }
     setScope();
   }
@@ -408,8 +409,20 @@ private:
     }
     Entry["last_failure"] = result;
     const auto limit = Worker.Delivery->attempts();
-    if (Worker.Budget->LimitReached ||
-        (limit && Entry["attempt"].toInteger() >= limit))
+    if (limit && Entry["attempt"].toInteger() >= limit)
+      return finish("exhausted");
+    // Only a real trial may draw on the pre-authorized reserve. Missing
+    // text, invalid JSON, a transport failure or a cancelled check cannot.
+    // Keep the same ledger, including any unmetered reservations.
+    auto &budget = *Worker.Budget;
+    const auto total = Worker.Delivery->tokenBudget();
+    if (budget.TokenLimit < total && budget.Tokens < total &&
+        (result["stage"] == "runner" || result["stage"] == "checker")) {
+      budget.TokenLimit = total;
+      budget.LimitReached = false;
+      Entry["reserve_released"] = true;
+    }
+    if (budget.LimitReached)
       return finish("exhausted");
     // Give already queued peers their turn before this worker retries.
     // Reopen its saved transcript and role, not a fresh parent snapshot.

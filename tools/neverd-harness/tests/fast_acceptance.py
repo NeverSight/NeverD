@@ -2,6 +2,7 @@
 
 from http.server import ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -110,6 +111,7 @@ class FastAcceptance(unittest.TestCase):
             703,
         )
         (item,) = contract.load(self.project / "records.json")["items"]
+        self.assertEqual(item["proposal_guide"]["helpers"], [])
         source = self.project / item["input"]
         job = contract.load(source / "job.json")
         self.assertEqual({row["arch"] for row in job["images"]}, set(machine.TARGETS))
@@ -149,6 +151,11 @@ class FastAcceptance(unittest.TestCase):
             dict(types=1, listings=2, functions=1, machine=scalars.TRIALS),
         )
 
+        self.assertIn(
+            "Unexpected replay suite",
+            self.invoke("checker", source, out, "--replay", success=False),
+        )
+
     def test_scalar_edges_and_abi(self):
         # Reject a lost zero return as well as a wrong nonzero return.
         dispatch = list(scalars.states("jt_large_a64", 1))
@@ -174,6 +181,100 @@ class FastAcceptance(unittest.TestCase):
         self.assertEqual(multiply[5][2], multiply[5][4])
         self.assertEqual(scalars.varint(128), b"\x81\x00")
         self.assertEqual(scalars.varint(2**64 - 1), b"\xff" * 9)
+
+    def test_numeric_result_banks_and_replay_inputs(self):
+        # A floating input is not evidence for a floating return. In
+        # particular, MAX rounds up when converted to a double.
+        convert = list(scalars.states("sqlite3RealToI64", 17))
+        self.assertEqual(convert[0][3], 1 << 63)
+        self.assertEqual(convert[1][3], scalars.MAX)
+        compare = list(scalars.states("sqlite3IntFloatCompare", 17))
+        self.assertEqual(compare[1][0], [scalars.MAX])
+        self.assertEqual(compare[1][3], 0xFFFFFFFF)
+        self.assertEqual(compare[1][-1], 32)
+        angles = list(scalars.states("__tan", 17))
+        self.assertEqual({row[0][0] for row in angles}, {0, 1})
+        self.assertEqual(angles[5][1][0], 1 << 63)
+        self.assertEqual(angles[5][0], [0])
+        logs = list(scalars.states("log10", 17))
+        self.assertEqual(logs[4][1], [1])  # Minimum positive subnormal.
+        self.assertEqual(len(logs), scalars.TRIALS)
+
+    def test_logarithm_returns_all_exponent_bits(self):
+        # The exceptional return may simply forward the input register.
+        # A comparison of just the exponent must not become the result.
+        for function in scalars.LOGS:
+            rows = list(scalars.states(function, 17))
+            self.assertEqual(len(rows), scalars.TRIALS)
+            floats = {row[1][0] for row in rows}
+            self.assertIn(scalars.bits(math.inf), floats)
+            self.assertIn(0x7FF8000000001234, floats)
+            self.assertIn(0xFFF8000000000001, floats)
+
+    def test_guide_matches_actual_transform_and_guest(self):
+        script = contract.Script(self.reference, self.reference)
+        for item, name in contract.ITEMS.items():
+            with self.subTest(item=item):
+                guide = script.guide(item)
+                self.assertEqual(guide["signature"], script.base[name].splitlines()[0])
+                self.assertEqual(guide["max_characters"], contract.MAX_SOURCE)
+                self.assertEqual(
+                    guide["helpers"],
+                    (
+                        ["def match_paren(text, k):", "def split_arguments(text):"]
+                        if item == "call-slots"
+                        else []
+                    ),
+                )
+                self.assertNotIn("body =", json.dumps(guide))
+                self.assertLess(len(json.dumps(guide)), 4096)
+
+    def test_saturating_float_conversions_need_no_quad_runtime(self):
+        # Exercise the actual emitted prelude, not host casts or a model
+        # of its comparisons. The first integer above INT64_MAX is exactly
+        # representable as a double, but INT64_MAX itself is not.
+        fast = prepare.fast
+        prelude = fast.PRELUDE.replace("@WORD@", fast.AARCH64.word).replace(
+            "@FLOAT_BOX@", hex(fast.AARCH64.float_box)
+        )
+        code = [prelude]
+        cases = {}
+        for signed in (True, False):
+            for width in (8, 16, 32, 64):
+                kind = ("int" if signed else "uint") + str(width)
+                low = -(1 << (width - 1)) if signed else 0
+                past = 1 << (width - int(signed))
+                code.append(
+                    f"uint64_t to_{kind}(uint64_t bits) {{"
+                    f"return __saturate_{kind}(double_of_(bits));}}"
+                )
+                last = math.nextafter(float(past), 0.0)
+                cases["to_" + kind] = [
+                    (float("nan"), 0),
+                    (-float("inf"), low),
+                    (float("inf"), past - 1),
+                    (-1.75, max(-1, low)),
+                    (3.75, 3),
+                    (float(low), low),
+                    (float(past), past - 1),
+                    (float(past - 1), past - 1),
+                    (last, int(last)),
+                    (float(low - 1), low),
+                ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = machine.build(
+                self.tools, "\n".join(code), Path(tmp), "aarch64", "to_int64", "O2"
+            )
+            fixture = machine.Fixture(path, "aarch64")
+        self.assertEqual(set(fixture.functions.values()), set(cases))
+        page = bytes(machine.PAGE)
+        for pc, name in fixture.functions.items():
+            for value, expected in cases[name]:
+                with self.subTest(name=name, value=value):
+                    self.assertEqual(
+                        fixture.run(pc, [scalars.bits(value)], page),
+                        (expected & scalars.MASK, page),
+                    )
 
     def test_mixed_float_and_pointer_registers(self):
         # The source takes FP arguments in its target ABI; the pointer is
@@ -388,15 +489,21 @@ class FastAcceptance(unittest.TestCase):
             failed = narrow.replace("(uint32_t)", "(uint64_t)(uint32_t)")
             prompts = []
 
+            guides = []
+
             def respond(body):
                 self.assertFalse((w.book / "delivery/current.json").exists())
-                if body["messages"][-1]["role"] == "tool":
+                last = body["messages"][-1]
+                if last["role"] == "tool":
+                    if "proposal_guide" in last["content"]:
+                        guides.append(json.loads(last["content"])["proposal_guide"])
+                        return batch.submit("still_narrow", source=failed)
                     return batch.chat("Done.")
                 prompts.append(batch.last_user(body))
                 self.assertIn("machine x86_64 combine", prompts[-1])
                 self.assertIn("return expected=", prompts[-1])
                 if len(prompts) == 1:
-                    return batch.submit("still_narrow", source=failed)
+                    return batch.tool_reply(("read", "read_candidate", {}))
                 self.assertIn("still_narrow", str(body["messages"]))
                 return batch.submit("full_width", source=correct)
 
@@ -417,6 +524,7 @@ class FastAcceptance(unittest.TestCase):
                 server.shutdown()
                 thread.join()
             self.assertFalse(server.errors)
+            self.assertEqual(guides, [base.guide("call-slots")])
             self.assertEqual(len(prompts), 2)
             self.assertEqual(len(list(w.book.rglob("subagent-*.json"))), 1)
             self.assertTrue(result["accepted"] and result["updated"])

@@ -433,6 +433,81 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return Mask;
 }
 
+namespace {
+// A byte condition stored alongside the unmodified high bytes of
+// the tested register is still the branch's predicate.
+bool savedBranchByte(const ValueGraph &Values, const ValueNode &N,
+                     Value Condition, uint32_t Cell, uint32_t Block) {
+  if (!Condition || N.Opcode != NdOp::INT_OR)
+    return false;
+  const auto &Low = Values.node(N.B);
+  const auto &High = Values.node(N.A);
+  if (Low.Opcode != NdOp::INT_ZEXT || Low.A != Condition ||
+      Values.node(Condition).Size != 1 || High.Opcode != NdOp::INT_AND ||
+      Values.asConstant(High.B) != ~uint64_t(0xff))
+    return false;
+  const auto &Old = Values.node(High.A);
+  return Old.Kind == ValueKind::Entry && Old.A == Cell && Old.B == Block;
+}
+
+// Match the value actually tested, allowing a register-width
+// extension or a view of its low bytes, not a different expression
+// that happens to read the same cells.
+bool testedPart(const ValueGraph &Values, Value Condition, Value V) {
+  if (!Condition)
+    return false;
+  const auto &Test = Values.node(Condition);
+  if (Test.Opcode != NdOp::INT_LESS && Test.Opcode != NdOp::INT_LESSEQUAL)
+    return false;
+  const Value Part = Values.isConstant(Test.A)   ? Test.B
+                     : Values.isConstant(Test.B) ? Test.A
+                                                 : NoValue;
+  if (!Part)
+    return false;
+  const auto &Write = Values.node(V);
+  const auto &View = Values.node(Part);
+  return Part == V ||
+         ((Write.Opcode == NdOp::INT_ZEXT || Write.Opcode == NdOp::INT_SEXT) &&
+          Part == Write.A) ||
+         (View.Opcode == NdOp::SUBBYTES && View.A == V &&
+          Values.asConstant(View.B) == 0);
+}
+
+bool floatingArithmetic(NdOp Op) {
+  return Op == NdOp::FLOAT_ADD || Op == NdOp::FLOAT_SUB ||
+         Op == NdOp::FLOAT_MULT || Op == NdOp::FLOAT_DIV;
+}
+
+bool mergedBits(const ValueGraph &Values, Value Operand, Value V) {
+  const auto &N = Values.node(Operand);
+  return N.Opcode == NdOp::INT_OR && (N.A == V || N.B == V);
+}
+
+// Follow only floating arithmetic back to a numeric conversion.
+// Neither a load address nor an unfinished search proves a use.
+bool convertedOperand(const ValueGraph &Values, Value Result,
+                      const ValueNode &Write) {
+  if ((Write.Opcode != NdOp::INT_ZEXT && Write.Opcode != NdOp::INT_SEXT) ||
+      !Result || !floatingArithmetic(Values.node(Result).Opcode))
+    return false;
+  llvm::SmallVector<Value, 8> Work{Result};
+  unsigned Left = fast::limits::kMaxPassedResultNodes;
+  while (!Work.empty() && Left) {
+    --Left;
+    const auto &Part = Values.node(Work.pop_back_val());
+    if ((Part.Opcode == NdOp::FLOAT_INT2FLOAT ||
+         Part.Opcode == NdOp::FLOAT_UINT2FLOAT) &&
+        Part.A == Write.A)
+      return true;
+    if (floatingArithmetic(Part.Opcode)) {
+      Work.push_back(Part.A);
+      Work.push_back(Part.B);
+    }
+  }
+  return false;
+}
+} // namespace
+
 void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                                         const FunctionBody &Body) {
   ForwardInteger = ForwardFloat = false;
@@ -454,6 +529,10 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   bool GuardedExit = false;
   const bool Dedicated = Registers.DedicatedIntegerResult;
   bool CopiedInput = false, BoundInput = false, OtherInteger = false;
+  bool TestedInput = false, ScratchOnly = true;
+  bool AllFloat = true;
+  bool ClearFloat = false;
+  bool TestedInteger = false;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     const auto Statements = Body.statements(B);
@@ -463,6 +542,10 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         clearedResults(Id) || (Last[Id] && !Returns) ||
         (!Statements.empty() && Statements.back().hasUnknownSuccessor()))
       return;
+    const Value Condition =
+        !Statements.empty() && Statements.back().Kind == StatementKind::Branch
+            ? Statements.back().A
+            : NoValue;
     FloatInput |=
         (B.ResultUses[1] & ResultReadFirst) && !writtenOnEntry(Id, Float);
     IntegerInput |=
@@ -479,9 +562,7 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         // of the incoming floating argument in this same block.
         bool Bound = false;
         if (Id == Graph.Entry && N.Kind == ValueKind::Constant &&
-            !(B.ResultUses[1] & ResultWritten) && !Statements.empty() &&
-            Statements.back().Kind == StatementKind::Branch) {
-          const Value Condition = Statements.back().A;
+            !(B.ResultUses[1] & ResultWritten) && Condition) {
           const ValueNode &Test = Values.node(Condition);
           Bound = Test.Kind == ValueKind::Operation &&
                   (Test.Opcode == NdOp::INT_LESS ||
@@ -490,11 +571,56 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                   leaves(Condition) == (uint64_t(1) << CellIndex[Float]);
         }
         BoundInput |= Bound;
-        OtherInteger |= !Input && !Bound;
+        // A test of the argument's own bits, not just a copy.
+        TestedInput |= Input && Id == Graph.Entry &&
+                       (B.ResultUses[0] & ResultReadSince) && Condition &&
+                       leaves(Condition) == (uint64_t(1) << CellIndex[Float]);
+        if (Input || Bound)
+          continue;
+        OtherInteger = true;
+        // The entry comes first. Only a tested copy there needs
+        // the more expensive checks on subsequent writes.
+        if (!TestedInput || !ScratchOnly)
+          continue;
+        Value FloatOut = NoValue;
+        for (const CellValue &Out : Body.outs(B))
+          if (Out.Cell == Float)
+            FloatOut = Out.V;
+        const auto &Result = Values.node(FloatOut);
+        const bool Arithmetic = FloatOut && floatingArithmetic(Result.Opcode);
+        const bool Branch = Condition != NoValue;
+        const bool ReadFirst = B.ResultUses[0] & ResultReadFirst;
+        const bool ReadSince = B.ResultUses[0] & ResultReadSince;
+        const bool WritesFloat = B.ResultUses[1] & ResultWritten;
+        const bool FreshFloat = FloatUnread[Id] & AllPaths;
+        ScratchOnly = (N.Opcode == NdOp::INT_OR && ReadFirst &&
+                       savedBranchByte(Values, N, Condition, Integer, Id)) ||
+                      (N.Opcode == NdOp::INT_AND && ReadSince && WritesFloat &&
+                       FreshFloat &&
+                       (Arithmetic && (Result.A == C.V || Result.B == C.V))) ||
+                      (N.Opcode == NdOp::INT_RIGHT && Branch && ReadSince &&
+                       ((leaves(C.V) == (uint64_t(1) << CellIndex[Integer]) ||
+                         leaves(C.V) == (uint64_t(1) << CellIndex[Float])) &&
+                        testedPart(Values, Condition, C.V))) ||
+                      (N.Opcode == NdOp::INT_ZEXT && Branch && ReadSince &&
+                       ((leaves(C.V) == (uint64_t(1) << CellIndex[Integer]) ||
+                         leaves(C.V) == (uint64_t(1) << CellIndex[Float])) &&
+                        testedPart(Values, Condition, C.V))) ||
+                      (N.Opcode == NdOp::INT_LEFT && ReadSince && WritesFloat &&
+                       FreshFloat &&
+                       (Arithmetic && (mergedBits(Values, Result.A, C.V) ||
+                                       mergedBits(Values, Result.B, C.V)))) ||
+                      (N.Opcode == NdOp::INT_ZEXT && ReadSince && WritesFloat &&
+                       FreshFloat && convertedOperand(Values, FloatOut, N));
       }
     }
+    TestedInteger |= TestedInput && (B.ResultUses[0] & ResultReadFirst) &&
+                     !(B.ResultUses[0] & ResultWritten) && Condition &&
+                     leaves(Condition) == (uint64_t(1) << CellIndex[Integer]);
     if (!Returns)
       continue;
+    AllFloat &= (FloatUnread[Id] & AllPaths) != 0;
+    ClearFloat |= (FloatUnread[Id] & AllPaths) && !IntegerUnread[Id];
     IntegerExit |= IntegerUnread[Id] != 0;
     FloatExit |= (FloatUnread[Id] & SomePath) != 0;
     IntegerWritten |= writtenBefore(Id, Integer);
@@ -517,6 +643,12 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   // genuine integer computation.
   PreferFloat = Dedicated && FloatInput && !OtherInteger && FloatExit &&
                 !IntegerExit && (CopiedInput || BoundInput);
+  // A tested bit copy can also leave a control predicate or a
+  // temporary used to form the floating result. Account for every
+  // other integer write before reconsidering a shared return.
+  PreferFloat |= Dedicated && FloatInput && FloatExit && TestedInput &&
+                 !GuardedExit && OtherInteger && ScratchOnly &&
+                 (ClearFloat && TestedInteger && (AllFloat || !(IntegerExit)));
 }
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {

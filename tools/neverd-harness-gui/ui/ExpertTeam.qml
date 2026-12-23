@@ -146,14 +146,15 @@ ActionButton {
         }
         if (job.answer) lines.push(job.answer)
         const check = job.check ?? job.last_failure
-        if (job.active && job.last_failure) lines.push(qsTr("Last rejection"))
+        const rejection = job.last_failure?.suite === "replay" ? qsTr("Replay check failed") : qsTr("Last rejection")
+        if (job.active && job.last_failure) lines.push(rejection)
         if (check?.exit_code !== undefined)
             lines.push(qsTr("Exit code: %1").arg(check.exit_code))
         if (check?.stderr) lines.push(check.stderr)
         if (check?.stdout) lines.push(check.stdout)
         if ((job.status === "passed" || job.status === "staged") && job.last_failure) {
             const failure = job.last_failure
-            lines.push(qsTr("Last rejection") + "\n" + (failure.stderr || failure.stdout
+            lines.push(rejection + "\n" + (failure.stderr || failure.stdout
                        || qsTr("Exit code: %1").arg(failure.exit_code)))
         }
         if (!job.active && check?.candidate_sha256) lines.push("SHA-256 · " + check.candidate_sha256)
@@ -173,7 +174,9 @@ ActionButton {
             && taskName.length <= team.limits.nameLength
             && !team.jobs.some(job => job.task_name === taskName.text && (job.active || job.status === "armed"))
             && !!script.text.trim() && !!target.text.trim() && (arm.checked || !!task.text.trim())
-        readonly property bool valid: team.available
+        readonly property bool reserveValid: !batchMode || !reserve.length || reserve.text === "0"
+            || (/^[1-9][0-9]*$/.test(reserve.text) && Number(reserve.text) < Number(tokens.text))
+        readonly property bool valid: team.available && reserveValid
             && (batchMode ? !!manifest.text.trim() && !team.batch.active : singleValid)
             && /^(0|[1-9][0-9]*)$/.test(attempts.text) && Number(attempts.text) <= team.limits.maxAttempts
             && (!tokens.length || (/^[1-9][0-9]*$/.test(tokens.text) && Number.isSafeInteger(Number(tokens.text))))
@@ -191,6 +194,7 @@ ActionButton {
             attempts.text = String(job?.attempt_limit ?? team.limits.attempts)
             const budget = job?.token_budget ?? team.limits.tokens
             tokens.text = budget ? String(budget) : ""
+            reserve.clear()
             timeout.text = String(job?.timeout_ms ?? team.limits.timeout ?? "")
             arm.checked = false
             editing = true
@@ -211,6 +215,7 @@ ActionButton {
                     return
                 }
                 spec.revision = review.revision
+                if (Number(reserve.text)) spec.repairReserveTokens = Number(reserve.text)
                 if (team.backend.startBatch(team.side, spec)) close()
                 else {
                     review = ({})
@@ -448,6 +453,35 @@ ActionButton {
                             Accessible.name: timeoutLabel.text
                             Layout.fillWidth: true; Layout.minimumWidth: 0
                             inputMethodHints: Qt.ImhDigitsOnly
+                        }
+                        FormLabel {
+                            id: reserveLabel
+                            visible: sheet.batchMode
+                            Layout.columnSpan: 3
+                            text: qsTr("Repair reserve (tokens)")
+                        }
+                        Field {
+                            id: reserve
+                            objectName: "batchRepairReserve"
+                            visible: sheet.batchMode
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            Accessible.name: reserveLabel.text
+                            Accessible.description: reserveHint.text
+                            inputMethodHints: Qt.ImhDigitsOnly
+                            placeholderText: "0"
+                        }
+                        Label {
+                            id: reserveHint
+                            objectName: "batchReserveHint"
+                            visible: sheet.batchMode
+                            Layout.columnSpan: 2
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            textFormat: Text.PlainText; wrapMode: Text.Wrap
+                            color: sheet.reserveValid ? Theme.secondary : Theme.attention
+                            text: !sheet.reserveValid ? qsTr("Set a reserve below the total budget.")
+                                  : !Number(reserve.text) ? qsTr("Part of the total budget, held until a check fails.")
+                                  : qsTr("Initial allowance: %1 tokens").arg(
+                                        (Number(tokens.text) - Number(reserve.text)).toLocaleString(Qt.locale(), "f", 0))
                         }
                     }
                     Label {

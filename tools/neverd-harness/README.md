@@ -2262,9 +2262,10 @@ be started by a model, a saved receipt or a workbench tool grant.
 user, with the project as working directory, not in a sandbox. Review their
 dependencies too. Use a dedicated output directory; scripts must never edit
 inputs, the live toolchain or the release pointer themselves. Do not print
-secrets: the task, item ID and bounded failure diagnostics can go to the
-configured provider. Per-item workers receive a private JSON proposal,
-not arbitrary project access or a copy of the foreground conversation.
+secrets: the task, item ID, optional proposal guide and bounded failure
+diagnostics can go to the configured provider. Per-item workers receive a
+private JSON proposal, not arbitrary project access or a copy of the
+foreground conversation.
 Their only data tools are `read_candidate` and `write_candidate`. A proposal
 is untrusted input. Validate it in the runner and updater; never evaluate
 it as code or a command.
@@ -2282,6 +2283,14 @@ within the batch and, like the pipeline name, follow the named-worker rules.
 Keep the same pipeline, item ID, conversation and expert name for rework.
 Use a distinct name for a different assignment.
 
+An optional item-specific `proposal_guide` is a nonempty JSON object (at most
+4,096 UTF-16 code units in compact form). Put the accepted rule vocabulary,
+units and example shapes here, not credentials or code. `read_candidate`
+returns it alongside the last staged text and its SHA-256. It is covered by
+the reviewed manifest, not supplied by a model, and does not grant new tools.
+The scripts must still enforce the contract. Regenerate a guide when the
+trusted interface changes; a worker cannot add permissions or edit a checker.
+
 **Required check counts (optional).** An item can declare, for example,
 `"checks":{"types":4,"machine":128}`. Use a nonempty object, named-worker
 style keys and positive integer counts. For this item only, an exit-zero
@@ -2293,6 +2302,16 @@ to the initial scan, each attempt and the full replay. Passing items record
 Counts detect missing work; the approved checker must still perform the
 checks and reject a mismatch itself. Neither a runner nor a proposal can
 supply the receipt.
+
+**Additional replay checks.** For a second, disjoint set of test cases, also
+declare `"replay_checks":{"machine":64}` on an item with `checks`. After the
+normal checks pass on a proposal-free run (even the initial scan), Harness
+calls the **same** checker with `INPUT OUT --replay`. The checker must earn
+the extra counts on that invocation alone. Harness verifies the same output
+digest after both calls. A failure goes back to the original named expert;
+from then on its trials must pass both suites. Other items keep their normal
+contract. Only a successful proposal-free scan can record both receipts
+and publish. This cannot replace or reduce an existing `checks` requirement.
 
 The [Fast acceptance project](examples/fast-acceptance/README.md) exercises
 this contract on compiler-built inputs. It checks type boundaries and
@@ -2313,7 +2332,7 @@ paths, not interpolated shell strings.
 | Program | Arguments | Contract |
 | --- | --- | --- |
 | [runner](examples/batch/convert.py) | `INPUT TOOLCHAIN OUT [PROPOSAL_JSON]` | Convert one item into an empty output directory. The fourth argument exists only for an expert trial. Write one or more files, including binary files or subdirectories. |
-| [checker](examples/batch/accept.py) | `INPUT OUT` | Independently inspect the output without modifying it. Exit 0 only for a complete result. The checker never receives a proposal. |
+| [checker](examples/batch/accept.py) | `INPUT OUT [--replay]` | Independently inspect the output without modifying it. Exit 0 only for a complete result. The checker never receives a proposal. |
 | [updater](examples/batch/update.py) | `BASE VERIFIED_FIXES_JSON NEXT` | Read the base directory and `{"version":1,"fixes":[{"id":…,"input":…,"expert":…,"proposal":{…}}]}`. Build a complete, changed toolchain in the empty private directory `NEXT`. Do not install it. |
 
 1. The runtime snapshots the last published toolchain, or the seed on the
@@ -2343,6 +2362,33 @@ paths, not interpolated shell strings.
    competing run cannot overwrite a newer pointer. `updated` means a rebuilt
    toolchain passed replay; a clean run still publishes its own outputs.
    This does **not** change system installations or overwrite the seed.
+
+**Budget for rework.** In `/batch`, set a finite **Total token budget**
+and an optional **Repair reserve (tokens)**. The form shows how many
+tokens are available before the first rejection. Clear the reserve or
+use zero to make the whole total available immediately. The same limits
+work in a headless batch:
+
+```sh
+neverd-harness run --project "$P" --batch batch.json --attempts 6 \
+  --expert-tokens 150000 --repair-reserve-tokens 90000
+```
+
+The opening allowance is 60,000 tokens, not 150,000 plus a bonus. A runner
+or checker rejection of a submitted object, or a failing replay of a staged
+change, unlocks the remainder automatically. The job keeps all prior charges.
+A replay can start a new job in the same conversation; it gets the previous
+run and job IDs, proposal hash, diagnostics and exact staged text via
+`read_candidate`. Look for `stage: "checker"`, `suite: "replay"` and the
+output hash in the failing scan. Within one job a rejected trial goes back
+to that job with the failing run ID. `reserve_used` reports charges above the
+opening allowance, not a second bill.
+
+Choose an opening allowance large enough to finish the first turn, including
+tool responses. No proposal, malformed JSON, transport errors and cancellation
+do not unlock the reserve. It is off by default and must be smaller than the
+explicit finite total. A hard limit or an unaffordable next request stops
+the batch; it never resets the budget or silently publishes the staged work.
 
 Inspect `<project>/.nd-harness/runs/<batch_id>/` for `scan-N.json` snapshots,
 `fixes-N.json` and `batch.json` (legacy projects may use `.nd-agent`).

@@ -766,6 +766,123 @@ TEST(FastFloat, AComparisonLimitIsNotTheFloatingResult) {
   EXPECT_NE(Integer.find("return 2;"), std::string::npos) << Text;
 }
 
+std::string x64ResultText(const auto &Bytes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = 0x401000;
+  fasttest::mapBytes(Image, ".text", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  return functionText(fasttest::decompile(Image, {{Image.Entry, "value"}}),
+                      "value");
+}
+
+TEST(FastFloat, AConvertedTemporaryIsNotTheResultAtASharedExit) {
+  // The small-input path leaves the argument in place. The other arm
+  // adds a converted integer to it. A read of EAX alone does not prove
+  // it was the input of the conversion: both versions also copy it to ECX.
+  auto Text = [](uint8_t Source) {
+    const uint8_t Bytes[] = {
+        0x66, 0x48, 0x0f, 0x7e,   0xc0, // movq %xmm0, %rax
+        0x48, 0x85, 0xc0,               // testq %rax, %rax
+        0x78, 0x16,                     // js negative
+        0x48, 0x83, 0xf8, 0x07,         // cmpq $7, %rax
+        0x72, 0x0f,                     // jb done
+        0x89, 0xf8,                     // movl %edi, %eax
+        0xc1, 0xe8, 0x03,               // shrl $3, %eax
+        0x89, 0xc1,                     // movl %eax, %ecx
+        0xf2, 0x0f, 0x2a, Source,       // cvtsi2sd %eax or %edi, %xmm1
+        0xf2, 0x0f, 0x58, 0xc1,         // addsd %xmm1, %xmm0
+        0xc3,                           // done: ret
+        0xf2, 0x0f, 0x58, 0xc0,         // negative: addsd %xmm0, %xmm0
+        0xc3,                           // ret
+    };
+    return x64ResultText(Bytes);
+  };
+  const auto Scale = Text(0xc8);
+  EXPECT_TRUE(Scale.starts_with("double ")) << Scale;
+  expectHas(Scale,
+            {"return xmm0_0;", "return xmm0_0 + (double)(int32_t)(rdi >> 3);"});
+  const auto Quotient = Text(0xcf);
+  EXPECT_TRUE(Quotient.starts_with("uint64_t ")) << Quotient;
+  expectHas(Quotient, {"return rdi >> 3;"});
+}
+
+TEST(FastFloat, FollowsTheComparedExponentAndThePackedOperand) {
+  // All three versions copy both shifts of RAX to another register.
+  // Only the actual comparison and the value merged into the addend
+  // distinguish the floating return from an integer result.
+  auto Text = [](uint8_t Compare, uint8_t Merge) {
+    const uint8_t Bytes[] = {
+        0x66, 0x48,    0x0f,  0x7e, 0xc0,       // movq %xmm0, %rax
+        0x48, 0x85,    0xc0,                    // testq %rax, %rax
+        0x78, 0x2b,                             // js negative
+        0x48, 0x83,    0xf8,  0x07,             // cmpq $7, %rax
+        0x72, 0x24,                             // jb pass
+        0x48, 0xc1,    0xe8,  0x34,             // shrq $52, %rax
+        0x89, 0xc2,                             // movl %eax, %edx
+        0x81, Compare, 0xfe,  0x07, 0x00, 0x00, // cmpl $2046, %eax or %edi
+        0x77, 0x16,                             // ja pass
+        0x89, 0xc1,                             // movl %eax, %ecx
+        0x48, 0xc1,    0xe0,  0x20,             // shlq $32, %rax
+        0x48, 0x89,    0xc2,                    // movq %rax, %rdx
+        0x48, 0x09,    Merge,                   // orq %rax or %rdi, %rcx
+        0x66, 0x48,    0x0f,  0x6e, 0xc9,       // movq %rcx, %xmm1
+        0xf2, 0x0f,    0x58,  0xc1,             // addsd %xmm1, %xmm0
+        0xc3,                                   // ret
+        0xc3,                                   // pass: ret
+        0xf2, 0x0f,    0x58,  0xc0,             // negative: addsd %xmm0, %xmm0
+        0xc3,                                   // ret
+    };
+    return x64ResultText(Bytes);
+  };
+  const auto Forward = Text(0xf8, 0xc1);
+  EXPECT_TRUE(Forward.starts_with("double ")) << Forward;
+  expectHas(Forward, {"return xmm0_0;", "return xmm0_0 + "});
+  for (const auto &Integer : {Text(0xff, 0xc1), Text(0xf8, 0xf9)}) {
+    EXPECT_TRUE(Integer.starts_with("uint64_t ")) << Integer;
+    expectHas(Integer, {"return rax;"});
+  }
+}
+
+TEST(FastFloat, ABranchByteAndARoundingMaskCanShareTheIntegerCell) {
+  // One path saves the condition in AL and a later branch tests it.
+  // Another rounds a floating operand by clearing its low byte via RAX.
+  // Saving a different flag in AL is not evidence of that same condition.
+  auto Text = [](uint8_t Set) {
+    const uint8_t Bytes[] = {
+        0x66, 0x48, 0x0f, 0x7e, 0xc0,       // movq %xmm0, %rax
+        0x48, 0x83, 0xf8, 0x07,             // cmpq $7, %rax
+        0x72, 0x0c,                         // jb select
+        0x48, 0x85, 0xc0,                   // testq %rax, %rax
+        0x0f, Set,  0xc0,                   // setns or sete %al
+        0x79, 0x04,                         // jns select
+        0xf2, 0x0f, 0x58, 0xc9,             // addsd %xmm1, %xmm1
+        0x85, 0xff,                         // select: testl %edi, %edi
+        0x74, 0x19,                         // je finish
+        0xa8, 0x01,                         // testb $1, %al
+        0x75, 0x15,                         // jne finish
+        0x66, 0x48, 0x0f, 0x7e, 0xc0,       // movq %xmm0, %rax
+        0x48, 0x25, 0x00, 0xff, 0xff, 0xff, // andq $-256, %rax
+        0x66, 0x48, 0x0f, 0x6e, 0xd0,       // movq %rax, %xmm2
+        0xf2, 0x0f, 0x58, 0xc2,             // addsd %xmm2, %xmm0
+        0xc3,                               // ret
+        0x66, 0x0f, 0x28, 0xc1,             // finish: movapd %xmm1, %xmm0
+        0xc3,                               // ret
+    };
+    return x64ResultText(Bytes);
+  };
+  const auto Adjust = Text(0x99);
+  EXPECT_TRUE(Adjust.starts_with("double ")) << Adjust;
+  expectHas(Adjust, {"return xmm1_0;", "xmm0_0 & 0xffffffffffffff00"});
+  const auto Tag = Text(0x94);
+  EXPECT_TRUE(Tag.starts_with("uint64_t ")) << Tag;
+  expectHas(Tag, {"return rax;"});
+}
+
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum
 // and maximum are the choice x86 makes, the second operand where the first
 // is no smaller (larger) or either is a NaN.

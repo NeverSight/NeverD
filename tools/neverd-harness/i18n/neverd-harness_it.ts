@@ -4220,6 +4220,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Budget di token per tutti i tentativi (0: nessun limite).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Riserva parte di --expert-tokens per ogni elemento del lotto finché non fallisce la verifica di una proposta o della sua riesecuzione.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Tempo massimo per ogni esecuzione dello script in millisecondi.</translation>
     </message>
@@ -6923,12 +6927,32 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Codice di uscita: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Verifica della riesecuzione non riuscita</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Ultimo rifiuto</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Revoca</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Riserva per le correzioni (token)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>Imposta una riserva inferiore al budget totale.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Parte del budget totale riservata finché non fallisce una verifica.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Disponibilità iniziale: %1 token</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

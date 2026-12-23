@@ -526,10 +526,25 @@ def invalid(w, server):
     ):
         write(path, dict(good, items=[dict(good["items"][0], checks=checks)]))
         assert not w.invoke("previewBatch", "batch.json"), checks
+        row = dict(good["items"][0], checks={"base": 1}, replay_checks=checks)
+        write(path, dict(good, items=[row]))
+        assert not w.invoke("previewBatch", "batch.json"), checks
+    for more in (
+        dict(replay_checks={"extra": 1}),
+        dict(proposal_guide="not a guide"),
+        dict(proposal_guide={}),
+        dict(proposal_guide={"hint": "x" * 4096}),
+    ):
+        write(path, dict(good, items=[dict(good["items"][0], **more)]))
+        assert not w.invoke("previewBatch", "batch.json"), more
     write(path, dict(good, name="changed"))
     assert not w.invoke("startBatch", False, spec)
     write(path, good)
     assert not w.invoke("startBatch", False, dict(settings(w), attempts=-1))
+    for reserve in (-1, 0.5, False, "1", 22000, 22001):
+        assert not w.invoke(
+            "startBatch", False, dict(settings(w), repairReserveTokens=reserve)
+        )
     w.close()
     for opt in (
         "--expert",
@@ -652,6 +667,199 @@ def bad_candidate(w, server):
     assert result["passed"] == 1 and result["round"] == 2 and result["attempts"] == 2
     assert result["items"][0]["last_failure"]["stage"] == "proposal"
     assert len(list(w.book.rglob("subagent-*.json"))) == 1
+
+
+def replay_checks(w, server):
+    """A cheap check cannot certify the release or spend a second allowance."""
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    spec = path_json(path)
+    item = dict(
+        spec["items"][2],
+        checks={"parsed": 1},
+        replay_checks={"exact": 1},
+        proposal_guide={"columns": ["code", "quantity"], "max_width": 12},
+    )
+    write(path, dict(spec, items=[item]))
+    checker = w.book / "accept.py"
+    checker.write_text(
+        """import json, sys
+from pathlib import Path
+source, out = map(Path, sys.argv[1:3])
+row = json.loads(source.read_text())
+code = (out / "row.csv").read_text().splitlines()[1].split(",")[0]
+if sys.argv[3:] == ["--replay"]:
+    if code != row["code"]:
+        sys.exit("Exact value mismatch: " + code)
+    print(json.dumps({"exact": 1}))
+else:
+    assert len(sys.argv) == 3
+    if len(code) < 3:
+        sys.exit("Minimum width 3")
+    print(json.dumps({"parsed": 1}))
+""",
+        encoding="utf-8",
+    )
+    proposals = []
+
+    def respond(body):
+        last = body["messages"][-1]
+        if last["role"] == "tool":
+            if "max_width" in str(last):
+                staged = json.loads(last["content"])
+                assert staged["sha256"] in proposals[1]
+                assert json.loads(staged["content"])["value"] == 3
+                assert staged["proposal_guide"] == item["proposal_guide"]
+                return submit("wider", field="width", value=4)
+            # Together with the write this consumes the initial window.
+            return chat("Submitted.", tokens=19828 if len(proposals) == 1 else 112)
+        prompt = last_user(body)
+        proposals.append(prompt)
+        assert not (w.book / "delivery/current.json").exists()
+        if len(proposals) == 1:
+            assert "Minimum width" in prompt
+            return submit("first", field="width", value=3)
+        assert "Exact value mismatch:" in prompt and "replay" in prompt
+        assert "candidate_sha256" in prompt and "files_sha256" in prompt
+        if len(proposals) == 2:
+            assert "042" in prompt and "prior_job_id" in prompt
+            assert "Minimum width" in str(body["messages"])
+            return tool_reply(("read", "read_candidate", {}))
+        assert "0042" in prompt and "wider" in str(body["messages"])
+        return submit("exact", field="width", value=5)
+
+    server.respond = respond
+    limit = ("--expert-tokens", "60000", "--repair-reserve-tokens", "40000")
+    result = run(w, "batch.json", "--attempts", "3", *limit)
+    assert result["accepted"] and result["round"] == 3
+    assert len(proposals) == result["attempts"] == 3
+    assert len(list(w.book.rglob("subagent-*.json"))) == 1
+    folder = Path(result["report"]).parent
+    mid = path_json(folder / "scan-2.json")["items"][0]
+    row = result["items"][0]
+    assert mid["tokens"] == 20000 and not mid["passed"]
+    assert mid["job_id"] == mid["last_failure"]["prior_job_id"] != row["job_id"]
+    assert mid["last_failure"]["prior_run_id"] in proposals[1]
+    assert row["last_failure"]["stage"] == "checker"
+    assert row["last_failure"]["suite"] == "replay"
+    assert row["last_failure"]["run_id"] in proposals[2]
+    assert row["replay_checks"] == item["replay_checks"]
+    assert row["checks"] == item["checks"]
+    assert row["reserve_used"] == row["tokens"] - 20000 == 710
+    assert len(list((w.book / "delivery/releases").iterdir())) == 1
+
+    # Even a clean starting toolchain must earn both receipts. Empty or
+    # short qualification cannot certify a second release.
+    current = w.book / "delivery/current.json"
+    before = current.read_bytes()
+    checker.write_text(
+        checker.read_text(encoding="utf-8").replace('{"exact": 1}', '{"exact": 0}'),
+        encoding="utf-8",
+    )
+    server.respond = lambda body: (
+        chat("Done")
+        if body["messages"][-1]["role"] == "tool"
+        else submit("unchanged", field="width", value=5)
+    )
+    blocked = run(w, "batch.json", "--attempts", "1", *limit, code=1)
+    assert blocked["initial_passed"] == 0 and not blocked["updated"]
+    assert "replay_checks" not in blocked["items"][0]
+    assert current.read_bytes() == before
+
+    # A correct count cannot certify a tree the second invocation changed.
+    calls = len(server.requests)
+    checker.write_text(
+        checker.read_text(encoding="utf-8").replace(
+            'print(json.dumps({"exact": 0}))',
+            '(out / "row.csv").write_bytes(b"changed")\n'
+            '    print(json.dumps({"exact": 1}))',
+        ),
+        encoding="utf-8",
+    )
+    mutation = run(w, "batch.json", *limit, code=1)
+    assert mutation["status"] == "blocked" and not mutation["updated"]
+    assert len(server.requests) == calls and current.read_bytes() == before
+
+
+def repair_reserve(w, server):
+    setup(w)
+    w.close()
+    path = w.book / "batch.json"
+    spec = path_json(path)
+    write(path, dict(spec, items=spec["items"][2:]))
+    for limit in ("0", "20000", "5000", "bad", "-1"):
+        run(
+            w,
+            "batch.json",
+            "--expert-tokens",
+            limit,
+            "--repair-reserve-tokens",
+            "20000",
+            code=2,
+        )
+    run(w, "batch.json", "--repair-reserve-tokens", "1000", code=2)
+    assert not server.requests
+    calls = []
+
+    def respond(body):
+        if body["messages"][-1]["role"] == "tool":
+            return chat("Submitted.", tokens=19828 if len(calls) == 1 else 112)
+        prompt = last_user(body)
+        calls.append(prompt)
+        if len(calls) == 1:
+            return submit("short", field="width", value=4)
+        assert "0042,11" in prompt and "files_sha256" in prompt
+        return submit("complete", field="width", value=5)
+
+    server.respond = respond
+    normal = ("--attempts", "2", "--expert-tokens", "20000")
+    reserve = (
+        "--attempts",
+        "2",
+        "--expert-tokens",
+        "40000",
+        "--repair-reserve-tokens",
+        "20000",
+    )
+    stopped = run(w, "batch.json", *normal, code=1)
+    assert stopped["status"] == "exhausted" and stopped["tokens"] == 20000
+    assert len(calls) == 1 and not stopped["updated"]
+    calls.clear()
+    # Text alone is not a proposal, even if it exhausts the opening window.
+    server.respond = lambda _: chat("No proposal", tokens=19970)
+    missing = run(w, "batch.json", *reserve, code=1)
+    assert missing["status"] == "exhausted" and missing["attempts"] == 1
+    assert missing["tokens"] == 20000 and not missing["updated"]
+    assert "reserve_released" not in missing["items"][0]
+    # Bad JSON never enters either trusted script and cannot acquire credit.
+    server.respond = lambda body: (
+        chat("Submitted.", tokens=19828)
+        if body["messages"][-1]["role"] == "tool"
+        else tool_reply(("malformed", "write_candidate", dict(content="[]")))
+    )
+    malformed = run(w, "batch.json", *reserve, code=1)
+    row = malformed["items"][0]
+    assert malformed["status"] == "exhausted" and malformed["attempts"] == 1
+    assert row["last_failure"]["stage"] == "proposal" and row["tokens"] == 20000
+    assert "reserve_released" not in row and not malformed["updated"]
+    # Repeated rejections can spend only the approved total, not create
+    # more tokens by cycling through the same failure.
+    server.respond = lambda body: (
+        chat("Submitted.", tokens=19828)
+        if body["messages"][-1]["role"] == "tool"
+        else submit("still_short", field="width", value=4)
+    )
+    exhausted = run(w, "batch.json", "--attempts", "0", *reserve[2:], code=1)
+    assert exhausted["status"] == "exhausted" and exhausted["attempts"] == 2
+    assert exhausted["tokens"] == 40000 and not exhausted["updated"]
+    assert not (w.book / "delivery/current.json").exists()
+    server.respond = respond
+    result = run(w, "batch.json", *reserve)
+    assert result["accepted"] and len(calls) == result["attempts"] == 2
+    row = result["items"][0]
+    assert row["last_failure"]["run_id"] in calls[1]
+    assert row["reserve_used"] == 284 and row["tokens"] == 20284
 
 
 def repeat_repair(w, server):
@@ -959,8 +1167,19 @@ def provider_refusal(w, server):
     }
     server.decline = True
     try:
-        receipt = run(w, "batch.json", "--attempts", "0", code=1)
+        receipt = run(
+            w,
+            "batch.json",
+            "--attempts",
+            "0",
+            "--expert-tokens",
+            "100000",
+            "--repair-reserve-tokens",
+            "30000",
+            code=1,
+        )
         assert receipt["status"] == "failed" and "400" in receipt["issue"]
+        assert "reserve_released" not in receipt["items"][0]
         # A reservation on a declined call is a budget hold, not usage.
         assert receipt["tokens"] == 0, receipt["tokens"]
         assert receipt["usage_incomplete"] and receipt["items"][0]["usage_incomplete"]
@@ -999,6 +1218,8 @@ def main():
                 interrupted,
                 bad_candidate,
                 missing_files,
+                repair_reserve,
+                replay_checks,
                 repeat_repair,
                 loop_guard,
                 script_control,
