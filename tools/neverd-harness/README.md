@@ -5065,11 +5065,15 @@ gh workflow run harness-chat.yml --ref dev
 gh workflow run gui.yml --ref BRANCH -f harness_chat_only=true
 ```
 
-Ubuntu, macOS and Windows each build the standalone Release CLI and model
-tests. Each runner must pass all twelve named suites, including
-`ChatMemory` and the loopback `ChatEffort` comparison, and uploads its own
-`chat.xml`. A missing, duplicate or skipped suite fails the job, as does
-an incomplete or duplicated set of 86 compaction quality cases. Optional
+Ubuntu, macOS and Windows each run three independent lanes: provider,
+replay and panel. Each builds the standalone Release CLI and model tests
+and uploads its own `chat.xml`. Together they must cover every registered
+`NeverDHarness.Chat*` test, plus CommandLine, Models, HandoffStudy and
+HandoffTrials. The manifest is compared with CTest discovery in both
+directions; register new chat suites in exactly one lane. Missing, duplicate
+or skipped suites fail the job. Case checks include all six DeepSeek shards
+(457 distinct cases), CSV/JSON continuation, summary deadlines, both study
+contracts, 86 compaction quality cases and 913 diagnostics. Optional
 engine and unlocked-keyring rows in the model binary are outside this
 standalone job. This is a focused native and loopback check, not a live
 provider run or a replacement for the full local regression inventory.
@@ -5134,8 +5138,14 @@ For supported trials include:
   (boolean or null when inapplicable), `firstTextMs` (nullable) and `elapsedMs`.
 - `posts` with a content `fingerprint` and `cost` per request, including setup,
   failures, retries and unused summaries. Use null for unknown prices; use an
-  empty list only for a failure before any POST. A repeated fingerprint in a
-  trial counts as a duplicate. Keep private content out of these files.
+  empty list for a known failure before any POST. If a deadline interrupts
+  collection, set `status: "timeout"` and keep all observed POSTs, even if
+  none are visible. Missing usage, cache and price counts are lower bounds:
+  a timeout counts at least once, not twice for the same lost receipt.
+  `timedOutTrials` identifies this uncertainty. Known wasted tokens remain
+  visible but totals, cost per success and cache hit rate are unknown.
+  A repeated fingerprint in a trial counts as a duplicate. Keep private
+  content out of these files.
 
 The report gives per-stratum boards and per-model rollups. Only identical
 sets of cases, fault types, strata and repetition IDs are compared. Check
@@ -5159,8 +5169,13 @@ answers, timings and prices are not evidence of live quality, cost or rank.
 
 For optional offline blind review, provide `publicPrompt` (identical between
 paired samples) and `publicAnswer` in fully paired, repeated **public test**
-data. Inspect those fields for identifying text first. `ChatLive` and
-`ChatPreview` samples never include them. The moderator keeps the random assignment file and shares
+data. Single-turn A/B values are strings. For scripted multi-turn trials,
+each side is an ordered list of `{prompt, answer}` for the observed turns,
+not just the last reply. Review the public script and **all** public
+answers for identifying text before sharing. No other trace fields are
+exported. Regenerate the sheet and collect fresh votes for multi-turn data
+previously judged on final replies alone. `ChatLive` and `ChatPreview`
+samples never include public replies. The moderator keeps the random assignment file and shares
 only the shuffled sheet. Return a JSON array of `{"id":"…","winner":"A"}`
 objects, one per pair, choosing `A`, `B` or `tie`. The scorer checks coverage
 and binds votes to the exact input samples. Preferences do not replace the
@@ -5343,6 +5358,14 @@ python3 -IB "$tests/ChatArena.py" --plan plan.json --roster > slots.jsonl
 python3 -IB "$tests/ChatArena.py" --plan plan.json --input trials.jsonl --matched matched.jsonl --defaults defaults.jsonl > coverage.json
 python3 -IB "$tests/ChatScore.py" --input defaults.jsonl --blind-sheet default-review.json --blind-key default-key.json
 ```
+
+The NeverD adapter can collect either track alone or both together.
+For defaults only, pin the executable and actual default settings and put
+a nonempty explanation in `matched` instead of a second configuration.
+A disabled track neither runs nor counts toward the collector exit status.
+A timeout, including in the last scheduled slot, remains a failed attempt:
+the affected track cannot export a comparison or blind review even if all
+earlier POSTs have receipts. An independently complete track is unaffected.
 
 Generate a separate review/key for matched rows. Only the default-experience
 board allows unlike providers or budgets. A matched comparison still requires

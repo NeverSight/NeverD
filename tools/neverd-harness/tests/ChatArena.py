@@ -309,7 +309,7 @@ def revision_panels(rows):
             trials=len(group),
             qualified=sum(r["passed"] and not r["manual"] for r in group),
             evidenceGaps=score.evidence_gaps(group),
-            missingCosts=sum(p["cost"] is None for r in group for p in r["posts"]),
+            missingCosts=score.missing_count(group, lambda p: p["cost"] is None),
             exceptions=[
                 dict(
                     case=r["case"],
@@ -377,9 +377,9 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
             )
             if plan["suite"] in holdout.PANELS:
                 info["dialogue"] = holdout.dialogue_metrics(rows)
+            gaps = score.evidence_gaps(rows)
+            info["evidenceGaps"] = gaps
             if track == "matched":
-                gaps = score.evidence_gaps(rows)
-                info["evidenceGaps"] = gaps
                 info["evidence"] = (
                     "fixture"
                     if plan["source"] == "mock"
@@ -394,7 +394,9 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
     if board:
         overall = board["overall"][0]
         gaps = set(overall["evidenceGaps"])
-        if gaps - {"unverified-model"}:
+        if "incomplete-accounting" in gaps:
+            reason = "incomplete-accounting"
+        elif gaps - {"unverified-model"}:
             reason = "unverified-output-budget"
         elif plan["source"] == "live" and (len(overall["reportedModelHashes"]) != 1 or gaps):
             reason = "unverified-or-conflicting-model-revision"
@@ -425,9 +427,10 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
         products = {k[0] for k in keys}
         if len(products) > 1 and "neverd" in products and all(k in cells for k in keys):
             observed = [cells[k] for k in keys]
-            experience = score.scoreboard(observed)
-            if defaults is not None:
-                defaults.extend(observed)
+            if not score.evidence_gaps(observed):
+                experience = score.scoreboard(observed)
+                if defaults is not None:
+                    defaults.extend(observed)
     return dict(
         defaultExperience=experience,
         planDigest=plan["digest"],
@@ -500,17 +503,33 @@ def smoke(c, task, server):
     )
 
 
+def recording_tracks(plan):
+    declared = plan["products"]["neverd"]
+    return [
+        track for track in TRACKS
+        if isinstance(declared[track], dict)
+        and (track == "matched" or plan["suite"] in DEFAULT_PANELS)
+    ]
+
+
+def recording_complete(plan, report):
+    tracks = recording_tracks(plan)
+    arms = [c for c in report["coverage"] if c["product"] == "neverd" and c["track"] in tracks]
+    return len(arms) == len(tracks) and bool(arms) and all(
+        a["state"] == "descriptive" and a["qualifiedOfScheduled"]["rate"] == 1 for a in arms
+    )
+
+
 def record(plan, cli, model, server=None):
     declared = plan["products"]["neverd"]
-    defaults = plan["suite"] in DEFAULT_PANELS and isinstance(declared["defaults"], dict)
-    pin = profile(cli, model, defaults=defaults)
-    live.check(all(pin[k] == declared[k] for k in ("version", "matched")))
-    if defaults:
-        live.check(pin["defaults"] == declared["defaults"])
+    tracks = recording_tracks(plan)
+    live.check(bool(tracks))
+    pin = profile(cli, model, defaults="defaults" in tracks)
+    live.check(all(pin[k] == declared[k] for k in ("version", *tracks)))
     by_case = {t["case"]: t for t in plan["tasks"]}
     for row in roster(plan):
         native = row["track"] == "defaults"
-        if row["product"] != "neverd" or (native and not defaults):
+        if row["product"] != "neverd" or row["track"] not in tracks:
             continue
         dialogue = "script" in row
         if server:
@@ -521,6 +540,7 @@ def record(plan, cli, model, server=None):
         else:
             signal.alarm(180 if dialogue else 150)
         start = time.monotonic()
+        attempts = []
         try:
             with live.project(
                 cli,
@@ -539,8 +559,11 @@ def record(plan, cli, model, server=None):
                 live.check(score.effort_policy(settings) == row["effort"])
                 # Only the built-in public scripts are runnable. Never export
                 # error bodies, request headers or private state.
-                play = holdout.play if dialogue else smoke
-                result = play(c, by_case[row["case"]], server)
+                task = by_case[row["case"]]
+                if dialogue:
+                    result = holdout.play(c, task, server, attempts=attempts)
+                else:
+                    result = smoke(c, task, server)
                 live.check(
                     all(p["cap"] == row["output"] for p in result["posts"] if p["kind"] != "judge")
                 )
@@ -557,7 +580,7 @@ def record(plan, cli, model, server=None):
                 status="timeout",
                 publicAnswer="",
                 manual=False,
-                posts=[],
+                posts=attempts,
                 trace=[],
                 firstTextMs=None,
                 elapsedMs=round((time.monotonic() - start) * 1000),
@@ -700,22 +723,7 @@ def main():
                 print(json.dumps(row), file=out, flush=True)
                 print(row["case"], row["repeat"], row["status"], flush=True)
         report, _ = evaluate(plan, rows)
-        arms = [
-            c
-            for c in report["coverage"]
-            if c["product"] == "neverd"
-            and (
-                c["track"] == "matched"
-                or (plan["suite"] in DEFAULT_PANELS and c["state"] != "unsupported")
-            )
-        ]
-        return (
-            0
-            if all(
-                a["state"] == "descriptive" and a["qualifiedOfScheduled"]["rate"] == 1 for a in arms
-            )
-            else 1
-        )
+        return 0 if recording_complete(plan, report) else 1
     except Exception as exc:
         print("Live study stopped:", type(exc).__name__, file=sys.stderr)
         return 1

@@ -805,10 +805,23 @@ find() { return 0; }
                        "ChatCompactionQuality", "ChatQuality",
                        "ChatDiagnostics", "ChatSideDiagnostics",
                        "ChatArena", "ChatStudies", "--output-junit",
-                       "--test-output-size-passed", "len(set(ids))"):
+                       "--test-output-size-passed", "len(set(ids))", "--show-only=json-v1",
+                       "registered != wanted", 'row.get("status") != "run"',
+                       "ChatDeepSeekPolicy", "ChatCsvContinuation", "ChatJsonRestart",
+                       "ChatStudyContracts", "ChatPanelContracts", "ChatSummaryTimeout",
+                       "ChatDeepSeek.context", "ChatDeepSeek.deadlines", "ChatDeepSeek.responses",
+                       "ChatDeepSeek.messages", "ChatDeepSeek.chat-completions",
+                       "check_cases(457", "check_cases(151", "check_cases(299",
+                       "harness-chat-${{ runner.os }}-${{ matrix.lane }}-"):
             self.assertIn(needle, source)
         for needle in ("--live", "secrets.", "continue-on-error:", "pull_request:"):
             self.assertNotIn(needle, source)
+        # Even an exact inventory check would miss a lane removed from the matrix.
+        matrix = re.search(r"^        lane: \[([^\]]+)\]", source, re.M)
+        lanes = re.findall(r'^              "(\w+)": """', source, re.M)
+        self.assertCountEqual(matrix[1].split(", "), lanes)
+        self.assertCountEqual(lanes, ["provider", "replay", "panel"])
+        self.assertIn("runner: [ubuntu-24.04, macos-15, windows-2025]", source)
 
     def test_mobile_requires_manual_dispatch(self):
         self.assert_manually_dispatched(WORKFLOW.with_name("mobile.yml").read_text())

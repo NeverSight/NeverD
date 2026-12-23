@@ -259,6 +259,10 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudyContracts.py"
             "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatStudyContracts PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  add_test(NAME NeverDHarness.ChatPanelContracts
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPanelTests.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatPanelContracts PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatBounded
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatBounded.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

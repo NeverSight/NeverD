@@ -9,12 +9,14 @@ permissions:
 
 jobs:
   chat:
-    name: Chat and compaction (${{ matrix.runner }})
+    name: Chat and compaction (${{ matrix.runner }}, ${{ matrix.lane }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+        lane: [provider, replay, panel]
         include:
           - {runner: ubuntu-24.04, host: linux, arch: linux_gcc_64, qt_dir: gcc_64}
           - {runner: macos-15, host: mac, arch: clang_64, qt_dir: macos}
@@ -60,37 +62,87 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
           python scripts/build.py build-chat --target neverd-harness NeverDHarnessModelTests --parallel 3
       - name: Check native model policy and offline chat against loopback providers
+        env:
+          LANE: ${{ matrix.lane }}
         run: |
-          suites='CommandLine|Models|ChatQuality|ChatAutomatic|ChatMemory|ChatEffort|ChatCompactionQuality|ChatDiagnostics|ChatSideDiagnostics|ChatStudies|ChatArena|ChatPreviewPolicy|ChatScoreAccounting'
-          ctest --test-dir build-chat -C Release --no-tests=error --output-on-failure \
-            --test-output-size-passed 65536 -R "^NeverDHarness[.]($suites)$" --output-junit "$PWD/chat.xml"
-          # A missing registration or a skip need not make CTest fail.
-          python -IB - "$suites" <<'PY'
+          python -IB - "$LANE" <<'PY'
+          import json
+          import subprocess
           import sys
           import xml.etree.ElementTree as ET
-          expected = sorted("NeverDHarness." + name for name in sys.argv[1].split("|"))
+          from pathlib import Path
+
+          # Both directions matter: detect a removed registration and refuse
+          # to silently omit a new Chat test. No live profile is configured.
+          lanes = {
+              "provider": """
+                  ChatDeepSeek ChatDeepSeek.context ChatDeepSeek.responses ChatDeepSeek.messages
+                  ChatDeepSeek.chat-completions ChatDeepSeek.deadlines ChatDeepSeekPolicy
+                  ChatEffort ChatAutomatic ChatJoinStudy ChatPolicy ChatPolicyGrid ChatSummaryTimeout
+                  ChatJsonRestart ChatCsvContinuation ChatRangeEcho ChatQuality ChatCompactionQuality
+              """,
+              "replay": """
+                  ChatReplayWorkspace ChatReplayEnvelopes ChatReplayPreflight ChatContinuity
+                  ChatReliability ChatRecovery ChatEvidence ChatIntegrity ChatResumption
+                  ChatMemory ChatPreview ChatPreviewPolicy
+              """,
+              "panel": """
+                  CommandLine Models HandoffStudy HandoffTrials ChatDiagnostics ChatSideDiagnostics
+                  ChatArena ChatStudies ChatStudyContracts ChatPanelContracts ChatLifecycle
+                  ChatScore ChatScoreAccounting ChatRetention ChatDelivery ChatBounded ChatEndings
+                  ChatReopen ChatExact ChatIntentReview
+              """,
+          }
+          lane = sys.argv[1]
+          ctest = ["ctest", "--test-dir", "build-chat", "-C", "Release"]
+          inventory = json.loads(subprocess.check_output([*ctest, "--show-only=json-v1"]))
+          registered = sorted(t["name"] for t in inventory["tests"]
+                              if t["name"].startswith("NeverDHarness.Chat"))
+          planned = [name for names in lanes.values() for name in names.split()]
+          wanted = sorted("NeverDHarness." + name for name in planned if name.startswith("Chat"))
+          if len(set(planned)) != len(planned) or registered != wanted:
+              sys.exit(f"Chat suite registration mismatch or duplicate: {sorted(set(registered) ^ set(wanted))}")
+          suites = lanes[lane].split()
+          expected = sorted("NeverDHarness." + name for name in suites)
+          pattern = "|".join(name.replace(".", "[.]") for name in suites)
+          subprocess.run([*ctest, "--no-tests=error", "--output-on-failure", "--parallel", "2",
+                          "--test-output-size-passed", "65536", "-R", f"^NeverDHarness[.]({pattern})$",
+                          "--output-junit", str(Path("chat.xml").resolve())], check=True)
+          # A missing registration or a skip need not make CTest fail.
           results = ET.parse("chat.xml").findall(".//testcase")
           if sorted(row.get("name", "") for row in results) != expected:
               sys.exit("Incomplete or duplicate Harness suite list")
           for row in results:
               if row.get("status") != "run" or any(row.find(k) is not None for k in ("failure", "error", "skipped")):
                   sys.exit(f"Missing pass for {row.get('name')}")
+
           def check_cases(count, *suites):
               names = {"NeverDHarness." + name for name in suites}
               ids = [s[4:] for row in results if row.get("name") in names
                      for s in (row.findtext("system-out") or "").splitlines() if s.startswith("RUN ")]
-              if len(ids) != count or len(set(ids)) != len(ids):
+              if len(ids) != count or len(set(ids)) != len(ids) or not all(ids):
                   sys.exit(f"Incomplete or duplicate cases in {suites}: {len(set(ids))}/{count} distinct")
               print(f"{count} distinct cases passed in {', '.join(suites)}")
 
-          check_cases(86, "ChatCompactionQuality")
-          check_cases(913, "ChatDiagnostics", "ChatSideDiagnostics")
+          if lane == "provider":
+              check_cases(86, "ChatCompactionQuality")
+              check_cases(457, "ChatDeepSeek", "ChatDeepSeek.context", "ChatDeepSeek.responses",
+                          "ChatDeepSeek.messages", "ChatDeepSeek.chat-completions", "ChatDeepSeek.deadlines")
+              check_cases(52, "ChatDeepSeekPolicy")
+              check_cases(27, "ChatSummaryTimeout")
+              check_cases(144, "ChatJsonRestart")
+              check_cases(120, "ChatCsvContinuation")
+              check_cases(102, "ChatRangeEcho")
+          if lane == "panel":
+              check_cases(913, "ChatDiagnostics", "ChatSideDiagnostics")
+              check_cases(299, "ChatStudyContracts")
+              check_cases(151, "ChatPanelContracts")
           print(f"{len(expected)} Harness suites passed")
           PY
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
-          name: harness-chat-${{ runner.os }}-${{ github.run_attempt }}
+          name: harness-chat-${{ runner.os }}-${{ matrix.lane }}-${{ github.run_attempt }}
           path: chat.xml
           if-no-files-found: error
           retention-days: 7

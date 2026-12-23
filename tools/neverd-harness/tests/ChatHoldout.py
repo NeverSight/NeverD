@@ -301,7 +301,7 @@ def render(scripts):
         script = [dict(action=a, prompt=q) for a, q, _ in steps]
         answers = [expected for _, _, expected in steps]
         faults = [a for a, _, _ in steps if a in ("cut", "cancel")]
-        prompt = "\n".join(f"[{s['action']}] {s['prompt']}" for s in script)
+        prompt = score.public_dialogue(script)
         yield dict(
             case=name,
             language=name[-2:],
@@ -478,6 +478,10 @@ def exact(task, sample):
         trace[-1]["answer"] != sample["publicAnswer"] or trace[-1]["status"] != sample["status"]
     ):
         raise ValueError("inconsistent last answer")
+    if not trace and sample["status"] == "timeout" and not sample["publicAnswer"]:
+        # An interrupted collection can retain metered requests without a
+        # committed dialogue. Do not attribute those requests to a turn.
+        return False
     count = 0
     correct = len(trace) == len(task["script"])
     for step, expected, result in zip(task["script"], task["answers"], trace):
@@ -795,14 +799,16 @@ CORRECTIONS = {
 }
 
 
-def play(c, task, server):
+def play(c, task, server, *, attempts=None):
     arrival, release = threading.Event(), threading.Event()
     if server:
         fixture(task, server, arrival, release)
     else:
         live.check(not task["intervention"])
     start = time.monotonic()
-    trace, attempts = [], []
+    trace = []
+    if attempts is None:
+        attempts = []
     history = []
     sources = {}
     direct = True
@@ -839,7 +845,20 @@ def play(c, task, server):
             events = [e for e in c.events() if e.get("runId") == row["runId"]]
         else:
             offset = round((time.monotonic() - start) * 1000)
-            row, _, latency, events = live.ask(c, question)
+            try:
+                row, _, latency, events = live.ask(c, question)
+            except TimeoutError:
+                if not server:
+                    # Read only the unfinished run, before project teardown.
+                    # Earlier turns are already in attempts. Never retry a POST.
+                    try:
+                        pending = [e for e in c.events() if e.get("runId") not in sources]
+                        attempts.extend(live.judge_posts(pending))
+                        attempts.extend(live.posts(pending, c.model, None, "responses"))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        # A torn final audit line cannot invalidate earlier receipts.
+                        pass
+                raise
             if first is None and latency is not None:
                 first = offset + latency
         posts = live.posts(events, c.model, None, "responses")

@@ -105,6 +105,8 @@ def validate(row):
     validate_budget(row)
     if type(row["passed"]) is not bool or type(row["manual"]) is not bool:
         raise ValueError("missing acceptance or follow-up outcome")
+    if row.get("status") == "timeout" and row["passed"]:
+        raise ValueError("a timed-out trial cannot pass")
     for key in ("correctionKept", "draftConsistent"):
         if row[key] is not None and type(row[key]) is not bool:
             raise ValueError(f"invalid {key}")
@@ -157,12 +159,22 @@ def cost_sum(posts):
     return sum((Decimal(str(p["cost"])) for p in posts), Decimal(0))
 
 
+def missing_count(rows, missing):
+    # A deadline can fire before the next request reaches the audit log.
+    # Report a lower bound, not an invented POST or a second missing receipt.
+    return sum(
+        max(int(r.get("status") == "timeout"), sum(missing(p) for p in r["posts"]))
+        for r in rows
+    )
+
+
 def measure(rows):
     accepted = rate([r["passed"] and not r["manual"] for r in rows])
     posts = [p for r in rows for p in r["posts"]]
-    # A lost attempt with no receipt must not make a policy look cheaper.
-    # An empty list is a known local failure before the first POST.
-    total = None if any(p.get("receipt") is False for p in posts) else cost_sum(posts)
+    # A known pre-send failure costs nothing. An interrupted audit, even
+    # after fully receipted turns, does not establish a total.
+    timeouts = sum(r.get("status") == "timeout" for r in rows)
+    total = None if timeouts or any(p.get("receipt") is False for p in posts) else cost_sum(posts)
     # Count the union, not the sum: a failed task may have discarded a
     # preview before its answer failed too. Keep the measured lower bound.
     wasted = [
@@ -177,9 +189,9 @@ def measure(rows):
     known = [p for p in wasted if p.get("receipt", True) and "input" in p and "output" in p]
     tokens = sum(p["input"] + p["output"] for p in known)
     cache_known = all(p.get("receipt", True) and "cached" in p and "input" in p for p in posts)
-    inputs = sum(p["input"] for p in posts) if cache_known else 0
+    inputs = sum(p["input"] for p in posts) if cache_known and not timeouts else 0
     unused = [p for p in posts if p.get("kind") == "unused-summary"]
-    waste = cost_sum(unused)
+    waste = None if timeouts else cost_sum(unused)
     duplicates = sum(len(r["posts"]) - len({p["fingerprint"] for p in r["posts"]}) for r in rows)
     return dict(
         qualified=accepted,
@@ -194,17 +206,18 @@ def measure(rows):
         correction=rate([r["correctionKept"] for r in rows]),
         consistency=rate([r["draftConsistent"] for r in rows]),
         posts=len(posts),
-        missingUsage=sum(
-            p.get("receipt") is False or "input" not in p or "output" not in p for p in posts
+        timedOutTrials=timeouts,
+        missingUsage=missing_count(
+            rows, lambda p: p.get("receipt") is False or "input" not in p or "output" not in p
         ),
-        missingCache=sum(p.get("receipt") is False or "cached" not in p for p in posts),
+        missingCache=missing_count(rows, lambda p: p.get("receipt") is False or "cached" not in p),
         observedCacheHitRate=sum(p["cached"] for p in posts) / inputs if inputs else None,
         wastedPosts=len(wasted),
         knownWastedTokens=tokens,
-        wastedTokens=tokens if len(known) == len(wasted) else None,
+        wastedTokens=tokens if not timeouts and len(known) == len(wasted) else None,
         unusedSummaryPosts=len(unused),
         unusedSummaryTokens=sum(p["input"] + p["output"] for p in unused)
-        if all("input" in p and "output" in p for p in unused)
+        if not timeouts and all("input" in p and "output" in p for p in unused)
         else None,
         unusedSummaryCost=str(waste) if waste is not None else None,
         duplicatePosts=duplicates,
@@ -214,7 +227,7 @@ def measure(rows):
         verificationP95=p95([r.get("verificationMs") for r in rows]),
         elapsedP95=p95([r["elapsedMs"] for r in rows]),
         qualifiedElapsedP95=p95([r["elapsedMs"] for r in rows if r["passed"] and not r["manual"]]),
-        missingCosts=sum(p["cost"] is None for p in posts),
+        missingCosts=missing_count(rows, lambda p: p["cost"] is None),
         totalCost=str(total) if total is not None else None,
         costPerQualified=str(total / accepted["passed"])
         if total is not None and accepted["passed"]
@@ -313,7 +326,11 @@ def compare(products, left, right, ratings, collect):
             first_tasks.append(tasks[-1])
         if collect is not None or ratings is not None:
             # Bind judgments to the exact samples, even if input files are reordered.
-            data = json.dumps([a, b], sort_keys=True, allow_nan=False).encode()
+            # A vote on a final-answer-only sheet did not review earlier turns.
+            payload = [a, b]
+            if isinstance(a.get("script"), list) and len(a["script"]) > 1:
+                payload = ["public-turns-v1", a, b]
+            data = json.dumps(payload, sort_keys=True, allow_nan=False).encode()
             digest = hashlib.sha256(data).hexdigest()
             if collect is not None:
                 collect[digest] = (a, b)
@@ -335,19 +352,23 @@ def evidence_gaps(rows):
     """Unpriced or incomplete live records are still descriptive observations."""
     gaps = set()
     for row in rows:
-        if row["source"] != "live" or row["track"] != "matched":
+        if row.get("status") == "timeout":
+            gaps.add("incomplete-accounting")
+        if row["source"] != "live":
             continue
         posts = row["posts"]
         if row.get("status") == "succeeded" and (not posts or posts[-1].get("failed")):
             gaps.add("missing-successful-post")
         for p in posts:
+            if p.get("receipt") is not True or "input" not in p or "output" not in p:
+                gaps.add("missing-usage")
+            if row["track"] != "matched":
+                continue
             if not p.get("reportedModelHash") or p.get("reportedModelChanged"):
                 gaps.add("unverified-model")
             if type(p.get("cap")) is not int or p["cap"] != row["output"]:
                 gaps.add("unverified-cap")
-            if p.get("receipt") is not True or "input" not in p or "output" not in p:
-                gaps.add("missing-usage")
-            elif p["output"] > row["output"]:
+            if p.get("output", 0) > row["output"]:
                 gaps.add("exceeded-budget")
     return sorted(gaps)
 
@@ -415,6 +436,40 @@ def blind_pairs(rows):
     return pairs
 
 
+def public_dialogue(script):
+    return "\n".join(f"[{s['action']}] {s['prompt']}" for s in script)
+
+
+def blind_answer(row):
+    # Use the public script, never a workspace lookup or fields from a
+    # provider transcript. An unobserved turn is distinct from an empty reply.
+    if "script" not in row and row["suite"] not in DRAWN_SUITES:
+        return row["publicAnswer"]
+    script, trace = row.get("script"), row.get("trace")
+    if (
+        not isinstance(script, list) or not script
+        or not isinstance(trace, list) or len(trace) > len(script)
+        or any(not isinstance(s, dict) or not isinstance(s.get("prompt"), str)
+               or not isinstance(s.get("action"), str) for s in script)
+        or public_dialogue(script) != row["publicPrompt"]
+    ):
+        raise ValueError("missing or inconsistent public script")
+    turns = []
+    for step, result in zip(script, trace):
+        if (
+            not isinstance(result, dict) or result.get("action") != step["action"]
+            or not isinstance(result.get("answer"), str)
+        ):
+            raise ValueError("invalid public turn")
+        turns.append(dict(prompt=step["prompt"], answer=result["answer"]))
+    if (
+        (turns[-1]["answer"] if turns else "") != row["publicAnswer"]
+        or (row["passed"] and len(trace) != len(script))
+    ):
+        raise ValueError("inconsistent public dialogue")
+    return turns if len(script) > 1 else row["publicAnswer"]
+
+
 def blind_sheet(rows):
     # Public test material must be supplied explicitly. No transcript lookup,
     # inferred prompt, product name, audit data, score or latency in the sheet.
@@ -422,6 +477,7 @@ def blind_sheet(rows):
     for digest, (a, b) in blind_pairs(rows).items():
         if (
             a.get("publicPrompt") != b.get("publicPrompt")
+            or a.get("script") != b.get("script")
             or not isinstance(a.get("publicPrompt"), str)
             or not a["publicPrompt"].strip()
             or not all(isinstance(r.get("publicAnswer"), str) for r in (a, b))
@@ -432,7 +488,7 @@ def blind_sheet(rows):
         if flip:
             a, b = b, a
         sheet.append(
-            dict(id=token, prompt=a["publicPrompt"], A=a["publicAnswer"], B=b["publicAnswer"])
+            dict(id=token, prompt=a["publicPrompt"], A=blind_answer(a), B=blind_answer(b))
         )
         key[token] = dict(pair=digest, flip=flip)
     secrets.SystemRandom().shuffle(sheet)
