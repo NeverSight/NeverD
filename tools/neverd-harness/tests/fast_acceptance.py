@@ -339,6 +339,131 @@ class FastAcceptance(unittest.TestCase):
                 self.assertEqual(int.from_bytes(page[:8], "little"), scalars.bits(3.25))
                 self.assertEqual(page[8:], bytes(machine.PAGE - 8))
 
+    def test_raw_scalar_lanes_and_literal_arguments(self):
+        fast = prepare.fast
+        for arch, target in (("aarch64", fast.AARCH64), ("x86_64", fast.X86_64)):
+            first, second = target.floats[:2]
+            high = first[:-1] + "1"
+
+            def rewrite(expr):
+                f = fast.Function(
+                    1, "pick", "uint64_t " + second, [f"    return {expr};"]
+                )
+                return fast.transform(f, {"pick": 1}, set(), target, {}, set())
+
+            # A register name alone is not evidence of a parameter.
+            text = rewrite(f"{first} ^ {second} ^ {high}")
+            self.assertIn(f"{second} = float_[1];", text)
+            for reg in (first, high):
+                self.assertIn(f"{reg} = 0;", text)
+            self.assertIn('((word_t)(uintptr_t)"42")', rewrite('"42"'))
+            for suffix in ("", "f", "l"):
+                for tag in ("", "42"):
+                    expr = f'__builtin_nan{suffix}( "{tag}" )'
+                    self.assertIn(expr, rewrite(expr))
+
+            # The signed spelling must carry the same bits, including the
+            # sign of zero and a NaN payload. The first slot is a decoy.
+            f = fast.Function(1, "pick", "int64_t " + second, [f"    return {second};"])
+            text = fast.transform(f, {}, set(), target, {}, set())
+            zeros = "0, " * machine.TARGETS[arch].slots
+            wrapper = (
+                "uint64_t pick(uint64_t x) { const uint64_t lanes[8] = {1, x};"
+                f" return def_1({zeros}lanes); }}"
+            )
+            with tempfile.TemporaryDirectory() as tmp:
+                _, errors = fast.compile_check(
+                    self.tools["cc"], [f], [text], tmp, target
+                )
+                self.assertEqual(errors, {})
+                root = Path(tmp)
+                source = (root / "all.c").read_text() + machine.RUNTIME + wrapper
+                binary = machine.build(self.tools, source, root, arch, "pick", "O2")
+                fixture = machine.Fixture(binary, arch)
+            (entry,) = (pc for pc, name in fixture.functions.items() if name == "pick")
+            for bits in (0, 2**63, 0x7FF8000000000042, 2**64 - 1):
+                got, _ = fixture.run(entry, [bits], bytes(machine.PAGE))
+                self.assertEqual(got, bits)
+
+    def test_leading_zeros_at_the_operand_width(self):
+        fast = prepare.fast
+        for arch, target in (("x86_64", fast.X86_64), ("aarch64", fast.AARCH64)):
+            reg = target.arguments[0]
+
+            def render(name, imports=()):
+                f = fast.Function(
+                    1, "zeros", "uint64_t " + reg, [f"    return {name}({reg});"]
+                )
+                text = fast.transform(f, {}, set(imports), target, {}, set())
+                return f, text
+
+            intrinsic = "__lzcount32"
+            f, text = render(intrinsic)
+            self.assertFalse(f.facts["intrinsic"])
+            self.assertIn("IMPORT_", render(intrinsic, [intrinsic])[1])
+            self.assertTrue(render("__lzcount128")[0].facts["intrinsic"])
+            with tempfile.TemporaryDirectory() as tmp:
+                _, errors = fast.compile_check(
+                    self.tools["cc"], [f], [text], tmp, target
+                )
+                self.assertEqual(errors, {})
+                root = Path(tmp)
+                source = (root / "all.c").read_text() + machine.adapter(
+                    [1], machine.TARGETS[arch]
+                )
+                elf = machine.build(self.tools, source, root, arch, "nd_entry", "O2")
+                fixture = machine.Fixture(elf, arch)
+            (entry,) = (
+                pc for pc, name in fixture.functions.items() if name == "nd_entry"
+            )
+            for x in (0, 1, 0x8000, 0x80000000, 1 << 32, (1 << 61) + 4):
+                got, _ = fixture.run(entry, [1, x, 0, 0], bytes(machine.PAGE))
+                self.assertEqual(got, 32 - (x & 0xFFFFFFFF).bit_length())
+
+    def test_freestanding_roots_and_rounding(self):
+        fast = prepare.fast
+        # At x = 1 + 2^-27, x * (1 - 2^-27) rounds to one before
+        # subtraction. A fused instruction must retain the low bit.
+        exprs = (
+            "__builtin_sqrt(q0_0)",
+            "__builtin_sqrtf((float)q0_0)",
+            "q0_0 * 0.9999999925494194 - 1.0",
+            "__builtin_fma(q0_0, 0.9999999925494194, -1.0)",
+        )
+        funcs, texts, wrappers = [], [], []
+        for i, expr in enumerate(exprs, 1):
+            f = fast.Function(i, f"case{i}", "double q0_0", [f"    return {expr};"])
+            funcs.append(f)
+            texts.append(fast.transform(f, {}, set(), fast.AARCH64, {}, set()))
+            wrappers.append(
+                f"uint64_t run{i}(uint64_t x) {{"
+                f"return def_{i}(0,0,0,0,0,0,0,0,0,&x);}}"
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            _, errors = fast.compile_check(
+                self.tools["cc"], funcs, texts, tmp, fast.AARCH64
+            )
+            self.assertEqual(errors, {})
+            root = Path(tmp)
+            source = (
+                (root / "all.c").read_text() + machine.RUNTIME + "\n".join(wrappers)
+            )
+            binary = machine.build(self.tools, source, root, "aarch64", "run1", "O2")
+            fixture = machine.Fixture(binary, "aarch64")
+        entries = {name: pc for pc, name in fixture.functions.items()}
+        x = 1 + 2**-27
+        for name, arg, expected in (
+            ("run1", 4.0, scalars.bits(2.0)),
+            ("run1", -0.0, scalars.bits(-0.0)),
+            ("run2", 4.0, 0x40000000),
+            ("run3", x, scalars.bits(0.0)),
+            ("run4", x, scalars.bits(-(2**-54))),
+        ):
+            got, _ = fixture.run(
+                entries[name], [scalars.bits(arg)], bytes(machine.PAGE)
+            )
+            self.assertEqual(got, expected, name)
+
     def test_wide_product_is_a_local_intermediate(self):
         # A high product in naturalLiteralRadix uses unsigned __int128 in C.
         # That does not make a 128-bit parameter, result or variable runnable.

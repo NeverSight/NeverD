@@ -13,6 +13,7 @@
 
 #include "neverd/fast/Limits.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/ReadOnlyBytes.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
@@ -473,6 +474,40 @@ bool testedPart(const ValueGraph &Values, Value Condition, Value V) {
           Values.asConstant(View.B) == 0);
 }
 
+// A low scalar lane from this block's input, not another value
+// computed from the same register.
+bool lowEntryWord(const ValueGraph &Values, Value V, uint32_t Cell,
+                  uint32_t Block) {
+  const auto &Word = Values.node(V);
+  if (Word.Opcode != NdOp::SUBBYTES || Word.Size != 4 ||
+      Values.asConstant(Word.B) != 0)
+    return false;
+  const auto &Input = Values.node(Word.A);
+  return Input.Kind == ValueKind::Entry && Input.A == Cell && Input.B == Block;
+}
+
+// A vector AND can clear the sign of the scalar before its bits
+// reach the integer cell. Prove the actual mask, not just its address.
+bool scalarMagnitude(const ValueGraph &Values, const BinaryImage &Image,
+                     Value V, uint32_t Float, uint32_t Block) {
+  const auto &Bits = Values.node(V);
+  if (Bits.Opcode != NdOp::INT_AND || Bits.Size != 4)
+    return false;
+  const Value Mask = lowEntryWord(Values, Bits.A, Float, Block)   ? Bits.B
+                     : lowEntryWord(Values, Bits.B, Float, Block) ? Bits.A
+                                                                  : NoValue;
+  const auto &Low = Values.node(Mask);
+  if (Low.Opcode != NdOp::SUBBYTES || Low.Size != 4 ||
+      Values.asConstant(Low.B) != 0)
+    return false;
+  const auto &Load = Values.node(Low.A);
+  if (Load.Kind != ValueKind::Load ||
+      Load.Aux != static_cast<uint8_t>(NdMemoryAddressSpace::Default))
+    return false;
+  const auto Address = Values.asConstant(Load.A);
+  return Address && readImmutableImageScalar(Image, *Address, 4) == 0x7fffffff;
+}
+
 bool floatingArithmetic(NdOp Op) {
   return Op == NdOp::FLOAT_ADD || Op == NdOp::FLOAT_SUB ||
          Op == NdOp::FLOAT_MULT || Op == NdOp::FLOAT_DIV;
@@ -533,6 +568,8 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   bool AllFloat = true;
   bool ClearFloat = false;
   bool TestedInteger = false;
+  bool MaskedInput = false;
+  uint32_t RangeTest = NoBlock, SignTest = NoBlock, Shared = NoBlock;
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     const auto Statements = Body.statements(B);
@@ -575,12 +612,20 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         TestedInput |= Input && Id == Graph.Entry &&
                        (B.ResultUses[0] & ResultReadSince) && Condition &&
                        leaves(Condition) == (uint64_t(1) << CellIndex[Float]);
-        if (Input || Bound)
+        if (!MaskedInput && (Input || Bound))
           continue;
         OtherInteger = true;
-        // The entry comes first. Only a tested copy there needs
-        // the more expensive checks on subsequent writes.
-        if (!TestedInput || !ScratchOnly)
+        // The entry comes first. Only a tested copy or magnitude
+        // there needs the more expensive checks on subsequent writes.
+        if (Id == Graph.Entry && Image && Registers.LittleEndian &&
+            N.Opcode == NdOp::INT_ZEXT && (B.ResultUses[0] & ResultReadSince) &&
+            !(B.ResultUses[1] & ResultWritten) && !writtenOnEntry(Id, Float) &&
+            testedPart(Values, Condition, C.V) &&
+            scalarMagnitude(Values, *Image, N.A, Float, Id)) {
+          MaskedInput = true;
+          continue;
+        }
+        if ((!TestedInput && !MaskedInput) || !ScratchOnly)
           continue;
         Value FloatOut = NoValue;
         for (const CellValue &Out : Body.outs(B))
@@ -593,6 +638,32 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
         const bool ReadSince = B.ResultUses[0] & ResultReadSince;
         const bool WritesFloat = B.ResultUses[1] & ResultWritten;
         const bool FreshFloat = FloatUnread[Id] & AllPaths;
+        if (MaskedInput) {
+          // The range arm forwards the input; the sign arm computes
+          // a new scalar. Account for each integer write exactly once.
+          if (!Branch || !ReadSince || N.Opcode != NdOp::INT_ZEXT ||
+              Values.node(N.A).Size != 4 || writtenOnEntry(Id, Float)) {
+            ScratchOnly = false;
+            continue;
+          }
+          const auto &Word = Values.node(N.A);
+          const auto &Test = Values.node(Condition);
+          const bool Range =
+              Word.Opcode == NdOp::INT_ADD && Values.isConstant(Word.B) &&
+              lowEntryWord(Values, Word.A, Integer, Id) &&
+              testedPart(Values, Condition, C.V) && ReadFirst && !WritesFloat;
+          const bool Sign = lowEntryWord(Values, N.A, Float, Id) &&
+                            Test.Opcode == NdOp::INT_SLESS && Test.A == N.A &&
+                            Values.asConstant(Test.B) == 0 && WritesFloat &&
+                            FreshFloat;
+          if (Range && RangeTest == NoBlock)
+            RangeTest = Id;
+          else if (Sign && SignTest == NoBlock)
+            SignTest = Id;
+          else
+            ScratchOnly = false;
+          continue;
+        }
         ScratchOnly = (N.Opcode == NdOp::INT_OR && ReadFirst &&
                        savedBranchByte(Values, N, Condition, Integer, Id)) ||
                       (N.Opcode == NdOp::INT_AND && ReadSince && WritesFloat &&
@@ -614,11 +685,16 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
                        FreshFloat && convertedOperand(Values, FloatOut, N));
       }
     }
-    TestedInteger |= TestedInput && (B.ResultUses[0] & ResultReadFirst) &&
+    TestedInteger |= (TestedInput || MaskedInput) &&
+                     (B.ResultUses[0] & ResultReadFirst) &&
                      !(B.ResultUses[0] & ResultWritten) && Condition &&
                      leaves(Condition) == (uint64_t(1) << CellIndex[Integer]);
     if (!Returns)
       continue;
+    if (MaskedInput && !(FloatUnread[Id] & AllPaths)) {
+      ScratchOnly &= Shared == NoBlock && (FloatUnread[Id] & SomePath);
+      Shared = Id;
+    }
     AllFloat &= (FloatUnread[Id] & AllPaths) != 0;
     ClearFloat |= (FloatUnread[Id] & AllPaths) && !IntegerUnread[Id];
     IntegerExit |= IntegerUnread[Id] != 0;
@@ -649,6 +725,16 @@ void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
   PreferFloat |= Dedicated && FloatInput && FloatExit && TestedInput &&
                  !GuardedExit && OtherInteger && ScratchOnly &&
                  (ClearFloat && TestedInteger && (AllFloat || !(IntegerExit)));
+  // Both tests must lead directly to the same mixed return.
+  // Every other return already has a fresh scalar on all paths.
+  if (MaskedInput && FloatInput && !GuardedExit && ScratchOnly &&
+      Shared != NoBlock) {
+    const auto Preds = Graph.preds(Graph.Blocks[Shared]);
+    PreferFloat |= Preds.size() == 2 &&
+                   (llvm::is_contained(Preds, RangeTest) &&
+                    llvm::is_contained(Preds, SignTest) && ClearFloat &&
+                    TestedInteger && !IntegerExit && !AllFloat);
+  }
 }
 
 bool FunctionFlow::returnsInteger(const Statement &S) const {

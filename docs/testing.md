@@ -17146,6 +17146,19 @@ When the text already requests the low bits of a pointer, the rewrite
 converts the address through `uintptr_t` before the explicit narrow cast.
 It must not reinterpret a load such as `(int8_t)p[i]` as address arithmetic.
 
+On x86-64 and AArch64, an explicit `uint64_t` or `int64_t` parameter in
+a floating argument register takes its raw bits from the corresponding
+slot. A register used only in the body does not establish a parameter.
+The rewrite handles a non-imported `__lzcount32` on those targets at
+32-bit width, including a result of 32 for zero. The string argument to
+a NaN builtin stays a literal, not a word-sized address.
+
+In freestanding Clang builds the rewrite keeps separate floating
+operations separately rounded. An explicit fused multiply-add is still
+fused. Where available, Clang's elementwise square root avoids an
+external math library call. These rules do not make an otherwise
+unsupported function eligible for native `--run`.
+
 On a 64-bit target the high half of a word product can use `uint128_t`
 as an exact intermediate. The checker recognizes a cast of one operand,
 multiplication, a shift by 64 and conversion back to `uint64_t`. It keeps

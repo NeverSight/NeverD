@@ -883,6 +883,64 @@ TEST(FastFloat, ABranchByteAndARoundingMaskCanShareTheIntegerCell) {
   expectHas(Tag, {"return rax;"});
 }
 
+TEST(FastFloat, FollowsTheScalarAcrossRangeAndSignTests) {
+  // EAX holds the magnitude, then either the biased range or the
+  // original bits for a sign test. The bare return joins an unchanged
+  // input with its square. Both arms also copy EAX to ESI, so a read
+  // since the last write alone cannot justify ignoring that write.
+  auto Text = [](uint8_t Range, uint8_t Sign, uint8_t Mask,
+                 SegmentFlags Flags) {
+    const uint8_t Bytes[] = {
+        0x66, 0x0f,  0x6f, 0x0d, 0xf8, 0x0f, 0, 0, // movdqa mask(%rip), %xmm1
+        0x66, 0x0f,  0xdb, 0xc8,                   // pand %xmm0, %xmm1
+        0x66, 0x0f,  0x7e, 0xc8,                   // movd %xmm1, %eax
+        0x3d, 0,     0,    0x80, 0x3f,             // cmpl $0x3f800000, %eax
+        0x72, 0x05,                                // jb inner
+        0xf3, 0x0f,  0x58, 0xc0,                   // addss %xmm0, %xmm0
+        0xc3,                                      // ret
+        0x3d, 0xff,  0xff, 0xff, 0x3e,       // inner: cmpl $0x3effffff, %eax
+        0x77, 0x14,                          // ja large
+        0x05, 0,     0,    0x80, 0xff,       // addl $-0x800000, %eax
+        0x89, 0xc6,                          // movl %eax, %esi
+        0x81, Range, 0,    0,    0,    0x39, // cmpl $0x39000000, %eax or %edi
+        0x72, 0x13,                          // jb done
+        0xf3, 0x0f,  0x59, 0xc0,             // mulss %xmm0, %xmm0
+        0xc3,                                // ret
+        0x66, 0x0f,  0x7e, 0xc0,             // large: movd %xmm0, %eax
+        0x89, 0xc6,                          // movl %eax, %esi
+        0xf3, 0x0f,  0x59, 0xc0,             // mulss %xmm0, %xmm0
+        0x85, Sign,                          // testl %eax,%eax or %edi,%edi
+        0x78, 0x01,                          // js negative
+        0xc3,                                // done: ret
+        0xf3, 0x0f,  0x58, 0xc0,             // negative: addss %xmm0, %xmm0
+        0xc3,                                // ret
+    };
+    const uint8_t Data[16] = {0xff, 0xff, 0xff, Mask};
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::ELF;
+    Image.Base = 0x400000;
+    Image.Entry = 0x401000;
+    fasttest::mapBytes(Image, ".text", Image.Entry,
+                       SegmentFlags::Readable | SegmentFlags::Executable,
+                       std::begin(Bytes), std::end(Bytes));
+    fasttest::mapBytes(Image, ".rodata", 0x402000, Flags, std::begin(Data),
+                       std::end(Data));
+    return functionText(fasttest::decompile(Image, {{Image.Entry, "value"}}),
+                        "value");
+  };
+  const auto Read = SegmentFlags::Readable;
+  const auto Scalar = Text(0xf8, 0xc0, 0x7f, Read);
+  expectHas(Scalar, {"return xmm0_0;"});
+  EXPECT_EQ(Scalar.find("return rax;"), std::string::npos) << Scalar;
+  expectHas(Text(0xff, 0xc0, 0x7f, Read), {"return rax;"});
+  expectHas(Text(0xf8, 0xff, 0x7f, Read), {"return rax;"});
+  expectHas(Text(0xf8, 0xc0, 0x3f, Read), {"return rax;"});
+  expectHas(Text(0xf8, 0xc0, 0x7f, Read | SegmentFlags::Writable),
+            {"return rax;"});
+}
+
 // An SSE instruction that leaves MXCSR alone is C's operation: the minimum
 // and maximum are the choice x86 makes, the second operand where the first
 // is no smaller (larger) or either is a NaN.

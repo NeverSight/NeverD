@@ -839,10 +839,15 @@ def transform(f, names, imports, machine, import_slots, takes,
         r"^    (long double|double|float) ([A-Za-z_][A-Za-z_0-9]*);$",
         declared_floating, body, flags=re.M)
     float_params = {}
+    raw_params = set()
     for param in f.params.split(","):
         words = param.strip().rsplit(" ", 1)
         if len(words) == 2 and words[0] in ("long double", "double", "float"):
             float_params[words[1]] = words[0]
+        elif (len(words) == 2 and machine in (X86_64, AARCH64) and
+              words[0] in ("uint64_t", "int64_t")):
+            # A scalar can arrive as raw bits in a floating argument slot.
+            raw_params.add(words[1])
     floating.update(float_params)
     # A call's floating result, read as the variable it is given to: a long
     # double as the double the harness has of it.
@@ -972,6 +977,10 @@ def transform(f, names, imports, machine, import_slots, takes,
                                  clean):
                 # The compiler's own functions, and those of the prelude.
                 pass
+            elif (tok == "__lzcount32" and
+                  tok not in imports and
+                  (machine in (X86_64, AARCH64))):
+                clean = "lzcount32_"
             elif tok == "__stack_chk_fail":
                 clean = "GUARD_BROKEN_"
             elif clean.startswith("__") and tok not in imports:
@@ -979,6 +988,8 @@ def transform(f, names, imports, machine, import_slots, takes,
                 f.called.add(clean)
             else:
                 clean = "IMPORT_"
+            if clean in ("__builtin_sqrt", "__builtin_sqrtf"):
+                clean = clean[len("__builtin_"):] + "_"
             pieces.append(clean)
             continue
         if clean in ("__fs_base", "__gs_base"):
@@ -1013,10 +1024,20 @@ def transform(f, names, imports, machine, import_slots, takes,
     body = re.sub(r"\breturn ([^;]+);", r"return RETV(\1);", body)
     body = body.replace("RETV(\x03", "RETC(")
     body = re.sub(r"\breturn\s*;", "return 0;", body)
-    # A string stands for its address.
-    body = re.sub(r"\x01(\d+)\x01",
-                  lambda m: "((word_t)(uintptr_t)%s)" % strings[int(m.group(1))],
-                  body)
+    # A string normally stands for its address. A compiler builtin may
+    # instead require its literal payload, including the empty string.
+    def restore_string(m):
+        prefix, call, tag = m.groups()
+        value = strings[int(tag)]
+        sole = bool(call and closing.match(body, m.end()))
+        if (call in ("__builtin_nan", "__builtin_nanf", "__builtin_nanl") and
+            sole):
+            return prefix + value
+        return (prefix or "") + "((word_t)(uintptr_t)%s)" % value
+
+    closing = re.compile(r"\s*\)")
+    body = re.sub(r"((\b__builtin_\w+)\(\s*)?\x01(\d+)\x01",
+                  restore_string, body)
 
     # A parameter the heading declares narrower than its register is a
     # variable of that width: the function reads the low bytes of what it
@@ -1089,9 +1110,11 @@ def transform(f, names, imports, machine, import_slots, takes,
             kind = "uint128_t"
         elif reg in machine.flags:
             kind = "uint8_t"
-        head.append("    %s %s = %s;" % (
-            kind, reg,
-            "(word_t)thread_block_()" if reg == machine.thread else "0"))
+        if reg in raw_params and reg in machine.floats:
+            value = "float_[%d]" % machine.floats.index(reg)
+        else:
+            value = "(word_t)thread_block_()" if reg == machine.thread else "0"
+        head.append("    %s %s = %s;" % (kind, reg, value))
     deepest = 0
     for name, kind in sorted(slots.items()):
         if name == "return_address":
@@ -1136,6 +1159,28 @@ typedef unsigned __int128 uint24_t, uint40_t, uint48_t, uint56_t, uint72_t,
     uint144_t, uint152_t, uint160_t, uint192_t, uint256_t, uint512_t;
 typedef __int128 int24_t, int40_t, int48_t, int56_t, int80_t, int96_t,
     int256_t;
+/* The operand is 32 bits even if its register is wider. */
+static inline uint32_t lzcount32_(uint32_t x) {
+  return x ? (uint32_t)__builtin_clz(x) : 32;
+}
+
+/* A target instruction does not call libm to set errno. */
+#if defined(__clang__)
+#if (!__STDC_HOSTED__ && __has_builtin(__builtin_elementwise_sqrt))
+#define sqrt_(x) __builtin_elementwise_sqrt((double)(x))
+#define sqrtf_(x) __builtin_elementwise_sqrt((float)(x))
+#endif
+#endif
+#ifndef sqrt_
+#define sqrt_(x) __builtin_sqrt(x)
+#define sqrtf_(x) __builtin_sqrtf(x)
+#endif
+
+/* Do not fuse separately rounded instructions. Explicit fma stays fused. */
+#if (!__STDC_HOSTED__ && defined(__clang__))
+#pragma clang fp contract(off)
+#endif
+
 extern uint64_t BASE_;
 extern int has_result_;
 extern int wide_result_;

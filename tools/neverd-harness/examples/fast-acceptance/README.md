@@ -285,9 +285,14 @@ neverd-harness run --project "$P" --batch batch.json \
   --rollback-release "$CURRENT_RELEASE_ID"
 ```
 
-The opt-in integration tests need no model. They include compile-green
-return-value and write-address faults, missing returns, nontermination,
-wrong ABI and rejection of a pointer-name guess. A scripted loopback
+The opt-in integration tests need no model. Use Clang with
+`__builtin_elementwise_sqrt` and the three targets above (tested with
+Clang 22); set `CC` if it is not the default `clang`. They compare raw
+argument bits, leading-zero counts, signed-zero square roots and the
+different results of a multiply followed by an add versus an explicit
+fused operation. They also cover compile-green return-value and
+write-address faults, missing returns, nontermination, wrong ABI and
+rejection of a pointer-name guess. A scripted loopback
 protocol fixture exercises a second machine rejection and the same
 expert retry through the built CLI, without inference:
 
