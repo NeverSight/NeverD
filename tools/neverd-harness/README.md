@@ -7167,6 +7167,116 @@ The reader's effect, metered cost when invoked and reliability with real
 drafts remain unmeasured. Do not loosen the evidence checks to increase
 coverage.
 
+### Extracting a candidate before local proof
+
+`--candidate-read-study` is a **billable, opt-in comparison against serial
+reading alone**, not a new Auto or GUI default. It adds `readCandidate` to
+the scoped [independent reader](#independent-reading-of-file-claims) policy.
+The earlier experiment still requires a local nomination before the
+reader request. This one separates two decisions:
+
+* **Can the reader quote a candidate?** Keep the original answer prompt,
+  ordered receipts, fast local comparison and cost limits. Only an
+  inconclusive reply with multiple clauses and complete evidence can
+  use the shared classification slot. No local candidate is required.
+  The same model sees only the question and the split draft in a new
+  tool-free request, not the file payloads, history, answer key or
+  local verdict. It can decline. Only this private request asks for
+  a fixed format: statement number and verbatim value, plus the source
+  key for a lookup. It cannot grade, edit, or supply an answer.
+* **Can the answer be rechecked?** Local code resolves the index against
+  the original statements. The value must be literal and part of a whole
+  assertion, not a substring. The requested source and direction must
+  be explicit when identifiers overlap. A repeated value cannot establish
+  either role. Verify supporting rows, item scores and complete selected
+  multisets independently, without joining nonadjacent statements.
+  Reject competing claims, unproved context, malformed or unmetered
+  extractions. Unknown or matching results preserve the original reply.
+  Only an established conflict permits one tool-free recheck using the
+  original input and effort, without the rejected draft or the answer key.
+  The recheck must still pass the original exact comparison.
+
+For example, if both columns contain hub IDs, a bare `A → B` does not
+disambiguate the route. A statement `origin=A, destination=B` names both
+roles. An identical bare echo of B elsewhere in the draft need not obscure
+that statement; a different destination blocks a repair. Selecting the
+echo instead of the binding is insufficient.
+
+The reader shares one request with effort routing (not one each).
+The full question and draft must fit within 2,048 UTF-16 units together.
+No truncation or second reader; at most 128 output tokens and eight
+seconds. `initialForm` records why the first comparison abstained.
+`extraction` distinguishes a declined, malformed, invalid, wrong-source,
+unanchored, unproved or verified selection. No private quotation is
+published. Reader usage belongs to the judge phase; rechecks to the
+answer phase. Both are included once in total cost.
+
+Use a fresh receipt path and a configured profile:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --candidate-read-study --paired-rounds 4 \
+  --samples candidate-read.jsonl
+```
+
+**Offline calibration.** The preceding 21 abstentions spanned seven
+inputs: ten lookup turns, seven filters and four rankings. Six had
+overlapping roles. The old receipts retained digests, not wording.
+All 21 sets of scripted variants passed on these inputs, including
+incorrect selections, competing claims and repeated errors. These
+are not 21 recovered answers. With correct scripted replies the two
+policies produced identical requests: 86 per arm on the previous
+file panel, 94 per arm on the new panel.
+
+**Protocol.** Release on dev `2771d377ff`, Responses
+`morph-dsv41flash-1214`. The new 32 turns have distinct prompts,
+case names and paths from the earlier panels. Each arm has 24 file
+turns including four follow-ups and eight direct lookups (five with
+overlapping domains), plus eight text controls. The same turns repeat
+in four paired rounds, reversing first position. Score visible answers
+by exact digest; strict passes also require unique ordered reads, exact
+contents, forwarding at the next step, no extra operations and an exact
+recheck if triggered. Neither a quote nor a local match earns credit.
+Use nearest-rank end-to-end P90 and provider input plus output tokens.
+Missing usage is never zero.
+
+**Decision: keep off.** One attempt per slot, 256 in total. The final
+follow-up in slot 200 returned a correct visible answer but incomplete
+usage. The independent pre-score log preserved its digest and time,
+not a verifiable tool trace or a price. It gets no strict credit. After
+checking the prefix, the trial resumed at slot 201 in a new workspace
+with the frozen executable and scripts, not by resending the follow-up.
+Both sides of that pair are excluded from the matched comparison.
+The recorder now keeps unpriced final read turns for diagnostics
+and refuses to carry incomplete usage into another turn. Tested on
+loopback, not applied retroactively.
+
+| Serial → candidate | Pairs | Visible correct | Strict passes | P90 seconds | Input + output tokens |
+|---|---:|---:|---:|---:|---:|
+| All attempts | 128 | 102 → 102 | 102 → 99 | 10.329 → 9.843 | incomplete |
+| Fully metered | 127 | 101 → 101 | 101 → 99 | 10.329 → 9.843 | 305,362 → 304,275 |
+| Files | 95 | 69 → 70 | 69 → 68 | 9.035 → 8.827 | 270,122 → 270,863 |
+| Local proof opportunities | 83 | 58 → 59 | 58 → 59 | 9.142 → 8.756 | 203,770 → 208,345 |
+| Direct lookups | 32 | 17 → 15 | 17 → 15 | 9.800 → 9.412 | 83,371 → 86,875 |
+| Overlapping domains | 20 | 10 → 10 | 10 → 10 | 8.291 → 9.412 | 49,713 → 51,565 |
+
+**Extraction did not justify any repair.** Among 83 metered local
+checks, 21 were inconclusive: eight single-clause replies and 13
+multi-clause replies. All 13 multi-clause replies reached the reader.
+All 11 lookup selections failed the private format check, including
+four cases with overlapping roles. The filter and ranking selections
+could not be proved locally. No raw selections were retained, so the
+exact formatting error is unknown. One independent *local* literal
+conflict led to a verified correction, not a reader success.
+
+The 13 extractions consumed 3,926 tokens and 11.194 seconds in total.
+The single recheck used 719 tokens and 1.977 seconds. On matched pairs
+P90 fell 4.71% and tokens fell 0.36%, but three of four round P90s
+rose. The 87 metered serial file pairs used **4,478 more tokens**;
+the other 40 pairs saved 5,565. Nine previously correct replies and
+11 strict passes regressed on individual pairs. Lookups gained five
+but lost seven. No default change or claim of a speedup.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
