@@ -67,6 +67,7 @@ set(NEVERD_HARNESS_SOURCES
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp
   runtime/NphTools.cpp runtime/AnalysisSession.cpp runtime/ContextUsage.cpp runtime/HarnessLoop.cpp runtime/ResearchRuntime.cpp runtime/ExecutionTrace.cpp runtime/EvidenceCapture.cpp
+  runtime/ChatContinuation.cpp runtime/ChatCompaction.cpp runtime/ChatRecovery.cpp
   runtime/AnswerSchema.cpp runtime/ChatDelivery.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
   app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
@@ -191,10 +192,18 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatEffort.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatEffort PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
-  add_test(NAME NeverDHarness.ChatDeepSeek
-    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDeepSeek.py"
-            "$<TARGET_FILE:neverd-harness>" --self-test)
-  set_tests_properties(NeverDHarness.ChatDeepSeek PROPERTIES LABELS "NeverDHarness" TIMEOUT 300)
+  # Keep the original name for the provider grid. Each join protocol gets
+  # a fresh fixture; a deadline failure must not hide results from other arms.
+  foreach(shard providers context responses messages chat-completions deadlines)
+    set(replay_test NeverDHarness.ChatDeepSeek)
+    if(NOT shard STREQUAL "providers")
+      string(APPEND replay_test ".${shard}")
+    endif()
+    add_test(NAME "${replay_test}"
+      COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatDeepSeek.py"
+              "$<TARGET_FILE:neverd-harness>" --self-test --shard "${shard}")
+    set_tests_properties("${replay_test}" PROPERTIES LABELS "NeverDHarness" TIMEOUT 300)
+  endforeach()
   add_test(NAME NeverDHarness.ChatJoinStudy
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatAutomatic.py"
             "$<TARGET_FILE:neverd-harness>" --self-test --include-bounded)
@@ -243,6 +252,13 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatSummaryTimeout.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatSummaryTimeout PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  # These measure wall-clock deadlines, including a one-second preflight.
+  set_tests_properties(NeverDHarness.ChatReplayWorkspace NeverDHarness.ChatReplayPreflight
+    NeverDHarness.ChatDeepSeek.deadlines NeverDHarness.ChatSummaryTimeout PROPERTIES RUN_SERIAL TRUE)
+  add_test(NAME NeverDHarness.ChatStudyContracts
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatStudyContracts.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.ChatStudyContracts PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
   add_test(NAME NeverDHarness.ChatBounded
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatBounded.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

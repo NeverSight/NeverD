@@ -19,6 +19,8 @@ import time
 # These fields describe the experiment, not the product. Default settings
 # have their own track and are reported, never equated to a matched budget.
 BLIND_SUITE = "dialogue-holdout-v6"
+MULTILINGUAL = "dialogue-holdout-v7"
+DRAWN_SUITES = (BLIND_SUITE, MULTILINGUAL)
 DIMENSIONS = ("cache", "language", "length", "fault")
 STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
@@ -232,7 +234,7 @@ def scoreboard(rows, ratings=None, *, collect=None):
         axes = STRATA + (PROFILE[2:] if row["track"] == "matched" else ("route",))
         # A registered default-experience panel compares products as
         # configured. Never collapse route/model strata on the matched track.
-        drawn = row["suite"] == BLIND_SUITE
+        drawn = row["suite"] in DRAWN_SUITES
         experience = drawn and row["track"] == "defaults"
         if drawn:
             if not re.fullmatch("[a-f0-9]{64}", row.get("planDigest", "")):
@@ -371,7 +373,7 @@ def panels(groups, unavailable, ratings, collect=None):
             p for cases in products.values() for r in cases.values() for p in r["posts"]
         )
         gaps = evidence_gaps(row for cases in products.values() for row in cases.values())
-        drawn = dict(group)["suite"] == BLIND_SUITE
+        drawn = dict(group)["suite"] in DRAWN_SUITES
         experience = drawn and dict(group)["track"] == "defaults"
         comparable = (
             complete and matched and len(products) > 1
