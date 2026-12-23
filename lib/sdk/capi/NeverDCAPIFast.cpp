@@ -251,7 +251,7 @@ const char *neverd::sdk::tryReadFastPEExport(
 }
 
 int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
-                                    void *Context) {
+                                    void *Context, bool ReleaseFileBytes) {
   auto *S = toSession(Sess);
   if (!S)
     return -1;
@@ -264,6 +264,8 @@ int neverd::sdk::writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
       return -1;
     const auto Functions = listedFunctions(*S);
     const auto Settings = bytecodeOptions(*S);
+    if (ReleaseFileBytes && S->Img.Arch != Arch::EVM)
+      std::vector<uint8_t>().swap(S->Img.Raw);
     // The route writes once it has read every function.
     TextWriterStream OS(Write, Context);
     if (llvm::Error Failure = fast::fastDecompile(

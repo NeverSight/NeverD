@@ -40,10 +40,14 @@ using FastTextWrite = void (*)(void *Context, const char *Bytes,
 
 /// Write the whole image's FAST text, as neverd_fast_decompile() gives it,
 /// through \p Write in pieces, without holding the whole text in one string.
+/// With \p ReleaseFileBytes the session's image gives up its copy of the
+/// file once its functions are listed, for a caller that reads nothing more
+/// of the session, as the CLI's command: the route reads code from the
+/// image's segments, except an EVM contract's, which keeps the copy.
 /// Returns 0, or -1 with the session's last error set when the route cannot
 /// read the image; nothing has been written then.
 NEVERD_API int writeFastDecompile(neverd_session_t Sess, FastTextWrite Write,
-                                  void *Context);
+                                  void *Context, bool ReleaseFileBytes = false);
 
 } // namespace neverd::sdk
 
