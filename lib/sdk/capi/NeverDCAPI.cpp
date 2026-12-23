@@ -960,6 +960,10 @@ int neverd_session_load_cancellable(neverd_session_t Sess, const char *Path,
                           ProjectSettings ? &*ProjectSettings : nullptr);
     if (Result) {
       S->LoadedChoice = LoadOpts.Choice;
+      // A member chosen by its position or id, or the only object read
+      // unasked, is kept by the key the library's rows name it by.
+      if (!S->Img.ArchiveMember.empty())
+        S->LoadedChoice.ArchiveMember = {S->Img.ArchiveMember, std::nullopt};
       S->ReadFromFile = true;
     }
     Trace.finish(Result != 0);

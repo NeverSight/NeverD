@@ -65,8 +65,11 @@ struct Entry {
   std::string Bytes;
 };
 
-/// A GNU archive of \p Entries, with a symbol table.
-std::string library(const std::vector<Entry> &Entries, bool Thin = false) {
+/// An archive of \p Entries in the layout \p Kind, with a symbol table.
+std::string library(
+    const std::vector<Entry> &Entries, bool Thin = false,
+    llvm::object::Archive::Kind Kind = llvm::object::Archive::K_GNU,
+    llvm::SymtabWritingMode Symbols = llvm::SymtabWritingMode::NormalSymtab) {
   std::vector<llvm::NewArchiveMember> Members;
   for (const Entry &E : Entries) {
     llvm::NewArchiveMember Member;
@@ -74,9 +77,8 @@ std::string library(const std::vector<Entry> &Entries, bool Thin = false) {
     Member.MemberName = E.Name;
     Members.push_back(std::move(Member));
   }
-  auto Buffer = llvm::writeArchiveToBuffer(
-      Members, llvm::SymtabWritingMode::NormalSymtab,
-      llvm::object::Archive::K_GNU, /*Deterministic=*/true, Thin);
+  auto Buffer = llvm::writeArchiveToBuffer(Members, Symbols, Kind,
+                                           /*Deterministic=*/true, Thin);
   EXPECT_TRUE(bool(Buffer)) << llvm::toString(Buffer.takeError());
   return Buffer ? (*Buffer)->getBuffer().str() : std::string();
 }
@@ -187,6 +189,28 @@ TEST_F(StaticLibrary, ALoadReadsTheMemberItNames) {
             "static library: the static library holds 2 object files "
             "(alpha.o, beta.o): choose one by its name, id or position with "
             "archive_member");
+}
+
+TEST_F(StaticLibrary, EveryLayoutOfTheFormatReads) {
+  // The GNU, BSD, Darwin and Windows layouts spell long names, the symbol
+  // table and the members' alignment apart.
+  const std::string LongName = "a_member_with_a_long_name.o";
+  for (const auto Kind :
+       {llvm::object::Archive::K_GNU, llvm::object::Archive::K_BSD,
+        llvm::object::Archive::K_DARWIN, llvm::object::Archive::K_COFF}) {
+    SCOPED_TRACE(static_cast<int>(Kind));
+    const std::string Path = write(library(
+        {{"alpha.o", object("alpha", 1)}, {LongName, object("beta", 2)}},
+        /*Thin=*/false, Kind, llvm::SymtabWritingMode::NoSymtab));
+    const std::vector<LoadCandidate> Rows = identifyFile(Path);
+    ASSERT_EQ(Rows.size(), 3u);
+    EXPECT_EQ(Rows[0].ArchiveMember, "alpha.o");
+    EXPECT_EQ(Rows[1].ArchiveMember, LongName);
+    EXPECT_TRUE(Rows[0].Loadable && Rows[1].Loadable);
+    auto Image = load(Path, {LongName, {}});
+    ASSERT_TRUE(bool(Image)) << llvm::toString(Image.takeError());
+    EXPECT_TRUE(names(*Image, "beta"));
+  }
 }
 
 TEST_F(StaticLibrary, TheOnlyObjectIsReadUnasked) {

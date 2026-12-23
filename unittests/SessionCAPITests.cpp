@@ -7147,8 +7147,9 @@ TEST_F(SessionCAPITest, AMemberOfAStaticLibraryReadsAndKeepsWhatIsItsOwn) {
       << takeString(neverd_last_error(Session));
   EXPECT_TRUE(Named("_right"));
   EXPECT_FALSE(Named("_left"));
+  // Loaded by its position, the member is kept by its name.
   EXPECT_EQ(takeString(neverd_session_load_options_json(Session)),
-            R"({"archive_member":1,"loader":"auto"})");
+            R"({"archive_member":"right.o","loader":"auto"})");
   ASSERT_EQ(neverd_annotations_load(Session), 0);
   EXPECT_TRUE(takeString(neverd_annotation_get(Session, Entry)).empty());
   const auto RightProject = Project();
@@ -7170,6 +7171,16 @@ TEST_F(SessionCAPITest, AMemberOfAStaticLibraryReadsAndKeepsWhatIsItsOwn) {
   ASSERT_EQ(Patches->row_count, 1u);
   EXPECT_EQ(Patches->rows[0].file_offset, RightOffset + 0x401);
   neverd_byte_patch_snapshot_free_v1(Patches);
+  // Written out, the library is the same but for the member's patched byte.
+  const std::string Patched = LibraryPath + ".patched";
+  ASSERT_EQ(neverd_byte_patches_export(Session, Patched.c_str(), 0), 0)
+      << takeString(neverd_last_error(Session));
+  std::ifstream Written(Patched, std::ios::binary);
+  const std::string Out((std::istreambuf_iterator<char>(Written)),
+                        std::istreambuf_iterator<char>());
+  std::string Expected = Bytes;
+  Expected[RightOffset + 0x401] = '\x09';
+  EXPECT_TRUE(Out == Expected);
   ASSERT_EQ(neverd_byte_patch_revert(Session, Entry + 1, 1), 0)
       << takeString(neverd_last_error(Session));
   // Saved, the member is read again by the next load that names none.

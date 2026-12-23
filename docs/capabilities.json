@@ -16180,6 +16180,17 @@
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",
           "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.EveryLayoutOfTheFormatReads",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
           "filter": "StaticLibrary.TheOnlyObjectIsReadUnasked",
           "platforms": [
             "darwin",

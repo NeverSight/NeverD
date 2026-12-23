@@ -50,7 +50,9 @@ llvm::Error patch::exportPatches(const BinaryImage &Img, const InputFile &Input,
         "patch export");
   };
   if (Img.Format == BinaryFormat::COFF) {
-    auto Object = llvm::object::COFFObjectFile::create(Buffer());
+    // A member of a static library starts at its offset in the library.
+    auto Object = llvm::object::COFFObjectFile::create(llvm::MemoryBufferRef(
+        Buffer().getBuffer().drop_front(Input.base()), "patch export"));
     if (!Object)
       return Object.takeError();
     const auto Offset = [&](const void *P) {
@@ -140,7 +142,8 @@ llvm::Error patch::exportPatches(const BinaryImage &Img, const InputFile &Input,
   // Reparse the product before publication. A byte overlay cannot publish a
   // malformed container even if the original container was valid.
   if (Img.Format == BinaryFormat::COFF) {
-    auto Product = llvm::object::COFFObjectFile::create(Buffer());
+    auto Product = llvm::object::COFFObjectFile::create(llvm::MemoryBufferRef(
+        Buffer().getBuffer().drop_front(Input.base()), "patched COFF"));
     if (!Product)
       return Product.takeError();
   } else if (Img.Format == BinaryFormat::MachO) {
