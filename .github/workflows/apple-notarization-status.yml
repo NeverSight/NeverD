@@ -1,0 +1,64 @@
+name: Apple notarization credential and status check
+
+on:
+  push:
+    branches: ['1222']
+    paths: ['.github/workflows/apple-notarization-status.yml']
+
+permissions: {}
+
+jobs:
+  check-notarization:
+    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'push' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 8
+    steps:
+      - name: Check authentication and the earlier standalone submission
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_NOTARIZATION_PASSWORD: ${{ secrets.APPLE_NOTARIZATION_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          for key in APPLE_ID APPLE_NOTARIZATION_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Required secret is missing: $key"
+              exit 1
+            fi
+          done
+          if ! xcrun notarytool history --apple-id "$APPLE_ID" --password "$APPLE_NOTARIZATION_PASSWORD" --team-id "$APPLE_TEAM_ID" --output-format json > "$tmp/history.json" 2> "$tmp/history.err"; then
+            if grep -Eiq 'HTTP status code: (401|403)|invalid credentials|authentication failed' "$tmp/history.err"; then
+              echo '::error::Apple rejected the notarization authentication or access.'
+            else
+              echo '::error::Could not query notarization history; authentication or service availability is not confirmed.'
+            fi
+            exit 1
+          fi
+          echo 'Apple notarization authentication and history query: PASS'
+          python3 - "$tmp/history.json" <<'PY'
+          import datetime, json, sys
+          start = datetime.datetime.fromisoformat("2026-12-22T23:42:59+00:00")
+          end = datetime.datetime.fromisoformat("2026-12-22T23:46:00+00:00")
+          data = json.load(open(sys.argv[1]))
+          matches = []
+          for entry in data.get("history", []):
+              if entry.get("name") != "hello.zip":
+                  continue
+              try:
+                  time = datetime.datetime.fromisoformat(entry["createdDate"].replace("Z", "+00:00"))
+              except (TypeError, ValueError, KeyError):
+                  continue
+              if start <= time <= end:
+                  matches.append(entry)
+          if len(matches) != 1:
+              print("Earlier standalone submission: not uniquely identified")
+              sys.exit(0)
+          status = matches[0].get("status")
+          allowed = {"Accepted", "Invalid", "Rejected", "In Progress"}
+          print("Earlier standalone submission: " + (status if status in allowed else "unknown"))
+          PY
+          echo 'No additional submission, product artifact or release was created.'
