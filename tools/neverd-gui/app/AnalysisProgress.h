@@ -178,6 +178,7 @@ private:
   AnalysisProgress &progress_;
   QWidget &window_;
   QPointer<QWidget> anchor_;
+  QLabel *symbol_ = nullptr;
   QLabel *title_ = nullptr;
   QLabel *step_ = nullptr;
   QLabel *elapsed_ = nullptr;

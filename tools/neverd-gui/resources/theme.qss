@@ -55,6 +55,13 @@ QToolButton::up-arrow { image: url(:/neverd/icons/chevron_up-${Mode}.svg); }
 QToolButton::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); }
 QToolButton::left-arrow { image: url(:/neverd/icons/chevron_left-${Mode}.svg); }
 QToolButton::right-arrow { image: url(:/neverd/icons/chevron_right-${Mode}.svg); }
+/* A disclosure beside a label should not inherit the platform's large
+   tool glyph. Give the space back to the target, not to the arrow.
+   Icon-only sidebar toggles and paging arrows keep their own sizes. */
+QToolButton[glyphToggle="true"][toolButtonStyle="ToolButtonTextBesideIcon"] {
+    icon-size: 12px;
+    padding: 4px 7px;
+}
 /* A toggle whose glyph shows its state, as a disclosure's chevron points or a
    padlock closes, takes no fill for it, not even while pressed. */
 QToolButton[glyphToggle="true"]:checked, QToolButton[glyphToggle="true"]:pressed { color: ${WindowText}; }
@@ -98,6 +105,9 @@ QHeaderView::down-arrow { image: url(:/neverd/icons/chevron_down-${Mode}.svg); w
    input, as Windows 11 keeps one under a disabled text box or combo box.  A
    text edit that only shows text keeps the rule's fill and its corners. */
 QLineEdit#outputCommand { padding: 3px 8px; }
+QInputDialog > QLineEdit, QLineEdit#bookmarkDescription,
+QLineEdit#findInViewText { padding: 5px 8px; }
+QLineEdit#chooserFilter { padding: 4px; }
 QLineEdit, QComboBox, QAbstractSpinBox, QPlainTextEdit, QTextEdit { background: transparent; color: ${Text}; placeholder-text-color: ${PlaceholderText}; border: 1px solid transparent; border-radius: 3px; padding: 3px 4px; selection-background-color: ${Highlight}; selection-color: ${HighlightedText}; }
 QPlainTextEdit[readOnly="true"], QTextEdit[readOnly="true"] { background: ${Base}; border: none; }
 /* Leave the command row breathing room without reducing the visible log. */
@@ -160,6 +170,7 @@ QDialogButtonBox QPushButton { min-width: 45px; }
 QDialogButtonBox QPushButton[copyCommand="true"] { padding: 4px 12px; }
 QCheckBox, QRadioButton, QLabel, QGroupBox { color: ${WindowText}; }
 QLabel[placeholder="true"] { color: ${PlaceholderText}; background: ${Base}; }
+QLabel#calculatorExpression { background: ${ChoiceField}; padding: 5px 8px; border-radius: 5px; }
 QLabel[statusLine="true"] { color: ${SecondaryText}; }
 /* What a list with nothing to show says over its empty rows. */
 QLabel[emptyState="true"] { color: ${SecondaryText}; }

@@ -276,8 +276,9 @@ use the folder button on the toolbar or drop a file onto the view. The File
 menu shortens long recent paths from the left; hover for the full path.
 
 **Help → About NeverD** lists the product version, Qt runtime and build
-architecture above the license and credits. **Copy version info** copies just
-those two lines, without the open file, paths or machine name.
+architecture above the license and credits. Select text in either build line
+to copy it. With no selection, **Ctrl+C** (**⌘C** on macOS) copies both
+lines without the open file, paths or machine name.
 
 Application settings restore the main window's position, size and
 maximized state once at startup. F11 full screen lasts for the current run;
@@ -1334,8 +1335,13 @@ Widen the window to show more of each function name and both instructions.
 Drag an instruction column edge to choose your own width. On a narrow screen,
 scroll the table horizontally to see the other side.
 
-In the version comparison graph, extra space goes to snapshot labels, branches
-and function names. Paging controls appear when a page is requested. They stay
+In the version comparison graph, selecting a report highlights its line.
+The selected snapshot has a separate outline. Selecting either keeps the
+current zoom. Positions do not indicate release order.
+
+Widen the window to see more of each snapshot, function or release name.
+Drag a column divider to keep a custom width as the window changes size.
+Paging controls appear when a page is requested. They stay
 available for an empty result or a failed request so you can change the page
 size or retry. Each pane shows the range beside the controls when there is
 room. Longer messages wrap above the controls.

@@ -487,7 +487,7 @@ ApplicationWindow {
                             name: heading.pinned ? "pin" : "folder"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            color: Theme.activityInk
+                            color: heading.pinned ? Theme.activityInk : Theme.folderInk
                         }
                         Label {
                             id: projectLabel
@@ -731,8 +731,9 @@ ApplicationWindow {
     SidePanel {
         id: details
         shortcutGuide: shortcuts
-        // Reparenting to the overlay on a resize can put the conversation
-        // rail above the modal editor. Leave its views and open state intact.
+        // A resize can reparent the rail after a popup has opened. Keep it
+        // below the popup and its dimmer regardless of insertion order.
+        z: floating ? -1 : 0
         visible: window.sideOpen && !window.editingFiles
         floating: window.width < 1100
         parent: window.width >= 1100 ? sideSlot : Overlay.overlay
@@ -802,18 +803,7 @@ ApplicationWindow {
     // add-view menu. The selection owns the foreground in high contrast.
     component WorkspaceMenuItem: ThemedMenuItem {
         objectName: "projectAction-" + glyph
-        ink: {
-            switch (glyph) {
-            case "pin":
-            case "comment": return Theme.activityInk
-            case "edit": return Theme.chrome("IconEdit")
-            case "close_small": return Theme.error
-            case "refresh":
-            case "sync": return Theme.resultInk
-            case "bookmark": return Theme.draftInk
-            default: return Theme.isFolderGlyph(glyph) ? Theme.folderInk : Theme.secondary
-            }
-        }
+        ink: Theme.workspaceInk(glyph)
     }
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
@@ -841,7 +831,6 @@ ApplicationWindow {
         WorkspaceMenuItem {
             objectName: "exportSession"
             glyph: "file_produce"
-            ink: Theme.chrome("IconFile")
             text: qsTr("Export conversation…")
             onTriggered: exportDialog.showFor(sessionMenu.projectId, sessionMenu.sessionId, "")
         }
@@ -865,7 +854,6 @@ ApplicationWindow {
         }
         WorkspaceMenuItem {
             glyph: "trash"
-            ink: Theme.error
             text: qsTr("Delete conversation…")
             enabled: !sessionMenu.busy
             onTriggered: window.confirmDeleteSession(sessionMenu.projectId, sessionMenu.sessionId, sessionMenu.sessionTitle)
@@ -874,7 +862,7 @@ ApplicationWindow {
     ThemedMenu {
         id: contextMenu
         objectName: "projectContextMenu"
-        WorkspaceMenuItem { glyph: "float"; ink: Theme.workbenchInk; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
+        WorkspaceMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
         WorkspaceMenuItem {
             glyph: "open"
             text: qsTr("Relocate file…")
@@ -899,7 +887,7 @@ ApplicationWindow {
         WorkspaceMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
         WorkspaceMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
         WorkspaceMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
-        WorkspaceMenuItem { glyph: "file_load"; ink: Theme.chrome("IconFile"); text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
+        WorkspaceMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
         ThemedSeparator { visible: !window.menuObject }
         WorkspaceMenuItem {
             glyph: "close_small"
@@ -934,19 +922,16 @@ ApplicationWindow {
         }
         ViewMenuItem {
             glyph: "outline"
-            ink: Theme.chrome("IconSettings")
             text: qsTr("Research log")
             onTriggered: window.openSide("research", "")
         }
         ViewMenuItem {
             glyph: "link"
-            ink: Theme.chrome("IconLibrary")
             text: qsTr("Function evidence")
             onTriggered: window.openSide("evidence", backend.selectedObjectId)
         }
         ViewMenuItem {
             glyph: "review"
-            ink: Theme.chrome("IconEdit")
             text: qsTr("Change review")
             onTriggered: window.openSide("review", "")
         }
@@ -1065,18 +1050,31 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
             }
-            Label {
-                text: window.removeDirectory
-                textFormat: Text.PlainText
-                color: Theme.secondary
+            // Keep the location readable without floating a tooltip over
+            // the deletion choice. Only very long paths need to scroll.
+            ScrollPane {
+                objectName: "removeLocation"
                 Layout.fillWidth: true
-                // A path reads left to right; it still starts where the
-                // sentence above it does.
-                horizontalAlignment: Text.AlignLeft
-                elide: Text.ElideMiddle
+                Layout.preferredHeight: Math.min(contentHeight, 3 * Math.ceil(Theme.baseMetrics.height))
+                contentWidth: availableWidth
+                contentHeight: removePath.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                bar.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                onVisibleChanged: if (visible) scrollToStart()
+                Label {
+                    id: removePath
+                    width: parent.width
+                    text: window.removeDirectory
+                    textFormat: Text.PlainText
+                    color: Theme.secondary
+                    // Preserve path order while aligning with the prose.
+                    horizontalAlignment: Text.AlignLeft
+                    wrapMode: Text.Wrap
+                }
             }
             CheckField {
                 id: removeRecords
+                objectName: "removeProjectRecords"
                 visible: window.removeHasRecords
                 text: qsTr("Also delete the Harness's records of this project (the .nd-harness folder)")
                 Layout.fillWidth: true
@@ -1108,6 +1106,8 @@ ApplicationWindow {
     Sheet {
         id: functionModesDialog
         glyph: "code"
+        height: Math.min(implicitHeight, parent.height - 48)
+        horizontalPadding: 0
         property string projectId
         property string objectId
         title: qsTr("ARM/Thumb function modes")

@@ -36,6 +36,7 @@ SheetDialog {
     background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
     header: SheetHeading {
         glyph: sheet.adding ? "repo" : "repo_push"
+        ink: Theme.chrome("IconFile")
         text: sheet.adding ? qsTr("Add remote") : qsTr("Push branch")
     }
 
@@ -168,7 +169,7 @@ SheetDialog {
                 Layout.fillWidth: true
                 LayoutMirroring.enabled: false
                 LayoutMirroring.childrenInherit: true
-                Icon { name: "git"; color: Theme.activityInk }
+                Icon { name: "git"; color: Theme.resultInk }
                 Detail {
                     text: (sheet.destination.local ?? "") + "  →  " + (sheet.destination.name ?? "") + "/" + (sheet.destination.branch ?? "")
                     font.weight: Font.Medium
@@ -213,6 +214,7 @@ SheetDialog {
             objectName: "gitFetch"
             Layout.bottomMargin: Theme.dialogPadding - 4
             glyph: "repo_fetch"
+            glyphColor: Theme.chrome("IconFile")
             hint: qsTr("Fetch")
             text: sheet.width > 600 || Theme.baseMetrics.advanceWidth(hint) < sheet.width * 0.20 ? hint : ""
             enabled: !sheet.repo.busy

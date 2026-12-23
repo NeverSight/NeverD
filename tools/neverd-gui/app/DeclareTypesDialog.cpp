@@ -47,6 +47,7 @@ DeclareTypesDialog::DeclareTypesDialog(const QString &language,
                                        QWidget *parent)
     : QDialog(parent), submit_(std::move(submit)) {
   setWindowTitle(tr("Declare types"));
+  setWindowIcon(icon(QStringLiteral("local_types")));
   setSizeGripEnabled(true);
   auto *layout = new QVBoxLayout(this);
 

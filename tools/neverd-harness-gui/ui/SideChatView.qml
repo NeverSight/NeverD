@@ -30,8 +30,10 @@ ColumnLayout {
     Component.onCompleted: selectCurrent()
     RowLayout {
         Layout.fillWidth: true
+        spacing: 0
         ChoiceField {
             id: chooser
+            Layout.rightMargin: Theme.spaceTiny
             objectName: "sideChatChooser"
             Layout.fillWidth: true
             // The session title is part of this toolbar, not a form field.
@@ -49,6 +51,7 @@ ColumnLayout {
             Accessible.name: qsTr("Side chat history")
         }
         ActionButton {
+            groupedTool: true
             glyph: "search"
             hint: qsTranslate("ChatFindBar", "Find in chat")
             visible: findBar.available
@@ -56,18 +59,27 @@ ColumnLayout {
             onClicked: findBar.open()
         }
         ActionButton {
+            groupedTool: true
             glyph: "edit"
+            glyphColor: Theme.chrome("IconEdit")
             hint: qsTranslate("Main", "Rename conversation")
             enabled: !!view.chat
             onClicked: view.renameRequested(view.chat.id, view.chat.title, "")
         }
         ActionButton {
+            groupedTool: true
             glyph: "file_produce"
             hint: qsTranslate("Main", "Export conversation…")
             enabled: !!view.chat
             onClicked: view.exportRequested(view.chat.id)
         }
-        ActionButton { glyph: "plus"; hint: qsTr("New side chat from the main conversation"); onClicked: view.backend.createSideChat() }
+        ActionButton {
+            groupedTool: true
+            glyph: "plus"
+            glyphColor: Theme.activityInk
+            hint: qsTr("New side chat from the main conversation")
+            onClicked: view.backend.createSideChat()
+        }
     }
     RowLayout {
         Layout.fillWidth: true
@@ -153,6 +165,7 @@ ColumnLayout {
         onRemoveRequested: index => view.backend.removeContext(index, true)
     }
     ObjectApprovalCard {
+        id: approval
         visible: view.objectApproval !== null
         Layout.fillWidth: true
         Layout.bottomMargin: Theme.spaceSmall - view.spacing
@@ -163,7 +176,11 @@ ColumnLayout {
         id: composerBox
         editor: composer
         Layout.fillWidth: true
-        Layout.preferredHeight: 124 + Math.max(0, composerActions.implicitHeight - Theme.rowHeight)
+        // Two lines at rest, four before scrolling. Keep one full line
+        // beside an approval and reserve both tool rows if they wrap.
+        Layout.preferredHeight: composer.heightForLines(approval.visible ? 1 : Math.min(4, Math.max(2, composer.lineCount)))
+                                + composerColumn.spacing + 2 * composerColumn.anchors.margins
+                                + composerActions.implicitHeight
         ColumnLayout {
             id: composerColumn
             anchors.fill: parent; anchors.margins: 10; spacing: Theme.spaceSmall
@@ -221,14 +238,18 @@ ColumnLayout {
                     id: inputTools
                     Layout.fillWidth: true
                     spacing: composerActions.columnSpacing
-                    ActionButton { glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
-                    ActionButton {
-                        visible: messageList.count > 2
-                        objectName: "browseQuestions"
-                        glyph: "clock"
-                        hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
-                        enabled: !messageList.editingId && composer.enabled
-                        onClicked: composer.browseQuestions()
+                    RowLayout {
+                        spacing: 0
+                        ActionButton { groupedTool: true; glyph: "plus"; hint: qsTr("Add context…"); onClicked: view.contextRequested() }
+                        ActionButton {
+                            visible: messageList.count > 2
+                            objectName: "browseQuestions"
+                            groupedTool: true
+                            glyph: "clock"
+                            hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                            enabled: !messageList.editingId && composer.enabled
+                            onClicked: composer.browseQuestions()
+                        }
                     }
                     ReasoningChoice {
                         id: effortMenu

@@ -1159,7 +1159,11 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
     // Let the status text set the line height. A platform tool button can
     // otherwise be taller than Cancel, moving the rows on every keystroke.
     filterToggle_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
-    filterToggle_->setIconSize(table_->iconSize());
+    constexpr int glyph =
+        ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize - 2;
+    filterToggle_->setIconSize(QSize(glyph, glyph));
+    filterToggle_->setMinimumWidth(
+        ::neverd::limits::gui_config::kIconButtonFaceSize + 4);
     filterToggle_->setIcon(rowIcon(QStringLiteral("filter")));
     filterToggle_->setCursor(Qt::PointingHandCursor);
     statusLine->addWidget(filterToggle_);
@@ -1286,7 +1290,9 @@ ChooserView::ChooserView(Session &session, const AddressSpace &space,
       header->setSectionResizeMode(primary, QHeaderView::Interactive);
       connect(header, &QHeaderView::sectionResized, this,
               [this](int column, int, int width) {
-                if (column == 0)
+                // A hidden sidebar can fit its headings while loading.
+                // That is not a choice of width for the first reveal.
+                if (column == 0 && table_->isVisible())
                   columnWidths_[0] = width;
               });
     } else {

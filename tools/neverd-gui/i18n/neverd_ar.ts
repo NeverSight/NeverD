@@ -3197,14 +3197,6 @@ Signed: %4</source>
         <translation>مرخّص بموجب رخصة GNU Affero General Public License v3. معظم الأيقونات هي &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; من Microsoft، وتُستخدم بموجب &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;؛ وصيغ المعاملات مخططات لـ JetBrains Mono NL؛ وكروم عناصر التحكم وحروف البدء السريع والشعار من NeverD.</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>نسخ معلومات الإصدار</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>تم النسخ</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>خط الشيفرة</translation>
     </message>

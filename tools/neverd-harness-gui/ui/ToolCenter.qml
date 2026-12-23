@@ -33,12 +33,15 @@ SheetDialog {
     // Fit empty lists and short forms to their actions. Long lists and argument
     // editors scroll within the usual cap, leaving the footer accessible.
     readonly property bool emptyList: page === "list" && !providers.length && !problem
-    height: Math.min(560, parent.height - 48, adding || emptyList ? implicitHeight : 560)
+    readonly property bool shortBackup: page === "backups"
+        && (overview.protecting || (overview.browsing && !overview.clients.length))
+    height: Math.min(560, parent.height - 48, adding || emptyList || shortBackup ? implicitHeight : 560)
     padding: Theme.dialogPadding
     topPadding: Theme.spaceSmall
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; color: Theme.background }
     header: SheetHeading {
+        ink: dialog.page === "backups" ? Theme.draftInk : Theme.activityInk
         glyph: dialog.page === "backups" ? "archive" : dialog.page === "history" ? "clock"
              : dialog.page === "plugin" ? "subviews" : dialog.page === "mcp" ? "options"
              : dialog.page === "probe" ? "sync" : dialog.page === "gateway" ? "link" : "settings"
@@ -631,6 +634,9 @@ SheetDialog {
             versionLabel: dialog.versionLabel
             operationLabel: dialog.operationLabel
             visible: dialog.page === "backups"
+            // A two-column grid must not set the minimum width used to
+            // decide when the page should fold back to a single column.
+            Layout.minimumWidth: 0
             Layout.fillWidth: true; Layout.fillHeight: true
         }
         ColumnLayout {
@@ -836,6 +842,7 @@ SheetDialog {
             wrapMode: Text.WrapAnywhere
         }
         RowLayout {
+            id: footer
             Layout.fillWidth: true
             spacing: Theme.spaceSmall
             ActionButton {
@@ -852,10 +859,9 @@ SheetDialog {
                 onClicked: dialog.showHistory(dialog.historyClient)
             }
             GridLayout {
-                id: batchActions
                 visible: dialog.page === "backups" && overview.browsing
-                Layout.fillWidth: true
-                columns: width >= restorePreview.implicitWidth + cleanup.implicitWidth + columnSpacing ? 2 : 1
+                columns: dialog.availableWidth >= restorePreview.implicitWidth + cleanup.implicitWidth
+                         + columnSpacing + back.implicitWidth + 2 * footer.spacing ? 2 : 1
                 columnSpacing: Theme.spaceSmall; rowSpacing: Theme.spaceTiny
                 ActionButton {
                     id: restorePreview
@@ -882,8 +888,9 @@ SheetDialog {
                 text: qsTr("Preview undo…")
                 onClicked: overview.review("undo")
             }
-            Item { visible: !batchActions.visible; Layout.fillWidth: true }
+            Item { Layout.fillWidth: true }
             ActionButton {
+                id: back
                 compactFace: true
                 objectName: "toolCenterBack"
                 enabled: !overview.encryptionRequest

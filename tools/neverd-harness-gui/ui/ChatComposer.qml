@@ -5,6 +5,15 @@ import NeverD.Harness
 
 TextArea {
     id: composer
+    // Size both viewports from the laid-out text. Fallback fonts in a
+    // mixed-script draft need not have the metrics of the UI font.
+    topPadding: 4
+    bottomPadding: 4
+    leftPadding: 6
+    rightPadding: 6
+    function heightForLines(lines: int): int {
+        return Math.ceil(contentHeight * lines / Math.max(1, lineCount)) + topPadding + bottomPadding
+    }
     ThemedToolTip { id: feedback; delay: 0 }
     selectionColor: Theme.passageSelection
     selectedTextColor: Theme.passageSelectionText
@@ -187,13 +196,13 @@ TextArea {
         else if (intent === "confirm") showCompaction()
     }
 
-    Dialog {
+    SheetDialog {
         id: compactDialog
         property string run: ""
         property string stage: ""
         objectName: "compactConversationDialog"
         parent: Overlay.overlay
-        anchors.centerIn: parent
+        moveHandle: compactHeading
         width: Math.min(550, parent ? parent.width - 48 : 550)
         modal: true
         focus: true
@@ -210,6 +219,27 @@ TextArea {
         onRejected: if (stage === "confirm") composer.compactionAction(run, "cancel")
         contentItem: ColumnLayout {
             spacing: Theme.spaceMedium
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spaceSmall
+                SheetHeading {
+                    id: compactHeading
+                    glyph: composer.compactCommand.icon
+                    ink: Theme.workspaceInk(glyph)
+                    text: composer.compactCommand.label
+                    padding: 0
+                    Layout.fillWidth: true
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    visible: composer.contextUsage.tokens !== undefined
+                    text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
+                    color: Theme.secondary
+                    font.pointSize: Theme.smallPointSize
+                    Layout.maximumWidth: compactDialog.availableWidth / 2
+                    wrapMode: Text.Wrap
+                }
+            }
             Label {
                 textFormat: Text.PlainText
                 text: compactDialog.stage === "waiting" ? composer.pendingHint
@@ -217,12 +247,6 @@ TextArea {
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
                 color: Theme.text
-            }
-            Label {
-                textFormat: Text.PlainText
-                visible: composer.contextUsage.tokens !== undefined
-                text: qsTranslate("ContextMeter", "%1 / %2 tokens").arg(composer.contextUsage.tokens || 0).arg(composer.contextUsage.trigger || 0)
-                color: Theme.secondary
             }
             Label {
                 textFormat: Text.PlainText
@@ -242,6 +266,7 @@ TextArea {
                 visible: !!composer.contextUsage.beforeTurnId && !composer.intent
                 text: qsTranslate("ChatTranscript", "Branch before last compaction")
                 glyph: "graph"
+                glyphColor: Theme.resultInk
                 onClicked: {
                     compactDialog.close()
                     composer.branchBeforeRequested()

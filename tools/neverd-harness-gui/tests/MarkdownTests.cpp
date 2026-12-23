@@ -623,6 +623,26 @@ private slots:
     QVERIFY(document.outline().isEmpty());
   }
 
+  void sourceKeepsItsDirectionInsideARightToLeftReply() {
+    MarkdownDocument document;
+    const QString code = "{\n  \"label\": \"كتاب\"\n}";
+    const QString source = "ملاحظة\n\n```json\n" + code + "\n```\n\nالنهاية";
+    document.render(source, true, Qt::white, Qt::black, Qt::cyan, Qt::gray);
+    const auto &text = document.textDocument();
+    const auto panel = document.codePanels().first().toMap();
+    const auto start = panel["position"].toInt();
+    const auto end = panel["end"].toInt();
+    QVERIFY(text.begin().textDirection() == Qt::RightToLeft);
+    for (auto block = text.findBlock(start);
+         block.isValid() && block.position() < end; block = block.next()) {
+      QCOMPARE(block.blockFormat().layoutDirection(), Qt::LeftToRight);
+      QVERIFY(block.blockFormat().alignment().testFlag(Qt::AlignLeft));
+    }
+    QVERIFY(text.lastBlock().textDirection() == Qt::RightToLeft);
+    document.copyCodeAt(start);
+    QCOMPARE(QGuiApplication::clipboard()->text(), code);
+  }
+
   void codePanelsTrackFencesAndCopyAcrossReflow() {
     MarkdownDocument document;
     const auto render = [&](const QString &source) {

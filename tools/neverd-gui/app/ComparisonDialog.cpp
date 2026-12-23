@@ -58,6 +58,7 @@
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScreen>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSpinBox>
 #include <QSplitter>
@@ -173,13 +174,12 @@ QLabel *label(QWidget *Parent, const QString &Text = {}) {
                              Qt::TextSelectableByKeyboard);
   return L;
 }
-/// Commands that belong together: close to each other, and in one piece
-/// where their row wraps.
+/// Keep each group together unless even a row of its own is too narrow
+/// for the translated commands.
 QWidget *group(QWidget *Parent, std::initializer_list<QPushButton *> Commands) {
   auto *Together = new QWidget(Parent);
-  auto *Row = new QHBoxLayout(Together);
-  Row->setContentsMargins(0, 0, 0, 0);
-  Row->setSpacing(limits::kComparisonCommandSpacing);
+  auto *Row = new FlowLayout(Together);
+  Row->setHorizontalSpacing(limits::kComparisonCommandSpacing);
   for (auto *Command : Commands)
     Row->addWidget(Command);
   return Together;
@@ -191,7 +191,7 @@ class ComparisonTable final : public QTableView {
 public:
   ComparisonTable(QWidget *Parent, ComparisonModel *Model, const char *Name,
                   std::initializer_list<int> Text)
-      : QTableView(Parent) {
+      : QTableView(Parent), Columns(Text) {
     setObjectName(Name);
     setModel(Model);
     setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -202,27 +202,9 @@ public:
     setShowGrid(false);
     verticalHeader()->hide();
     verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
-    for (int I : Text)
-      Columns.append(Column{I, 0});
   }
 
-  void fitText() {
-    auto *Header = horizontalHeader();
-    int Space = viewport()->width() - Header->length();
-    for (const auto &[I, Fitted] : Columns) {
-      if (isColumnHidden(I) || (Fitted && columnWidth(I) != Fitted))
-        return;
-      Space += columnWidth(I);
-    }
-    int Left = static_cast<int>(Columns.size());
-    for (auto &[I, Fitted] : Columns) {
-      Fitted = std::max({Header->sectionSizeHint(I),
-                         Header->defaultSectionSize(), Space / Left});
-      setColumnWidth(I, Fitted);
-      Space -= Fitted;
-      --Left;
-    }
-  }
+  void fitText() { Columns.fit(*this); }
 
 protected:
   void resizeEvent(QResizeEvent *Event) override {
@@ -231,11 +213,7 @@ protected:
   }
 
 private:
-  struct Column {
-    int Index;
-    int Fitted;
-  };
-  QList<Column> Columns;
+  TableTextWidths Columns;
 };
 
 QString changeList(const QJsonArray &Rows) {
@@ -341,7 +319,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
 
   auto *Actions = new FlowLayout;
   Actions->setHorizontalSpacing(limits::kComparisonCommandGroupSpacing);
-  Start = new QPushButton(icon("compare"), tr("Compare"), this);
+  Start = new QPushButton(tr("Compare"), this);
   Start->setObjectName("comparisonStart");
   Cancel = new QPushButton(icon("cancel"), tr("Cancel"), this);
   Cancel->setObjectName("comparisonCancel");
@@ -424,7 +402,8 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   for (auto *Command : {Cancel, Reopen, Save, Regions, DataFlow})
     Command->setFlat(true);
   Actions->addWidget(group(this, {Start, Cancel}));
-  Actions->addWidget(group(this, {Reopen, Save, Regions, DataFlow}));
+  Actions->addWidget(group(this, {Reopen, Save}));
+  Actions->addWidget(group(this, {Regions, DataFlow}));
   Actions->addWidget(SettingsButton);
   Root->addLayout(Actions);
   auto *Settings = new QWidget(this);
@@ -570,7 +549,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   auto *Inventory = new QWidget(Split);
   auto *InventoryLayout = new QVBoxLayout(Inventory);
   InventoryLayout->setContentsMargins(0, 0, 0, 0);
-  auto *Filters = new QHBoxLayout;
+  auto *Filters = new FlowLayout;
   Side = new QComboBox(Inventory);
   Side->addItem(tr("Primary"), "primary");
   Side->addItem(tr("Secondary"), "secondary");
@@ -586,7 +565,8 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
                                   {tr("Unmatched"), "unmatched"}})
     Kind->addItem(Name, Key);
   Filters->addWidget(Side);
-  Filters->addWidget(Kind, 1);
+  Kind->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+  Filters->addWidget(Kind);
   InventoryLayout->addLayout(Filters);
   Search = makeFilterEdit(Inventory);
   Search->setObjectName("comparisonSearch");
@@ -627,7 +607,14 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
             Menu.exec(Columns->mapToGlobal(Position));
           });
   InventoryLayout->addWidget(FunctionTable, 1);
-  auto *Details = new QWidget(Split);
+  // Keep the inventory in reach when the commands take several rows.
+  // A horizontal splitter alone does not propagate their height for width.
+  auto *Review = new QScrollArea(Split);
+  Review->setObjectName("comparisonDetails");
+  Review->setFrameShape(QFrame::NoFrame);
+  Review->setWidgetResizable(true);
+  Review->setFocusPolicy(Qt::NoFocus);
+  auto *Details = new QWidget;
   auto *DetailsLayout = new QVBoxLayout(Details);
   DetailsLayout->setContentsMargins(0, 0, 0, 0);
   FunctionTitle =
@@ -736,6 +723,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Edits->addWidget(group(PairCommands, {Changes, Reviews, Validate}));
   DetailsLayout->addWidget(PairCommands);
   auto *Tabs = new QTabWidget(Details);
+  Tabs->setElideMode(Qt::ElideRight);
   DetailsLayout->addWidget(Tabs, 1);
   Instructions =
       new ComparisonModel(Session, ComparisonModel::Kind::Instructions, this);
@@ -754,19 +742,30 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
   Tabs->addTab(InstructionTable, icon("text_view"), tr("Disassembly"));
   auto *Graphs = new QWidget(Tabs);
   auto *GraphLayout = new QVBoxLayout(Graphs);
-  GraphLayout->setContentsMargins(0, 0, 0, 0);
+  GraphLayout->setContentsMargins(0, limits::kTabPageControlsTop, 0, 0);
   auto *GraphHeader = new QHBoxLayout;
   auto *GraphStatus = label(
       Graphs,
       tr("Select blocks to follow their counterparts. %1wheel zooms.")
           .arg(QKeySequence(Qt::CTRL).toString(QKeySequence::NativeText)));
   auto *Fit = new QPushButton(tr("Fit graphs"), Graphs);
+  styleCommandButton(*Fit, "zoom_fit");
   GraphHeader->addWidget(GraphStatus, 1);
   GraphHeader->addWidget(Fit);
   GraphLayout->addLayout(GraphHeader);
   auto *GraphSplit = new QSplitter(Graphs);
-  PrimaryGraph = new ComparisonGraph(Session, "primary", GraphSplit);
-  SecondaryGraph = new ComparisonGraph(Session, "secondary", GraphSplit);
+  GraphSplit->setHandleWidth(limits::kPaneGutter);
+  const auto AddGraph = [&](const QString &Side, const QString &Title) {
+    auto *Pane = new QWidget(GraphSplit);
+    auto *Column = new QVBoxLayout(Pane);
+    Column->setContentsMargins(0, 0, 0, 0);
+    Column->addWidget(new QLabel(Title, Pane));
+    auto *Graph = new ComparisonGraph(Session, Side, Pane);
+    Column->addWidget(Graph, 1);
+    return Graph;
+  };
+  PrimaryGraph = AddGraph("primary", tr("Primary"));
+  SecondaryGraph = AddGraph("secondary", tr("Secondary"));
   GraphLayout->addWidget(GraphSplit, 1);
   Tabs->addTab(Graphs, icon("graph"), tr("Control flow"));
   connect(Fit, &QPushButton::clicked, PrimaryGraph, &ComparisonGraph::fit);
@@ -806,6 +805,7 @@ ComparisonDialog::ComparisonDialog(const QString &Worker,
                                        QAbstractItemView::PositionAtCenter);
             InstructionTable->setFocus();
           });
+  Review->setWidget(Details);
   Split->setHandleWidth(limits::kPaneGutter);
   Split->setChildrenCollapsible(false);
   Split->setStretchFactor(0, 1);

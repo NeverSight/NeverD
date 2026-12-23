@@ -109,10 +109,9 @@ Surface {
         }
     }
 
-    // A compact drawing, not a smaller click target, beside the project.
     component FileTool: ActionButton {
         visible: panel.browsingFiles
-        glyphSize: Theme.iconSize - 2
+        groupedTool: true
     }
 
     ColumnLayout {
@@ -134,17 +133,18 @@ Surface {
         }
         RowLayout {
             Layout.fillWidth: true
-            spacing: Theme.spaceTiny
+            spacing: 0
             Icon {
                 name: "folder"
                 color: Theme.folderInk
-                Layout.rightMargin: Theme.spaceTiny
+                Layout.rightMargin: Theme.spaceSmall
             }
             Label {
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
                 horizontalAlignment: Text.AlignLeft
                 color: panel.browsingFiles ? Theme.text : Theme.secondary
+                Layout.rightMargin: panel.browsingFiles ? Theme.spaceTiny : 0
                 font.weight: panel.browsingFiles ? Font.Medium : Font.Normal
                 font.pointSize: Theme.smallPointSize
                 Layout.fillWidth: true
@@ -176,6 +176,7 @@ Surface {
                 onClicked: panel.searchFilesRequested()
             }
             FileTool {
+                objectName: "refreshProjectFiles"
                 glyph: "refresh"
                 hint: qsTr("Refresh files")
                 onClicked: panel.backend.refreshFiles()

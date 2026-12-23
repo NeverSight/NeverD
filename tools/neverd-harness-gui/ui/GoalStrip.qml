@@ -19,13 +19,22 @@ Surface {
     ColumnLayout {
         id: body
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-        anchors.margins: Theme.spaceSmall; spacing: Theme.spaceTiny
+        anchors.margins: Theme.spaceSmall
+        anchors.leftMargin: 12; anchors.rightMargin: 12
+        spacing: Theme.spaceTiny
         RowLayout {
             Layout.fillWidth: true
-            Icon { name: strip.goal.reviewing ? "review" : strip.goal.status === "completed" ? "check" : "bookmark"; Layout.preferredWidth: Theme.iconSize; Layout.preferredHeight: Theme.iconSize }
-            Label {
-                Layout.fillWidth: true
-                textFormat: Text.PlainText; elide: Text.ElideRight
+            spacing: Theme.spaceSmall
+            Icon {
+                name: strip.goal.reviewing ? "review" : strip.goal.status === "completed" ? "check" : "bookmark"
+                color: Theme.highContrast ? Theme.text
+                     : strip.goal.reviewing ? Theme.workbenchInk
+                     : strip.goal.status === "completed" ? Theme.resultInk
+                     : strip.goal.status === "failed" ? Theme.error
+                     : strip.goal.status === "blocked" || strip.needsLimits ? Theme.attention : Theme.draftInk
+            }
+            Summary {
+                font.weight: Font.Medium
                 // Keep the work area stable. Details retains the original lines.
                 text: (strip.goal.objective || "").replace(/\s+/g, " ").trim()
                 color: Theme.text
@@ -44,8 +53,7 @@ Surface {
             }
             ActionButton { text: qsTr("Details…"); compactFace: true; onClicked: strip.editRequested() }
         }
-        Label {
-            textFormat: Text.PlainText
+        Summary {
             text: {
                 const goal = strip.goal
                 const status = goal.tokenBudget > 0
@@ -57,13 +65,10 @@ Surface {
             }
             color: strip.goal.reviewing ? Theme.text : Theme.quiet
             font.pointSize: Theme.smallPointSize
-            elide: Text.ElideRight; Layout.fillWidth: true
         }
-        Label {
+        Summary {
             objectName: "goalStopReason"
-            Layout.fillWidth: true
             visible: text.length > 0
-            textFormat: Text.PlainText; elide: Text.ElideRight
             text: {
                 const g = strip.goal
                 if (g.status === "budget_exhausted" && g.estimated)
@@ -73,6 +78,26 @@ Surface {
                 return (reason || "").replace(/\s+/g, " ").trim()
             }
             color: Theme.secondary; font.pointSize: Theme.smallPointSize
+        }
+    }
+
+    // The strip stays put as the run changes. Short previews never interpret
+    // model text as markup; the complete text is still available in Details.
+    component Summary: Label {
+        id: line
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        HoverHandler { id: hover }
+        ThemedToolTip {
+            // Leave the objective, Pause and Details visible during preview.
+            parent: strip
+            y: strip.height + Theme.spaceTiny
+            visible: hover.hovered && line.truncated
+            text: line.text
+            maximumLineCount: 3
+            elide: Text.ElideRight
         }
     }
 }

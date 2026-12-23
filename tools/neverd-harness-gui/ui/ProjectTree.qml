@@ -31,7 +31,7 @@ ScrollList {
     }
     delegate: ActionButton {
         required property var modelData
-        x: mirrored ? fileList.bar.width : 0
+        transform: fileList.rowInset
         width: fileList.width - fileList.bar.width
         id: fileRow
         objectName: "fileRow:" + modelData.name
@@ -46,6 +46,7 @@ ScrollList {
         glyphSize: Theme.iconSize - 2
         clipGlyph: Theme.clipsGlyph(fileRow, fileList)
         hint: modelData.path
+        pathHint: true
         readonly property var change: modelData.directory ? null : fileList.status?.get(modelData.path)
         readonly property int trailing: markers.width + Theme.spaceSmall
         leftPadding: mirrored ? trailing : indent + 20

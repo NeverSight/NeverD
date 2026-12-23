@@ -38,11 +38,13 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QSet>
 #include <QSettings>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocument>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -669,6 +671,12 @@ private slots:
 #endif
   }
 
+  void explanationLeavesRoomAtTheReadingEdge() {
+    QTextDocument document;
+    IRHelpView::styleDocument(document);
+    QVERIFY(document.documentMargin() >= 8);
+  }
+
   void theWindowBrowsesTheReference() {
 #ifdef TEST_REAL_WORKER
     const auto restore =
@@ -703,6 +711,25 @@ private slots:
     QVERIFY(list->topLevelItemCount() >= 10);
     QVERIFY(list->findItems("INT_ADD", Qt::MatchExactly | Qt::MatchRecursive)
                 .size() == 1);
+
+    // A narrower reference should not lose the entry being read, nor
+    // jump back to it if the reader scrolled to a different category.
+    list->scrollToItem(list->currentItem(),
+                       QAbstractItemView::PositionAtBottom);
+    const auto selected = [&] {
+      const auto rect = list->visualItemRect(list->currentItem());
+      return !rect.isEmpty() && rect.top() >= 0 &&
+             rect.bottom() < list->viewport()->height();
+    };
+    QTRY_VERIFY(selected());
+    dialog.resize(640, 420);
+    QTRY_VERIFY(selected());
+    list->scrollToTop();
+    QVERIFY(!selected());
+    dialog.resize(615, 390);
+    QCoreApplication::processEvents();
+    QCOMPARE(list->verticalScrollBar()->value(), 0);
+    QVERIFY(!selected());
 
     // Copy puts the explanation on the clipboard, as text.
     QApplication::clipboard()->clear();

@@ -32,6 +32,8 @@ TextEdit {
     // Geometry changes continuously during a stream or resize. Keep copy
     // controls alive (including their focus and confirmation timers).
     property var panelData: []
+    readonly property int codeActionSize: Theme.iconFaceSize + Theme.spaceTiny
+    readonly property int codeActionInset: Theme.spaceSmall
     function layoutPanels() {
         if (!ready) return
         panelData = renderer.codePanels()
@@ -184,7 +186,8 @@ TextEdit {
                 anchors.left: parent.left
                 anchors.leftMargin: panel.modelData.padding
                 anchors.right: parent.right
-                anchors.rightMargin: view.canReference ? 72 : 42
+                anchors.rightMargin: view.codeActionInset + Theme.spaceSmall
+                                     + view.codeActionSize * (view.canReference ? 2 : 1)
                 height: panel.modelData.headerHeight
                 spacing: Theme.spaceSmall
                 Label {
@@ -196,7 +199,7 @@ TextEdit {
                     elide: Text.ElideRight
                     verticalAlignment: Text.AlignVCenter
                     font.weight: Font.Medium
-                    font.pointSize: Theme.smallPointSize
+                    font.pointSize: Theme.basePointSize
                     color: Theme.highContrast || !panel.modelData.language ? Theme.secondary : Theme.activityInk
                 }
                 Label {
@@ -226,15 +229,16 @@ TextEdit {
         clipGlyph: Theme.clipsGlyph(this, view.viewport)
         x: view.LayoutMirroring.enabled ? inset : view.width - width - inset
         y: modelData.bounds.y + 3 + (modelData.headerHeight - height) / 2
-        width: 30
-        height: 28
+        groupedTool: true
+        width: view.codeActionSize
+        height: view.codeActionSize
         z: 1
     }
     Repeater {
         model: view.canReference ? view.panelData.length : 0
         delegate: CodeAction {
             objectName: "quoteCodeButton"
-            inset: 36
+            inset: view.codeActionInset + view.codeActionSize
             glyph: "quote"
             hint: qsTr("Attach as reference")
             onClicked: view.referenceRequested(view.getText(modelData.position, modelData.end).replace(/\u2029/g, "\n"), modelData.position)
@@ -244,7 +248,7 @@ TextEdit {
         model: view.panelData.length
         delegate: CodeAction {
             objectName: "copyCodeButton"
-            inset: 6
+            inset: view.codeActionInset
             glyph: copied.running ? "check" : "copy"
             glyphColor: copied.running ? Theme.resultInk : Theme.secondary
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTr("Copy code block")

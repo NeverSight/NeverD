@@ -412,8 +412,7 @@ Surface {
                     // Two lines to begin with, eight before it scrolls, by
                     // the lines as they are laid out: a line of mixed
                     // scripts is taller than the font's.
-                    Layout.preferredHeight: Math.min(Math.max(composer.implicitHeight, Math.ceil(composer.linePitch * 2) + 8),
-                                                     Math.ceil(composer.linePitch * 8) + 8)
+                    Layout.preferredHeight: composer.heightForLines(Math.min(8, Math.max(2, composer.lineCount)))
                     clip: true
                     ChatComposer {
                         id: composer
@@ -442,15 +441,15 @@ Surface {
                             {key: "resume", icon: "clock", label: qsTranslate("Main", "Search projects and conversations"),
                              acceptsText: true, run: query => conversation.resumeRequested(query)},
                             composer.exportCommand, experts.command, experts.batchCommand, composer.compactCommand, composer.copyCommand, composer.helpCommand,
-                            {key: "progress", icon: "graph", label: qsTranslate("Main", "Analysis progress"),
+                            {key: "progress", icon: "sync", label: qsTranslate("Main", "Analysis progress"),
                              run: () => conversation.panelRequested("progress")},
-                            {key: "research", aliases: ["log"], icon: "file", label: qsTranslate("Main", "Research log"),
+                            {key: "research", aliases: ["log"], icon: "outline", label: qsTranslate("Main", "Research log"),
                              run: () => conversation.panelRequested("research")},
-                            {key: "evidence", icon: "search", label: qsTranslate("Main", "Function evidence"),
+                            {key: "evidence", icon: "link", label: qsTranslate("Main", "Function evidence"),
                              run: () => conversation.panelRequested("evidence")},
                             {key: "review", icon: "review", label: qsTranslate("Main", "Change review"),
                              run: () => conversation.panelRequested("review")},
-                            {key: "memory", icon: "archive", label: qsTranslate("Main", "Object memory"),
+                            {key: "memory", icon: "bookmark", label: qsTranslate("Main", "Object memory"),
                              run: () => conversation.panelRequested("memory")},
                             {key: "settings", aliases: ["config"], icon: "settings", label: qsTranslate("ProjectSidebar", "Workspace settings…"),
                              run: () => conversation.settingsRequested()}
@@ -458,17 +457,12 @@ Surface {
                             {key: "stop", icon: "stop", label: qsTr("Stop the current task and pause the queue"),
                              run: () => conversation.backend.cancelRun()}
                         ] : [])
-                        readonly property real linePitch: contentHeight / Math.max(1, lineCount)
                         placeholderText: qsTr("Ask a question, or type / for commands")
                         placeholderTextColor: Theme.quiet
                         color: Theme.text
                         selectByMouse: true
                         wrapMode: TextEdit.Wrap
                         font.pointSize: Theme.bodyPointSize
-                        topPadding: 4
-                        bottomPadding: 4
-                        leftPadding: 6
-                        rightPadding: 6
                         background: null
                         onTextChanged: {
                             conversation.backend.setDraft(text)
@@ -511,14 +505,18 @@ Surface {
                         id: inputTools
                         Layout.columnSpan: composerActions.columns === 2 ? 2 : 1
                         spacing: composerActions.columnSpacing
-                        ActionButton { glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
-                        ActionButton {
-                            visible: messageList.count > 2
-                            objectName: "browseQuestions"
-                            glyph: "clock"
-                            hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
-                            enabled: !messageList.editingId && composer.enabled
-                            onClicked: composer.browseQuestions()
+                        RowLayout {
+                            spacing: 0
+                            ActionButton { groupedTool: true; glyph: "plus"; hint: qsTr("Add context… · @"); onClicked: conversation.contextRequested() }
+                            ActionButton {
+                                visible: messageList.count > 2
+                                objectName: "browseQuestions"
+                                groupedTool: true
+                                glyph: "clock"
+                                hint: qsTranslate("PromptHistory", "Jump to question") + (Qt.platform.os === "osx" ? " · ⇧⌘O" : " · Ctrl+Shift+O")
+                                enabled: !messageList.editingId && composer.enabled
+                                onClicked: composer.browseQuestions()
+                            }
                         }
                         ChoiceField {
                             id: scope

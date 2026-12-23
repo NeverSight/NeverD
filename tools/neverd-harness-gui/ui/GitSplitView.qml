@@ -71,11 +71,28 @@ FocusScope {
         else if (rect.x > view.contentX + room) view.contentX = rect.x - room
     }
     component Caption: Label {
+        required property bool original
+        required property string version
         font.pointSize: Theme.smallPointSize
         font.weight: Font.Medium
-        color: Theme.secondary
+        color: Theme.text
         textFormat: Text.PlainText
-        leftPadding: Theme.spaceMedium
+        // Hashes don't identify the direction of a comparison. Keep the
+        // sign in the number gutter and the caption on the code column.
+        text: (original ? qsTranslate("ReviewView", "Before") : qsTranslate("ReviewView", "After"))
+              + "  ·  " + version
+        horizontalAlignment: Text.AlignLeft
+        leftPadding: split.gutter
+        Text {
+            width: split.gutter - Theme.spaceMedium
+            height: parent.height
+            text: parent.original ? "−" : "+"
+            textFormat: Text.PlainText
+            font: split.codeFont
+            color: parent.original ? Theme.replySyntax.removed : Theme.replySyntax.added
+            horizontalAlignment: Text.AlignRight
+            verticalAlignment: Text.AlignVCenter
+        }
         rightPadding: Theme.spaceMedium
         verticalAlignment: Text.AlignVCenter
         elide: Text.ElideRight
@@ -232,7 +249,8 @@ FocusScope {
             id: leftTitle
             objectName: "gitBeforeTitle"
             width: split.half
-            text: split.revision.diffBase ? split.revision.diffBase.slice(0, 8)
+            original: true
+            version: split.revision.diffBase ? split.revision.diffBase.slice(0, 8)
                  : split.revision.diffCommit ? qsTr("Parent") : split.revision.diffStaged ? "HEAD" : qsTr("Index")
         }
         Caption {
@@ -240,7 +258,8 @@ FocusScope {
             objectName: "gitAfterTitle"
             width: split.half
             x: split.half + 1
-            text: split.revision.diffCommit ? split.revision.diffCommit.slice(0, 8)
+            original: false
+            version: split.revision.diffCommit ? split.revision.diffCommit.slice(0, 8)
                  : split.revision.diffStaged ? qsTr("Index") : qsTr("Working tree")
         }
     }

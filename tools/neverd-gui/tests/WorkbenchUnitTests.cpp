@@ -3656,6 +3656,25 @@ private slots:
                  qPrintable(label->text()));
   }
 
+  void loadCardKeepsTheNameAndStepLiteral() {
+    QWidget window;
+    window.resize(600, 340);
+    AnalysisProgress progress;
+    auto *card = new LoadProgressCard(progress, window);
+    window.show();
+    progress.update(true, false, true, "/data/Notes <br> 1.nddb", {});
+    progress.loadProgress("parse", 0.4, "<b>Notes</b>");
+    QTRY_VERIFY(card->isVisible());
+    for (const auto *id : {"loadProgressTitle", "loadProgressStep"}) {
+      auto *line = card->findChild<QLabel *>(id);
+      QVERIFY(line);
+      QCOMPARE(line->textFormat(), Qt::PlainText);
+      QVERIFY(line->text().contains('<'));
+    }
+    QCOMPARE(card->title(), QStringLiteral("Opening Notes <br> 1.nddb"));
+    QVERIFY(card->step().endsWith("<b>Notes</b>"));
+  }
+
   void loadCardShortensALongName() {
     QWidget window;
     window.resize(800, 600);

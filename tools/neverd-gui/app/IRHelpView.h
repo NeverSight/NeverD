@@ -53,7 +53,7 @@ public:
 
   /// The rules rich help text is laid out by, from the workbench's colors and
   /// the disassembly font.
-  static QString styleSheet();
+  static void styleDocument(QTextDocument &document);
 
 signals:
   /// The reader followed a link to another entry.

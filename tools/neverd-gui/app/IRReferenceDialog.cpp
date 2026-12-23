@@ -11,6 +11,7 @@
 
 #include "IRReferenceDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "DialogReturnKey.h"
 #include "IRHelpView.h"
@@ -32,6 +33,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTreeWidget>
@@ -42,13 +44,30 @@ namespace {
 /// The opcode or topic an item names, and the lowercase text a filter reads.
 constexpr int NameRole = Qt::UserRole + 1;
 constexpr int SearchRole = Qt::UserRole + 2;
+
+// Keep a visible entry beside its explanation as the window shrinks.
+// A reader browsing elsewhere in the list should not be pulled back.
+class ReferenceList final : public QTreeWidget {
+public:
+  using QTreeWidget::QTreeWidget;
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    const auto before = visualItemRect(currentItem());
+    QTreeWidget::resizeEvent(event);
+    if (!before.isEmpty() && before.top() >= 0 &&
+        before.bottom() < event->oldSize().height() &&
+        before.bottom() >= event->size().height())
+      scrollToItem(currentItem(), PositionAtCenter);
+  }
+};
 } // namespace
 
 IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
                                      const QString &name,
                                      const std::optional<IRHelpRow> &row)
     : QDialog(parent), session_(session), filter_(makeFilterEdit(this)),
-      list_(new QTreeWidget(this)), help_(new IRHelpView(session, this)),
+      list_(new ReferenceList(this)), help_(new IRHelpView(session, this)),
       copy_(new QPushButton(this)) {
   setObjectName(QStringLiteral("irReferenceDialog"));
   setWindowIcon(icon(QStringLiteral("ir")));
@@ -66,6 +85,7 @@ IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
   list_->setObjectName(QStringLiteral("irReferenceList"));
   list_->setHeaderHidden(true);
   list_->setUniformRowHeights(true);
+  list_->setIndentation(kWorkbenchStyleSmallIconSize);
   list_->setEditTriggers(QAbstractItemView::NoEditTriggers);
   list_->setSelectionMode(QAbstractItemView::SingleSelection);
   list_->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
@@ -80,9 +100,9 @@ IRReferenceDialog::IRReferenceDialog(Session &session, QWidget *parent,
   split->setChildrenCollapsible(false);
   split->addWidget(browse);
   split->addWidget(help_);
-  split->setStretchFactor(0, 1);
-  split->setStretchFactor(1, 3);
-  split->setSizes({width() / 4, width() * 3 / 4});
+  // Leave room for the names after both levels of indentation.
+  const int indexWidth = width() * 2 / 7;
+  split->setSizes({indexWidth, width() - indexWidth});
   layout->addWidget(split, 1);
 
   copy_->setObjectName(QStringLiteral("copyIRReference"));
@@ -157,17 +177,19 @@ void IRReferenceDialog::changeEvent(QEvent *event) {
 }
 
 void IRReferenceDialog::applyStyle() {
-  // Opcodes read as they do in the IR windows: in the disassembly font and
-  // the mnemonic color.
+  // Color the landmarks in this index, not every line. Operation names
+  // keep the same typeface as in the source view.
   auto &theme = Theme::instance();
+  const auto category = theme.chrome("IconNavigation");
+  const auto code = theme.codeFont();
   for (int group = 0; group < list_->topLevelItemCount(); ++group) {
     auto *parent = list_->topLevelItem(group);
+    parent->setForeground(0, category);
     for (int child = 0; child < parent->childCount(); ++child) {
       auto *item = parent->child(child);
       if (item->data(0, SearchRole).toString().isEmpty())
         continue;
-      item->setFont(0, theme.codeFont());
-      item->setForeground(0, theme.color(ColorRole::ListingMnemonic));
+      item->setFont(0, code);
     }
   }
 }
@@ -298,7 +320,7 @@ void IRReferenceDialog::selectItem(const QString &name) {
     filter_->clear();
   const QSignalBlocker quiet(list_);
   list_->setCurrentItem(item);
-  list_->scrollToItem(item);
+  list_->scrollToItem(item, QAbstractItemView::PositionAtCenter);
 }
 
 void IRReferenceDialog::showEntry(const QString &name,

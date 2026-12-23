@@ -59,7 +59,11 @@ void SecondaryTextDelegate::paint(QPainter *painter,
 
   // A fixed opacity on Text makes descriptions look disabled on light
   // surfaces, particularly in high contrast.
-  QColor color = Theme::instance().chrome(QStringLiteral("SecondaryText"));
+  // A shortcut has its own tinted surface. Use the same ink as the
+  // shortcut editor; the secondary color loses contrast on a light key.
+  QColor color =
+      key ? item.palette.color(QPalette::Text)
+          : Theme::instance().chrome(QStringLiteral("SecondaryText"));
   if (!(item.state & QStyle::State_Enabled))
     color = item.palette.color(QPalette::Disabled, QPalette::Text);
   else if ((item.state & QStyle::State_Selected) && hint_ != Hint::Dimmed)

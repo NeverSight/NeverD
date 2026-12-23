@@ -3167,14 +3167,6 @@ Signed: %4</source>
         <translation>GNU Affero General Public License v3에 따라 라이선스가 부여됩니다. 아이콘 대부분은 Microsoft의 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;이며 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;에 따라 사용합니다. 피연산자 형식은 JetBrains Mono NL 글리프 외곽선이고, 컨트롤 크롬·빠른 시작 글리프·로고는 NeverD의 것입니다.</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>버전 정보 복사</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>복사됨</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>코드 글꼴</translation>
     </message>

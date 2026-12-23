@@ -20,7 +20,9 @@
 #include <QFocusEvent>
 #include <QFontDialog>
 #include <QGroupBox>
+#include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -40,6 +42,7 @@
 #include <QStyleOption>
 #include <QStyledItemDelegate>
 #include <QTabBar>
+#include <QTableView>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
@@ -50,6 +53,8 @@
 
 namespace neverd::gui {
 namespace {
+/// The location combo and its navigation and view tools in Qt's file dialog.
+constexpr char FileDialogTools[] = "hboxLayout";
 /// The object name of Qt's file dialog places pane.
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
@@ -71,6 +76,23 @@ constexpr char QuickStartAction[] = "quickStartAction";
 constexpr char PatchEditor[] = "patchEditor";
 constexpr char LoadProgressCard[] = "loadProgressCard";
 constexpr char CommandPalette[] = "commandPalette";
+
+/// Keep the six tools together and leave the extra width to the path.
+void fitFileTools(QFileDialog &dialog) {
+  auto *row = dialog.findChild<QHBoxLayout *>(QLatin1String(FileDialogTools));
+  if (!row)
+    return;
+  namespace config = ::neverd::limits::gui_config;
+  constexpr int side = config::kRowToolGlyph;
+  constexpr int target = config::kRowToolTarget;
+  row->setSpacing(0);
+  for (int i = 0; i < row->count(); ++i) {
+    if (auto *tool = qobject_cast<QToolButton *>(row->itemAt(i)->widget())) {
+      tool->setIconSize(QSize(side, side));
+      tool->setFixedSize(target, target);
+    }
+  }
+}
 
 /// Give common folder names room without letting a long favorite take
 /// over the file list. Change the initial split, not the pane's minimum.
@@ -95,39 +117,76 @@ void fitFilePlaces(QFileDialog &dialog) {
     split->setSizes({width, room - width});
 }
 
-/// Lets a file dialog's names take the width its size, type and date leave.
-/// Qt sizes those three from samples narrower than what it shows ("128.88
-/// GB", "mp3Folder"), so sizes, types and dates lose their middles.
-void fitFileColumns(QFileDialog &dialog, QTreeView &details) {
-  auto *header = details.header();
-  if (header->count() == 0)
-    return;
-  header->setStretchLastSection(false);
-  header->setSectionResizeMode(0, QHeaderView::Stretch);
-  auto *files = dialog.findChild<QFileSystemModel *>();
-  if (!files || details.property(FittedColumns).toBool())
-    return;
-  details.setProperty(FittedColumns, true);
-  // The columns follow the folder shown, once its entries have arrived.
-  auto *fit = new QTimer(&details);
-  fit->setSingleShot(true);
-  QObject::connect(fit, &QTimer::timeout, &details, [&details] {
-    for (int column = 1; column < details.header()->count(); ++column) {
-      if (details.header()->isSectionHidden(column))
-        continue;
-      details.resizeColumnToContents(column);
-      details.setColumnWidth(
-          column, std::min(details.columnWidth(column),
-                           ::neverd::limits::gui_config::
-                               kWorkbenchStyleFileColumnMaximumWidth));
+/// Qt's file type descriptions can be longer than the file names. Measure
+/// metadata once when a directory fills, not on every splitter movement.
+class FileColumns final : public QObject {
+public:
+  FileColumns(QTreeView &details, QFileSystemModel &files)
+      : QObject(&details), details_(details) {
+    auto *header = details.header();
+    header->setStretchLastSection(false);
+    header->setSectionResizeMode(0, QHeaderView::Interactive);
+    connect(header, &QHeaderView::geometriesChanged, this, [this] {
+      if (details_.viewport()->width() != width_)
+        fitName();
+    });
+    auto *fit = new QTimer(this);
+    fit->setSingleShot(true);
+    connect(fit, &QTimer::timeout, this, [this] {
+      for (int column = 1; column < details_.header()->count(); ++column) {
+        if (details_.isColumnHidden(column))
+          continue;
+        details_.resizeColumnToContents(column);
+        details_.setColumnWidth(
+            column, std::min(details_.columnWidth(column),
+                             ::neverd::limits::gui_config::
+                                 kWorkbenchStyleFileColumnMaximumWidth));
+      }
+      typeWidth_ = details_.columnWidth(Type);
+      fitName();
+    });
+    const auto refit = [fit] { fit->start(0); };
+    connect(&files, &QFileSystemModel::rootPathChanged, fit, refit);
+    connect(&files, &QFileSystemModel::directoryLoaded, fit, refit);
+    connect(&files, &QAbstractItemModel::rowsInserted, fit, refit);
+    refit();
+  }
+
+private:
+  void fitName() {
+    namespace config = ::neverd::limits::gui_config;
+    auto *header = details_.header();
+    // Late model notifications must not undo a drag in the same viewport.
+    if (width_ == details_.viewport()->width() &&
+        details_.columnWidth(0) != fittedName_)
+      return;
+    width_ = details_.viewport()->width();
+    const int name = std::max(
+        header->sectionSizeHint(0),
+        config::kWorkbenchStyleFileNameDigits *
+                details_.fontMetrics().horizontalAdvance(QLatin1Char('0')) +
+            config::kWorkbenchStyleSmallIconSize +
+            config::kWorkbenchStyleDialogSpacing);
+    int room = width_ - (header->length() - details_.columnWidth(0));
+    // Keep the size and date intact. Let the type yield to the name first,
+    // then scroll. Neither the name nor the places divider is locked.
+    if (typeWidth_ && !details_.isColumnHidden(Type)) {
+      room += details_.columnWidth(Type);
+      const int type = std::max(header->sectionSizeHint(Type),
+                                std::min(typeWidth_, room - name));
+      details_.setColumnWidth(Type, type);
+      room -= type;
     }
-  });
-  const auto refit = [fit] { fit->start(0); };
-  QObject::connect(files, &QFileSystemModel::rootPathChanged, fit, refit);
-  QObject::connect(files, &QFileSystemModel::directoryLoaded, fit, refit);
-  QObject::connect(files, &QAbstractItemModel::rowsInserted, fit, refit);
-  refit();
-}
+    details_.setColumnWidth(0, std::max(name, room));
+    fittedName_ = details_.columnWidth(0);
+  }
+
+  static constexpr int Type = 2; // QFileSystemModel: name, size, type, date.
+  QTreeView &details_;
+  int typeWidth_ = 0;
+  int fittedName_ = 0;
+  int width_ = -1;
+};
 
 /// Opens Qt's file and font dialogs with room for their lists; their
 /// layouts' least sizes show only a few rows.
@@ -412,7 +471,14 @@ DeviceBox fieldFace(const QWidget &field) {
     return face;
   }
   const bool focus = field.hasFocus();
-  const bool command = field.objectName() == QLatin1String("outputCommand");
+  // Direct single-line prompts only, not a combo's internal editor or a
+  // multi-line comment. Match the prompt padding in theme.qss.
+  const bool command =
+      field.objectName() == QLatin1String("outputCommand") ||
+      field.objectName() == QLatin1String("bookmarkDescription") ||
+      field.objectName() == QLatin1String("findInViewText") ||
+      (qobject_cast<const QLineEdit *>(&field) &&
+       qobject_cast<QInputDialog *>(field.parentWidget()));
   if (!Theme::instance().highContrast() &&
       (command || field.property(SearchField).toBool())) {
     // Command inputs sit above the panel. A shared lift and the search
@@ -438,8 +504,9 @@ DeviceBox fieldFace(const QWidget &field) {
 }
 
 /// A standalone action keeps an edge. Flat commands need one only in high
-/// contrast. A copy action beside Close has a quiet face, not a second
-/// primary action. None of these choices changes Return or keyboard focus.
+/// contrast. A standard Cancel or a copy action beside Close has a quiet
+/// face, not a second primary action. None of these choices changes Return or
+/// keyboard focus.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -467,12 +534,15 @@ DeviceBox pushButtonFace(const QPushButton &button) {
     return flat ? face : disabledFace();
 
   const bool pressed = option.state & (QStyle::State_Sunken | QStyle::State_On);
-  if (!flat)
-    face.border = chrome("ButtonBorder");
-  else if (qobject_cast<const QDialogButtonBox *>(button.parentWidget()) &&
-           button.property("copyCommand").toBool()) {
+  const auto *box =
+      qobject_cast<const QDialogButtonBox *>(button.parentWidget());
+  if (box && !Theme::instance().highContrast() &&
+      (box->button(QDialogButtonBox::Cancel) == &button ||
+       (flat && button.property("copyCommand").toBool()))) {
     face.fill = chrome("ChoiceField");
     face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+  } else if (!flat) {
+    face.border = chrome("ButtonBorder");
   }
   if (hover || pressed) {
     face.fill = chrome(pressed ? "ButtonPressed" : "ButtonHover");
@@ -783,17 +853,52 @@ void paintSearchLens(QPainter &painter, qreal left, qreal middle,
   painter.restore();
 }
 
+TableTextWidths::TableTextWidths(std::initializer_list<int> columns) {
+  for (int index : columns)
+    columns_.append(Column{index, 0});
+}
+
+void TableTextWidths::fit(QTableView &table) {
+  if (columns_.isEmpty())
+    return;
+  auto *header = table.horizontalHeader();
+  int space = table.viewport()->width() - header->length();
+  for (const auto &[index, fitted] : columns_) {
+    const auto width = table.columnWidth(index);
+    if (table.isColumnHidden(index) || (fitted && width != fitted))
+      return;
+    space += width;
+  }
+  int left = static_cast<int>(columns_.size());
+  for (auto &[index, fitted] : columns_) {
+    fitted = std::max({header->sectionSizeHint(index),
+                       header->defaultSectionSize(), space / left});
+    table.setColumnWidth(index, fitted);
+    space -= fitted;
+    --left;
+  }
+}
+
 QLineEdit *makeFilterEdit(QWidget *parent) { return new FilterEdit(parent); }
+
+QToolButton *makeRowTool(QWidget *parent, const QIcon &symbol) {
+  namespace config = ::neverd::limits::gui_config;
+  constexpr int glyph = config::kRowToolGlyph;
+  constexpr int target = config::kRowToolTarget;
+  auto *tool = new QToolButton(parent);
+  tool->setIconSize(QSize(glyph, glyph));
+  tool->setMinimumSize(target, target);
+  tool->setAutoRaise(true);
+  tool->setFocusPolicy(Qt::StrongFocus);
+  tool->setIcon(symbol);
+  return tool;
+}
 
 void styleCommandButton(QPushButton &button, const QString &iconName) {
   const bool copy = iconName == QLatin1String("copy");
   button.setIcon(copy ? rowIcon(iconName) : icon(iconName));
-  if (copy) {
+  if (copy)
     button.setProperty("copyCommand", true);
-    constexpr int side =
-        ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize - 2;
-    button.setIconSize(QSize(side, side));
-  }
   button.setFlat(true);
 }
 
@@ -814,6 +919,15 @@ int WorkbenchStyle::pixelMetric(PixelMetric metric, const QStyleOption *option,
   case PM_LayoutVerticalSpacing:
     if (qobject_cast<const QDialog *>(widget))
       return ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing;
+    break;
+  // Keep captions dominant. A flat command uses the smaller row glyph.
+  case PM_ButtonIconSize:
+    if (const auto *button = qobject_cast<const QPushButton *>(widget);
+        button && !button->text().isEmpty()) {
+      constexpr int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      return button->isFlat() ? side - 2 : side;
+    }
     break;
   // Keep list rows and one-line prompts on the same grid as Functions.
   // A message box uses the standard glyph beside the text, not as artwork.
@@ -1558,10 +1672,16 @@ bool WorkbenchStyle::eventFilter(QObject *watched, QEvent *event) {
         qobject_cast<QFontDialog *>(dialog)) {
       openWithRoom(*dialog);
       if (auto *files = qobject_cast<QFileDialog *>(dialog)) {
+        fitFileTools(*files);
         fitFilePlaces(*files);
         if (auto *details =
-                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails)))
-          fitFileColumns(*files, *details);
+                files->findChild<QTreeView *>(QLatin1String(FileDialogDetails));
+            details && !details->property(FittedColumns).toBool()) {
+          if (auto *model = files->findChild<QFileSystemModel *>()) {
+            details->setProperty(FittedColumns, true);
+            new FileColumns(*details, *model);
+          }
+        }
       }
     }
     break;

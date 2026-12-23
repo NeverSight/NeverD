@@ -12,6 +12,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
 #include "ElidedLabel.h"
+#include "FlowLayout.h"
 #include "Icons.h"
 #include "Theme.h"
 #include "TypeSourceHighlighter.h"
@@ -151,6 +152,28 @@ private:
   }
 };
 
+// The horizontal splitter asks each column for a minimum size, not a
+// height for width. Include wrapped status and navigation rows at the
+// actual width, also after dragging the divider.
+class SourceColumn final : public QWidget {
+public:
+  using QWidget::QWidget;
+  QSize minimumSizeHint() const override {
+    auto Size = QWidget::minimumSizeHint();
+    if (layout())
+      Size.setHeight(
+          std::max(Size.height(), layout()->minimumHeightForWidth(width())));
+    return Size;
+  }
+
+protected:
+  void resizeEvent(QResizeEvent *Event) override {
+    QWidget::resizeEvent(Event);
+    if (Event->oldSize().width() != width())
+      updateGeometry();
+  }
+};
+
 QLabel *label(QWidget *Parent, const QString &Text = {}) {
   auto *L = new QLabel(Text, Parent);
   L->setTextFormat(Qt::PlainText);
@@ -168,12 +191,9 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   // The view opens a page of tabs with a row of controls: they keep the
   // views' inset below the tabs instead of standing on them.
   Root->setContentsMargins(0, limits::gui::kTabPageControlsTop, 0, 0);
-  auto *Toolbar = new QHBoxLayout;
+  auto *Toolbar = new FlowLayout;
   auto *ViewLabel = new QLabel(tr("View:"), this);
   Representation = new QComboBox(this);
-  // Let the field follow a taller command icon without shifting its top
-  // below the page inset on small fonts.
-  Representation->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
   Representation->setObjectName("comparisonSourceRepresentation");
   Representation->addItem("C", "c");
   Representation->addItem("LLVM C", "llvmc");
@@ -207,13 +227,20 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
                                    tr("Include declarations in alignment"));
   IncludePrelude->setCheckable(true);
   Options->setMenu(Menu);
-  Toolbar->addWidget(ViewLabel);
-  Toolbar->addWidget(Representation);
+  auto *Choice = new QHBoxLayout;
+  Choice->addWidget(ViewLabel);
+  Choice->addWidget(Representation);
+  Toolbar->addLayout(Choice);
   Toolbar->addWidget(AlignmentMode);
-  Toolbar->addStretch();
-  Toolbar->addWidget(Reload);
-  Toolbar->addWidget(Options);
+  auto *Commands = new QHBoxLayout;
+  Commands->addWidget(Reload);
+  Commands->addWidget(Options);
+  Commands->setAlignment(Qt::AlignTrailing);
+  Toolbar->addLayout(Commands);
   Root->addLayout(Toolbar);
+  // FlowLayout centers groups of different heights. Keep the field at
+  // the page inset even when an icon makes the command group taller.
+  Representation->setMinimumHeight(Commands->sizeHint().height());
   Hint = label(this);
   Root->addWidget(Hint);
   auto *Split = new QSplitter(this);
@@ -225,7 +252,7 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
   Root->addWidget(Split, 1);
   for (int Side = 0; Side < 2; ++Side) {
     auto &P = Panes[Side];
-    auto *Container = new QWidget(Split);
+    auto *Container = new SourceColumn(Split);
     auto *Layout = new QVBoxLayout(Container);
     Layout->setContentsMargins(0, 0, 0, 0);
     P.Title = new ElidedLabel(Container);
@@ -235,6 +262,9 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     P.Text = new SourceCode(Container);
     P.Text->setObjectName(Side ? "comparisonSecondarySource"
                                : "comparisonPrimarySource");
+    // The line budget is the minimum. Let the layout use spare height
+    // rather than reserving a text edit's full preferred page up front.
+    P.Text->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
     P.Text->setReadOnly(true);
     P.Text->setLayoutDirection(Qt::LeftToRight);
     P.Text->setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -250,11 +280,11 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     Layout->addWidget(P.Status);
     auto *Paging = new QHBoxLayout;
     P.Previous = new QToolButton(Container);
-    P.Previous->setArrowType(isRightToLeft() ? Qt::RightArrow : Qt::LeftArrow);
+    P.Previous->setIcon(icon(isRightToLeft() ? "forward" : "back"));
     P.Previous->setToolTip(tr("Previous source page"));
     P.Previous->setAccessibleName(P.Previous->toolTip());
     P.Next = new QToolButton(Container);
-    P.Next->setArrowType(isRightToLeft() ? Qt::LeftArrow : Qt::RightArrow);
+    P.Next->setIcon(icon(isRightToLeft() ? "back" : "forward"));
     P.Next->setToolTip(tr("Next source page"));
     P.Next->setAccessibleName(P.Next->toolTip());
     P.Line = new SourceLineSelector(Container);
@@ -268,7 +298,7 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     Paging->addWidget(P.Line, 1);
     Paging->addWidget(P.Next);
     Layout->addLayout(Paging);
-    auto *Navigation = new QHBoxLayout;
+    auto *Navigation = new FlowLayout;
     P.Anchors = new QComboBox(Container);
     P.Anchors->setSizeAdjustPolicy(
         QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -278,8 +308,10 @@ ComparisonSourceView::ComparisonSourceView(ComparisonSession &S,
     styleCommandButton(*P.Instruction, "jump_disassembly");
     P.Instruction->setObjectName(Side ? "comparisonSecondarySourceInstruction"
                                       : "comparisonPrimarySourceInstruction");
-    Navigation->addWidget(P.Anchors, 1);
+    P.Anchors->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    Navigation->addWidget(P.Anchors);
     Navigation->addWidget(P.Instruction);
+    Navigation->setAlignment(P.Instruction, Qt::AlignTrailing);
     Layout->addLayout(Navigation);
     connect(P.Text, &QPlainTextEdit::cursorPositionChanged, this,
             [this, Side] { cursor(Side); });

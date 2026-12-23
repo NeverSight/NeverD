@@ -3179,14 +3179,6 @@ Signed: %4</source>
         <translation>Распространяется по лицензии GNU Affero General Public License v3. Большинство значков — &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; от Microsoft, используемые по лицензии &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt;; форматы операндов — контуры JetBrains Mono NL; хром элементов управления, глифы быстрого старта и логотип — NeverD.</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>Скопировать сведения о версии</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>Скопировано</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>Шрифт кода</translation>
     </message>

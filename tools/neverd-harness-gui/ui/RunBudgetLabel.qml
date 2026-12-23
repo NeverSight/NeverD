@@ -9,7 +9,9 @@ Label {
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
     font.pointSize: Theme.smallPointSize
-    color: Theme.secondary
+    // A goal's cumulative total is distinct from the context window.
+    // Its remaining limit is stated in text, not inferred from a color.
+    color: run?.goal || run?.limit ? Theme.text : Theme.secondary
     function count(value) { return Number(value).toLocaleString(Qt.locale(), "f", 0) }
     text: {
         if (!run) return ""

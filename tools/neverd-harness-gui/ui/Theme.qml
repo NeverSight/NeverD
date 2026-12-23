@@ -94,6 +94,34 @@ QtObject {
     readonly property color folderInk: chrome("IconFolder")
     readonly property color folderRowInk: chrome("RowIconFolder")
     function isFolderGlyph(glyph) { return glyph === "folder" || glyph === "open" }
+    // The workspace menus and / commands lead to the same places. Keep
+    // their marks stable; search, history and other utility tools recede.
+    function workspaceInk(glyph) {
+        switch (glyph) {
+        case "plus":
+        case "pin":
+        case "comment": return activityInk
+        case "options":
+        case "settings":
+        case "outline": return chrome("IconSettings")
+        case "file_load":
+        case "file_produce": return chrome("IconFile")
+        case "edit":
+        case "review": return chrome("IconEdit")
+        case "dashboard":
+        case "link":
+        case "float": return workbenchInk
+        case "check":
+        case "refresh":
+        case "sync": return resultInk
+        case "archive":
+        case "bookmark": return draftInk
+        case "stop":
+        case "close_small":
+        case "trash": return error
+        default: return isFolderGlyph(glyph) ? folderInk : secondary
+        }
+    }
 
     // Match only the basename, never headings, truncated labels or a parent
     // folder's extension. A full filename wins over the longest suffix.
@@ -150,6 +178,9 @@ QtObject {
     readonly property color inlineCode: highContrast ? content : ink(light ? 0.075 : 0.098)
     readonly property color proseLink: link
     readonly property color replyHeader: highContrast ? code : ink(light ? 0.053 : 0.065)
+    // The light navigation panel and a reply header have almost the same
+    // value. A detail card needs to stand apart on both reading surfaces.
+    readonly property color detailPaper: highContrast ? surface : light ? fieldPaper : replyHeader
     readonly property color tableRule: highContrast ? border : ink(light ? 0.122 : 0.095)
 
     // The settings sample must use the same paper, type and syntax as

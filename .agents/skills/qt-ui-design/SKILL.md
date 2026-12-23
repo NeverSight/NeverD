@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.97"
+  version: "1.109"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep colored actions stable through hover and selection; check file tools, Git entry focus, contextual Copy and the Jump preview."
+  changelog: "Check diagram spacing, row selection and manual column widths. Size the chat and side drafts by rendered lines."
 ---
 # Qt UI Design
 
@@ -23,7 +23,19 @@ each pointing to the section with its reasons.
 Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
-Compare a whole menu before and after, not a sheet of swatches.
+Compare a whole menu or toolbar before and after, not a sheet of swatches.
+For a paired view, read both sides without color. Check the baseline before,
+during and after copying an ID. Narrow the window and verify the last line
+and the controls below it, including with larger translated labels.
+Read a reference in a full window and after shrinking it. The current entry
+stays in sight unless the reader has scrolled away. Check category ink, not
+a column of bright links. Compare the current graph node with its route.
+In a mirrored conversation, check both ends of a multi-line code block,
+including a line with only a closing brace. Test the copy confirmation.
+In the [icon family guide](references/neverd-desktop.md#icon-family),
+distinguish destinations, operations and status from the chrome that
+surrounds them. Keep a record of which components were only scanned,
+which were rendered, and which were exercised in their actual window.
 Keep workbench actions colored: use one hue per family, not one hue per
 button. Check Open, Save, Back, Copy, Settings and Zoom together on the
 enabled toolbar and menus. Compare the folder with a warning and with
@@ -32,16 +44,28 @@ Compare Quick Start with a full history, an empty one and a missing file.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.
-Drag the first Functions divider both ways, then narrow and widen the pane.
+Open the focus sidebar after it loads out of sight. Check that the columns
+fill the row before dragging the first Functions divider both ways, then
+narrow and widen the pane.
 Open another disassembly and close the first. Check where
 the next document and the next dialog land, including after a manual split.
 Compare the project, object, conversation and add-view menus side by side.
 Keep the identity of explicit icon colors through hover, press and selection.
+Sample the background while holding a row, on release and on pressing the
+selected row again. A settled screenshot can hide an intermediate flash.
 Inspect the painted glyph, not just its configured color. Check a disabled
 command, both contrast themes and the keyboard path. Compare Git opened
 from Files with Ctrl+Shift+G: only the latter starts with a keyboard ring.
-Check the compact Files strip without shrinking its hit targets. Keep Copy
-beside the build in About, and separate Jump's history from its preview.
+Measure the Files strip from one glyph center to the next. A smaller glyph
+in the same square makes the gaps look wider. Check the hit areas meet,
+the hover faces stay separate, and long titles get the space back. In About
+align product and description to the leading edge; keep version and runtime
+selectable at the trailing edge without a copy button. Check Copy with
+and without a selection. Separate Jump's history from its preview.
+In a diagram, select a report and a snapshot separately. Read the line
+between two nodes before zooming. Check three similarly named releases
+at minimum width and resize again after dragging a column. In both chats,
+type past the visible lines; inspect both ends of the draft after resizing.
 Open object approval at a large font and in a mirrored layout; measure
 both labels inside the expanded list, not just the collapsed field.
 Check Binary comparison with one path, expanded settings, a failed attempt
@@ -55,6 +79,11 @@ stacked picker and query in Evidence. Check Show source and compact Cancel
 with the pointer and Tab. Reserve outlines for keyboard focus and high contrast.
 In both command lists, page through filtered results without stealing the
 typing caret. Verify empty results and both writing directions.
+In main and side chat, select the fourth command with the keyboard and
+hover the third. Compare the file glyph with the sidebar. Open both
+assignment forms: the heading identifies the current mode and the switch
+identifies its destination. Check staged and unstaged changes side by side.
+Measure workbench shortcut text against its own key, not the panel.
 
 For the standalone Harness, use [the conversation and composer rules](references/neverd-desktop.md#the-harness-window)
 for the same Dark+ or Light+ paper and rails, with quieter chat controls.
@@ -198,6 +227,12 @@ it. The menu must reopen without duplicating the slash. Check a literal
 network path and an IME preedit separately.
 End the reply while Stop is highlighted: neither Enter nor Tab may choose
 a replacement. Shrink the window and repeat the check in a contrast theme.
+Check a long answer at full and side width. Follow Branch, Fork and Rewind
+from the message menu to confirmation. Compare the visible end of a long
+queued question before and after hover, then repeat using Tab. Open a real
+single-line workbench prompt too: measure the field, not just a sample edit.
+Trace a selection to its draft chip and preview. Compare the search bar at
+both widths. Drag the /compact sheet and double-click its heading to recenter.
 Queue two follow-ups, move the second up and edit it as the reply ends.
 Check the saved order, unchanged references and separate composer draft.
 Only an explicit resume should dispatch a paused queue.

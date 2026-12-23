@@ -37,11 +37,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopeGuard>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QSettings>
@@ -77,6 +79,32 @@ void layoutDirections() {
 class ComparisonTests final : public QObject {
   Q_OBJECT
   QTemporaryDir Directory;
+
+  // The setup form hides both tables. Measure the panes only once a report
+  // has given them real viewports.
+  bool showResults(ComparisonDialog &View) {
+    const auto Path = Directory.filePath("layout.bin");
+    auto &Session = View.session();
+    if (!write(Path, QByteArray::fromHex("e00080d2000c0091c0035fd6")) ||
+        !QTest::qWaitFor([&] { return Session.ready(); }, Timeout))
+      return false;
+    const QJsonObject Input{
+        {"path", Path},
+        {"load_options", QJsonObject{{"loader", "binary"},
+                                     {"processor", "aarch64"},
+                                     {"base", "0x1000"}}}};
+    Session.start(Input, Input);
+    auto *List = View.findChild<QTableView *>("comparisonFunctions");
+    auto *Code = View.findChild<QTableView *>("comparisonInstructions");
+    return List && Code &&
+           QTest::qWaitFor(
+               [&] {
+                 return !Session.busy() && !Session.revision().isEmpty() &&
+                        List->isVisible() && Code->isVisible();
+               },
+               Timeout);
+  }
+
 private slots:
   void initTestCase() {
     QCoreApplication::setOrganizationName("NeverDComparisonTests");
@@ -133,6 +161,29 @@ private slots:
     QVERIFY(Primary->toPlainText() != Secondary->toPlainText());
     QVERIFY(!Primary->extraSelections().isEmpty());
     QCOMPARE(Primary->blockCount(), Secondary->blockCount());
+
+    // At minimum size the wrapped pair commands used to push the line
+    // selector and status on top of the last lines of both sources.
+    const QSize PreviousSize = View.size();
+    View.resize(View.minimumSize());
+    auto *Review = View.findChild<QScrollArea *>("comparisonDetails");
+    QVERIFY(Review);
+    for (auto *Code : {Primary, Secondary}) {
+      auto *Status = View.findChild<QLabel *>(Code->objectName() + "Status");
+      auto *Line = View.findChild<QWidget *>(Code->objectName() + "Line");
+      QVERIFY(Status && Line);
+      const auto Top = [&View](QWidget *W) {
+        return W->mapTo(&View, QPoint()).y();
+      };
+      QTRY_VERIFY(Top(Code) + Code->height() <= Top(Status));
+      QVERIFY(Top(Status) + Status->height() <= Top(Line));
+      auto *Jump =
+          View.findChild<QPushButton *>(Code->objectName() + "Instruction");
+      QVERIFY(Jump);
+      Review->ensureWidgetVisible(Jump);
+      QTRY_VERIFY(Top(Jump) + Jump->height() <= Top(Review) + Review->height());
+    }
+    View.resize(PreviousSize);
     const auto Captures = qEnvironmentVariable("NEVERD_DIFF_SCREENSHOTS");
     if (!Captures.isEmpty()) {
       QVERIFY(QDir().mkpath(Captures));
@@ -485,6 +536,7 @@ private slots:
     view.resize(1280, 800);
     view.show();
     QVERIFY(QTest::qWaitForWindowExposed(&view));
+    QVERIFY(showResults(view));
     auto *list = view.findChild<QTableView *>("comparisonFunctions");
     auto *code = view.findChild<QTableView *>("comparisonInstructions");
     QVERIFY(list && code);
@@ -518,11 +570,14 @@ private slots:
     View.resize(1247, 770);
     View.show();
     QVERIFY(QTest::qWaitForWindowExposed(&View));
+    QVERIFY(showResults(View));
     auto *Kinds = View.findChild<QComboBox *>("comparisonFilter");
     auto *Search = View.findChild<QLineEdit *>("comparisonSearch");
     auto *Title = View.findChild<QLabel *>("comparisonFunctionTitle");
+    auto *Commands = View.findChild<QWidget *>("comparisonPairCommands");
     auto *Tabs = View.findChild<QTabWidget *>();
-    QVERIFY(Kinds && Search && Title && Tabs);
+    QVERIFY(Kinds && Search && Title && Commands && Tabs);
+    QVERIFY(Commands->isVisible() && Tabs->isVisible());
     const auto At = [&](const QWidget *Widget) {
       return Widget->mapTo(&View, QPoint(0, 0));
     };
@@ -537,18 +592,21 @@ private slots:
     const int Row = At(Kinds).y() + Kinds->height() / 2;
     int Lines = 0;
     for (int X = From; X < To; ++X) {
-      const QColor Color = Image.pixelColor(X, Row);
+      const QColor Color =
+          Image.pixelColor(QPoint(X, Row) * Image.devicePixelRatio());
       if (Color == Colors.chrome("DockSeparator"))
         ++Lines;
       else
         QCOMPARE(Color, Colors.chrome("Window"));
     }
     QCOMPARE(Lines, 1);
-    // The title reads on the filters' row, and what follows it starts level
-    // with the search field.
+    // The title reads on the filters' row. The pair commands start level
+    // with Search; the tabs follow the last row of commands, even if wrapped.
     QCOMPARE(At(Title).y(), At(Kinds).y());
     QCOMPARE(Title->height(), Kinds->height());
-    QCOMPARE(At(Tabs).y(), At(Search).y());
+    QCOMPARE(At(Commands).y(), At(Search).y());
+    QCOMPARE(At(Tabs).y(), At(Commands).y() + Commands->height() +
+                               Commands->parentWidget()->layout()->spacing());
   }
   void unresolvedReferencesStayDistinctFromObservedChanges() {
     const auto A = Directory.filePath("reference-before.bin");

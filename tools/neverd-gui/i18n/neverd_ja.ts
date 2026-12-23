@@ -3167,14 +3167,6 @@ Signed: %4</source>
         <translation>GNU Affero General Public License v3 の下でライセンスされています。アイコンの大半は Microsoft の &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; で、&lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; のもとで使用しています。オペランド形式は JetBrains Mono NL の字形アウトライン、コントロールのクロム、クイックスタートの字形、ロゴは NeverD のものです。</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>バージョン情報をコピー</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>コピーしました</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>コードのフォント</translation>
     </message>

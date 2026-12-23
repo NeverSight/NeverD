@@ -1491,6 +1491,30 @@ raise SystemExit(run(handler))
                QStringLiteral("focused view"));
   }
 
+  void noCommandPlacementsToConfigure() {
+    Session session(QStringLiteral(TEST_WORKER));
+    ActionRegistry registry;
+    AnalysisPlugins pane(session, registry);
+    auto *open = pane.findChild<QPushButton *>("pluginMenuSettings");
+    QVERIFY(open);
+    bool explained = false;
+    bool closeOnly = false;
+    QTimer::singleShot(0, &pane, [&] {
+      auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+      if (!dialog)
+        return;
+      auto *hint = dialog->findChild<QLabel *>("pluginMenuSettingsHint");
+      explained = hint && hint->isVisible() && !hint->text().isEmpty();
+      auto *buttons = dialog->findChild<QDialogButtonBox *>();
+      closeOnly =
+          buttons && buttons->standardButtons() == QDialogButtonBox::Close;
+      dialog->reject();
+    });
+    open->click();
+    QVERIFY(explained);
+    QVERIFY(closeOnly);
+  }
+
   void contextMenuGroupsOverridesAndPersistence() {
     Theme::instance().apply();
     QTemporaryDir directory;

@@ -89,7 +89,10 @@ ListView {
             spacing: Theme.spaceMedium
             SheetHeading {
                 id: branchTitle
-                glyph: branch.rewinding ? "clock" : "graph"
+                readonly property MessageCommand sourceCommand: branch.rewinding ? rewindCommand
+                                                               : branch.thread ? threadCommand : branchCommand
+                glyph: sourceCommand.glyph
+                ink: sourceCommand.ink
                 padding: 0
                 Layout.fillWidth: true
                 text: branch.rewinding ? qsTranslate("ChatComposer", "Rewind to a question")
@@ -146,6 +149,11 @@ ListView {
     }
     // One menu for the transcript. Keep an ID, not a delegate or index
     // that may be recycled while the user is reading the commands.
+    component MessageTool: ActionButton {
+        groupedTool: true
+        implicitHeight: implicitWidth
+    }
+
     component MessageCommand: ThemedMenuItem {
         ink: Theme.activityInk
         font.pointSize: Theme.smallPointSize
@@ -199,6 +207,7 @@ ListView {
             onTriggered: messageList.jumpToPrompt(messageMenu.questionId)
         }
         MessageCommand {
+            id: branchCommand
             objectName: "branchMessage:" + messageMenu.messageId
             text: qsTr("Branch from this message")
             glyph: "graph"
@@ -206,13 +215,15 @@ ListView {
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId)
         }
         MessageCommand {
+            id: threadCommand
             objectName: "forkThread:" + messageMenu.messageId
             visible: messageMenu.assistant && messageMenu.entry.status === "succeeded"
             text: qsTr("Fork into a new chat")
-            glyph: "graph"
+            glyph: "comment"
             onTriggered: if (messageMenu.entry) messageList.previewBranch(messageMenu.messageId, false, true)
         }
         MessageCommand {
+            id: rewindCommand
             objectName: "rewindMessage"
             visible: !!messageMenu.entry && messageList.isPrompt(messageMenu.entry)
             text: qsTr("Rewind to this question")
@@ -1054,7 +1065,9 @@ ListView {
                 id: footer
                 visible: !messageRow.editing
                 Layout.fillWidth: true
-                Layout.leftMargin: messageRow.fromUser || execution.active ? 0 : -Math.min(6, messageColumn.x)
+                // Only the controls overhang the reading column, not the effort text.
+                readonly property real toolOverhang: messageRow.fromUser || execution.active ? 0 : Math.min(6, messageColumn.x)
+                Layout.leftMargin: -toolOverhang
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceSmall : 0
                 columnSpacing: Theme.spaceTiny
                 rowSpacing: Theme.spaceTiny
@@ -1072,6 +1085,7 @@ ListView {
                 // A live receipt belongs to just one run in this conversation.
                 Label {
                     objectName: "answerEffort"
+                    Layout.leftMargin: footer.toolOverhang
                     Layout.row: 0
                     Layout.column: 0
                     Layout.columnSpan: footer.sideLive ? 1 : footer.columns
@@ -1132,7 +1146,7 @@ ListView {
                     Layout.alignment: footer.sideLive ? Qt.AlignRight : Qt.AlignLeft
                     Layout.fillWidth: !footer.sideLive
                     layoutDirection: messageRow.fromUser ? Qt.RightToLeft : Qt.LeftToRight
-                    spacing: 2
+                    spacing: 0
                     readonly property bool shown: messageHover.hovered || copyButton.activeFocus || quoteButton.activeFocus
                                                   || copyButton.hovered || quoteButton.hovered || copyTimer.running
                                                   || editButton.hovered || editButton.activeFocus
@@ -1146,6 +1160,7 @@ ListView {
                     // away. Reserve the whole column for it, even in side chat.
                     ActionButton {
                         id: usageToggle
+                        glyphSize: Theme.iconSize - 2
                         clipGlyph: actions.clipped
                         objectName: "usageToggle"
                         visible: stats.elapsed.length > 0
@@ -1171,7 +1186,7 @@ ListView {
                         elide: Text.ElideRight
                     }
                     Item { Layout.fillWidth: true; visible: footer.alignTools && !footer.sideLive }
-                    ActionButton {
+                    MessageTool {
                         id: copyButton
                         objectName: "copyMessage:" + messageRow.entry.id
                         visible: !actions.reply || !!messageRow.entry.text
@@ -1180,13 +1195,12 @@ ListView {
                         glyphColor: copyTimer.running ? Theme.resultInk : actions.toolInk
                         hint: copyTimer.running ? qsTr("Copied") : qsTr("Copy")
                         opacity: actions.showTools ? 1 : 0
-                        implicitHeight: 28
                         onClicked: { messageText.copyMessage(); copyTimer.restart() }
                         Timer { id: copyTimer; interval: 1500 }
                     }
-                    ActionButton {
+                    MessageTool {
                         id: editButton
-                        glyphColor: actions.toolInk
+                        glyphColor: Theme.workspaceInk(glyph)
                         clipGlyph: actions.clipped
                         objectName: "editMessage:" + messageRow.entry.id
                         visible: !!messageRow.entry.id && !messageRow.entry.inherited && !messageRow.entry.goalId
@@ -1197,14 +1211,13 @@ ListView {
                         glyph: "edit"
                         hint: qsTr("Edit message")
                         opacity: actions.showTools ? 1 : 0
-                        implicitHeight: 28
                         onClicked: {
                             messageList.followTail = false
                             messageList.editBuffer = messageRow.entry.text
                             messageList.editingId = messageRow.entry.id
                         }
                     }
-                    ActionButton {
+                    MessageTool {
                         id: reuseButton
                         clipGlyph: actions.clipped
                         objectName: "reusePrompt"
@@ -1213,10 +1226,9 @@ ListView {
                         glyphColor: Theme.activityInk
                         hint: qsTr("Add to draft")
                         opacity: parent.shown ? 1 : 0
-                        implicitHeight: 28
                         onClicked: messageList.reuseRequested(messageRow.entry.text)
                     }
-                    ActionButton {
+                    MessageTool {
                         id: quoteButton
                         glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
@@ -1224,10 +1236,9 @@ ListView {
                         glyph: "quote"
                         hint: qsTr("Quote in the main conversation draft")
                         opacity: actions.showTools ? 1 : 0
-                        implicitHeight: 28
                         onClicked: messageList.quoteRequested(messageRow.entry.id)
                     }
-                    ActionButton {
+                    MessageTool {
                         id: moreButton
                         glyphColor: actions.toolInk
                         clipGlyph: actions.clipped
@@ -1240,7 +1251,6 @@ ListView {
                                     : messageRow.entry.role === "assistant" &&
                                       (messageRow.entry.status === "succeeded" || messageRow.entry.status === "partial"))
                         opacity: actions.showTools ? 1 : 0
-                        implicitHeight: 28
                         onClicked: messageMenu.showFor(moreButton, messageRow)
                     }
                     Label {

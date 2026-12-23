@@ -501,8 +501,22 @@ void AnalysisPlugins::configureMenus() {
   WrappingDialog dialog(this);
   dialog.setObjectName(QStringLiteral("pluginMenuSettingsDialog"));
   dialog.setWindowTitle(tr("Plugin context menus"));
-  dialog.resize(kMenuSettingsWidth, kMenuSettingsHeight);
+  dialog.setWindowIcon(icon(QStringLiteral("extensions_menus")));
   auto *layout = new QVBoxLayout(&dialog);
+  const auto commands = contextActions();
+  if (commands.isEmpty()) {
+    auto *hint =
+        new QLabel(tr("Import a process plugin to add commands."), &dialog);
+    hint->setObjectName(QStringLiteral("pluginMenuSettingsHint"));
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto *close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    layout->addWidget(close);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.exec();
+    return;
+  }
+  dialog.resize(kMenuSettingsWidth, kMenuSettingsHeight);
   auto *description = new QLabel(
       tr("Choose which commands appear directly in the context menu. Other "
          "commands are grouped under Plugins → plugin name. Icons accept "
@@ -527,7 +541,7 @@ void AnalysisPlugins::configureMenus() {
   };
   QList<Row> rows;
   QSettings settings;
-  for (auto *action : contextActions()) {
+  for (auto *action : commands) {
     const auto plugin = action->property("pluginId").toString();
     const auto id = action->property("pluginActionId").toString();
     const auto prefix = menuPreference(plugin, id);

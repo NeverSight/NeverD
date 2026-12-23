@@ -15,6 +15,9 @@
 #include <QJsonArray>
 #include <QMap>
 
+class QGraphicsPathItem;
+class QGraphicsRectItem;
+
 namespace neverd::gui {
 class LineageGraph final : public QGraphicsView {
   Q_OBJECT
@@ -22,6 +25,8 @@ public:
   explicit LineageGraph(QWidget *Parent = nullptr);
   void setReports(QJsonArray Reports);
   void setLabels(const QMap<QString, QString> &Labels);
+  void setCurrentReport(const QString &ID);
+  void setCurrentVersion(const QString &ID);
   void fit();
   void zoom(bool In);
 
@@ -39,6 +44,9 @@ private:
   bool AutoFit = true;
   QJsonArray Reports;
   QMap<QString, QString> Labels;
+  QString CurrentReport, CurrentVersion;
+  QMap<QString, QGraphicsPathItem *> Paths;
+  QMap<QString, QGraphicsRectItem *> Nodes;
   void rebuild();
 };
 } // namespace neverd::gui

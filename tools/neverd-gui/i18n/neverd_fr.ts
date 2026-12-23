@@ -3173,14 +3173,6 @@ Signé : %4</translation>
         <translation>Distribué sous licence GNU Affero General Public License v3. La plupart des icônes sont des &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt; de Microsoft, utilisées sous &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; ; les formats d’opérande sont des contours de JetBrains Mono NL ; le chrome des contrôles, les glyphes du démarrage rapide et le logo sont ceux de NeverD.</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>Copier les informations de version</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>Copié</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>Police du code</translation>
     </message>

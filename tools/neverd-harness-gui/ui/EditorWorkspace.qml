@@ -314,7 +314,7 @@ Popup {
         checked: workspace.viewingDiff && gitPanel.git.diffStaged === staged
         quiet: true
         glyph: staged ? "check" : "diff"
-        glyphColor: checked ? Theme.activityInk : Theme.secondary
+        glyphColor: staged ? Theme.resultInk : Theme.activityInk
         hint: label
         text: editArea.showActionText ? label : ""
         font.pointSize: Theme.smallPointSize
@@ -837,7 +837,8 @@ Popup {
                                             topInset: Math.max(0, (height - Theme.navigationHeight) / 2)
                                             bottomInset: topInset
                                             glyph: tab.modelData?.diff ? "diff" : Theme.fileGlyph(tab.modelData?.title, tab.modelData?.language)
-                                            glyphColor: tab.active ? Theme.fileInk(glyph) : Theme.secondary
+                                            glyphColor: Theme.highContrast ? foreground : Theme.fileInk(glyph)
+                                            pathHint: true
                                             text: {
                                                 const page = tab.modelData
                                                 if (!page) return ""

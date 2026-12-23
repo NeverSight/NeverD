@@ -105,6 +105,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QIcon>
@@ -370,14 +371,11 @@ std::optional<QString> editName(QWidget *parent, const QString &title,
     field->setAccessibleDescription(target);
     field->setClearButtonEnabled(true);
     if (!current.isEmpty()) {
-      auto *restore = new QToolButton(&dialog);
+      auto *restore = makeRowTool(&dialog, rowIcon(QStringLiteral("undo")));
       restore->setObjectName(QStringLiteral("renameRestore"));
       restore->setToolTip(MainWindow::tr("Restore original name"));
       restore->setAccessibleName(restore->toolTip());
       restore->setAccessibleDescription(current);
-      restore->setIcon(icon(QStringLiteral("undo")));
-      restore->setAutoRaise(true);
-      restore->setFocusPolicy(Qt::StrongFocus);
       restore->setEnabled(false);
       details->addWidget(restore);
       auto *original = new ElidedLabel(&dialog);
@@ -5069,62 +5067,69 @@ void MainWindow::showAbout() {
   auto *dialog = new QDialog(commandView());
   dialog->setObjectName(QStringLiteral("aboutDialog"));
   auto *layout = new QVBoxLayout(dialog);
-  layout->setSpacing(12);
-  auto *header = new QHBoxLayout;
-  header->setSpacing(12);
-  const QString version =
-      QStringLiteral("NeverD %1").arg(QCoreApplication::applicationVersion());
-  const QString runtime = QStringLiteral("Qt %1 · %2")
-                              .arg(QString::fromLatin1(qVersion()),
-                                   QSysInfo::buildCpuArchitecture());
-  auto *build = new QVBoxLayout;
-  build->setSpacing(2);
-  auto *title = new QLabel(leftToRight(version), dialog);
-  title->setTextFormat(Qt::PlainText);
+  layout->setSpacing(16);
+  auto *header = new QGridLayout;
+  header->setHorizontalSpacing(12);
+  header->setVerticalSpacing(2);
+  header->setColumnStretch(1, 1);
+
+  auto *product = new QLabel(QStringLiteral("NeverD"), dialog);
+  product->setObjectName(QStringLiteral("aboutProduct"));
   QFont font = dialog->font();
   font.setPixelSize(dialog->fontMetrics().height());
   font.setWeight(QFont::DemiBold);
-  title->setFont(font);
-  auto *detail = new QLabel(leftToRight(runtime), dialog);
-  detail->setProperty("statusLine", true);
-  build->addWidget(title);
-  build->addWidget(detail);
-  // The brand sits beside both version lines, not a one-line status glyph.
-  auto *logo = new BrandLabel(build->sizeHint().height(), dialog);
-  logo->setObjectName(QStringLiteral("aboutLogo"));
-  header->addWidget(logo);
-  header->addLayout(build);
+  product->setFont(font);
+  auto *description = new QLabel(dialog);
+  description->setObjectName(QStringLiteral("aboutDescription"));
+  description->setWordWrap(true);
+  description->setAlignment(Qt::AlignLeading | Qt::AlignTop);
 
-  auto *copied = new QLabel(dialog);
-  copied->setProperty("statusLine", true);
-  auto policy = copied->sizePolicy();
-  policy.setRetainSizeWhenHidden(true);
-  copied->setSizePolicy(policy);
-  copied->hide();
-  auto *copy = new QToolButton(dialog);
-  copy->setObjectName(QStringLiteral("aboutCopyVersion"));
-  copy->setIcon(rowIcon(QStringLiteral("copy")));
-  copy->setAutoRaise(true);
-  copy->setFocusPolicy(Qt::StrongFocus);
-  auto *reset = new QTimer(dialog);
-  reset->setSingleShot(true);
-  connect(reset, &QTimer::timeout, copied, &QWidget::hide);
-  connect(copy, &QToolButton::clicked, dialog,
-          [version, runtime, copied, reset] {
-            QApplication::clipboard()->setText(version + u'\n' + runtime);
-            copied->show();
-            reset->start(std::chrono::seconds(2));
-          });
-  // Copy belongs to the build, not the far edge of a resizable dialog.
-  // Place the reserved feedback after it so the target never moves.
-  header->addWidget(copy);
-  header->addWidget(copied);
-  header->addStretch();
+  const auto version = QCoreApplication::applicationVersion();
+  const QString runtime = QStringLiteral("Qt %1 · %2")
+                              .arg(QString::fromLatin1(qVersion()),
+                                   QSysInfo::buildCpuArchitecture());
+  auto *release = new QLabel(leftToRight(version), dialog);
+  release->setObjectName(QStringLiteral("aboutVersion"));
+  font.setWeight(QFont::Medium);
+  release->setFont(font);
+  auto *detail = new QLabel(leftToRight(runtime), dialog);
+  detail->setObjectName(QStringLiteral("aboutRuntime"));
+  detail->setProperty("statusLine", true);
+  for (auto *line : {release, detail}) {
+    line->setTextFormat(Qt::PlainText);
+    line->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                  Qt::TextSelectableByKeyboard);
+  }
+
+  // Align the two pairs even when a longer translation wraps. Keep the
+  // mark sized to two lines, independent of the translated description.
+  auto *logo =
+      new BrandLabel(product->sizeHint().height() + header->verticalSpacing() +
+                         detail->sizeHint().height(),
+                     dialog);
+  logo->setObjectName(QStringLiteral("aboutLogo"));
+  header->addWidget(logo, 0, 0, 2, 1, Qt::AlignTop);
+  header->addWidget(product, 0, 1, Qt::AlignLeading);
+  header->addWidget(description, 1, 1);
+  header->addWidget(release, 0, 2, Qt::AlignTrailing);
+  header->addWidget(detail, 1, 2, Qt::AlignTrailing | Qt::AlignTop);
   layout->addLayout(header);
 
-  auto *description = new QLabel(dialog);
-  description->setWordWrap(true);
-  layout->addWidget(description);
+  // Copy the selected text or, without a selection, the public build facts.
+  auto *copy = new QShortcut(QKeySequence::Copy, dialog);
+  copy->setContext(Qt::WidgetWithChildrenShortcut);
+  connect(copy, &QShortcut::activated, dialog,
+          [release, detail, version, runtime] {
+            for (const auto *line : {release, detail}) {
+              if (line->hasSelectedText()) {
+                QApplication::clipboard()->setText(line->selectedText());
+                return;
+              }
+            }
+            QApplication::clipboard()->setText(
+                QStringLiteral("NeverD %1\n%2").arg(version, runtime));
+          });
+
   auto *credits = new QLabel(dialog);
   credits->setProperty("statusLine", true);
   credits->setTextFormat(Qt::RichText);
@@ -5148,11 +5153,8 @@ void MainWindow::showAbout() {
   footer->addWidget(buttons);
   layout->addLayout(footer);
 
-  keepTranslated(*dialog, [dialog, layout, copy, copied, description, credits] {
+  keepTranslated(*dialog, [dialog, layout, description, credits] {
     dialog->setWindowTitle(tr("About NeverD"));
-    copy->setToolTip(tr("Copy version info"));
-    copy->setAccessibleName(copy->toolTip());
-    copied->setText(tr("Copied"));
     description->setText(
         tr("Interactive disassembler and decompiler workbench."));
     credits->setText(
@@ -5164,11 +5166,11 @@ void MainWindow::showAbout() {
            "4.0</a>; operand formats are outlines of JetBrains Mono NL; "
            "the control chrome, quick start glyphs and the logo are "
            "NeverD's."));
-    // The custom frame takes space inside the window. Measure at the actual
-    // text width after polish, including when a translation adds a line.
+    // Let longer translations use the header's preferred width before
+    // measuring the wrapped text inside the custom frame.
     dialog->ensurePolished();
     layout->activate();
-    const int width = layout->totalMinimumSize().width();
+    const int width = layout->totalSizeHint().width();
     dialog->setFixedSize(width, layout->totalHeightForWidth(width));
   });
   auto *ok = buttons->button(QDialogButtonBox::Ok);

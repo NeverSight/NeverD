@@ -10,6 +10,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "Icons.h"
 #include "Language.h"
 #include "LineageDialog.h"
 #include "LineageGraph.h"
@@ -28,6 +29,8 @@
 #include <QFile>
 #include <QFontInfo>
 #include <QGraphicsItem>
+#include <QGraphicsPathItem>
+#include <QGraphicsRectItem>
 #include <QGraphicsTextItem>
 #include <QHeaderView>
 #include <QItemSelectionModel>
@@ -170,6 +173,9 @@ private slots:
     auto *right = functions->table();
     QTRY_VERIFY(left->horizontalHeader()->length() <=
                 left->viewport()->width());
+    for (auto *table : {left, right})
+      QCOMPARE(table->horizontalHeader()->sectionResizeMode(0),
+               QHeaderView::Interactive);
     const int name = right->columnWidth(0);
     const int count = right->columnWidth(3);
     QVERIFY(name > count);
@@ -177,6 +183,14 @@ private slots:
     view.resize(1600, 860);
     QTRY_VERIFY(right->columnWidth(0) > name);
     QCOMPARE(right->columnWidth(3), count);
+    // Once chosen, widths survive the next resize in both panes.
+    const int label = left->columnWidth(0) + 12;
+    left->setColumnWidth(0, label);
+    right->setColumnWidth(0, name);
+    view.resize(1320, 800);
+    QTRY_VERIFY(right->viewport()->width() < 1100);
+    QCOMPARE(left->columnWidth(0), label);
+    QCOMPARE(right->columnWidth(0), name);
     // In a narrow pane a long message wraps above the controls.
     range->setText(QStringLiteral("Refresh this page to retry. ").repeated(4));
     functions->setMaximumWidth(functions->minimumSizeHint().width());
@@ -766,10 +780,17 @@ private slots:
         Versions->findChild<QToolButton *>("lineagePreviousPage");
     const auto *Next = Versions->findChild<QToolButton *>("lineageNextPage");
     QVERIFY(Previous && Next);
-    QCOMPARE(Previous->arrowType(),
-             Locale == "ar" ? Qt::RightArrow : Qt::LeftArrow);
-    QCOMPARE(Next->arrowType(),
-             Locale == "ar" ? Qt::LeftArrow : Qt::RightArrow);
+    const auto PageIcons = [&](bool Rtl) {
+      const auto Glyph = [](const QToolButton *Button, const char *Name) {
+        const auto Size = Button->iconSize();
+        return !Button->icon().isNull() &&
+               Button->icon().pixmap(Size).toImage() ==
+                   icon(Name).pixmap(Size).toImage();
+      };
+      return Glyph(Previous, Rtl ? "forward" : "back") &&
+             Glyph(Next, Rtl ? "back" : "forward");
+    };
+    QVERIFY(PageIcons(Locale == "ar"));
     QCOMPARE(Versions->table()->selectionModel()->selectedRows().size(), 1);
     QCOMPARE(Functions->table()->selectionModel()->selectedRows().size(), 1);
     QCOMPARE(
@@ -866,10 +887,7 @@ private slots:
     QCOMPARE(Versions->selected()["id"].toString(), Target);
     QCOMPARE(Session.revision(), Revision);
     View.setLayoutDirection(Locale == "ar" ? Qt::LeftToRight : Qt::RightToLeft);
-    QCOMPARE(Previous->arrowType(),
-             Locale == "ar" ? Qt::LeftArrow : Qt::RightArrow);
-    QCOMPARE(Next->arrowType(),
-             Locale == "ar" ? Qt::RightArrow : Qt::LeftArrow);
+    QVERIFY(PageIcons(Locale != "ar"));
     QCOMPARE(Session.revision(), Revision);
     const auto Malformed = Directory.filePath("localized-invalid.ndlineage");
     QVERIFY(write(Malformed, "{broken"));
@@ -1183,10 +1201,7 @@ private slots:
     auto *Versions = View.findChild<LineagePageView *>("lineageVersions");
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->rows().size() == 200,
                              Timeout);
-    QToolButton *Next = nullptr;
-    for (auto *B : Versions->findChildren<QToolButton *>())
-      if (B->arrowType() == Qt::RightArrow)
-        Next = B;
+    auto *Next = Versions->findChild<QToolButton *>("lineageNextPage");
     QVERIFY(Next && Next->isEnabled());
     QTest::mouseClick(Next, Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->rows().size() == 3,
@@ -1279,13 +1294,8 @@ private slots:
       QVERIFY(
           Versions->rows()[I].toObject()["label"].toString().endsWith(Padding));
     }
-    QToolButton *Next = nullptr, *Previous = nullptr;
-    for (auto *Button : Versions->findChildren<QToolButton *>()) {
-      if (Button->arrowType() == Qt::RightArrow)
-        Next = Button;
-      if (Button->arrowType() == Qt::LeftArrow)
-        Previous = Button;
-    }
+    auto *Next = Versions->findChild<QToolButton *>("lineageNextPage");
+    auto *Previous = Versions->findChild<QToolButton *>("lineagePreviousPage");
     QVERIFY(Next && Previous && Next->isEnabled());
     QTest::mouseClick(Next, Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() && Versions->offset() == 100,
@@ -1320,6 +1330,90 @@ private slots:
     if (const auto Output = qEnvironmentVariable("NEVERD_LINEAGE_SCREENSHOTS");
         !Output.isEmpty())
       QVERIFY(View.grab().save(Output + "/large-page-recovered.png"));
+  }
+
+  void fitKeepsNamesApartAndReportLinesVisible() {
+    LineageGraph Graph;
+    Graph.resize(840, 260);
+    Graph.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&Graph));
+    for (int Count : {2, 3, 4, 6, 9, 16}) {
+      QJsonArray Edges;
+      for (int I = 1; I < Count; ++I)
+        Edges.append(
+            QJsonObject{{"id", QString::number(I)},
+                        {"primary_version", "origin"},
+                        {"secondary_version", QString("snapshot-%1").arg(I)}});
+      Graph.setReports(Edges);
+      QList<QRectF> Nodes;
+      for (auto *Item : Graph.scene()->items())
+        if (Item->data(0) == "version") {
+          const auto Bounds = Item->sceneBoundingRect();
+          for (const auto &Other : Nodes)
+            QVERIFY(!Other.intersects(Bounds.adjusted(-4, -4, 4, 4)));
+          Nodes.append(Bounds);
+        }
+      QCOMPARE(Nodes.size(), Count);
+      if (Count <= 3)
+        QCOMPARE(Graph.transform().m11(), 1.0);
+    }
+  }
+
+  void graphFollowsTheReportAndSnapshotWithoutResettingZoom() {
+    LineageDialog View(TEST_LINEAGE_WORKER);
+    View.resize(1320, 880);
+    View.show();
+    auto &Session = View.session();
+    auto *Graph = View.findChild<LineageGraph *>("lineageGraph");
+    auto *Pages = View.findChild<QTabWidget *>("lineageTabs");
+    auto *ReportsPage = View.findChild<LineagePageView *>("lineageSources");
+    auto *Versions = View.findChild<LineagePageView *>("lineageVersions");
+    QVERIFY(Graph && Pages && ReportsPage && Versions);
+    Pages->setCurrentIndex(2);
+    QTRY_VERIFY_WITH_TIMEOUT(Session.ready(), Timeout);
+    Session.load({{"reports", Reports}});
+    QTRY_VERIFY_WITH_TIMEOUT(!Session.busy() &&
+                                 ReportsPage->rows().size() == 3 &&
+                                 Versions->rows().size() == 3,
+                             Timeout);
+    const auto Marked = [&](const QString &Kind) {
+      QStringList IDs;
+      for (auto *Item : Graph->scene()->items()) {
+        if (Item->data(0) != Kind)
+          continue;
+        auto *Line = qgraphicsitem_cast<QGraphicsPathItem *>(Item);
+        auto *Node = qgraphicsitem_cast<QGraphicsRectItem *>(Item);
+        if ((Line &&
+             Line->pen().color() ==
+                 Theme::instance().color(ColorRole::GraphEdgeSelected)) ||
+            (Node &&
+             Node->pen().color() ==
+                 Theme::instance().color(ColorRole::GraphNodeBorderSelected)))
+          IDs.append(Item->data(1).toString());
+      }
+      return IDs;
+    };
+    auto *Table = ReportsPage->table();
+    QVERIFY(Table->columnWidth(1) > Table->columnWidth(5));
+    QVERIFY(Table->columnWidth(2) > Table->columnWidth(5));
+    Graph->zoom(true);
+    const auto Scale = Graph->transform();
+    for (int Target : {0, 2}) {
+      Table->setCurrentIndex(Table->model()->index(Target, 0));
+      Versions->table()->setCurrentIndex(
+          Versions->table()->model()->index(Target, 0));
+      QTRY_COMPARE(Marked("report"),
+                   QStringList{ReportsPage->selected()["id"].toString()});
+      QTRY_COMPARE(Marked("version"),
+                   QStringList{Versions->selected()["id"].toString()});
+      QCOMPARE(Graph->transform(), Scale);
+    }
+    const int Dragged = Table->columnWidth(1) + 23;
+    Table->setColumnWidth(1, Dragged);
+    View.resize(1450, 880);
+    QTRY_VERIFY(View.width() >= 1450);
+    QTest::qWait(30);
+    QCOMPARE(Table->columnWidth(1), Dragged);
   }
 
   void largeReportDiagramsCanZoomAfterFitting() {

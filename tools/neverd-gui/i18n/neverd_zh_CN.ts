@@ -3167,14 +3167,6 @@ Signed: %4</source>
         <translation>采用 GNU Affero General Public License v3 许可证。大部分图标为 Microsoft 的 &lt;a href=&quot;https://github.com/microsoft/vscode-codicons&quot;&gt;Codicons&lt;/a&gt;，依据 &lt;a href=&quot;https://creativecommons.org/licenses/by/4.0/&quot;&gt;CC BY 4.0&lt;/a&gt; 使用；操作数格式为 JetBrains Mono NL 字形描边；控件外观、快速开始图标和徽标由 NeverD 设计。</translation>
     </message>
     <message>
-        <source>Copy version info</source>
-        <translation>复制版本信息</translation>
-    </message>
-    <message>
-        <source>Copied</source>
-        <translation>已复制</translation>
-    </message>
-    <message>
         <source>Code font</source>
         <translation>代码字体</translation>
     </message>

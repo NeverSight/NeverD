@@ -14,6 +14,7 @@
 #include "ShortcutHint.h"
 #include "ShrinkableRow.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -58,8 +59,11 @@ public:
 protected:
   int sizeHintForColumn(int column) const override {
     const int content = QTreeWidget::sizeHintForColumn(column);
+    // Give adjacent metadata (origin, model and ABI) a word of air.
     if (column != LibraryColumn)
-      return content;
+      return column < TypesColumn && content > 0
+                 ? content + fontMetrics().horizontalAdvance(QLatin1Char('M'))
+                 : content;
     int room = viewport()->width();
     for (int i = 1; i < columnCount(); ++i)
       room -= columnWidth(i);
@@ -91,12 +95,11 @@ TypeLibrariesView::TypeLibrariesView(Session &session, QWidget *parent)
   auto *commands = new QWidget(this);
   auto *commandLayout = new QHBoxLayout(commands);
   commandLayout->setContentsMargins(0, 0, 0, 0);
+  commandLayout->setSpacing(2);
   const QKeySequence addKey(Qt::Key_Insert);
   const QKeySequence removeKey(QKeySequence::Delete);
   const auto commandButton = [&](const char *iconName) {
-    auto *button = new QToolButton(commands);
-    button->setIcon(icon(QString::fromLatin1(iconName)));
-    button->setAutoRaise(true);
+    auto *button = makeRowTool(commands, icon(QString::fromLatin1(iconName)));
     commandLayout->addWidget(button);
     return button;
   };
@@ -330,6 +333,7 @@ void TypeLibrariesView::addLibrary() {
   auto *dialog = new QDialog(this);
   dialog->setObjectName(QStringLiteral("addTypeLibraryDialog"));
   dialog->setWindowTitle(tr("Add a Type Library"));
+  dialog->setWindowIcon(icon(QStringLiteral("type_libraries")));
   auto *layout = new QVBoxLayout(dialog);
   auto *description = new QLabel(
       tr("Libraries whose records lay out as the program's:"), dialog);

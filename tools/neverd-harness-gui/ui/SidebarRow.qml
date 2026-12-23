@@ -46,9 +46,7 @@ Item {
         // Inset only the highlight so leaf rows read as a group.
         anchors.leftMargin: row.indent
         radius: Theme.spaceSmall
-        color: row.selected ? Theme.rowSelected : nameButton.down ? Theme.pressed
-             : pointer.hovered ? Theme.chip : "transparent"
-        Behavior on color { enabled: !Theme.highContrast; ColorAnimation { duration: 105 } }
+        color: row.selected ? Theme.rowSelected : pointer.hovered ? Theme.chip : "transparent"
         border.width: nameButton.visualFocus || (Theme.highContrast && (row.selected || pointer.hovered)) ? 1 : 0
         border.color: nameButton.visualFocus ? Theme.quietFocus : Theme.toolHoverBorder
     }

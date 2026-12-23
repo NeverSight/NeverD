@@ -75,11 +75,13 @@ Pane {
     }
     contentItem: Row {
         id: actions
-        spacing: 2
+        spacing: 0
         ActionButton {
             id: attach
             objectName: "quoteSelected"
             glyph: "quote"
+            groupedTool: !bar.showLabels
+            glyphSize: Theme.iconSize - 2
             text: bar.showLabels ? qsTr("Quote") : ""
             hint: qsTranslate("MarkdownView", "Attach as reference")
             implicitHeight: Theme.navigationHeight
@@ -95,6 +97,9 @@ Pane {
             objectName: "askSelected"
             visible: bar.withSide
             glyph: "comment"
+            glyphColor: Theme.workspaceInk(glyph)
+            groupedTool: !bar.showLabels
+            glyphSize: Theme.iconSize - 2
             text: bar.showLabels ? qsTr("Ask in side chat") : ""
             hint: qsTranslate("MarkdownView", "Follow up in side chat")
             implicitHeight: Theme.navigationHeight
@@ -115,7 +120,9 @@ Pane {
         ActionButton {
             id: copyButton
             objectName: "copySelected"
+            groupedTool: true
             glyph: copied.running ? "check" : "copy"
+            glyphColor: copied.running ? Theme.resultInk : Theme.secondary
             hint: copied.running ? qsTranslate("ChatTranscript", "Copied") : qsTranslate("MarkdownView", "Copy selected text")
             implicitHeight: Theme.navigationHeight
             focusPolicy: Qt.TabFocus

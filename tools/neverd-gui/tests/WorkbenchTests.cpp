@@ -3520,6 +3520,8 @@ private slots:
     QVERIFY(activateTestWindow(bench.window.get()));
     QTRY_VERIFY(toggle->isVisible());
     QVERIFY(!toggle->icon().isNull());
+    QVERIFY(toggle->iconSize().width() < toggle->height());
+    QVERIFY(toggle->width() >= 24);
     QCOMPARE(toggle->accessibleName(), field->placeholderText());
     QTest::mouseClick(toggle, Qt::LeftButton);
     QTRY_VERIFY(field->hasFocus());
@@ -4578,6 +4580,11 @@ private slots:
     auto *next = view.findChild<QPushButton *>("objectNextPage");
     auto *status = view.findChild<QLabel *>("objectStatus");
     QVERIFY(previous && next && status);
+    auto *plan =
+        view.findChild<QToolButton *>(QString(), Qt::FindDirectChildrenOnly);
+    QVERIFY(plan && plan->menu());
+    QCOMPARE(plan->iconSize(), QSize(14, 14));
+    QVERIFY(plan->minimumHeight() >= 28);
     view.show();
     QTRY_VERIFY(status->isVisible() && !status->text().isEmpty());
     QVERIFY(!previous->isVisible() && !next->isVisible());
@@ -4642,6 +4649,8 @@ private slots:
         QVERIFY2(button, qPrintable(names[i]));
         QCOMPARE(button->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
         QCOMPARE(button->text(), keys[i].toString(QKeySequence::NativeText));
+        QCOMPARE(button->iconSize(), QSize(14, 14));
+        QVERIFY(button->minimumHeight() >= 28);
         QVERIFY(!button->accessibleName().isEmpty());
       }
       if (!captures.isEmpty()) {
@@ -4659,6 +4668,8 @@ private slots:
     auto *back = bench.window->findChild<QToolButton *>("localTypesBack");
     QVERIFY(back);
     QCOMPARE(back->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QCOMPARE(back->iconSize(), QSize(14, 14));
+    QVERIFY(back->minimumWidth() >= 28);
     QVERIFY(!back->accessibleName().isEmpty());
     inspect(ActionId::ViewTypeLibraries,
             {"typeLibrariesAdd", "typeLibrariesRemove"},
@@ -4710,6 +4721,10 @@ private slots:
     auto *close = find->findChild<QPushButton *>("findInViewClose");
     QVERIFY(close);
     QCOMPARE(close->text(), QStringLiteral("Close"));
+    auto *input = find->findChild<QLineEdit *>("findInViewText");
+    QVERIFY(input);
+    QVERIFY(input->height() > QLineEdit().sizeHint().height());
+    QVERIFY(close->isFlat());
     QTest::keyClick(close, Qt::Key_Escape);
     QVERIFY(!find->isVisible());
     DeclareTypesDialog declarations(
@@ -15973,20 +15988,36 @@ private slots:
   }
 
   void aboutShowsCreditsAndCopiesOnlyBuildInfo() {
+    const auto oldVersion = QCoreApplication::applicationVersion();
+    const auto reset = qScopeGuard(
+        [&] { QCoreApplication::setApplicationVersion(oldVersion); });
+    QCoreApplication::setApplicationVersion(QStringLiteral("12.34.5"));
     Workbench bench;
     bench.action(ActionId::HelpAbout)->trigger();
     QTRY_VERIFY(visibleDialog(QStringLiteral("aboutDialog")));
     auto *dialog = visibleDialog(QStringLiteral("aboutDialog"));
     auto *buttons = dialog->findChild<QDialogButtonBox *>();
-    auto *copy =
-        dialog->findChild<QToolButton *>(QStringLiteral("aboutCopyVersion"));
-    QVERIFY(copy && !copy->accessibleName().isEmpty() && buttons);
+    QVERIFY(buttons);
+    QVERIFY(!dialog->findChild<QToolButton *>("aboutCopyVersion"));
+    auto *version = dialog->findChild<QLabel *>("aboutVersion");
+    auto *runtime = dialog->findChild<QLabel *>("aboutRuntime");
+    for (auto *line : {version, runtime}) {
+      QVERIFY(line && line->isVisible());
+      QVERIFY(line->textInteractionFlags().testFlag(Qt::TextSelectableByMouse));
+      QVERIFY(
+          line->textInteractionFlags().testFlag(Qt::TextSelectableByKeyboard));
+    }
+    auto *product = dialog->findChild<QLabel *>("aboutProduct");
+    auto *description = dialog->findChild<QLabel *>("aboutDescription");
+    QVERIFY(product && description);
+    QCOMPARE(version->text(), QCoreApplication::applicationVersion());
+    QCOMPARE(product->y(), version->y());
+    QCOMPARE(description->y(), runtime->y());
+    QCOMPARE(version->geometry().right(), runtime->geometry().right());
+    QCOMPARE(version->geometry().right(), buttons->geometry().right());
+    QVERIFY(description->geometry().right() < runtime->x());
     auto *logo = dialog->findChild<QLabel *>("aboutLogo");
     QVERIFY(logo && !logo->pixmap().isNull());
-    // A wider dialog must not separate the button from the build lines.
-    const int distance = qAbs(copy->x() - logo->x());
-    dialog->resize(dialog->width() + 160, dialog->height());
-    QTRY_COMPARE(qAbs(copy->x() - logo->x()), distance);
     QVERIFY(logo->pixmap().deviceIndependentSize().width() >
             dialog->fontMetrics().height());
     auto &theme = Theme::instance();
@@ -16013,13 +16044,19 @@ private slots:
 
     // Only write to the isolated test clipboard, never a desktop session.
     if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
-      copy->setFocus();
-      QTest::keyClick(copy, Qt::Key_Space);
+      QVERIFY(activateTestWindow(dialog));
+      auto *ok = buttons->button(QDialogButtonBox::Ok);
+      ok->setFocus();
+      QTest::keySequence(ok, QKeySequence::Copy);
       QCOMPARE(QApplication::clipboard()->text(),
                QStringLiteral("NeverD %1\nQt %2 · %3")
                    .arg(QCoreApplication::applicationVersion(),
                         QString::fromLatin1(qVersion()),
                         QSysInfo::buildCpuArchitecture()));
+      runtime->setFocus();
+      runtime->setSelection(runtime->text().indexOf(QLatin1String("Qt")), 2);
+      QTest::keySequence(runtime, QKeySequence::Copy);
+      QCOMPARE(QApplication::clipboard()->text(), QStringLiteral("Qt"));
       QVERIFY(dialog->isVisible());
     }
     dialog->reject();
@@ -22755,6 +22792,7 @@ private slots:
   }
 
   void calculatorKeepsTheExpressionAndCopiesOneValue() {
+    Theme::instance().apply();
     Workbench bench;
     const auto evaluate = [&](const QString &text) {
       bench.action(ActionId::ViewCalculator)->trigger();
@@ -22763,6 +22801,7 @@ private slots:
       QVERIFY(input);
       auto *edit = input->findChild<QLineEdit *>("calculatorInput");
       QVERIFY(edit && edit->isClearButtonEnabled());
+      QVERIFY(edit->height() > QLineEdit().sizeHint().height());
       edit->setText(text);
       input->accept();
     };
@@ -22782,6 +22821,10 @@ private slots:
       auto *label = dialog->findChild<QLabel *>("calculatorValue" + id);
       auto *copy = dialog->findChild<QToolButton *>("calculatorCopy" + id);
       QVERIFY(label && copy && !copy->accessibleName().isEmpty());
+      constexpr int face = ::neverd::limits::gui_config::kIconButtonFaceSize;
+      QVERIFY(copy->width() >= face && copy->height() >= face);
+      QVERIFY(copy->iconSize().width() <=
+              ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize);
       QCOMPARE(label->text(), value);
       if (right < 0)
         right = label->geometry().right();
@@ -22813,6 +22856,7 @@ private slots:
   }
 
   void emptyBookmarksOfferTheMarkCommandAndKeepTheName() {
+    Theme::instance().apply();
     QTemporaryDir directory;
     Workbench bench;
     LoadDialogAcceptor loads;
@@ -22842,6 +22886,7 @@ private slots:
         auto *field = dialog->findChild<QLineEdit *>("bookmarkDescription");
         QVERIFY(label && field);
         QCOMPARE(label->text(), here);
+        QVERIFY(field->height() > QLineEdit().sizeHint().height());
         QCOMPARE(field->selectedText(), rename ? description : here);
         field->setText(rename ? QStringLiteral("Discarded") : description);
         inspected = true;

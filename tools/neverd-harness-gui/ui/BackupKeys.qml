@@ -70,7 +70,7 @@ FormScrollView {
         onAccepted: folderPath.text = keys.backend.pathFromUrl(selectedFolder.toString())
     }
     ColumnLayout {
-        width: keys.availableWidth - Theme.spaceMedium
+        width: keys.availableWidth
         spacing: Theme.spaceSmall
         ChoiceField {
             id: picker
@@ -114,6 +114,9 @@ FormScrollView {
                 onTextChanged: keys.preview = ({})
             }
             ActionButton {
+                id: chooseFolder
+                Layout.preferredWidth: keys.importing ? Math.max(implicitWidth, chooseKey.implicitWidth) : implicitWidth
+                glyph: "open"; glyphColor: Theme.folderInk
                 text: qsTr("Choose folder…")
                 objectName: "chooseBackupFolder"
                 onClicked: folderDialog.open()
@@ -131,6 +134,9 @@ FormScrollView {
                 onTextChanged: keys.preview = ({})
             }
             ActionButton {
+                id: chooseKey
+                Layout.preferredWidth: keys.importing ? Math.max(implicitWidth, chooseFolder.implicitWidth) : implicitWidth
+                glyph: "file"; glyphColor: Theme.chrome("IconFile")
                 text: qsTr("Choose key file…")
                 objectName: "chooseBackupKey"
                 onClicked: keyDialog.open()

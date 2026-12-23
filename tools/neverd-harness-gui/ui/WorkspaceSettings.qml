@@ -536,6 +536,7 @@ Popup {
                             Layout.topMargin: Theme.spaceLarge
                             visible: results.count === 0
                             glyph: settings.archives.length ? "search" : "archive"
+                            ink: settings.archives.length ? Theme.secondary : archiveTab.glyphColor
                             text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
                         }
                     }

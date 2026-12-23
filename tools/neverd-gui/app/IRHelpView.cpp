@@ -13,6 +13,7 @@
 
 #include "IRHelpView.h"
 
+#include "../Config.h"
 #include "Language.h"
 #include "QueryService.h"
 #include "Session.h"
@@ -49,26 +50,33 @@ IRHelpView::IRHelpView(Session &session, QWidget *parent)
   showHint();
 }
 
-QString IRHelpView::styleSheet() {
+void IRHelpView::styleDocument(QTextDocument &document) {
   // The explanation is rich text, so its look comes from a style sheet of the
   // workbench's colors and the disassembly font, not from fixed values.
   auto &theme = Theme::instance();
-  return QStringLiteral("h2 { margin-top: 0px; margin-bottom: 2px; }"
-                        "h3 { margin-top: 14px; margin-bottom: 3px; }"
-                        "p { margin-top: 2px; margin-bottom: 2px; }"
-                        "ul { margin-top: 2px; margin-bottom: 2px; }"
-                        "pre { font-family: '%1'; margin-top: 3px;"
-                        " margin-bottom: 3px; }"
-                        "code { font-family: '%1'; }"
-                        ".asm { color: %2; font-weight: 600;"
-                        " margin-bottom: 0px; }"
-                        ".family, .meta, .note, .state, .fallback"
-                        " { color: %3; }"
-                        ".family { font-weight: normal; }"
-                        ".fallback { margin-top: 12px; }")
-      .arg(theme.codeFont().family(),
-           theme.color(ColorRole::ListingMnemonic).name(),
-           theme.chrome("SecondaryText").name());
+  document.setDocumentMargin(
+      ::neverd::limits::gui_config::kWorkbenchStyleDialogSpacing);
+  document.setDefaultStyleSheet(
+      QStringLiteral(
+          "h2 { color: %4; font-size: large;"
+          " margin-top: 0px; margin-bottom: 2px; }"
+          "h3 { color: %4; font-size: medium; font-weight: bold;"
+          " margin-top: 10px; margin-bottom: 3px; }"
+          "p { line-height: 125%; margin-top: 2px; margin-bottom: 2px; }"
+          "ul { margin-top: 2px; margin-bottom: 2px; }"
+          "pre { font-family: '%1'; margin-top: 3px;"
+          " margin-bottom: 3px; }"
+          "code { font-family: '%1'; }"
+          ".asm { color: %2; font-weight: 600;"
+          " margin-bottom: 0px; }"
+          ".family, .meta, .note, .state, .fallback"
+          " { color: %3; }"
+          ".family { font-size: medium; font-weight: normal; }"
+          ".fallback { margin-top: 12px; }")
+          .arg(theme.codeFont().family(),
+               theme.color(ColorRole::ListingMnemonic).name(),
+               theme.chrome("SecondaryText").name(),
+               theme.chrome("TabActiveText").name()));
 }
 
 void IRHelpView::retranslate() {
@@ -94,7 +102,7 @@ void IRHelpView::changeEvent(QEvent *event) {
 }
 
 void IRHelpView::applyStyle() {
-  document()->setDefaultStyleSheet(styleSheet());
+  styleDocument(*document());
   if (document_.found)
     render();
 }

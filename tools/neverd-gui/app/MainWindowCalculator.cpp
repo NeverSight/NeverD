@@ -19,6 +19,7 @@
 #include "Resolve.h"
 #include "Session.h"
 #include "Theme.h"
+#include "WorkbenchStyle.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -66,10 +67,10 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
   dialog->setObjectName(QStringLiteral("calculatorResultDialog"));
   auto *layout = new QVBoxLayout(dialog);
   auto *heading = new QHBoxLayout;
-  heading->addWidget(
-      new IconLabel(icon(value ? QStringLiteral("calculator")
-                               : QStringLiteral("message_warning")),
-                    dialog));
+  // The title bar already identifies the calculator.
+  if (!value)
+    heading->addWidget(
+        new IconLabel(icon(QStringLiteral("message_warning")), dialog));
   auto *formula = new ElidedLabel(dialog);
   formula->setObjectName(QStringLiteral("calculatorExpression"));
   formatNumber(formula, false);
@@ -96,11 +97,8 @@ QDialog *calculatorResult(QWidget *owner, const QString &expression,
       digits->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                       Qt::TextSelectableByKeyboard);
       grid->addWidget(digits, index, 1);
-      auto *copy = new QToolButton(dialog);
+      auto *copy = makeRowTool(dialog, rowIcon(QStringLiteral("copy")));
       copy->setObjectName(QStringLiteral("calculatorCopy") + id);
-      copy->setFocusPolicy(Qt::StrongFocus);
-      copy->setAutoRaise(true);
-      copy->setIcon(rowIcon(QStringLiteral("copy")));
       grid->addWidget(copy, index, 2);
       keepTranslated(*label, [label, digits, copy, title] {
         const QString name = title();

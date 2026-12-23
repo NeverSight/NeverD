@@ -207,7 +207,7 @@ FormScrollView {
                 FormLabel { text: qsTr("Initial branch"); Layout.topMargin: Theme.spaceSmall }
                 RowLayout {
                     spacing: Theme.spaceSmall
-                    Icon { name: "git"; color: Theme.activityInk }
+                    Icon { name: "git"; color: Theme.resultInk }
                     Detail { text: review.initialBranch; color: Theme.text; wrapMode: Text.WrapAnywhere }
                 }
                 FormLabel { text: qsTr("Parent repository"); Layout.topMargin: Theme.spaceSmall }

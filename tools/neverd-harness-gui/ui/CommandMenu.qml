@@ -305,9 +305,7 @@ Popup {
                     name: row.modelData.icon
                     opacity: row.modelData.token && name !== "check" ? 0 : 1
                     color: Theme.highContrast ? (row.highlighted ? Theme.pickerTitle : Theme.menuText)
-                         : name === "check" ? Theme.resultInk
-                         : row.modelData.key === "stop" ? Theme.error
-                         : row.highlighted ? Theme.activityInk : Theme.secondary
+                         : Theme.workspaceInk(name)
                     Layout.preferredWidth: 16; Layout.preferredHeight: 16
                 }
                 Label {

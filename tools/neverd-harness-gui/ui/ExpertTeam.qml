@@ -33,7 +33,7 @@ ActionButton {
     }
     readonly property var command: ({key: "experts", icon: "graph",
                                     label: qsTr("Expert team"), run: () => team.openTeam()})
-    readonly property var batchCommand: ({key: "batch", icon: "graph",
+    readonly property var batchCommand: ({key: "batch", icon: "list_selection",
                                          label: qsTr("Batch scripts"), run: () => team.openBatch()})
     readonly property bool available: !!chat && !!projectId && backend?.toolAccess === "full"
         && backend?.modelSettings?.maxAgents > 1 && backend?.modelSettings?.maxDepth > 0
@@ -168,6 +168,7 @@ ActionButton {
         property string expanded: ""
         property bool rejectedInput: false
         property bool batchMode: false
+        readonly property bool editingBatch: editing && batchMode
         property var review: ({})
         readonly property bool singleValid: /^[a-z0-9][a-z0-9_-]*$/.test(taskName.text)
             && taskName.length <= team.limits.nameLength
@@ -246,7 +247,11 @@ ActionButton {
         bottomPadding: Theme.dialogPadding
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
-        header: SheetHeading { glyph: "graph"; text: sheet.editing && sheet.batchMode ? team.batchCommand.label : team.command.label }
+        header: SheetHeading {
+            readonly property var action: sheet.editingBatch ? team.batchCommand : team.command
+            glyph: action.icon
+            text: action.label
+        }
         contentItem: FormScrollView {
             id: form
             ColumnLayout {
@@ -256,9 +261,10 @@ ActionButton {
                     objectName: "switchExpertMode"
                     Layout.maximumWidth: parent.width
                     visible: !team.batch.active && (!sheet.editing || !sheet.review.revision)
-                    text: sheet.editing && sheet.batchMode ? qsTr("New assignment") : team.batchCommand.label
-                    glyph: "graph"; quiet: true
-                    onClicked: sheet.edit(null, !(sheet.editing && sheet.batchMode))
+                    text: sheet.editingBatch ? qsTr("New assignment") : team.batchCommand.label
+                    glyph: sheet.editingBatch ? team.command.icon : team.batchCommand.icon
+                    quiet: true
+                    onClicked: sheet.edit(null, !sheet.editingBatch)
                 }
                 ColumnLayout {
                     visible: !sheet.editing

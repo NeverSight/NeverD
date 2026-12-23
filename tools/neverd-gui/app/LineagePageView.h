@@ -15,6 +15,7 @@
 #include <QJsonObject>
 #include <QStringList>
 #include <QWidget>
+#include <initializer_list>
 
 class QLabel;
 class QSpinBox;
@@ -28,7 +29,8 @@ class LineagePageView final : public QWidget {
   Q_OBJECT
 public:
   LineagePageView(LineageSession &Session, const QStringList &Headers,
-                  const QStringList &Keys, QWidget *Parent = nullptr);
+                  const QStringList &Keys, QWidget *Parent = nullptr,
+                  std::initializer_list<int> TextColumns = {});
   void setQuery(QJsonObject Query, const QString &SelectedID = {},
                 qint64 First = 0);
   qint64 offset() const { return Offset; }
@@ -61,6 +63,7 @@ private:
   quint64 Generation = 0;
   bool Pending = false;
   void page(qint64 First);
+  void updateArrows();
   void buttons();
   void updateTableMinimumHeight();
 };
