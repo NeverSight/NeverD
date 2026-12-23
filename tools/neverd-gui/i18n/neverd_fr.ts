@@ -4674,6 +4674,14 @@ Cible %1</translation>
         <translation>Déposez un fichier ici pour l'ouvrir</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Effacer l’historique</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>Vider la liste des fichiers récents ? Aucun fichier ne sera supprimé.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Choisir un fichier…</translation>
     </message>

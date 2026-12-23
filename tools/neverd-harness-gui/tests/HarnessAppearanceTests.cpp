@@ -5938,6 +5938,33 @@ private:
       QTRY_VERIFY(view->property("contentY").toReal() > 0);
       QCOMPARE(records->mapToScene(QPointF()), origin);
       QVERIFY(!records->property("checked").toBool());
+      auto *sheet = window->findChild<QObject *>("removeProjectDialog");
+      auto *cancel = visibleItem(rootItem, "cancelRemoveProject");
+      QVERIFY(sheet && cancel);
+      const auto checkHeading = [&](const char *glyph, const char *role) {
+        QCOMPARE(sheet->property("glyph").toString(),
+                 QString::fromLatin1(glyph));
+        QCOMPARE(sheet->property("ink").value<QColor>(),
+                 appearance.chromeColor(role, appearance.themeMode()));
+      };
+      checkHeading("list_remove", "IconList");
+      const auto cancelOrigin = cancel->mapToScene(QPointF());
+      QTest::mouseClick(
+          window, Qt::LeftButton, {},
+          records->mapToScene(records->boundingRect().center()).toPoint());
+      QTRY_VERIFY(records->property("checked").toBool());
+      checkHeading("trash", "IconError");
+      QVERIFY(waitForFrame(*window));
+      QCOMPARE(records->mapToScene(QPointF()), origin);
+      QCOMPARE(cancel->mapToScene(QPointF()), cancelOrigin);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!visibleItem(rootItem, "removeLocation"));
+      QVERIFY(QMetaObject::invokeMethod(
+          window, "confirmRemove", Q_ARG(QVariant, QStringLiteral("Reading")),
+          Q_ARG(QVariant, path), Q_ARG(QVariant, true)));
+      QTRY_VERIFY(visibleItem(rootItem, "removeLocation"));
+      QVERIFY(!records->property("checked").toBool());
+      checkHeading("list_remove", "IconList");
       QTest::keyClick(window, Qt::Key_Escape);
       QTRY_VERIFY(!visibleItem(rootItem, "removeLocation"));
       return;
@@ -6864,6 +6891,20 @@ private:
       QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier);
       QTRY_COMPARE(editor->property("text").toString(), "Journal draft");
       QCOMPARE(editor->property("cursorPosition").toInt(), 5);
+      auto *title = find("conversationTitle");
+      QVERIFY(title);
+      const auto titleMark = [title]() {
+        for (auto *part : title->parentItem()->childItems()) {
+          const auto name = part->property("name").toString();
+          if (part->isVisible() && !name.isEmpty())
+            return name;
+        }
+        return QString{};
+      };
+      // The tree already identifies the project. Only a pinned chat
+      // needs a mark of its own next to the title.
+      QVERIFY(window->property("projectsVisible").toBool());
+      QCOMPARE(titleMark(), QString{});
       QTest::keyClick(window, Qt::Key_B,
                       Qt::ControlModifier | Qt::ShiftModifier);
       QTRY_VERIFY(!window->property("projectsVisible").toBool());
@@ -6910,8 +6951,10 @@ private:
       QCOMPARE(workspace.activeId(), journal);
       QCOMPARE(workspace.draft(), "Journal draft");
       auto *button = find("switchConversation");
+      QCOMPARE(titleMark(), QString{});
       pin();
       QTRY_VERIFY(workspace.activeProject()["sessionPinned"].toBool());
+      QTRY_COMPARE(titleMark(), QStringLiteral("pin"));
       QVERIFY(editor->hasActiveFocus());
       QCOMPARE(workspace.draft(), "Journal draft");
       QVERIFY(button);
@@ -7101,8 +7144,8 @@ private:
       QTest::keyClick(window, Qt::Key_Escape);
       window->setProperty("menuObject", "");
       QVERIFY(QMetaObject::invokeMethod(menu, "open"));
-      QTRY_VERIFY(find("projectAction-close_small"));
-      checkInk("projectAction-close_small", "IconError");
+      QTRY_VERIFY(find("projectAction-list_remove"));
+      checkInk("projectAction-list_remove", "IconList");
       QTest::keyClick(window, Qt::Key_Escape);
       auto *sessions = window->findChild<QObject *>("sessionContextMenu");
       QVERIFY(sessions && QMetaObject::invokeMethod(sessions, "open"));

@@ -281,7 +281,7 @@ inline constexpr qreal kQuickStartDialogRowRadius = 5;
 /// The recent files.
 inline constexpr int kQuickStartDialogRecentRowHeight = 60;
 inline constexpr int kQuickStartDialogBadgeSize = 36;
-inline constexpr int kQuickStartDialogEmptyGlyphSize = 44;
+inline constexpr int kQuickStartDialogEmptyGlyphSize = 36;
 inline constexpr int kQuickStartDialogEmptyTextWidth = 300;
 inline constexpr int kQuickStartDialogDropGlyphSize = 40;
 inline constexpr int kQuickStartDialogDropInset = 14;

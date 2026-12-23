@@ -4674,6 +4674,14 @@ Target %1</translation>
         <translation>Drop a file here to open it</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Clear history</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>Clear the Recent files list? No files will be deleted.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Choose file…</translation>
     </message>

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.111"
+  version: "1.112"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep the same destination ink across the title bar and sidebar. Distinguish Dock from Restore and review every unsaved file."
+  changelog: "Separate list removal from deletion. Keep the confirmation targets still and the recent-files heading readable in narrow windows."
 ---
 # Qt UI Design
 
@@ -24,6 +24,13 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Compare Quick Start's recent menu and the Harness project menu. Can you
+distinguish removing one list entry from permanently deleting records with
+colour turned off? Toggle the choice without moving the pointer. Check the
+Cancel position, dismiss and reopen. Narrow Quick Start with a long translation
+and a missing file selected; try the same window with no history.
+Read the title with the project tree open and closed. No duplicate folder
+or empty icon slot; pin a conversation and check its mark and the switcher.
 Compare the Files and Side chat marks in the title bar with their sidebar
 counterparts. Keep utilities neutral. Distinguish a destructive command from
 a dismiss button by shape, even without colour.

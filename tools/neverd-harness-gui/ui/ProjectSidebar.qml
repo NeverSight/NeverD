@@ -346,6 +346,7 @@ Surface {
                         text: modelData.name
                         viewport: tree.contentItem
                         glyph: "folder_alert"
+                        glyphColor: Theme.error
                         dimmed: true
                         hint: modelData.directory + "\n" + modelData.issue
                         menuHint: qsTr("Project menu")

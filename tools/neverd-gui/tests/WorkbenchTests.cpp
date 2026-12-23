@@ -392,6 +392,23 @@ QPushButton *buttonNamed(QWidget *window, const QString &text) {
       return button;
   return nullptr;
 }
+/// Exercise a Quick Start menu action on the selected recent file.
+void withRecentMenu(QListWidget *list,
+                    const std::function<void(QMenu *)> &use) {
+  QTimer probe;
+  QObject::connect(&probe, &QTimer::timeout, &probe, [&] {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu)
+      return;
+    probe.stop();
+    use(menu);
+    menu->close();
+  });
+  probe.start(10);
+  emit list->customContextMenuRequested(
+      list->visualItemRect(list->currentItem()).center());
+}
+
 /// Accepts every "Load a new file" dialog with its defaults while it lives,
 /// as pressing Enter does.
 /// Shows \p code's context menu at its cursor and hands it to \p use, which
@@ -15913,6 +15930,110 @@ private slots:
     QCOMPARE(dialog.file(), elf);
   }
 
+  void quickStartRemovesAHistoryEntryNotAFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath(QStringLiteral("notes.bin"));
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    QSettings().setValue(settings::RecentFiles, QStringList{path});
+    const auto restore = qScopeGuard([] {
+      QSettings().remove(settings::RecentFiles);
+      QSettings().remove(settings::QuickStartSize);
+    });
+    QuickStartDialog start(noFile);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    QVERIFY(list && list->currentItem());
+    withRecentMenu(list, [](QMenu *menu) {
+      for (auto *action : menu->actions()) {
+        if (action->text() != QStringLiteral("&Remove from list"))
+          continue;
+        QVERIFY(!action->icon().isNull());
+        QCOMPARE(action->icon().cacheKey(), icon("list_remove").cacheKey());
+        QVERIFY(action->isShortcutVisibleInContextMenu());
+        QCOMPARE(action->shortcut(), QKeySequence(QKeySequence::Delete));
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                          menu->actionGeometry(action).center());
+        return;
+      }
+      QFAIL("No Remove from list action");
+    });
+    QCOMPARE(list->count(), 0);
+    QVERIFY(QFile::exists(path));
+  }
+
+  void quickStartClearsOnlyHistoryAfterConfirmation() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("notes.bin"));
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    const QStringList files{path, dir.filePath(QStringLiteral("missing"))};
+    const QVariantMap opened{{path, QDateTime::currentDateTime()}};
+    QSettings store;
+    store.setValue(settings::RecentFiles, files);
+    store.setValue(settings::RecentOpened, opened);
+    const auto restore = qScopeGuard([&] {
+      store.remove(settings::RecentFiles);
+      store.remove(settings::RecentOpened);
+      store.remove(settings::QuickStartSize);
+    });
+    QuickStartDialog start(noFile);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    auto *count = start.findChild<QLabel *>("quickStartCount");
+    auto *pick = start.findChild<QToolButton *>("quickStartChooseFile");
+    auto *newFile = buttonNamed(&start, QStringLiteral("&New"));
+    auto *previous = buttonNamed(&start, QStringLiteral("&Previous"));
+    QVERIFY(list && count && pick && newFile && previous);
+    list->setCurrentRow(1);
+    QTRY_VERIFY(pick->isVisible());
+
+    for (bool confirm : {false, true}) {
+      withRecentMenu(list, [pick](QMenu *menu) {
+        QCOMPARE(menu->actions().first()->icon().cacheKey(),
+                 pick->icon().cacheKey());
+        for (auto *action : menu->actions()) {
+          if (action->text() == QStringLiteral("Clear history")) {
+            QCOMPARE(action->icon().cacheKey(),
+                     rowIcon("output_clear").cacheKey());
+            QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                              menu->actionGeometry(action).center());
+            return;
+          }
+        }
+        QFAIL("No Clear history action");
+      });
+      auto *box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(box);
+      QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+      if (!confirm) {
+        QTest::keyClick(box, Qt::Key_Escape);
+        QCOMPARE(list->currentRow(), 1);
+        QCOMPARE(list->count(), files.size());
+        QCOMPARE(store.value(settings::RecentFiles).toStringList(), files);
+        QCOMPARE(store.value(settings::RecentOpened).toMap(), opened);
+      } else {
+        QAbstractButton *clear = nullptr;
+        for (auto *button : box->buttons())
+          if (box->buttonRole(button) == QMessageBox::AcceptRole)
+            clear = button;
+        QVERIFY(clear);
+        clear->click();
+      }
+    }
+    QCOMPARE(list->count(), 0);
+    QVERIFY(count->text().isEmpty());
+    QVERIFY(!pick->isVisible());
+    QVERIFY(!previous->isEnabled());
+    QVERIFY(newFile->isDefault());
+    QVERIFY(!store.contains(settings::RecentFiles));
+    QVERIFY(!store.contains(settings::RecentOpened));
+    QVERIFY(QFile::exists(path));
+  }
+
   void quickStartOffersAChoiceForMissingFiles() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -15946,10 +16067,20 @@ private slots:
     QTRY_VERIFY(pickFile->isVisible());
     QCOMPARE(list->geometry(), geometry);
     QVERIFY(!pickFile->accessibleName().isEmpty());
+    QCOMPARE(pickFile->icon().cacheKey(), rowIcon("open").cacheKey());
     QVERIFY(list->currentItem()
                 ->data(Qt::AccessibleDescriptionRole)
                 .toString()
                 .contains(QDir::toNativeSeparators(path)));
+
+    // Leave room for the heading even when the translated command is long.
+    const auto label = pickFile->text();
+    pickFile->setText(label.repeated(5));
+    start.resize(720, start.height());
+    QTRY_COMPARE(pickFile->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QCOMPARE(pickFile->accessibleName(), label);
+    start.resize(1500, start.height());
+    QTRY_COMPARE(pickFile->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
 
     // Cancelling the picker leaves both the history and the selection alone.
     QTest::keyClick(list, Qt::Key_Return);

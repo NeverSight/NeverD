@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPushButton>
@@ -521,6 +522,35 @@ public:
   }
 };
 
+// Yield the optional caption before wrapping the heading. The picker keeps
+// its layout slot while hidden, so selecting a missing file never moves a row.
+class RecentHeader final : public QWidget {
+public:
+  using QWidget::QWidget;
+  QLabel *heading = new QLabel(this);
+  QLabel *count = new QLabel(this);
+  QToolButton *pick = new QToolButton(this);
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    if (pick->toolButtonStyle() == Qt::ToolButtonTextBesideIcon)
+      labelledWidth_ = pick->sizeHint().width();
+    const int labels =
+        heading->fontMetrics().horizontalAdvance(heading->text()) +
+        count->sizeHint().width();
+    const int available = width() - layout()->contentsMargins().left() -
+                          layout()->contentsMargins().right() -
+                          2 * layout()->spacing();
+    pick->setToolButtonStyle(labels + labelledWidth_ <= available
+                                 ? Qt::ToolButtonTextBesideIcon
+                                 : Qt::ToolButtonIconOnly);
+    QWidget::resizeEvent(event);
+  }
+
+private:
+  int labelledWidth_ = 0;
+};
+
 /// The recent files, with a word of what belongs there while it is empty.
 /// Delete forgets the selected file.
 class RecentList final : public QListWidget {
@@ -545,35 +575,40 @@ protected:
     QPainter painter(viewport());
     painter.setRenderHint(QPainter::Antialiasing);
     const QRect area = viewport()->rect();
-    int top = area.center().y() - 64;
-    painter.drawPixmap(
-        area.center().x() -
-            ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize / 2,
-        top,
-        glyph(QStringLiteral("start_previous"),
-              ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize,
-              chrome("IconFile"), devicePixelRatioF()));
-    top += ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize + 16;
-    const QFont heading = sized(font(), EmptyPixels, QFont::DemiBold);
-    painter.setFont(heading);
-    painter.setPen(chrome("QuickStartTitle"));
-    painter.drawText(
-        QRect(area.left(), top, area.width(), QFontMetrics(heading).height()),
-        Qt::AlignCenter,
-        QCoreApplication::translate("neverd::gui::QuickStartDialog",
-                                    "No recent files"));
-    top += QFontMetrics(heading).height() + 6;
-    painter.setFont(sized(font(), BodyPixels));
-    painter.setPen(chrome("QuickStartSecondaryText"));
+    const int size =
+        ::neverd::limits::gui_config::kQuickStartDialogEmptyGlyphSize;
     const int width =
         std::min(area.width(),
                  ::neverd::limits::gui_config::kQuickStartDialogEmptyTextWidth);
-    painter.drawText(
-        QRect(area.center().x() - width / 2, top, width, area.height() - top),
-        Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap,
+    const QFont heading = sized(font(), EmptyPixels, QFont::DemiBold);
+    const QFont body = sized(font(), BodyPixels);
+    const QString title = QCoreApplication::translate(
+        "neverd::gui::QuickStartDialog", "No recent files");
+    const QString detail =
         QCoreApplication::translate("neverd::gui::QuickStartDialog",
                                     "The files you open appear here. Choose "
-                                    "New, or drop a file on this window."));
+                                    "New, or drop a file on this window.");
+    // Center the whole stack, including every wrapped line of the translation.
+    constexpr int flags = Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap;
+    const QRect measure(0, 0, width, area.height());
+    const int titleHeight =
+        QFontMetrics(heading).boundingRect(measure, flags, title).height();
+    const int bodyHeight =
+        QFontMetrics(body).boundingRect(measure, flags, detail).height();
+    const int height = size + 12 + titleHeight + 6 + bodyHeight;
+    const int left = (area.width() - width) / 2;
+    int top = std::max(0, (area.height() - height) / 2);
+    painter.drawPixmap((area.width() - size) / 2, top,
+                       glyph(QStringLiteral("start_previous"), size,
+                             chrome("IconFile"), devicePixelRatioF()));
+    top += size + 12;
+    painter.setFont(heading);
+    painter.setPen(chrome("QuickStartTitle"));
+    painter.drawText(QRect(left, top, width, titleHeight), flags, title);
+    top += titleHeight + 6;
+    painter.setFont(body);
+    painter.setPen(chrome("QuickStartSecondaryText"));
+    painter.drawText(QRect(left, top, width, bodyHeight), flags, detail);
   }
 };
 
@@ -723,24 +758,29 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   auto *filesLayout = new QVBoxLayout(files);
   filesLayout->setContentsMargins(20, 28, 20, 20);
   filesLayout->setSpacing(8);
-  auto *header = new QHBoxLayout;
+  auto *bar = new RecentHeader(files);
+  auto *header = new QHBoxLayout(bar);
   header->setContentsMargins(isRightToLeft() ? 0 : 12, 0,
                              isRightToLeft() ? 12 : 0, 0);
   header->setSpacing(8);
-  auto *heading = new QLabel(tr("Recent files"), files);
+  auto *heading = bar->heading;
+  heading->setText(tr("Recent files"));
   heading->setObjectName(QStringLiteral("quickStartSection"));
   heading->setFont(sized(heading->font(), SectionPixels, QFont::DemiBold));
   heading->setWordWrap(true);
-  auto *count = new QLabel(files);
+  auto *count = bar->count;
   count->setObjectName(QStringLiteral("quickStartCount"));
   count->setProperty("statusLine", true);
   count->setFont(sized(count->font(), BodyPixels));
-  auto *pick = new QToolButton(files);
+  auto *pick = bar->pick;
   pick->setObjectName(QStringLiteral("quickStartChooseFile"));
   pick->setText(tr("Choose file…"));
   pick->setAccessibleName(pick->text());
   pick->setToolTip(pick->text());
-  pick->setIcon(icon(QStringLiteral("open")));
+  pick->setIcon(rowIcon(QStringLiteral("open")));
+  constexpr int glyphSide =
+      ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+  pick->setIconSize(QSize(glyphSide, glyphSide));
   pick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   pick->setAutoRaise(true);
   pick->setFocusPolicy(Qt::StrongFocus);
@@ -752,7 +792,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   header->addWidget(count);
   header->addStretch();
   header->addWidget(pick);
-  filesLayout->addLayout(header);
+  filesLayout->addWidget(bar);
   auto *recentList = new RecentList(files);
   recentList->forget = [this] { removeSelected(); };
   recent_ = recentList;
@@ -917,6 +957,37 @@ void QuickStartDialog::removeSelected() {
   delete recent_->takeItem(recent_->row(item));
 }
 
+void QuickStartDialog::clearHistory() {
+  const auto title = tr("Clear history");
+  auto *box = new QMessageBox(
+      QMessageBox::NoIcon, title,
+      tr("Clear the Recent files list? No files will be deleted."),
+      QMessageBox::Cancel, this,
+      Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint |
+          Qt::WindowCloseButtonHint);
+  box->setAttribute(Qt::WA_DeleteOnClose);
+  // The workbench draws its own title even on macOS, where QMessageBox
+  // ignores the title of a native alert.
+  box->QWidget::setWindowTitle(title);
+  box->setWindowIcon(rowIcon(QStringLiteral("output_clear")));
+  auto *clear = box->addButton(title, QMessageBox::AcceptRole);
+  box->setDefaultButton(QMessageBox::Cancel);
+  box->setEscapeButton(QMessageBox::Cancel);
+  connect(box, &QMessageBox::buttonClicked, this,
+          [this, clear](QAbstractButton *button) {
+            if (button != clear)
+              return;
+            QSettings store;
+            store.remove(settings::RecentFiles);
+            store.remove(settings::RecentOpened);
+            // Share the single-entry rowsRemoved path. modelReset also fires
+            // when the list is destroyed, after the sidebar is gone.
+            recent_->model()->removeRows(0, recent_->count());
+          });
+  box->setWindowModality(Qt::WindowModal);
+  box->show();
+}
+
 void QuickStartDialog::showRecentMenu(const QPoint &position) {
   QListWidgetItem *item = recent_->itemAt(position);
   if (!item)
@@ -924,19 +995,23 @@ void QuickStartDialog::showRecentMenu(const QPoint &position) {
   recent_->setCurrentItem(item);
   QMenu menu(this);
   if (item->data(MissingRole).toBool())
-    menu.addAction(icon(QStringLiteral("open")), tr("Choose file…"), this,
+    menu.addAction(rowIcon(QStringLiteral("open")), tr("Choose file…"), this,
                    &QuickStartDialog::chooseNew);
   else
-    menu.addAction(icon(QStringLiteral("open")), tr("&Load"), this,
+    menu.addAction(rowIcon(QStringLiteral("open")), tr("&Load"), this,
                    &QuickStartDialog::loadSelected);
   menu.addAction(icon(QStringLiteral("copy")), tr("&Copy path"), this, [item] {
     QApplication::clipboard()->setText(
         QDir::toNativeSeparators(item->data(PathRole).toString()));
   });
   menu.addSeparator();
-  menu.addAction(icon(QStringLiteral("function_delete")),
-                 tr("&Remove from list"), this,
-                 &QuickStartDialog::removeSelected);
+  auto *remove = menu.addAction(icon(QStringLiteral("list_remove")),
+                                tr("&Remove from list"), this,
+                                &QuickStartDialog::removeSelected);
+  remove->setShortcut(QKeySequence::Delete);
+  remove->setShortcutVisibleInContextMenu(true);
+  menu.addAction(rowIcon(QStringLiteral("output_clear")), tr("Clear history"),
+                 this, &QuickStartDialog::clearHistory);
   menu.exec(recent_->viewport()->mapToGlobal(position));
 }
 

@@ -279,8 +279,6 @@ NEVERD_CHROME_COLOR(ButtonPrimaryDisabledBorder, "#00000000", "#00000000",
 NEVERD_CHROME_COLOR(RecentBadgeMach, "#306A4D", "#91C99C", "#005F15", "#9FE7A0")
 NEVERD_CHROME_COLOR(RecentBadgeProject, "#755605", "#E1B467", "#6D5000",
                     "#F8D375")
-NEVERD_CHROME_COLOR(RecentBadgeMissing, "#82501C", "#E9BC76", "#6D5000",
-                    "#F8D375")
 // Quick start: the side pane, action rows and line glyphs, shortcut hints,
 // and the recent file the list selected.
 NEVERD_CHROME_COLOR(QuickStartSide, "#F3F3F3", "#252526", "#FFFFFF", "#000000")

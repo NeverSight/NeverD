@@ -4668,6 +4668,14 @@ Target %1</source>
         <translation>여기에 파일을 놓으면 열립니다</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>기록 지우기</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>최근 파일 목록을 지울까요? 파일 자체는 삭제되지 않습니다.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>파일 선택…</translation>
     </message>

@@ -45,6 +45,8 @@ Der Build benötigt C++20, CMake 3.24+, Qt 6.12+ (Core, Gui, Widgets, Network, S
 
 Im **Schnellstart** steht das Format im Dateisymbol. Außer bei Projekten erkennt NeverD das Format am Dateikopf. Ist es unbekannt, erscheint `BIN`. Im Menü **Datei** und im Dateiauswahldialog richtet sich das Symbol nur nach der Dateiendung.
 
+Klicken Sie mit der rechten Maustaste auf einen der zuletzt geöffneten Einträge und wählen Sie **Verlauf leeren**. Nach der Bestätigung werden nur die Pfade und die Zeitpunkte des letzten Öffnens aus der Liste entfernt, nicht die Dateien selbst.
+
 **Mitgelieferte Signaturen beim Öffnen automatisch anwenden** ist unter **Optionen → Allgemein** standardmäßig ausgeschaltet. Nach dem Einschalten wird nur `signature/` neben der Programmdatei durchsucht. Ladefehler verhindern das Öffnen nicht. Manuelles Laden bleibt möglich.
 
 **Datei → Datei laden → Mitgelieferte Signaturen anwenden** wendet denselben Ordner `signature/` sofort auf die geöffnete Datei an, ohne ein Verzeichnis auszuwählen. Das Kontextmenü des Funktionsfensters bietet den Befehl ebenfalls an, auf einer Zeile oder unterhalb der Zeilen.

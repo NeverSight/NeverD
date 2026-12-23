@@ -114,11 +114,11 @@ QtObject {
         case "float": return workbenchInk
         case "check":
         case "refresh":
+        case "list_remove":
         case "sync": return resultInk
         case "archive":
         case "bookmark": return draftInk
         case "stop":
-        case "close_small":
         case "trash": return error
         default: return isFolderGlyph(glyph) ? folderInk : secondary
         }

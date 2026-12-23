@@ -2501,6 +2501,8 @@ private slots:
 #define NEVERD_RECENT_BINARY(Label, Badge) NEVERD_RECENT_FORMAT(, Label, Badge)
 #define NEVERD_RECENT_MISSING(Label, Badge) NEVERD_RECENT_FORMAT(, Label, Badge)
 #include "RecentFormats.def"
+    // A missing path is not a saved project (amber).
+    QCOMPARE(roles.value(QStringLiteral("?")), QStringLiteral("IconError"));
     for (auto mode : {Theme::Mode::Light, Theme::Mode::Dark}) {
       theme.setMode(mode);
       const auto selected = theme.chrome("QuickStartSelection");

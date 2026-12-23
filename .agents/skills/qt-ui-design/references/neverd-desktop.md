@@ -194,8 +194,9 @@ Build refinement through proportion, alignment, typography, and coherent states.
   Use semantic roles in `ChromeColors.def`, including light and dark values;
   treat the current palette as a reference, not a reason to recolor other views.
 - Identify file formats with labels and shapes. ELF, BIN, and other formats
-  do not need separate brightly colored tiles. Missing files retain a disabled
-  treatment so the same accent does not imply availability.
+  do not need separate brightly colored tiles. A missing file is still
+  actionable. Soften the name, not the status, and keep a replacement
+  picker within reach of the selection.
 - Distinguish selection, hover, press, and keyboard focus. Use a restrained row
   fill for the default action or selected file. A thin, visible neutral keyboard
   focus outline is appropriate; a persistent bright blue frame is too dominant
@@ -637,6 +638,17 @@ against its actual paper on normal, hovered and selected rows. In high
 contrast keep the paper clear and use the selection text on a selected row.
 Keep New, Go and Previous in their action colors. A quiet change of fill
 indicates what Enter will do, independently of the keyboard focus frame.
+Keep the heading with its count. On a narrow window let Choose file give up
+its caption first. Use the same soft gold open folder (`open`,
+`RowIconFolder`) here and in the menu. Reserve the muted rose of `IconError`
+for the question mark and Missing text, not the whole row. Keep amber for
+project badges. High contrast selection keeps its reversed foreground.
+Keep the accessible name and tooltip. Reserve the slot when the file exists.
+Restore the caption on widening. Keep Clear history in the context menu,
+separate from Delete for one entry. Test both Escape and confirmation with
+one missing and one present file. Never remove either file. With no
+history, center the clock and both wrapped labels as a group, measuring the
+actual translation. Compare a short Chinese hint to a long German one.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
 selected row. Match the neutral list gray between a menu hover and the
@@ -1535,7 +1547,9 @@ replacement and deletion with Cancel as the default.
   offer **Choose file…** only for that selection. Reserve its header space so
   the list stays put. Count history entries, not files found on disk. Check
   Return, picker cancellation, a path restored since startup and deleting
-  the last entry: **New** must take over as the default.
+  the last entry: **New** must take over as the default. Close the dialog
+  after cancel and after clearing. Refresh via rowsRemoved for both one
+  and all entries: QListWidget also resets its model during destruction.
 - At minimum height, shrink the space around the logo before the action
   rows touch the startup checkbox. Mirror the badge, key cap, separator
   and text slots in RTL; keep paths readable left to right.
@@ -1852,8 +1866,19 @@ a different hue for each position and a gray row of unrelated commands.
   In side chat, keep Rename and New visible; inline Export can be quiet
   while Export in a menu retains the file action ink. In Git, pick out
   the branch and remote; a history clock is not an unsent draft. Leave
-  disclosure, overflow and ordinary Close neutral. Removing a project
-  and dismissing a tab are different actions even with the same glyph.
+  disclosure, overflow and ordinary Close neutral.
+- Removing an entry is not deleting a file. Use the same 16 px teal list
+  and circled minus (`list_remove`) in Quick Start and on both available and
+  unavailable Harness projects. Keep the shortcut in the menu on the platform
+  that owns it. An unavailable project gets the same muted rose as a
+  missing recent file, not a disabled glyph. Only its name recedes. Reopening it uses navigation
+  blue, unlike the neutral Refresh on an open file list.
+- In the project confirmation put the path by the name, not between the
+  explanation and the check box. When deletion is chosen, change the list
+  mark to the rose bin used for deleting a conversation. Reserve the taller
+  explanation and wider translated command so neither the check box nor
+  Cancel moves. Dismiss and reopen: simple removal is the default again.
+  In high contrast check the two silhouettes without relying on their ink.
 - The Harness title bar has two wayfinding marks: Files in the folder
   row ink and Side chat in the conversation row ink. Echo these quieter
   marks in the file tree, editor return button and conversation picker.
@@ -3261,9 +3286,13 @@ dense tool window; a window that holds a conversation takes these instead
   prose, code and both edges of the main input. Use 16 px corners for the
   composer and sent questions, 20 for the larger inline editor. The two
   inputs are flat, not cards with a second dark edge below the border.
-- Keep the project name quieter than the conversation in the title. The
-  slash sits between independent plain-text labels so mixed scripts don't
-  move it to the far end. Drop the prefix before shortening the chat.
+- In the Harness caption the text path is the location, not a second
+  Open folder action. Keep ordinary titles free of a leading folder and
+  remove its spacing from the width calculation, with either sidebar
+  state. Only a pinned conversation earns a leading mark when it fits.
+  Keep the project name quieter than the conversation. The slash sits
+  between independent plain-text labels so mixed scripts don't move it
+  to the far end. Drop the prefix before shortening the chat.
   Inset leaf highlights, not the project row. Treat a row's icon and title
   as one hit target; the chevron still folds. Scroll the last draft or
   running glyph out past Settings at 1× and 2× in software rendering.

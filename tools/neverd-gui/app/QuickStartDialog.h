@@ -47,6 +47,7 @@ private:
   void chooseNew();
   void loadSelected();
   void removeSelected();
+  void clearHistory();
   void showRecentMenu(const QPoint &position);
   void fillRecent();
 

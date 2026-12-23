@@ -258,12 +258,14 @@ start checks for a project or a known file header. The icons next to paths
 in the **File** menu and the file picker are hints based on the filename
 extension, not format checks. Long names in Quick start retain both ends;
 hovering shows the full path and time. The count beside **Recent files**
-includes missing entries. Select a
-file marked **Missing** to reveal **Choose file…**. Activating a path that
+includes missing entries. Select a file marked **Missing** to reveal
+**Choose file…** (an open folder when space is tight). Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or
-**Remove from list** forgets a path without deleting the file. After the last
-removal, **New** is the default. A file dragged over the dialog shows that a
+**Remove from list** forgets a path without deleting the file. Right-click
+an entry and choose **Clear history** to remove all recent paths and opening
+times after confirmation. Cancel is the default. No files are deleted.
+When the list is empty, **New** is the default. A file dragged over the dialog shows that a
 drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
 workbench, restoring the existing Quick Start window if one is already open.

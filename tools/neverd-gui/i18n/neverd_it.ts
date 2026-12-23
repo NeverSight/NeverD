@@ -4674,6 +4674,14 @@ Destinazione %1</translation>
         <translation>Trascina qui un file per aprirlo</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Cancella cronologia</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>Svuotare l’elenco dei file recenti? Nessun file verrà eliminato.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Scegli file…</translation>
     </message>

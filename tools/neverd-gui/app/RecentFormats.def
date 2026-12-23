@@ -31,7 +31,7 @@
 
 NEVERD_RECENT_DATABASE("NDDB", RecentBadgeProject)
 NEVERD_RECENT_BINARY("BIN", IconLibrary)
-NEVERD_RECENT_MISSING("?", RecentBadgeMissing)
+NEVERD_RECENT_MISSING("?", IconError)
 
 NEVERD_RECENT_FORMAT("\x7F"
                      "ELF",

@@ -86,7 +86,7 @@ Item {
                 name: row.glyph
                 layer.enabled: row.clipped
                 color: row.selected && Theme.highContrast ? Theme.rowSelectedText
-                     : row.dimmed ? Theme.quiet : row.glyphColor
+                     : row.glyphColor
             }
             Accessible.name: row.text
             // What the tool tip says, for a reader that cannot hover: where
