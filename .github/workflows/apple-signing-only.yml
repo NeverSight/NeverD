@@ -1,4 +1,4 @@
-name: Apple signing only - Intel runner smoke
+name: Apple Signing Demo - Hello World (manual only)
 
 on:
   workflow_dispatch:
