@@ -31,6 +31,10 @@ namespace neverd {
 struct RelocatedAddressOperand;
 struct RelocatedScalarOperand;
 
+/// Re-emit an already validated ENCLS with Linux exception-table
+/// completion. InvalidVA means both outcomes share the next instruction.
+void liftX86LinuxEncls(LiftStateBase &S, uint16_t Word, va_t FaultTarget);
+
 class X86Lifter {
 public:
   explicit X86Lifter(Arch TargetArch);

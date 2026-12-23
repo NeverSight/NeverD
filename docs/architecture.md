@@ -20068,6 +20068,16 @@ using the service arity. The assembly bridge's unconditional shadow-space
 copies do not prove extra arguments. A PRM handler instead requires both
 handler-record loads and the context setup. Neither proof applies to the
 mixed-mode thunk. The flag checker consumes the service name as text.
+
+For a linked `__efi64_thunk(u32, ...)` call, require the 32-bit service load
+from the mixed-mode table reached through the native `efi.runtime` pointer.
+Only the service is fixed. The final padding-array pointer is native width,
+even when it shares a register with another service's 32-bit payload.
+The three stack copies in the assembly do not define three C arguments.
+For a DS/ES spill across the thunk, keep the store, reload and segment writes.
+A caller-clobbered upper half is padding only for a private, non-overlapping
+slot whose reload consumers need just the 16-bit selector.
+
 For driver callbacks, use the linked private record or the registration
 prototype to establish a BTF root. Follow full-pointer loads only when
 all incoming paths agree; never fold a mutable dispatch slot to its
@@ -20186,7 +20196,8 @@ claimed that stack slot. Stack argument joins start at the proven register
 prefix, even if a wide argument leaves ECX unused. After a loop, equal
 pushes on two arms can establish their shared ESP base relative to the
 call, never an absolute frame offset. A PUSHF joining computed and
-call-clobbered flags selects the respective bit at that read only. Arithmetic
+machine-held flags selects the respective bit at that read only. A v0
+entry self-copy is incoming machine state, as is a call-clobbered bit. Arithmetic
 and branches do not gain a value from that status observation.
 Without a callee summary, distinguish an explicit reload from the entry
 self-copy. A pushed input needs a complete register setup and a store
@@ -20437,6 +20448,14 @@ Implicit DS accesses and all enclave checks remain inside the instruction;
 address/segment/REX overrides do not change the operands. Native outputs use
 no stack scratch. Return inference accepts the validated primary completion,
 while strict scalar emulation refuses the environment-dependent operation.
+
+For Linux `EX_TYPE_FAULT_SGX`, require a unique, current exception record and
+a lifted ENCLS. The handler can resume at the next instruction, or skip just
+the wrapper's success-only XOR of EAX. Keep that instruction on the success
+edge. Both source backends emit a new field-relative `__ex_table` record.
+The auxiliary flag pair distinguishes the handler from normal completion
+without guessing from AX: the handler supplies the tagged trap number, while
+a status-returning leaf can itself complete with a nonzero result.
 ENCLU's entry, exit, resume and asynchronous continuation remain outside this
 bounded returning ABI. The separate native SGX profile described below binds
 the original executable instruction and native enclave environment.

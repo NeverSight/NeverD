@@ -45,7 +45,7 @@ struct X86LinuxJumpLabel {
   bool Taken;
 };
 
-/// A field-relative fixup writing either an immediate or the trap number.
+/// A field-relative fixup with a known register result.
 /// The lifter verifies the instruction and the success path before use.
 struct X86LinuxRegisterFixup {
   va_t Site;
@@ -53,7 +53,7 @@ struct X86LinuxRegisterFixup {
   va_t Fixup;
   unsigned Register;
   int16_t Value;
-  bool TrapNumber;
+  enum class Kind : uint8_t { Immediate, TrapNumber, Sgx } Handler;
 };
 
 struct X86LinuxPatchSites {

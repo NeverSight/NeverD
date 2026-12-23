@@ -36,6 +36,7 @@ std::string renderAsm(const X86SgxAsm &P,
   for (const char C : P.Text)
     Text += C == '%'    ? "%%"
             : C == '$'  ? "%"
+            : C == '"'  ? "\\\""
             : C == '\n' ? "\\n"
             : C == '\t' ? "\\t"
                         : std::string(1, C);
@@ -132,7 +133,7 @@ std::string dispatch(const X86SgxAsm &P,
   } else
     Fallback = renderAsm(P, Outputs, Arguments);
   // NeverC's native API is x64-only. i386 always uses the owned assembly.
-  if (P.WordBytes != 8)
+  if (P.LinuxFixup || P.WordBytes != 8)
     return Fallback;
   return "NEVERD_X86_SGX(({ " + native(P, Outputs, Arguments, Compact) +
          "}), ({ " + Fallback + "})); ";
@@ -228,15 +229,19 @@ renderX86SgxCall(Arch A, const llvm::CallInst &Call, const std::string &Result,
   if (!Asm)
     return {};
   const auto Mnemonic = llvm::StringRef(Asm->getAsmString()).split('\n').first;
-  const auto Id = Mnemonic == "encls"   ? Intrinsic::X86Encls
-                  : Mnemonic == "enclv" ? Intrinsic::X86Enclv
-                                        : Intrinsic::None;
+  const auto Id = Mnemonic == "661: encls" ? Intrinsic::X86LinuxEncls
+                  : Mnemonic == "encls"    ? Intrinsic::X86Encls
+                  : Mnemonic == "enclv"    ? Intrinsic::X86Enclv
+                                           : Intrinsic::None;
   if (Id == Intrinsic::None)
     return {};
   const auto P = x86SgxAsm(Id, A);
   const auto *R = llvm::dyn_cast<llvm::StructType>(Call.getType());
   bool Valid =
-      P && Asm->getAsmString() == P->Text &&
+      P &&
+      (!P->LinuxFixup ||
+       (Call.cannotDuplicate() && Call.hasFnAttr(llvm::Attribute::NoMerge))) &&
+      Asm->getAsmString() == P->Text &&
       Asm->getConstraintString() == P->Constraints && Asm->hasSideEffects() &&
       !Asm->isAlignStack() && !Asm->canThrow() &&
       Asm->getDialect() == llvm::InlineAsm::AD_ATT &&

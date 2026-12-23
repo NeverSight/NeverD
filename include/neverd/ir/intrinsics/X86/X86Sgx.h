@@ -20,8 +20,13 @@
 namespace neverd {
 
 constexpr bool isX86SgxIntrinsic(Intrinsic Id) {
-  return Id == Intrinsic::X86Encls || Id == Intrinsic::X86Enclv;
+  return Id == Intrinsic::X86Encls || Id == Intrinsic::X86Enclv ||
+         Id == Intrinsic::X86LinuxEncls;
 }
+
+// A pair of SETcc results cannot produce this value. AX alone cannot
+// distinguish a fixup from a normally completed leaf.
+inline constexpr uint16_t X86SgxFaultFlags = 0xffff;
 
 // Intel SDM Vol. 3D, ENCLS leaf functions. These leaves leave arithmetic
 // flags unchanged; every other defined supervisor/VMM leaf clears PF/AF/SF/OF.

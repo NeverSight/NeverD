@@ -7105,6 +7105,19 @@ TEST(X86LinuxKernelSource, BalancedPopsBeforeSplitPushesHaveACommonBase) {
   });
 }
 
+TEST(X86LinuxKernelSource, PushfJoinsComputedAndIncomingAuxiliaryCarry) {
+  // TEST leaves AF unspecified on one edge. ADD defines it on the other.
+  // The PUSHF image must select just that bit, not discard ADD's carry.
+  for (Arch A : {Arch::X86, Arch::X64}) {
+    auto I = image(A, BinaryFormat::ELF,
+                   {0x85, 0xc0, 0x74, 3, 0x83, 0xc0, 1, 0x9c, 0x58, 0xc3});
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+      EXPECT_TRUE(Text.contains("__readeflags")) << Text.str();
+      EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, PushfJoinsComputedFlagsWithNativeCallState) {
   // test eax,eax; jz save; call change; save: pushfd; pop eax; ret.
   auto I = image(Arch::X86, BinaryFormat::ELF,
@@ -8593,6 +8606,51 @@ TEST(X86LinuxKernelSource, XstateFaultSkipsSuccessAndRetainsTheWarn) {
     }
 }
 
+TEST(X86LinuxKernelSource, EnclsFaultKeepsStatusAndWarningContinuation) {
+  // __encls_N skips the success-only XOR. __encls_ret_N instead returns
+  // the leaf status on success, sharing the resume PC with the handler.
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool Clear : {true, false}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(Clear);
+      std::vector<uint8_t> Code = {
+          0xb8, uint8_t(Clear ? 6 : 3), 0, 0, 0, 0x31, 0xdb, 0x31, 0xc9, 0x31,
+          0xd2};
+      const auto Site = Entry + Code.size();
+      Code.insert(Code.end(), {0x0f, 0x01, 0xcf});
+      if (Clear)
+        Code.insert(Code.end(), {0x31, 0xc0});
+      const auto Resume = Entry + Code.size();
+      Code.insert(Code.end(), {0x85, 0xc0, 0x74, 2, 0x0f, 0x0b, 0xc3});
+      auto I = linkedSiteImage(A, std::move(Code), "__bug_table", 12);
+      bugRecord(I, 0, Resume + 4, true, 0x903);
+      stateFixup(I, Site, Resume, 18);
+      readX86LinuxPatchSites(I);
+      checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef Text) {
+        EXPECT_EQ(countSites(F, Intrinsic::X86LinuxWarn), 1u);
+        EXPECT_TRUE(Text.contains("__bug_table")) << Text.str();
+        EXPECT_EQ(countSites(F, Intrinsic::X86LinuxEncls), 1u);
+        EXPECT_TRUE(Text.contains("661: encls"));
+        EXPECT_TRUE(Text.contains("__ex_table"));
+        EXPECT_TRUE(Text.contains(".long 18"));
+        EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+      });
+      auto NoFixup = [](const MedFunc &, llvm::StringRef Text) {
+        EXPECT_FALSE(Text.contains("__ex_table")) << Text.str();
+      };
+      for (uint32_t Other : {15u, 0x1012u}) {
+        stateFixup(I, Site, Resume, Other);
+        readX86LinuxPatchSites(I);
+        checkKernelProjection(I, NoFixup);
+      }
+      stateFixup(I, Site, Resume, 18);
+      readX86LinuxPatchSites(I);
+      I.BytePatchRanges.emplace_back(Clear ? Resume - 1 : ExceptionTable + 8,
+                                     1);
+      checkKernelProjection(I, NoFixup);
+    }
+}
+
 TEST(X86LinuxKernelSource, MceSafeRestoreReturnsTrapNumberNotFixedError) {
   // XSTATE_OP(XRSTOR[S]): AX is both the mask low word and the result.
   // The failure edge must skip XOR; FPU_RESTORE is a different handler.
@@ -8614,7 +8672,8 @@ TEST(X86LinuxKernelSource, MceSafeRestoreReturnsTrapNumberNotFixedError) {
       readX86LinuxPatchSites(I);
       ASSERT_TRUE(I.X86LinuxSites);
       ASSERT_EQ(I.X86LinuxSites->RegisterFixups.size(), 1u);
-      EXPECT_TRUE(I.X86LinuxSites->RegisterFixups.front().TrapNumber);
+      EXPECT_EQ(I.X86LinuxSites->RegisterFixups.front().Handler,
+                X86LinuxRegisterFixup::Kind::TrapNumber);
       const auto Id = Supervisor ? Intrinsic::X86LinuxXrstorsFault
                                  : Intrinsic::X86LinuxXrstorFault;
       checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
@@ -13661,6 +13720,114 @@ TEST(X86LinuxKernelSource, NativeEfiCallsUseTheSelectedServicePrototype) {
     EXPECT_EQ(Commas, (std::vector<size_t>{1, 4, 5})) << Text.str();
     EXPECT_TRUE(Text.contains("0x300000002")) << Text.str();
   });
+}
+
+TEST(X86LinuxKernelSource, MixedEfiUsesServiceArityAndSelectorLowWord) {
+  for (bool Stacked : {false, true})
+    for (bool WideUse : {false, true}) {
+      SCOPED_TRACE(Stacked);
+      SCOPED_TRACE(WideUse);
+      // An intervening call kills the upper half of the scratch register.
+      // Only the low half is then defined by MOV r10w,es.
+      std::vector<uint8_t> B{0x48, 0x83, 0xec, 0x38, 0xe8, 0,    0,
+                             0,    0,    0x66, 0x41, 0x8c, 0xc2, // mov r10w,es
+                             0x44, 0x89, 0x54, 0x24, 0x18, // mov [rsp+24],r10d
+                             0xbe, 17,   0,    0,    0,    0xba, 18,
+                             0,    0,    0,    0xb9, 19,   0,    0,
+                             0,    0x41, 0xb8, 20,   0,    0,    0};
+      if (WideUse)
+        B.insert(B.begin() + 9, {0x41, 0xba, 0, 0, 0x34, 0x12});
+      if (Stacked)
+        B.insert(B.end(), {0x41, 0xb9, 21, 0, 0, 0, 0x48, 0x8d, 0x44, 0x24,
+                           0x20, 0x48, 0x89, 0x04, 0x24});
+      else
+        B.insert(B.end(), {0x4c, 0x8d, 0x4c, 0x24, 0x20});
+      B.insert(B.end(), {0x48, 0x8b, 0x05});
+      const auto Rip = B.size();
+      B.insert(B.end(),
+               {0, 0, 0, 0, 0x8b, 0x78, uint8_t(Stacked ? 0x38 : 0x28)});
+      llvm::support::endian::write32le(B.data() + Rip,
+                                       SiteTable - Entry - Rip - 4);
+      const auto Call = B.size();
+      B.insert(B.end(), {0xe8, 0, 0, 0, 0, 0x44, 0x8b, 0x54, 0x24, 0x18, 0x41,
+                         0x8e, 0xc2}); // restore ES from the spill
+      if (WideUse)
+        B.insert(B.end(), {0x44, 0x89, 0xd0}); // return r10d
+      B.insert(B.end(), {0x48, 0x83, 0xc4, 0x38, 0xc3});
+      const auto T = B.size();
+      llvm::support::endian::write32le(B.data() + Call + 1, T - Call - 5);
+      llvm::support::endian::write32le(B.data() + 5, T + 1 - 9);
+      B.insert(B.end(), {0xc3, 0x45, 0x31, 0xd2, 0xc3});
+      auto I = linkedSiteImage(Arch::X64, std::move(B), ".data.efi", 0x100);
+      I.Symbols.front().Size = T;
+      I.addSymbol("__efi64_thunk", Entry + T, 1, true).Origin =
+          NameOrigin::Stated;
+      I.addSymbol("setup", Entry + T + 1, 4, true).Origin = NameOrigin::Stated;
+      I.addSymbol("efi", SiteTable, 0x100, false).Origin = NameOrigin::Stated;
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+        bool Found = false;
+        for (const auto &BB : F.Blocks)
+          for (const auto &Op : BB.Ops) {
+            if (Op.Opcode != NdOp::CALL || Op.Addr != Entry + Call)
+              continue;
+            Found = true;
+            ASSERT_TRUE(Op.IntegerCallSignature);
+            EXPECT_EQ(Op.CalleeVariadicRegisterFrom, 1);
+            const auto &Args = Op.IntegerCallSignature->Parameters;
+            ASSERT_EQ(Args.size(), Stacked ? 7u : 6u);
+            for (const auto &Arg : llvm::ArrayRef(Args).drop_back())
+              EXPECT_EQ(Arg.Bytes, 4u);
+            EXPECT_EQ(Args.back().Bytes, 8u);
+            if (Stacked)
+              EXPECT_EQ(Args.back().StackOffset, 8);
+            else
+              EXPECT_EQ(Args.back().Register, x86reg::R9);
+          }
+        EXPECT_TRUE(Found);
+        EXPECT_TRUE(Text.contains("writeseg"));
+        // Direct-only HighC need not build the module call index.
+        if (!F.CallInfos.empty()) {
+          ASSERT_EQ(F.CallInfos.size(), 2u);
+          EXPECT_EQ(F.CallInfos.back().VarArgFixedCount, 1);
+        }
+        EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+        if (WideUse)
+          EXPECT_TRUE(Text.contains("0x1234") || Text.contains("4660") ||
+                      Text.contains("305397760"))
+              << Text.str();
+      });
+    }
+}
+
+TEST(X86LinuxKernelSource, MixedEfiRequiresAnUnchangedTypedTableLoad) {
+  for (unsigned Variant = 0; Variant != 4; ++Variant) {
+    SCOPED_TRACE(Variant);
+    std::vector<uint8_t> B{0x48, 0x8b, 0x05, 0, 0, 0, 0};
+    llvm::support::endian::write32le(B.data() + 3, SiteTable - Entry - 7);
+    if (Variant == 0)
+      B.push_back(0x48); // 64-bit service pointer
+    B.insert(B.end(), {0x8b, 0x78, uint8_t(Variant == 1 ? 0x2c : 0x28)});
+    if (Variant == 2)
+      B.insert(B.end(), {0x66, 0x31, 0xff}); // overwrite DI
+    B.insert(B.end(), {0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+    const auto T = B.size() - 1;
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".data.efi", 0x100);
+    I.Symbols.front().Size = T;
+    I.addSymbol("__efi64_thunk", Entry + T, 1, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(Variant == 3 ? "other" : "efi", SiteTable, 0x100, false)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef) {
+      unsigned Calls = 0;
+      for (const auto &BB : F.Blocks)
+        for (const auto &Op : BB.Ops)
+          if (Op.Opcode == NdOp::CALL) {
+            EXPECT_FALSE(Op.IntegerCallSignature);
+            ++Calls;
+          }
+      EXPECT_EQ(Calls, 1u);
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, GuestExchangeKeepsIncomingHighRegisters) {

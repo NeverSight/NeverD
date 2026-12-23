@@ -11,6 +11,7 @@
 #include "neverd/ir/low/LowInstructionOperations.h"
 #include "neverd/ir/low/X86/X86LinuxBug.h"
 #include "neverd/lift/LiftCommon.h"
+#include "neverd/lift/X86/X86Lifter.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
@@ -84,20 +85,53 @@ inline void liftX86LinuxJumpLabel(const BinaryImage &Image,
   Lift.emit(NdOp::COND_BR, {}, {NdVar::cst(L.Target, Width), Take});
 }
 
-// XSTATE_XSAVE and XSTATE_OP clear the status on success. A fault
+inline const X86LinuxRegisterFixup *
+x86LinuxRegisterFixupAt(const BinaryImage &Image, va_t Site, unsigned Size) {
+  const auto &Fixups = Image.X86LinuxSites->RegisterFixups;
+  const auto It =
+      std::lower_bound(Fixups.begin(), Fixups.end(), Site,
+                       [](const auto &F, va_t VA) { return F.Site < VA; });
+  if (It == Fixups.end() || It->Site != Site ||
+      Image.hasBytePatchIn(Site, Size) || Image.hasBytePatchIn(It->Record, 12))
+    return nullptr;
+  return &*It;
+}
+
+// XSTATE and some ENCLS wrappers clear the status on success. A fault
 // skips exactly this XOR and supplies an error or trap number. Do
 // not turn unrelated exception handlers or arbitrary register writes into
 // a branch. Keep the XOR in its own execution unit, including its EFLAGS.
 inline bool x86LinuxClearsStatus(const BinaryImage &Image, va_t Begin,
                                  const X86LinuxRegisterFixup &F) {
   const unsigned Size = F.Register < 8 ? 2 : 3;
-  if (F.Fixup != Begin + Size || (!F.TrapNumber && !F.Value) ||
+  if (F.Fixup != Begin + Size ||
+      (F.Handler == X86LinuxRegisterFixup::Kind::Immediate && !F.Value) ||
       Image.hasBytePatchIn(Begin, Size))
     return false;
   const auto *P = Image.readVA(Begin, Size);
   if (!P || (Size == 3 && *P++ != 0x45))
     return false;
   return (P[0] == 0x31 || P[0] == 0x33) && P[1] == 0xc0 + (F.Register & 7) * 9;
+}
+
+inline void liftX86LinuxEnclsFixup(const BinaryImage &Image, va_t Site,
+                                   unsigned Size, std::vector<LowOp> &Ops) {
+  const auto *F = x86LinuxRegisterFixupAt(Image, Site, Size);
+  const auto Next = Site + Size;
+  if (!F || F->Handler != X86LinuxRegisterFixup::Kind::Sgx ||
+      (F->Fixup != Next && !x86LinuxClearsStatus(Image, Next, *F)))
+    return;
+  // Never turn a rejected encoding or an overlapping patch into ENCLS.
+  if (!llvm::any_of(Ops, [](const LowOp &Op) {
+        return Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+               Op.Inputs[0].isConst() &&
+               Op.Inputs[0].Offset == unsigned(Intrinsic::X86Encls);
+      }))
+    return;
+  Ops.clear();
+  LiftStateBase Lift(Site, Size, Ops);
+  liftX86LinuxEncls(Lift, Image.getPointerSize(),
+                    F->Fixup == Next ? InvalidVA : F->Fixup);
 }
 
 inline void liftX86LinuxXstateFixup(const BinaryImage &Image, va_t Site,
@@ -115,16 +149,13 @@ inline void liftX86LinuxXstateFixup(const BinaryImage &Image, va_t Site,
   });
   if (Contract == std::end(x86_linux::StateOps))
     return;
-  const auto &Fixups = Image.X86LinuxSites->RegisterFixups;
-  const auto It =
-      std::lower_bound(Fixups.begin(), Fixups.end(), Site,
-                       [](const auto &F, va_t VA) { return F.Site < VA; });
-  if (It == Fixups.end() || It->Site != Site ||
-      Image.hasBytePatchIn(Site, Size) || Image.hasBytePatchIn(It->Record, 12))
+  const auto *It = x86LinuxRegisterFixupAt(Image, Site, Size);
+  if (!It || It->Handler == X86LinuxRegisterFixup::Kind::Sgx)
     return;
+  const bool Trap = It->Handler == X86LinuxRegisterFixup::Kind::TrapNumber;
   const auto *End = std::end(x86_linux::StateOps);
   Contract = std::find_if(Contract, End, [&](const auto &S) {
-    return S.base(Image.Arch) == Id && S.Trap == It->TrapNumber;
+    return S.base(Image.Arch) == Id && S.Trap == Trap;
   });
   if (Contract == End)
     return;

@@ -370,16 +370,19 @@ void registerFixups(const BinaryImage &Image, const Section &S,
     if (!PC || !Target || !Image.isCodeAddress(*PC) ||
         !Image.isCodeAddress(*Target))
       return;
-    // EX_TYPE_FAULT_MCE_SAFE sets AX to the trap number. Require
-    // exactly that descriptor, or EX_TYPE_IMM_REG without extra flags.
+    // FAULT_MCE_SAFE and FAULT_SGX both set AX, but only the latter
+    // tags the trap number. Neither admits extra register or flag bits.
+    using Kind = X86LinuxRegisterFixup::Kind;
     const auto Data = readLE<uint32_t>(P + I + 8);
-    const bool TrapNumber = Data == 15;
+    const auto Handler = Data == 15   ? Kind::TrapNumber
+                         : Data == 18 ? Kind::Sgx
+                                      : Kind::Immediate;
     const unsigned Reg = (Data >> 8) & 15;
     const bool Immediate = (Data & 0xf0ff) == 17 &&
                            (Image.Arch == Arch::X64 || Reg < 8) && Reg != 4;
     Entries.push_back({*PC, S.VA + I, *Target,
-                       TrapNumber || Immediate ? Reg : 16,
-                       readLE<int16_t>(P + I + 10), TrapNumber});
+                       Handler != Kind::Immediate || Immediate ? Reg : 16,
+                       readLE<int16_t>(P + I + 10), Handler});
   }
   if (sortUnique(Entries)) {
     std::erase_if(Entries, [](const auto &F) { return F.Register == 16; });
