@@ -9885,6 +9885,11 @@ TEST(X86LinuxKernelSource, LockArgumentKeepsSequenceWordRecheck) {
             ++Observed;
       EXPECT_EQ(Observed, 2u) << Text.str();
       EXPECT_EQ(Text.count("const volatile "), 2u) << Text.str();
+      // Sharing the sequence word with the lock must not reduce the
+      // alignment of the volatile word to that of a byte array.
+      if (Text.contains("unsigned char guard["))
+        EXPECT_TRUE(Text.contains("_Alignas(4) unsigned char guard[8]"))
+            << Text.str();
       EXPECT_FALSE(Text.contains("image_byte")) << Text.str();
       EXPECT_FALSE(Text.contains("__builtin_trap")) << Text.str();
     });

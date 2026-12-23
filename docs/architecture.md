@@ -19670,8 +19670,10 @@ An interior lock needs a complete word inside a stated object and its
 section. Resolve these uses together, including direct-only HighC calls
 that keep their operands on the operation. For a two-word sequence lock,
 preserve each actual sequence read as one volatile word through both
-named storage and LLVM's byte image. A check after a traversal must see
-a possible change; neither duplicate the read nor split it into bytes.
+named storage and LLVM's byte image. When HighC groups the word with
+other members, keep its alignment relative to the relocated byte array.
+A check after a traversal must see a possible change; neither duplicate
+the read nor split it into bytes.
 For a reader without a lock call, require both a PAUSE loop and a
 second edge that compares a fresh read of the same global word with
 the polled SSA value. A WARN checking a pointer against its own
