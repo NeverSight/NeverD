@@ -314,6 +314,7 @@ ToolButton {
             }
             Label {
                 Layout.fillWidth: true
+                textFormat: Text.PlainText
                 wrapMode: Text.Wrap
                 color: transfer.stale || !choices.count ? Theme.error : Theme.secondary
                 text: transfer.stale || !choices.count ? qsTr("No draft created. Reopen the preview when the chat is idle.")
@@ -325,8 +326,10 @@ ToolButton {
                 Layout.preferredHeight: 150
                 clip: true
                 TextArea {
+                    id: draftPreview
                     objectName: "publicDraftPreview"
                     readOnly: true
+                    ContextMenu.menu: EditMenu { editor: draftPreview }
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.Wrap
                     color: Theme.text
