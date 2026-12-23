@@ -843,6 +843,8 @@ void Session::sendOpen(const QString &requested, const QString &path,
                    *options.armFunctionModes);
   if (!options.loader.isEmpty())
     payload.insert(QStringLiteral("loader"), options.loader);
+  if (!options.archiveMember.isUndefined())
+    payload.insert(QStringLiteral("archive_member"), options.archiveMember);
   if (options.loader == QLatin1String("binary")) {
     payload.insert(QStringLiteral("processor"), options.processor);
     payload.insert(QStringLiteral("base"), hexAddress(options.base));

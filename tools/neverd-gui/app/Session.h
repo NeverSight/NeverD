@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -48,6 +49,10 @@ struct LoadOptions {
   QString platform;
   /// An empty map clears previously saved ARM/Thumb entry assertions.
   std::optional<QJsonObject> armFunctionModes;
+  /// The member of a static library to read, as its row names it: a name or
+  /// an id (a string) or a position (a number); undefined reads the
+  /// library's only object, or the member its saved load options name.
+  QJsonValue archiveMember = QJsonValue::Undefined;
   /// A manually selected PDB, with its import mode and file stamp, or
   /// {"mode":"none"} for a PE the user opened without the PDB it names.
   QJsonObject pdb;

@@ -3813,6 +3813,8 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
     const auto loader = actual.value("loader", std::string());
     if (actual.contains("arm_function_modes"))
       options["arm_function_modes"] = actual.at("arm_function_modes");
+    if (actual.contains("archive_member"))
+      options["archive_member"] = actual.at("archive_member");
     if (loader == "binary" || loader == "evm")
       for (const char *key : {"loader", "processor", "base", "offset", "size",
                               "entry", "platform"})
@@ -5654,14 +5656,34 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       }
       chosenLoader = options.dump();
     }
+    // What the file's own loader reads: the ARM modes of an image's
+    // functions, and the member of a static library, by its name or id, or
+    // by its position.
+    Json native{{"loader", "auto"}};
     if (p.contains("arm_function_modes")) {
       if (!chosenLoader.empty() || !loadOptions())
         throw Error("invalid_request",
                     "ARM function modes require a native image loader");
-      chosenLoader = Json{{"loader", "auto"},
-                          {"arm_function_modes", p.at("arm_function_modes")}}
-                         .dump();
+      native["arm_function_modes"] = p.at("arm_function_modes");
     }
+    if (p.contains("archive_member")) {
+      if (!chosenLoader.empty() || !loadOptions())
+        throw Error("invalid_request",
+                    "archive_member requires a native image loader");
+      const auto &member = p.at("archive_member");
+      if (member.is_string())
+        native["archive_member"] =
+            stringField(p, "archive_member", {},
+                        ::neverd::limits::worker::
+                            kEngineExecuteImplOpenArchiveMemberStringFieldMax);
+      else if (member.is_number_unsigned())
+        native["archive_member"] = member;
+      else
+        throw Error("invalid_request", "archive_member is a member's name, "
+                                       "id or position");
+    }
+    if (native.size() > 1)
+      chosenLoader = native.dump();
     auto currentPath =
         utf8Path(ownedString(neverd_session_file_path(session_)));
     const bool reuseLock = !readOnly && lock_ && currentPath == path;

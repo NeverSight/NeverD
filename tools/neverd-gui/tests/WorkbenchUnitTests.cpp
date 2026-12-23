@@ -2570,6 +2570,40 @@ private slots:
     QVERIFY(!modes->isVisible());
   }
 
+  void loadDialogReadsTheMemberItsRowNames() {
+    // A static library's members, each a row of its own, and the binary
+    // file row that names none.
+    const QJsonArray rows{
+        QJsonObject{{"loader", "archive"},
+                    {"processor", "x86_64"},
+                    {"text", "Member alpha.o of a static library: ELF64"},
+                    {"archive_member", "alpha.o"},
+                    {"loadable", true}},
+        QJsonObject{{"loader", "archive"},
+                    {"processor", "x86_64"},
+                    {"text", "Member beta.o of a static library: ELF64"},
+                    {"archive_member", "beta.o"},
+                    {"loadable", true}},
+        QJsonObject{
+            {"loader", "binary"}, {"text", "Binary file"}, {"loadable", true}}};
+    LoadFileDialog dialog(QStringLiteral("/test/libmembers.a"), rows);
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list);
+    QCOMPARE(dialog.row(), 0);
+    QCOMPARE(dialog.options().archiveMember, QJsonValue("alpha.o"));
+    QVERIFY(dialog.options().loader.isEmpty());
+    list->setCurrentRow(1);
+    QCOMPARE(dialog.options().archiveMember, QJsonValue("beta.o"));
+    list->setCurrentRow(2);
+    QVERIFY(dialog.options().archiveMember.isUndefined());
+    QCOMPARE(dialog.options().loader, QStringLiteral("binary"));
+    // Reopened, the member the load read is chosen again.
+    dialog.setOptions(
+        QJsonObject{{"loader", "auto"}, {"archive_member", "beta.o"}}, true,
+        true);
+    QCOMPARE(dialog.row(), 1);
+  }
+
   void loadDialogOffersWhatTheEngineLoads() {
     // An ELF file NeverD loads, and the binary file it cannot load yet.
     const QJsonArray rows{
