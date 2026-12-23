@@ -52,6 +52,31 @@ Review the task, guide, designated seed function and bounded diagnostics
 before sharing them with a provider. Experts cannot edit the installed
 toolchain, original source, project seed or approved checks.
 
+## Run three batches without restarting
+
+For one approval and three successive publications, add `--series` to
+the preparation command in a new project. This creates `series.json`
+**instead of** the three separate manifests. Review that file in `/batch`
+or run:
+
+```sh
+neverd-harness run --project "$P" --batch series.json \
+  --attempts 6 --expert-tokens 320000 --repair-reserve-tokens 180000 \
+  --check-timeout-ms 150000
+```
+
+The families and nonce order are unchanged. The cumulative gates run on
+36, 54 and 66 programs respectively. The two experts retain their own
+histories and spending limits throughout. Each publication must pass on
+freshly generated outputs for every input seen so far. In series mode the
+checker also runs `--replay` before each publication: it recompiles the
+same output at `-O1` instead of `-O2` and checks 32 more executions per
+function, with different boundary inputs and initial memory. At the last
+gate that is 8,640 original/rewrite pairs **per suite**. A failure in a
+later batch leaves the preceding release active. See [series receipts and
+rollback](../../README.md#continue-across-batches). This mode is separate
+from `--combined`, `--records`, `--scalars` and `--kernels`.
+
 ## Require one publication for every family
 
 For ongoing repairs after qualification, pass `--combined` to the preparation

@@ -101,6 +101,45 @@ class FastAcceptance(unittest.TestCase):
             else:
                 self.assertEqual(counts["abi"], 10)
 
+    def test_series_checks_new_machine_inputs_on_replay(self):
+        batches = []
+        nonce = prepare.make_batch(
+            self.project,
+            "first.json",
+            {"word-copies": ("warehouse",)},
+            self.tools,
+            contract.Script(self.reference, self.reference),
+            42,
+            batches=batches,
+        )
+        self.assertEqual(nonce, 48)
+        self.assertFalse((self.project / "first.json").exists())
+        prepare.manifest(
+            self.project, "series.json", batches, prepare.TASK, series=True
+        )
+        manifest = contract.load(self.project / "series.json")
+        self.assertEqual(manifest["version"], 2)
+        (stage,) = manifest["batches"]
+        self.assertEqual(stage["id"], "first")
+        (row,) = stage["items"]
+        self.assertEqual(row["replay_checks"], row["checks"])
+        source = self.project / row["input"]
+        out = self.project / "first-outputs"
+        out.mkdir()
+        self.invoke("runner", source, self.chain, out)
+        for args in ([], ["--replay"]):
+            actual = json.loads(self.invoke("checker", source, out, *args))
+            self.assertEqual(actual, row["checks"])
+        for writes in (False, True):
+            ordinary = list(machine.states(42, writes))
+            extra = list(machine.states(42, writes, replay=True))
+            self.assertEqual(len(extra), machine.TRIALS)
+            self.assertEqual(extra, list(machine.states(42, writes, replay=True)))
+            self.assertFalse(
+                {tuple(a) for a, _ in ordinary} & {tuple(a) for a, _ in extra}
+            )
+            self.assertFalse({p for _, p in ordinary} & {p for _, p in extra})
+
     def test_original_record_calls_and_machine_returns(self):
         # Use the unchanged in-tree C fixture. Its aggregate constructor
         # returns the payload in the second register on all three targets.

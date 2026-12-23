@@ -1,5 +1,6 @@
 """Verify C and machine behavior from inputs and outputs only; never edit them."""
 
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -175,9 +176,10 @@ def accept(source, out, job, tools, *, replay=False):
     )
     checks = dict(types=0, listings=0, functions=0, machine=0)
     profile = job.get("profile")
-    require(not replay or profile == "kernels", "Unexpected replay suite.")
+    series = profile is None and job.get("series") is True
+    require(not replay or series or profile == "kernels", "Unexpected replay suite.")
     compare = {
-        None: machine.compare,
+        None: partial(machine.compare, replay=replay),
         "records": records.compare,
         "scalars": scalars.compare,
         "kernels": scalars.compare,

@@ -6883,6 +6883,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>Пакет %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>Опубликовано: %1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>Порядок пакетов: %1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>Скрипты работают от вашего имени. Использование модели может быть платным. Укажите положительные лимиты попыток и токенов для каждого элемента, общие для всех пакетов. Перед публикацией пакет должен пройти проверку вместе со всеми предыдущими входными данными.</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>Команда экспертов</translation>
     </message>

@@ -180,13 +180,26 @@ QJsonObject ExpertCheck::description() const {
   return result;
 }
 
-QJsonObject ExpertCheck::readCandidate() const {
+QJsonObject ExpertCheck::readCandidate() {
   QJsonObject result{{"target", Target},
                      {"content", QString::fromUtf8(Candidate)},
                      {"sha256", QString::fromLatin1(digest(Candidate))}};
   if (!ProposalGuide.isEmpty())
     result["proposal_guide"] = ProposalGuide;
+  if (!PreviousRepair.isEmpty()) {
+    result["previous_repair"] = PreviousRepair;
+    PreviousRead = true;
+  }
   return result;
+}
+
+bool ExpertCheck::restartAfterCutoff() {
+  if (!Series)
+    return false;
+  // A completed write is still visible to read_candidate. A new attempt
+  // must explicitly submit its own complete value before any trial.
+  Submitted = false;
+  return true;
 }
 
 QJsonObject ExpertCheck::writeCandidate(const QString &text) {

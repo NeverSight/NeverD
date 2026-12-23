@@ -17152,6 +17152,21 @@ multiplication, a shift by 64 and conversion back to `uint64_t`. It keeps
 the whole expression in the C that runs. This exception applies to that
 cast only, not to another wide operation in the same function.
 
+For the Harness orchestration itself, run `ctest --test-dir build-harness
+-C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
+--no-tests=error --output-on-failure`. The series test runs the
+[series fixture](../tools/neverd-harness/examples/batch/series.json)
+with a local test provider and real project scripts. It checks per-expert
+history across interleaved publications, digest-only recall for large
+repairs, shared limits, changed future inputs, rollback, a lost transcript,
+reply cutoffs and a replay that rejects both a previous row and a new one.
+These are scheduler tests, not evidence of target-code equivalence.
+
+The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)
+adds a separate machine qualification to each publication. Both suites
+run on the same generated C. The second uses different boundary values,
+random inputs and initial memory and compiles the rewrite at `-O1`.
+
 The [Harness record batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-a-real-aggregate-return)
 checks the unmodified `test_debug_records.c` fixture on three target
 architectures. It can catch both a heading and a call losing the same

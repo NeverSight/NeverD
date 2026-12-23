@@ -6883,6 +6883,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>バッチ %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>公開済み: %1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>バッチの順序: %1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>スクリプトはあなたの権限で実行され、モデルの利用料が発生する場合があります。項目ごとに、全バッチで共有する試行回数とトークン数の上限を正の値で設定してください。各バッチの公開前には以前の入力もすべて検証に合格する必要があります。</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>専門家チーム</translation>
     </message>

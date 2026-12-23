@@ -49,7 +49,9 @@ public:
   qint64 tokenBudget() const { return Limits.TokenBudget; }
   qint64 repairReserve() const { return RepairReserve; }
   QJsonObject description() const;
-  QJsonObject readCandidate() const;
+  QJsonObject readCandidate();
+  bool readPreviousRepair() const { return PreviousRead; }
+  bool restartAfterCutoff();
   QJsonObject writeCandidate(const QString &text);
   builtin::Cancel run(QObject *owner, const QString &runId, builtin::Done done);
   // Recheck the exact bytes and original target after the asynchronous script.
@@ -63,11 +65,12 @@ private:
   ExpertScript Script;
   ExpertLimits Limits;
   QPointer<ExpertBatch> Batch;
-  QJsonObject InitialFailure, ProposalGuide;
+  QJsonObject InitialFailure, ProposalGuide, PreviousRepair;
   qint64 RepairReserve = 0;
   qsizetype Item = 0;
   QByteArray Original, Candidate;
-  bool Existed = false, Submitted = false;
+  bool Existed = false, Submitted = false, PreviousRead = false;
+  bool Series = false;
 };
 } // namespace neverd::harness
 #endif // NEVERD_TOOLS_HARNESS_RUNTIME_EXPERTCHECK_H

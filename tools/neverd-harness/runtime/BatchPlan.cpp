@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QMap>
 #include <QSet>
 #include <QStringList>
 #include <QUuid>
@@ -176,19 +177,24 @@ bool BatchPlan::load(const Project &project, const QString &file,
       !QFileInfo(File).isFile())
     return fail(error, "Choose a batch manifest file in this project.");
   QJsonObject root;
-  if (!ProjectStore::readJson(File, root, error, false, &ManifestDigest) ||
-      !allowedKeys(root,
+  if (!ProjectStore::readJson(File, root, error, false, &ManifestDigest))
+    return false;
+  const bool series = root["version"] == 2;
+  const auto list = series ? "batches" : "items";
+  if (!allowedKeys(root,
                    {"version", "name", "runner", "checker", "updater", "seed",
-                    "publish", "task", "items"},
+                    "publish", "task", list},
                    error))
     return false;
   Name = root["name"].toString();
   Task = root["task"].toString().trimmed();
-  if (root["version"] != 1 || !ProjectStore::validSubagentName(Name) ||
-      Task.isEmpty() || Task.size() > model_limits::kMaxToolTextCharacters ||
-      root["items"].toArray().isEmpty())
-    return fail(error,
-                "A version 1 batch requires a valid name, task and items.");
+  if ((!series && root["version"] != 1) ||
+      !ProjectStore::validSubagentName(Name) || Task.isEmpty() ||
+      Task.size() > model_limits::kMaxToolTextCharacters ||
+      root[list].toArray().isEmpty())
+    return fail(
+        error,
+        "Use a valid name, task and version 1 items or version 2 batches.");
   const auto program = [&](const char *key, ExpertScript &script) {
     QString path;
     if (!projectPath(ProjectRoot, root[key].toString(), path, error))
@@ -210,48 +216,79 @@ bool BatchPlan::load(const Project &project, const QString &file,
       under(Runner.Path, Publish) || under(Checker.Path, Publish) ||
       under(Updater.Path, Publish))
     return fail(error, "Choose separate seed and publication directories.");
-  QSet<QString> ids, names;
-  for (const auto entry : root["items"].toArray()) {
-    const auto item = entry.toObject();
-    if (!allowedKeys(item,
-                     {"id", "input", "expert", "checks", "replay_checks",
-                      "proposal_guide"},
-                     error))
-      return false;
-    const auto id = item["id"].toString();
-    const auto name =
-        item.contains("expert") ? item["expert"].toString() : Name + "-" + id;
-    if (!ProjectStore::validSubagentName(id) ||
-        !ProjectStore::validSubagentName(name) || ids.contains(id) ||
-        names.contains(name))
-      return fail(error, "Item IDs and expert names must be valid and unique.");
-    ids.insert(id);
-    names.insert(name);
-    QString input;
-    if (!projectPath(ProjectRoot, item["input"].toString(), input, error))
-      return false;
-    if (under(input, Publish) || under(Publish, input))
-      return fail(error, "A batch input cannot overlap the release directory.");
-    for (const auto *key : {"checks", "replay_checks"}) {
-      if (!item.contains(key))
-        continue;
-      const auto counts = item[key].toObject();
-      if (counts.isEmpty() || !item.contains("checks"))
-        return fail(error, "Expected nonempty check counts; replay_checks "
-                           "requires checks.");
-      for (auto it = counts.begin(); it != counts.end(); ++it)
-        if (!ProjectStore::validSubagentName(it.key()) ||
-            it.value().toInt() <= 0)
-          return fail(error, "Use named, positive integer check counts.");
+  QMap<QString, QString> owners, scopes;
+  const auto add = [&](const QJsonArray &entries, const QString &batch) {
+    QSet<QString> ids;
+    for (const auto entry : entries) {
+      const auto item = entry.toObject();
+      if (!allowedKeys(item,
+                       {"id", "input", "expert", "checks", "replay_checks",
+                        "proposal_guide"},
+                       error))
+        return false;
+      const auto id = item["id"].toString();
+      const auto name =
+          item.contains("expert") ? item["expert"].toString() : Name + "-" + id;
+      if (!ProjectStore::validSubagentName(id) ||
+          !ProjectStore::validSubagentName(name) || ids.contains(id))
+        return fail(error,
+                    "Item IDs and expert names must be valid and unique.");
+      if (owners.value(id, name) != name || scopes.value(name, id) != id)
+        return fail(error,
+                    "Keep the same item and expert together across batches.");
+      ids.insert(id);
+      owners.insert(id, name);
+      scopes.insert(name, id);
+      QString input;
+      if (!projectPath(ProjectRoot, item["input"].toString(), input, error))
+        return false;
+      if (under(input, Publish) || under(Publish, input))
+        return fail(error,
+                    "A batch input cannot overlap the release directory.");
+      if (series && !item.contains("checks"))
+        return fail(error,
+                    "Every item in a series requires exact check counts.");
+      for (const auto *key : {"checks", "replay_checks"}) {
+        if (!item.contains(key))
+          continue;
+        const auto counts = item[key].toObject();
+        if (counts.isEmpty() || !item.contains("checks"))
+          return fail(error, "Expected nonempty check counts; replay_checks "
+                             "requires checks.");
+        for (auto it = counts.begin(); it != counts.end(); ++it)
+          if (!ProjectStore::validSubagentName(it.key()) ||
+              it.value().toInt() <= 0)
+            return fail(error, "Use named, positive integer check counts.");
+      }
+      const auto guide = item["proposal_guide"].toObject();
+      if (item.contains("proposal_guide") &&
+          (guide.isEmpty() || QString::fromUtf8(QJsonDocument(guide).toJson(
+                                                    QJsonDocument::Compact))
+                                      .size() > kExpertNoteCharacters))
+        return fail(error, "Use a nonempty, bounded proposal_guide object.");
+      Items.append({id, input, name, item["checks"].toObject(),
+                    item["replay_checks"].toObject(), guide, batch});
     }
-    const auto guide = item["proposal_guide"].toObject();
-    if (item.contains("proposal_guide") &&
-        (guide.isEmpty() ||
-         QString::fromUtf8(QJsonDocument(guide).toJson(QJsonDocument::Compact))
-                 .size() > kExpertNoteCharacters))
-      return fail(error, "Use a nonempty, bounded proposal_guide object.");
-    Items.append({id, input, name, item["checks"].toObject(),
-                  item["replay_checks"].toObject(), guide});
+    return true;
+  };
+  if (series) {
+    QSet<QString> names;
+    for (const auto entry : root[list].toArray()) {
+      const auto step = entry.toObject();
+      const auto id = step["id"].toString();
+      const auto items = step["items"].toArray();
+      if (!allowedKeys(step, {"id", "items"}, error))
+        return false;
+      if (!ProjectStore::validSubagentName(id) || names.contains(id) ||
+          items.isEmpty())
+        return fail(error, "Each batch needs a unique ID and nonempty items.");
+      names.insert(id);
+      if (!add(items, id))
+        return false;
+      Batches.append({id, Items.size()});
+    }
+  } else if (!add(root[list].toArray(), {})) {
+    return false;
   }
   Current = QDir(Publish).filePath("current.json");
   if (!pointer(*this, Previous, PointerDigest, error))
@@ -334,12 +371,30 @@ bool BatchPlan::unchanged(QString &error) const {
   return true;
 }
 
+bool BatchPlan::advance(const QJsonObject &published, QString &error) {
+  QJsonObject active;
+  QByteArray digest;
+  if (!pointer(*this, active, digest, error) || active != published ||
+      !releaseMatches(*this, active, error))
+    return fail(error, "The last verified batch release is no longer current.");
+  Previous = active;
+  PointerDigest = digest;
+  return true;
+}
+
 QJsonObject BatchPlan::preview() const {
-  return {
+  QJsonObject result{
       {"root", ProjectRoot},     {"base", base()},
       {"revision", revision()},  {"name", Name},
       {"count", Items.size()},   {"runner", Runner.Path},
       {"checker", Checker.Path}, {"updater", Updater.Path},
       {"publish", Publish},      {"previous", Previous["release"].toString()}};
+  if (!Batches.isEmpty()) {
+    QJsonArray names;
+    for (const auto &batch : Batches)
+      names.append(batch.Id);
+    result["batches"] = names;
+  }
+  return result;
 }
 } // namespace neverd::harness

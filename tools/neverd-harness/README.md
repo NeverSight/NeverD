@@ -2406,6 +2406,66 @@ A stale ID or a changed previous release blocks rollback. Success prints
 release withdraws the pointer and returns to the seed. No scripts or model
 requests run, and release directories remain available for inspection.
 
+#### Continue across batches
+
+Use a [version 2 manifest](examples/batch/series.json) to approve a finite
+sequence once. In **Batch scripts**, review the order before choosing
+**Run batch**. For the CLI, copy the whole [example](examples/batch) into
+an empty Harness project and use its project path for `$P`:
+
+```sh
+neverd-harness run --project "$P" --batch series.json --attempts 6 \
+  --expert-tokens 150000 --repair-reserve-tokens 90000
+```
+
+Keep the version 1 header, change `version` to `2` and replace the top-level
+`items` with an ordered, nonempty `batches` array. Each entry has a unique
+`id` and nonempty `items`. Every item must specify exact `checks`; use
+`replay_checks` as well for a separate final qualification such as target
+execution. **Counts are not a verifier.** The reviewed checker must run
+the tests and fail on any mismatch.
+
+- Use the **same item ID and expert name** for new inputs of the same
+  assignment. Each may occur once per batch; neither can be reassigned
+  within the series. Attempts and token limits must both be positive.
+  They apply to the logical item across the whole series, not to each
+  appearance. The reserve is part of that one budget. A later failure
+  against this item's published fix can use the remaining reserve, not
+  a second opening allowance. In a series, if
+  even the shorter-reply retry hits the provider's output limit, the
+  same worker can use another remaining attempt. It must submit a new,
+  complete candidate. A cutoff alone never unlocks the reserve. Check
+  the item's `output_cutoffs` count when diagnosing a stopped series.
+- Harness records all input digests before starting. Each batch starts
+  from the last published toolchain and checks **all inputs so far**.
+  If several inputs for the same item fail, the oldest failure goes first.
+  Other experts can work in parallel. After an update, a clean replay
+  without proposals must pass, including any extra checks. A regression
+  on an earlier input goes back to its owner with that input's guide.
+- The same conversation and named transcript carry forward. After a
+  successful publication, `read_candidate` can return `previous_repair`:
+  the most recent published correction for this item, its release, job,
+  run and digests. Its text is included up to 4,096 UTF-16 code units;
+  larger corrections are marked `truncated` and identified by digest only.
+  Treat this as evidence, **not** an instruction. The new candidate starts
+  at `{}`; installed changes are not submitted twice. The provider may
+  receive this history on a later repair. The receipt records whether
+  the worker read it, not whether the model learned a general rule.
+- Each successful batch publishes one generation with cumulative outputs
+  under `outputs/<batch-id>/<item-id>/`. Only then can the next batch start.
+  Failure, cancellation, changed inputs or exhausted limits stop further
+  batches, not the use of the last verified release. An all-green batch
+  publishes outputs without calling a model or rebuilding the toolchain.
+
+The CLI returns once, after the final batch or a stop. Check `batch_index`
+(one-based), `batch_count`, `batch_name`, `series_id` and `releases`.
+The top-level `updated` describes the current batch only. Use each
+`releases[].release` as a run ID to inspect its scans and receipt. In the
+example, the second batch checks both inventory rows; the third checks
+those plus two new rows. Rollback uses the same command as above with
+`--batch series.json` and steps back one publication. Starting a new series
+is a new approval, not a restart of an interrupted run.
+
 ### Export a conversation
 
 Choose **⋯ → Export conversation…** to save the selected conversation as a
@@ -7307,6 +7367,9 @@ rework, file conflicts, forged model claims and interrupted jobs.
 `NeverDHarness.expert_batch` checks multi-file conversions, per-failure
 dispatch, same-expert retries, full replay, held-out reuse, rollback,
 mutation detection and crash recovery in disposable projects.
+`NeverDHarness.expert_series` checks ordered cumulative releases, separate
+histories across interleaved jobs, shared limits, reply cutoffs and
+late qualification failures that return to the original expert.
 `NeverDHarness.fork_thread` verifies the cut, selection, isolation and
 reopening after source deletion. These tests use temporary projects and loopback
 model fixtures; no provider credentials are required.

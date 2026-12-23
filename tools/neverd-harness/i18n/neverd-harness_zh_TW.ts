@@ -6883,6 +6883,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>批次 %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>已發佈：%1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>批次順序：%1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>指令碼以你的身分執行，呼叫模型可能產生費用。請為每個項目設定大於零的嘗試次數和權杖上限，跨批次共用。每批發佈前，本批和先前所有輸入都必須通過驗收。</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>專家團隊</translation>
     </message>

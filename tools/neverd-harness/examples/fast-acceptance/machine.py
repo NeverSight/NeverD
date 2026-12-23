@@ -340,9 +340,14 @@ class Fixture:
         return result, bytes(cpu.mem_read(DATA, PAGE))
 
 
-def states(seed, row):
-    rng = random.Random(seed)
-    limits = [0, 1, 2**32 - 1, 2**32, 2**32 + 1, 2**63 - 1, 2**63, 2**64 - 1]
+def states(seed, row, *, replay=False):
+    # The second suite must exercise more than another optimization level.
+    # Change the boundary values, the payloads and the initial data pages.
+    rng = random.Random(f"replay:{seed}" if replay else seed)
+    if replay:
+        limits = [2**n + delta for n in (8, 16, 31, 48) for delta in (-1, 0)]
+    else:
+        limits = [0, 1, 2**32 - 1, 2**32, 2**32 + 1, 2**63 - 1, 2**63, 2**64 - 1]
     for i in range(TRIALS):
         if i < len(limits):
             args = [limits[(i + offset) % len(limits)] for offset in (0, 3, 5)]
@@ -353,7 +358,7 @@ def states(seed, row):
         yield args, rng.randbytes(PAGE)
 
 
-def compare(tools, image, source, arch, expected, seed):
+def compare(tools, image, source, arch, expected, seed, *, replay=False):
     original = Fixture(image, arch)
     require(sorted(original.functions) == sorted(expected), "Incomplete ELF coverage.")
     with tempfile.TemporaryDirectory(prefix="nd-compare-") as tmp:
@@ -363,14 +368,15 @@ def compare(tools, image, source, arch, expected, seed):
             Path(tmp),
             arch,
             "nd_entry",
-            "O2",
+            "O1" if replay else "O2",
         )
         rewritten = Fixture(binary, arch)
         digest = sha256(binary.read_bytes()).hexdigest()
     (entry,) = [pc for pc, name in rewritten.functions.items() if name == "nd_entry"]
     calls = writes = 0
     for pc, name in original.functions.items():
-        for i, (args, data) in enumerate(states(seed ^ pc, name.startswith("row_"))):
+        inputs = states(seed ^ pc, name.startswith("row_"), replay=replay)
+        for i, (args, data) in enumerate(inputs):
             context = (
                 f"machine {arch} {name} trial={i} seed={seed} "
                 f"inputs={','.join(hex(x) for x in args)}"

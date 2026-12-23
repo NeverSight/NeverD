@@ -6883,6 +6883,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>Stapel %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>Veröffentlicht: %1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>Reihenfolge der Stapel: %1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>Die Skripte laufen mit deinen Rechten. Die Modellnutzung kann Kosten verursachen. Lege für jedes Element positive Obergrenzen für Versuche und Tokens fest. Sie gelten über alle Stapel hinweg. Vor der Veröffentlichung muss jeder Stapel zusammen mit allen bisherigen Eingaben die Prüfungen bestehen.</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>Expertenteam</translation>
     </message>

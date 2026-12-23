@@ -104,6 +104,9 @@ ActionButton {
     function caption(job) {
         let label = job.task_name + " · " + status(job)
         if (job.isBatch) {
+            if (job.batch_name)
+                label += " · " + qsTr("Batch %1").arg(job.batch_index + "/" + job.batch_count)
+                         + " · " + job.batch_name
             const position = job.item && job.checked !== undefined ? job.checked + 1 : job.passed
             label += " · " + position + "/" + job.count
             if (job.round > 1) label += " · " + qsTr("Round %1").arg(job.round)
@@ -141,6 +144,8 @@ ActionButton {
             lines.push(qsTranslate("ExecutionView", "Queued") + " · " + job.queued)
         if (job.issue) lines.push(job.issue)
         if (job.isBatch) {
+            if (job.releases?.length)
+                lines.push(qsTr("Published: %1").arg(job.releases.map(step => step.batch).join(", ")))
             if (job.release) lines.push(qsTr("Release: %1").arg(job.release))
             if (job.report) lines.push(qsTr("Report: %1").arg(job.report))
         }
@@ -171,6 +176,7 @@ ActionButton {
         property bool batchMode: false
         readonly property bool editingBatch: editing && batchMode
         property var review: ({})
+        readonly property bool series: batchMode && !!review.batches?.length
         readonly property bool singleValid: /^[a-z0-9][a-z0-9_-]*$/.test(taskName.text)
             && taskName.length <= team.limits.nameLength
             && !team.jobs.some(job => job.task_name === taskName.text && (job.active || job.status === "armed"))
@@ -178,6 +184,7 @@ ActionButton {
         readonly property bool reserveValid: !batchMode || !reserve.length || reserve.text === "0"
             || (/^[1-9][0-9]*$/.test(reserve.text) && Number(reserve.text) < Number(tokens.text))
         readonly property bool valid: team.available && reserveValid
+            && (!series || (Number(attempts.text) > 0 && Number(tokens.text) > 0))
             && (batchMode ? !!manifest.text.trim() && !team.batch.active : singleValid)
             && /^(0|[1-9][0-9]*)$/.test(attempts.text) && Number(attempts.text) <= team.limits.maxAttempts
             && (!tokens.length || (/^[1-9][0-9]*$/.test(tokens.text) && Number.isSafeInteger(Number(tokens.text))))
@@ -375,13 +382,14 @@ ActionButton {
                         color: Theme.prose
                         text: !visible ? "" : [
                             sheet.review.name + " · " + qsTr("%1 items").arg(sheet.review.count),
+                            sheet.series ? qsTr("Batch order: %1").arg(sheet.review.batches.join(", ")) : "",
                             qsTranslate("Main", "Project folder") + " · " + sheet.review.root,
                             qsTr("Toolchain: %1").arg(relative(sheet.review.base)),
                             qsTr("Runner: %1").arg(relative(sheet.review.runner)),
                             qsTr("Checker: %1").arg(relative(sheet.review.checker)),
                             qsTr("Updater: %1").arg(relative(sheet.review.updater)),
                             qsTr("Publish to: %1").arg(relative(sheet.review.publish)),
-                        ].join("\n")
+                        ].filter(Boolean).join("\n")
                     }
                     FormLabel { id: nameLabel; visible: !sheet.batchMode; text: qsTr("Expert name · reuse a name to continue") }
                     Field {
@@ -451,7 +459,7 @@ ActionButton {
                             Accessible.name: tokensLabel.text
                             Layout.fillWidth: true; Layout.minimumWidth: 0
                             inputMethodHints: Qt.ImhDigitsOnly
-                            placeholderText: qsTranslate("GoalEditor", "Unlimited")
+                            placeholderText: sheet.series ? "" : qsTranslate("GoalEditor", "Unlimited")
                         }
                         Field {
                             id: timeout
@@ -496,6 +504,7 @@ ActionButton {
                         textFormat: Text.PlainText; wrapMode: Text.Wrap
                         text: !team.available ? qsTr("Use an idle chat with full access, at least two agents and one level of delegation.")
                               : sheet.batchMode && sheet.rejectedInput ? qsTr("Review the manifest, scripts and limits again.")
+                              : sheet.series ? qsTr("Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.")
                               : sheet.batchMode ? qsTr("Scripts run as you. Only failures go to the model and may incur charges. Limits are per item; 0 attempts means unlimited retries. Nothing is published until every item passes.")
                               : sheet.rejectedInput ? qsTr("Check the expert name, paths and limits.")
                               : qsTr("The script runs as you with the candidate path. Only exit code 0 replaces the file. With 0 attempts, retries continue until accepted or stopped. Model charges apply.")

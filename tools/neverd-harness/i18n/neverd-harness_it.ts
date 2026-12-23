@@ -6883,6 +6883,22 @@ Qui compaiono note, script e rapporti.</translation>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>Lotto %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>Pubblicati: %1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>Ordine dei lotti: %1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>Gli script vengono eseguiti con i tuoi permessi. Il modello può comportare costi. Imposta per ogni elemento limiti positivi di tentativi e token condivisi tra i lotti. Prima di pubblicare un lotto devono superare i controlli anche tutti gli input precedenti.</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>Team di esperti</translation>
     </message>
