@@ -37,7 +37,7 @@ public:
       argv.append(Trial.Output);
       if (!Trial.Proposal.isEmpty())
         argv.append(Trial.Proposal);
-      command(argv, false);
+      command(argv, Step::Run);
     });
   }
 
@@ -48,6 +48,7 @@ public:
   }
 
 private:
+  enum class Step { Run, Check, Replay };
   BatchTrial Trial;
   const BatchPlan &Plan;
   builtin::Done Done;
@@ -91,57 +92,71 @@ private:
 
   // Only an opt-in item requires a structured receipt. Preserve free-form
   // stdout for existing checkers and the actual diagnostic on nonzero exits.
-  void verifyCounts(QJsonObject &result) const {
-    if (Trial.Checks.isEmpty())
+  void verifyCounts(QJsonObject &result, const QJsonObject &expected) const {
+    if (expected.isEmpty())
       return;
     const auto output = result.value("stdout").toString().toUtf8();
     const auto counts = QJsonDocument::fromJson(output).object();
-    if (!result.value("truncated").toBool() && counts == Trial.Checks)
+    if (!result.value("truncated").toBool() && counts == expected)
       return;
     result["exit_code"] = 1;
-    result["stderr"] =
-        "Incomplete check counts. Expected checker JSON: " +
-        QString::fromUtf8(
-            QJsonDocument(Trial.Checks).toJson(QJsonDocument::Compact));
+    result["stderr"] = "Incomplete check counts. Expected checker JSON: " +
+                       QString::fromUtf8(QJsonDocument(expected).toJson(
+                           QJsonDocument::Compact));
   }
 
-  void command(const QJsonArray &argv, bool checking) {
+  void check(Step step) {
+    auto args = Plan.Checker.Command;
+    args.append(Trial.Input);
+    args.append(Trial.Output);
+    if (step == Step::Replay)
+      args.append("--replay");
+    command(args, step);
+  }
+
+  void command(const QJsonArray &argv, Step step) {
     Stop = builtin::runCommand(
         this, Plan.ProjectRoot, argv, Trial.TimeoutMs,
-        [this, checking](QJsonObject result) {
+        [this, step](QJsonObject result) {
           Stop = {};
+          const bool checking = step != Step::Run;
           result["stage"] = checking ? "checker" : "runner";
+          if (step == Step::Replay)
+            result["suite"] = "replay";
           if (Cancelled || result.contains("error") ||
               result["cancelled"].toBool())
             return finish(std::move(result));
           const bool success = result["exit_code"] == 0;
-          inspect(checking || success,
-                  [this, checking, success,
-                   result = std::move(result)](const BatchTree &files) mutable {
-                    if (checking) {
-                      if (files.Digest != Checked)
-                        return fail("The checker changed a candidate file.");
-                      if (success && !files.Files) {
-                        // A checker that forgot to require an output cannot
-                        // certify an empty folder. Route this like a rejection.
-                        result["missing_output"] = true;
-                        result["exit_code"] = 1;
-                        result["stderr"] = "The runner produced no files.";
-                      } else if (success) {
-                        verifyCounts(result);
-                      }
-                      result["files_sha256"] = files.Digest;
-                      result["files"] = files.Files;
-                      return finish(std::move(result));
-                    }
-                    if (!success)
-                      return finish(std::move(result));
-                    Checked = files.Digest;
-                    auto args = Plan.Checker.Command;
-                    args.append(Trial.Input);
-                    args.append(Trial.Output);
-                    command(args, true);
-                  });
+          inspect(checking || success, [this, step, success,
+                                        result = std::move(result)](
+                                           const BatchTree &files) mutable {
+            if (step != Step::Run) {
+              if (files.Digest != Checked)
+                return fail("The checker changed a candidate file.");
+              if (success && !files.Files) {
+                // A checker that forgot to require an output cannot
+                // certify an empty folder. Route this like a rejection.
+                result["missing_output"] = true;
+                result["exit_code"] = 1;
+                result["stderr"] = "The runner produced no files.";
+              } else if (success) {
+                verifyCounts(result, step == Step::Check ? Trial.Checks
+                                                         : Trial.ReplayChecks);
+                // The extra suite can only add a gate. Check the same
+                // output digest again after the second invocation.
+                if (step == Step::Check && result["exit_code"] == 0 &&
+                    !Trial.ReplayChecks.isEmpty())
+                  return check(Step::Replay);
+              }
+              result["files_sha256"] = files.Digest;
+              result["files"] = files.Files;
+              return finish(std::move(result));
+            }
+            if (!success)
+              return finish(std::move(result));
+            Checked = files.Digest;
+            check(Step::Check);
+          });
         });
   }
 };

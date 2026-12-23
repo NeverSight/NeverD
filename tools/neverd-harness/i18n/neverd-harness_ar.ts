@@ -4200,6 +4200,10 @@ Notes, scripts and reports appear here.</source>
         <translation>ميزانية الرموز لجميع المحاولات (0: بلا حد).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>احجز جزءًا من --expert-tokens لكل عنصر في الدفعة إلى أن يفشل التحقق من مقترح أو من إعادة تشغيله.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>مهلة كل تشغيل للبرنامج النصي بالملّي ثانية.</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notes, scripts and reports appear here.</source>
         <translation>رمز الخروج: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>فشل التحقق عند إعادة التشغيل</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>آخر رفض</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>إلغاء التفويض</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>احتياطي الإصلاح (رموز)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>حدّد احتياطيًا أقل من الميزانية الإجمالية.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>جزء من الميزانية الإجمالية يُحجز حتى يفشل التحقق.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>عدد الرموز المتاحة في البداية: %1</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

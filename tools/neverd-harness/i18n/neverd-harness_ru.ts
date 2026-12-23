@@ -4200,6 +4200,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Бюджет токенов на все попытки (0: без ограничения).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Резервировать часть --expert-tokens для каждого элемента пакета до первой неудачной проверки предложения или его повторного прогона.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Тайм-аут каждого запуска скрипта в миллисекундах.</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notes, scripts and reports appear here.</source>
         <translation>Код выхода: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Повторная проверка не пройдена</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Последний отказ</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Отозвать</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Резерв на исправления (токены)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>Резерв должен быть меньше общего бюджета.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Часть общего бюджета, доступная только после неудачной проверки.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Изначально доступно токенов: %1</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

@@ -4200,6 +4200,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Tokenbudget für alle Versuche (0: unbegrenzt).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Einen Teil von --expert-tokens je Stapelelement zurückhalten, bis die Prüfung eines Vorschlags oder dessen Wiederholung fehlschlägt.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Zeitlimit pro Skriptaufruf in Millisekunden.</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Exitcode: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Erneute Prüfung fehlgeschlagen</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Letzte Ablehnung</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Widerrufen</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Reserve für Korrekturen (Token)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>Die Reserve muss kleiner als das Gesamtbudget sein.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Teil des Gesamtbudgets, der erst nach einer fehlgeschlagenen Prüfung verfügbar ist.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Anfangs verfügbar: %1 Token</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

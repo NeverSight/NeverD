@@ -649,7 +649,8 @@ ExpertTeam {
         }
         function startBatch(side, spec) {
             team.record = ["batch",side,spec.projectId,spec.sessionId,spec.manifest,
-                           spec.revision,spec.attempts,spec.tokenBudget,spec.timeoutMs].join("/")
+                           spec.revision,spec.attempts,spec.tokenBudget,spec.timeoutMs,
+                           spec.repairReserveTokens ?? "none"].join("/")
             return true
         }
         function startExpert(side, spec) {
@@ -690,6 +691,7 @@ ExpertTeam {
     QVERIFY(submit && !submit->isEnabled());
     item("expertAssignment")->setProperty("text", "Prepare rows");
     QVERIFY(item("expertAttempts") && item("expertTokens"));
+    QVERIFY(!item("batchRepairReserve"));
     for (auto bad : {"-1", "3.5", "9007199254740992"}) {
       item("expertAttempts")->setProperty("text", bad);
       QVERIFY(!submit->isEnabled());
@@ -744,7 +746,21 @@ ExpertTeam {
     QVERIFY(submit);
     item("batchManifest")->setProperty("text", "test input.json");
     item("expertAttempts")->setProperty("text", "3");
+    auto *reserve = item("batchRepairReserve");
+    QVERIFY(reserve && reserve->property("text").toString().isEmpty());
     QVERIFY(submit->isEnabled());
+    reserve->setProperty("text", "250");
+    QVERIFY(!submit->isEnabled()); // No finite total.
+    item("expertTokens")->setProperty("text", "1200");
+    for (auto bad : {"-1", "0.5", "1200", "1201", "x"}) {
+      reserve->setProperty("text", bad);
+      QVERIFY(!submit->isEnabled());
+    }
+    reserve->setProperty("text", "250");
+    QVERIFY(submit->isEnabled());
+    QVERIFY(item("batchReserveHint"));
+    QVERIFY(
+        item("batchReserveHint")->property("text").toString().contains("950"));
     QVERIFY(QMetaObject::invokeMethod(submit, "click"));
     QCOMPARE(panel->property("record").toString(), "preview/test input.json");
     QTRY_VERIFY(item("batchReview"));
@@ -761,7 +777,20 @@ ExpertTeam {
     backend->setProperty("toolAccess", "full");
     QVERIFY(QMetaObject::invokeMethod(submit, "click"));
     QCOMPARE(panel->property("record").toString(),
-             "batch/true/project/side/batch.json/approved/3/0/60000");
+             "batch/true/project/side/batch.json/approved/3/1200/60000/250");
+    QTRY_VERIFY(!item("submitExpert"));
+    // The next review must not inherit the previous batch's spending limits.
+    QVERIFY(QMetaObject::invokeMethod(panel.get(), "openBatch"));
+    QTRY_VERIFY(item("batchRepairReserve"));
+    QCOMPARE(item("batchRepairReserve")->property("text").toString(), "");
+    QCOMPARE(item("expertTokens")->property("text").toString(), "");
+    submit = item("submitExpert");
+    QVERIFY(submit && submit->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QTRY_VERIFY(item("batchReview"));
+    QVERIFY(QMetaObject::invokeMethod(submit, "click"));
+    QCOMPARE(panel->property("record").toString(),
+             "batch/true/project/side/batch.json/approved/0/0/60000/none");
     QTRY_VERIFY(!item("submitExpert"));
     panel->setProperty("side", false);
     backend->setProperty("expertTeam", QVariantList{});

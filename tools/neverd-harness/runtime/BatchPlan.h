@@ -21,7 +21,9 @@ namespace neverd::harness {
 struct BatchItem {
   QString Id, Input, Expert;
   // Optional exact coverage counts from the trusted checker, not the runner.
-  QJsonObject Checks;
+  QJsonObject Checks, ReplayChecks;
+  // Reviewed, item-local data exposed only through read_candidate.
+  QJsonObject ProposalGuide;
 };
 
 // Paths in a manifest are relative to its project, not to a model-selected

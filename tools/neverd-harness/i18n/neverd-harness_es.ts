@@ -4200,6 +4200,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Presupuesto de tokens para todos los intentos (0: sin límite).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Reservar parte de --expert-tokens de cada elemento del lote hasta que falle la verificación de una propuesta o de su repetición.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Tiempo límite por ejecución del script, en milisegundos.</translation>
     </message>
@@ -6903,12 +6907,32 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>Código de salida: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Falló la verificación al repetir la ejecución</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Último rechazo</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Revocar</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Reserva para correcciones (tokens)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>La reserva debe ser inferior al presupuesto total.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Parte del presupuesto total reservada hasta que falle una verificación.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Presupuesto inicial: %1 tokens</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

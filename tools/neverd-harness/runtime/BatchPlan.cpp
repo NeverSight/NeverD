@@ -9,6 +9,7 @@
 //===----------------------------------------------------------------------===//
 #include "BatchPlan.h"
 
+#include "Config.h"
 #include "models/ModelProfile.h"
 #include "platform/AppPaths.h"
 
@@ -17,6 +18,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLockFile>
 #include <QSet>
 #include <QStringList>
@@ -211,7 +213,10 @@ bool BatchPlan::load(const Project &project, const QString &file,
   QSet<QString> ids, names;
   for (const auto entry : root["items"].toArray()) {
     const auto item = entry.toObject();
-    if (!allowedKeys(item, {"id", "input", "expert", "checks"}, error))
+    if (!allowedKeys(item,
+                     {"id", "input", "expert", "checks", "replay_checks",
+                      "proposal_guide"},
+                     error))
       return false;
     const auto id = item["id"].toString();
     const auto name =
@@ -227,13 +232,26 @@ bool BatchPlan::load(const Project &project, const QString &file,
       return false;
     if (under(input, Publish) || under(Publish, input))
       return fail(error, "A batch input cannot overlap the release directory.");
-    const auto checks = item["checks"].toObject();
-    if (item.contains("checks") && checks.isEmpty())
-      return fail(error, "Expected a nonempty object of check counts.");
-    for (auto it = checks.begin(); it != checks.end(); ++it)
-      if (!ProjectStore::validSubagentName(it.key()) || it.value().toInt() <= 0)
-        return fail(error, "Use named, positive integer check counts.");
-    Items.append({id, input, name, checks});
+    for (const auto *key : {"checks", "replay_checks"}) {
+      if (!item.contains(key))
+        continue;
+      const auto counts = item[key].toObject();
+      if (counts.isEmpty() || !item.contains("checks"))
+        return fail(error, "Expected nonempty check counts; replay_checks "
+                           "requires checks.");
+      for (auto it = counts.begin(); it != counts.end(); ++it)
+        if (!ProjectStore::validSubagentName(it.key()) ||
+            it.value().toInt() <= 0)
+          return fail(error, "Use named, positive integer check counts.");
+    }
+    const auto guide = item["proposal_guide"].toObject();
+    if (item.contains("proposal_guide") &&
+        (guide.isEmpty() ||
+         QString::fromUtf8(QJsonDocument(guide).toJson(QJsonDocument::Compact))
+                 .size() > kExpertNoteCharacters))
+      return fail(error, "Use a nonempty, bounded proposal_guide object.");
+    Items.append({id, input, name, item["checks"].toObject(),
+                  item["replay_checks"].toObject(), guide});
   }
   Current = QDir(Publish).filePath("current.json");
   if (!pointer(*this, Previous, PointerDigest, error))

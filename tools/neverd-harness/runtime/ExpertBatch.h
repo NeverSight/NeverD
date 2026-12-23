@@ -15,6 +15,7 @@
 #include "models/ModelProfile.h"
 #include "project/ProjectStore.h"
 
+#include <QByteArray>
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QList>
@@ -30,7 +31,7 @@ class ResearchRuntime;
 // rejects any change to the files across the read-only verification step.
 struct BatchTrial {
   QString Input, InputHash, Toolchain, ChainHash, Output, Proposal;
-  QJsonObject Checks;
+  QJsonObject Checks, ReplayChecks;
   int TimeoutMs = 0;
   builtin::Cancel run(QObject *owner, const BatchPlan &plan,
                       builtin::Done done);
@@ -44,15 +45,18 @@ public:
   void cancel();
   bool current(QString &error) const;
   builtin::Cancel testRepair(QObject *owner, qsizetype item,
-                             const QString &path, builtin::Done done);
+                             const QString &path, const QByteArray &proposal,
+                             builtin::Done done);
 
 private:
   struct ItemState {
-    QString InputHash, OutputHash, JobId;
-    QJsonObject Failure, Proposal;
+    QString InputHash, OutputHash, JobId, StagedRun, StagedHash;
+    QJsonObject Failure;
+    QByteArray Proposal = "{}";
     int Attempts = 0;
     qint64 Tokens = 0, BudgetUsed = 0;
-    bool Passed = false, UsageIncomplete = false;
+    bool Passed = false, UsageIncomplete = false, RequireReplay = false;
+    bool ReserveReleased = false;
   };
   ResearchRuntime &Owner;
   BatchPlan Plan;
@@ -67,7 +71,7 @@ private:
   QString StopReason, Issue;
   qsizetype Cursor = 0, Passed = 0;
   int Round = 1;
-  qint64 Attempts = 0, Tokens = 0;
+  qint64 Attempts = 0, Tokens = 0, RepairReserve = 0;
   ExpertLimits Limits;
   bool Settled = false;
 

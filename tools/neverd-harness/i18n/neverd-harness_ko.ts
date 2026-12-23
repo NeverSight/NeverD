@@ -4200,6 +4200,10 @@ Notes, scripts and reports appear here.</source>
         <translation>모든 시도에 사용할 총 토큰 한도(0: 무제한).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>배치 항목별 --expert-tokens 중 일부를 제안 검증이나 재실행 검증에 실패할 때까지 남겨 둡니다.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>스크립트 실행별 제한 시간(밀리초).</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notes, scripts and reports appear here.</source>
         <translation>종료 코드: %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>재실행 검증 실패</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>마지막 거부 이유</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>승인 철회</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>수정용 예비 토큰</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>예비 토큰 수를 전체 예산보다 작게 설정하세요.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>검증에 실패할 때까지 전체 예산에서 따로 남겨 두는 양입니다.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>초기 사용 가능 토큰: %1개</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

@@ -4200,6 +4200,10 @@ Notes, scripts and reports appear here.</source>
         <translation>所有嘗試共用的詞元預算（0：無限制）。</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>從每一項的 --expert-tokens 總額中預留一部分，候選方案驗收或重播失敗後自動啟用。</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>每次執行指令碼的逾時時間（毫秒）。</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notes, scripts and reports appear here.</source>
         <translation>結束碼：%1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>重播驗收未通過</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>上一次未通過的原因</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>撤銷授權</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>修復預留額度（token）</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>請先設定總預算，預留額度須小於總預算。</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>從總預算中預留，驗收失敗後自動啟用。</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>初始可用：%1 token</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

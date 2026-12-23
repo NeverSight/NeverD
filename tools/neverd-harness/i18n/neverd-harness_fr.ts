@@ -4200,6 +4200,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Budget de jetons pour tous les essais (0 : illimité).</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>Réserver une partie de --expert-tokens pour chaque élément du lot jusqu’à l’échec de la vérification d’une proposition ou de sa réexécution.</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>Délai maximal de chaque exécution du script, en millisecondes.</translation>
     </message>
@@ -6903,12 +6907,32 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Code de sortie : %1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>Échec de la vérification après réexécution</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>Dernier refus</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>Révoquer</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>Réserve pour les corrections (jetons)</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>Définissez une réserve inférieure au budget total.</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>Part du budget total réservée jusqu’à l’échec d’une vérification.</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>Budget initial : %1 jetons</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>

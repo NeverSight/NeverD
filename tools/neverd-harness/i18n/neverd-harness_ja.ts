@@ -4200,6 +4200,10 @@ Notes, scripts and reports appear here.</source>
         <translation>全試行を通じたトークン予算（0：無制限）。</translation>
     </message>
     <message>
+        <source>Hold back part of each batch item&apos;s --expert-tokens until a checked proposal or its replay fails.</source>
+        <translation>バッチの各項目の --expert-tokens の一部を、提案の検証または再実行時の検証に失敗するまで確保します。</translation>
+    </message>
+    <message>
         <source>Timeout for each script invocation in milliseconds.</source>
         <translation>スクリプトを実行するたびのタイムアウト（ミリ秒）。</translation>
     </message>
@@ -6903,12 +6907,32 @@ Notes, scripts and reports appear here.</source>
         <translation>終了コード：%1</translation>
     </message>
     <message>
+        <source>Replay check failed</source>
+        <translation>再実行時の検証に失敗しました</translation>
+    </message>
+    <message>
         <source>Last rejection</source>
         <translation>前回の不合格理由</translation>
     </message>
     <message>
         <source>Revoke</source>
         <translation>取り消す</translation>
+    </message>
+    <message>
+        <source>Repair reserve (tokens)</source>
+        <translation>修正用の予備枠（トークン）</translation>
+    </message>
+    <message>
+        <source>Set a reserve below the total budget.</source>
+        <translation>予備枠は総予算より小さくしてください。</translation>
+    </message>
+    <message>
+        <source>Part of the total budget, held until a check fails.</source>
+        <translation>総予算のうち、検証に失敗するまで確保しておく分です。</translation>
+    </message>
+    <message>
+        <source>Initial allowance: %1 tokens</source>
+        <translation>初回に使用可能：%1 トークン</translation>
     </message>
     <message>
         <source>Expert name · reuse a name to continue</source>
