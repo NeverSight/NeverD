@@ -475,7 +475,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // that unwinds into a landing pad ends its block, and its straight-line
       // code goes on in the block after it (straightLineContinuation).
       MedBlock *const Continuation = straightLineContinuation(Func, Blk, OI);
-      bool Straight = ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false);
+      bool Straight =
+          ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false);
       if (Straight && Continuation)
         Straight =
             ScanReads(Continuation->Ops, 0, Redefined, /*PastBlock=*/false);
