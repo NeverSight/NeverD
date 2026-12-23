@@ -325,9 +325,31 @@ TEST(R5900Pipeline, MultimediaLanesAreComputedFromBothHalves) {
   ASSERT_TRUE(clean(P)) << P.Result.Error << P.Text;
 }
 
+// The multimedia instructions whose lanes the PCSX2 interpreter defines:
+// saturating additions and subtractions, maxima and minima, magnitudes,
+// shifts, interleavings and exchanges, and the moves of the 128-bit HI and
+// LO, each between two pcpyld and an sq.
+TEST(R5900Pipeline, TheInterpretersMultimediaLanesAreLifted) {
+  // paddsw, psubub, pmaxh, pabsh, pinth, pexcw, psraw 17, psravw,
+  // pextub, and pmthi v0 then pmfhi t1
+  for (const uint32_t Word :
+       {0x70434c08u, 0x70434e68u, 0x704349c8u, 0x70034968u, 0x70434a89u,
+        0x70034fa9u, 0x70034c7fu, 0x704348e9u, 0x70434ea8u}) {
+    SCOPED_TRACE(std::to_string(Word));
+    // pcpyld v0, a0, a1; pcpyld v1, a2, a3; Word; sq t1, 0(t0); jr ra; nop
+    const auto L = lift(
+        kEABI64, {0x70851389, 0x70c71b89, Word, 0x7d090000, 0x03e00008, 0});
+    ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  }
+  const auto M = lift(
+      kEABI64, {0x70851389, 0x70400229, 0x70004a09, 0x7d090000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(M)) << M.Result.Error << M.Text;
+}
+
 TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
-  // pmaxw v0, a0, a1; jr ra; nop
-  const auto L = lift(kEABI64, {0x708510c8, 0x03e00008, 0});
+  // pmulth v0, a0, a1, whose lanes of HI and LO no source the lifter
+  // follows defines; jr ra; nop
+  const auto L = lift(kEABI64, {0x70851709, 0x03e00008, 0});
   ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;
   const auto &Unsupported =
       L.Result.FunctionAudits.front().UnsupportedInstructions;

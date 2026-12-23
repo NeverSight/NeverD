@@ -140,6 +140,94 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
     return WriteRD(Join(llvm::ArrayRef(Lanes).take_front(PerHalf), Bytes),
                    Join(llvm::ArrayRef(Lanes).drop_front(PerHalf), Bytes));
   };
+  // The lanes rd takes, Bytes each, the least significant first: of rt
+  // when a pair's first member is 0, of rs when it is 1, by its index over
+  // the whole 128 bits.
+  const auto Gather = [&](unsigned Bytes,
+                          llvm::ArrayRef<std::pair<unsigned, unsigned>> Map) {
+    const unsigned PerHalf = 8 / Bytes;
+    llvm::SmallVector<NdVar, 16> Lanes;
+    for (const auto &[Source, Index] : Map)
+      Lanes.push_back(Lane(Half(Source ? RS : RT, Index >= PerHalf), Bytes,
+                           Index % PerHalf));
+    return WriteRD(Join(llvm::ArrayRef(Lanes).take_front(PerHalf), Bytes),
+                   Join(llvm::ArrayRef(Lanes).drop_front(PerHalf), Bytes));
+  };
+  // Each lane of rt alone, Bytes wide, through \p Map.
+  const auto OwnLanes = [&](unsigned Bytes, auto Map) {
+    if (RS)
+      return false;
+    NdVar Halves[2];
+    for (bool HighHalf : {false, true}) {
+      const NdVar Value = Half(RT, HighHalf);
+      llvm::SmallVector<NdVar, 8> Lanes;
+      for (unsigned I = 0; I < 8 / Bytes; ++I)
+        Lanes.push_back(Map(Lane(Value, Bytes, I), Bytes));
+      Halves[HighHalf] = Join(Lanes, Bytes);
+    }
+    return WriteRD(Halves[0], Halves[1]);
+  };
+  const auto Ones = [](unsigned Bytes) {
+    return Bytes >= 8 ? ~uint64_t{0} : (uint64_t{1} << (8 * Bytes)) - 1;
+  };
+  // An addition or subtraction that stays within the lane's range: signed,
+  // or unsigned at its maximum or at zero.
+  const auto Saturating = [&](NdOp Opcode, bool Signed) {
+    return [&, Opcode, Signed](NdVar A, NdVar B, unsigned Bytes) {
+      if (!Signed && Opcode == NdOp::INT_SUB)
+        return S.select(S.binary(NdOp::INT_LESS, A, B, 1), NdVar::cst(0, Bytes),
+                        S.binary(NdOp::INT_SUB, A, B, Bytes));
+      const unsigned Wide = 2 * Bytes;
+      const NdVar Sum = S.binary(Opcode, S.resize(A, Wide, Signed),
+                                 S.resize(B, Wide, Signed), Wide);
+      const uint64_t Bits = 8 * Bytes;
+      const NdVar Max = NdVar::cst(
+          Signed ? (uint64_t{1} << (Bits - 1)) - 1 : Ones(Bytes), Wide);
+      NdVar Result = S.select(
+          S.binary(Signed ? NdOp::INT_SLESS : NdOp::INT_LESS, Max, Sum, 1), Max,
+          Sum);
+      if (Signed) {
+        const NdVar Min =
+            NdVar::cst(Ones(Wide) & ~((uint64_t{1} << (Bits - 1)) - 1), Wide);
+        Result =
+            S.select(S.binary(NdOp::INT_SLESS, Result, Min, 1), Min, Result);
+      }
+      return S.resize(Result, Bytes);
+    };
+  };
+  const auto Extreme = [&](bool Greatest) {
+    return [&, Greatest](NdVar A, NdVar B, unsigned) {
+      const NdVar Less = S.binary(NdOp::INT_SLESS, A, B, 1);
+      return Greatest ? S.select(Less, B, A) : S.select(Less, A, B);
+    };
+  };
+  // The magnitude, with the most negative number's taken as the greatest.
+  const auto Absolute = [&](NdVar A, unsigned Bytes) {
+    const uint64_t Sign = uint64_t{1} << (8 * Bytes - 1);
+    const NdVar Negated =
+        S.binary(NdOp::INT_SUB, NdVar::cst(0, Bytes), A, Bytes);
+    const NdVar Magnitude = S.select(
+        S.binary(NdOp::INT_SLESS, A, NdVar::cst(0, Bytes), 1), Negated, A);
+    return S.select(S.binary(NdOp::INT_EQUAL, A, NdVar::cst(Sign, Bytes), 1),
+                    NdVar::cst(Sign - 1, Bytes), Magnitude);
+  };
+  const auto Shift = [&](NdOp Opcode, unsigned Amount) {
+    return [&, Opcode, Amount](NdVar A, unsigned Bytes) {
+      return S.binary(Opcode, A, NdVar::cst(Amount, Bytes), Bytes);
+    };
+  };
+  // The low word of each half of rt shifted by the low five bits of the
+  // same half's low word of rs, sign-extended to the half.
+  const auto VariableShift = [&](NdOp Opcode) {
+    NdVar Halves[2];
+    for (bool HighHalf : {false, true}) {
+      const NdVar Amount = S.binary(
+          NdOp::INT_AND, Lane(Half(RS, HighHalf), 4, 0), NdVar::cst(31, 4), 4);
+      Halves[HighHalf] = S.resize(
+          S.binary(Opcode, Lane(Half(RT, HighHalf), 4, 0), Amount, 4), 8, true);
+    }
+    return WriteRD(Halves[0], Halves[1]);
+  };
   switch (Op) {
   case SPECIAL:
     // MULT and MULTU that name rd also write it, with LO.
@@ -174,6 +262,41 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       case 6:
       case 10:
         return Lanewise(SA == 2 ? 4 : SA == 6 ? 2 : 1, Compare(true));
+      case 3:
+      case 7:
+        return Lanewise(SA == 3 ? 4 : 2, Extreme(true)); // PMAXW, PMAXH
+      case 16:
+      case 17:
+      case 20:
+      case 21:
+      case 24:
+      case 25: // PADDS and PSUBS of words, halfwords and bytes
+        return Lanewise(
+            SA < 20   ? 4
+            : SA < 24 ? 2
+                      : 1,
+            Saturating(SA & 1 ? NdOp::INT_SUB : NdOp::INT_ADD, true));
+      case 23: // PPACH
+        return Gather(
+            2,
+            {{0, 0}, {0, 2}, {0, 4}, {0, 6}, {1, 0}, {1, 2}, {1, 4}, {1, 6}});
+      case 27: // PPACB
+        return Gather(1, {{0, 0},
+                          {0, 2},
+                          {0, 4},
+                          {0, 6},
+                          {0, 8},
+                          {0, 10},
+                          {0, 12},
+                          {0, 14},
+                          {1, 0},
+                          {1, 2},
+                          {1, 4},
+                          {1, 6},
+                          {1, 8},
+                          {1, 10},
+                          {1, 12},
+                          {1, 14}});
       case 18:
         return Interleave(4, false); // PEXTLW
       case 19: {                     // PPACW
@@ -198,6 +321,27 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
         return Lanewise(SA == 2 ? 4 : SA == 6 ? 2 : 1, Compare(false));
       case 18:
         return Interleave(4, true); // PEXTUW
+      case 22:
+        return Interleave(2, true); // PEXTUH
+      case 26:
+        return Interleave(1, true); // PEXTUB
+      case 1:
+      case 5: // PABSW, PABSH
+        return OwnLanes(SA == 1 ? 4 : 2, Absolute);
+      case 3:
+      case 7:
+        return Lanewise(SA == 3 ? 4 : 2, Extreme(false)); // PMINW, PMINH
+      case 16:
+      case 17:
+      case 20:
+      case 21:
+      case 24:
+      case 25: // PADDU and PSUBU of words, halfwords and bytes
+        return Lanewise(
+            SA < 20   ? 4
+            : SA < 24 ? 2
+                      : 1,
+            Saturating(SA & 1 ? NdOp::INT_SUB : NdOp::INT_ADD, false));
       default:
         return false;
       }
@@ -205,6 +349,40 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       switch (SA) {
       case 14: // PCPYLD
         return WriteRD(Half(RT, false), Half(RS, false));
+      case 2:
+        return VariableShift(NdOp::INT_LEFT); // PSLLVW
+      case 3:
+        return VariableShift(NdOp::INT_RIGHT); // PSRLVW
+      case 8:
+      case 9: // PMFHI and PMFLO: the 128-bit HI or LO, pipeline 1's above.
+        if (RS || RT)
+          return false;
+        return WriteRD(SA == 8 ? High(false) : Low(false),
+                       SA == 8 ? High(true) : Low(true));
+      case 10: // PINTH
+        return Gather(
+            2,
+            {{0, 0}, {1, 4}, {0, 1}, {1, 5}, {0, 2}, {1, 6}, {0, 3}, {1, 7}});
+      case 26: // PEXEH
+        return !RS && Gather(2, {{0, 2},
+                                 {0, 1},
+                                 {0, 0},
+                                 {0, 3},
+                                 {0, 6},
+                                 {0, 5},
+                                 {0, 4},
+                                 {0, 7}});
+      case 27: // PREVH
+        return !RS && Gather(2, {{0, 3},
+                                 {0, 2},
+                                 {0, 1},
+                                 {0, 0},
+                                 {0, 7},
+                                 {0, 6},
+                                 {0, 5},
+                                 {0, 4}});
+      case 30: // PEXEW
+        return !RS && Gather(4, {{0, 2}, {0, 1}, {0, 0}, {0, 3}});
       case 18:
         return Bitwise(NdOp::INT_AND, false);
       case 19:
@@ -224,6 +402,33 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       switch (SA) {
       case 14: // PCPYUD
         return WriteRD(Half(RS, true), Half(RT, true));
+      case 3:
+        return VariableShift(NdOp::INT_ASHR); // PSRAVW
+      case 8:
+      case 9: { // PMTHI and PMTLO
+        if (RT || RD)
+          return false;
+        const bool ToHigh = SA == 8;
+        S.emit(NdOp::COPY, ToHigh ? High(false) : Low(false),
+               {Half(RS, false)});
+        S.emit(NdOp::COPY, ToHigh ? High(true) : Low(true), {Half(RS, true)});
+        return true;
+      }
+      case 10: // PINTEH
+        return Gather(
+            2,
+            {{0, 0}, {1, 0}, {0, 2}, {1, 2}, {0, 4}, {1, 4}, {0, 6}, {1, 6}});
+      case 26: // PEXCH
+        return !RS && Gather(2, {{0, 0},
+                                 {0, 2},
+                                 {0, 1},
+                                 {0, 3},
+                                 {0, 4},
+                                 {0, 6},
+                                 {0, 5},
+                                 {0, 7}});
+      case 30: // PEXCW
+        return !RS && Gather(4, {{0, 0}, {0, 2}, {0, 1}, {0, 3}});
       case 18:
         return Bitwise(NdOp::INT_OR, false);
       case 19:
@@ -242,6 +447,36 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       default:
         return false;
       }
+    case 4: { // PLZCW: the leading bits equal to the sign of each low
+              // word of rs, the sign itself left out.
+      if (RT || SA)
+        return false;
+      NdVar Counts[2];
+      for (unsigned I = 0; I < 2; ++I) {
+        const NdVar Word = Lane(Half(RS, false), 4, I);
+        const NdVar Rest =
+            S.binary(NdOp::INT_XOR, Word,
+                     S.binary(NdOp::INT_ASHR, Word, NdVar::cst(1, 4), 4), 4);
+        const NdVar Leading = S.makeTemp(4);
+        S.emit(NdOp::LZCOUNT, Leading, {Rest});
+        Counts[I] = S.binary(NdOp::INT_SUB, Leading, NdVar::cst(1, 4), 4);
+      }
+      if (RD)
+        S.write(RD, S.binary(NdOp::CONCAT, Counts[1], Counts[0], 8));
+      return true;
+    }
+    case 52:
+    case 54:
+    case 55:
+    case 60:
+    case 62:
+    case 63: { // PSLL, PSRL and PSRA of halfwords and of words by sa
+      const bool Word = Fn >= 60;
+      const NdOp Opcode = (Fn & 3) == 0   ? NdOp::INT_LEFT
+                          : (Fn & 3) == 2 ? NdOp::INT_RIGHT
+                                          : NdOp::INT_ASHR;
+      return OwnLanes(Word ? 4 : 2, Shift(Opcode, Word ? SA : SA & 15));
+    }
     case 0:
     case 1:
       return !SA && Multiply(false, Fn == 0, true);

@@ -3456,9 +3456,18 @@ whose lanes QEMU's TX79 translator defines are lifted lane by lane on the
 two halves: `psub` and `padd` of words, halfwords and bytes without
 saturation, the signed `pcgt` and `pceq` that set a true lane's bits,
 `pand`, `por`, `pxor`, `pnor`, `ppacw`, `pextlw`, `pextuw`, `pextlh`,
-`pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and `prot3w`. `sync.p` is SYNC's
-encoding with its type 16 and is lifted as that SYNC. The other multimedia
-instructions, the shift-amount register, `ei` and `di`, the vector unit's
+`pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and `prot3w`. So are those whose
+lanes the PCSX2 interpreter defines: the signed and unsigned saturating
+`padds`, `psubs`, `paddu` and `psubu`, `pmax`, `pmin`, `pabs` with the most
+negative number's magnitude the greatest, the shifts `psll`, `psrl` and
+`psra` of halfwords and words and `psllvw`, `psrlvw` and `psravw`, `plzcw`,
+`ppach`, `ppacb`, `pinth`, `pinteh`, `prevh`, `pexeh`, `pexew`, `pexch`,
+`pexcw`, `pextuh`, `pextub`, and `pmfhi`, `pmflo`, `pmthi` and `pmtlo`,
+which move the 128-bit HI and LO, pipeline 1's above pipeline 0's. `sync.p`
+is SYNC's encoding with its type 16 and is lifted as that SYNC. The other
+multimedia instructions, the lane multiplies and divides, `pext5`, `ppac5`,
+`padsbh`, `qfsrv`, `pmfhl` and `pmthl`, the shift-amount register, `ei`
+and `di`, the vector unit's
 instructions, coprocessor 0's registers, the TLB instructions, `ERET`,
 `CACHE` and the branches on coprocessor 0's and 2's conditions are refused
 by name. `PREF` lifts as on other MIPS cores, whose source the C writer
