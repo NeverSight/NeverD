@@ -21,6 +21,7 @@ import ChatReplay as replay  # noqa: E402
 
 # These fields describe the experiment, not the product. Default settings
 # have their own track and are reported, never equated to a matched budget.
+INTERRUPTION = "interrupted-attempt-v1"
 BLIND_SUITE = "dialogue-holdout-v6"
 MULTILINGUAL = "dialogue-holdout-v7"
 DRAWN_SUITES = (BLIND_SUITE, MULTILINGUAL)
@@ -87,6 +88,8 @@ def validate_budget(row):
 
 
 def validate(row):
+    if row.get("record") == INTERRUPTION:
+        raise ValueError("interrupted campaign: not a scoreable sample")
     for key in (*STRATA, *PROFILE[:3], "case"):
         if not isinstance(row[key], str) or not row[key].strip():
             raise ValueError(f"invalid {key}")

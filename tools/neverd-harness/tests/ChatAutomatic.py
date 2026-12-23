@@ -3,7 +3,6 @@
 
 import json
 from pathlib import Path
-import signal
 import sys
 import threading
 import time
@@ -262,12 +261,11 @@ def run(args, model, server=None, output=None):
     ]
     rows = []
     for name, policy in trials:
+        with live.attempt(output, f"{name}_{policy}", 210) as save:
+            row = trial(cli, pin, model, server, args.usd_per_million, name, cases[name], policy)
+            if save:
+                save(row)
         if not server:
-            signal.alarm(210)
-        row = trial(cli, pin, model, server, args.usd_per_million, name, cases[name], policy)
-        if not server:
-            signal.alarm(0)
-            print(json.dumps(row), file=output, flush=True)
             print(name, policy, row["status"], row["automatic"], row["passed"], flush=True)
         rows.append(row)
     result = studies.policy_report(rows, policies, trials)

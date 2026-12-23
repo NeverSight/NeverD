@@ -5437,6 +5437,23 @@ python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
 
+For live `ChatLive`, `ChatStudies`, `ChatDeepSeek`, `ChatDeepSeekPolicy`,
+`ChatAutomatic`, `ChatRetention` and `ChatPreview` runs, keep the companion
+`<samples>.attempts.jsonl` alongside the samples. Use fresh paths for both.
+Each trial records a durable `started` before setup, then `settled` only
+after its sample is saved. Settled means recorded, not passed. An unmatched
+start after a crash is unresolved; never assume the request was free or
+automatically resend it.
+
+On an exception the collector stops and writes an `interrupted-attempt-v1`
+marker, not a synthetic score or provider response. A known setup failure
+is `not_sent`. Otherwise the terminal state is `interrupted_unknown`.
+Only the temporary project's POST ledger can establish dispatch. If found,
+`observedPosts` and `completeReceipts` are lower bounds, not a bill.
+The journal contains no prompt, credential or exception text. Do not
+combine partial campaigns to create a passing result. Loopback self-tests
+do not require a journal or live configuration.
+
 For DeepSeek-family cold public text, a full request that is already within
 the original hard allowance **including** the safety margin gets a second
 soft check before excerpting an exactly repeated reply. Only complete prose sentences in

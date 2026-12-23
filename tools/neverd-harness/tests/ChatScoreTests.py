@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Accounting and comparability are tested separately from the loopback CLI."""
 
+import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ChatArena as arena  # noqa: E402
@@ -247,6 +250,8 @@ class Scores(unittest.TestCase):
         self.assertTrue(all(s["evidence"] == "unknown" and not s["campaign"] for s in specs))
         for spec in specs:
             rows = campaign(spec)
+            interrupted = [*rows, dict(record=score.INTERRUPTION)]
+            self.assertTrue(all(r["evidence"] == "unknown" for r in quality.capabilities(interrupted)))
             (measured,) = [s for s in quality.capabilities(rows) if s["evidence"] == "verified"]
             self.assertEqual(measured["scope"], "text-only")
             self.assertEqual(
@@ -1018,6 +1023,99 @@ class DialogueReceipts(unittest.TestCase):
             self.check_score(row, 1)
         row["posts"][-1]["fingerprint"] = "2"
         self.check_score(row, 0, "invalid-delivery")
+
+
+class LiveAttemptJournal(unittest.TestCase):
+    def setUp(self):
+        root = TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.path = Path(root.name) / "samples.jsonl"
+        self.ledger = Path(str(self.path) + ".attempts.jsonl")
+        patcher = patch.object(quality.signal, "alarm", create=True)
+        self.alarm = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def read(path):
+        return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+    def test_final_timeout_is_not_a_score_or_retry(self):
+        with self.path.open("x") as stream:
+            with quality.attempt(stream, "first", 150) as save:
+                self.assertEqual(self.read(self.ledger)[0]["state"], "started")
+                save(dict(passed=True))
+            with self.assertRaises(TimeoutError), quality.attempt(stream, "last", 240):
+                raise TimeoutError("private message")
+        first, last = self.read(self.path)
+        self.assertEqual(first, dict(passed=True))
+        self.assertEqual(last["case"], "last")
+        self.assertEqual(last["dispatch"], "unknown")
+        self.assertEqual(last["status"], "timeout")
+        self.assertIsNone(last["cost"])
+        self.assertFalse(last["passed"])
+        self.assertNotIn("private", self.path.read_text() + self.ledger.read_text())
+        self.assertEqual([r["state"] for r in self.read(self.ledger)],
+                         ["started", "settled", "started", "interrupted_unknown"])
+        self.assertEqual([c.args[0] for c in self.alarm.call_args_list], [150, 0, 240, 0])
+        with self.assertRaisesRegex(ValueError, "interrupted campaign"):
+            score.scoreboard([last])
+
+    def test_known_dispatch_survives_torn_receipt(self):
+        import ChatPanelTests as panel
+
+        model = dict(panel.MODEL, credentialId="private")
+
+        def prepare(c):
+            c.state = dict(modelSettings=model)
+
+        with (
+            self.path.open("x") as stream,
+            patch.object(quality.TextChat, "open", prepare),
+            patch.object(quality.TextChat, "invoke", return_value=True),
+            self.assertRaises(TimeoutError),
+            quality.attempt(stream, "last", 240),
+            quality.project(None, model, "morph", 128, None, window=16384) as c,
+        ):
+            c.book.mkdir(exist_ok=True)
+            (c.book / "usage-receipts.jsonl").write_bytes(
+                b'{"post":1,"model":"private"}\n{"settled":1,"complete":true}\n'
+                b'{"post":2}\n{"settled":'
+            )
+            raise TimeoutError()
+        marker, = self.read(self.path)
+        self.assertEqual(marker["dispatch"], "posted")
+        self.assertEqual((marker["observedPosts"], marker["completeReceipts"]), (2, 1))
+        self.assertEqual([r["state"] for r in self.read(self.ledger)],
+                         ["started", "dispatched", "interrupted_unknown"])
+        self.assertNotIn("private", self.path.read_text() + self.ledger.read_text())
+
+    def test_credential_deadline_precedes_first_submission(self):
+        import ChatPanelTests as panel
+
+        model = dict(panel.MODEL, credentialId="private")
+        with (
+            self.path.open("x") as stream,
+            patch.object(quality.TextChat, "open", side_effect=TimeoutError()),
+            self.assertRaises(TimeoutError),
+            quality.attempt(stream, "first", 150),
+            quality.project(None, model, "morph", 128, None),
+        ):
+            self.fail("unexpected submission")
+        marker, = self.read(self.path)
+        self.assertEqual(marker["state"], "not_sent")
+        self.assertNotIn("posts", marker)
+
+    def test_unmatched_start_and_no_overwrite(self):
+        # An abrupt process exit may leave no final sample. Never truncate
+        # the old journal or enter another attempt on that path.
+        with self.path.open("x") as stream:
+            with self.assertRaises(SystemExit), quality.attempt(stream, "first", 150):
+                raise SystemExit(1)
+            with self.assertRaises(FileExistsError), quality.attempt(stream, "second", 150):
+                self.fail("journal reused")
+        self.assertEqual(self.read(self.path), [])
+        start, = self.read(self.ledger)
+        self.assertEqual(start["state"], "started")
 
 
 if __name__ == "__main__":
