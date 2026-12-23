@@ -1097,6 +1097,10 @@
         <translation>下書きは作成されませんでした。チャットの処理終了後にプレビューを開き直してください。</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>上のメッセージを選ぶと、ここに下書きが表示されます。</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>下書きのプレビュー · %1 件のメッセージを省略</translation>
     </message>

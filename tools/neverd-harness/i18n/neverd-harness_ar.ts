@@ -1097,6 +1097,10 @@
         <translation>لم تُنشأ مسودة. أعد فتح المعاينة عند انتهاء المعالجة في المحادثة.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>حدّد الرسائل أعلاه لمعاينة المسودة.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>معاينة المسودة · عدد الرسائل المستبعدة: %1</translation>
     </message>

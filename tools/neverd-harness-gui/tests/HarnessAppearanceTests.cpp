@@ -1047,7 +1047,7 @@ ContextMeter {
             ++meter.reads
             return {total:3, revision:"v", choices:[
                 {id:"q", role:"user", quote:"> /compact"},
-                {id:"a", role:"assistant", quote:"> <b>答</b>"}]}
+                {id:"a", role:"assistant", quote:"> <b>答</b>\n> \n> Second line\n> > Quoted line"}]}
         }
         function createPublicDraft(side, selection) {
             if (side && selection.revision === "v" && selection.ids.join() === "a,q")
@@ -1078,11 +1078,20 @@ ContextMeter {
     QCOMPARE(meter->property("reads").toInt(), 1);
     QVERIFY(find("confirmPublicDraft"));
     QVERIFY(!find("confirmPublicDraft")->isEnabled());
+    // Only the list condenses the quotation. Newlines or markup must
+    // neither expand a row nor disappear from the read-only draft.
+    QVERIFY(find("publicText0"));
+    QCOMPARE(find("publicText1")->height(), find("publicText0")->height());
+    const auto before = find("publicText0")->mapToScene(QPointF());
+    QCOMPARE(find("publicText1")->property("excerpt").toString(),
+             "<b>答</b> Second line > Quoted line");
     QVERIFY(QMetaObject::invokeMethod(find("publicText1"), "click"));
+    QVERIFY(waitForFrame(window));
+    QCOMPARE(find("publicText0")->mapToScene(QPointF()), before);
     QVERIFY(QMetaObject::invokeMethod(find("publicText0"), "click"));
     QVERIFY(find("publicDraftPreview"));
     QCOMPARE(find("publicDraftPreview")->property("text").toString(),
-             "> /compact\n\n> <b>答</b>");
+             "> /compact\n\n> <b>答</b>\n> \n> Second line\n> > Quoted line");
     QCOMPARE(meter->property("writes").toInt(), 0);
     QVERIFY(QMetaObject::invokeMethod(find("confirmPublicDraft"), "click"));
     QCOMPARE(meter->property("writes").toInt(), 1);

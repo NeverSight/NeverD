@@ -2577,6 +2577,42 @@ private slots:
     QVERIFY(!modes->isVisible());
   }
 
+  void loadDialogLeavesFiveWholeRowsForLongMemberNames() {
+    const auto path = QStringLiteral("chapters/").repeated(14);
+    QJsonArray rows;
+    for (int i = 0; i < 7; ++i) {
+      const auto name = path + QStringLiteral("part-%1.o").arg(i);
+      rows.append(QJsonObject{
+          {"loader", "archive"},
+          {"archive_member", name},
+          {"text",
+           QStringLiteral("Member %1 of a static library: ELF64").arg(name)},
+          {"processor", "x86_64"},
+          {"loadable", true}});
+    }
+    LoadFileDialog dialog(QStringLiteral("/test/book.a"), rows);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list);
+    QVERIFY(!list->horizontalScrollBar()->isVisible());
+    QCOMPARE(list->horizontalScrollBar()->maximum(), 0);
+    // Qt reports the natural, unelided width. The whole row height must
+    // fit in the viewport, both initially and after keyboard scrolling.
+    const auto visible = [list](int row) {
+      const QRect rect = list->visualItemRect(list->item(row));
+      return rect.height() > 0 && rect.top() >= 0 &&
+             rect.bottom() < list->viewport()->height();
+    };
+    QVERIFY(visible(0));
+    QVERIFY(visible(4));
+    QVERIFY(list->item(4)->toolTip().contains(path + "part-4.o"));
+    list->setFocus();
+    QTest::keyClick(list, Qt::Key_End);
+    QCOMPARE(dialog.options().archiveMember, QJsonValue(path + "part-6.o"));
+    QTRY_VERIFY(visible(6));
+  }
+
   void loadDialogReadsTheMemberItsRowNames() {
     // A static library's members, each a row of its own, and the binary
     // file row that names none.

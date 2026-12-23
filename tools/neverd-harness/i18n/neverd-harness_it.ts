@@ -1097,6 +1097,10 @@
         <translation>Bozza non creata. Riapri l’anteprima quando la chat è inattiva.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Seleziona i messaggi qui sopra per vedere la bozza.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Anteprima bozza · %1 messaggi omessi</translation>
     </message>

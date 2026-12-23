@@ -323,6 +323,7 @@ ToolButton {
                     visible: !!meter.usage.textOnlyHistory && !!meter.sessionBackend
                     text: qsTranslate("ProjectSidebar", "New conversation")
                     glyph: "plus"
+                    glyphColor: Theme.highContrast ? Theme.text : Theme.activityInk
                     onClicked: {
                         details.close()
                         meter.sessionBackend.createSession(meter.sessionBackend.activeId)
@@ -340,7 +341,7 @@ ToolButton {
         parent: Overlay.overlay
         moveHandle: transferTitle
         width: Math.min(540, parent ? parent.width - 32 : 540)
-        height: Math.min(570, parent ? parent.height - 24 : 570)
+        height: Math.min(implicitHeight, (parent?.height ?? 600) - Theme.spaceLarge)
         modal: true
         focus: true
         padding: Theme.dialogPadding
@@ -348,10 +349,12 @@ ToolButton {
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         onClosed: { ids = []; snapshot = ({}); stale = false }
         contentItem: ColumnLayout {
-            spacing: Theme.spaceMedium
+            spacing: Theme.spaceSmall
             SheetHeading {
                 id: transferTitle
+                Layout.bottomMargin: Theme.spaceTiny
                 glyph: "quote"
+                ink: Theme.workbenchInk
                 padding: 0
                 Layout.fillWidth: true
                 text: qsTr("Quote in a new chat")
@@ -367,24 +370,64 @@ ToolButton {
                 id: choices
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredHeight: 160
+                // Show up to six whole rows. Size for the transcript, not
+                // the checked subset, so a click never moves the next target.
+                Layout.preferredHeight: Math.min(contentHeight, 6 * Theme.navigationHeight + 5 * spacing)
+                Layout.topMargin: Theme.spaceTiny
+                spacing: Theme.spaceTiny / 2
                 clip: true
-                spacing: Theme.spaceMedium
+                bar.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                readonly property string you: qsTranslate("ChatTranscript", "You")
+                readonly property string answer: qsTranslate("TurnUsageLabel", "Answer")
+                FontMetrics { id: speaker; font: Theme.baseFont }
+                readonly property real speakerWidth: Math.ceil(Math.max(speaker.advanceWidth(you), speaker.advanceWidth(answer)))
                 model: transfer.snapshot.choices || []
                 delegate: CheckField {
+                    id: choice
                     required property var modelData
                     required property int index
                     objectName: "publicText" + index
                     width: choices.width - choices.bar.width
-                    text: (modelData.role === "user" ? qsTranslate("ChatTranscript", "You")
-                          : qsTranslate("TurnUsageLabel", "Answer")) + " · " + modelData.quote.slice(0, 120)
-                          + (modelData.quote.length > 120 ? "…" : "")
+                    transform: choices.rowInset
+                    height: Theme.navigationHeight
+                    horizontalPadding: Theme.spaceSmall
+                    hoverEnabled: true
+                    onActiveFocusChanged: if (activeFocus) choices.positionViewAtIndex(index, ListView.Contain)
+                    // Strip only the quote prefix added to each line by the
+                    // draft service. The preview below keeps the exact text.
+                    readonly property string author: modelData.role === "user" ? choices.you : choices.answer
+                    readonly property string excerpt: modelData.quote.slice(0, 120).replace(/^> /gm, "").replace(/\s+/g, " ").trim()
+                                                     + (modelData.quote.length > 120 ? "…" : "")
+                    text: author + " · " + excerpt
+                    contentItem: RowLayout {
+                        spacing: Theme.spaceSmall
+                        Item { Layout.preferredWidth: choice.indicator.width }
+                        Label {
+                            Layout.preferredWidth: choices.speakerWidth
+                            textFormat: Text.PlainText
+                            text: choice.author
+                            color: choice.checked && Theme.highContrast ? Theme.rowSelectedText : Theme.secondary
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            textFormat: Text.PlainText
+                            text: choice.excerpt
+                            elide: Text.ElideRight
+                            color: choice.checked ? Theme.rowSelectedText : Theme.text
+                        }
+                    }
+                    background: Rectangle {
+                        color: choice.checked ? Theme.rowSelected : choice.hovered ? Theme.hover : "transparent"
+                        radius: Theme.iconFaceRadius
+                    }
                     checked: transfer.ids.includes(modelData.id)
                     onToggled: transfer.ids = checked ? transfer.ids.concat([modelData.id])
                                 : transfer.ids.filter(id => id !== modelData.id)
                 }
             }
             Label {
+                id: previewTitle
                 Layout.fillWidth: true
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
@@ -392,20 +435,42 @@ ToolButton {
                 text: transfer.stale || !choices.count ? qsTr("No draft created. Reopen the preview when the chat is idle.")
                     : qsTr("Draft preview · %1 messages omitted").arg(transfer.snapshot.total - transfer.chosen.length)
             }
-            ScrollView {
+            ScrollPane {
+                id: preview
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredHeight: 150
-                clip: true
+                Layout.preferredHeight: 5 * Theme.navigationHeight
+                Layout.bottomMargin: Theme.spaceSmall
+                contentWidth: availableWidth
+                bar.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                background: Rectangle {
+                    radius: Theme.toolRadius
+                    color: Theme.fieldPaper
+                    border.color: Theme.fieldLine
+                    border.width: Theme.highContrast ? 1 : 0
+                }
                 TextArea {
                     id: draftPreview
                     objectName: "publicDraftPreview"
+                    Accessible.name: previewTitle.text
+                    // The viewport sets the wrap width. Measuring the placeholder
+                    // back into that width causes a loop on first open.
+                    implicitWidth: 0
+                    placeholderText: choices.count && !transfer.stale
+                        ? qsTr("Select messages above to preview the draft.") : ""
+                    placeholderTextColor: Theme.secondary
+                    activeFocusOnTab: text.length > 0
                     readOnly: true
                     ContextMenu.menu: EditMenu { editor: draftPreview }
                     textFormat: TextEdit.PlainText
                     wrapMode: TextEdit.Wrap
                     color: Theme.text
-                    background: Rectangle { radius: Theme.toolRadius; color: Theme.raised }
+                    background: null
+                    padding: Theme.spaceSmall
+                    selectByMouse: true
+                    selectionColor: Theme.selection
+                    selectedTextColor: Theme.selectionText
+                    onTextChanged: preview.scrollToStart()
                     text: transfer.chosen.map(m => m.quote).join("\n\n")
                 }
             }

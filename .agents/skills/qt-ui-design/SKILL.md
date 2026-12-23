@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.109"
+  version: "1.110"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check diagram spacing, row selection and manual column widths. Size the chat and side drafts by rendered lines."
+  changelog: "Keep long file choices readable and chat quote rows stable. Test the full draft separately from the list excerpt."
 ---
 # Qt UI Design
 
@@ -24,6 +24,10 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Load a library with several long, similar member paths. Check the fifth
+row and the final keyboard selection. In Harness, pick a multi-line reply
+and a question in reverse order. Check the row positions, the preview's
+literal text and the scrollbar gutter in both reading directions.
 For a paired view, read both sides without color. Check the baseline before,
 during and after copying an ID. Narrow the window and verify the last line
 and the controls below it, including with larger translated labels.

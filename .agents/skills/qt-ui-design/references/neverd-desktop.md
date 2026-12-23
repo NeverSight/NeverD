@@ -1726,6 +1726,15 @@ replacement and deletion with Cancel as the default.
   independently, keep the full path on the name, and put the access key on
   **Load as**, never on a string assembled from the path. Check long names,
   a bare file name, a literal ampersand, and right-to-left text.
+- In **Load as**, give a static library a single package glyph above
+  the file rows. Use the same insets as the file chooser. Preserve the
+  member path's distinguishing end and the format when space runs out.
+  Keep the complete label available without interpreting markup or
+  replacing a disabled row's explanation. A horizontal scrollbar used to
+  take half the fifth row. Check the actual viewport height before and
+  after End, not the list's height or the unelided width of a row.
+  In the processor tree give short codes their own trailing column and
+  translated descriptions the remaining width.
 - A processor stated by a header is a fact, not a choice. Use its translated
   tree label and short code in a single summary. Show the full processor list
   and the placement form for **Binary file**. Keep existing values on a round
@@ -2726,6 +2735,15 @@ the workbench.
   rectangles, not just the first delegate or a raw x binding.
   In the cost sheet compare the date and rate columns at equal widths,
   and keep unknown amounts distinct from zero.
+- In **Quote in a new chat**, pair the title with the same quote glyph
+  and ink as the entry point. Use the measured width of the longer
+  speaker label. Keep one line per choice and a quiet selected face.
+  The list can fold whitespace and omit the service's quote prefixes;
+  the read-only preview must retain literal text, including nested quotes
+  and blank lines, in transcript order. Check a long reply, a short
+  question and an empty selection. Clicking must not move the next
+  target. Give both scroll areas a mirrored gutter and test the bottom
+  action at reduced height. Opening the preview never creates a draft.
 - In backup forms, size action groups against the available page or
   footer, not the grid's collapsed width. Check wide → narrow → wide with
   translated labels. Keep Back at the trailing edge. Give a short confirmation

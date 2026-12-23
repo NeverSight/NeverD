@@ -88,6 +88,8 @@ QTreeView::item, QListView::item { padding: 1px 0; }
    same padding for Places, List and Details without changing completions. */
 QFileDialog QListView#sidebar::item, QFileDialog QListView#listView::item,
 QFileDialog QTreeView#treeView::item { padding: 2px 4px; }
+/* Follow the file chooser's insets for the format and processor lists. */
+QListWidget#loaders::item, QTreeWidget#processors::item { padding: 2px 4px; }
 QTreeView::item:hover, QListView::item:hover { background: ${Hover}; }
 QTreeView::item:selected, QListView::item:selected { background: ${ListSelection}; color: ${ListSelectionText}; }
 QTreeView:disabled, QListView:disabled, QTableView:disabled { color: ${DisabledText}; }

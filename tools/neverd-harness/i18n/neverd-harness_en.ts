@@ -1097,6 +1097,10 @@
         <translation>No draft created. Reopen the preview when the chat is idle.</translation>
     </message>
     <message>
+        <source>Select messages above to preview the draft.</source>
+        <translation>Select messages above to preview the draft.</translation>
+    </message>
+    <message>
         <source>Draft preview · %1 messages omitted</source>
         <translation>Draft preview · %1 messages omitted</translation>
     </message>
