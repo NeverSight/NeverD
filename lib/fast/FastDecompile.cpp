@@ -72,6 +72,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -3001,7 +3002,8 @@ struct NativeFunctionIndex {
       llvm::function_ref<void(llvm::ArrayRef<va_t>)> Ready = nullptr);
 
   void indexListedNames(llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-                        NameLifetime Lifetime);
+                        NameLifetime Lifetime,
+                        const std::set<va_t> *Declared = nullptr);
 
   /// Bounded pages match import slots against the complete inventory.
   const DefinitionIndex &definitions() const {
@@ -3043,7 +3045,12 @@ NativeFunctionIndex::NativeFunctionIndex(
     RelativeAt = relativeAddresses(Image);
   };
   const auto Inventory = [&] {
-    indexListedNames(Functions, Lifetime);
+    // An object file's undefined functions are declarations: the loader
+    // gives each a slot of no bytes for its calls to reach, and the route
+    // names those calls by their imports without writing a body.
+    indexListedNames(Functions, Lifetime,
+                     Image.IsRelocatable ? &Image.ObjectExternFunctionEntries
+                                         : nullptr);
     if (Ready)
       Ready(Listed);
   };
@@ -3052,11 +3059,14 @@ NativeFunctionIndex::NativeFunctionIndex(
 
 void NativeFunctionIndex::indexListedNames(
     llvm::ArrayRef<std::pair<va_t, std::string>> Functions,
-    NameLifetime Lifetime) {
-  // The functions in address order, one for each entry.
-  std::vector<size_t> Order(Functions.size());
-  for (size_t I = 0; I < Order.size(); ++I)
-    Order[I] = I;
+    NameLifetime Lifetime, const std::set<va_t> *Declared) {
+  // The functions in address order, one for each entry, but for those only
+  // \p Declared, which have no body.
+  std::vector<size_t> Order;
+  Order.reserve(Functions.size());
+  for (size_t I = 0; I < Functions.size(); ++I)
+    if (!Declared || !Declared->count(Functions[I].first))
+      Order.push_back(I);
   const auto ByEntry = [&](size_t A, size_t B) {
     return Functions[A].first < Functions[B].first;
   };
@@ -3302,6 +3312,13 @@ llvm::Error run(const BinaryImage &Image,
   const auto &Fixups = *Prepared->Fixups;
   llvm::ArrayRef<va_t> Entries(Listed);
   if (Only) {
+    // An object file's undefined function has a slot and no body.
+    if (Image.IsRelocatable && Image.ObjectExternFunctionEntries.count(*Only))
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "the object file declares the function at 0x" +
+              llvm::utohexstr(*Only, /*LowerCase=*/true) +
+              " and does not define it: it has no body to read");
     if (!std::binary_search(Listed.begin(), Listed.end(), *Only))
       return llvm::createStringError(
           "no listed function starts at this address");
@@ -3393,9 +3410,13 @@ llvm::Error run(const BinaryImage &Image,
       if (descriptorImportTOC(Image, Address))
         Names.Imports.erase(Address);
   // The stubs among them: the addresses that are code. A slot may lie in a
-  // segment that also holds code, as SPARC's GOT does beside its PLT.
+  // segment that also holds code, as SPARC's GOT does beside its PLT. An
+  // object file's undefined function has a slot of no bytes that its calls
+  // reach directly, as they reach a stub.
   for (const auto &[Address, Name] : Names.Imports)
-    if (Image.isCodeAddress(Address))
+    if (Image.isCodeAddress(Address) ||
+        (Image.IsRelocatable &&
+         Image.ObjectExternFunctionEntries.count(Address)))
       Names.ImportStubs.push_back(Address);
   llvm::sort(Names.ImportStubs);
   // Where the loader's reads of immutable memory do not take the image's
