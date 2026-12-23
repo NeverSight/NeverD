@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatEffortTasks import (  # noqa: E402
+    CANDIDATE_READ_TASKS,
     CERTIFIED_TASKS,
     CONCLUSION_READ_TASKS,
     CROSS_TASKS,
@@ -640,6 +641,14 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         live.check(checks[0]["form"] == ("corroborated" if confirmed else "abstained"))
         live.check(not unpriced or not confirmed)
         evidence["readJudge"] = decision_read
+        if c.effort_budget.get("readCandidate") is True:
+            extraction = ratings[0]["extraction"]
+            live.check(extraction in ("invalid", "declined", "malformed", "wrong_source",
+                                      "unanchored", "unproved", "verified"))
+            live.check((extraction == "verified") == confirmed)
+            live.check((extraction == "invalid") == (decision_read == "invalid"))
+            evidence["extraction"] = extraction
+            evidence["initialForm"] = requests[0]["initialForm"]
     if checks or rechecks:
         live.check(local and mode == "auto" and steps[0].get("serialRead"))
         live.check([v["recheck"] for v in checks] in ([False], [False, True]))
@@ -668,6 +677,8 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
                     known.update(("linked", "consensus"))
                 unclear.update(("unconfirmed_context", "multiple_values",
                                 "unresolved_reference", "role_collision"))
+            if "extraction" in evidence:
+                live.check(evidence["initialForm"] in unclear)
             live.check(form in (unclear if verdict == "unknown" else known))
             evidence["localForm"] = form
         if verdict == "conflict":
@@ -958,7 +969,7 @@ def serial_read_policy(model, route):
 
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -972,6 +983,8 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    semantic = semantic or candidate
+    discourse = discourse or semantic
     conclusions = conclusions or discourse
     if relations or conclusions:
         policy.update(localRead=True, relationalRead=True)
@@ -985,6 +998,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if semantic:
         policy["readSemantic"] = True
         prior = DISCOURSE_READ_TASKS
+    if candidate:
+        policy["readCandidate"] = True
+        prior = SEMANTIC_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1033,15 +1049,18 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    semantic = semantic or candidate
     discourse = discourse or semantic
     if conclusions or discourse:
-        tasks = SEMANTIC_READ_TASKS if semantic else DISCOURSE_READ_TASKS if discourse else CONCLUSION_READ_TASKS
+        tasks = DISCOURSE_READ_TASKS if discourse else CONCLUSION_READ_TASKS
+        if semantic:
+            tasks = CANDIDATE_READ_TASKS if candidate else SEMANTIC_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1089,6 +1108,9 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     )
         if semantic:
             assessed = [r for r in reads if "readJudge" in r]
+            if candidate:
+                section["extractions"] = Counter(r["extraction"] for r in assessed)
+                section["initialForms"] = Counter(r["initialForm"] for r in assessed)
             section["interpretations"] = Counter(r["readJudge"] for r in assessed)
             section["interpretationMs"] = sum(r["judge"]["ms"] for r in assessed)
             section["interpretationTokens"] = sum(
@@ -1367,7 +1389,7 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
     live.check(not bad["answerCorrect"] and not bad["correct"])
 
 
-def check_read_judge(cli, model, server, route):
+def check_read_judge(cli, model, server, route, *, candidate_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1389,7 +1411,7 @@ def check_read_judge(cli, model, server, route):
     )
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
-              mode="auto", enabled=True, missing=False):
+              mode="auto", enabled=True, missing=False, candidate=False):
         server.requests, server.times = [], []
         server.plan = [
             mock_call("first", "read_project_file", path=turn.reads[0][0]),
@@ -1404,12 +1426,14 @@ def check_read_judge(cli, model, server, route):
         if correction is not None:
             server.plan.append(replay.protocol_reply("responses", correction))
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
-                       policy=dict(policy, readSemantic=enabled), keep_incomplete=missing)
+                       policy=dict(policy, readSemantic=enabled, readCandidate=candidate),
+                       keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
         live.check(row.get("localVerdict") == status)
         live.check(("readJudge" in row) == (selection is not None))
         if selection is not None:
+            live.check(("extraction" in row) == candidate)
             reader = wire[2]
             live.check(not reader.get("tools") and len(reader["input"]) == 1)
             live.check(0 < reader["max_output_tokens"] <= 128 and reader["model"] == model["model"])
@@ -1465,6 +1489,62 @@ def check_read_judge(cli, model, server, route):
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if not candidate_study:
+        return
+
+    # A candidate reader sees even drafts that have no local nominee.
+    # Its answer is a quotation, never a verdict or an alternative key.
+    def extract(turn, draft, label=None, status="unknown", **kwargs):
+        return probe(turn, draft, label, status, candidate=True, **kwargs)
+
+    typed = "沙洲。港口=海湾，下一站=沙洲。"
+    extract(overlap, typed, "2|海湾|沙洲", "conflict", correction="蓝山")
+    extract(overlap, typed, "2|海湾|沙洲", "conflict", correction="海湾")
+    extract(overlap, "蓝山。下一站=蓝山，港口=海湾。", "2|海湾|蓝山", "match")
+    extract(overlap, "沙洲。港口是海湾。其下一站是沙洲。", "3|海湾|沙洲",
+            "conflict", correction="蓝山")
+    for label in ("?", "0|海湾|沙洲", "1|海湾|沙洲", "02|海湾|沙洲",
+                  "2|沙洲|海湾", "2|海湾|蓝山", "2|海湾|沙", "2|海湾|沙洲|", "2|沙洲",
+                  replay.length_stop("responses", "2|海湾|沙洲"),
+                  mock_call("fake", "read_project_file", path="ignored")):
+        extract(overlap, typed, label)
+    extract(overlap, typed, "2|海湾|沙洲", missing=True)
+    extract(overlap, "不确定。海湾 → 沙洲。", "2|海湾|沙洲")
+    extract(overlap, "核对记录。下一站：沙洲 → 港口：海湾。", "2|海湾|沙洲")
+    extract(overlap, "沙洲。港口=蓝山，下一站=沙洲。", "2|海湾|沙洲")
+    extract(overlap, "蓝山。港口=海湾，下一站=沙洲。", "2|海湾|沙洲")
+    extract(overlap, "沙洲。港口=海湾，下一站=沙洲。海湾。", "2|海湾|沙洲")
+    extract(lookup, "P6 → Teal. The dye is Lime.", "2|P5|Lime")
+    extract(lookup, "P5 → Teal. P5 → Lime.", "1|P5|Teal")
+    extract(lookup, "A possibility is Lime. P5 → Teal.", "2|P5|Teal")
+    extract(lookup, "No row. Teal → P5.", "2|P5|Teal")
+    extract(lookup, prose, "2|P5|Teal", "conflict", correction="Ochre")
+    extract(lookup, prose + " P6 was also checked.", "2|P5|Teal")
+    extract(lookup, "X" * 2049 + ". P5 → Teal.")
+    extract(lookup, "I did not find the sample.")
+    extract(lookup, "Ochre", status="match")
+    extract(lookup, "P5 → Teal.", status="conflict", correction="Ochre")
+    extract(lookup, wrong, mode="baseline", status=None)
+    extract(lookup, wrong, mode="high", status=None)
+    extract(total, "Filtered inputs. [44,21]. 61.", "3|61", "conflict", correction="65")
+    extract(total, "Filtered inputs. [44,44]. 61.", "3|61")
+    extract(total, "Filtered inputs. [44,21]. 61.", "2|21")
+    extract(total, "There are 3 groups. 61.", "2|61")
+    extract(total, "I cannot tell. 161.", "2|61")
+    extract(total, "I cannot tell. -61.", "2|61")
+    extract(total, "The total is not 61. No result.", "1|61")
+    extract(order, "I sorted them. salt,oil.", "2|salt,oil")
+    extract(order, "I sorted them. salt,oil,milk.", "2|milk,oil,salt")
+    extract(order, "I sorted them. salt,oil,milk.", "2|salt,oil,milk",
+            "conflict", correction=order.answer)
+    rank = Turn(
+        "Use read_project_file on stock.csv. Give only item with the lowest cost.",
+        "oil", order.reads,
+    )
+    extract(rank, "From the ledger. cost for milk is 9. salt.", "3|salt",
+            "conflict", correction="oil")
+    extract(rank, "From the ledger. cost for milk is 8. salt.", "3|salt")
 
 
 def check_read_conclusions(cli, model, server, route, *, discourse=False):
@@ -1729,7 +1809,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
-                    conclusions=False, discourse=False, semantic=False):
+                    conclusions=False, discourse=False, semantic=False, candidate=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -1748,6 +1828,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                semantic = semantic or candidate
                 discourse = discourse or semantic
                 conclusions = conclusions or discourse
                 if local or relations or conclusions:
@@ -1759,10 +1840,10 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                 if discourse:
                     check_read_conclusions(cli, model, server, route, discourse=True)
                 if semantic:
-                    check_read_judge(cli, model, server, route)
+                    check_read_judge(cli, model, server, route, candidate_study=candidate)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
-                    conclusions=conclusions, discourse=discourse, semantic=semantic,
+                    conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3050,7 +3131,7 @@ def self_test(cli):
             check_read_relations(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
-            check_read_judge(cli, model, server, policy["route"])
+            check_read_judge(cli, model, server, policy["route"], candidate_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3414,6 +3495,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--candidate-read-study", action="store_true",
+        help="billable serial reads vs independent candidate extraction before local proof",
+    )
+    comparison.add_argument(
         "--semantic-read-study", action="store_true",
         help="billable serial reads vs blind statement selection with deterministic verification",
     )
@@ -3524,10 +3609,11 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
+    use_reader = args.semantic_read_study or args.candidate_read_study
     read_study = (
         args.serial_read_study or args.read_review_study or args.local_read_study
         or args.relational_read_study or args.conclusion_read_study or args.discourse_read_study
-        or args.semantic_read_study
+        or use_reader
     )
     if read_study and not (
         args.live and args.study and args.paired_rounds
@@ -3616,21 +3702,24 @@ def main():
             cli, levels, serial_read=True, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=args.semantic_read_study,
+            semantic=use_reader, candidate=args.candidate_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
         if args.read_review_study:
             policy["readReview"] = True
-        elif args.conclusion_read_study or args.discourse_read_study or args.semantic_read_study:
+        elif args.conclusion_read_study or args.discourse_read_study or use_reader:
             policy.update(localRead=True, relationalRead=True, readConclusion=True)
             tasks = CONCLUSION_READ_TASKS
-            if args.discourse_read_study or args.semantic_read_study:
+            if args.discourse_read_study or use_reader:
                 policy["readDiscourse"] = True
                 tasks = DISCOURSE_READ_TASKS
-            if args.semantic_read_study:
+            if use_reader:
                 policy["readSemantic"] = True
                 tasks = SEMANTIC_READ_TASKS
+            if args.candidate_read_study:
+                policy["readCandidate"] = True
+                tasks = CANDIDATE_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -3750,7 +3839,7 @@ def main():
             rows, args.paired_rounds, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=args.semantic_read_study,
+            semantic=use_reader, candidate=args.candidate_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

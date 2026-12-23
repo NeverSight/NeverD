@@ -3054,7 +3054,7 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
     if (ReadConclusions && !RecheckingRead) {
       comparison = LocalRead->conclusion(turn.Text);
       if (ReadSemantic && comparison.Status == ReadCheck::Verdict::Unknown &&
-          comparison.Clauses > 1 && startReadJudge(turn))
+          comparison.Clauses > 1 && startReadJudge(turn, comparison.Form))
         return false;
     } else {
       comparison.Status = LocalRead->check(turn.Text);

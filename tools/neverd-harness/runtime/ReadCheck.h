@@ -28,14 +28,16 @@ public:
   static std::unique_ptr<ReadCheck> parse(QStringView prompt);
   static std::unique_ptr<ReadCheck> parseRelation(QStringView prompt,
                                                   const QString &previous);
-  // Private corroboration only. The reader sees every clause but neither
-  // the local nomination nor the expected value.
+  // The reader sees every statement, never a local nomination or the key.
+  static QStringList statements(const QString &text);
   struct Witness {
     QStringList Clauses;
     QString Label;
     Verdict Status = Verdict::Unknown;
   };
-  Witness witness(const QString &answer) const;
+  Witness witness(QStringList parts) const;
+  /// Authenticate a private extract against the draft and ordered evidence.
+  Comparison verifyCandidate(QStringList parts, const QString &selection) const;
   /// Retain directed bindings while observing the trial's ordered reads.
   void trackDiscourse() { Discourse = true; }
   // False invalidates the whole proof, never just the current file.
@@ -77,7 +79,8 @@ private:
   Comparison compareValue(QString &value, const QString &original,
                           bool labelled, bool bound) const;
   bool listsSelection(QString value) const;
-  Comparison discourse(const QString &text, QString *claim = nullptr) const;
+  Comparison discourse(const QString &text, QString *claim = nullptr,
+                       bool *support = nullptr) const;
   static bool integer(const QString &text, int &value);
   static bool operand(const QString &text, int &value);
   static bool token(const QString &text);
