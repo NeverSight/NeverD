@@ -276,6 +276,13 @@ Value ValueGraph::folded(NdOp Opcode, unsigned Size, Value A, Value B) {
     if (Kind == NoAddressKind)
       return NoValue;
   }
+  // Two numbers side by side, the first the high one, are one number.
+  if (Opcode == NdOp::CONCAT && B != NoValue) {
+    const unsigned LowBits = Nodes[B].Size * 8;
+    return constant((LowBits >= 64 ? 0 : constantBits(A) << LowBits) |
+                        constantBits(B),
+                    Size);
+  }
   LowOp Op;
   Op.Opcode = Opcode;
   Op.Output = NdVar::tmp(0, static_cast<uint16_t>(Size));
@@ -476,6 +483,8 @@ Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
 Value ValueGraph::joined(Value High, Value Low) {
   const unsigned LowSize = Nodes[Low].Size;
   const unsigned Size = LowSize + Nodes[High].Size;
+  if (const Value V = folded(NdOp::CONCAT, Size, High, Low))
+    return V;
   // The two halves of one value, in place, are that value.
   const ValueNode H = Nodes[High], L = Nodes[Low];
   if (H.Kind == ValueKind::Operation && H.Opcode == NdOp::SUBBYTES &&
