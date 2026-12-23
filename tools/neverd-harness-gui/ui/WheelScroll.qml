@@ -1,4 +1,5 @@
 import QtQuick
+import NeverD.Harness
 
 // Mouse wheels get a short glide. A trackpad already carries acceleration
 // and momentum; use its exact distance and never animate it twice.
@@ -8,6 +9,8 @@ VerticalWheel {
     property var outerWheel: null
     readonly property bool scrolling: active || glide.running
     readonly property bool gliding: glide.running
+    readonly property bool smooth: Theme.motionAllowed
+    onSmoothChanged: if (!smooth && glide.running) glide.complete()
     readonly property bool across: orientation === Qt.Horizontal
     enabled: across ? viewport.contentWidth > viewport.width
                     : !!outerWheel || viewport.contentHeight > viewport.height
@@ -37,7 +40,7 @@ VerticalWheel {
         }
         if (outerWheel) outerWheel.stop()
         starting()
-        if (precise || current === dest) {
+        if (precise || !smooth || current === dest) {
             view[glide.property] = dest
             settled()
         } else {

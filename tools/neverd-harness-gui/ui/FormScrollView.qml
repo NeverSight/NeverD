@@ -7,8 +7,11 @@ import NeverD.Harness
 // header and footer, with a separate hit area inside the trailing margin.
 ScrollPane {
     id: form
-    leftPadding: Theme.dialogPadding
-    rightPadding: Theme.dialogPadding
+    // Side panels supply their own margins. Only the scrollbar needs
+    // space there, on the trailing side in either reading direction.
+    property real horizontalInset: Theme.dialogPadding
+    leftPadding: mirrored ? Math.max(horizontalInset, bar.width) : horizontalInset
+    rightPadding: mirrored ? horizontalInset : Math.max(horizontalInset, bar.width)
     contentWidth: availableWidth
     implicitHeight: contentHeight
     // Clip the form directly. A software layer over the whole viewport
@@ -16,7 +19,7 @@ ScrollPane {
     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
     bar.objectName: "formScrollBar"
     bar.width: Theme.spaceMedium
-    readonly property real inset: (Theme.dialogPadding - bar.width) / 2
+    readonly property real inset: Math.max(0, (horizontalInset - bar.width) / 2)
     bar.x: mirrored ? inset : width - bar.width - inset
     bar.horizontalPadding: bar.hovered || bar.pressed ? 4 : 5
     bar.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
@@ -53,11 +56,16 @@ ScrollPane {
                 }
             }
         }
+        revealItem(row)
+    }
+
+    function revealItem(row) {
         const y = row.mapToItem(form, 0, 0).y
         const bottom = y + row.height
         if (y >= 0 && bottom <= form.height) return
         const view = form.contentItem
-        const delta = y < 0 ? y - Theme.controlHeight : bottom - form.height + Theme.spaceSmall
+        const delta = row.height >= form.height ? y
+                    : y < 0 ? y - Theme.controlHeight : bottom - form.height + Theme.spaceSmall
         form.stopWheel()
         view.cancelFlick()
         view.contentY = view.originY + Math.max(0, Math.min(view.contentHeight - view.height,

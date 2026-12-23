@@ -12,6 +12,10 @@ QtObject {
     readonly property int mode: appearance.themeMode
     readonly property bool light: appearance.light
     readonly property bool highContrast: appearance.highContrast
+    // State changes, wheel distances and keyboard navigation are the same
+    // with motion off. Only the interpolation is optional.
+    readonly property bool motionAllowed: !highContrast
+        && Application.styleHints.accessibility.motionPreference !== Qt.MotionPreference.ReducedMotion
     property Item backdrop: null
     readonly property font baseFont: appearance.interfaceFont
     readonly property real basePointSize: baseFont.pointSize
@@ -20,6 +24,8 @@ QtObject {
     readonly property FontMetrics baseMetrics: FontMetrics { font: theme.baseFont }
     readonly property int rowHeight: Math.max(34, Math.ceil(baseMetrics.height) + 12)
     readonly property int controlHeight: rowHeight + 2
+    readonly property int compactPushMinimum: 48
+    readonly property int compactPushPadding: 9
     // Menus stay compact but accommodate translated labels at large UI sizes.
     readonly property int menuWidthLimit: Math.max(440, Math.ceil(baseMetrics.height * 19))
     // A navigation list has its own rhythm. Keep form controls, caption

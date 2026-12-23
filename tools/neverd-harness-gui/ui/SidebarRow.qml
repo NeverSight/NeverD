@@ -128,10 +128,11 @@ Item {
                 width: Theme.iconSize
                 height: width
                 visible: row.running && !row.marked
-                color: Theme.link
-                name: "spinner"
+                color: Theme.highContrast ? Theme.text : Theme.activityInk
+                name: Theme.motionAllowed ? "spinner" : "sync"
                 NumberAnimation on rotation {
-                    running: activity.visible
+                    running: activity.visible && Theme.motionAllowed
+                    onRunningChanged: if (!running) activity.rotation = 0
                     from: 0
                     to: 360
                     duration: 940
@@ -156,7 +157,10 @@ Item {
             hint: row.menuHint
             focusPolicy: Qt.TabFocus
             opacity: row.engaged ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 100 } }
+            Behavior on opacity {
+                enabled: Theme.motionAllowed && !menuButton.visualFocus
+                NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+            }
             implicitWidth: 26
             implicitHeight: 26
             leftPadding: 5

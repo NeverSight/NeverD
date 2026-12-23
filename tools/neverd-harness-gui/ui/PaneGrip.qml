@@ -41,11 +41,18 @@ MouseArea {
         dragWidth = 0
         adjusted(0)
     }
+    // The same short grip as the workbench, without narrowing the drag
+    // target. Only fade the ink: the divider must track the pointer exactly.
     Rectangle {
         anchors.centerIn: parent
-        height: parent.height
-        width: handle.pressed ? 2 : 1
-        color: Theme.accent
-        visible: handle.pressed || handle.containsMouse
+        height: Math.min(48, parent.height)
+        width: 3
+        radius: width / 2
+        color: Theme.chrome("DockSeparatorHover")
+        opacity: handle.pressed || handle.containsMouse ? 1 : 0
+        Behavior on opacity {
+            enabled: !handle.pressed && Theme.motionAllowed
+            NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+        }
     }
 }

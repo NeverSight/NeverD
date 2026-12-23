@@ -29,8 +29,7 @@ ScrollList {
             radius: Theme.toolRadius
             Behavior on y {
                 id: slide
-                enabled: rows.singleStep && !Theme.highContrast
-                         && Application.styleHints.accessibility.motionPreference !== Qt.MotionPreference.ReducedMotion
+                enabled: rows.singleStep && Theme.motionAllowed
                          && Math.abs(slide.targetValue - selection.y) <= rows.rowHeight
                 NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
             }

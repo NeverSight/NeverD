@@ -18,6 +18,7 @@
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 
+#include <QAccessibilityHints>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDir>
@@ -40,6 +41,7 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QStandardPaths>
+#include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextCursor>
 #include <QTextLayout>
@@ -11013,7 +11015,12 @@ ProjectSidebar {
     auto *spinner = find("sessionSpinner");
     QVERIFY(spinner);
     QVERIFY(!find("session:second")->property("marked").toBool());
-    QTRY_VERIFY(spinner->rotation() != 0);
+    if (appearance.highContrast() ||
+        QGuiApplication::styleHints()->accessibility()->motionPreference() ==
+            Qt::MotionPreference::ReducedMotion)
+      QCOMPARE(spinner->rotation(), 0);
+    else
+      QTRY_VERIFY(spinner->rotation() != 0);
     click("objects:p");
     QTRY_VERIFY(!find("object:sample"));
     QVERIFY(find("session:second"));
@@ -11051,6 +11058,15 @@ ProjectSidebar {
     QTRY_VERIFY(find("object:b"));
     checkHeading("objects:p", 2);
     checkHeading("sessions:p", 1);
+    // A busy conversation remains identifiable without continuous rotation.
+    auto prefs = appearance.preferences();
+    prefs["theme"] = "hc-light";
+    QCOMPARE(appearance.save(prefs), QString{});
+    QVERIFY(waitForFrame(window));
+    spinner = find("sessionSpinner");
+    QVERIFY(spinner);
+    QCOMPARE(spinner->property("name").toString(), "sync");
+    QCOMPARE(spinner->rotation(), 0);
     // Folding changes the shape, not which project is active.
     auto *project = find("project:p");
     QVERIFY(project);
@@ -11206,6 +11222,23 @@ ApplicationWindow {
     QTRY_VERIFY(find("harnessLanguage"));
     checkSectionInk(look);
     checkSectionInk(general);
+    // Browse without committing: Escape dismisses only the list.
+    auto *colors = find("harnessTheme");
+    auto *sample = find("appearancePreview");
+    QVERIFY(colors && sample);
+    const int initial = colors->property("currentIndex").toInt();
+    const auto original = sample->property("mode");
+    const auto saved = appearance.preferences();
+    click("harnessTheme");
+    QTest::keyClick(view, Qt::Key_End);
+    QTRY_COMPARE(colors->property("highlightedIndex").toInt(), 5);
+    QCOMPARE(sample->property("mode").toInt(), 3);
+    QCOMPARE(colors->property("currentIndex").toInt(), initial);
+    QCOMPARE(appearance.preferences(), saved);
+    QTest::keyClick(view, Qt::Key_Escape);
+    QTRY_COMPARE(sample->property("mode"), original);
+    QCOMPARE(colors->property("currentIndex").toInt(), initial);
+    QVERIFY(find("harnessTheme"));
     QVERIFY(!general->property("checked").toBool());
     QCOMPARE(navFont().weight(), selected.weight());
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
@@ -11364,6 +11397,256 @@ ApplicationWindow {
     QCOMPARE(selected.size(), 4);
   }
 
+  void evidenceFitsACompactRail() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+EvidenceView {
+    id: rail
+    width: 288; height: 380
+    property int page: -1
+    property int picked: -1
+    property bool choosing: false
+    backend: QtObject {
+        property bool evidenceBusy: false
+        property bool reviewBusy: false
+        property var activeProject: ({objects: [{id: "one", name: "Gallery"}]})
+        property var evidence: ({
+            id: "record", objectId: "one", objectName: "Gallery", address: "0x120",
+            createdAt: "2026-01-30T12:00:00Z", revision: "abc", representation: "c",
+            text: "An album\n".repeat(32), hasWorkbenchLocation: true, complete: false,
+            offset: rail.page < 0 ? 20 : rail.page, nextOffset: 180,
+            workbenches: rail.choosing ? ["~/Gallery/Summer/Recently edited landscapes.nd",
+                                         "~/Gallery/Summer/Recently edited portraits.nd"] : undefined
+        })
+        function openEvidenceInGui(id, index) { if (id === "record") rail.picked = index }
+        function openEvidence(id, offset) { if (id === "record") rail.page = offset }
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/EvidenceView.qml"))
+            .resolved(QUrl("EvidenceRailTest.qml")));
+    QQuickWindow window;
+    window.resize(288, 380);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    auto *draft = visibleItem(rail, "proposedName");
+    QVERIFY(draft);
+    // If the workbench reports two matches, both actions should come
+    // into view without choosing one or moving focus on the user's behalf.
+    auto *launch = visibleItem(rail, "openEvidenceInGui");
+    QVERIFY(launch);
+    launch->forceActiveFocus(Qt::TabFocusReason);
+    rail->setProperty("choosing", true);
+    QVERIFY(waitForFrame(window));
+    auto *last = draft->nextItemInFocusChain(false);
+    QVERIFY(last && last->property("text").toString().endsWith("portraits.nd"));
+    auto *bar = visibleItem(rail, "formScrollBar");
+    QVERIFY(bar);
+    const auto withinPage = [&](QQuickItem *item) {
+      const auto bounds = item->mapRectToItem(bar, item->boundingRect());
+      return bounds.top() >= 0 && bounds.bottom() <= bar->height();
+    };
+    QVERIFY(withinPage(last));
+    QVERIFY(withinPage(last->nextItemInFocusChain(false)));
+    QCOMPARE(window.activeFocusItem(), launch);
+    QCOMPARE(rail->property("picked").toInt(), -1);
+
+    draft->forceActiveFocus(Qt::TabFocusReason);
+    const auto inside = [&](QQuickItem *item) {
+      return rail->boundingRect().contains(
+          item->mapRectToItem(rail, item->boundingRect()));
+    };
+    QVERIFY(waitForFrame(window));
+    QVERIFY(inside(draft));
+    draft->setProperty("text", "album");
+    QTest::keyClick(&window, Qt::Key_Backtab);
+    auto *choice = window.activeFocusItem();
+    QVERIFY(choice &&
+            choice->property("text").toString().endsWith("portraits.nd"));
+    QVERIFY(inside(choice));
+    QTest::keyClick(&window, Qt::Key_Space);
+    QCOMPARE(root->property("picked").toInt(), 1);
+    auto *page = visibleItem(rail, "evidenceNext");
+    QVERIFY(page && inside(page));
+    QTest::mouseClick(
+        &window, Qt::LeftButton, {},
+        page->mapToScene(page->boundingRect().center()).toPoint());
+    QCOMPARE(root->property("page").toInt(), 180);
+    QCOMPARE(draft->property("text").toString(), "album");
+    auto *body = visibleItem(rail, "evidenceText");
+    QVERIFY(body);
+    QTRY_VERIFY(body->mapToItem(rail, QPointF()).y() <= 1);
+    auto *top = visibleItem(rail, "evidenceStart");
+    QVERIFY(top && inside(top));
+    QCOMPARE(top->property("text").toString(), "Back to start");
+    QCOMPARE(page->property("text").toString(), "Next page");
+
+    // At the largest interface font, translated commands mustn't
+    // consume the reading area. Keep both names for assistive tools.
+    auto prefs = appearance.preferences();
+    prefs["interfacePx"] = 28;
+    QCOMPARE(appearance.save(prefs), QString{});
+    QVERIFY(waitForFrame(window));
+    QTRY_VERIFY(!page->property("glyph").toString().isEmpty());
+    QVERIFY(!top->property("glyph").toString().isEmpty());
+    QVERIFY(inside(top) && inside(page));
+    QCOMPARE(top->property("hint").toString(), "Back to start");
+    QCOMPARE(page->property("hint").toString(), "Next page");
+    QVERIFY(page->height() <= draft->height());
+    QVERIFY(top->height() <= draft->height());
+
+    // Don't split the proposal button into narrow fragments beside the
+    // editor. If the chooser is too tall, show at least its first action.
+    auto *proposal = visibleItem(rail, "proposeRename");
+    QVERIFY(proposal);
+    const auto below = [&] {
+      return proposal->mapToItem(draft, QPointF()).y() >= draft->height();
+    };
+    QVERIFY(below());
+    rail->setProperty("choosing", false);
+    QVERIFY(waitForFrame(window));
+    rail->setProperty("choosing", true);
+    QVERIFY(waitForFrame(window));
+    auto *first =
+        draft->nextItemInFocusChain(false)->nextItemInFocusChain(false);
+    QVERIFY(first->property("text").toString().endsWith("landscapes.nd"));
+    QVERIFY(withinPage(first));
+    QCOMPARE(rail->property("picked").toInt(), 1);
+
+    // Growing the same window restores both captions in place.
+    window.resize(700, 380);
+    rail->setWidth(window.width());
+    QTRY_COMPARE(top->property("text").toString(), "Back to start");
+    QTRY_COMPARE(page->property("text").toString(), "Next page");
+    QVERIFY(waitForFrame(window));
+    QVERIFY(!below());
+    QVERIFY(inside(top) && inside(page));
+    QTest::mouseClick(&window, Qt::LeftButton, {},
+                      top->mapToScene(top->boundingRect().center()).toPoint());
+    QCOMPARE(root->property("page").toInt(), 0);
+    window.hide();
+  }
+
+  void referencesWithASharedPrefix_data() {
+    QTest::addColumn<bool>("review");
+    QTest::newRow("review") << true;
+    QTest::newRow("research") << false;
+  }
+
+  void referencesWithASharedPrefix() {
+    QFETCH(bool, review);
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+Item {
+    id: rail
+    width: 288; height: 660
+    property string opened: ""
+    property bool review: false
+    QtObject {
+        id: model
+        property bool running: false
+        property bool reviewBusy: false
+        property bool sideChat: false
+        property var goal: ({})
+        signal reviewChanged()
+        signal workspaceChanged()
+        property var refs: ["12345678-0011-0000-0000-000000000001",
+                            "12345678-0011-0000-0000-000000000002"]
+        property var changes: [{objectName: "Gallery", address: "0x120", kind: "rename",
+            status: "pending", rationale: "", beforeDisplay: "albumTitle", after: "fullAlbumTitleForDisplay",
+            canApply:false, canDismiss:true, canUndo:false, evidenceIds: refs}]
+        function researchPlan(side) {
+            return {steps: [{title: "Album", status: "completed", summary: "Read",
+                             evidence_ids: refs}], questions: []}
+        }
+        function openEvidence(id) { rail.opened = id }
+    }
+    ResearchView { anchors.fill: parent; backend: model; visible: !rail.review }
+    ReviewView { anchors.fill: parent; backend: model; visible: rail.review }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/ResearchView.qml"))
+            .resolved(QUrl("ReferenceRailsTest.qml")));
+    QQuickWindow window;
+    window.resize(288, 660);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setProperty("review", review);
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    QList<QQuickItem *> items{rail};
+    QList<QQuickItem *> links;
+    QQuickItem *before = nullptr, *after = nullptr;
+    while (!items.isEmpty()) {
+      auto *item = items.takeLast();
+      if (!item->isVisible())
+        continue;
+      const auto value = item->property("source").toString();
+      if (value == "albumTitle")
+        before = item;
+      if (value == "fullAlbumTitleForDisplay")
+        after = item;
+      if (item->property("hint").isValid() &&
+          item->property("text").toString().contains("12345678"))
+        links.append(item);
+      items.append(item->childItems());
+    }
+    QCOMPARE(links.size(), 2);
+    QVERIFY(links[0]->property("text") != links[1]->property("text"));
+    QSet<QString> visited;
+    for (auto *item : links) {
+      QVERIFY(rail->boundingRect().contains(
+          item->mapRectToItem(rail, item->boundingRect())));
+      QTest::mouseClick(
+          &window, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+      visited.insert(rail->property("opened").toString());
+    }
+    QCOMPARE(visited.size(), 2);
+    QVERIFY(visited.contains("12345678-0011-0000-0000-000000000001"));
+    QVERIFY(visited.contains("12345678-0011-0000-0000-000000000002"));
+    if (review) {
+      // Read each value on its own line in a rail. When both fit
+      // side by side, retain the same selectable documents.
+      QVERIFY(before && after);
+      const auto bounds = [rail](QQuickItem *item) {
+        return item->mapRectToItem(rail, item->boundingRect());
+      };
+      QVERIFY(bounds(before).bottom() <= bounds(after).top());
+      window.resize(760, 660);
+      rail->setWidth(window.width());
+      QVERIFY(waitForFrame(window));
+      QCOMPARE(bounds(before).top(), bounds(after).top());
+      QVERIFY(bounds(before).right() < bounds(after).left());
+      rail->setWidth(288);
+      QVERIFY(waitForFrame(window));
+      QVERIFY(bounds(before).bottom() <= bounds(after).top());
+    }
+    window.hide();
+  }
+
   void wheelMovesNestedEditorsThenHandsOffToTheForm() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -11438,6 +11721,23 @@ FormScrollView {
     QCOMPARE(y(form), stopped);
     QVERIFY(QMetaObject::invokeMethod(root.get(), "scrollToStart"));
     QCOMPARE(y(form), 0);
+
+    // Without interpolation, keep the full wheel step and hand off at
+    // exactly the same boundary. Pixel deltas must still be pixel deltas.
+    auto prefs = appearance.preferences();
+    prefs["theme"] = "hc-dark";
+    QCOMPARE(appearance.save(prefs), QString{});
+    QVERIFY(waitForFrame(window));
+    wheel(-12000);
+    QCOMPARE(y(view),
+             view->property("contentHeight").toReal() - view->height());
+    const auto bottom = y(view);
+    wheel(-120);
+    auto *input = root->property("wheelInput").value<QObject *>();
+    QVERIFY(input);
+    QCOMPARE(y(form), input->property("step").toReal());
+    wheel(120, 10);
+    QCOMPARE(y(view), bottom - 10);
   }
 
   void modelPickerWheelAndTrackpad() {

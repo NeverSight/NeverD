@@ -54,13 +54,15 @@ ToolButton {
     // line. The compact face already sits inside the vertical padding.
     implicitHeight: push && !round
         ? Math.max(Theme.controlHeight, implicitContentHeight + topPadding + bottomPadding)
+        : wrapLabel ? Math.max(Theme.rowHeight, implicitContentHeight + topPadding + bottomPadding)
         : Theme.rowHeight
     // Standalone tools stay square. A push button is never narrower than
     // a short word and its padding.
     implicitWidth: groupedTool ? Theme.iconFaceSize + Theme.spaceTiny
-                 : Math.max(compactPush ? 48 : push && labelled ? 76 : implicitHeight,
+                 : Math.max(compactPush ? Theme.compactPushMinimum
+                          : push && labelled ? 76 : wrapLabel ? Theme.rowHeight : implicitHeight,
                             contentItem.implicitWidth + leftPadding + rightPadding)
-    leftPadding: compactPush ? 9 : push && labelled ? 14 : labelled ? 8 : 7
+    leftPadding: compactPush ? Theme.compactPushPadding : push && labelled ? 14 : labelled ? 8 : 7
     rightPadding: push && labelled ? leftPadding : labelled ? 10 : 7
     topPadding: 4
     bottomPadding: 4
@@ -120,7 +122,7 @@ ToolButton {
         // Rows keep their hover fill until selection. Interpolating a
         // translucent hover into the opaque selection flashes mid-transition.
         Behavior on color {
-            enabled: control.push && !control.primary && !Theme.highContrast
+            enabled: control.push && !control.primary && !control.down && Theme.motionAllowed
             ColorAnimation { duration: 90 }
         }
         // Mouse feedback lives in the fill, not a second outline.

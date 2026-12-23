@@ -424,8 +424,10 @@ theme. Arabic mirrors the window, dialogs and menus.
 
 The interface, conversation and code sizes each accept a desktop-derived
 default or 11–28 logical pixels. The preview shows your chosen theme and
-sizes together on a heading, a reply and sample code. Changing the preview
-does not recolor the rest of the app. **Save settings** applies the choices immediately
+sizes together on a heading, a reply and sample code. In a theme or size list,
+hover or use the arrow keys to preview an option. The check stays on the
+current choice. Press **Enter** to change the field or **Esc** to leave it
+unchanged. **Save settings** applies the choices immediately
 and stores them in `appearance.json` in the Harness data directory, shared by
 its projects. **Restore defaults** resets the appearance fields when you save.
 The workbench and its floating panel keep their own settings. **General** holds
@@ -488,7 +490,9 @@ goal or advisor text box to move the outer form. Trackpads keep their
 pixel distances and momentum. Scroll up to pause following a reply, then scroll to
 the end or choose **Jump to latest** to resume. While paused, the arrow
 says **New reply** when new answer text arrives. A status or usage update
-alone does not change it.
+alone does not change it. With high contrast or the system's reduced motion
+preference, wheel steps finish immediately. Trackpad distances, keyboard
+commands and the live progress text stay the same.
 
 In an empty draft, **Page Up/Down** reads half a screen at a time.
 **Home/End** moves to the start or latest reply. With text in the draft
@@ -890,6 +894,13 @@ can add the file without leaving the reference picker, then decide whether
 to attach the whole object or a function. Import alone does not send a
 message. Project memory is available without an object.
 
+In the **Evidence** sidebar, the controls and saved text scroll together.
+If several workbench projects match, the choices scroll into view. You
+still choose the destination. Moving to another page of the same record
+keeps an unfinished name; on a narrow panel, the paging buttons can show
+icons instead of text. In research and review, short reference labels
+expand when two IDs begin alike. Hover for the full ID.
+
 Select text in a question, reply or code block. **Quote** attaches the
 passage to the current draft without replacing what you typed. **Ask in
 side chat** opens a new side draft about it, leaving the main draft alone.
@@ -1078,7 +1089,8 @@ are desktop actions, not shell commands or requests to the model.
   Paths such as `/tmp/notes`, a slash inside a sentence, and multi-line
   messages remain ordinary text.
 
-Drag the inside edge of either sidebar to resize it. The standalone window
+Hover over the inside edge of either sidebar to reveal a short grip.
+Drag anywhere along that edge to resize the sidebar. The standalone window
 remembers the two widths separately on release. Narrowing the window can
 temporarily limit them. Double-click an edge to reset just that sidebar.
 
