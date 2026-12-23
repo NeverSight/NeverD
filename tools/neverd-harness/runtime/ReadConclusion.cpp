@@ -104,6 +104,23 @@ QString topicId(QString text, const QHash<QString, QString> &rows) {
   return inlineValue(text);
 }
 
+// Re-express a fully typed, forward edge as the existing pair grammar.
+// Neither an unlabelled arrow nor a reversed edge can acquire field names.
+void normalizeEdge(QString &statement, const QString &source,
+                   const QString &key, const QString &target) {
+  static const QRegularExpression edge(R"(\s*(?:->|→)\s*)");
+  const auto ends = statement.split(edge);
+  if (ends.size() == 2) {
+    const auto from = member(ends.first());
+    const auto to = member(ends.last());
+    if (from.hasMatch() && to.hasMatch() &&
+        inlineValue(from.captured(1)) == source &&
+        inlineValue(from.captured(2)) == key &&
+        inlineValue(to.captured(1)) == target)
+      statement = source + "=" + key + ", " + ends.last();
+  }
+}
+
 // In two named assignments, field roles, not mention order, determine
 // the edge. This does not authorize reversing an unlabelled arrow.
 bool outputFirst(QString &text, const QString &field, const QString &key,
@@ -291,7 +308,7 @@ QStringList ReadCheck::statements(const QString &text) {
 // search for a sentence that looks like an answer. Consume every clause.
 // Unrelated assertions can be evidence only if the table proves them.
 ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
-                                           bool *support) const {
+                                           bool *support, bool located) const {
   if (!claim && text == Expected)
     return {Verdict::Match, "literal", 1};
   const auto parts = statements(text);
@@ -396,6 +413,11 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
     if (lookup) {
       // A bare arrow between two overlapping domains does not establish
       // which side is the source. Require the field roles in that case.
+      // An address is not evidence of direction. In the locator study
+      // even a single cross-domain endpoint needs both named roles.
+      if (located && (!role.Typed || !role.Named) &&
+          (Alternatives.contains(role.Subject) || Bindings.contains(value)))
+        return abstain("role_collision");
       if (!role.Typed &&
           (role.Subject.isEmpty() || Alternatives.contains(role.Subject)) &&
           Bindings.contains(value))
@@ -469,17 +491,7 @@ ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
           i + 1 < parts.size()) {
         statement += u'\n' + parts.at(++i);
       } else {
-        static const QRegularExpression edge(R"(\s*(?:->|→)\s*)");
-        const auto ends = statement.split(edge);
-        if (ends.size() == 2) {
-          const auto from = member(ends.first());
-          const auto to = member(ends.last());
-          if (from.hasMatch() && to.hasMatch() &&
-              inlineValue(from.captured(1)) == Where &&
-              inlineValue(from.captured(2)) == Equal &&
-              inlineValue(to.captured(1)) == Column)
-            statement = Where + "=" + Equal + ", " + ends.last();
-        }
+        normalizeEdge(statement, Where, Equal, Column);
       }
     }
     QString claim;
@@ -508,10 +520,7 @@ ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
       // No inferred operands, omitted list items or normalized guesses.
       if (!result.Label.isEmpty() || !parts.at(i).contains(claim))
         return {};
-      result.Label = QString::number(i + 1) + u'|';
-      if (lookup)
-        result.Label += Equal + u'|';
-      result.Label += claim;
+      result.Label = candidateLabel(i + 1, claim);
       result.Status = check.Status;
       continue;
     }
@@ -531,6 +540,61 @@ ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
       if (residue.contains(it.key()))
         return {};
   return result;
+}
+
+QString ReadCheck::candidateLabel(qsizetype line, const QString &value) const {
+  auto label = QString::number(line) + u'|';
+  if (Op == Operation::Lookup)
+    label += Equal + u'|';
+  return label + value;
+}
+
+// The private wire carries addresses only. Resolve whole clauses locally,
+// then apply the same proof over the entire draft as for a quotation.
+ReadCheck::Comparison
+ReadCheck::verifyLocation(QStringList parts, const QString &selection) const {
+  const auto count = parts.size();
+  const auto reject = [count](const char *form) -> Comparison {
+    return {Verdict::Unknown, form, count};
+  };
+  if (selection == "?")
+    return reject("declined");
+  static const QRegularExpression single(R"(\A(0|[1-9][0-9]*)\z)");
+  static const QRegularExpression pair(
+      R"(\A\[\s*(0|[1-9][0-9]*)\s*,\s*(0|[1-9][0-9]*)\s*\]\z)");
+  const bool lookup = Op == Operation::Lookup;
+  const auto ids = (lookup ? pair : single).match(selection);
+  if (!ids.hasMatch())
+    return reject("malformed");
+  int source, target;
+  if (!integer(ids.captured(1), source) ||
+      !integer(ids.captured(lookup ? 2 : 1), target) || source < 1 ||
+      source > count || target < 1 || target > count)
+    return reject("out_of_range");
+
+  const auto index = target - 1;
+  auto statement = parts.at(index);
+  if (source != target) {
+    // Only an immediately preceding, explicit topic can bind a property.
+    // The second clause must actually use that topic, not assert a
+    // self-contained relation after a spurious source reference.
+    if (source != target - 1)
+      return reject("unbound");
+    const auto &topic = parts.at(source - 1);
+    const auto from = member(topic);
+    if (!from.hasMatch() || inlineValue(from.captured(1)) != Where ||
+        topicId(from.captured(2), Bindings) != Equal)
+      return reject("unbound");
+    statement = topic + u'\n' + statement;
+  } else if (lookup) {
+    normalizeEdge(statement, Where, Equal, Column);
+  }
+  QString value;
+  const auto claim = discourse(statement, &value, nullptr, /*located=*/true);
+  if (claim.Status == Verdict::Unknown || value.isEmpty() ||
+      !parts.at(index).contains(value))
+    return reject("unbound");
+  return proveSelection(std::move(parts), index, value);
 }
 
 // A selection is an untrusted address, not an answer. It may identify a
@@ -556,6 +620,13 @@ ReadCheck::verifyCandidate(QStringList parts, const QString &selection) const {
   if (!parts.at(index).contains(value))
     return reject("unanchored");
 
+  return proveSelection(std::move(parts), index, value);
+}
+
+ReadCheck::Comparison ReadCheck::proveSelection(QStringList parts,
+                                                qsizetype index,
+                                                const QString &value) const {
+  const auto count = parts.size();
   // Preserve clause positions and adjacency. A repeated bare identifier
   // can corroborate a directed statement, never supply either role. A
   // different identifier, an unverified list, or an unsupported score
@@ -564,7 +635,7 @@ ReadCheck::verifyCandidate(QStringList parts, const QString &selection) const {
     if (i == index)
       continue;
     auto &part = parts[i];
-    if (lookup && token(value) &&
+    if (Op == Operation::Lookup && token(value) &&
         (part == value || part == value + u'。' ||
          (part == value + u'.' && !Alternatives.contains(part) &&
           !Bindings.contains(part)))) {
@@ -580,8 +651,9 @@ ReadCheck::verifyCandidate(QStringList parts, const QString &selection) const {
   // Reparse whole assertions, including both named fields in overlapping
   // domains. A substring hit alone (e.g. 61 inside -61) proves nothing.
   const auto proof = witness(std::move(parts));
-  if (proof.Label != selection || proof.Status == Verdict::Unknown)
-    return reject("unproved");
+  if (proof.Label != candidateLabel(index + 1, value) ||
+      proof.Status == Verdict::Unknown)
+    return {Verdict::Unknown, "unproved", count};
   return {proof.Status, "verified", count};
 }
 } // namespace neverd::harness
