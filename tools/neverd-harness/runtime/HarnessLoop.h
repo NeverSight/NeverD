@@ -222,7 +222,7 @@ private:
     return SerialReadTrial && LocalRead && LocalRead->ready();
   }
   bool acceptReadAnswer(ModelTurn &turn);
-  bool startReadJudge(ModelTurn &turn);
+  bool startReadJudge(ModelTurn &turn, const char *initialForm);
   bool finishReadJudge(ModelTurn &turn, ReadCheck::Comparison &comparison);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
@@ -340,7 +340,7 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
-  bool ReadSemantic = false;
+  bool ReadSemantic = false, ReadCandidate = false;
   struct ReadJudgment {
     ModelTurn Draft;
     ReadCheck::Witness Witness;
