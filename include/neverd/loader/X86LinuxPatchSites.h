@@ -95,6 +95,8 @@ struct X86LinuxPatchSites {
       Kobject,       // object, optional type/parent, optional name format
       Worker,        // optional int cpu, unsigned flags, format
       Audit,         // audit context, gfp_t, int type, format
+      CursorReader,  // consumes an integer after forwarding the list
+      FacilityLevel, // int facility, int level, format
       ContextInts,   // context, int depth, int error, format
       Predefined,    // module, u32 line, path, u16 flags, format
       DynamicName,   // char buffer, int length; returns a string

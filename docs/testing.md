@@ -8901,6 +8901,24 @@ compares fault signal/code with original bytes, then injects controlled
 completions through sigreturn to check all result transports. This is not a
 successful privileged SGX or enclave-memory concurrency qualification.
 
+For linked x86 Linux images, run `X86LinuxKernelSource.*` in the same
+target. Check the caller as well as the instruction: a fixed ENCLS leaf that
+ignores RDX must not invent a second result for the preceding call, while a
+leaf consuming RDX must keep it. Compare HighC, LLVMC and LLVMC NoOpt both
+with and without the callee selected. Check variadic argument positions
+against the format rather than the register save area. For relocation
+checks, link at another base and compare individual call arguments: the
+VMCOREINFO symbol value and SMP callback move, but a numeric word equal to
+the old text address must not. Compiling the output alone cannot tell these
+cases apart. On i386, check the pushed mask address as well as the two
+register callbacks. Where a bitmap search and an SMP dispatch share a
+mask, check both uses against the relocated address. The bit count stays
+numeric. In a named Xen suspend hook, popping the wait word into EAX
+during stack cleanup does not make it an integer result.
+In a specialized Xen machine-log reader, compare the
+guest handle passed to the fetch operation even when the compiler has
+eliminated the converter's original pointer argument.
+
 With `NEVERD_TEST_NEVERC` pointing to the qualified compiler,
 `X86SgxSource.NeverCCompletionMatchesOriginalRegistersAndFlags` executes both C
 routes against the same original-byte/sigreturn oracle.

@@ -514,11 +514,15 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   // returning consumer before another start or a control-flow edge.
   const bool Repeated = Lists.size() > 1;
   const bool Scoped = Guarded || Repeated;
-  if (!Log && Scoped)
+  // Some formatters consume a word themselves after forwarding the
+  // va_list. Prove both cursor increments and the register-save reload
+  // just as for a local va_arg loop; a logger name alone is not enough.
+  const bool WalkCursor = !Log || Form == Prefix::CursorReader;
+  if (WalkCursor && Scoped)
     return;
   bool AdvanceGP = false, AdvanceOverflow = false, ReadSave = false;
   auto CursorAccess = [&](const MedOp &Op, int64_t At, unsigned Bytes) {
-    if (Log || Op.MemoryOrdering != NdMemoryOrdering::None)
+    if (!WalkCursor || Op.MemoryOrdering != NdMemoryOrdering::None)
       return false;
     if (At == V->Base + 16 && Bytes == 8 && Op.Opcode == NdOp::LOAD) {
       ReadSave = true;
@@ -546,7 +550,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   // definition at most once across all observable uses.
   llvm::SmallDenseSet<std::pair<int, int>, 8> PrivateUses;
   auto ExposesCursor = [&](const MedVar &Root) {
-    if (Log)
+    if (!WalkCursor)
       return false;
     llvm::SmallVector<MedVar, 4> Pending{Root};
     while (!Pending.empty()) {
@@ -699,7 +703,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         // The list fields themselves remain in the original frame. Only
         // the storage reached through the two pointers moves to the ABI
         // va_list. Their only permitted writes are checked separately.
-        if (!Log)
+        if (WalkCursor)
           if (const auto At = Offsets.offset(Op.Inputs[0]);
               At && ListField(*At))
             continue;
@@ -813,7 +817,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
             Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
             !ImageAccess(Op, Bytes) &&
-            !((!Log || Repeated || Form == Prefix::Clock ||
+            !((WalkCursor || Repeated || Form == Prefix::Clock ||
                Form == Prefix::Factory ||
                (Guarded && Op.Opcode == NdOp::LOAD)) &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
@@ -871,7 +875,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
       return;
   }
   if (!HasExit || Next != Lists.size() ||
-      (!Log && (!AdvanceGP || !AdvanceOverflow || !ReadSave)))
+      (WalkCursor && (!AdvanceGP || !AdvanceOverflow || !ReadSave)))
     return;
   // include/linux/fs_context.h: one bit per buffer slot in need_free.
   if (!MessageIndices.empty())
@@ -880,9 +884,16 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
         return;
   for (const auto &Call : F.CallInfos) {
     auto *Consumer = Consumers.lookup({Call.BlockId, Call.OpIdx});
-    for (const auto &Arg : Call.Args) {
+    for (const auto &[Index, Arg] : llvm::enumerate(Call.Args)) {
       if (Anonymous(Arg) || InArea(Arg) || Joined(Arg))
         return;
+      // vsnprintf takes the whole list, not either of its private
+      // cursor pointers. The caller can continue with va_arg afterwards.
+      if (Form == Prefix::CursorReader && Index == 3 && Call.Args.size() == 4 &&
+          !Call.IsIndirect && Offsets.offset(Arg) == V->Base &&
+          Image.statedFunctionNameAt(Call.TargetAddr) == "vsnprintf" &&
+          !Image.functionHasBytePatch(Call.TargetAddr))
+        continue;
       if (ExposesCursor(Arg))
         return;
       if (Guarded && Call.BlockId == V->Init->Id && !Consumer &&

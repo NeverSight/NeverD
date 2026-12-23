@@ -3271,6 +3271,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   }
   UsedDataBindings.clear();
   ExternalDataNames.clear();
+  TextLabels.clear();
   ImportDataSlotReads.clear();
   FunctionAddressNames.clear();
   FunctionAddressAliases.clear();
@@ -4754,6 +4755,21 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             E.ConstProvenance, E.AddressOwnerVA)) {
       externalDataIdentifier(Page->Name);
       continue;
+    }
+    if (E.ConstProvenance == ConstantAddressProvenance::DataAddress &&
+        E.AddressOwnerVA == E.ConstVal && Opts.Image &&
+        Opts.Image->X86LinuxSites && Opts.Image->isCodeAddress(E.ConstVal)) {
+      const auto &Symbols = Opts.Image->Symbols;
+      const auto Label = llvm::find_if(Symbols, [&](const Symbol &S) {
+        return S.Addr == E.ConstVal && !S.IsSection && !S.IsFunc &&
+               !S.IsBoundaryGuess && S.Origin == NameOrigin::Stated &&
+               !S.Name.empty();
+      });
+      if (Label != Symbols.end()) {
+        TextLabels.try_emplace(E.ConstVal, Label->Name);
+        externalDataIdentifier(Label->Name);
+        continue;
+      }
     }
     // A writable load segment can also hold executable text. An exact
     // function address already names its code symbol, even when its value

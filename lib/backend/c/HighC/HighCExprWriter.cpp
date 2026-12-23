@@ -9599,6 +9599,11 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
   case ExprKind::Const: {
     if (InSegmentOffset)
       return constStr(E.ConstVal, E.Type);
+    if (E.ConstProvenance == ConstantAddressProvenance::DataAddress &&
+        E.AddressOwnerVA == E.ConstVal)
+      if (auto Label = TextLabels.find(E.ConstVal); Label != TextLabels.end())
+        return PointerInteger("(uintptr_t)" +
+                              ExternalDataNames.at(Label->second));
     if (const auto *Page = linuxLinkerAddress(
             Opts.Image, E.ConstVal, E.Type ? E.Type->Size : 0,
             E.ConstProvenance, E.AddressOwnerVA)) {
