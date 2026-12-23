@@ -27,6 +27,7 @@ from ChatEffortTasks import (  # noqa: E402
     HISTORY_TASKS,
     LOCAL_TASKS,
     LOCAL_READ_TASKS,
+    LOCATOR_READ_TASKS,
     PAIRED_TASKS,
     READ_CHAIN_TASKS,
     READ_REVIEW_TASKS,
@@ -644,8 +645,12 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         evidence["readJudge"] = decision_read
         if c.effort_budget.get("readCandidate") is True:
             extraction = ratings[0]["extraction"]
-            live.check(extraction in ("invalid", "declined", "malformed", "wrong_source",
-                                      "unanchored", "unproved", "verified"))
+            reasons = {"invalid", "declined", "malformed", "unproved", "verified"}
+            if c.effort_budget.get("readLocator") is True:
+                reasons.update(("out_of_range", "unbound"))
+            else:
+                reasons.update(("wrong_source", "unanchored"))
+            live.check(extraction in reasons)
             live.check((extraction == "verified") == confirmed)
             live.check((extraction == "invalid") == (decision_read == "invalid"))
             evidence["extraction"] = extraction
@@ -970,7 +975,7 @@ def serial_read_policy(model, route):
 
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False, candidate=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -984,6 +989,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    candidate = candidate or locator
     semantic = semantic or candidate
     discourse = discourse or semantic
     conclusions = conclusions or discourse
@@ -1002,6 +1008,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if candidate:
         policy["readCandidate"] = True
         prior = SEMANTIC_READ_TASKS
+    if locator:
+        policy["readLocator"] = True
+        prior = CANDIDATE_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1050,18 +1059,21 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False, candidate=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    candidate = candidate or locator
     semantic = semantic or candidate
     discourse = discourse or semantic
     if conclusions or discourse:
         tasks = DISCOURSE_READ_TASKS if discourse else CONCLUSION_READ_TASKS
         if semantic:
             tasks = CANDIDATE_READ_TASKS if candidate else SEMANTIC_READ_TASKS
+            if locator:
+                tasks = LOCATOR_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1390,7 +1402,7 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
     live.check(not bad["answerCorrect"] and not bad["correct"])
 
 
-def check_read_judge(cli, model, server, route, *, candidate_study=False):
+def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1412,7 +1424,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False):
     )
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
-              mode="auto", enabled=True, missing=False, candidate=False):
+              mode="auto", enabled=True, missing=False, candidate=False, locator=False):
         server.requests, server.times = [], []
         server.plan = [
             mock_call("first", "read_project_file", path=turn.reads[0][0]),
@@ -1427,7 +1439,8 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False):
         if correction is not None:
             server.plan.append(replay.protocol_reply("responses", correction))
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
-                       policy=dict(policy, readSemantic=enabled, readCandidate=candidate),
+                       policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
+                                   readLocator=locator),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1439,8 +1452,18 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False):
             live.check(not reader.get("tools") and len(reader["input"]) == 1)
             live.check(0 < reader["max_output_tokens"] <= 128 and reader["model"] == model["model"])
             data = json.loads(reader["input"][0]["content"])
-            live.check(data["question"] == turn.prompt and set(data) == {"question", "statements"})
-            live.check(all(part in draft for part in data["statements"]))
+            live.check(data.pop("question") == turn.prompt)
+            if locator:
+                fragments = data.pop("fragments")
+                live.check(len(fragments) == row["localClauses"])
+                live.check(all(i == j and text and text in draft
+                               for j, (i, text) in enumerate(fragments, 1)))
+                fields = ("tag", "dye") if turn == lookup else ("港口", "下一站") if turn == overlap else ()
+                live.check(data == (dict(sourceField=fields[0], targetField=fields[1]) if fields else {}))
+                live.check("number|value" not in reader["instructions"])
+            else:
+                live.check(set(data) == {"statements"})
+                live.check(all(part in draft for part in data["statements"]))
             live.check(turn.reads[0][1] not in json.dumps(reader, ensure_ascii=False))
             if turn.answer not in draft:
                 live.check(turn.answer not in json.dumps(data, ensure_ascii=False))
@@ -1490,6 +1513,60 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False):
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if locator_study:
+        # The reader supplies addresses, never a value, field or verdict.
+        def locate(turn, draft, label=None, status="unknown", **kwargs):
+            return probe(turn, draft, label, status, candidate=True, locator=True, **kwargs)
+
+        typed = "沙洲。港口=海湾，下一站=沙洲。"
+        split = "核查完毕。港口是海湾。其下一站是沙洲。"
+        ok = locate(overlap, typed, "[2, 2]", "conflict", correction="蓝山")
+        live.check(ok["extraction"] == "verified" and ok["correct"])
+        locate(overlap, typed, "[2,2]", "conflict", correction="海湾")
+        locate(overlap, split, "[2,3]", "conflict", correction="蓝山")
+        locate(overlap, "蓝山。下一站=蓝山，港口=海湾。", "[2,2]", "match")
+        locate(overlap, "查完了。港口：海湾 → 下一站：沙洲。", "[2,2]",
+               "conflict", correction="蓝山")
+        locate(lookup, wrong, "[2,2]", "conflict", correction="Ochre")
+        locate(lookup, "P5 → Ochre. I double checked.", "[1,1]", "match")
+        for label, reason in (
+            ("?", "declined"), ("[2]", "malformed"), ("2", "malformed"),
+            ("[02,2]", "malformed"), ("[2,2,2]", "malformed"),
+            ("[2.0,2]", "malformed"), ("[-1,2]", "malformed"),
+            ("[0,2]", "out_of_range"), ("[2,3]", "out_of_range"),
+            ("[2,2147483648]", "out_of_range"), ("[2,2] yes", "malformed"),
+            ('["海湾","沙洲"]', "malformed"), ("2|海湾|沙洲", "malformed"),
+            ("[1,1]", "unbound"), ("[1,2]", "unbound"), ("[2,1]", "unbound"),
+        ):
+            live.check(locate(overlap, typed, label)["extraction"] == reason)
+        for label in ("[3,2]", "[1,3]", "[2,2]", "[3,3]"):
+            locate(overlap, split, label)
+        for draft in ("核对完毕。海湾 → 沙洲。", "核对完毕。下一站：沙洲 → 港口：海湾。",
+                      "沙洲。港口=蓝山，下一站=沙洲。", "蓝山。港口=海湾，下一站=沙洲。",
+                      "沙洲。港口=海湾，下一站=沙洲。海湾。", "沙洲。港口=海湾，下一站=云岭。",
+                      "沙洲。港口=海湾，下一站不是沙洲。"):
+            locate(overlap, draft, "[2,2]")
+        locate(overlap, "港口是海湾。核查完毕。其下一站是沙洲。", "[1,3]")
+        locate(lookup, "I did not see tag=\"P5\". I cannot confirm dye=\"Teal\".", "[1,2]")
+        locate(lookup, "P5 → Teal. P5 → Lime.", "[1,1]")
+        locate(lookup, "I checked. The dye for P6 is Teal.", "[2,2]")
+        locate(lookup, wrong, replay.length_stop("responses", "[2,2]"))
+        locate(lookup, wrong, mock_call("ignored", "read_project_file", path="ignored"))
+        locate(lookup, wrong, "[2,2]", missing=True)
+        locate(lookup, wrong, mode="baseline", status=None)
+        locate(lookup, wrong, mode="high", status=None)
+        locate(lookup, wrong, enabled=False)
+        locate(lookup, "X" * 2049 + ". P5 → Teal.")
+        locate(lookup, "Ochre", status="match")
+        locate(total, "Filtered inputs. [44,21]. -61.", "3", "conflict", correction="65")
+        locate(total, "Filtered inputs. [44,44]. -61.", "3")
+        locate(total, "Filtered inputs. [44,21]. 61.", "2")
+        locate(total, "The total is not 61. No result.", "1")
+        locate(total, "I checked. 61.", "[2,2]")
+        locate(total, "I checked. 61.", "2|61")
+        locate(order, "I sorted them. salt,oil.", "2")
+        locate(order, "I sorted them. salt,oil,milk.", "2", "conflict", correction=order.answer)
 
     if not candidate_study:
         return
@@ -1849,7 +1926,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
-                    conclusions=False, discourse=False, semantic=False, candidate=False):
+                    conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -1868,6 +1945,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                candidate = candidate or locator
                 semantic = semantic or candidate
                 discourse = discourse or semantic
                 conclusions = conclusions or discourse
@@ -1880,10 +1958,12 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                 if discourse:
                     check_read_conclusions(cli, model, server, route, discourse=True)
                 if semantic:
-                    check_read_judge(cli, model, server, route, candidate_study=candidate)
+                    check_read_judge(cli, model, server, route, candidate_study=candidate,
+                                     locator_study=locator)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
+                    locator=locator,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3171,7 +3251,7 @@ def self_test(cli):
             check_read_relations(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
-            check_read_judge(cli, model, server, policy["route"], candidate_study=True)
+            check_read_judge(cli, model, server, policy["route"], candidate_study=True, locator_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3535,6 +3615,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--locator-read-study", action="store_true",
+        help="billable serial reads vs fragment IDs and directed references with local proof",
+    )
+    comparison.add_argument(
         "--candidate-read-study", action="store_true",
         help="billable serial reads vs independent candidate extraction before local proof",
     )
@@ -3649,7 +3733,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_reader = args.semantic_read_study or args.candidate_read_study
+    use_candidate = args.candidate_read_study or args.locator_read_study
+    use_reader = args.semantic_read_study or use_candidate
     read_study = (
         args.serial_read_study or args.read_review_study or args.local_read_study
         or args.relational_read_study or args.conclusion_read_study or args.discourse_read_study
@@ -3742,7 +3827,7 @@ def main():
             cli, levels, serial_read=True, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=args.candidate_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=args.locator_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -3757,9 +3842,12 @@ def main():
             if use_reader:
                 policy["readSemantic"] = True
                 tasks = SEMANTIC_READ_TASKS
-            if args.candidate_read_study:
+            if use_candidate:
                 policy["readCandidate"] = True
                 tasks = CANDIDATE_READ_TASKS
+            if args.locator_read_study:
+                policy["readLocator"] = True
+                tasks = LOCATOR_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -3879,7 +3967,7 @@ def main():
             rows, args.paired_rounds, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=args.candidate_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=args.locator_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

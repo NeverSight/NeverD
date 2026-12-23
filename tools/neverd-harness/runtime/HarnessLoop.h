@@ -340,7 +340,8 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
-  bool ReadSemantic = false, ReadCandidate = false;
+  enum class ReadReader { Off, Corroborate, Quote, Locate };
+  ReadReader Reader = ReadReader::Off;
   struct ReadJudgment {
     ModelTurn Draft;
     ReadCheck::Witness Witness;

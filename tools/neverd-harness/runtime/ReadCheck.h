@@ -13,6 +13,7 @@
 #include <QStringList>
 #include <QStringView>
 #include <memory>
+#include <utility>
 
 namespace neverd::harness {
 /// One unambiguous projection requested by the user. This class cannot
@@ -38,6 +39,13 @@ public:
   Witness witness(QStringList parts) const;
   /// Authenticate a private extract against the draft and ordered evidence.
   Comparison verifyCandidate(QStringList parts, const QString &selection) const;
+  /// Only query field names, never row contents, are visible to the locator.
+  std::pair<QString, QString> lookupFields() const {
+    if (Op == Operation::Lookup)
+      return {Where, Column};
+    return {};
+  }
+  Comparison verifyLocation(QStringList parts, const QString &selection) const;
   /// Retain directed bindings while observing the trial's ordered reads.
   void trackDiscourse() { Discourse = true; }
   // False invalidates the whole proof, never just the current file.
@@ -80,7 +88,10 @@ private:
                           bool labelled, bool bound) const;
   bool listsSelection(QString value) const;
   Comparison discourse(const QString &text, QString *claim = nullptr,
-                       bool *support = nullptr) const;
+                       bool *support = nullptr, bool located = false) const;
+  QString candidateLabel(qsizetype line, const QString &value) const;
+  Comparison proveSelection(QStringList parts, qsizetype index,
+                            const QString &value) const;
   static bool integer(const QString &text, int &value);
   static bool operand(const QString &text, int &value);
   static bool token(const QString &text);
