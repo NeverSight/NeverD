@@ -22,6 +22,7 @@
 #include "neverd/ir/low/PlatformEvidence.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/Archive/StaticLibrary.h"
+#include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/LoadCandidate.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
@@ -1901,6 +1902,16 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
                               "its own format's loader");
     Choice.ArchiveMember = *Member;
   }
+  // The x64 view of a hybrid PE image, which its own loader reads.
+  if (const auto *Field = Object->get(coff_loader::kHybridViewKey)) {
+    const auto View = Field->getAsString();
+    if (!View || *View != coff_loader::kHybridX64View ||
+        !Choice.MachOSlice.empty() || !Choice.ArchiveMember.empty() ||
+        (Loader && *Loader != AutomaticLoaderName))
+      return loadOptionsError("hybrid_view names the x64 view of a hybrid PE "
+                              "image, read by its own loader");
+    Choice.HybridView = View->str();
+  }
   using namespace macho_loader::cache_load;
   if (Object->get(kImageKey) || Loader == kLoader) {
     const auto Image = Object->getString(kImageKey);
@@ -1996,6 +2007,8 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
   if (!Choice.ArchiveMember.empty())
     Object[archive::kMemberKey] =
         archive::memberChoiceJSON(Choice.ArchiveMember);
+  if (!Choice.HybridView.empty())
+    Object[coff_loader::kHybridViewKey] = Choice.HybridView;
   if (!Choice.ARMFunctionModes.empty()) {
     llvm::json::Object Modes;
     for (const auto &[Entry, Mode] : Choice.ARMFunctionModes)

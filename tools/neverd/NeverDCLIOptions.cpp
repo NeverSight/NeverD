@@ -634,6 +634,23 @@ cl::opt<std::string> LoadArchiveMember(
     cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
     cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
     cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
+cl::opt<std::string> LoadHybridView(
+    "hybrid-view",
+    cl::desc("View of a hybrid PE image, ARM64EC or ARM64X, to read: x64 "
+             "reads the code an x64 process runs; the default reads its "
+             "ARM64 and ARM64EC code"),
+    cl::init(""), cl::value_desc("view"), cl::sub(LiftCmd),
+    cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
+    cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
+    cl::sub(CallTreeCmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
+    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
+    cl::sub(SegmentsCmd), cl::sub(ExportCmd), cl::sub(BookmarksCmd),
+    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
+    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
+    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
+    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
+    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
+    cl::sub(SymbolicCmd), cl::sub(ScanCmd), cl::sub(FastDecompileCmd));
 cl::opt<std::string> LoadProcessor(
     "processor",
     cl::desc("Processor a binary file's code runs on: x86, x86_64, arm, "

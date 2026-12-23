@@ -324,8 +324,10 @@ struct BinaryImage {
   /// Sorted, disjoint section-relative ELF mapping intervals, including $d.
   std::vector<ARMCodeRegion> ARMCodeRegions;
   /// A hybrid PE image's CHPE code map, sorted and disjoint: the machine
-  /// each range of its code is for. The image's processor, AArch64, reads
-  /// its ARM64 and ARM64EC code; its x64 code is no code of that processor.
+  /// each range of its code is for. Read as AArch64, as its native view is,
+  /// its ARM64 and ARM64EC code is the image's code and its x64 code is no
+  /// code of that processor; read as x64, as its x64 view is, the other way
+  /// round.
   std::vector<HybridCodeRange> HybridCodeRanges;
   /// The machine of a hybrid PE image: IMAGE_FILE_MACHINE_ARM64EC for one
   /// an x64 loader runs, whose header says AMD64, IMAGE_FILE_MACHINE_ARM64X
@@ -338,11 +340,12 @@ struct BinaryImage {
   /// imports: each of its slots with the IAT slot of the same import, which
   /// it mirrors, sorted. The import is the IAT slot's.
   std::vector<std::pair<va_t, va_t>> HybridAuxiliaryImportSlots;
-  /// The slots ARM64EC code calls its call checkers through, which the
-  /// system fills, sorted: a checker gives back in x11 the address to call
-  /// for the destination x11 names and keeps the registers that pass
-  /// arguments, x0-x8, x15 and q0-q7. The CHPE metadata of a linked image
-  /// names them, and an ARM64EC object's externs by their names.
+  /// The slots ARM64EC code calls its indirect call checkers through,
+  /// which the system fills, sorted: a checker gives back in x11 the
+  /// address to call for the destination x11 names and keeps the registers
+  /// that pass arguments, x0-x8, x15 and q0-q7. The CHPE metadata of a
+  /// linked image names them, and an ARM64EC object's externs by their
+  /// names.
   std::vector<va_t> HybridCallCheckers;
   bool hybridCallChecker(va_t Slot) const {
     return std::binary_search(HybridCallCheckers.begin(),
@@ -911,8 +914,13 @@ struct BinaryImage {
   /// Exact ELF mapping interval, when one owns this AArch32 address. A $d
   /// interval is data even when it lies inside an executable section or a
   /// sized function symbol.
-  /// The range of a hybrid PE image's x64 code that holds \p Addr, or
-  /// null: code, but not of the image's processor.
+  /// Whether code of \p Kind in a hybrid PE image is code of another
+  /// processor than the one the image is read as.
+  bool foreignHybridKind(HybridCodeKind Kind) const {
+    return (Kind == HybridCodeKind::Amd64) != (Arch == neverd::Arch::X64);
+  }
+  /// The range of a hybrid PE image's code for another processor than the
+  /// one the image is read as that holds \p Addr, or null.
   const HybridCodeRange *foreignHybridCodeAt(va_t Addr) const {
     if (HybridCodeRanges.empty())
       return nullptr;
@@ -924,14 +932,13 @@ struct BinaryImage {
     if (It == HybridCodeRanges.begin())
       return nullptr;
     const HybridCodeRange &Range = *std::prev(It);
-    return Addr < Range.End && Range.Kind == HybridCodeKind::Amd64 ? &Range
-                                                                   : nullptr;
+    return Addr < Range.End && foreignHybridKind(Range.Kind) ? &Range : nullptr;
   }
-  /// The start of the first range of a hybrid image's x64 code at or past
-  /// \p Addr, or InvalidVA.
+  /// The start of the first range of a hybrid image's code for another
+  /// processor at or past \p Addr, or InvalidVA.
   va_t nextForeignHybridCode(va_t Addr) const {
     for (const HybridCodeRange &Range : HybridCodeRanges)
-      if (Range.Kind == HybridCodeKind::Amd64 && Range.End > Addr)
+      if (foreignHybridKind(Range.Kind) && Range.End > Addr)
         return std::max(Range.Start, Addr);
     return InvalidVA;
   }

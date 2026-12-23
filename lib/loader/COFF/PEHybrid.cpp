@@ -117,12 +117,12 @@ llvm::Error readHybridMetadata(const COFFObjectFile &Obj, BinaryImage &Img,
   }
   llvm::sort(Img.HybridRedirections);
 
-  // The slots of the call checkers, which the system fills: the metadata's
-  // words for them hold the checkers' slots, __os_arm64x_check_call,
-  // __os_arm64x_check_icall and __os_arm64x_check_icall_cfg.
+  // The slots of the indirect call checkers, which the system fills: the
+  // metadata's words for them hold __os_arm64x_check_icall and
+  // __os_arm64x_check_icall_cfg. The word before them names the slot of
+  // __os_arm64x_check_call, whose contract NeverD has no source for.
   for (const uint32_t Slot :
-       {uint32_t(Metadata->__os_arm64x_dispatch_call),
-        uint32_t(Metadata->__os_arm64x_dispatch_icall),
+       {uint32_t(Metadata->__os_arm64x_dispatch_icall),
         uint32_t(Metadata->__os_arm64x_dispatch_icall_cfg)}) {
     if (!Slot)
       continue;

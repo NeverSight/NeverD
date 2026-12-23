@@ -163,6 +163,7 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
+  TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
     return std::move(E);
   Opts.Progress.report("identify", 1, 1);
@@ -173,6 +174,10 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
       ImgOrErr->Format != BinaryFormat::MachO)
     return make_error<StringError>(
         "a slice is chosen, but the file is no universal Mach-O file",
+        inconvertibleErrorCode());
+  if (!Opts.Choice.HybridView.empty() && !ImgOrErr->HybridMachine)
+    return make_error<StringError>(
+        "a view is chosen, but the file is no hybrid PE image",
         inconvertibleErrorCode());
   if (Error E = checkLoadedOptions(*ImgOrErr, Opts))
     return std::move(E);
@@ -233,12 +238,17 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
+  TheLoader->setHybridView(Opts.Choice.HybridView);
   if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
     return std::move(E);
   Opts.Progress.report("identify", 1, 1);
   auto Image = TheLoader->loadBufferWithProgress(Buffer, Opts.Progress);
   if (!Image)
     return Image.takeError();
+  if (!Opts.Choice.HybridView.empty() && !Image->HybridMachine)
+    return make_error<StringError>(
+        "a view is chosen, but the buffer is no hybrid PE image",
+        inconvertibleErrorCode());
   if (Error E = checkLoadedOptions(*Image, Opts))
     return std::move(E);
   Opts.Progress.report("metadata", 0, 1);

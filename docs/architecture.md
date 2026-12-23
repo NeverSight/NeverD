@@ -25257,11 +25257,24 @@ arguments, so both routes read the checker's call as nothing and the call of
 x11 after it as the destination's (`removeHybridCallCheckerCalls`). An entry
 thunk calls the x9 it is entered with. A variadic call of ARM64EC code
 passes four integer registers, the floating arguments among them, and the
-rest on the stack with x4 pointing at them; NeverD reads it as Windows ARM64
-passes eight. A code map that names code for a machine of no known kind,
+rest on the stack with x4 pointing at them, which NeverD does not read: both
+routes refuse a function that calls a variadic function they know of so
+(`refuseHybridVariadicCalls`, the fast route's callee facts), and read a
+call of an undeclared one as Windows ARM64 passes eight. A code map that names code for a machine of no known kind,
 ranges that overlap, or a thunk led to two places is refused, and a hybrid
-image is not rewritten. Its x64 code, the x64 view's own entry, and the
-CHPE images of 32-bit x86 are not read.
+image is not rewritten.
+
+The image's x64 view (`--hybrid-view=x64`, the load option `hybrid_view`,
+and a row of its own in `identify`) reads the code an x64 process runs
+instead (`Loader::setHybridView`): an ARM64X image as LLVM's hybrid view
+gives it, the file with its dynamic value relocations applied, and an
+ARM64EC image as it is, both as x64 code. Its exports are then the x64
+view's, at the x64 code they name, as are its function records, and its
+ARM64 and ARM64EC code is the code of another processor
+(`BinaryImage::foreignHybridKind`). Each view's refusal of the other's code
+names the view that reads it. The image keeps the file's own bytes and
+digest, and a project records the view it reads. The CHPE images of 32-bit
+x86 are not read.
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each

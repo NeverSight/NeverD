@@ -21,6 +21,7 @@
 #include "neverd/Common.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/Archive/MemberChoice.h"
+#include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/FilePath.h"
@@ -391,7 +392,8 @@ static int realMain(int Argc, char *Argv[]) {
   // Mach-O file as the slice --macho-slice names, and a static library as
   // the member --archive-member names.
   if (!LoadLoader.empty() || !LoadCacheImage.empty() ||
-      !LoadMachOSlice.empty() || !ArchiveMember.empty()) {
+      !LoadMachOSlice.empty() || !ArchiveMember.empty() ||
+      !LoadHybridView.empty()) {
     json::Object Options;
     if (!LoadLoader.empty() || !LoadCacheImage.empty())
       Options[macho_loader::cache_load::kLoaderKey] =
@@ -401,6 +403,8 @@ static int realMain(int Argc, char *Argv[]) {
       Options[macho_loader::kSliceKey] = LoadMachOSlice.getValue();
     if (!ArchiveMember.empty())
       Options[archive::kMemberKey] = ArchiveMember;
+    if (!LoadHybridView.empty())
+      Options[coff_loader::kHybridViewKey] = LoadHybridView.getValue();
     if (!LoadCacheImage.empty())
       Options[macho_loader::cache_load::kImageKey] = LoadCacheImage.getValue();
     if (!LoadProcessor.empty())
@@ -443,7 +447,8 @@ static int realMain(int Argc, char *Argv[]) {
   }
   // The input is read this way from now on, as the GUI keeps it.
   if ((!LoadLoader.empty() || !LoadCacheImage.empty() ||
-       !LoadMachOSlice.empty() || !LoadArchiveMember.empty()) &&
+       !LoadMachOSlice.empty() || !LoadArchiveMember.empty() ||
+       !LoadHybridView.empty()) &&
       neverd_load_options_save(Sess) != 0)
     WithColor::warning() << "load options were not kept: "
                          << takeLastError(Sess) << "\n";

@@ -1212,6 +1212,32 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         }
       if (!Confirmed)
         break;
+      // ARM64EC passes a variadic call's integer arguments in four
+      // registers and the rest on the stack, x4 pointing at them; the route
+      // reads calls by the Windows ARM64 rules, which pass eight.
+      if (Image.HybridMachine && Image.Arch == Arch::AArch64)
+        for (const Statement &S : Body.Statements) {
+          if ((S.Kind != StatementKind::Call &&
+               S.Kind != StatementKind::TailCall) ||
+              S.A != NoValue)
+            continue;
+          const CalleeFacts *Callee = Facts.find(S.Target, S.ThroughSlot);
+          if (!Callee || !Callee->Variadic ||
+              !llvm::any_of(
+                  Image.HybridCodeRanges, [&](const HybridCodeRange &Range) {
+                    return Range.Kind == HybridCodeKind::Arm64EC &&
+                           S.Address >= Range.Start && S.Address < Range.End;
+                  }))
+            continue;
+          Function.Refusal =
+              "the variadic call at 0x" + llvm::utohexstr(S.Address) +
+              " passes its arguments as ARM64EC does: four registers, then "
+              "the stack through x4, which the route does not read";
+          Confirmed = false;
+          break;
+        }
+      if (!Confirmed)
+        break;
       for (const ResolvedJump &Jump : Jumps) {
         Statement &S = Body.Statements[Jump.Statement];
         S.Jump = Jump.Kind;

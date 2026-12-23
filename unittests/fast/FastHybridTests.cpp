@@ -46,4 +46,43 @@ TEST_F(FastHybrid, ACallThroughTheCallCheckerIsACallOfThePointer) {
   EXPECT_NE(Import.find("ext_twice("), std::string::npos) << Out;
 }
 
+// The x64 view of an ARM64EC image reads its x64 code: the route writes
+// the x64 function its export enters, under the Windows x64 convention.
+TEST_F(FastHybrid, TheX64ViewReadsTheX64Function) {
+  const auto Path = mixedImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  Loader.setHybridView("x64");
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (const Export &E : Image->Exports)
+    if (E.Name == "framed_x64")
+      Functions.push_back({E.Addr, E.Name});
+  ASSERT_EQ(Functions.size(), 1u);
+  const std::string Out = fasttest::decompile(*Image, Functions);
+  const std::string Text = functionText(Out, "framed_x64");
+  EXPECT_NE(Text.find("framed_x64("), std::string::npos) << Out;
+  EXPECT_NE(Text.find("rcx"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("1 functions, 0 left out"), std::string::npos) << Out;
+}
+
+// ARM64EC passes a variadic call's arguments in four registers and on the
+// stack through x4: the route, which reads calls as Windows ARM64 passes
+// them, leaves the function out with that reason.
+TEST_F(FastHybrid, AVariadicCallOfARM64ECCodeIsLeftOutWithItsReason) {
+  const auto Path = variadicImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (const Export &E : Image->Exports)
+    Functions.push_back({E.Addr, E.Name});
+  const std::string Out = fasttest::decompile(*Image, Functions);
+  EXPECT_NE(Out.find("six at 0x"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("passes its arguments as ARM64EC does"), std::string::npos)
+      << Out;
+}
+
 } // namespace

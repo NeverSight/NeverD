@@ -324,6 +324,15 @@ std::string missingHighFunctionReason(const PipelineResult &Result,
                                       neverd_va_t Entry) {
   std::string Reason = missingPipelineFunctionReason(
       Result, Entry, "function not found in HighIR");
+  // A hybrid image's code for another processor is code, but not of the
+  // processor the image is read as: the other view reads it.
+  if (Img.foreignHybridCodeAt(Entry))
+    return Reason + ": 0x" + llvm::utohexstr(Entry) +
+           (Img.Arch == Arch::X64
+                ? " is AArch64 code of a hybrid image, which its x64 view "
+                  "does not read"
+                : " is x64 code of a hybrid image, which its AArch64 view "
+                  "does not read; its x64 view (hybrid_view x64) does");
   if (const Section *Holder = Img.getSectionFor(Entry);
       Holder && !Holder->isExecutable())
     Reason += ": 0x" + llvm::utohexstr(Entry) + " lies in " +

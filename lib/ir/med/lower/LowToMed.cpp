@@ -519,6 +519,43 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   }
 }
 
+void LowToMedConverter::refuseHybridVariadicCalls(const MedFunc &Func) {
+  if (!Image || !Image->HybridMachine || Image->Arch != Arch::AArch64)
+    return;
+  // ARM64EC passes a variadic call's integer arguments in four registers
+  // and the rest on the stack, x4 pointing at them and x5 giving their
+  // bytes; the Windows ARM64 rules NeverD reads calls by pass eight.
+  for (const auto &Blk : Func.Blocks)
+    for (size_t CI = 0; CI < Blk.Ops.size(); ++CI) {
+      const MedOp &Op = Blk.Ops[CI];
+      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+          Op.NumInputs < 1)
+        continue;
+      const HybridCodeRange *Range = nullptr;
+      for (const HybridCodeRange &R : Image->HybridCodeRanges)
+        if (Op.Addr >= R.Start && Op.Addr < R.End)
+          Range = &R;
+      if (!Range || Range->Kind != HybridCodeKind::Arm64EC)
+        continue;
+      std::string Callee;
+      if (const std::optional<va_t> Slot = calledSlot(Blk, CI)) {
+        if (const Import *Imp = Image->findImportAt(*Slot))
+          Callee = Imp->Name;
+        else if (Op.Inputs[0].isConst())
+          Callee = Image->getFunctionNameAt(*Slot);
+      }
+      // The catalog the fast route reads callees by: a routine with a
+      // count of fixed arguments before its variable ones.
+      if (!Callee.empty() &&
+          libc::varArgFixedCount(Callee, libc::libcVariantOf(*Image)) != 0)
+        throw LowToMedConversionError(
+            "the variadic call of " + Callee + " at 0x" +
+            llvm::utohexstr(Op.Addr) +
+            " passes its arguments as ARM64EC does: four registers, then "
+            "the stack through x4, which NeverD does not read");
+    }
+}
+
 void LowToMedConverter::removeHybridCallCheckerCalls(MedFunc &Func) {
   if (!Image || Image->HybridCallCheckers.empty())
     return;
@@ -4209,6 +4246,7 @@ MedFunc LowToMedConverter::convertFunction(
     debugVerifyMedFunc(Func, "neutralizeStackProbeCalls");
     removeHybridCallCheckerCalls(Func);
     debugVerifyMedFunc(Func, "removeHybridCallCheckerCalls");
+    refuseHybridVariadicCalls(Func);
     liftRuntimeRoutineCalls(Func);
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
     modelArmDivModCalls(Func);

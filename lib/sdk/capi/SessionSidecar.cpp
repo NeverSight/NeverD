@@ -8,6 +8,7 @@
 #include "SessionImpl.h"
 
 #include "neverd/loader/Archive/MemberChoice.h"
+#include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/AtomicOutput.h"
@@ -73,11 +74,14 @@ bool neverd::sdk::matchesProjectInput(const llvm::json::Object &Left,
   const auto LeftSlice = Left.getString(macho_loader::kSliceKey);
   const auto RightSlice = Right.getString(macho_loader::kSliceKey);
   // A library's member is always recorded with the project of its files.
+  // A hybrid image's x64 view is recorded; its native view is not.
   return Left.getString("sha256") == Right.getString("sha256") &&
          ((!L && !R) || (L && R && *L == *R)) &&
          (!LeftSlice || !RightSlice || *LeftSlice == *RightSlice) &&
          Left.getString(archive::kMemberKey) ==
-             Right.getString(archive::kMemberKey);
+             Right.getString(archive::kMemberKey) &&
+         Left.getString(coff_loader::kHybridViewKey) ==
+             Right.getString(coff_loader::kHybridViewKey);
 }
 
 bool neverd::sdk::saveSidecar(Session *S, const std::filesystem::path &Path,
@@ -172,6 +176,8 @@ llvm::json::Object neverd::sdk::projectInput(Session &S) {
     Input[macho_loader::kSliceKey] = S.Img.MachOUniversalSlice;
   if (!S.Img.ArchiveMember.empty())
     Input[archive::kMemberKey] = jsonSafeText(S.Img.ArchiveMember);
+  if (S.Img.HybridMachine && S.Img.Arch == Arch::X64)
+    Input[coff_loader::kHybridViewKey] = coff_loader::kHybridX64View;
   return Input;
 }
 

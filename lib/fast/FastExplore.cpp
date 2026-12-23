@@ -938,8 +938,16 @@ void FunctionExplorer::walk(ExploredFunction &Function) {
                       std::to_string(limits::kMaxFunctionInstructions) +
                       " instructions");
       if (!enterCode(Cur)) {
+        // A hybrid image's code for another processor is code, but not of
+        // the processor the image is read as: the other view reads it.
         std::string Why =
-            "the path reaches " + hex(Cur) + ", which is not code";
+            "the path reaches " + hex(Cur) +
+            (!Image.foreignHybridCodeAt(Cur) ? ", which is not code"
+             : Image.Arch == Arch::X64
+                 ? ", which is AArch64 code of a hybrid image, which its x64 "
+                   "view does not read"
+                 : ", which is x64 code of a hybrid image, which its AArch64 "
+                   "view does not read; its x64 view (hybrid_view x64) does");
         if (EndPath(Why))
           break;
         return Refuse(std::move(Why));

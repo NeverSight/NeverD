@@ -73,6 +73,9 @@ struct LoadCandidate {
   /// The member of a static library the row reads, by its name, or by its
   /// id where another member has the same name; empty for every other row.
   std::string ArchiveMember;
+  /// The view of a hybrid PE image the row reads (Loader::setHybridView):
+  /// `x64` for its x64 code; empty for every other row.
+  std::string HybridView;
   /// The binary file row of a file no header describes: the instruction set
   /// its bytes show.
   std::optional<ISAIdentification> ISA;

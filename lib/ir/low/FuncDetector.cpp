@@ -90,9 +90,9 @@ CodeInterval codeIntervalAround(const BinaryImage &Img, va_t Addr) {
       break;
     Exclude(Other.VA, Other.Size);
   }
-  // A hybrid image's x64 code is no code of its processor.
+  // A hybrid image's code for another processor is none of its own.
   for (const HybridCodeRange &Range : Img.HybridCodeRanges)
-    if (Range.Kind == HybridCodeKind::Amd64)
+    if (Img.foreignHybridKind(Range.Kind))
       Exclude(Range.Start, Range.End - Range.Start);
   if (const Section *Sec = Img.getSectionFor(Addr)) {
     if (Sec->Size > InvalidVA - Sec->VA)

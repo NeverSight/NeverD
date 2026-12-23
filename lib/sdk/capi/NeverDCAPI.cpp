@@ -41,6 +41,7 @@
 #include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
+#include "neverd/loader/COFF/HybridView.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/MachO/MachOLoader.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
@@ -664,6 +665,9 @@ const char *neverd_identify_json(const char *Path) {
     // The member of a static library, which load options name to read it.
     if (!Row.ArchiveMember.empty())
       Entry[archive::kMemberKey] = jsonSafeText(Row.ArchiveMember);
+    // The view of a hybrid PE image, which load options name to read it.
+    if (!Row.HybridView.empty())
+      Entry[coff_loader::kHybridViewKey] = Row.HybridView;
     // What a headerless file's bytes show of the processor they hold code
     // for, and the processor a load reads them as unasked.
     if (Row.ISA) {

@@ -475,6 +475,10 @@ private:
   /// arguments and give back in x11 what to call: the call of x11 after one
   /// is the destination's.  Runs before buildSsa.
   void removeHybridCallCheckerCalls(MedFunc &Func);
+  /// Refuses a function of ARM64EC code that calls a variadic function the
+  /// C library catalog declares: ARM64EC passes such a call's arguments in
+  /// four registers and on the stack through x4, which NeverD does not read.
+  void refuseHybridVariadicCalls(const MedFunc &Func);
   /// Rewrite each direct call to a runtime routine whose whole contract an
   /// intrinsic models (RuntimeRoutineIntrinsics.def), `bl __aeabi_read_tp`,
   /// into that intrinsic: it takes no argument and clobbers no register but

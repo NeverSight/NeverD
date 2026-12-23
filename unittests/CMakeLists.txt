@@ -515,11 +515,16 @@ if(TARGET neverd_shared)
     "${CMAKE_SOURCE_DIR}/include" ${LLVM_INCLUDE_DIRS})
   add_neverd_unittest(NeverDSessionCAPITests
     SessionCAPITests.cpp
+    SessionHybridTests.cpp
     TypeConversionCAPITests.cpp
     LINK_LIBS neverd_shared
   )
   target_compile_definitions(NeverDSessionCAPITests PRIVATE
     NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}")
+  if(NEVERD_TEST_CLANG_EXECUTABLE)
+    target_compile_definitions(NeverDSessionCAPITests PRIVATE
+      NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+  endif()
   add_neverd_unittest(NeverDSessionEmbeddedObjectTests
     SessionEmbeddedObjectTests.cpp
     LINK_LIBS neverd_shared LLVMSupport

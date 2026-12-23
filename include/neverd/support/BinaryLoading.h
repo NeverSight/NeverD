@@ -45,6 +45,10 @@ struct LoaderChoice {
   archive::MemberChoice ArchiveMember;
   /// Instruction states explicitly selected for unmarked AArch32 functions.
   std::map<va_t, InstructionMode> ARMFunctionModes;
+  /// The view of a hybrid PE image to read (Loader::setHybridView): `x64`
+  /// for its x64 code; empty for its ARM64 and ARM64EC code. Any other file
+  /// is refused with one.
+  std::string HybridView;
 };
 
 /// Load-time work-set for a single-function CLI/C-API request.  Empty keeps

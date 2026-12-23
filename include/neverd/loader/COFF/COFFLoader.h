@@ -37,6 +37,11 @@ public:
   /// the execution semantics of the real sections.
   static bool hasExpectedPEMappingInventory(const BinaryImage &Image,
                                             std::size_t SectionCount);
+
+private:
+  /// loadBuffer() reads the x64 view of an ARM64X image, the file with its
+  /// dynamic value relocations applied, in place of the file.
+  bool ReadingHybridView = false;
 };
 
 } // namespace neverd

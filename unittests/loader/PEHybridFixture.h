@@ -46,6 +46,33 @@ typedef int (*fn)(int);
 __declspec(dllexport) int call_ptr(fn f, int a) { return f(a) + 7; }
 )c";
 
+// A variadic call of six arguments, which ARM64EC passes in four registers
+// and on the stack through x4, and the C runtime's printf it calls, with
+// the stack probe and copy its exit thunk needs.
+constexpr const char *Variadic = R"c(
+__declspec(dllimport) int printf(const char *, ...);
+__declspec(dllexport) int six(int a, int b, int c, int d, int e) {
+  return printf("%d %d %d %d %d\n", a, b, c, d, e) + 1;
+}
+)c";
+
+constexpr const char *Runtime = R"def(
+LIBRARY msvcrt
+EXPORTS
+  printf
+)def";
+
+constexpr const char *RuntimeStubs = R"c(
+void __chkstk_arm64ec(void) {}
+void *memcpy(void *d, const void *s, unsigned long long n) {
+  char *o = d;
+  const char *i = s;
+  while (n--)
+    *o++ = *i++;
+  return d;
+}
+)c";
+
 // x64 code linked into an ARM64EC image: a function with a frame, whose
 // unwind record is x64's, and that its export enters directly.
 constexpr const char *X64Part = R"c(
@@ -215,6 +242,25 @@ protected:
       return std::nullopt;
     return link("calls.dll", "arm64ec",
                 {*Code, *Pointers, *Chpe, path("ext.lib")});
+  }
+
+  /// An ARM64EC image whose code makes a variadic call.
+  std::optional<std::string> variadicImage() {
+    const auto Code =
+        compile("variadic.c", Variadic, "arm64ec-pc-windows-msvc");
+    const auto Pointers =
+        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
+    const auto Stubs =
+        compile("stubs.c", RuntimeStubs, "arm64ec-pc-windows-msvc");
+    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
+    const std::string Definitions = path("msvcrt.def");
+    std::ofstream(Definitions) << Runtime;
+    if (!Code || !Pointers || !Stubs || !Chpe ||
+        !run(Linker, {"-lib", "-machine:arm64ec", "-def:" + Definitions,
+                      "-out:" + path("msvcrt.lib")}))
+      return std::nullopt;
+    return link("variadic.dll", "arm64ec",
+                {*Code, *Pointers, *Stubs, *Chpe, path("msvcrt.lib")});
   }
 
   /// An ARM64EC image with x64 code of its own.

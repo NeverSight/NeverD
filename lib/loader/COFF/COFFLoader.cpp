@@ -180,6 +180,31 @@ COFFLoader::load(const std::filesystem::path &Path) {
 
 llvm::Expected<BinaryImage>
 COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
+  // The x64 view of an ARM64X image is the file as an x64 process maps it,
+  // its dynamic value relocations applied: a header that says AMD64, as an
+  // ARM64EC image's does, and the x64 view's export table. The image keeps
+  // the file's own bytes and digest.
+  if (HybridView == "x64" && !ReadingHybridView)
+    if (auto Probe = llvm::object::COFFObjectFile::create(Buffer); !Probe)
+      llvm::consumeError(Probe.takeError());
+    else if ((*Probe)->getMachine() == llvm::COFF::IMAGE_FILE_MACHINE_ARM64X) {
+      const std::unique_ptr<llvm::MemoryBuffer> View =
+          (*Probe)->getHybridObjectView();
+      if (!View)
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "coff: hybrid image: its x64 view cannot be read");
+      ReadingHybridView = true;
+      auto Img = loadBuffer(View->getMemBufferRef());
+      ReadingHybridView = false;
+      if (!Img)
+        return Img.takeError();
+      const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
+      if (!Img->Raw.empty())
+        Img->Raw.assign(Bytes.begin(), Bytes.end());
+      Img->InputFileSHA256 = sha256(Bytes);
+      return Img;
+    }
   BinaryImage Img;
   const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
   const bool CopyRaw = RestrictFunctionEntries.empty();
@@ -216,6 +241,10 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   if (llvm::Error Failure =
           coff_loader::readHybridMetadata(Obj, Img, Obj.getImageBase()))
     return std::move(Failure);
+  // The x64 view of a hybrid image reads its x64 code; its ARM64 and
+  // ARM64EC code is then the code of another processor.
+  if (HybridView == "x64" && Img.HybridMachine)
+    Img.Arch = Arch::X64;
   if (Img.Arch == Arch::ARM) {
     Img.Mode = InstructionMode::Thumb;
     Img.ARMRequiredMode = InstructionMode::Thumb;
@@ -1326,7 +1355,22 @@ void COFFLoader::identify(llvm::MemoryBufferRef Buffer,
     Row.Reason = llvm::formatv(getLoadReasonText(LoadReason::Processor).data(),
                                machineName(Machine))
                      .str();
+  // A hybrid image reads as its native view, AArch64 code, or as its x64
+  // view, the code an x64 process runs (Loader::setHybridView).
+  const bool Hybrid = Row.Row == LoadRow::PE && (*Obj)->getCHPEMetadata() &&
+                      (Machine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC ||
+                       Machine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64X);
+  LoadCandidate View = Row;
   Rows.push_back(std::move(Row));
+  if (Hybrid) {
+    View.First = false;
+    View.TheArch = Arch::X64;
+    View.Description = llvm::formatv(getLoadRowText(LoadRow::PE).data(),
+                                     machineName(Machine) + ", x64 view")
+                           .str();
+    View.HybridView = "x64";
+    Rows.push_back(std::move(View));
+  }
 }
 
 } // namespace neverd

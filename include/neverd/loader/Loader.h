@@ -78,6 +78,11 @@ public:
   /// format's loader picks. A load of a file with no such slice fails.
   void setUniversalSlice(std::string Arch) { UniversalSlice = std::move(Arch); }
 
+  /// The view of a hybrid PE image, ARM64EC or ARM64X, the next load reads:
+  /// `x64` reads its x64 code, as an x64 process sees the image; empty reads
+  /// its ARM64 and ARM64EC code. A load of another file with a view fails.
+  void setHybridView(std::string View) { HybridView = std::move(View); }
+
   /// Auto-detect the binary format from file content and return the
   /// appropriate loader.  Follows LLVM's factory pattern
   /// (cf. llvm::object::ObjectFile::createObjectFile).
@@ -95,6 +100,7 @@ protected:
   std::map<va_t, InstructionMode> ARMFunctionModes;
   bool ReadsStaticSymbols = true;
   std::string UniversalSlice;
+  std::string HybridView;
   LoadProgress Progress;
 
   /// File and buffer entry points share the same format parser. The optional

@@ -33,8 +33,7 @@ llvm::Error readHybridMetadata(const llvm::object::COFFObjectFile &Obj,
 /// The names of ARM64EC's call checkers, which an ARM64EC object calls
 /// through as externs.
 inline constexpr llvm::StringLiteral HybridCallCheckerNames[] = {
-    "__os_arm64x_check_call", "__os_arm64x_check_icall",
-    "__os_arm64x_check_icall_cfg"};
+    "__os_arm64x_check_icall", "__os_arm64x_check_icall_cfg"};
 
 /// Records the slots of the auxiliary IAT of \p Obj, a hybrid image whose
 /// imports \p Img holds, by the IAT slots they mirror: the IAT directory's

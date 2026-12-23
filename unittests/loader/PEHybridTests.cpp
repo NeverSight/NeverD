@@ -16,12 +16,14 @@
 #include "gtest/gtest.h"
 
 #include "neverd/loader/COFF/COFFLoader.h"
+#include "neverd/loader/LoadCandidate.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/MemoryBuffer.h"
 
 #include <string>
+#include <vector>
 
 using namespace neverd;
 
@@ -148,11 +150,78 @@ TEST_F(PEHybrid, TheCallCheckersSlotsAreRecorded) {
   COFFLoader Loader;
   auto Image = Loader.load(*Path);
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
-  ASSERT_EQ(Image->HybridCallCheckers.size(), 3u);
+  ASSERT_EQ(Image->HybridCallCheckers.size(), 2u);
   for (const va_t Slot : Image->HybridCallCheckers) {
     EXPECT_TRUE(Image->hybridCallChecker(Slot));
     EXPECT_FALSE(Image->isCodeAddress(Slot));
   }
+}
+
+// The x64 view of an ARM64EC image reads its x64 code: the function its
+// export enters directly, and the thunks its other exports name, which lead
+// into its ARM64EC code, now the code of another processor.
+TEST_F(PEHybrid, TheX64ViewOfAnARM64ECImageReadsItsX64Code) {
+  const auto Path = mixedImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  Loader.setHybridView("x64");
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Arch, Arch::X64);
+  EXPECT_EQ(Image->HybridMachine, llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC);
+  for (const char *Name : {"framed_x64", "add_ec"}) {
+    const Export *E = exportNamed(*Image, Name);
+    ASSERT_TRUE(E) << Name;
+    ASSERT_TRUE(rangeAt(*Image, E->Addr)) << Name;
+    EXPECT_EQ(rangeAt(*Image, E->Addr)->Kind, HybridCodeKind::Amd64) << Name;
+    EXPECT_TRUE(Image->isCodeAddress(E->Addr)) << Name;
+  }
+  const auto Native =
+      llvm::find_if(Image->HybridCodeRanges, [](const HybridCodeRange &Range) {
+        return Range.Kind == HybridCodeKind::Arm64EC;
+      });
+  ASSERT_NE(Native, Image->HybridCodeRanges.end());
+  EXPECT_FALSE(Image->isCodeAddress(Native->Start));
+}
+
+// The x64 view of an ARM64X image is the file with its dynamic value
+// relocations applied: its exports are the x64 view's, at the thunks x64
+// callers enter by. The image keeps the file's own digest.
+TEST_F(PEHybrid, TheX64ViewOfAnARM64XImageIsTheFileAsAnX64ProcessMapsIt) {
+  const auto Path = hybridImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Native;
+  auto Own = Native.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Own)) << llvm::toString(Own.takeError());
+  COFFLoader Loader;
+  Loader.setHybridView("x64");
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->Arch, Arch::X64);
+  EXPECT_EQ(Image->InputFileSHA256, Own->InputFileSHA256);
+  EXPECT_FALSE(exportNamed(*Image, "add_native"));
+  for (const char *Name : {"add_ec", "mix_ec"}) {
+    const Export *E = exportNamed(*Image, Name);
+    ASSERT_TRUE(E) << Name;
+    ASSERT_TRUE(rangeAt(*Image, E->Addr)) << Name;
+    EXPECT_EQ(rangeAt(*Image, E->Addr)->Kind, HybridCodeKind::Amd64) << Name;
+  }
+}
+
+// The load dialog lists a hybrid image's x64 view as a row of its own.
+TEST_F(PEHybrid, IdentifyListsTheX64View) {
+  const auto Path = hybridImage();
+  ASSERT_TRUE(Path);
+  auto Buffer = llvm::MemoryBuffer::getFile(*Path);
+  ASSERT_TRUE(static_cast<bool>(Buffer));
+  std::vector<LoadCandidate> Rows;
+  COFFLoader::identify((*Buffer)->getMemBufferRef(), Rows);
+  ASSERT_EQ(Rows.size(), 2u);
+  EXPECT_EQ(Rows[0].TheArch, Arch::AArch64);
+  EXPECT_TRUE(Rows[0].HybridView.empty());
+  EXPECT_EQ(Rows[1].TheArch, Arch::X64);
+  EXPECT_EQ(Rows[1].HybridView, "x64");
+  EXPECT_TRUE(Rows[1].Loadable);
 }
 
 // A code map that names code for a machine of no known kind is malformed:
