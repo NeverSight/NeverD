@@ -760,6 +760,13 @@ InlineAsmRender renderX86InlineAsm(
     Arch TheArch, const std::string &AsmStr, const std::string &Mnemonic,
     bool IsStructReturn, const std::string &ResultName, bool ResultLive,
     const std::vector<std::string> &Args, llvm::StringRef Constraints) {
+  if (!IsStructReturn && Args.size() == 2 && ResultLive &&
+      llvm::StringRef(Mnemonic).starts_with("cmp"))
+    for (const auto &Form : x86_linux::WarnCompares)
+      if (AsmStr == Form.Assembly && Constraints == Form.constraints())
+        return {ResultName + " = " +
+                    x86_linux::warnCompareC(Form, Args[0], Args[1]) + ";\n",
+                false};
   if (!IsStructReturn && Mnemonic == "661:") {
     using namespace x86_linux;
     for (const auto &State : StateOps)

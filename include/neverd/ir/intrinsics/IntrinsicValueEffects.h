@@ -47,6 +47,11 @@ constexpr bool intrinsicHasOnlyValueEffects(Intrinsic Id, uint8_t NumInputs,
                                               .MaskSize = SecondInputSize});
   }
   switch (Id) {
+  case Intrinsic::X86LinuxWarnCompare:
+    return NumInputs == 4 && OutputSize == 1 &&
+           FirstInputSize == SecondInputSize &&
+           (FirstInputSize == 1 || FirstInputSize == 2 || FirstInputSize == 4 ||
+            FirstInputSize == 8);
   case Intrinsic::X87Fxam:
     // ST0 and the previous status word are explicit values. The x87 CFG owner
     // resolves physical tags; no operand is published or treated as memory.

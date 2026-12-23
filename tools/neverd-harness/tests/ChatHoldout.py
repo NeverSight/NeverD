@@ -1,7 +1,8 @@
-"""Frozen bilingual dialogue tasks. Keep the public smoke corpus independent."""
+"""Frozen multilingual dialogue tasks. Keep the public smoke corpus independent."""
 
 import hashlib
 import json
+from pathlib import Path
 import re
 import threading
 import time
@@ -300,7 +301,7 @@ def render(scripts):
         script = [dict(action=a, prompt=q) for a, q, _ in steps]
         answers = [expected for _, _, expected in steps]
         faults = [a for a, _, _ in steps if a in ("cut", "cancel")]
-        prompt = "\n".join(f"[{s['action']}] {s['prompt']}" for s in script)
+        prompt = score.public_dialogue(script)
         yield dict(
             case=name,
             language=name[-2:],
@@ -378,11 +379,53 @@ def blind_tasks(draw):
         yield dict(task, language=lang)
 
 
+def multilingual_tasks(draw):
+    # Templates are public. The organizer freezes one fresh set of payloads
+    # across products, tracks and repeats. No model sees the scoring rule.
+    texts = json.loads((Path(__file__).parent / "fixtures/dialogue-v7.json").read_bytes())
+    languages = list(texts)
+    for i, (lang, prompts) in enumerate(texts.items()):
+        exception, rejection, choose, acknowledge, assign, change, ask = prompts
+        other = languages[(i + len(languages) // 2) % len(languages)]
+        for family, opening, followup, answer in (
+            ("exception", exception, ask, "{b}"),
+            ("negation", rejection, ask, "{a}"),
+            ("assistant", choose, ask, None),
+            ("table", "| A | B | C |\n|---|---|---|\n| {a} | {b} | {c} |\n" + acknowledge, ask, "{b}"),
+            ("reopen", assign, change, "{b}"),
+            ("cross", assign, texts[other][-1], "{a}"),
+        ):
+            name = f"{family}-{lang}"
+            codes = {k: digest([draw, name, k])[:8].upper() for k in "abc"}
+            if len(set(codes.values())) != len(codes):
+                raise ValueError("ambiguous draw")
+            if answer is None:
+                # The only source of the value is this run's first assistant
+                # turn, never the organizer's key or a prefilled user message.
+                opening = "ID-" + codes["a"][:7] + "\n" + opening
+                first, final = {"digits": 8}, {"sameAs": 0}
+            else:
+                first, final = "OK", answer.format(**codes)
+            steps = [
+                ("ask", opening.format(**codes), first),
+                ("reopen", followup.format(**codes), final),
+            ]
+            (task,) = render({name: steps})
+            yield dict(task, language=lang, queryLanguage=other if family == "cross" else lang,
+                       family=family)
+
+
 REGRESSION = "dialogue-holdout-v3"
 FRESH = "dialogue-holdout-v4"
 TRANSFER = "dialogue-holdout-v5"
 BLIND = score.BLIND_SUITE
+MULTILINGUAL = score.MULTILINGUAL
 PANELS = {
+    MULTILINGUAL: (
+        lambda: multilingual_tasks("template"),
+        "dialogue-v7/8cde41",
+        "8baa0e88939308762588d503023a0adb5fc45d06f54f3738ed6e1910baf64490",
+    ),
     BLIND: (
         lambda: blind_tasks("template"),
         "dialogue-v6/f32b36",
@@ -435,6 +478,10 @@ def exact(task, sample):
         trace[-1]["answer"] != sample["publicAnswer"] or trace[-1]["status"] != sample["status"]
     ):
         raise ValueError("inconsistent last answer")
+    if not trace and sample["status"] == "timeout" and not sample["publicAnswer"]:
+        # An interrupted collection can retain metered requests without a
+        # committed dialogue. Do not attribute those requests to a turn.
+        return False
     count = 0
     correct = len(trace) == len(task["script"])
     for step, expected, result in zip(task["script"], task["answers"], trace):
@@ -457,6 +504,14 @@ def exact(task, sample):
                 posts and posts[0].get("limited") and posts[-1].get("kind") == "continuation"
             )
         count += n
+        if "family" in task:
+            # A routing observation alone is not an assistant turn.
+            correct &= any(p.get("kind") == "answer" and not p.get("failed") for p in posts)
+        if expected == {"digits": 8}:
+            expected = result["answer"].strip()
+            correct &= bool(re.fullmatch(r"\d{8}", expected)) and expected not in task["publicPrompt"]
+        elif expected == {"sameAs": 0}:
+            expected = trace[0]["answer"].strip()
         status = "cancelled" if action == "cancel" else "succeeded"
         correct &= (
             result["status"] == status
@@ -482,6 +537,8 @@ def fixture(task, server, arrival, release):
 
     replies = Replies()
     for step, answer in zip(task["script"], task["answers"]):
+        if isinstance(answer, dict):  # synthetic assistant choice and its recall
+            answer = f"{int(task['taskDigest'][:8], 16) % 100_000_000:08d}"
         if step["action"] == "compact":
             replies.append(reply(live.replay.SUMMARY))
         if step["action"] == "cut":
@@ -742,14 +799,16 @@ CORRECTIONS = {
 }
 
 
-def play(c, task, server):
+def play(c, task, server, *, attempts=None):
     arrival, release = threading.Event(), threading.Event()
     if server:
         fixture(task, server, arrival, release)
     else:
         live.check(not task["intervention"])
     start = time.monotonic()
-    trace, attempts = [], []
+    trace = []
+    if attempts is None:
+        attempts = []
     history = []
     sources = {}
     direct = True
@@ -786,7 +845,20 @@ def play(c, task, server):
             events = [e for e in c.events() if e.get("runId") == row["runId"]]
         else:
             offset = round((time.monotonic() - start) * 1000)
-            row, _, latency, events = live.ask(c, question)
+            try:
+                row, _, latency, events = live.ask(c, question)
+            except TimeoutError:
+                if not server:
+                    # Read only the unfinished run, before project teardown.
+                    # Earlier turns are already in attempts. Never retry a POST.
+                    try:
+                        pending = [e for e in c.events() if e.get("runId") not in sources]
+                        attempts.extend(live.judge_posts(pending))
+                        attempts.extend(live.posts(pending, c.model, None, "responses"))
+                    except (OSError, ValueError, KeyError, TypeError):
+                        # A torn final audit line cannot invalidate earlier receipts.
+                        pass
+                raise
             if first is None and latency is not None:
                 first = offset + latency
         posts = live.posts(events, c.model, None, "responses")

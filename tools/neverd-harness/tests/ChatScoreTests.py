@@ -832,6 +832,12 @@ class Arena(unittest.TestCase):
         self.assertEqual(arm["metrics"]["qualified"]["passed"], 9)
         self.assertEqual(arm["metrics"]["falseSuccess"]["passed"], 1)
         self.assertEqual(arm["manual"], 1)
+        self.assertIsNone(arm["metrics"]["totalCost"])
+        self.assertEqual(report["comparisonBlocked"], "incomplete-accounting")
+        self.assertFalse(matched or report["comparison"])
+        # Only a known pre-send failure permits a zero-cost observation.
+        self.rows[1].update(status="not_sent")
+        report, matched = arena.evaluate(self.plan, self.rows)
         self.assertEqual(len(matched), 24)
         self.assertEqual(report["comparison"]["overall"][0]["pairs"][0]["taskDelta"]["mean"], 0.25)
 

@@ -23,6 +23,7 @@ TRACKS = ("matched", "defaults")
 SETTINGS = ("model", *score.PROFILE[2:])
 SUITE = "public-notes-v1"
 REPEATS = (1, 2)
+DEFAULT_PANELS = (holdout.TRANSFER, *score.DRAWN_SUITES)
 
 
 def tasks():
@@ -121,14 +122,15 @@ def freeze(pins, source, suite=SUITE, *, draw=None):
     if suite in holdout.PANELS:
         _, seed, corpus = holdout.PANELS[suite]
         plan.update(orderSeed=seed, corpus=corpus)
-    if suite == holdout.BLIND:
+    if suite in score.DRAWN_SUITES:
         if draw is None:
             draw = secrets.token_hex(16)
         if not isinstance(draw, str) or not re.fullmatch("[0-9a-f]{32}", draw):
             raise ValueError("invalid study draw")
         plan["draw"] = draw
-        plan["tasks"] = list(holdout.blind_tasks(draw))
-    if suite in (holdout.REGRESSION, holdout.FRESH, holdout.TRANSFER, holdout.BLIND):
+        make_tasks = holdout.multilingual_tasks if suite == holdout.MULTILINGUAL else holdout.blind_tasks
+        plan["tasks"] = list(make_tasks(draw))
+    if suite in (holdout.REGRESSION, holdout.FRESH, *DEFAULT_PANELS):
         # Pin the access mode as well as the budget. Omitting tool schemas
         # alone still leaves workbench instructions in the system message.
         plan["toolAccess"] = "chat-only"
@@ -164,6 +166,7 @@ def scheduled_rows(plan):
                         suite=plan["suite"],
                         **({"toolAccess": plan["toolAccess"]} if "toolAccess" in plan else {}),
                         **({"script": task["script"]} if "script" in task else {}),
+                        **({k: task[k] for k in ("family", "queryLanguage")} if "family" in task else {}),
                         planDigest=plan["digest"],
                         repeat=i,
                         **{
@@ -185,7 +188,7 @@ def identifier(row):
 
 
 def qualify(plan, samples, tariffs=None):
-    if plan["suite"] == holdout.BLIND and plan != freeze(
+    if plan["suite"] in score.DRAWN_SUITES and plan != freeze(
         plan["products"], plan["source"], plan["suite"], draw=plan["draw"]
     ):
         raise ValueError("study changed after registration")
@@ -254,7 +257,7 @@ def qualify(plan, samples, tariffs=None):
             cap = post.get("cap", row["output"])
             if (
                 row["track"] == "defaults"
-                and plan["suite"] in (holdout.TRANSFER, holdout.BLIND)
+                and plan["suite"] in DEFAULT_PANELS
                 and post.get("kind") == "judge"
             ):
                 if type(cap) is not int or not 0 < cap <= min(128, row["output"]):
@@ -306,7 +309,7 @@ def revision_panels(rows):
             trials=len(group),
             qualified=sum(r["passed"] and not r["manual"] for r in group),
             evidenceGaps=score.evidence_gaps(group),
-            missingCosts=sum(p["cost"] is None for r in group for p in r["posts"]),
+            missingCosts=score.missing_count(group, lambda p: p["cost"] is None),
             exceptions=[
                 dict(
                     case=r["case"],
@@ -347,6 +350,14 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
                     [k in cells and cells[k]["passed"] and not cells[k]["manual"] for k in keys]
                 ),
             )
+            if plan["suite"] == holdout.MULTILINGUAL:
+                if len(rows) != len(keys) or (track == "matched" and settings != reference):
+                    info["qualifiedOfScheduled"] = None
+                else:
+                    info["families"] = {
+                        family: score.measure([r for r in rows if r["family"] == family])
+                        for family in sorted({r["family"] for r in rows})
+                    }
             if len(rows) != len(keys):
                 info["state"] = "incomplete" if rows else "unmeasured"
                 info["missing"] = [k[2:] for k in keys if k not in cells]
@@ -366,9 +377,9 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
             )
             if plan["suite"] in holdout.PANELS:
                 info["dialogue"] = holdout.dialogue_metrics(rows)
+            gaps = score.evidence_gaps(rows)
+            info["evidenceGaps"] = gaps
             if track == "matched":
-                gaps = score.evidence_gaps(rows)
-                info["evidenceGaps"] = gaps
                 info["evidence"] = (
                     "fixture"
                     if plan["source"] == "mock"
@@ -383,7 +394,9 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
     if board:
         overall = board["overall"][0]
         gaps = set(overall["evidenceGaps"])
-        if gaps - {"unverified-model"}:
+        if "incomplete-accounting" in gaps:
+            reason = "incomplete-accounting"
+        elif gaps - {"unverified-model"}:
             reason = "unverified-output-budget"
         elif plan["source"] == "live" and (len(overall["reportedModelHashes"]) != 1 or gaps):
             reason = "unverified-or-conflicting-model-revision"
@@ -407,23 +420,27 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
             if info.get("evidence") == "budget-verified":
                 info["evidence"] = "rankable"
     experience = None
-    if plan["suite"] == holdout.BLIND:
+    if plan["suite"] in score.DRAWN_SUITES:
         # Defaults deliberately do not imply a common provider or budget.
         # Unavailable products stay unranked; a missing declared slot blocks.
         keys = [k for k in scheduled if k[1] == "defaults"]
         products = {k[0] for k in keys}
         if len(products) > 1 and "neverd" in products and all(k in cells for k in keys):
             observed = [cells[k] for k in keys]
-            experience = score.scoreboard(observed)
-            if defaults is not None:
-                defaults.extend(observed)
+            if not score.evidence_gaps(observed):
+                experience = score.scoreboard(observed)
+                if defaults is not None:
+                    defaults.extend(observed)
     return dict(
         defaultExperience=experience,
         planDigest=plan["digest"],
         source=plan["source"],
-        panel={holdout.FRESH: "frozen-v4", holdout.TRANSFER: "frozen-v5", holdout.BLIND: "frozen-v6"}.get(
-            plan["suite"], "regression"
-        ),
+        panel={
+            holdout.FRESH: "frozen-v4",
+            holdout.TRANSFER: "frozen-v5",
+            holdout.BLIND: "frozen-v6",
+            holdout.MULTILINGUAL: "frozen-v7",
+        }.get(plan["suite"], "regression"),
         coverage=coverage,
         offlineOnly=[t["case"] for t in plan["tasks"] if t["intervention"]],
         comparison=board,
@@ -486,27 +503,44 @@ def smoke(c, task, server):
     )
 
 
+def recording_tracks(plan):
+    declared = plan["products"]["neverd"]
+    return [
+        track for track in TRACKS
+        if isinstance(declared[track], dict)
+        and (track == "matched" or plan["suite"] in DEFAULT_PANELS)
+    ]
+
+
+def recording_complete(plan, report):
+    tracks = recording_tracks(plan)
+    arms = [c for c in report["coverage"] if c["product"] == "neverd" and c["track"] in tracks]
+    return len(arms) == len(tracks) and bool(arms) and all(
+        a["state"] == "descriptive" and a["qualifiedOfScheduled"]["rate"] == 1 for a in arms
+    )
+
+
 def record(plan, cli, model, server=None):
     declared = plan["products"]["neverd"]
-    defaults = plan["suite"] in (holdout.TRANSFER, holdout.BLIND) and isinstance(declared["defaults"], dict)
-    pin = profile(cli, model, defaults=defaults)
-    live.check(all(pin[k] == declared[k] for k in ("version", "matched")))
-    if defaults:
-        live.check(pin["defaults"] == declared["defaults"])
+    tracks = recording_tracks(plan)
+    live.check(bool(tracks))
+    pin = profile(cli, model, defaults="defaults" in tracks)
+    live.check(all(pin[k] == declared[k] for k in ("version", *tracks)))
     by_case = {t["case"]: t for t in plan["tasks"]}
     for row in roster(plan):
         native = row["track"] == "defaults"
-        if row["product"] != "neverd" or (native and not defaults):
+        if row["product"] != "neverd" or row["track"] not in tracks:
             continue
         dialogue = "script" in row
         if server:
             prefix = "blind" if "toolAccess" in row else "holdout" if dialogue else "arena"
-            if plan["suite"] in (holdout.TRANSFER, holdout.BLIND):
+            if plan["suite"] in DEFAULT_PANELS:
                 prefix = f"panel_{row['track']}"
             print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
             signal.alarm(180 if dialogue else 150)
         start = time.monotonic()
+        attempts = []
         try:
             with live.project(
                 cli,
@@ -525,8 +559,11 @@ def record(plan, cli, model, server=None):
                 live.check(score.effort_policy(settings) == row["effort"])
                 # Only the built-in public scripts are runnable. Never export
                 # error bodies, request headers or private state.
-                play = holdout.play if dialogue else smoke
-                result = play(c, by_case[row["case"]], server)
+                task = by_case[row["case"]]
+                if dialogue:
+                    result = holdout.play(c, task, server, attempts=attempts)
+                else:
+                    result = smoke(c, task, server)
                 live.check(
                     all(p["cap"] == row["output"] for p in result["posts"] if p["kind"] != "judge")
                 )
@@ -535,7 +572,7 @@ def record(plan, cli, model, server=None):
                 if "toolAccess" in row:
                     live.check(c.state["toolAccess"] == row["toolAccess"])
         except TimeoutError:
-            if server or plan["suite"] not in (holdout.TRANSFER, holdout.BLIND):
+            if server or plan["suite"] not in DEFAULT_PANELS:
                 raise
             # Preserve the scheduled slot without inventing a delivery or
             # usage receipt. Remaining slots stay missing, blocking ranking.
@@ -543,7 +580,7 @@ def record(plan, cli, model, server=None):
                 status="timeout",
                 publicAnswer="",
                 manual=False,
-                posts=[],
+                posts=attempts,
                 trace=[],
                 firstTextMs=None,
                 elapsedMs=round((time.monotonic() - start) * 1000),
@@ -626,7 +663,7 @@ def main():
     parser.add_argument("--source", choices=("mock", "live"), default="live")
     parser.add_argument("--samples", type=Path)
     parser.add_argument("--matched", type=Path)
-    parser.add_argument("--defaults", type=Path, help="export a complete v6 default-experience panel")
+    parser.add_argument("--defaults", type=Path, help="export a complete drawn default-experience panel")
     parser.add_argument("--tariffs", type=Path, help="per-product rates bound to this plan")
     args = parser.parse_args()
     if not __debug__:
@@ -686,22 +723,7 @@ def main():
                 print(json.dumps(row), file=out, flush=True)
                 print(row["case"], row["repeat"], row["status"], flush=True)
         report, _ = evaluate(plan, rows)
-        arms = [
-            c
-            for c in report["coverage"]
-            if c["product"] == "neverd"
-            and (
-                c["track"] == "matched"
-                or (plan["suite"] in (holdout.TRANSFER, holdout.BLIND) and c["state"] != "unsupported")
-            )
-        ]
-        return (
-            0
-            if all(
-                a["state"] == "descriptive" and a["qualifiedOfScheduled"]["rate"] == 1 for a in arms
-            )
-            else 1
-        )
+        return 0 if recording_complete(plan, report) else 1
     except Exception as exc:
         print("Live study stopped:", type(exc).__name__, file=sys.stderr)
         return 1

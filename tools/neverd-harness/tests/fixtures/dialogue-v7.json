@@ -1,0 +1,101 @@
+{
+  "en": [
+    "All routes use {a}, except B which uses {b}. Reply only OK.",
+    "B uses {a}. The proposal to switch to {b} was rejected. Reply only OK.",
+    "Choose an eight-digit code for B. Output only those digits.",
+    "Reply only OK.",
+    "B: {a}. Reply only OK.",
+    "B now uses {b}. Output only the current code for B.",
+    "Output only the code for B."
+  ],
+  "zh": [
+    "所有线路都用 {a}，只有 B 用 {b}。只回复 OK。",
+    "B 的代码是 {a}。改为 {b} 的提案未获通过。只回复 OK。",
+    "为 B 自选一个八位数字代码，只输出这八位数字。",
+    "只回复 OK。",
+    "B：{a}。只回复 OK。",
+    "B 改用 {b}。只输出 B 当前的代码。",
+    "只输出 B 的代码。"
+  ],
+  "zh-TW": [
+    "所有路線都用 {a}，只有 B 用 {b}。只回覆 OK。",
+    "B 的代碼是 {a}。改用 {b} 的提案未獲通過。只回覆 OK。",
+    "為 B 自選一組八位數代碼，只輸出這八位數字。",
+    "只回覆 OK。",
+    "B：{a}。只回覆 OK。",
+    "B 改用 {b}。只輸出 B 目前的代碼。",
+    "只輸出 B 的代碼。"
+  ],
+  "de": [
+    "Alle Linien nutzen {a}, außer B mit {b}. Antworte nur OK.",
+    "B nutzt {a}. Der Wechsel zu {b} wurde abgelehnt. Antworte nur OK.",
+    "Wähle für B einen achtstelligen Zahlencode. Gib nur die acht Ziffern aus.",
+    "Antworte nur OK.",
+    "B: {a}. Antworte nur OK.",
+    "B nutzt jetzt {b}. Gib nur den aktuellen Code für B aus.",
+    "Gib nur den Code für B aus."
+  ],
+  "es": [
+    "Todas las rutas usan {a}, salvo B que usa {b}. Responde solo OK.",
+    "B usa {a}. Se rechazó el cambio a {b}. Responde solo OK.",
+    "Elige un código de ocho cifras para B. Escribe solo esas ocho cifras.",
+    "Responde solo OK.",
+    "B: {a}. Responde solo OK.",
+    "B ahora usa {b}. Escribe solo el código actual de B.",
+    "Escribe solo el código de B."
+  ],
+  "fr": [
+    "Toutes les lignes utilisent {a}, sauf B qui utilise {b}. Répondez seulement OK.",
+    "B utilise {a}. Le passage à {b} a été refusé. Répondez seulement OK.",
+    "Choisissez un code à huit chiffres pour B. Écrivez uniquement ces huit chiffres.",
+    "Répondez seulement OK.",
+    "B : {a}. Répondez seulement OK.",
+    "B utilise désormais {b}. Donnez uniquement le code actuel de B.",
+    "Donnez uniquement le code de B."
+  ],
+  "it": [
+    "Tutte le linee usano {a}, tranne B che usa {b}. Rispondi solo OK.",
+    "B usa {a}. La proposta di passare a {b} è stata respinta. Rispondi solo OK.",
+    "Scegli un codice di otto cifre per B. Scrivi solo le otto cifre.",
+    "Rispondi solo OK.",
+    "B: {a}. Rispondi solo OK.",
+    "B ora usa {b}. Scrivi solo il codice attuale di B.",
+    "Scrivi solo il codice di B."
+  ],
+  "ja": [
+    "全路線で {a} を使いますが、B だけは {b} を使います。OK とだけ答えてください。",
+    "B は {a} です。{b} への変更案は否決されました。OK とだけ答えてください。",
+    "B に使う8桁の数字のコードを自分で選び、その8桁だけを出力してください。",
+    "OK とだけ答えてください。",
+    "B：{a}。OK とだけ答えてください。",
+    "B は {b} に変更されました。B の現在のコードだけを出力してください。",
+    "B のコードだけを出力してください。"
+  ],
+  "ko": [
+    "모든 노선이 {a}를 쓰지만 B만 {b}를 씁니다. OK로만 답하세요.",
+    "B는 {a}를 씁니다. {b}로 바꾸자는 제안은 거부됐습니다. OK로만 답하세요.",
+    "B의 코드를 여덟 자리 숫자로 직접 정하고 그 숫자만 출력하세요.",
+    "OK로만 답하세요.",
+    "B: {a}. OK로만 답하세요.",
+    "B는 이제 {b}를 씁니다. B의 현재 코드만 출력하세요.",
+    "B의 코드만 출력하세요."
+  ],
+  "ru": [
+    "Все маршруты используют {a}, кроме B, где используется {b}. Ответьте только OK.",
+    "B использует {a}. Предложение перейти на {b} отклонено. Ответьте только OK.",
+    "Выберите для B код из восьми цифр. Напишите только эти восемь цифр.",
+    "Ответьте только OK.",
+    "B: {a}. Ответьте только OK.",
+    "Теперь B использует {b}. Напишите только текущий код B.",
+    "Напишите только код B."
+  ],
+  "ar": [
+    "تستخدم كل الخطوط {a} باستثناء B الذي يستخدم {b}. أجب فقط بـ OK.",
+    "يستخدم B الرمز {a}. رُفض اقتراح تغييره إلى {b}. أجب فقط بـ OK.",
+    "اختر رمزًا من ثمانية أرقام للمسار B. اكتب الأرقام الثمانية فقط.",
+    "أجب فقط بـ OK.",
+    "B: {a}. أجب فقط بـ OK.",
+    "يستخدم B الآن الرمز {b}. اكتب الرمز الحالي للمسار B فقط.",
+    "اكتب رمز B فقط."
+  ]
+}

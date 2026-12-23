@@ -3535,6 +3535,12 @@ MedFunc LowToMedConverter::convertFunction(
             BindKernel(It->second);
             if (TheArch == Arch::X64 && LinuxCalls->Pairs.contains(Target))
               LinuxWideSites.push_back(MOp.Addr);
+          } else if (Image && SourceReturnProjectionEnabled &&
+                     LinuxCalls->ParavirtWrappers.contains(Target) &&
+                     (!SourceEntryTypeHints ||
+                      !SourceEntryTypeHints->contains(Target))) {
+            if (auto ABI = LinuxCalls->paravirtWrapper(*Image, Target))
+              BindKernel(*ABI);
           } else if (Image && Image->X86LinuxSites &&
                      Image->X86LinuxSites->isVoidLogger(Target) &&
                      !Image->functionHasBytePatch(Target)) {
@@ -4056,6 +4062,8 @@ MedFunc LowToMedConverter::convertFunction(
             return ndVarToMedVar(NdVar::reg(mipsreg::w(Even), 8));
           });
 
+    const X86LinuxCall *LinuxEntry = nullptr;
+    std::optional<X86LinuxCall> Wrapper;
     // A selected definition must agree with the fixed void or zero-argument
     // contract used at its callers. A stack reservation made with PUSH
     // is not an additional C parameter. For a boolean result observe
@@ -4068,11 +4076,16 @@ MedFunc LowToMedConverter::convertFunction(
         (!UserPrototypeCallees ||
          !UserPrototypeCallees->contains(Func.Entry))) {
       auto It = LinuxCalls->Direct.find(Func.Entry);
-      if (It != LinuxCalls->Direct.end() &&
-          (!It->second.Result || It->second.Arguments.Parameters.empty() ||
-           It->second.BindDefinition ||
-           It->second.UserStore != X86LinuxCall::Store::None)) {
-        const auto &ABI = It->second;
+      if (It == LinuxCalls->Direct.end() && Image &&
+          !LinuxCalls->ParavirtWrappers.empty())
+        Wrapper = LinuxCalls->paravirtWrapper(*Image, Func.Entry);
+      if (Wrapper ||
+          (It != LinuxCalls->Direct.end() &&
+           (!It->second.Result || It->second.Arguments.Parameters.empty() ||
+            It->second.BindDefinition ||
+            It->second.UserStore != X86LinuxCall::Store::None))) {
+        const auto &ABI = Wrapper ? *Wrapper : It->second;
+        LinuxEntry = &ABI;
         BoundEntry = &ABI.Arguments;
         // A selected null static-call trampoline executes RET without
         // writing its result. Preserve the incoming physical lanes, not
@@ -4562,7 +4575,7 @@ MedFunc LowToMedConverter::convertFunction(
     if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
-    detectCc(Func, TheArch, Fmt, BoundEntry);
+    detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
     // An interrupt handler takes no arguments: what it reads of the
     // registers is the state of the code it interrupts, which it keeps.
     if (Func.PreservesAllRegisters) {
@@ -4753,7 +4766,7 @@ MedFunc LowToMedConverter::convertFunction(
         runDce(Func);
         debugVerifyMedFunc(Func, "foldEfiSelectorSpill");
       }
-      markX86LinuxObservedLoads(Func, TheArch);
+      preserveX86LinuxObservations(Func, TheArch);
     }
     if (TheArch == Arch::X86 && Fmt == BinaryFormat::COFF)
       x86_registration::discardUnusedNestedFinallyStackRoots(Func);
