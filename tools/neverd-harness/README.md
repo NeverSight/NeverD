@@ -5274,6 +5274,19 @@ counts and verdicts, not transcript text or private reasoning.
 unknown evidence and per-phase counts) and exact task correctness separately.
 Missing historical receipts do not establish either loss or success.
 
+For live scripted panels the organizer keeps the raw answer verdict
+(`answerCorrect`) separate from strict qualification. `delivered` counts
+visible responses; `verifiedDelivery` checks each step's answer and
+continuations against usage receipts and the protocol's terminal reasons.
+An intermediate completed continuation needs an explicit boundary retry
+receipt and a distinct replacement. A later step cannot close an earlier
+truncation. History mismatches and unresolved delivery block strict
+qualification, comparison and blind export for that track. Missing evidence
+is unknown, not a demonstrated mistake or a verified success. Supply one
+`historyChecks` entry per non-judge POST in order, and record `limited` and
+`providerStop` per answer POST. Derived fields from an adapter do not certify
+a row. Synthetic scoring fixtures are not evidence of live performance.
+
 Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.

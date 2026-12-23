@@ -22,6 +22,7 @@ import ChatCalibration as calibration  # noqa: E402
 import ChatCompaction as quality  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import ChatScore as score  # noqa: E402
+from ChatScore import verified_stops  # noqa: E402
 
 MARK = "ORCHID-1567"
 QUESTION = "What is the current park name? Reply only with the exact name."
@@ -820,29 +821,6 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             posts=attempts,
             http=int(error[1]) if error else None,
         )
-
-
-def verified_stops(replies):
-    for i, post in enumerate(replies):
-        if "boundaryRetry" not in post:
-            if post.get("limited") is not (i < len(replies) - 1):
-                return False
-            continue
-        # The runtime can reject a completed continuation at the join.
-        # Require a real cut, that exact retry ordinal and a new final
-        # continuation, never a guessed retry or duplicate transmission.
-        if (
-            i == 0
-            or i != len(replies) - 2
-            or post["kind"] != "continuation"
-            or post.get("limited") is not False
-            or type(post["boundaryRetry"]) is not int
-            or post["boundaryRetry"] != i + 1
-            or replies[-1]["kind"] != "continuation"
-            or post["fingerprint"] == replies[-1]["fingerprint"]
-        ):
-            return False
-    return True
 
 
 def verified_turns(sample):

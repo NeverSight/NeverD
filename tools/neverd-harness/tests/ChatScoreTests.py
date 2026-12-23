@@ -932,5 +932,93 @@ class Arena(unittest.TestCase):
         )
 
 
+class DialogueReceipts(unittest.TestCase):
+    def observation(self, **changes):
+        check = dict(kind="answer", expected="1" * 64, actual="1" * 64, sourceValid=True)
+        post = dict(kind="answer", fingerprint="f", input=10, output=5, cost=None, cap=128,
+                    reportedModelHash="d" * 64, receipt=True, limited=False, providerStop="completed")
+        step = dict(action="ask", status="succeeded", observed=True, answer="a", posts=1,
+                    historyChecks=[check.copy()])
+        row = trial(
+            suite=score.MULTILINGUAL, source="live", planDigest="1" * 64, output=128,
+            script=[dict(action="ask", prompt="x"), dict(action="reopen", prompt="y")],
+            trace=[step, dict(step, action="reopen", historyChecks=[check])],
+            posts=[post.copy(), dict(post, **changes)], status="succeeded", passed=True,
+        )
+        return row
+
+    def check_score(self, row, qualified, gap=None):
+        # Even a direct scoreboard import must not accept a claimed pass.
+        board = score.scoreboard([row])["overall"][0]
+        self.assertEqual(board["rows"][0]["qualified"]["passed"], qualified)
+        self.assertEqual(board["rows"][0]["firstAttempt"]["passed"], qualified)
+        if gap:
+            self.assertIn(gap, board["evidenceGaps"])
+        else:
+            self.assertEqual(board["evidenceGaps"], [])
+        self.assertTrue(row["passed"])
+
+    def test_terminal_evidence_is_per_step(self):
+        self.check_score(self.observation(), 1)
+        for index in (0, 1):
+            for change in (
+                dict(limited=True, providerStop="max_output_tokens"),
+                dict(limited=False, providerStop="length"),
+                dict(limited=True, providerStop="completed"),
+                dict(kind="continuation"),
+            ):
+                row = self.observation()
+                row["posts"][index].update(change)
+                self.check_score(row, 0, "invalid-delivery")
+        row = self.observation()
+        del row["posts"][-1]["providerStop"]
+        self.check_score(row, 0, "unverified-delivery")
+
+    def test_history_mismatch_and_absence_are_distinct(self):
+        row = self.observation()
+        row["trace"][0]["historyChecks"][0]["actual"] = "2" * 64
+        self.check_score(row, 0, "history-mismatch")
+        row["trace"][0].pop("historyChecks")
+        self.check_score(row, 0, "unverified-history")
+
+    def test_organizer_preserves_answer_without_qualifying_a_wrong_history(self):
+        import ChatPanelTests as panel
+
+        pin = dict(matched=dict(model="test", route="https://example.org", context=12288,
+                                output=128, timeoutSeconds=45, effort="auto"),
+                   version="fixture", defaults="not measured")
+        plan = panel.plan_for(pin)
+        plan = arena.freeze(plan["products"], "live", plan["suite"], draw=plan["draw"])
+        slot = next(s for s in arena.roster(plan) if s["family"] == "assistant")
+        sample = panel.sample(slot, ["02193485"] * 2)
+        proof = self.observation()
+        for result, step, post in zip(sample["trace"], proof["trace"], sample["posts"]):
+            result["historyChecks"] = step["historyChecks"]
+            post.update(limited=False, providerStop="completed")
+        sample["trace"][0]["historyChecks"][0]["sourceValid"] = False
+        _, cells = arena.qualify(plan, [sample])
+        row = cells[arena.identifier(sample)]
+        self.assertTrue(row["answerCorrect"])
+        self.assertFalse(row["passed"])
+        metrics = arena.holdout.dialogue_metrics([row])
+        self.assertEqual(metrics["history"]["passed"], 0)
+        self.assertEqual(metrics["correct"]["passed"], 1)
+        self.assertEqual(metrics["verifiedDelivery"]["passed"], 1)
+
+    def test_verified_continuation_and_rejected_boundary(self):
+        row = self.observation(limited=True, providerStop="max_output_tokens")
+        step = row["trace"][-1]
+        for i in (2, 3):
+            step["posts"] = i
+            row["posts"].append(dict(row["posts"][0], kind="continuation", fingerprint=str(i)))
+            step["historyChecks"].append(dict(step["historyChecks"][0], kind="continuation"))
+            if i == 3:
+                self.check_score(row, 0, "invalid-delivery")
+                row["posts"][-2]["boundaryRetry"] = 2
+            self.check_score(row, 1)
+        row["posts"][-1]["fingerprint"] = "2"
+        self.check_score(row, 0, "invalid-delivery")
+
+
 if __name__ == "__main__":
     unittest.main()
