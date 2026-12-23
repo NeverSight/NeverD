@@ -3326,6 +3326,16 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
+      if (LinuxCalls && Image && SourceReturnProjectionEnabled && TailCall &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          Func.Name == "restore_image" && !MOp.IntegerCallSignature &&
+          !MOp.ScalarCallSignature && !MOp.SourceCallHint && !X87Arguments &&
+          (!SourceEntryTypeHints ||
+           !SourceEntryTypeHints->contains(Func.Entry)) &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry)))
+        if (auto Args = x86LinuxRestoreTransfer(*Image, Low, LB, LowOpIndex,
+                                                CallTargetWork))
+          bindIntegerCall(MB, MOp, LOp, *Args, true);
       const bool LookupCallback =
           LinuxCalls &&
           (LinuxCalls->Callbacks ||

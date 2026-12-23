@@ -2083,6 +2083,58 @@ std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
   return Prefix;
 }
 
+std::optional<FixedIntegerCallArguments>
+x86LinuxRestoreTransfer(const BinaryImage &Image, const LowFunc &Func,
+                        const LowBlock &Block, size_t Index, size_t &Work) {
+  using namespace x86reg;
+  // hibernate_asm_{32,64}.S: restore_image(void) tail-jumps into a copy
+  // of core_restore_code. This isn't a call with a SysV or regparm prefix.
+  // The kernel labels the i386 stub SYM_CODE, not necessarily STT_FUNC.
+  const auto *Owner = Image.findSymbolAt(Func.Entry);
+  if (!Owner || Owner->Origin != NameOrigin::Stated || Owner->IsSection ||
+      Owner->IsBoundaryGuess || Owner->Name != "restore_image" ||
+      Image.IsRelocatable || !Image.isCodeAddress(Func.Entry) ||
+      Block.StartAddr != Func.Entry || !Block.Preds.empty() ||
+      !Block.ExceptionalPreds.empty() || Block.EndAddr <= Block.StartAddr ||
+      Image.hasBytePatchIn(Func.Entry, Block.EndAddr - Block.StartAddr))
+    return std::nullopt;
+  const uint16_t Word = Image.getPointerSize();
+  const auto &Jump = Block.Ops[Index];
+  const auto Target = Word == 8 ? RCX : RAX;
+  if (Jump.NumInputs != 1 || Jump.Inputs[0] != NdVar::reg(Target, Word))
+    return std::nullopt;
+  LoadedCallSlotProof Proof;
+  Proof.WorkRemaining = &Work;
+  const auto Loaded = [&](uint64_t Reg, llvm::StringRef Name) {
+    const auto Slot =
+        loadedCallSlot(Func, Block, Index, NdVar::reg(Reg, Word), &Proof);
+    if (!Slot || !Image.isDataAddress(*Slot))
+      return false;
+    const auto *S = Image.findSymbolAt(*Slot);
+    return S && !S->IsSection && !S->IsFunc && !S->IsBoundaryGuess &&
+           S->Origin == NameOrigin::Stated && S->Name == Name &&
+           S->Size == Word;
+  };
+  if (!Loaded(Target, "relocated_restore_code"))
+    return std::nullopt;
+  FixedIntegerCallArguments Args;
+  const auto Input = [&](uint64_t Reg, llvm::StringRef Name) {
+    if (!Loaded(Reg, Name))
+      return false;
+    Args.Parameters.push_back(
+        {SourceABICarrierKind::IntegerRegister, Reg, 0, Word});
+    return true;
+  };
+  // Use the same role order on both architectures. On i386 the relocated
+  // code reads temp_pgt and restore_pblist itself.
+  if (!Input(Word == 8 ? R8 : RBX, "restore_jump_address") ||
+      !Input(Word == 8 ? R9 : RBP, "restore_cr3") ||
+      !Input(Word == 8 ? RBX : RCX, "mmu_cr4_features") ||
+      (Word == 8 && (!Input(RAX, "temp_pgt") || !Input(RDX, "restore_pblist"))))
+    return std::nullopt;
+  return Args;
+}
+
 bool isX86LinuxNullaryHelper(const BinaryImage &Image, va_t Target,
                              bool ReturnsWord) {
   if ((Image.Arch != Arch::X86 && Image.Arch != Arch::X64) || !Image.isELF() ||

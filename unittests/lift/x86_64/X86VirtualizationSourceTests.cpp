@@ -13193,6 +13193,66 @@ TEST(X86LinuxKernelSource, InvalidScanFormatNeverBindsAPartialList) {
   }
 }
 
+TEST(X86LinuxKernelSource, RestoreTransferNeedsEveryPrivateRegisterLoad) {
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (bool WrongSlot : {false, true}) {
+      SCOPED_TRACE(unsigned(A));
+      SCOPED_TRACE(WrongSlot);
+      const bool Wide = A == Arch::X64;
+      const unsigned Word = Wide ? 8 : 4;
+      Segment Data;
+      Data.VA = Entry + 0x2000;
+      Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+      Data.Data.resize(64);
+      Data.Size = Data.FileSz = Data.Data.size();
+      std::vector<uint8_t> Code;
+      std::vector<const char *> Names;
+      const auto Load = [&](unsigned Reg, const char *Name) {
+        const va_t Slot = Data.VA + Names.size() * Word;
+        Names.push_back(Name);
+        if (Wide)
+          Code.push_back(Reg >= 8 ? 0x4c : 0x48);
+        Code.push_back(0x8b);
+        Code.push_back(0x05 | ((Reg & 7) << 3));
+        const auto At = Code.size();
+        Code.resize(At + 4);
+        llvm::support::endian::write32le(
+            Code.data() + At, Wide ? Slot - (Entry + Code.size()) : Slot);
+      };
+      // The load order isn't the transfer order.
+      Load(Wide ? 3 : 1, "mmu_cr4_features");
+      Load(Wide ? 8 : 3, "restore_jump_address");
+      Load(Wide ? 9 : 5, WrongSlot ? "other_root" : "restore_cr3");
+      if (Wide) {
+        Load(2, "restore_pblist");
+        Load(0, "temp_pgt");
+      }
+      Load(Wide ? 1 : 0, "relocated_restore_code");
+      Code.push_back(0xff);
+      Code.push_back(Wide ? 0xe1 : 0xe0);
+      auto I = image(A, BinaryFormat::ELF, std::move(Code));
+      I.Symbols.front().Name = "restore_image";
+      I.Symbols.front().Origin = NameOrigin::Stated;
+      for (size_t K = 0; K < Names.size(); ++K)
+        I.addSymbol(Names[K], Data.VA + K * Word, Word, false).Origin =
+            NameOrigin::Stated;
+      I.Segments.push_back(std::move(Data));
+      checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+        ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+        const auto &Call = F.CallInfos.front();
+        const auto &Op = F.Blocks[Call.BlockId].Ops[Call.OpIdx];
+        EXPECT_TRUE(Call.IsIndirect);
+        EXPECT_TRUE(Op.IsTailCall);
+        EXPECT_EQ(bool(Op.IntegerCallSignature), !WrongSlot) << C.str();
+        if (!WrongSlot) {
+          EXPECT_EQ(Call.Args.size(), Wide ? 5u : 3u) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          EXPECT_TRUE(F.Params.empty()) << C.str();
+        }
+      });
+    }
+}
+
 TEST(X86LinuxKernelSource, KernelNullaryWordDoesNotConsumeScratchRegisters) {
   for (Arch A : {Arch::X86, Arch::X64})
     for (const char *Name :

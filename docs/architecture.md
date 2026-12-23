@@ -19610,6 +19610,11 @@ and resume return a 32-bit status. An empty BTF record alone is not such
 a contract for an assembly routine. The x86 hibernation entry points
 `swsusp_arch_suspend` and `restore_image` have explicit `int(void)`
 declarations. Saving the processor context does not add C parameters.
+The jump from `restore_image` into the relocated wakeup code is a
+different boundary. Keep the indirect destination and bind the private
+state only after proving its register loads from the corresponding
+linked data slots. Both variants pass the resume address, CR3 and CR4
+features; only amd64 also passes the temporary root and page list.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
 For a separate x86 cold entry, a leading JNE can use the ZF from a
