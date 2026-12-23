@@ -22,6 +22,7 @@
 #include "neverd/loader/LoadCandidate.h"
 #include "neverd/pipeline/Pipeline.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <cstdint>
@@ -40,7 +41,7 @@ namespace {
 // Clang builds for -march=r5900.
 constexpr uint32_t kEABI64 = 0x20924001, kO32 = 0x20921101, kN32 = 0x20920021;
 
-mips_test::ELFBytes file(uint32_t Flags, std::initializer_list<uint32_t> Code) {
+mips_test::ELFBytes file(uint32_t Flags, llvm::ArrayRef<uint32_t> Code) {
   mips_test::ELFBytes File(Arch::MIPS32EL);
   File.put(36, Flags, 4);
   size_t At = 0x100;
@@ -56,7 +57,7 @@ struct Lifted {
   std::string Text;
 };
 
-Lifted lift(uint32_t Flags, std::initializer_list<uint32_t> Code) {
+Lifted lift(uint32_t Flags, llvm::ArrayRef<uint32_t> Code) {
   auto File = file(Flags, Code);
   Lifted Out;
   ELFLoader Loader;
@@ -347,9 +348,9 @@ TEST(R5900Pipeline, TheInterpretersMultimediaLanesAreLifted) {
 }
 
 TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
-  // pmulth v0, a0, a1, whose lanes of HI and LO no source the lifter
-  // follows defines; jr ra; nop
-  const auto L = lift(kEABI64, {0x70851709, 0x03e00008, 0});
+  // pmaddw v0, a0, a1, whose high words the PCSX2 interpreter derives from
+  // a multiply error it emulates rather than a definition; jr ra; nop
+  const auto L = lift(kEABI64, {0x70851009, 0x03e00008, 0});
   ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;
   const auto &Unsupported =
       L.Result.FunctionAudits.front().UnsupportedInstructions;
@@ -357,17 +358,41 @@ TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
   EXPECT_EQ(Unsupported.front(), 0x10100u);
 }
 
+// The shift-amount register and QFSRV, the formats of HI and LO, the
+// colour packs and the lane multiplies and divides the PCSX2 interpreter
+// defines, after two pcpyld.
+TEST(R5900Pipeline, TheShiftAmountAndTheLaneMultipliesAreLifted) {
+  // mtsab zero, 5; qfsrv t1, v0, v1; sq t1, 0(t0)
+  // pmthi v0; pmtlo v1; pmfhl.slw t1; sq t1, 0(t0)
+  // pext5 t1, v1; sq; padsbh t1, v0, v1; sq; phmadh t1, v0, v1; sq
+  // pmultuw t1, v0, v1; sq; pdivbw v0, v1; pmfhi t1; sq
+  const std::vector<std::vector<uint32_t>> Bodies = {
+      {0x04180005, 0x70434ee8, 0x7d090000},
+      {0x70400229, 0x70600269, 0x700048b0, 0x7d090000},
+      {0x70034f88, 0x7d090000},
+      {0x70434928, 0x7d090000},
+      {0x70434c49, 0x7d090000},
+      {0x70434b29, 0x7d090000},
+      {0x70430749, 0x70004a09, 0x7d090000}};
+  for (const auto &Body : Bodies) {
+    SCOPED_TRACE(std::to_string(Body.front()));
+    std::vector<uint32_t> Words = {0x70851389, 0x70c71b89};
+    Words.insert(Words.end(), Body.begin(), Body.end());
+    Words.insert(Words.end(), {0x03e00008, 0});
+    const auto L = lift(kEABI64, Words);
+    ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  }
+}
+
 // The instructions the lifter does not model are refused by name, not
-// lifted as something else: the shift-amount register, the interrupt
-// enable, FCSR, the vector unit and the breakpoint registers.
+// lifted as something else: the interrupt enable, FCSR, the vector unit
+// and the breakpoint registers.
 TEST(R5900Pipeline, ItsOtherInstructionsAreRefusedByName) {
-  // mtsab a0, 3; mtsah a0, 5; mfsa v0; mtsa a0; ei; di; cfc1 v0, $31;
-  // sqrt.s with its operand in fs, as GNU as writes it; vadd.xyzw;
-  // qmfc2 v0, $vf1; lqc2 $vf1, 16(a0); mfbpc v0
+  // ei; di; cfc1 v0, $31; sqrt.s with its operand in fs, as GNU as writes
+  // it; vadd.xyzw; qmfc2 v0, $vf1; lqc2 $vf1, 16(a0); mfbpc v0
   for (const uint32_t Word :
-       {0x04980003u, 0x04990005u, 0x00001028u, 0x00800029u, 0x42000038u,
-        0x42000039u, 0x4442f800u, 0x46006004u, 0x4be31068u, 0x48220800u,
-        0xd8810010u, 0x4002c000u}) {
+       {0x42000038u, 0x42000039u, 0x4442f800u, 0x46006004u, 0x4be31068u,
+        0x48220800u, 0xd8810010u, 0x4002c000u}) {
     SCOPED_TRACE(std::to_string(Word));
     const auto L = lift(kEABI64, {Word, 0x03e00008, 0});
     ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;

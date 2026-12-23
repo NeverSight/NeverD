@@ -22,6 +22,8 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 
+#include <array>
+
 namespace neverd {
 
 bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
@@ -228,8 +230,100 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
     }
     return WriteRD(Halves[0], Halves[1]);
   };
+  // The products of the signed halfwords of rs and rt, the lowest first.
+  const auto HalfProducts = [&] {
+    std::array<NdVar, 8> Products;
+    for (unsigned I = 0; I < 8; ++I)
+      Products[I] = S.binary(
+          NdOp::INT_MULT, S.resize(Lane(Half(RS, I >= 4), 2, I % 4), 4, true),
+          S.resize(Lane(Half(RT, I >= 4), 2, I % 4), 4, true), 4);
+    return Products;
+  };
+  // HI, LO and pipeline 1's as the 128-bit HI and LO hold their words: LO's
+  // words 0 and 1 in LO, 2 and 3 in LO1, and so for HI.
+  const auto SetWords = [&](const std::array<std::array<NdVar, 2>, 4> &Words) {
+    const NdVar Targets[4] = {Low(false), High(false), Low(true), High(true)};
+    for (unsigned R = 0; R < 4; ++R)
+      S.emit(NdOp::COPY, Targets[R],
+             {S.binary(NdOp::CONCAT, Words[R][1], Words[R][0], 8)});
+  };
+  // The signed or unsigned product of the low word of each half of rs and
+  // rt, added for an accumulation to the low words of that half's HI and LO
+  // taken as one doubleword: each half's HI and LO take its words
+  // sign-extended, and rd the doublewords.
+  const auto WordMultiply = [&](bool Signed, bool Accumulate) {
+    NdVar Results[2];
+    for (unsigned D = 0; D < 2; ++D) {
+      NdVar Product =
+          S.binary(NdOp::INT_MULT, S.resize(Lane(Half(RS, D), 4, 0), 8, Signed),
+                   S.resize(Lane(Half(RT, D), 4, 0), 8, Signed), 8);
+      if (Accumulate)
+        Product = S.binary(
+            NdOp::INT_ADD,
+            S.binary(NdOp::CONCAT, Lane(High(D), 4, 0), Lane(Low(D), 4, 0), 8),
+            Product, 8);
+      Results[D] = Product;
+    }
+    for (unsigned D = 0; D < 2; ++D) {
+      S.emit(NdOp::COPY, Low(D), {S.resize(Lane(Results[D], 4, 0), 8, true)});
+      S.emit(NdOp::COPY, High(D), {S.resize(Lane(Results[D], 4, 1), 8, true)});
+    }
+    return WriteRD(Results[0], Results[1]);
+  };
+  // A 32-bit division's quotient and remainder, the remainder above; a zero
+  // divisor traps as MIPS III's division does in the default route.
+  const auto Divide = [&](NdVar Dividend, NdVar Divisor, bool Signed) {
+    const NdVar Result = S.makeTemp(8);
+    S.emitIntrinsic(Signed ? Intrinsic::MIPSDivWord
+                           : Intrinsic::MIPSDivUnsignedWord,
+                    Result, {Dividend, Divisor});
+    return Result;
+  };
+  // A doubleword clamped to the signed range of \p Bytes.
+  const auto Clamp = [&](NdVar Value, unsigned Bytes) {
+    const unsigned Width = Value.Size;
+    const uint64_t Sign = uint64_t{1} << (8 * Bytes - 1);
+    const NdVar Max = NdVar::cst(Sign - 1, Width);
+    const NdVar Min = NdVar::cst(Ones(Width) & ~(Sign - 1), Width);
+    const NdVar Floor =
+        S.select(S.binary(NdOp::INT_SLESS, Value, Min, 1), Min, Value);
+    return S.select(S.binary(NdOp::INT_SLESS, Max, Value, 1), Max, Floor);
+  };
+  // Bits \p Count from bit \p From of \p Value, put at bit \p To.
+  const auto Field = [&](NdVar Value, unsigned From, unsigned Count,
+                         unsigned To) {
+    const NdVar Bits = S.binary(
+        NdOp::INT_AND, S.binary(NdOp::INT_RIGHT, Value, NdVar::cst(From, 4), 4),
+        NdVar::cst((uint64_t{1} << Count) - 1, 4), 4);
+    return S.binary(NdOp::INT_LEFT, Bits, NdVar::cst(To, 4), 4);
+  };
   switch (Op) {
+  case REGIMM: {
+    // MTSAB and MTSAH: the shift amount in bytes from the exclusive-or of
+    // rs and the immediate, of bytes or of halfwords.
+    const bool Halfwords = RT == 25;
+    const uint64_t Mask = Halfwords ? 7 : 15;
+    NdVar Amount =
+        S.binary(NdOp::INT_XOR,
+                 S.binary(NdOp::INT_AND, S.read(RS, 8), NdVar::cst(Mask, 8), 8),
+                 NdVar::cst(Word & Mask, 8), 8);
+    if (Halfwords)
+      Amount = S.binary(NdOp::INT_LEFT, Amount, NdVar::cst(1, 8), 8);
+    S.emit(NdOp::COPY, NdVar::reg(mipsreg::SA, 8), {Amount});
+    return true;
+  }
   case SPECIAL:
+    // MFSA and MTSA move the shift amount, the latter's low four bits.
+    if (Fn == 40) {
+      if (RD)
+        S.write(RD, NdVar::reg(mipsreg::SA, 8));
+      return true;
+    }
+    if (Fn == 41) {
+      S.emit(NdOp::COPY, NdVar::reg(mipsreg::SA, 8),
+             {S.binary(NdOp::INT_AND, S.read(RS, 8), NdVar::cst(15, 8), 8)});
+      return true;
+    }
     // MULT and MULTU that name rd also write it, with LO.
     if ((Fn == 24 || Fn == 25) && RD && !SA)
       return Multiply(false, Fn == 24, false);
@@ -310,6 +404,24 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
         return Interleave(2, false); // PEXTLH
       case 26:
         return Interleave(1, false); // PEXTLB
+      case 30: // PEXT5: each word's 1-5-5-5 colour spread to 8-8-8-8
+        return OwnLanes(4, [&](NdVar X, unsigned) {
+          return S.binary(
+              NdOp::INT_OR,
+              S.binary(NdOp::INT_OR, Field(X, 0, 5, 3), Field(X, 5, 5, 11), 4),
+              S.binary(NdOp::INT_OR, Field(X, 10, 5, 19), Field(X, 15, 1, 31),
+                       4),
+              4);
+        });
+      case 31: // PPAC5: and packed back
+        return OwnLanes(4, [&](NdVar X, unsigned) {
+          return S.binary(
+              NdOp::INT_OR,
+              S.binary(NdOp::INT_OR, Field(X, 3, 5, 0), Field(X, 11, 5, 5), 4),
+              S.binary(NdOp::INT_OR, Field(X, 19, 5, 10), Field(X, 31, 1, 15),
+                       4),
+              4);
+        });
       default:
         return false;
       }
@@ -328,6 +440,50 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       case 1:
       case 5: // PABSW, PABSH
         return OwnLanes(SA == 1 ? 4 : 2, Absolute);
+      case 4: { // PADSBH: the low half's halfwords subtracted, the high's
+                // added.
+        NdVar Halves[2];
+        for (bool HighHalf : {false, true}) {
+          const NdVar A = Half(RS, HighHalf), B = Half(RT, HighHalf);
+          llvm::SmallVector<NdVar, 4> Lanes;
+          for (unsigned I = 0; I < 4; ++I)
+            Lanes.push_back(S.binary(HighHalf ? NdOp::INT_ADD : NdOp::INT_SUB,
+                                     Lane(A, 2, I), Lane(B, 2, I), 2));
+          Halves[HighHalf] = Join(Lanes, 2);
+        }
+        return WriteRD(Halves[0], Halves[1]);
+      }
+      case 27: { // QFSRV: rs above rt, shifted right by the shift amount's
+                 // bytes, the low 128 bits kept.
+        const NdVar Amount = NdVar::reg(mipsreg::SA, 8);
+        const NdVar Far =
+            S.binary(NdOp::INT_NOTEQUAL,
+                     S.binary(NdOp::INT_AND, Amount, NdVar::cst(8, 8), 8),
+                     NdVar::cst(0, 8), 1);
+        const NdVar Bytes =
+            S.binary(NdOp::INT_AND, Amount, NdVar::cst(7, 8), 8);
+        const NdVar W0 = Half(RT, false), W1 = Half(RT, true),
+                    W2 = Half(RS, false), W3 = Half(RS, true);
+        const NdVar A0 = S.select(Far, W1, W0), A1 = S.select(Far, W2, W1),
+                    A2 = S.select(Far, W3, W2);
+        const NdVar Right =
+            S.binary(NdOp::INT_LEFT, Bytes, NdVar::cst(3, 8), 8);
+        // The word above is moved left 64 - 8 * bytes in two shifts, both
+        // under 64, and dropped when the bytes are none.
+        const NdVar Left = S.binary(NdOp::INT_SUB, NdVar::cst(63, 8), Right, 8);
+        const NdVar Keep =
+            S.select(S.binary(NdOp::INT_EQUAL, Bytes, NdVar::cst(0, 8), 1),
+                     NdVar::cst(0, 8), NdVar::cst(~uint64_t{0}, 8));
+        const auto Funnel = [&](NdVar Lower, NdVar Upper) {
+          const NdVar Above = S.binary(
+              NdOp::INT_LEFT,
+              S.binary(NdOp::INT_LEFT, Upper, NdVar::cst(1, 8), 8), Left, 8);
+          return S.binary(NdOp::INT_OR,
+                          S.binary(NdOp::INT_RIGHT, Lower, Right, 8),
+                          S.binary(NdOp::INT_AND, Above, Keep, 8), 8);
+        };
+        return WriteRD(Funnel(A0, A1), Funnel(A1, A2));
+      }
       case 3:
       case 7:
         return Lanewise(SA == 3 ? 4 : 2, Extreme(false)); // PMINW, PMINH
@@ -383,6 +539,64 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
                                  {0, 4}});
       case 30: // PEXEW
         return !RS && Gather(4, {{0, 2}, {0, 1}, {0, 0}, {0, 3}});
+      case 12: // PMULTW
+        return WordMultiply(true, false);
+      case 13: { // PDIVW: each half's low words, as DIV and DIV1
+        if (RD)
+          return false;
+        for (unsigned D = 0; D < 2; ++D) {
+          const NdVar Result =
+              Divide(Lane(Half(RS, D), 4, 0), Lane(Half(RT, D), 4, 0), true);
+          S.emit(NdOp::COPY, Low(D), {S.resize(Lane(Result, 4, 0), 8, true)});
+          S.emit(NdOp::COPY, High(D), {S.resize(Lane(Result, 4, 1), 8, true)});
+        }
+        return true;
+      }
+      case 29: { // PDIVBW: each word of rs by rt's low halfword
+        if (RD)
+          return false;
+        const NdVar Divisor = S.resize(Lane(Half(RT, false), 2, 0), 4, true);
+        std::array<NdVar, 4> Quotients, Remainders;
+        for (unsigned N = 0; N < 4; ++N) {
+          const NdVar Result =
+              Divide(Lane(Half(RS, N >= 2), 4, N % 2), Divisor, true);
+          Quotients[N] = Lane(Result, 4, 0);
+          Remainders[N] = Lane(Result, 4, 1);
+        }
+        SetWords({{{Quotients[0], Quotients[1]},
+                   {Remainders[0], Remainders[1]},
+                   {Quotients[2], Quotients[3]},
+                   {Remainders[2], Remainders[3]}}});
+        return true;
+      }
+      case 16:
+      case 20:
+      case 28: { // PMADDH, PMSUBH and PMULTH: the halfword products in the
+                 // words of HI and LO, rd the even ones
+        const auto Products = HalfProducts();
+        const NdVar Old[4] = {Low(false), High(false), Low(true), High(true)};
+        std::array<std::array<NdVar, 2>, 4> Words;
+        for (unsigned R = 0; R < 4; ++R)
+          for (unsigned W = 0; W < 2; ++W)
+            Words[R][W] =
+                SA == 28 ? Products[2 * R + W]
+                         : S.binary(SA == 16 ? NdOp::INT_ADD : NdOp::INT_SUB,
+                                    Lane(Old[R], 4, W), Products[2 * R + W], 4);
+        SetWords(Words);
+        return WriteRD(S.binary(NdOp::CONCAT, Words[1][0], Words[0][0], 8),
+                       S.binary(NdOp::CONCAT, Words[3][0], Words[2][0], 8));
+      }
+      case 17: { // PHMADH: the sums of pairs of halfword products
+        const auto Products = HalfProducts();
+        std::array<std::array<NdVar, 2>, 4> Words;
+        for (unsigned R = 0; R < 4; ++R)
+          Words[R] = {
+              S.binary(NdOp::INT_ADD, Products[2 * R], Products[2 * R + 1], 4),
+              Products[2 * R + 1]};
+        SetWords(Words);
+        return WriteRD(S.binary(NdOp::CONCAT, Words[1][0], Words[0][0], 8),
+                       S.binary(NdOp::CONCAT, Words[3][0], Words[2][0], 8));
+      }
       case 18:
         return Bitwise(NdOp::INT_AND, false);
       case 19:
@@ -429,6 +643,21 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
                                  {0, 7}});
       case 30: // PEXCW
         return !RS && Gather(4, {{0, 0}, {0, 2}, {0, 1}, {0, 3}});
+      case 0: // PMADDUW
+        return WordMultiply(false, true);
+      case 12: // PMULTUW
+        return WordMultiply(false, false);
+      case 13: { // PDIVUW
+        if (RD)
+          return false;
+        for (unsigned D = 0; D < 2; ++D) {
+          const NdVar Result =
+              Divide(Lane(Half(RS, D), 4, 0), Lane(Half(RT, D), 4, 0), false);
+          S.emit(NdOp::COPY, Low(D), {S.resize(Lane(Result, 4, 0), 8, true)});
+          S.emit(NdOp::COPY, High(D), {S.resize(Lane(Result, 4, 1), 8, true)});
+        }
+        return true;
+      }
       case 18:
         return Bitwise(NdOp::INT_OR, false);
       case 19:
@@ -447,6 +676,52 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
       default:
         return false;
       }
+    case 48: { // PMFHL: HI and LO's words in the format sa names
+      if (RS || RT)
+        return false;
+      const NdVar L0 = Low(false), H0 = High(false), L1 = Low(true),
+                  H1 = High(true);
+      const auto Pair = [&](NdVar L, NdVar H, unsigned Index) {
+        return S.binary(NdOp::CONCAT, Lane(H, 4, Index), Lane(L, 4, Index), 8);
+      };
+      switch (SA) {
+      case 0: // LW
+      case 1: // UW
+        return WriteRD(Pair(L0, H0, SA), Pair(L1, H1, SA));
+      case 2: // SLW: HI and LO's low words as one doubleword, saturated
+        return WriteRD(Clamp(Pair(L0, H0, 0), 4), Clamp(Pair(L1, H1, 0), 4));
+      case 3: { // LH: the low halfword of each word
+        const NdVar Lanes0[4] = {Lane(L0, 2, 0), Lane(L0, 2, 2), Lane(H0, 2, 0),
+                                 Lane(H0, 2, 2)};
+        const NdVar Lanes1[4] = {Lane(L1, 2, 0), Lane(L1, 2, 2), Lane(H1, 2, 0),
+                                 Lane(H1, 2, 2)};
+        return WriteRD(Join(Lanes0, 2), Join(Lanes1, 2));
+      }
+      case 4: { // SH: each word saturated to a halfword
+        const auto Saturated = [&](NdVar L, NdVar H) {
+          const NdVar Words[4] = {Lane(L, 4, 0), Lane(L, 4, 1), Lane(H, 4, 0),
+                                  Lane(H, 4, 1)};
+          llvm::SmallVector<NdVar, 4> Lanes;
+          for (const NdVar &W : Words)
+            Lanes.push_back(S.resize(Clamp(W, 2), 2));
+          return Join(Lanes, 2);
+        };
+        return WriteRD(Saturated(L0, H0), Saturated(L1, H1));
+      }
+      default:
+        return false;
+      }
+    }
+    case 49: { // PMTHL.LW: rs's words into the low words of HI and LO
+      if (SA || RT || RD)
+        return false;
+      const NdVar Low128 = Half(RS, false), High128 = Half(RS, true);
+      SetWords({{{Lane(Low128, 4, 0), Lane(Low(false), 4, 1)},
+                 {Lane(Low128, 4, 1), Lane(High(false), 4, 1)},
+                 {Lane(High128, 4, 0), Lane(Low(true), 4, 1)},
+                 {Lane(High128, 4, 1), Lane(High(true), 4, 1)}}});
+      return true;
+    }
     case 4: { // PLZCW: the leading bits equal to the sign of each low
               // word of rs, the sign itself left out.
       if (RT || SA)

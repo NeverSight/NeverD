@@ -417,10 +417,13 @@ constexpr const char *r5900OwnMnemonic(uint32_t Word) {
       return MMI1[SA];
     case 41:
       return MMI3[SA];
-    case 48:
-      return "pmfhl";
+    case 48: {
+      constexpr const char *Formats[5] = {"pmfhl.lw", "pmfhl.uw", "pmfhl.slw",
+                                          "pmfhl.lh", "pmfhl.sh"};
+      return !RS && !RT && SA < 5 ? Formats[SA] : nullptr;
+    }
     case 49:
-      return "pmthl";
+      return !RT && !RD && !SA ? "pmthl.lw" : nullptr;
     case 52:
       return "psllh";
     case 54:

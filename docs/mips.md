@@ -3463,11 +3463,16 @@ negative number's magnitude the greatest, the shifts `psll`, `psrl` and
 `psra` of halfwords and words and `psllvw`, `psrlvw` and `psravw`, `plzcw`,
 `ppach`, `ppacb`, `pinth`, `pinteh`, `prevh`, `pexeh`, `pexew`, `pexch`,
 `pexcw`, `pextuh`, `pextub`, and `pmfhi`, `pmflo`, `pmthi` and `pmtlo`,
-which move the 128-bit HI and LO, pipeline 1's above pipeline 0's. `sync.p`
-is SYNC's encoding with its type 16 and is lifted as that SYNC. The other
-multimedia instructions, the lane multiplies and divides, `pext5`, `ppac5`,
-`padsbh`, `qfsrv`, `pmfhl` and `pmthl`, the shift-amount register, `ei`
-and `di`, the vector unit's
+which move the 128-bit HI and LO, pipeline 1's above pipeline 0's, with
+the five formats of `pmfhl` and `pmthl`, `pext5`, `ppac5`, `padsbh`, the
+lane multiplies `pmultw`, `pmultuw`, `pmadduw`, `pmulth`, `pmaddh`, `pmsubh`
+and `phmadh`, the divisions `pdivw`, `pdivuw` and `pdivbw`, whose zero
+divisor traps as MIPS III's division does, and the shift-amount register:
+`mtsa`, `mtsab` and `mtsah` set it in bytes, `mfsa` reads it, and `qfsrv`
+shifts rs above rt right by its bytes. `sync.p` is SYNC's encoding with its
+type 16 and is lifted as that SYNC. `pmaddw` and `pmsubw`, whose high words
+the interpreter derives from a multiply error it emulates, and `phmsbh`,
+whose odd words it gives as undocumented, `ei` and `di`, the vector unit's
 instructions, coprocessor 0's registers, the TLB instructions, `ERET`,
 `CACHE` and the branches on coprocessor 0's and 2's conditions are refused
 by name. `PREF` lifts as on other MIPS cores, whose source the C writer

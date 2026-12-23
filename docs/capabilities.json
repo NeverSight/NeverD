@@ -15756,7 +15756,7 @@
         "Little-endian ELF32 files of the PlayStation 2's R5900 for EABI with 64-bit registers, for n32 and for o32 in 32-bit mode",
         "The R5900's MIPS III subset with MOVN, MOVZ and PREF, without marks of timing",
         "Names for every word GNU binutils names for the Emotion Engine: its own instructions, breakpoint and performance counter registers, the vector unit's macro instructions, moves, loads and stores, and the branches on coprocessor 0's and 2's conditions with their delay slots",
-        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline, the 128-bit lq and sq, sync.p, and the multimedia instructions QEMU's TX79 translator or the PCSX2 interpreter defines (wrapping and saturating additions and subtractions, comparisons, maxima, minima, magnitudes, logic, shifts, plzcw, packs, interleavings, exchanges, copies and the 128-bit HI and LO moves)",
+        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline, the 128-bit lq and sq, sync.p, and the multimedia instructions QEMU's TX79 translator or the PCSX2 interpreter defines (wrapping and saturating additions and subtractions, comparisons, maxima, minima, magnitudes, logic, shifts, plzcw, packs, interleavings, exchanges, copies, the 128-bit HI and LO moves and formats, colour packs, lane multiplies and divides, and the shift-amount register with qfsrv)",
         "The R5900's floating-point unit: moves, loads, stores and sign operations exactly, its non-IEEE arithmetic, accumulator multiply-adds, conversions and comparisons as native operations C and LLVM output run on the processor, and the condition BC1F and BC1T test"
       ],
       "docs": [
@@ -15764,7 +15764,7 @@
         "docs/architecture.md"
       ],
       "limitations": [
-        "The lane multiplies and divides, pext5, ppac5, padsbh, qfsrv, pmfhl and pmthl, the shift-amount register, ei and di are refused by name.",
+        "pmaddw, pmsubw and phmsbh, whose results no source the lifter follows defines, ei and di are refused by name.",
         "The vector unit's instructions, coprocessor 0's registers, the breakpoint and counter registers, FCSR through cfc1 and ctc1, SQRT.S with its operand in fs and the branches on coprocessor 0's and 2's conditions are refused by name.",
         "o32 functions that save the return address or callee-saved registers with word stores are refused for an unproven return target, or leave the saved register undefined; EABI and n32 functions save whole registers."
       ],
@@ -15939,6 +15939,17 @@
           "target": "NeverDMIPSPipelineTests",
           "source": "unittests/lift/mips/R5900Tests.cpp",
           "filter": "R5900Pipeline.TheInterpretersMultimediaLanesAreLifted",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.TheShiftAmountAndTheLaneMultipliesAreLifted",
           "platforms": [
             "darwin",
             "linux",
