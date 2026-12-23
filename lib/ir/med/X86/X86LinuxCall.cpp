@@ -3475,6 +3475,19 @@ llvm::StringRef dstMethod(llvm::StringRef Guard) {
   return {};
 }
 
+// An address-taken continuation on a disjoint path cannot supply values to
+// this block. A second entry anywhere inside the block can bypass its guard.
+bool hasIndependentEntry(const LowFunc &Func, const LowBlock &Block) {
+  const auto Enters = [&](const auto &Roots) {
+    auto It = Roots.lower_bound(Block.StartAddr);
+    if (It != Roots.end() && *It == Func.Entry)
+      ++It;
+    return It != Roots.end() && *It < Block.EndAddr;
+  };
+  return Block.EndAddr <= Block.StartAddr || Enters(Func.ModuleAnalysisRoots) ||
+         Enters(Func.OrdinaryModuleAnalysisRoots);
+}
+
 std::optional<types::BTFIntegerCallback>
 guardedCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
                 const LowFunc &Func, const LowBlock &Block, size_t End,
@@ -3482,8 +3495,11 @@ guardedCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
                 size_t &Work) {
   if (!Work || !Target.isReg() || Target.Size != 8 || Target.Offset == RSP ||
       Target.Offset > R15 || Target.Offset % 8 || Block.Preds.size() != 1 ||
-      !Image.isCodeAddress(Func.Entry) ||
-      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+      !Image.isCodeAddress(Func.Entry))
+    return std::nullopt;
+  const CallRegisterBodyView Body(Func);
+  if (!Body.Complete || Body.UnsafeIndirectBranches ||
+      (Body.HasIndependentRoots && Image.IsRelocatable))
     return std::nullopt;
   // Walk a single chain of dominating predecessors. Track only full
   // register copies from a base plus displacement. Spill stores below
@@ -3501,7 +3517,8 @@ guardedCallback(const BinaryImage &Image, X86LinuxCalls::CallbackIndex &Index,
   const auto SP = NdVar::reg(RSP, 8);
   auto *B = &Block;
   for (;;) {
-    if (!B->ExceptionalPreds.empty())
+    if (!B->ExceptionalPreds.empty() ||
+        (Body.HasIndependentRoots && hasIndependentEntry(Func, *B)))
       return std::nullopt;
     const auto Ops = llvm::ArrayRef(B->Ops).take_front(End);
     while (End) {
@@ -3866,17 +3883,8 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
     // An address-taken continuation in a disjoint successor (e.g.
     // __local_bh_enable_ip) cannot reach this use. Reject independent
     // entries on every path actually read, including cached blocks.
-    if (Body.HasIndependentRoots) {
-      const auto Enters = [&](const auto &Roots) {
-        auto It = Roots.lower_bound(B->StartAddr);
-        if (It != Roots.end() && *It == Func.Entry)
-          ++It;
-        return It != Roots.end() && *It < B->EndAddr;
-      };
-      if (B->EndAddr <= B->StartAddr || Enters(Func.ModuleAnalysisRoots) ||
-          Enters(Func.OrdinaryModuleAnalysisRoots))
-        return false;
-    }
+    if (Body.HasIndependentRoots && hasIndependentEntry(Func, *B))
+      return false;
     if (!traceBlock(Image, Calls, Func, *B, Index, Current, Work, GlobalRoot,
                     Unchanged))
       return false;

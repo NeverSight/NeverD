@@ -24,6 +24,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -201,7 +202,11 @@ bool MedLLVMEmitter::writableRelocPtrHasSymbolizationIntent(
   // distinguish an unrelated literal null from the relocated occurrence.
   // Exact VA-zero addresses bypass this legacy value-only classifier through
   // the owner-aware materialization paths.
-  if (!Img || Val == 0 || !Img->WritableRelocDataAddrs.count(Val))
+  // A relocation elsewhere can name a per-CPU offset with the same bits
+  // as an integer arm of a PHI. Only an exact occurrence can name storage
+  // in that template; this classifier has just the value.
+  if (!Img || Val == 0 || !Img->WritableRelocDataAddrs.count(Val) ||
+      isLinkedPerCpuOffset(*Img, Val))
     return false;
   unsigned PtrSz = getTargetRegInfo(TargetArch).PointerSize;
   if (!(Size == 0 || PtrSz == 0 || Size >= PtrSz))
@@ -292,6 +297,7 @@ bool MedLLVMEmitter::mayBeWritableSelectPeerCycleFree(uint64_t Val) const {
     return false;
   const Segment *VSeg = Img->getSegmentFor(Val);
   if (!VSeg || !VSeg->isReadable() || !VSeg->isWritable() ||
+      (!VSeg->VA && isLinkedPerCpuOffset(*Img, Val)) ||
       !canResolveGlobalDataConstant(Val))
     return false;
 

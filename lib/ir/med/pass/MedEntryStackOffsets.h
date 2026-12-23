@@ -34,6 +34,9 @@ public:
   MedEntryStackOffsets &operator=(const MedEntryStackOffsets &) = delete;
 
   std::optional<int64_t> query(const MedVar &Value);
+  /// Exact, bounded affine proof for an SP join already known to be cyclic.
+  /// Does not expand paths through the same join multiple times.
+  std::optional<int64_t> queryCyclicSP(const MedVar &Value);
   void invalidate();
 
 private:

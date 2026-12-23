@@ -4844,8 +4844,11 @@ terminal member name and proof that the same object is passed in RDI.
 Two reloads of a stack slot establish identity only across an unchanged
 stack pointer with no intervening store or call. For a guarded network
 dispatch, check the inequality edge and require the BTF prototypes of
-the compared implementation and the destination method to agree. For a
-CPU hotplug callback, the tracepoint key identifies the union arm and
+the compared implementation and the destination method to agree. In a
+complete linked image with known indirect successors, reject a second
+entry anywhere in the blocks traced back to that guard, including inside
+a block. Taking the address of an unrelated continuation does not
+invalidate the guard. For a CPU hotplug callback, the tracepoint key identifies the union arm and
 the trace iterator's callback parameter supplies its prototype. The EFI
 table follows the same symbol and object-size checks as other linked
 tables. None of these contracts replaces the indirect target.
@@ -19104,6 +19107,24 @@ uses byte one of the narrowest live containing register. If only byte
 views are live, seed the incoming word before SSA renaming. A real write
 after entry is not an entry seed.
 
+On x86, capture distinct physical entry words together before reading the
+saved frame pointer. A later indirect call through a redefined register
+does not make its entry value a pointer. In an amd64 kernel cold fragment
+with a proven parent frame, even the C prologue can reuse a scratch
+register to load a stacked argument. Give observed RAX, R10 and R11
+inputs private positions before the inherited words when there is no
+published parameter layout. This is not a new calling convention for
+regular functions. A nonvolatile register pushed inside a proven fixed
+SysV argument area can likewise be an argument, not a prologue save.
+
+When a Linux x86 stack-parameter walk encounters interlocking SP joins,
+solve the connected native-width copies, constant adjustments and joins
+together. The proof needs an entry seed and agreement on every backedge,
+including adjustments between joins. Reject ambiguous definitions,
+exceptional joins, overflow and exhausted work budgets. A proved offset
+identifies a slot in the original frame; it does not introduce a return
+address on a direct transfer to a cold fragment.
+
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming
 edge establishes a nonzero source. A loop can test the original count
@@ -19583,8 +19604,10 @@ and the record returned by a call. Check every reaching type, including
 a default implementation chosen by a conditional move. LLVMC preserves
 the original image backing for an integer join used both to install a
 table and dispatch through it. A numeric store alone is not sufficient.
-Even small pushed flags remain scalar when a zero-based per-CPU
-template covers their values. Explicit relocations still take precedence.
+An untagged immediate in a pushed word or a register copy remains
+numeric when its bits fall in a zero-based per-CPU template. Carry this
+fact through joins. A relocation of the same value elsewhere is not a
+relocation of this operand; an explicit one here still takes precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
 register live-ins from the one-time preheader, not from the backedge.

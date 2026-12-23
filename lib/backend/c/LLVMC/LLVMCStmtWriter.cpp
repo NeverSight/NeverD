@@ -6717,33 +6717,32 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
     OS << *Sgx;
     return true;
   }
-  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
-      Call.getParent()->isEntryBlock() &&
-      x86LinuxEntryRegister(Arch::X86, Call)) {
+  if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+      Opts.Format == BinaryFormat::ELF && Call.getParent()->isEntryBlock() &&
+      x86LinuxEntryRegister(Opts.TheArch, Call)) {
     auto *First = &Call;
-    for (unsigned N = 0; N < I386EntryWord::Registers; ++N) {
+    for (unsigned N = 0; N < X86EntryWord::Registers; ++N) {
       auto *Prev = llvm::dyn_cast_or_null<llvm::CallInst>(First->getPrevNode());
-      if (!Prev || !x86LinuxEntryRegister(Arch::X86, *Prev))
+      if (!Prev || !x86LinuxEntryRegister(Opts.TheArch, *Prev))
         break;
       First = Prev;
     }
-    llvm::SmallVector<I386EntryWord, I386EntryWord::Registers> Words;
-    for (auto *I = First; I && Words.size() <= I386EntryWord::Registers;
+    llvm::SmallVector<X86EntryWord, X86EntryWord::Registers> Words;
+    for (auto *I = First; I && Words.size() <= X86EntryWord::Registers;
          I = llvm::dyn_cast_or_null<llvm::CallInst>(I->getNextNode())) {
-      const auto Reg = x86LinuxEntryRegister(Arch::X86, *I);
+      const auto Reg = x86LinuxEntryRegister(Opts.TheArch, *I);
       if (!Reg)
         break;
       if (ReturnsNoValue && !isCallResultLive(Analysis, I)) {
         Words.clear();
         break;
       }
-      Words.push_back({*Reg, getName(I)});
+      Words.push_back(
+          {*Reg, I->getType()->getIntegerBitWidth() / 8, getName(I)});
     }
-    if (auto Capture = renderI386EntryWords(Words)) {
-      if (First == &Call) {
-        emitIndent(Indent);
-        OS << *Capture;
-      }
+    if (auto Capture = renderX86EntryWords(Opts.TheArch, Words)) {
+      if (First == &Call)
+        writeCIndentedSnippet(OS.stream(), *Capture, Indent);
       return true;
     }
   }

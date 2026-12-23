@@ -2207,6 +2207,8 @@ void recoverCallAbi(
   MedDefSiteIndex &DefSites = StackDeltas.definitions();
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
+  const bool ColdX64 = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+                       Img && x86LinuxColdPart(*Img, Func.Entry);
   const bool ColdPart = KernelRegparm && x86LinuxColdPart(*Img, Func.Entry);
   const MedBlock *EntryBlock = nullptr;
   const MedBlock *ColdPreheader = nullptr;
@@ -4300,6 +4302,11 @@ void recoverCallAbi(
       // each slot's full 8-byte value from these finer records so it matches
       // what the callee reads (a single i64 it unpacks via trunc/lshr).
       std::map<int64_t, MedVar> IntStackByOff;
+      const bool ColdSysVStack =
+          ColdX64 && !CI.IsIndirect && !OpenVariadicArity && !PatchedCallee &&
+          !Op.IsTailCall && CalleeArgs > NumIntParamRegs &&
+          (CalleeRegArgs == NumIntParamRegs ||
+           (ImportStackArgs && Op.CalleeRegisterArgs == NumIntParamRegs));
       const bool ColdRegparmStack = ColdPart && LocalRegparm && RegparmStack &&
                                     !OpenVariadicArity && !PatchedCallee &&
                                     !Op.IsTailCall;
@@ -4363,12 +4370,14 @@ void recoverCallAbi(
                                         Prev.Inputs[1])))
           continue;
         // A cold continuation inherits the parent's nonvolatile GPRs.
-        // An incoming word pushed for a fixed regparm stack parameter
-        // is an argument, just like a required cdecl logger word. Neither
-        // contract justifies consuming saves above the argument area.
+        // A word pushed for a proved stack parameter is an argument,
+        // not a prologue save. Do not consume any word beyond the fixed
+        // footprint, even when the surrounding pushes look identical.
         const bool RequiredKernelWord =
             ((Logger && TheArch == Arch::X86) ||
-             (ColdRegparmStack && StackArgBase == CalleeRegArgs)) &&
+             (ColdRegparmStack && StackArgBase == CalleeRegArgs) ||
+             (ColdSysVStack && StackArgBase == NumIntParamRegs &&
+              SlotIdx < CalleeArgs)) &&
             SlotOff % SlotSize == 0 && SlotIdx < RequiredWords &&
             Prev.Inputs[1].Size == SlotSize;
         if (!CI.IsIndirect && !RequiredKernelWord &&
@@ -6719,6 +6728,39 @@ void recoverCallAbi(
   // A word forwarded untouched can first become visible at call binding.
   // Merge only those proved words, without filling unused EAX/EDX slots.
   auto &EntryOrder = Func.IntegerArgumentRegisters;
+  // On x86-64 a C prologue can load stack formals through a volatile
+  // register before the first inline asm. A proved cold edge is not a SysV
+  // call: give observed scratch inputs a private position before the
+  // inherited slots. Keep their SSA identities and the slots' byte offsets.
+  if (ColdX64 && !Func.ExactRegisterParameters && !Func.SourceParametersBound &&
+      !Func.SourceTypeHint && !Func.StackArgumentsOnly && !Func.IsVariadic &&
+      Func.MaxRegisterArguments < 0 && EntryOrder.empty() &&
+      PromoteOrder.empty() &&
+      llvm::any_of(
+          Func.Params,
+          [](const MedVar &P) {
+            return P.RegOff == kNoParamReg && P.Id >= 0;
+          })) {
+    const auto Inputs = x86LinuxEntryRegisters(*Img, Func);
+    for (uint64_t Reg : {x86reg::RAX, x86reg::R10, x86reg::R11}) {
+      auto It = llvm::find_if(
+          Inputs, [Reg](const MedVar &V) { return V.RegOff == Reg; });
+      if (It == Inputs.end() || (It->Size != 4 && It->Size != 8) ||
+          llvm::any_of(llvm::make_range(std::next(It), Inputs.end()),
+                       [Reg](const MedVar &V) { return V.RegOff == Reg; }))
+        continue;
+      if (EntryOrder.empty()) {
+        if (x86LinuxColdFrame(*Img, Func).value_or(0) <= 0)
+          break;
+        EntryOrder.assign(DefaultIntegerLayout.Registers.begin(),
+                          DefaultIntegerLayout.Registers.end());
+      }
+      EntryOrder.push_back(Reg);
+      auto V = *It;
+      V.Kind = MedVar::Param;
+      PromoteParams.insert_or_assign(Reg, V);
+    }
+  }
   // The generated C prologue can reuse a preserved register for a
   // stacked argument before any inline asm executes. A continuation
   // with an inherited frame already has a private input order. Use
@@ -6831,7 +6873,7 @@ void recoverCallAbi(
       if (auto It = PromoteParams.find(IntParamRegs[I]);
           It != PromoteParams.end()) {
         P.RegOff = It->second.RegOff;
-        if (KernelRegparm && It->second.Kind == MedVar::Param)
+        if ((KernelRegparm || ColdX64) && It->second.Kind == MedVar::Param)
           P.Id = It->second.Id;
         P.Size = It->second.Size > 0 ? It->second.Size
                                      : static_cast<uint16_t>(TRI.PointerSize);

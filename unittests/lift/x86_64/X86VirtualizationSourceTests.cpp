@@ -40,7 +40,9 @@
 #include "neverd/backend/llvm/X86/X86SgxNative.h"
 #include "neverd/backend/llvm/X86/X86SystemStateAsm.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
@@ -3924,6 +3926,35 @@ TEST(X86LinuxKernelSource, VaListRequiresBoundedMessageSlot) {
   }
 }
 
+TEST(X86LinuxKernelSource, ColdEntrySnapshotsMixedWidthInputsTogether) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x41, 0x89, 0xfc,    // mov r12d,edi
+                  0x41, 0x89, 0xf6,    // mov r14d,esi
+                  0x89, 0xd0,          // mov eax,edx
+                  0x48, 0x89, 0xcb,    // mov rbx,rcx
+                  0xeb, 0,             // jmp cold
+                  0x44, 0x89, 0x23,    // mov [rbx],r12d
+                  0x44, 0x89, 0x73, 4, // mov [rbx+4],r14d
+                  0x89, 0x43, 8,       // mov [rbx+8],eax
+                  0xc3});
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Name = "owner";
+  I.Symbols.front().Size = 13;
+  I.Entry = Entry + 13;
+  I.addSymbol("owner.cold", I.Entry, 11, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+    // With separate statements, assigning R14D's temporary at -O0
+    // clobbers the still-live incoming EAX before its capture.
+    EXPECT_EQ(C.count("__asm__ volatile("), 1u) << C.str();
+    for (auto Move :
+         {"mov{l %%r12d,", "mov{l %%r14d,", "mov{l %%eax,", "mov{q %%rbx,"})
+      EXPECT_EQ(C.count(Move), 1u) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, ColdBranchInheritsNarrowRegisterValue) {
   for (Arch A : {Arch::X64, Arch::X86})
     for (bool Byte : {false, true}) {
@@ -4000,6 +4031,79 @@ TEST(X86LinuxKernelSource, ColdFrameReadsAnInheritedSubslot) {
   });
 }
 
+TEST(X86LinuxKernelSource, CallbackRegisterDoesNotRetypeAnEarlierInput) {
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    MedFunc F;
+    auto &Call = F.Blocks.emplace_back().Ops.emplace_back();
+    Call.Opcode = NdOp::INDIR_CALL;
+    MedVar Target;
+    Target.Kind = MedVar::Reg;
+    Target.TheArch = A;
+    Target.RegOff = x86reg::RAX;
+    Target.Size = getTargetRegInfo(A).PointerSize;
+    Target.Id = 1;
+    Target.SSAVer = 1;
+    Call.addInput(Target);
+    EXPECT_TRUE(detectPtrParamRegs(F).empty());
+    Call.Inputs[0].SSAVer = 0;
+    EXPECT_TRUE(detectPtrParamRegs(F).contains(x86reg::RAX));
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdInheritedStackPreservesVolatileInputAtEntry) {
+  // Loading the stacked formals can itself use RAX before the first
+  // inline asm. Both inputs belong to the private continuation.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x48, 0x83, 0xec, 24,       // sub rsp,24
+                  0x89, 0xf0, 0xeb, 0,        // mov eax,esi; jmp cold
+                  0x89, 7,                    // mov [rdi],eax
+                  0x48, 0x8b, 0x44, 0x24, 16, // mov rax,[rsp+16]
+                  0x48, 0x89, 0x47, 8,        // mov [rdi+8],rax
+                  0x48, 0x83, 0xc4, 24,   0xc3});
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Name = "owner";
+  I.Symbols.front().Size = 8;
+  I.Entry = Entry + 8;
+  I.addSymbol("owner.cold", I.Entry, 16, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.Params.size(), 9u) << C.str();
+    EXPECT_EQ(F.Params[6].RegOff, x86reg::RAX);
+    EXPECT_EQ(F.Params[6].Size, 4u);
+    EXPECT_FALSE(C.contains("%%eax")) << C.str();
+    EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource,
+     ColdFrameWordSurvivesConditionalPushesInNestedLoops) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x48, 0x83, 0xec, 24, 0xeb, 0, // sub rsp,24; jmp cold
+                  0x85, 0xf6, 0x74, 0x20,        // cold: test esi,esi; je done
+                  // Inner loop: independently push and discard a stack word
+                  // for each of the low three bits of dl.
+                  0xf6, 0xc2, 1, 0x74, 3, 0x6a, 0, 0x58, 0xf6, 0xc2, 2, 0x74, 3,
+                  0x6a, 0, 0x58, 0xf6, 0xc2, 4, 0x74, 3, 0x6a, 0, 0x58, 0xff,
+                  0xce, 0x75, 0xe4,           // dec esi; jne inner
+                  0xff, 0xca, 0x75, 0xdc,     // dec edx; jne cold
+                  0x48, 0x8b, 0x44, 0x24, 16, // done: mov rax,[rsp+16]
+                  0x48, 0x89, 7,              // mov [rdi],rax
+                  0x48, 0x83, 0xc4, 24, 0xc3});
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Name = "owner";
+  I.Symbols.front().Size = 6;
+  I.Entry = Entry + 6;
+  I.addSymbol("owner.cold", I.Entry, 49, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.Params.size(), 8u) << C.str();
+    EXPECT_TRUE(C.contains(" = arg") && !C.contains("__builtin_trap"))
+        << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, ColdFrameReadsTheWholeInheritedWord) {
   auto I = image(Arch::X64, BinaryFormat::ELF,
                  {0x48, 0x83, 0xec, 0x10, 0xeb, 0, // sub rsp,16; jmp cold
@@ -4047,6 +4151,54 @@ TEST(X86LinuxKernelSource, ColdFrameDistinguishesSiblingAndInternalEdges) {
       else
         EXPECT_FALSE(D);
     }
+}
+
+TEST(X86LinuxKernelSource, ColdFrameOnlyForwardsTheRequiredSysVStackWord) {
+  for (bool Stacked : {false, true}) {
+    SCOPED_TRACE(Stacked);
+    std::vector<uint8_t> Code = {
+        0x41, 0x57, 0x41, 0x89, 0xff, 0xeb, 0, // save r15; r15d=edi; jmp cold
+        0x41, 0x56, 0x41, 0x57,                // push r14 (padding); push r15
+        0xbf, 1,    0,    0,    0,    0xbe, 2,    0,    0,  0,       // edi,esi
+        0xba, 3,    0,    0,    0,    0xb9, 4,    0,    0,  0,       // edx,ecx
+        0x41, 0xb8, 5,    0,    0,    0,    0x41, 0xb9, 6,  0, 0, 0, // r8d,r9d
+        0xe8, 8,    0,    0,    0,    0x48, 0x83, 0xc4, 16, // call; add rsp,16
+        0x41, 0x5f, 0xc3, 0xcc}; // pop r15; ret; int3
+    const unsigned Target = Code.size();
+    Code.insert(Code.end(), {0x89, 0xf8, 0x01, 0xf0, 0x01, 0xd0, 0x01, 0xc8,
+                             0x44, 0x01, 0xc0, 0x44, 0x01, 0xc8});
+    if (Stacked)
+      Code.insert(Code.end(), {0x03, 0x44, 0x24, 8}); // add eax,[rsp+8]
+    Code.push_back(0xc3);
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "owner";
+    I.Symbols.front().Size = 7;
+    I.Entry = Entry + 7;
+    I.addSymbol("owner.cold", I.Entry, Target - 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("consume", Entry + Target, I.Segments.front().Size - Target,
+                true)
+        .Origin = NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_FALSE(C.contains("%%r14")) << C.str();
+          EXPECT_EQ(C.contains("%%r15"), Stacked) << C.str();
+          EXPECT_TRUE(C.contains("consume(1, 2, 3, 4, 5, 6")) << C.str();
+          for (const auto &CI : F.CallInfos) {
+            if (CI.TargetAddr != Entry + Target)
+              continue;
+            ASSERT_EQ(CI.Args.size(), Stacked ? 7u : 6u) << C.str();
+            if (Stacked)
+              EXPECT_NE(CI.Args.back().Kind, MedVar::Unspecified) << C.str();
+          }
+        },
+        Entry + Target);
+  }
 }
 
 TEST(X86LinuxKernelSource, ColdFramePushesAnIncomingWordForI386Regparm) {
@@ -15753,6 +15905,41 @@ TEST(X86LinuxKernelSource, LinkedBTFChecksTheGuardedDestinationMember) {
       if (K == Match)
         EXPECT_EQ(Site->Args.size(), 3u);
     });
+    if (K != Match)
+      continue;
+
+    // Only the indirect arm depends on the comparison. An extra root
+    // on the direct arm is disjoint, but one inside the comparison or
+    // at the dispatch itself invalidates the proof.
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries.insert(I.Entry);
+    auto Result = Pipeline().run(I, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.LowFuncs.size(), 1u);
+    auto &Low = Result.LowFuncs.front();
+    auto Calls = x86LinuxCalls(I);
+    ASSERT_TRUE(Calls && Calls->Callbacks);
+    const auto Block = llvm::find_if(Low.Blocks, [](const LowBlock &B) {
+      return B.StartAddr == Entry + 18;
+    });
+    ASSERT_NE(Block, Low.Blocks.end());
+    ASSERT_FALSE(Block->Ops.empty());
+    ASSERT_EQ(Block->Ops.front().Opcode, NdOp::INDIR_CALL);
+    for (auto *Roots :
+         {&Low.ModuleAnalysisRoots, &Low.OrdinaryModuleAnalysisRoots})
+      for (va_t Offset : {12u, 4u, 18u}) {
+        SCOPED_TRACE(Offset);
+        Roots->insert(Entry + Offset);
+        size_t Work = limits::ir::kConstantRegisterCallOperations;
+        X86LinuxCalls::UnchangedGPRs Passes;
+        auto ABI = Calls->callback(I, Low, *Block, 0,
+                                   Block->Ops.front().Inputs[0], Work, Passes);
+        EXPECT_EQ(ABI.has_value(), Offset == 12);
+        Roots->erase(Entry + Offset);
+      }
   }
 }
 
@@ -16892,6 +17079,38 @@ TEST(X86LinuxKernelSource, ZeroBasedPerCpuOffsetsDoNotNameFlatFields) {
     EXPECT_FALSE(Body.contains("unk_0")) << C.str();
     EXPECT_TRUE(Body.contains("0x1000") || Body.contains("4096")) << C.str();
     EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, PerCpuRelocationDoesNotRebaseAnIntegerJoin) {
+  // One mask coincides with a relocation elsewhere in the image. Neither
+  // immediate at this join carries an address relocation of its own.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x85, 0xff, 0x74, 7, 0xb8, 0, 0x24, 0,    0, 0xeb,
+                  5,    0xb8, 0,    2, 0,    0, 0x48, 0x89, 6, 0xc3});
+  I.Base = I.Entry = I.Segments.front().VA = I.Symbols.front().Addr = 0x8000;
+  I.LoadsAtLinkAddress = true;
+  Segment Area;
+  Area.VA = 0;
+  Area.Size = Area.FileSz = 0x3000;
+  Area.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Area.Data.resize(Area.Size);
+  Section Template;
+  Template.Name = ".data..percpu";
+  Template.VA = Area.VA;
+  Template.Size = Template.FileSz = Area.Size;
+  Template.Flags = Area.Flags;
+  I.Segments.insert(I.Segments.begin(), std::move(Area));
+  I.Sections.push_back(Template);
+  I.WritableRelocDataAddrs.insert(0x2400);
+  I.RelocDataAddrs.insert(0x2400);
+  checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+    const auto Body = C.rsplit("virtualization_test(").second;
+    ASSERT_FALSE(Body.empty()) << C.str();
+    EXPECT_FALSE(Body.contains("unk_0")) << C.str();
+    EXPECT_TRUE(Body.contains("0x2400") || Body.contains("9216")) << C.str();
+    EXPECT_TRUE(Body.contains("0x200") || Body.contains("512")) << C.str();
+    EXPECT_FALSE(Body.contains("__builtin_trap")) << C.str();
   });
 }
 

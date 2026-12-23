@@ -1220,13 +1220,17 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
     const unsigned CutsBefore = CycleCuts;
     auto Offset = traceDef(V, Key, Depth);
     // The active node may be a push *after* the SP join. Ask for the
-    // join itself when unwinding a cycle. The entry offset proof replays
-    // every backedge rather than assuming that the loop restores SP.
+    // join itself when unwinding a cycle. Solve interlocking SP updates
+    // together; a path-local backedge assumption cannot prove those joins.
     if (!Offset && CycleCuts != CutsBefore && V.Kind == MedVar::Reg &&
-        V.RegOff == SpOff && V.Size == Slot && TargetArch == Arch::X64 &&
+        V.RegOff == SpOff && V.Size == Slot &&
+        (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
         Fmt == BinaryFormat::ELF && UniquePhis.count(Key) && Image &&
-        isLinuxKernelTypeImage(*Image))
-      Offset = EntryOffsets.query(V);
+        isLinuxKernelTypeImage(*Image)) {
+      Offset = EntryOffsets.queryCyclicSP(V);
+      if (!Offset && TargetArch == Arch::X64)
+        Offset = EntryOffsets.query(V);
+    }
     if (CycleCuts == CutsBefore || Offset)
       TraceMemo.try_emplace({Key, Depth}, Offset);
     return Offset;
