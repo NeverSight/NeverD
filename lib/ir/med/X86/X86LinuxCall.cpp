@@ -2490,9 +2490,22 @@ MedVar *pushedCpuMask(MedBlock &B, const MedOp &Call) {
       !Address->Inputs[1].isConst() || Address->Inputs[1].ConstVal != 4)
     return nullptr;
   const auto &SP = Address->Inputs[0];
-  auto *Wait = Prev();
-  auto *Push = Prev();
-  auto *Mask = Prev();
+  // The scheduler can fill the three regparm slots between pushes.
+  // Cross only pure register setup, never a memory effect or SP write.
+  auto PrevStackOp = [&]() -> MedOp * {
+    while (auto *Op = Prev()) {
+      if (Op->Opcode != NdOp::COPY && Op->Opcode != NdOp::INT_ADD &&
+          Op->Opcode != NdOp::INT_ZEXT && Op->Opcode != NdOp::SUBBYTES)
+        return Op;
+      if (Op->Output.Kind != MedVar::Temp &&
+          (Op->Output.Kind != MedVar::Reg || Op->Output.RegOff == x86reg::RSP))
+        return Op;
+    }
+    return nullptr;
+  };
+  const auto *Wait = PrevStackOp();
+  const auto *Push = PrevStackOp();
+  auto *Mask = PrevStackOp();
   if (SP.Kind != MedVar::Reg || SP.RegOff != x86reg::RSP || SP.Size != 4 ||
       !Plain(Wait, NdOp::STORE) || Wait->Inputs[0] != SP ||
       Wait->Inputs[1].Size != 4 || !Push || Push->Opcode != NdOp::INT_SUB ||

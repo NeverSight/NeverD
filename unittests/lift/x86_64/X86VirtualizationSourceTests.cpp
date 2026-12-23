@@ -11219,20 +11219,22 @@ TEST(X86LinuxKernelSource, VariadicClonesKeepTheOriginalFormatSlot) {
 }
 
 TEST(X86LinuxKernelSource, SmpCallRelocatesOnlyStatedCallbacks) {
-  for (Arch A : {Arch::X86, Arch::X64}) {
-    SCOPED_TRACE(unsigned(A));
-    const bool Wide = A == Arch::X64;
+  for (const bool Wide : {false, true}) {
+    SCOPED_TRACE(Wide);
+    const auto A = Wide ? Arch::X64 : Arch::X86;
+    // regparm: set up all three register arguments between the pushes.
     std::vector<uint8_t> Code;
     if (Wide)
       Code = {0x31, 0xff, 0xbe, 0,  0, 0, 0, 0x31, 0xd2, 0xb9, 1, 0, 0,
               0,    0x41, 0xb8, 17, 0, 0, 0, 0xe8, 1,    0,    0, 0, 0xc3};
-    else
-      Code = {0x31, 0xc0, 0xba, 0,    0, 0, 0, 0x31, 0xc9, 0x68, 0, 0,   0,
-              0,    0x6a, 1,    0xe8, 4, 0, 0, 0,    0x83, 0xc4, 8, 0xc3};
-    if (!Wide)
-      llvm::support::endian::write32le(Code.data() + 10, SiteData);
+    else {
+      Code = {0x68, 0, 0, 0,    0,    0x31, 0xc0, 0xba, 0,
+              0,    0, 0, 0x31, 0xc9, 0x6a, 1,    0xe8, 4,
+              0,    0, 0, 0x83, 0xc4, 8,    0xc3};
+      llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    }
     const auto Target = Entry + Code.size();
-    llvm::support::endian::write32le(Code.data() + 3, Target + 1);
+    llvm::support::endian::write32le(Code.data() + (Wide ? 3 : 8), Target + 1);
     Code.insert(Code.end(), {0xc3, 0xc3});
     auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
     I.LoadsAtLinkAddress = true;
