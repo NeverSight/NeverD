@@ -1,4 +1,4 @@
-"""Single-function checks against both the compiled source and an independent answer.
+"""Scalar checks against compiled source and, where exact, an independent answer.
 
 Use only the static, freestanding images built for this suite. A floating input
 is passed as bits to the rewrite; the source uses its target's register ABI.
@@ -24,17 +24,21 @@ MIN = -(1 << 63)
 MAX = (1 << 63) - 1
 COMMON_MATH = ("remquo", "ceil", "round", "rint")
 MATH = (*COMMON_MATH, "fdim", "fmax")
+MIXED = ("sqlite3RealToI64", "sqlite3IntFloatCompare")
+LOGS = ("log1p", "log10")
+KERNELS = ("__sin", "__cos", "__tan", *LOGS)
 SECTIONS = ("-ffunction-sections", "-fdata-sections", "-std=gnu11")
 
 
-def fixtures(tools, sqlite, libc, root):
+def fixtures(tools, sqlite, libc, root, *, kernels=False):
     """Compile each library once per target and link only the entry under test."""
     require(
         sha256(sqlite.read_bytes()).hexdigest()
         == "0c657666d819f261cc4007526ad57e1669de9949df7a8ea847aa284a2bf0ee52",
         "Use sqlite3.c from NeverD's pinned project database dependency.",
     )
-    for arch in ("x86_64", "aarch64", "riscv64"):
+    targets = ("x86_64", "aarch64") if kernels else ("x86_64", "aarch64", "riscv64")
+    for arch in targets:
         headers = [
             "-isystem" + str(libc / "include" / target)
             for target in (arch + "-linux-musl", "generic-musl")
@@ -67,7 +71,12 @@ def fixtures(tools, sqlite, libc, root):
             root,
             timeout=600,
         )
-        for name in ("sqlite3MulInt64", "sqlite3GetVarint", "sqlite3GetVarint32"):
+        sql = (
+            MIXED
+            if kernels
+            else ("sqlite3MulInt64", "sqlite3GetVarint", "sqlite3GetVarint32")
+        )
+        for name in sql:
             if name == "sqlite3MulInt64" and arch == "x86_64":
                 continue
             machine.command(
@@ -95,8 +104,14 @@ def fixtures(tools, sqlite, libc, root):
             )
         ]
         math_names = {"x86_64": MATH, "aarch64": COMMON_MATH, "riscv64": ()}
-        for name in (*math_names[arch], "memccpy"):
-            path = musl / "src" / ("math" if name in MATH else "string") / (name + ".c")
+        names = KERNELS if kernels else (*math_names[arch], "memccpy")
+        for name in names:
+            path = (
+                musl
+                / "src"
+                / ("string" if name == "memccpy" else "math")
+                / (name + ".c")
+            )
             yield arch, name, path, machine.build(
                 tools,
                 path,
@@ -107,7 +122,8 @@ def fixtures(tools, sqlite, libc, root):
                 compile_flags=[*SECTIONS, *includes, *headers],
                 link_flags=("--gc-sections",),
             )
-    yield dispatch_fixture(tools, root)
+    if not kernels:
+        yield dispatch_fixture(tools, root)
 
 
 def dispatch_fixture(tools, root):
@@ -217,6 +233,74 @@ def varint(value):
     )
 
 
+def kernel(name, i, rng):
+    # Integer to binary64 comparisons and conversion results use *different*
+    # ABI register banks for arguments and results. Python compares a double
+    # with an integer without first rounding the integer to a double.
+    if name in MIXED:
+        edges = (
+            MIN,
+            MAX,
+            0,
+            1,
+            -1,
+            1 << 53,
+            (1 << 53) + 1,
+            (1 << 53) - 1,
+        )
+        value = edges[i % len(edges)] if i < 32 else rng.randint(MIN, MAX)
+        x = float(value)
+        if i % 4 == 1:
+            x = math.nextafter(x, math.inf)
+        elif i % 4 == 2:
+            x = math.nextafter(x, -math.inf)
+        elif i % 4 == 3:
+            x = rng.uniform(-1024, 1024)
+        if name == "sqlite3RealToI64":
+            return [], [bits(x)], min(MAX, max(MIN, int(x))) & MASK, 64
+        result = (value > x) - (value < x)
+        return [value & MASK], [bits(x)], result & 0xFFFFFFFF, 32
+
+    # The kernels implement a target-specific approximation, not the
+    # host libm. Compare every output bit to the original machine below.
+    if name in LOGS:
+        edges = (
+            (1.0, 2.0, 10.0, 0.125, 2.0**-1074, 2.0**-1022)
+            if name == "log10"
+            else (0.0, -0.0, math.nextafter(-1.0, 0.0), 2.0**-60, -0.375)
+        )
+        if i < len(edges):
+            return [], [bits(edges[i])], None, 64
+        # Exceptional returns may forward the untouched FP argument. Pass
+        # raw bits so the host cannot normalize a NaN payload or its sign.
+        special = (
+            bits(math.inf),
+            0x7FF8000000000000,
+            0x7FF8000000001234,
+            0xFFF8000000000001,
+        )
+        if i - len(edges) < len(special):
+            return [], [special[i - len(edges)]], None, 64
+        x = (
+            math.ldexp(rng.uniform(0.5, 1), rng.randint(-1021, 1023))
+            if name == "log10"
+            else rng.uniform(-0.99, 10.0)
+        )
+        return [], [bits(x)], None, 64
+
+    # Reduced angles only. Preserve both the large and small components
+    # and the integer selector, including the reciprocal branch of __tan.
+    edges = (-0.75, -0.25, 0.25, 0.75, 0.0, -0.0)
+    x = edges[i] if i < len(edges) else rng.uniform(-0.78, 0.78)
+    tail = math.ulp(x) * 0.25 if i % 3 else 0.0
+    args = {
+        "__sin": [int(tail != 0)],
+        "__cos": [],
+        "__tan": [int(x != 0 and i % 2)],
+    }[name]
+    return args, [bits(x), bits(tail)], None, 64
+
+
 def states(name, seed):
     rng = random.Random(seed)
     for i in range(TRIALS):
@@ -224,7 +308,9 @@ def states(name, seed):
         before = bytes(page)
         doubles = []
         width = 64
-        if name in MATH:
+        if name in KERNELS or name in MIXED:
+            args, doubles, result, width = kernel(name, i, rng)
+        elif name in MATH:
             args, doubles, result = floating(name, i, rng, page)
         elif name == "jt_large_a64":
             x = i - 2 if i < 24 else rng.randrange(-(1 << 31), 1 << 31)
@@ -346,7 +432,7 @@ def compare(tools, image, source, arch, expected, seed):
     with tempfile.TemporaryDirectory(prefix="nd-scalar-") as tmp:
         binary = machine.build(
             tools,
-            source + adapter(pc, original.abi, name in MATH),
+            source + adapter(pc, original.abi, name in MATH + KERNELS + MIXED),
             Path(tmp),
             arch,
             "nd_entry",
@@ -368,11 +454,15 @@ def compare(tools, image, source, arch, expected, seed):
         label = f"{arch} {name} trial={i} seed={seed} args={args} fp={list(map(hex, floats))}"
         try:
             orig, before = original.run(pc, args, data, doubles=floats)
+            if name in MIXED:
+                orig = original.cpu.reg_read(original.abi.result)
             passed = (args + [0, 0])[:2] + floats if floats else args
             actual, after = rewritten.run(entry, passed, data)
         except Rejected as exc:
             raise Rejected(f"{label}: {exc}") from None
         mask = (1 << width) - 1
+        if name in KERNELS:
+            answer = orig & mask
         require(
             orig & mask == answer and before == page,
             label + ": original disagrees with source oracle.",

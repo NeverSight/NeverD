@@ -29,7 +29,7 @@ POST = {"word-copies": ("stocktake",), "call-slots": ("renewal",)}
 EXPERTS = {"word-copies": "typed-copies", "call-slots": "call-layout"}
 TASK = """Repair real NeverD fast_text_check.py Python logic. Only solve the Item below. The first counterexample comes from the frozen checker. Use write_candidate with content equal to a JSON object encoded as a string: {"source":"def ...\\n    ..."} containing one COMPLETE replacement Python function. No markdown, configuration edits, special-cased fixtures, imports or other functions at top level. Preserve the exact signature, use pure string logic and re (preloaded); no regex lookaround or I/O. Finish after staging. On rejection improve your previous candidate; stdout can still show the ORIGINAL seed function.
 Item word-copies: fix word_copies(body, pointers, words). body is C text, pointers and words are sets of names. Convert a direct assignment of a named pointer into an integer word with an explicit full-width cast. This includes word-sized declaration initializers. Require positive type evidence from words or the actual declaration, not another scope. Never guess type from a variable name. For an explicit 8/16/32-bit signed or unsigned integer cast of a known bare pointer, insert (uintptr_t) before the name. Do not change indexing, postfix operations, strings or comments. Preserve every other token and all spacing and line endings.
-Item call-slots: fix place_arguments. CALLN_(addr,...) and CALLP_((fn),...) initialize a C uint64_t[16]. Preserve complete bit patterns of pointers and integers, ABI positions, designators, all expressions, nested calls and empty calls. Only integer conversions/grouping of argument values may change. Preloaded match_paren(text,k) and split_arguments(text) work on nested expressions. machine has arguments, result_address, stack, bits and word."""
+Item call-slots: fix place_arguments. CALLN_(addr,...) and CALLP_((fn),...) initialize a C uint64_t[16]. Preserve complete bit patterns of pointers and integers, ABI positions, designators, all expressions, nested calls and empty calls. Only integer conversions/grouping of argument values may change. Use the preloaded helpers listed by read_candidate for nested expressions. machine has arguments, result_address, stack, bits and word."""
 # The manifest pins the three entry scripts. Bind their local dependencies too.
 GUARD = """import hashlib, sys
 from pathlib import Path
@@ -134,7 +134,11 @@ def make_batch(project, filename, suites, tools, script, nonce):
         )
         items.append(
             dict(
-                id=item, input=relative.as_posix(), expert=EXPERTS[item], checks=checks
+                id=item,
+                input=relative.as_posix(),
+                expert=EXPERTS[item],
+                checks=checks,
+                proposal_guide=script.guide(item),
             )
         )
         print(filename, item, len(images), "ELFs;", checks, flush=True)
@@ -172,13 +176,15 @@ def make_records(project, tools, script, nonce):
     )
 
 
-def make_scalars(project, tools, script, nonce, sqlite, libc):
-    relative = Path("inputs/scalars")
+def make_scalars(project, tools, script, nonce, sqlite, libc, *, kernels=False):
+    relative = Path("inputs/kernels" if kernels else "inputs/scalars")
     directory = project / relative
     directory.mkdir(parents=True)
     images = []
     with tempfile.TemporaryDirectory(prefix="nd-scalars-") as tmp:
-        paths = scalars.fixtures(tools, sqlite.resolve(), libc.resolve(), Path(tmp))
+        paths = scalars.fixtures(
+            tools, sqlite.resolve(), libc.resolve(), Path(tmp), kernels=kernels
+        )
         for arch, name, src, elf in paths:
             tag = name + "-" + arch
             images.append(
@@ -193,19 +199,28 @@ def make_scalars(project, tools, script, nonce, sqlite, libc):
                     k.digest(src.read_bytes()),
                 )
             )
-    n = len(images)
+            if kernels and name in scalars.LOGS:
+                images[-1]["replay_only"] = True
+
+    def counts(n):
+        return dict(types=n, listings=2 * n, functions=n, machine=n * scalars.TRIALS)
+
+    extra = sum(bool(d.get("replay_only")) for d in images)
     make_fixture_batch(
         project,
         relative,
         script,
         images,
-        dict(types=n, listings=2 * n, functions=n, machine=n * scalars.TRIALS),
+        counts(len(images) - extra),
         "Keep explicit narrowing of a pointer through uintptr_t. A wrong or "
         "missing native result needs a rebuilt producer, not a scripted result.",
+        replay_checks=counts(extra) if extra else None,
     )
 
 
-def make_fixture_batch(project, relative, script, images, checks, prompt):
+def make_fixture_batch(
+    project, relative, script, images, checks, prompt, *, replay_checks=None
+):
     item = "word-copies"
     filename = relative.name + ".json"
     k.save(
@@ -217,10 +232,20 @@ def make_fixture_batch(project, relative, script, images, checks, prompt):
             initial=script.code[k.ITEMS[item]],
         ),
     )
+    row = dict(
+        id=item,
+        input=relative.as_posix(),
+        expert=EXPERTS[item],
+        checks=checks,
+        proposal_guide=script.guide(item),
+    )
+    if replay_checks:
+        row["replay_checks"] = replay_checks
+        print(filename, "additional replay:", replay_checks, flush=True)
     manifest(
         project,
         filename,
-        [dict(id=item, input=relative.as_posix(), expert=EXPERTS[item], checks=checks)],
+        [row],
         TASK + "\n" + prompt,
     )
     print(filename, item, len(images), "ELFs;", checks, flush=True)
@@ -291,6 +316,13 @@ def main():
         help="Check real arithmetic, floating returns, dispatch and pointer conversions.",
     )
     modes.add_argument(
+        "--kernels",
+        nargs=2,
+        type=Path,
+        metavar=("SQLITE_C", "ZIG_LIBC"),
+        help="Check mixed numeric ABIs and run additional log kernels on full replay.",
+    )
+    modes.add_argument(
         "--records",
         action="store_true",
         help="Gate the real struct-return and list traversal fixture only.",
@@ -314,6 +346,9 @@ def main():
     install(project, tools)
     if args.scalars:
         make_scalars(project, tools, script, args.nonce, *args.scalars)
+        return
+    if args.kernels:
+        make_scalars(project, tools, script, args.nonce, *args.kernels, kernels=True)
         return
     if args.records:
         make_records(project, tools, script, args.nonce)

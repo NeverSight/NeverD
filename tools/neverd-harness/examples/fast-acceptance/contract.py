@@ -12,6 +12,7 @@ from machine import Rejected, require
 
 ITEMS = {"call-slots": "place_arguments", "word-copies": "word_copies"}
 SCRIPT = "fast_text_check.py"
+MAX_SOURCE = 9000
 ROOT = Path(__file__).resolve().parent
 
 
@@ -40,7 +41,7 @@ def function(text, name):
 def validate(src, base):
     """Limit edits to one pure def. The interpreter below is the isolation boundary."""
     require(
-        isinstance(src, str) and 0 < len(src) <= 9000,
+        isinstance(src, str) and 0 < len(src) <= MAX_SOURCE,
         "Supply a single short Python def.",
     )
     src = src.strip()
@@ -106,9 +107,11 @@ class Script:
 
     def __init__(self, reference, candidate):
         self.reference = reference
-        self.helpers = "\n\n".join(
-            function(reference, name) for name in ("match_paren", "split_arguments")
-        )
+        self.helpers = {
+            "place_arguments": [
+                function(reference, name) for name in ("match_paren", "split_arguments")
+            ]
+        }
         self.base = {name: function(reference, name) for name in ITEMS.values()}
         self.code = {
             name: validate(function(candidate, name), base)
@@ -122,6 +125,21 @@ class Script:
             [p.name for p in folder.iterdir()] == [SCRIPT], "Unexpected toolchain file."
         )
         return cls((ROOT / SCRIPT).read_text(), (folder / SCRIPT).read_text())
+
+    def guide(self, item):
+        """Describe only the approved signature and helpers loaded into this guest."""
+
+        def signature(source):
+            node = ast.parse(source).body[0]
+            return f"def {node.name}({ast.unparse(node.args)}):"
+
+        name = ITEMS[item]
+        return dict(
+            signature=signature(self.base[name]),
+            helpers=[signature(src) for src in self.helpers.get(name, ())],
+            max_characters=MAX_SOURCE,
+            proposal={"source": "One complete Python def returning a string."},
+        )
 
     def change(self, item, proposal):
         require(
@@ -186,7 +204,7 @@ EXPRESSIONS = {
 
 def evaluate(guest, script, name, rows):
     """Monty receives the function and plain values; no paths, tools or environment."""
-    helpers = script.helpers if name == "place_arguments" else ""
+    helpers = "\n\n".join(script.helpers.get(name, ()))
     payload = repr(json.dumps(rows, ensure_ascii=True))
     program = (
         GUEST
