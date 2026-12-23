@@ -4844,8 +4844,11 @@ terminal member name and proof that the same object is passed in RDI.
 Two reloads of a stack slot establish identity only across an unchanged
 stack pointer with no intervening store or call. For a guarded network
 dispatch, check the inequality edge and require the BTF prototypes of
-the compared implementation and the destination method to agree. For a
-CPU hotplug callback, the tracepoint key identifies the union arm and
+the compared implementation and the destination method to agree. In a
+complete linked image with known indirect successors, reject a second
+entry anywhere in the blocks traced back to that guard, including inside
+a block. Taking the address of an unrelated continuation does not
+invalidate the guard. For a CPU hotplug callback, the tracepoint key identifies the union arm and
 the trace iterator's callback parameter supplies its prototype. The EFI
 table follows the same symbol and object-size checks as other linked
 tables. None of these contracts replaces the indirect target.

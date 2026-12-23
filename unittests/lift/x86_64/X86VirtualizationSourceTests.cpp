@@ -15905,6 +15905,41 @@ TEST(X86LinuxKernelSource, LinkedBTFChecksTheGuardedDestinationMember) {
       if (K == Match)
         EXPECT_EQ(Site->Args.size(), 3u);
     });
+    if (K != Match)
+      continue;
+
+    // Only the indirect arm depends on the comparison. An extra root
+    // on the direct arm is disjoint, but one inside the comparison or
+    // at the dispatch itself invalidates the proof.
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.SourceProjection = true;
+    Options.OnlyFunctionEntries.insert(I.Entry);
+    auto Result = Pipeline().run(I, Context, Options);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.LowFuncs.size(), 1u);
+    auto &Low = Result.LowFuncs.front();
+    auto Calls = x86LinuxCalls(I);
+    ASSERT_TRUE(Calls && Calls->Callbacks);
+    const auto Block = llvm::find_if(Low.Blocks, [](const LowBlock &B) {
+      return B.StartAddr == Entry + 18;
+    });
+    ASSERT_NE(Block, Low.Blocks.end());
+    ASSERT_FALSE(Block->Ops.empty());
+    ASSERT_EQ(Block->Ops.front().Opcode, NdOp::INDIR_CALL);
+    for (auto *Roots :
+         {&Low.ModuleAnalysisRoots, &Low.OrdinaryModuleAnalysisRoots})
+      for (va_t Offset : {12u, 4u, 18u}) {
+        SCOPED_TRACE(Offset);
+        Roots->insert(Entry + Offset);
+        size_t Work = limits::ir::kConstantRegisterCallOperations;
+        X86LinuxCalls::UnchangedGPRs Passes;
+        auto ABI = Calls->callback(I, Low, *Block, 0,
+                                   Block->Ops.front().Inputs[0], Work, Passes);
+        EXPECT_EQ(ABI.has_value(), Offset == 12);
+        Roots->erase(Entry + Offset);
+      }
   }
 }
 
