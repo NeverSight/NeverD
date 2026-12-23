@@ -15,9 +15,7 @@
 #include "neverd/lift/AVR/AVRRegisters.h"
 
 #include <algorithm>
-#include <map>
 #include <optional>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -185,22 +183,8 @@ bool foldAVRStackAddress(MedOp &Op, Lookup Def) {
   return false;
 }
 
-void foldAVRIndexedDataAddresses(MedFunc &Func, Arch TheArch, int &NextVarId) {
-  using Key = std::tuple<int, int, int>;
-  const auto KeyOf = [](const MedVar &V) -> Key {
-    return {static_cast<int>(V.Kind), V.Id, V.SSAVer};
-  };
-  std::map<Key, const MedOp *> Defs;
-  for (const MedBlock &Block : Func.Blocks)
-    for (const MedOp &Op : Block.Ops)
-      if (!Op.Output.isConst() && Op.Output.Size)
-        Defs[KeyOf(Op.Output)] = &Op;
-  const auto Def = [&](const MedVar &V) -> const MedOp * {
-    if (V.isConst())
-      return nullptr;
-    const auto At = Defs.find(KeyOf(V));
-    return At == Defs.end() ? nullptr : At->second;
-  };
+void foldAVRIndexedDataAddresses(MedFunc &Func, Arch TheArch, int &NextVarId,
+                                 Lookup Def) {
   struct Rewrite {
     size_t Block;
     size_t Op;

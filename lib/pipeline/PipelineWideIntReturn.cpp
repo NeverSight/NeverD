@@ -465,7 +465,8 @@ std::optional<va_t> resolveCallTargetVA(const MedFunc &MF,
 void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
                          MedStackProjection StackProjection) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
-  if (TRI.integerReturnWordBytes() == 4 && TRI.IntReturnReg2 != 0) {
+  if ((TRI.integerReturnWordBytes() == 4 || isAVR(Img.Arch)) &&
+      TRI.IntReturnReg2 != 0) {
     const auto LinuxCalls =
         Img.Arch == Arch::X86 ? x86LinuxCalls(Img) : nullptr;
     ARMStubObservations Stubs;
@@ -475,7 +476,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       for (const auto &Blk : MF.Blocks)
         for (const auto &Op : Blk.Ops) {
           if (Op.Output.Kind != MedVar::Temp ||
-              Op.Output.Size != 2 * TRI.PointerSize)
+              Op.Output.Size != 2 * TRI.integerReturnWordBytes())
             continue;
           if (Op.Opcode == NdOp::CALL && Op.NumInputs >= 1 &&
               Op.Inputs[0].isConst())
@@ -573,7 +574,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
           for (const auto &Op : Blk.Ops) {
             if (Op.Opcode != NdOp::INDIR_CALL ||
                 Op.Output.Kind != MedVar::Temp ||
-                Op.Output.Size != 2 * TRI.PointerSize || Op.NumInputs < 1)
+                Op.Output.Size != 2 * TRI.integerReturnWordBytes() ||
+                Op.NumInputs < 1)
               continue;
             auto Tgt = resolveCallTargetVA(MF, Img, Op.Inputs[0]);
             if (!Tgt)
@@ -817,7 +819,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
       for (const auto &[Index, MF] : llvm::enumerate(Result.MedFuncs)) {
         ByEntry[MF.Entry] = &MF;
         const auto Name = cNameOfSymbol(MF.Name, Img.Format, Img.Arch);
-        if (libc::returnsDoubleWord(Name, TRI.PointerSize)) {
+        if (libc::returnsDoubleWord(Name, TRI.integerReturnWordBytes())) {
           WideRetCallees.insert(MF.Entry);
           if ((isRISCV(Img.Arch) || isPowerPC(Img.Arch) || isSPARC(Img.Arch) ||
                isXtensa(Img.Arch)) &&
@@ -1055,7 +1057,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
     if (!WideRetCallees.empty())
       for (auto &MF : Result.MedFuncs)
         if (WideRetCallees.count(MF.Entry))
-          MF.ReturnType = NdType::makeInt(2 * TRI.PointerSize);
+          MF.ReturnType = NdType::makeInt(2 * TRI.integerReturnWordBytes());
 
     // Conversely, a call whose callee is now known to return i64 but whose
     // high half is consumed only as the *next* call's argument escapes the
@@ -1073,7 +1075,7 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         I64RetCallees.insert(Target);
     for (const auto &MF : Result.MedFuncs)
       if (MF.ReturnType && MF.ReturnType->Kind == NdTypeKind::Int &&
-          MF.ReturnType->Size == 2 * TRI.PointerSize)
+          MF.ReturnType->Size == 2 * TRI.integerReturnWordBytes())
         I64RetCallees.insert(MF.Entry);
     // An imported base PCS double or an Arm runtime helper can feed
     // the next call without an explicit read of either word. Keep local
@@ -1222,7 +1224,8 @@ void modelWideIntReturns(const BinaryImage &Img, PipelineResult &Result,
         Result.MedFuncs[I] = std::move(NewMF);
         inferMedTypes(Result.MedFuncs[I], Img.Arch);
         if (SelfWide)
-          Result.MedFuncs[I].ReturnType = NdType::makeInt(2 * TRI.PointerSize);
+          Result.MedFuncs[I].ReturnType =
+              NdType::makeInt(2 * TRI.integerReturnWordBytes());
         debugVerifyMedFunc(Result.MedFuncs[I], "reconvert(i64 caller)");
       }
 

@@ -2329,6 +2329,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
     Func.IsVariadic = true;
     Func.VariadicFirstRegister = SummaryVariadicFrom;
     Func.VariadicOverflowBase = TRI.integerArgumentLayout(Fmt).EntryStackBase;
+    // An AVR core with a 22-bit program counter pushes a three-byte return
+    // address.
+    if (isAVR(TheArch) && Image && Image->AVR)
+      Func.VariadicOverflowBase +=
+          int64_t(Image->AVR->returnAddressBytes()) - 2;
   }
 
   // Recover stack-passed arguments beyond the parameter registers (where they

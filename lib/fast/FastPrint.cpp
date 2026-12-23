@@ -6601,7 +6601,9 @@ void FunctionPrinter::returnedInteger(Value Returned, uint32_t Block) {
   // more than that value's type says: the heading declares it whole.
   if (T.Bytes < Size && T.Ext == Extension::Sign)
     ReturnedSignBytes = std::max(ReturnedSignBytes, Size);
-  returned(T.Bytes);
+  // A register narrower than C's int, as an AVR pair, gives back no more
+  // than it holds, whatever C widens its text to.
+  returned(std::min<unsigned>(T.Bytes, Size));
 }
 
 void FunctionPrinter::returnTypeName(std::string &To) const {

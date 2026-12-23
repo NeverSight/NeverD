@@ -49,9 +49,11 @@ void LowToMedConverter::modelKnownWideCallReturns(
   const uint64_t LoReg = TRI.IntReturnReg;
   const uint64_t HiReg =
       KernelX64 ? secondIntegerResultRegister(TRI) : TRI.IntReturnReg2;
-  if ((!KernelX64 && TRI.integerReturnWordBytes() != 4) || !HiReg)
+  // A 32-bit target's 64-bit result, or the AVR's 32-bit one in two pairs.
+  if ((!KernelX64 && TRI.integerReturnWordBytes() != 4 && !isAVR(TargetArch)) ||
+      !HiReg)
     return;
-  const uint16_t Half = static_cast<uint16_t>(TRI.PointerSize);
+  const uint16_t Half = static_cast<uint16_t>(TRI.integerReturnWordBytes());
 
   // The high return register's pre-SSA variable id, shared with every other
   // EDX/R1 access so buildSsa links the call's high half into the same SSA web
@@ -140,7 +142,7 @@ std::set<va_t> integerHighWordReads(const LowFunc &F,
     for (const LowOp &Op : Block.Ops)
       for (uint8_t I = 0; I < Op.NumInputs; ++I)
         if (Op.Inputs[I].isReg() &&
-            Op.Inputs[I].Offset < High + TRI.PointerSize &&
+            Op.Inputs[I].Offset < High + TRI.integerReturnWordBytes() &&
             High < Op.Inputs[I].Offset + Op.Inputs[I].Size)
           Reads.insert(Op.Addr);
   return Reads;
@@ -223,15 +225,17 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
                             const LowFunc *SourceLow) {
   const auto &TRI = getTargetRegInfo(TheArch);
   // Only 32-bit targets that return a 64-bit integer in a register pair (i386
-  // EDX:EAX, ARM32 R1:R0).  The lifter did not model a call as defining the
-  // high-half register (IntReturnReg2), so a post-call read of the high half
-  // resolves to the pre-call (clobbered) value and the result's upper 32 bits
-  // are lost.  Mirrors modelCallFPReturn for the integer register pair.
-  if (TRI.integerReturnWordBytes() != 4 || TRI.IntReturnReg2 == 0)
+  // EDX:EAX, ARM32 R1:R0), and the AVR, which returns a 32-bit one in two
+  // register pairs (r25:r24 above r23:r22).  The lifter did not model a call as
+  // defining the high-half register (IntReturnReg2), so a post-call read of the
+  // high half resolves to the pre-call (clobbered) value and the result's upper
+  // 32 bits are lost.  Mirrors modelCallFPReturn for the integer register pair.
+  if ((TRI.integerReturnWordBytes() != 4 && !isAVR(TheArch)) ||
+      TRI.IntReturnReg2 == 0)
     return;
   const uint64_t LoReg = TRI.IntReturnReg;
   const uint64_t HiReg = TRI.IntReturnReg2;
-  const uint16_t Half = TRI.PointerSize;
+  const uint16_t Half = TRI.integerReturnWordBytes();
 
   // A direct call to a callee proven to return i64 is remodeled
   // unconditionally: its high half may be consumed purely as the next call's
@@ -404,7 +408,7 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
           Func.RegistrationStates->Display->NoValueCalls.count(Op.Addr))
         continue;
       if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != LoReg ||
-          (TheArch == Arch::X86 &&
+          ((TheArch == Arch::X86 || isAVR(TheArch)) &&
            callPreservesRegisterBytes(TheArch, Op.CallPreservedGPRs, HiReg,
                                       Half)))
         continue;
@@ -457,7 +461,9 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
         if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == HiReg)
           RedefHi = true;
       }
-      const bool StraightLine = ReadLo && ReadHi;
+      // The AVR's second carrier holds a wide result's low word, all that a
+      // caller that narrows the result reads; a call clobbers it otherwise.
+      const bool StraightLine = ReadHi && (ReadLo || isAVR(TheArch));
       bool JoinedPair = false;
       if (SavedLow && !ForceI64Callees && !Continuation && !ReadHi &&
           !RedefHi && Op.Opcode == NdOp::CALL && !Op.SourceCallHint &&

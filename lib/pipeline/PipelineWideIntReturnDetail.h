@@ -21,6 +21,10 @@ struct MedFunc;
 struct MedOp;
 struct TargetRegInfo;
 
+/// The bytes of each word of a register-pair result: a pointer's, but on the
+/// AVR, whose register pairs are narrower than its addresses, a pair's.
+unsigned pairResultWordBytes(const TargetRegInfo &TRI);
+
 /// Every return must carry a computed high word, forward a known tail
 /// call, or preserve both words of a call authenticated by ForwardsPair.
 /// A declared pair can also return its two intact argument words.

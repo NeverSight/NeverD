@@ -33,8 +33,11 @@ bool foldAVRStackAddress(MedOp &Op,
 /// Rewrite each image address 0x800000 + k + zext(x + c) in \p Func, of an
 /// index x whose largest value moved by the constant c stays below 0x10000,
 /// as (0x800000 + k + c) + zext(x), a new value numbered from \p NextVarId;
-/// x - c moves by the 16-bit negation of c.
-void foldAVRIndexedDataAddresses(MedFunc &Func, Arch TheArch, int &NextVarId);
+/// x - c moves by the 16-bit negation of c. \p Def gives the operation that
+/// defines a value, as it was before the first rewrite.
+void foldAVRIndexedDataAddresses(
+    MedFunc &Func, Arch TheArch, int &NextVarId,
+    llvm::function_ref<const MedOp *(const MedVar &)> Def);
 
 } // namespace neverd
 

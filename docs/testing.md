@@ -16874,7 +16874,10 @@ zero-overhead loops that go back from their last instruction, words passed
 on the stack under either ABI, a barrier kept, special and user registers
 read and written by number, a compare-and-swap with `SCOMPARE1`, floating
 arithmetic, comparisons and conversions, and a float read of a call's
-integer result as its bits.
+integer result as its bits. `FastAVRTests.cpp` covers an image of AVR code:
+a register pair's addition done a byte at a time read as one 16-bit
+addition, a comparison against `r1`, zero where a function starts, and a
+pair's two loads read as one.
 `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store
@@ -16991,7 +16994,7 @@ calls with one, and where it uses the MMX registers.
 
 ```sh
 cmake --build build-release --target NeverDFastDecompileTests
-ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
+ctest --test-dir build-release -R '^Fast(Decompile|AArch64|ARM|AVR|Float|MIPS|PowerPC|RISCV|SPARC|X86|X86Windows|Xtensa)\.' --output-on-failure
 ```
 
 Change these tests with `lib/fast`. A change to a shared lifter, to

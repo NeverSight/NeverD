@@ -674,8 +674,10 @@ void MedToHighConverter::lowerReturn(HighFunc &Func, const MedBlock &CurBlock,
       ProvenPair ? secondIntegerResultRegister(TRI) : TRI.IntReturnReg2;
   if (Func.ReturnType && Func.ReturnType->Kind == NdTypeKind::Int &&
       Func.ReturnType->Size == 2 * WordBytes &&
-      (WordBytes == 4 || isMIPS(TargetArch) || ProvenPair) && HighRegister &&
-      RetVal && RetVal->Type && RetVal->Type->Size == WordBytes) {
+      (WordBytes == 4 || isMIPS(TargetArch) || isAVR(TargetArch) ||
+       ProvenPair) &&
+      HighRegister && RetVal && RetVal->Type &&
+      RetVal->Type->Size == WordBytes) {
     // A call after the high register's last write leaves what its callee
     // put there, which this function computed none of.
     ExprPtr High;

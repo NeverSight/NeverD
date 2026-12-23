@@ -4365,6 +4365,12 @@ MedFunc LowToMedConverter::convertFunction(
       debugVerifyMedFunc(Func, "AVR folds before ABI recovery");
     }
     detectCc(Func, TheArch, Fmt, BoundEntry);
+    // An interrupt handler takes no arguments: what it reads of the
+    // registers is the state of the code it interrupts, which it keeps.
+    if (Func.PreservesAllRegisters) {
+      Func.Params.clear();
+      Func.TypedParams.clear();
+    }
     completeX86RegistrationEntryParameters(Func);
     debugVerifyMedFunc(Func, "detectCc");
 

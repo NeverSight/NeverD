@@ -1025,6 +1025,9 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         break;
       }
     }
+    if (Registers.FuseRuns &&
+        !Registers.FuseRuns(Function, Graph, Image, Function.Refusal))
+      break;
     if (!Evaluator.evaluate(Function, Graph, &Facts, Body, Function.Refusal,
                             Use == Purpose::Listing)) {
       FailedReturn = Evaluator.returnStackFailure();

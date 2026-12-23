@@ -673,6 +673,30 @@ void WalkOperations::append(ExploredInstruction &Insn,
     Stored.emplace_back(Op, extraInputs(Op));
 }
 
+bool WalkOperations::fuse(llvm::MutableArrayRef<ExploredInstruction> Run,
+                          llvm::ArrayRef<LowOp> Ops) {
+  if (Run.empty())
+    return false;
+  const ExploredInstruction &Head = Run.front();
+  size_t Room = 0;
+  for (const ExploredInstruction &Insn : Run) {
+    if (Insn.Template || Insn.Chunk != Head.Chunk ||
+        Insn.First != Head.First + Room)
+      return false;
+    Room += Insn.Count;
+  }
+  if (Ops.size() > Room || Head.Chunk >= Chunks.size() ||
+      Head.First + Room > Chunks[Head.Chunk].Ops.size())
+    return false;
+  std::vector<WalkOp> &Stored = Chunks[Head.Chunk].Ops;
+  for (size_t K = 0; K < Ops.size(); ++K)
+    Stored[Head.First + K] = WalkOp(Ops[K], extraInputs(Ops[K]));
+  Run.front().Count = static_cast<uint32_t>(Ops.size());
+  for (ExploredInstruction &Insn : Run.drop_front())
+    Insn.Count = 0;
+  return true;
+}
+
 void WalkOperations::appendTemplate(ExploredInstruction &Insn,
                                     llvm::ArrayRef<WalkOp> Ops) {
   Insn.Count = static_cast<uint32_t>(Ops.size());

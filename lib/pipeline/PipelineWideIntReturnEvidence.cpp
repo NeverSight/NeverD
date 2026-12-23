@@ -27,6 +27,21 @@
 #include <vector>
 
 namespace neverd {
+
+unsigned pairResultWordBytes(const TargetRegInfo &TRI) {
+  return isAVR(TRI.TheArch) ? TRI.integerReturnWordBytes() : TRI.PointerSize;
+}
+
+namespace {
+
+/// The byte offset, in a pair result, of the word the second carrier holds:
+/// the high word's, but on the AVR, whose first carrier holds the high word,
+/// the low word's.
+unsigned secondWordOffset(const TargetRegInfo &TRI) {
+  return isAVR(TRI.TheArch) ? TRI.integerReturnWordOffset(1) : TRI.PointerSize;
+}
+
+} // namespace
 namespace {
 
 using ValueKey = std::tuple<MedVar::VarKind, int, int>;
@@ -49,7 +64,8 @@ class PairReturnEvidence {
   std::map<ValueKey, std::pair<const PhiNode *, int>> Phis;
 
   bool isIncomingWord(const MedVar &V, uint64_t Reg) const {
-    if (V.Kind != MedVar::Reg || V.RegOff != Reg || V.Size != TRI.PointerSize)
+    if (V.Kind != MedVar::Reg || V.RegOff != Reg ||
+        V.Size != pairResultWordBytes(TRI))
       return false;
     const auto It = Definitions.find(key(V));
     return It == Definitions.end()
@@ -181,7 +197,7 @@ class PairReturnEvidence {
       return false;
     const auto Word = [&](const MedVar &V, uint64_t Reg) {
       return V.Kind == MedVar::Reg && V.RegOff == Reg &&
-             V.Size == TRI.PointerSize && V.Id >= 0 && V.SSAVer >= 0;
+             V.Size == pairResultWordBytes(TRI) && V.Id >= 0 && V.SSAVer >= 0;
     };
     for (int Direct : Join.Preds) {
       int Restore =
@@ -237,7 +253,7 @@ class PairReturnEvidence {
       for (const PhiNode &P : Blocks.at(BlockId)->Phis)
         if (P.Output.Kind == MedVar::Reg &&
             P.Output.RegOff == TRI.IntReturnReg &&
-            P.Output.Size == TRI.PointerSize && !P.ExceptionalEntry &&
+            P.Output.Size == pairResultWordBytes(TRI) && !P.ExceptionalEntry &&
             (!PairReturn || P.Output == PairReturn->Inputs[0]))
           FirstWord = &P;
     std::vector<std::pair<MedVar, int>> Pending{{Phi.Output, BlockId}};
@@ -246,7 +262,7 @@ class PairReturnEvidence {
     while (!Pending.empty()) {
       const auto [Value, Predecessor] = Pending.back();
       Pending.pop_back();
-      if (Value.Size < TRI.PointerSize)
+      if (Value.Size < pairResultWordBytes(TRI))
         return false;
       if (Value.isConst()) {
         HasDefinition = true;
@@ -349,9 +365,9 @@ public:
         !testsZeroCount(Branch, Next == Taken))
       return false;
     return registerUntouchedFromEntry(Func, Block, TRI.IntReturnReg,
-                                      TRI.PointerSize, TRI.TheArch) &&
+                                      pairResultWordBytes(TRI), TRI.TheArch) &&
            registerUntouchedFromEntry(Func, Block, TRI.IntReturnReg2,
-                                      TRI.PointerSize, TRI.TheArch);
+                                      pairResultWordBytes(TRI), TRI.TheArch);
   }
 
   bool highWordReaches(const MedBlock &ReturnBlock, size_t ReturnIndex,
@@ -388,10 +404,10 @@ public:
           continue;
         const bool HighSlice = Op.Opcode == NdOp::SUBBYTES &&
                                Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
-                               Op.Inputs[1].ConstVal == TRI.PointerSize;
+                               Op.Inputs[1].ConstVal == secondWordOffset(TRI);
         if (Op.Opcode == NdOp::SUBBYTES && !HighSlice)
           continue;
-        if (Op.Output.Size < TRI.PointerSize || isEntryIdentity(Op) ||
+        if (Op.Output.Size < pairResultWordBytes(TRI) || isEntryIdentity(Op) ||
             popsUnwrittenWord(*Block, I) ||
             (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
              Op.Inputs[0].Kind == MedVar::Unspecified))
@@ -419,7 +435,7 @@ public:
           PairIntact = false;
         if (Phi.Output.Kind == MedVar::Reg &&
             Phi.Output.RegOff == TRI.IntReturnReg2 &&
-            Phi.Output.Size >= TRI.PointerSize) {
+            Phi.Output.Size >= pairResultWordBytes(TRI)) {
           const auto &Return = ReturnBlock.Ops[ReturnIndex];
           const bool Incoming =
               DeclaredPair && TRI.TheArch == Arch::X86 && Return.NumInputs == 1;
@@ -455,7 +471,7 @@ bool returnsRegisterPairI64(
     llvm::function_ref<bool(const MedOp &)> TailReturnsPair,
     bool ShiftReturnsInputOnZero,
     llvm::function_ref<bool(const MedOp &)> ForwardsPair, bool DeclaredPair) {
-  if (TRI.PointerSize != 4 || !TRI.IntReturnReg2)
+  if ((TRI.PointerSize != 4 && !isAVR(TRI.TheArch)) || !TRI.IntReturnReg2)
     return false;
   PairReturnEvidence Evidence(Func, TRI, ShiftReturnsInputOnZero);
   bool SawReturn = false;

@@ -1420,6 +1420,10 @@ inferReturnType(const MedFunc &Func, const TargetRegInfo &TRI, Arch TheArch,
                 const std::map<va_t, uint16_t> *CalleeFloatReturns) {
   ReturnViaX87 = false;
   DefinedReturnBytes = 0;
+  // An interrupt handler gives back nothing: what its return leaves in a
+  // register is what it restored there for the code it interrupted.
+  if (Func.PreservesAllRegisters)
+    return NdType::makeVoid();
   // Every explicit RETURN already carries the ECX value. Inferring a
   // width from the unmodified data in AX could replace that value with
   // the first parameter, even after constant propagation proved an error.
