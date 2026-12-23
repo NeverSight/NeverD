@@ -118,8 +118,10 @@ Dialog {
             padding: Theme.spaceMedium
             topPadding: Theme.spaceSmall + Theme.spaceTiny
             bottomPadding: Theme.spaceSmall + Theme.spaceTiny
-            glyph: dialog.saving ? "save" : dialog.folders ? "folder" : "open"
-            ink: dialog.saving ? Theme.draftInk : Theme.folderInk
+            // The places list already marks the current folder. Keep the
+            // distinct write cue on Save, without reserving a slot on Open.
+            glyph: dialog.saving ? "save" : ""
+            ink: Theme.chrome("IconFile")
             text: dialog.title
             Grip {
                 objectName: "pickerTitleDrag"
@@ -520,12 +522,22 @@ Dialog {
                             }
                             ActionButton {
                                 id: placeAction
+                                objectName: "pickerPlace:" + glyph
                                 anchors.bottom: parent.bottom
                                 width: parent.width - Theme.spaceSmall
                                 height: Theme.navigationHeight
                                 clipGlyph: Theme.clipsGlyph(this, place.ListView.view)
                                 glyph: place.modelData.project ? "open" : place.modelData.glyph
-                                glyphColor: Theme.isFolderGlyph(glyph) ? Theme.folderRowInk : Theme.secondary
+                                glyphColor: {
+                                    switch (glyph) {
+                                    case "open": return Theme.folderRowInk
+                                    case "home": return Theme.chrome("RowIconNavigation")
+                                    case "documents": return Theme.chrome("RowIconList")
+                                    case "desktop":
+                                    case "downloads": return Theme.chrome("RowIconLibrary")
+                                    default: return Theme.secondary
+                                    }
+                                }
                                 text: place.modelData.title
                                 font.pointSize: Theme.smallPointSize
                                 hint: place.modelData.path
@@ -550,8 +562,8 @@ Dialog {
                         anchors.centerIn: rows
                         width: rows.width
                         visible: rows.count === 0
-                        glyph: directory.loading ? "refresh" : search.length ? "search" : "folder"
-                        ink: search.length || directory.loading ? Theme.secondary : Theme.folderRowInk
+                        glyph: directory.loading ? "refresh" : search.length ? "search" : ""
+                        ink: Theme.secondary
                         text: directory.loading ? qsTr("Loading…")
                               : search.length ? qsTranslate("WorkspaceSettings", "No matches")
                               : qsTr("No items")

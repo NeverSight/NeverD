@@ -5,6 +5,7 @@
 #include "Theme.h"
 
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
 #include <QFileIconProvider>
 #include <QFileInfo>
@@ -13,6 +14,7 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QPixmapCache>
+#include <QStandardPaths>
 #include <QSvgRenderer>
 #include <memory>
 
@@ -137,8 +139,9 @@ public:
   QIcon icon(IconType type) const override {
     switch (type) {
     case Computer:
-    case Desktop:
       return gui::icon(QStringLiteral("computer"));
+    case Desktop:
+      return gui::rowIcon(QStringLiteral("computer"));
     case Drive:
       return gui::icon(QStringLiteral("drive"));
     case Folder:
@@ -154,10 +157,31 @@ public:
   QIcon icon(const QFileInfo &info) const override {
     if (info.isRoot())
       return icon(Drive);
-    if (info.isDir())
-      return icon(Folder);
-    return fileIconForName(info);
+    if (!info.isDir())
+      return fileIconForName(info);
+
+    // Use the system locations, not translated names or a project's own
+    // "Documents" folder. Don't resolve links or probe paths as rows load.
+    const auto path = info.absoluteFilePath();
+    if (path == home_)
+      return gui::rowIcon(QStringLiteral("place_home"));
+    if (path == desktop_)
+      return icon(Desktop);
+    if (path == documents_)
+      return gui::rowIcon(QStringLiteral("place_documents"));
+    if (path == downloads_)
+      return gui::rowIcon(QStringLiteral("place_downloads"));
+    return icon(Folder);
   }
+
+private:
+  const QString home_ = QDir::homePath();
+  const QString desktop_ =
+      QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
+  const QString documents_ =
+      QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+  const QString downloads_ =
+      QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
 };
 } // namespace
 

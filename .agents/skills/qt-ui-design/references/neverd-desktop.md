@@ -732,9 +732,17 @@ looked unfinished to the user once pointed out.
   GB" and "mp3Folder" and elides "10.02 MiB" and "Windows or EFI program". The
   font dialog opens at 600 by 460, where its lists show more than three rows.
   `WorkbenchStyle` applies both as the dialogs show. In the workbench file
-  picker, fit the six tools beside the path together (16 px glyphs, 24 px
-  buttons, 4 px apart). Keep the places pane user-resizable. Check the
-  navigation and view buttons after changing Qt: the row is owned by Qt.
+  picker, fit the six tools beside the path together (14 px glyphs, adjacent
+  28 px targets). Keep the places pane user-resizable. Check the navigation
+  and view buttons after changing Qt: the row is owned by Qt.
+- In both file pickers, the shape identifies a standard place. Home uses
+  `RowIconNavigation`, Desktop and Downloads `RowIconLibrary`, Documents
+  `RowIconList`. Use the system paths, not names: a project's own Downloads
+  is an ordinary folder. Keep the quieter wheat for actual folders. In
+  `lookInCombo` give the closed field to the path; restore the 16 px icons
+  on the popup view, not by changing items in Qt's shared model. Verify
+  both surfaces. The file name is a direct prompt, not a recessed editor;
+  keep the high-contrast focus cue.
 - Return in a dialog presses its default button on every platform, also from
   a check box, a radio button, or a combo box that takes no typing
   (`DialogReturnKey`). Qt's GNOME theme otherwise makes Return toggle the box
@@ -2660,6 +2668,11 @@ the workbench.
   check that the rail cannot take the click. Keep the name and its
   quieter parent separate in the replace question. Cancel it and check the
   original selection. Distinguish an empty folder from no filter matches.
+  In Open and New project, let the browse action own its folder. Don't
+  stamp another on the heading or above empty-list text; reclaim the
+  padding in both directions. Save still marks a write. Keep the side
+  panel's project name aligned with the tab label and give the copy and
+  open actions the same compact strip as the file tools above.
 - In the project tree and editor tabs, Tab must reveal an elided filename
   without opening it. Move the pointer off the controls before testing.
   A short keyboard-focused label needs no popup. Hover still gives the

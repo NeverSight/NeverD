@@ -108,7 +108,7 @@ ScrollList {
         visible: fileList.count === 0
         anchors.centerIn: parent
         width: parent.width
-        glyph: "folder"
+        glyph: ""
         text: qsTranslate("SidePanel", "The project folder has no files yet.\nNotes, scripts and reports appear here.")
     }
 }

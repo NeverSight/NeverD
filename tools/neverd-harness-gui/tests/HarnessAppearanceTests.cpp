@@ -46,6 +46,7 @@
 #include <QUrl>
 #include <QWheelEvent>
 #include <QtTest>
+#include <initializer_list>
 #include <memory>
 
 using namespace neverd::harness;
@@ -4315,25 +4316,28 @@ private:
     QVERIFY(body->hasActiveFocus());
     QCOMPARE(composer->property("text").toString(), "Unsent draft");
 
-    // The four tools are one strip. A small glyph in a row-height square
-    // still spreads them out. Adjacent targets should meet, not overlap.
-    QQuickItem *previousTool = nullptr;
-    for (auto name : {"openCodeEditor", "openSourceControl",
-                      "searchProjectFiles", "refreshProjectFiles"}) {
-      auto *tool = find(name);
-      QVERIFY2(tool, name);
-      auto *content = tool->property("contentItem").value<QQuickItem *>();
-      QVERIFY(content && !content->childItems().isEmpty());
-      QCOMPARE(content->childItems().first()->size(), QSizeF(14, 14));
-      QCOMPARE(tool->width(), 28);
-      QVERIFY(tool->height() >= 32);
-      if (previousTool) {
-        const auto delta = tool->mapToItem(previousTool, QPointF());
-        QCOMPARE(qAbs(delta.x()), tool->width());
-        QCOMPARE(delta.y(), 0);
+    // Keep the two strips compact without shrinking their click targets.
+    const auto checkStrip = [&](std::initializer_list<const char *> names) {
+      QQuickItem *previousTool = nullptr;
+      for (const auto *name : names) {
+        auto *tool = find(name);
+        QVERIFY2(tool, name);
+        auto *content = tool->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && !content->childItems().isEmpty());
+        QCOMPARE(content->childItems().first()->size(), QSizeF(14, 14));
+        QCOMPARE(tool->width(), 28);
+        QVERIFY(tool->height() >= 32);
+        if (previousTool) {
+          const auto delta = tool->mapToItem(previousTool, QPointF());
+          QCOMPARE(qAbs(delta.x()), tool->width());
+          QCOMPARE(delta.y(), 0);
+        }
+        previousTool = tool;
       }
-      previousTool = tool;
-    }
+    };
+    checkStrip({"openCodeEditor", "openSourceControl", "searchProjectFiles",
+                "refreshProjectFiles"});
+    checkStrip({"copyProjectDirectory", "openProjectDirectory"});
 
     // Opening source control with a mouse is not a shortcut.
     auto *git = find("openSourceControl");
@@ -4941,6 +4945,15 @@ private:
         QTest::keyClick(window, Qt::Key_N, Qt::ControlModifier);
         QTRY_VERIFY(find("newProjectName") &&
                     find("newProjectName")->hasActiveFocus());
+        auto *browse = find("browseNewProject");
+        QVERIFY(browse);
+        QCOMPARE(browse->property("glyph").toString(), QStringLiteral("open"));
+        auto *sheet = window->findChild<QObject *>("newProjectDialog");
+        QVERIFY(sheet);
+        auto *heading = sheet->property("header").value<QQuickItem *>();
+        QVERIFY(heading);
+        QVERIFY(heading->property("glyph").toString().isEmpty());
+        QCOMPARE(heading->property("indent").toInt(), 0);
         type("Research notes");
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(find("newProjectFolder") &&
@@ -5986,6 +5999,18 @@ private:
       QSignalSpy accepted(picker, SIGNAL(accepted()));
       QVERIFY(QMetaObject::invokeMethod(picker, "open"));
       QTRY_VERIFY(find("pickerEntry:gamma.txt"));
+      const auto checkHeading = [&](const QString &glyph) {
+        auto *drag = find("pickerTitleDrag");
+        QVERIFY(drag);
+        auto *heading = drag->parentItem();
+        QCOMPARE(heading->property("glyph").toString(), glyph);
+        QCOMPARE(heading->property("indent").toInt() == 0, glyph.isEmpty());
+      };
+      checkHeading({});
+      QTRY_VERIFY(find("pickerPlace:home"));
+      QCOMPARE(
+          find("pickerPlace:home")->property("glyphColor").value<QColor>(),
+          appearance.chromeColor("RowIconNavigation", appearance.themeMode()));
       const auto click = [&](const char *id,
                              Qt::KeyboardModifiers modifiers = {}) {
         auto *item = find(id);
@@ -6166,12 +6191,21 @@ private:
                                             QUrl::fromLocalFile(root.path())));
       QVERIFY(QMetaObject::invokeMethod(picker, "open"));
       QTRY_VERIFY(find("pickerEntry:Tabs"));
+      checkHeading({});
       QVERIFY(!find("pickerEntry:gamma.txt"));
       click("pickerEntry:Tabs");
       click("pickerAccept");
       QTRY_VERIFY(!find("pickerEntries"));
       QCOMPARE(picker->property("selectedFolder").toUrl().toLocalFile(),
                root.filePath("Tabs"));
+      picker = window->findChild<QObject *>("exportSessionDialog");
+      QVERIFY(picker && picker->setProperty("currentFolder",
+                                            QUrl::fromLocalFile(root.path())));
+      QVERIFY(QMetaObject::invokeMethod(picker, "open"));
+      QTRY_VERIFY(find("pickerEntry:Tabs"));
+      checkHeading(QStringLiteral("save"));
+      click("pickerClose");
+      QTRY_VERIFY(!find("pickerEntries"));
 #ifdef Q_OS_MACOS
       // The workbench path resolver accepts the application package itself.
       QVERIFY(root.mkpath("Example.app/Contents/MacOS"));

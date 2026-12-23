@@ -1161,8 +1161,9 @@ ApplicationWindow {
     }
     Sheet {
         id: createDialog
-        glyph: "folder_new"
-        ink: Theme.folderInk
+        objectName: "newProjectDialog"
+        // Browse is the folder action; the title is the form's first label.
+        glyph: ""
         title: qsTr("New project")
         width: Math.min(Math.max(560, Theme.baseMetrics.height * 25), window.width - 48)
         focus: true

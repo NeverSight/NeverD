@@ -243,6 +243,9 @@ NEVERD_ICON("help", Settings, "Codicons: question")
 NEVERD_ICON("about", Settings, "Codicons: info")
 NEVERD_ICON("computer", Settings, "Codicons: vm")
 NEVERD_ICON("drive", Settings, "Codicons: archive")
+NEVERD_ICON("place_home", Navigation, "Codicons: home")
+NEVERD_ICON("place_documents", List, "Codicons: book")
+NEVERD_ICON("place_downloads", Library, "Codicons: desktop-download")
 
 // What a message box's text is, as the style's standard icons show it: the
 // question takes the help icon.
@@ -340,6 +343,7 @@ NEVERD_ICON_TONE("ir_low", Library)
 NEVERD_ICON_TONE("ir_med", List)
 NEVERD_ICON_TONE("ir_high", Transform)
 
+NEVERD_ICON_ROW_TONE("computer", Library)
 NEVERD_ICON_ROW_TONE("output_clear", List)
 NEVERD_ICON_ROW_TONE("segment", Library)
 NEVERD_ICON_ROW_TONE("string_item", Search)
@@ -434,6 +438,8 @@ NEVERD_ICON_SOFT_LINE("palette", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("patch_nop", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("patch_revert", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("pin", "Microsoft's drawing, kept as published")
+NEVERD_ICON_SOFT_LINE("place_documents",
+                      "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("redo", "Microsoft's drawing, kept as published")
 NEVERD_ICON_SOFT_LINE("search_bytes_next",
                       "Microsoft's drawing, kept as published")

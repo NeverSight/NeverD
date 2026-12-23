@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.112"
+  version: "1.113"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Separate list removal from deletion. Keep the confirmation targets still and the recent-files heading readable in narrow windows."
+  changelog: "Distinguish folder actions from captions. Check the path field both closed and expanded, and compare places in both desktop pickers."
 ---
 # Qt UI Design
 
@@ -24,6 +24,11 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Open the same folder in the two file pickers. Can you find Home, Documents
+and Downloads by shape alone? Compare the closed path with the popup,
+then try an empty folder, a filter miss and Save. In a new project, look
+for competing folder marks near Browse. Check the files pane with no files,
+then with a long path; give the path the space between compact actions.
 Compare Quick Start's recent menu and the Harness project menu. Can you
 distinguish removing one list entry from permanently deleting records with
 colour turned off? Toggle the choice without moving the pointer. Check the

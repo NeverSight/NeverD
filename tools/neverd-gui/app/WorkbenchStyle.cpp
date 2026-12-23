@@ -55,6 +55,8 @@ namespace neverd::gui {
 namespace {
 /// The location combo and its navigation and view tools in Qt's file dialog.
 constexpr char FileDialogTools[] = "hboxLayout";
+constexpr char FileDialogLocation[] = "lookInCombo";
+constexpr char FileDialogName[] = "fileNameEdit";
 /// The object name of Qt's file dialog places pane.
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
@@ -476,6 +478,8 @@ DeviceBox fieldFace(const QWidget &field) {
   const bool command =
       field.objectName() == QLatin1String("outputCommand") ||
       field.objectName() == QLatin1String("bookmarkDescription") ||
+      (field.objectName() == QLatin1String(FileDialogName) &&
+       qobject_cast<const QFileDialog *>(field.window())) ||
       field.objectName() == QLatin1String("findInViewText") ||
       (qobject_cast<const QLineEdit *>(&field) &&
        qobject_cast<QInputDialog *>(field.parentWidget()));
@@ -1429,8 +1433,9 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_DirIcon:
   case SP_DirClosedIcon:
   case SP_DirLinkIcon:
-  case SP_DirHomeIcon:
     return rowIcon(QStringLiteral("folder"));
+  case SP_DirHomeIcon:
+    return rowIcon(QStringLiteral("place_home"));
   case SP_DirOpenIcon:
   case SP_DirLinkOpenIcon:
     return rowIcon(QStringLiteral("open"));
@@ -1440,8 +1445,9 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_FileLinkIcon:
     return icon(QStringLiteral("file"));
   case SP_ComputerIcon:
-  case SP_DesktopIcon:
     return icon(QStringLiteral("computer"));
+  case SP_DesktopIcon:
+    return rowIcon(QStringLiteral("computer"));
   case SP_DriveHDIcon:
   case SP_DriveFDIcon:
   case SP_DriveCDIcon:
@@ -1564,6 +1570,15 @@ void WorkbenchStyle::polish(QWidget *widget) {
   // draws them as the style sheet's item rules say, like a menu's.
   if (auto *combo = qobject_cast<QComboBox *>(widget)) {
     combo->setAttribute(Qt::WA_Hover);
+    // Leave the closed location field to the path. Keep icons in the
+    // popup, where they help distinguish locations just as in the sidebar.
+    if (combo->objectName() == QLatin1String(FileDialogLocation) &&
+        qobject_cast<QFileDialog *>(combo->window())) {
+      constexpr int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      combo->setIconSize(QSize(0, 0));
+      combo->view()->setIconSize(QSize(side, side));
+    }
     if (!qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
       combo->setItemDelegate(new QStyledItemDelegate(combo));
   }

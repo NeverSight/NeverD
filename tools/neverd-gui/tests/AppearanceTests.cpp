@@ -90,6 +90,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStandardItemModel>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QStyleHints>
 #include <QStyleOption>
@@ -2212,6 +2213,55 @@ private slots:
     QCOMPARE(standard(QStyle::SP_DirClosedIcon), rowIcon("folder").cacheKey());
     QCOMPARE(standard(QStyle::SP_DirOpenIcon), rowIcon("open").cacheKey());
     QCOMPARE(standard(QStyle::SP_DialogOpenButton), icon("open").cacheKey());
+  }
+
+  void chooserRecognizesPlacesByPathNotName() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const auto *provider = fileIcons();
+    const auto home = rowIcon("place_home");
+    QVERIFY(!home.isNull());
+    QCOMPARE(provider->icon(QFileInfo(QDir::homePath())).cacheKey(),
+             home.cacheKey());
+    QCOMPARE(qApp->style()->standardIcon(QStyle::SP_DirHomeIcon).cacheKey(),
+             home.cacheKey());
+    QStringList seen{QDir::homePath()};
+    for (const auto &[where, glyph] :
+         {std::pair{QStandardPaths::DesktopLocation, "computer"},
+          std::pair{QStandardPaths::DocumentsLocation, "place_documents"},
+          std::pair{QStandardPaths::DownloadLocation, "place_downloads"}}) {
+      const auto path = QStandardPaths::writableLocation(where);
+      if (!seen.contains(path) && QFileInfo(path).isDir()) {
+        QCOMPARE(provider->icon(QFileInfo(path)).cacheKey(),
+                 rowIcon(glyph).cacheKey());
+        seen.append(path);
+      }
+    }
+    // A project can contain a 'Downloads' directory of its own.
+    QVERIFY(QDir(root.path()).mkdir("Downloads"));
+    QCOMPARE(provider->icon(QFileInfo(root.filePath("Downloads"))).cacheKey(),
+             rowIcon("folder").cacheKey());
+  }
+
+  void fileLocationUsesTextOnlyWhenClosed() {
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    QFileDialog dialog(nullptr, QString(), root.path());
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    auto *path = dialog.findChild<QComboBox *>("lookInCombo");
+    QVERIFY(path);
+    dialog.ensurePolished();
+    const int row = path->currentIndex();
+    QVERIFY(row >= 0);
+    QVERIFY(!path->currentText().isEmpty());
+    QVERIFY(!path->itemIcon(row).isNull());
+    const auto label = path->grab().toImage();
+    const auto other = icon("bookmark");
+    path->setItemIcon(row, other);
+    // Rows still own icons. Only the closed field shows just the path.
+    QCOMPARE(path->itemIcon(row).cacheKey(), other.cacheKey());
+    QCOMPARE(path->view()->iconSize(), QSize(16, 16));
+    QCOMPARE(path->grab().toImage(), label);
   }
 
   void fileDetailsKeepNamesReadableAndResizable() {
