@@ -1795,7 +1795,8 @@ void detectIndirectResultParam(MedFunc &Func, const MedBlock &Entry,
 //===----------------------------------------------------------------------===//
 
 void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
-                                 const FixedIntegerCallArguments *BoundEntry) {
+                                 const FixedIntegerCallArguments *BoundEntry,
+                                 const X86LinuxCall *LinuxEntry) {
   const auto &TRI = getTargetRegInfo(TheArch);
   const CallArgumentConvention *Convention =
       callArgumentConvention(TheArch, Fmt);
@@ -1950,17 +1951,12 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   // Only a declaration selected for this definition can replace the
   // platform register order. In particular a store through CX takes
   // AX and CX, not the first four SysV parameters up to CX.
-  bool BoundLinuxEntry = false;
-  if (BoundEntry && LinuxCalls) {
-    const auto It = LinuxCalls->Direct.find(Func.Entry);
-    BoundLinuxEntry =
-        It != LinuxCalls->Direct.end() && BoundEntry == &It->second.Arguments;
-    if (BoundLinuxEntry && It->second.UserStore != X86LinuxCall::Store::None) {
-      Func.IntegerArgumentRegisters.clear();
-      for (const auto &P : BoundEntry->Parameters)
-        Func.IntegerArgumentRegisters.push_back(P.Register);
-      IntegerRegs = Func.IntegerArgumentRegisters;
-    }
+  const bool BoundLinuxEntry = LinuxEntry != nullptr;
+  if (LinuxEntry && LinuxEntry->UserStore != X86LinuxCall::Store::None) {
+    Func.IntegerArgumentRegisters.clear();
+    for (const auto &P : LinuxEntry->Arguments.Parameters)
+      Func.IntegerArgumentRegisters.push_back(P.Register);
+    IntegerRegs = Func.IntegerArgumentRegisters;
   }
   const auto Frame =
       KernelRegparm && !BoundEntry ? inheritedFrameUse(Func) : FrameUse::None;

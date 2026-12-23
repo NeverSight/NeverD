@@ -391,11 +391,15 @@ X86LinuxCall fourRegparmWords() {
   return Call;
 }
 
-X86LinuxCall sixRegparmWords() {
+X86LinuxCall fiveRegparmWords() {
   auto Call = fourRegparmWords();
-  auto &Args = Call.Arguments.Parameters;
-  Args.push_back({SourceABICarrierKind::Stack, 0, 8, 4});
-  Args.push_back({SourceABICarrierKind::Stack, 0, 12, 4});
+  Call.Arguments.Parameters.push_back({SourceABICarrierKind::Stack, 0, 8, 4});
+  return Call;
+}
+
+X86LinuxCall sixRegparmWords() {
+  auto Call = fiveRegparmWords();
+  Call.Arguments.Parameters.push_back({SourceABICarrierKind::Stack, 0, 12, 4});
   return Call;
 }
 
@@ -803,12 +807,20 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
-    // The buffer stays in ECX even if the unselected sysctl wrapper
-    // forwards it without a local use. lenp and ppos are stacked.
-    if (Name == "proc_dointvec_minmax") {
-      auto Call = fourRegparmWords();
-      Call.Arguments.Parameters.push_back(
-          {SourceABICarrierKind::Stack, 0, 8, 4});
+    // The netlink header builders forward portid and seq unchanged
+    // in DX and CX. The three explicit pushes are the suffix, not the
+    // entire signature. Bind the definition even when selected alone.
+    if (!Image.IsRelocatable &&
+        (Name == "genlmsg_put" || Name == "__nlmsg_put")) {
+      auto Call = sixRegparmWords();
+      Call.BindDefinition = true;
+      return Call;
+    }
+    // The buffer stays in ECX even when forwarded without a local use.
+    // Stack words: lenp/ppos for sysctl, length/flags for remote reads.
+    if (Name == "proc_dointvec_minmax" ||
+        (!Image.IsRelocatable && Name == "access_remote_vm")) {
+      auto Call = fiveRegparmWords();
       Call.BindDefinition = true;
       return Call;
     }
@@ -1390,6 +1402,32 @@ struct ParavirtIndex {
                           Unlock ? ABI::SpinUnlock : ABI::VcpuPreempted);
   }
 
+  // An out-of-line PVOP wrapper may consist solely of the typed slot
+  // call and a plain return. A zero-extension of EDI is valid only when
+  // the first parameter is itself a 32-bit value (checked at binding).
+  static void indexWrapper(const BinaryImage &Image, X86LinuxCalls &Calls,
+                           va_t PC, va_t Slot) {
+    constexpr unsigned CallSize = 6;
+    const va_t Return = PC + CallSize;
+    if (!isX86LinuxPlainReturn(Image, Return))
+      return;
+    const auto *S = Image.findSymbolAt(PC);
+    if (!S && PC >= 2) {
+      const auto *Prefix = Image.readVA(PC - 2, 2);
+      if (Prefix && Prefix[0] == 0x89 && Prefix[1] == 0xff)
+        S = Image.findSymbolAt(PC - 2);
+    }
+    if (!S || !S->IsFunc || S->IsBoundaryGuess || S->IsSection ||
+        S->Origin != NameOrigin::Stated || S->Name.empty() ||
+        S->Size != Return - S->Addr +
+                       (*Image.readVA(Return, 1) == 0xc3
+                            ? 1u
+                            : getDirectBranchLength(Image.Arch)) ||
+        !Image.isCodeRange(S->Addr, S->Size))
+      return;
+    Calls.ParavirtWrappers.try_emplace(S->Addr, Slot);
+  }
+
   void publish(const BinaryImage &Image, X86LinuxCalls &Calls) const {
     const auto *Section = Image.getSectionByName(".parainstructions");
     const bool I386 = Image.Arch == Arch::X86;
@@ -1402,7 +1440,8 @@ struct ParavirtIndex {
     const auto *Bytes = Image.readVA(Section->VA, Section->Size);
     if (!Bytes)
       return;
-    if (!Table || Table->Size < Word || Helpers.empty())
+    const bool Wrappers = !I386 && Calls.Callbacks && !Image.IsRelocatable;
+    if (!Table || Table->Size < Word || (Helpers.empty() && !Wrappers))
       return;
     using namespace llvm::support;
     const auto ReadWord = [I386](const uint8_t *P) -> va_t {
@@ -1420,7 +1459,7 @@ struct ParavirtIndex {
       if (!Value || Image.hasBytePatchIn(Slot, Word))
         continue;
       const auto It = Helpers.find(ReadWord(Value));
-      if (It == Helpers.end())
+      if (It == Helpers.end() && !Wrappers)
         continue;
       // asm/paravirt_types.h: the 32-bit callee-save call may
       // clobber EAX and EDX. The wrapper must save ECX.
@@ -1434,6 +1473,10 @@ struct ParavirtIndex {
               Slot ||
           !Image.isCodeRange(PC, 6) || Image.hasBytePatchIn(PC, 6))
         continue;
+      if (It == Helpers.end()) {
+        indexWrapper(Image, Calls, PC, Slot);
+        continue;
+      }
       Calls.ParavirtSites.try_emplace(
           PC, X86LinuxCalls::Paravirt{Slot, It->first, It->second});
     }
@@ -2965,9 +3008,21 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
             !It->second.returnsVoid() ||
             CI.Args.size() != It->second.argumentRegisters(Image.Arch).size())
           continue;
-      } else if (Op.NumInputs != CI.Args.size() + 1 ||
-                 !isX86LinuxBoundVoidHelper(Image, Op))
-        continue;
+      } else {
+        if (Op.NumInputs != CI.Args.size() + 1)
+          continue;
+        if (!isX86LinuxBoundVoidHelper(Image, Op)) {
+          if (Image.Arch != Arch::X64 || Op.SourceCallHint ||
+              !Op.Inputs[0].isConst() || !Image.hasSection(".parainstructions"))
+            continue;
+          if (!Slots)
+            Slots = x86LinuxCalls(Image);
+          auto ABI = Slots->paravirtWrapper(Image, Op.Inputs[0].ConstVal);
+          if (ABI && !ABI->Result && ABI->Arguments == *Op.IntegerCallSignature)
+            CI.SourceCalleeType = x86LinuxVoidType(ABI->Arguments);
+          continue;
+        }
+      }
       if (!CI.IsIndirect && CI.Args.size() == 5)
         bindSmpOperands(Image, Block, Op, &CI);
       const bool Vector = CI.Args.size() == 2 && Image.Arch == Arch::X64 &&
@@ -3703,7 +3758,12 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
           V.isReg() && V.Offset != RAX && V.Offset != RCX && V.Offset != RSI &&
           V.Offset != RDI && isX86RepStateIntrinsic(Id) &&
           x86RepShapeIsValid(Id, x86RepLowShape(Op, Image.Arch));
-      if (!AcrossRep && Id != Intrinsic::X86LinuxWarn &&
+      // A contended spin loop may rejoin the dispatch path. PAUSE
+      // changes neither the receiver nor the loaded method. Keep the
+      // hint and visit every predecessor (including the retry edge).
+      const bool SpinHint =
+          Id == Intrinsic::Pause && Op.NumInputs == 1 && !Op.Output.Size;
+      if (!AcrossRep && !SpinHint && Id != Intrinsic::X86LinuxWarn &&
           !intrinsicWritesOnlyItsOutput(Id) && !onlyChecksForAFault(Id)) {
         const auto Kind = x86SystemStateContract(Id).Kind;
         if ((Kind != X86SystemStateKind::LockedLogic &&
@@ -4243,6 +4303,39 @@ X86LinuxCalls::slotCallback(const BinaryImage &Image, va_t Slot) const {
                                               S.Size, Slot - S.Addr,
                                               Layout.Registers.size()),
                      Layout.Registers);
+}
+
+std::optional<X86LinuxCall>
+X86LinuxCalls::paravirtWrapper(const BinaryImage &Image, va_t Entry) const {
+  const auto It = ParavirtWrappers.find(Entry);
+  if (It == ParavirtWrappers.end())
+    return std::nullopt;
+  auto ABI = slotCallback(Image, It->second);
+  if (!ABI)
+    return std::nullopt;
+  // A constprop clone may not have kept the original ABI. Require an
+  // exact forwarding body and agreement between the definition and
+  // the mutable slot. Local copies of a header helper can share a name.
+  auto Name = helperName(Image, Entry);
+  auto [Parent, Suffix] = Name.rsplit(".constprop.");
+  if (!Suffix.empty() &&
+      Suffix.find_first_not_of("0123456789") == llvm::StringRef::npos)
+    Name = Parent;
+  const auto Decl =
+      types::btfDefinitionCallback(*Callbacks->Types, Name, {},
+                                   getTargetRegInfo(Image.Arch)
+                                       .integerArgumentLayout(Image.abiFormat())
+                                       .Registers.size());
+  const auto &Args = ABI->Arguments.Parameters;
+  if (!Decl || Decl->Widths.size() != Args.size() || Args.empty() ||
+      Decl->ResultBytes != (ABI->Result ? ABI->ResultBytes : 0) ||
+      (*Image.readVA(Entry, 1) == 0x89 && Args.front().Bytes != 4))
+    return std::nullopt;
+  for (auto [Width, Arg] : llvm::zip(Decl->Widths, Args))
+    if (Arg.Kind != SourceABICarrierKind::IntegerRegister || Arg.Bytes != Width)
+      return std::nullopt;
+  ABI->BindDefinition = true;
+  return ABI;
 }
 
 static std::optional<X86LinuxCall>
@@ -5453,9 +5546,95 @@ MedOp *readbackBeforeCall(MedBlock &B, size_t I, const TargetRegInfo &TRI) {
   }
   return nullptr;
 }
+
+// Only the actual predicate of the branch can protect a table record.
+// In particular the unused flag computations from CMP do not count.
+static MedOp *branchCompare(MedBlock &B) {
+  if (B.Ops.empty() || B.Succs.size() != 2 || !B.ExceptionalSuccs.empty())
+    return nullptr;
+  const auto &Branch = B.Ops.back();
+  if (Branch.Opcode != NdOp::COND_BR || Branch.NumInputs != 2)
+    return nullptr;
+  const auto *Value = &Branch.Inputs[1];
+  for (auto &Op : llvm::reverse(B.Ops)) {
+    if (Op.Dead || Op.Output != *Value)
+      continue;
+    if (Op.Opcode == NdOp::BOOL_NOT && Op.NumInputs == 1) {
+      Value = &Op.Inputs[0];
+      continue;
+    }
+    return Op.NumInputs == 2 && Op.Output.Size == 1 &&
+                   Op.Inputs[0].Size == Op.Inputs[1].Size
+               ? &Op
+               : nullptr;
+  }
+  return nullptr;
+}
+
+// Restoring a switch or inferring bounds from earlier tests can make a
+// linked WARN disappear in the optimizer. Retain the *last comparison*,
+// not a constant branch decision, a second read, or a manufactured edge.
+void preserveWarnCompare(MedBlock &B, MedBlock &Pred) {
+  auto *Cmp = branchCompare(B);
+  if (!Cmp)
+    return;
+  const auto &Left = Cmp->Inputs[0];
+  const auto &Right = Cmp->Inputs[1];
+  const auto Rechecked = [&] {
+    const auto *First = branchCompare(Pred);
+    return First &&
+           (First->Opcode == NdOp::INT_EQUAL ||
+            First->Opcode == NdOp::INT_NOTEQUAL ||
+            First->Opcode == NdOp::INT_LESS ||
+            First->Opcode == NdOp::INT_LESSEQUAL) &&
+           (First->Inputs[0] == Left || First->Inputs[1] == Left);
+  };
+  const auto DerivedFrom = [&](const MedVar &V, NdOp Kind) {
+    const auto *Need = &V;
+    for (const auto &Op : llvm::reverse(B.Ops)) {
+      if (Op.Dead || Op.Output != *Need)
+        continue;
+      if (Op.Opcode == Kind)
+        return true;
+      if (Op.Opcode != NdOp::INT_ZEXT && Op.Opcode != NdOp::SUBBYTES &&
+          !(Op.Opcode == NdOp::INT_AND && Op.Inputs[0] == Op.Inputs[1]))
+        return false;
+      Need = &Op.Inputs[0];
+    }
+    return false;
+  };
+  switch (Cmp->Opcode) {
+  case NdOp::INT_EQUAL:
+    // Narrow dispatch defaults and the all-ones queue sentinel.
+    if (!Right.isConst() ||
+        !((Left.Size == 1 && Rechecked()) ||
+          (Left.Size == 2 && uint16_t(Right.ConstVal) == UINT16_MAX)))
+      return;
+    break;
+  case NdOp::INT_LESS:
+    // A second range bound or a length reconstructed by a shift.
+    if (Left.Size != 4 || Right.isConst() ||
+        (!Rechecked() && !DerivedFrom(Right, NdOp::INT_ASHR)))
+      return;
+    break;
+  case NdOp::INT_SLESS:
+    // Signed range check on the result of a conditional move.
+    if (Left.Size != 4 || !Right.isConst() || Right.ConstVal ||
+        !DerivedFrom(Left, NdOp::SELECT))
+      return;
+    break;
+  default:
+    return;
+  }
+  const auto Predicate = Cmp->Opcode;
+  Cmp->Opcode = NdOp::INTRINSIC;
+  Cmp->Inputs = {MedVar::makeConst(unsigned(Intrinsic::X86LinuxWarnCompare), 2),
+                 Left, Right, MedVar::makeConst(unsigned(Predicate), 1)};
+  Cmp->NumInputs = Cmp->Inputs.size();
+}
 } // namespace
 
-void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
+void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
   if (Func.SkippedSSA)
     return;
   llvm::DenseMap<int, MedBlock *> Sparse;
@@ -5567,6 +5746,12 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
         continue;
       First->Load->SourceObservedLoad = true;
       Second->Load->SourceObservedLoad = true;
+    }
+    if (Kind == unsigned(Intrinsic::X86LinuxWarn) && Exit.Preds.size() == 1) {
+      auto *B = block(Exit.Preds.front());
+      if (B && B->Preds.size() == 1 && B->ExceptionalPreds.empty())
+        if (auto *Prev = block(B->Preds.front()))
+          preserveWarnCompare(*B, *Prev);
     }
   }
 }

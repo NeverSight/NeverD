@@ -20,6 +20,17 @@ inline std::string vaListC(const std::string &Address,
              : "__builtin_va_start(" + List + ", " + LastNamed + ")";
 }
 
+inline std::string warnCompareC(const WarnCompare &Form,
+                                const std::string &Left,
+                                const std::string &Right) {
+  const auto Cast = "(uint" + std::to_string(8 * Form.Bytes) + "_t)(";
+  const std::string Reg = Form.Bytes == 1 ? "q" : "r";
+  return std::string("({ uint8_t __cond; __asm__(\"") + Form.Mnemonic +
+         " %2, %1\" : \"=@cc" + Form.Condition + "\"(__cond) : \"" + Reg +
+         "\"(" + Cast + Left + ")), \"i" + Reg + "\"(" + Cast + Right +
+         "))); __cond; })";
+}
+
 inline std::string stackPointerC() {
   return "({ uintptr_t __sp; __asm__ volatile(\"movl %%esp, %0\" : "
          "\"=r\"(__sp) : : \"memory\"); __sp; })";

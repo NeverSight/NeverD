@@ -42,6 +42,36 @@ inline constexpr llvm::StringLiteral JumpConstraints = "=r,i";
 inline constexpr llvm::StringLiteral WarnConstraints = "i,i,i,~{memory}";
 inline constexpr llvm::StringLiteral CompactConstraints = "i,~{memory}";
 
+// Keep the physical CMP for a range-constrained warning. Unlike a memory
+// barrier this consumes just the two SSA values, and cannot introduce a
+// reload. SETcc makes the LLVM result exactly 0 or 1; C can use the flags
+// directly. Both projections validate against this same list of forms.
+struct WarnCompare {
+  NdOp Predicate;
+  unsigned Bytes;
+  const char *Mnemonic;
+  const char *Condition;
+  llvm::StringLiteral Assembly;
+
+  llvm::StringRef constraints() const {
+    return Bytes == 1 ? "=q,q,q,~{flags}" : "=q,r,r,~{flags}";
+  }
+};
+
+inline constexpr WarnCompare WarnCompares[] = {
+    {NdOp::INT_EQUAL, 1, "cmpb", "e", "cmpb $2, $1\n\tsete $0"},
+    {NdOp::INT_EQUAL, 2, "cmpw", "e", "cmpw $2, $1\n\tsete $0"},
+    {NdOp::INT_LESS, 4, "cmpl", "b", "cmpl $2, $1\n\tsetb $0"},
+    {NdOp::INT_SLESS, 4, "cmpl", "l", "cmpl $2, $1\n\tsetl $0"},
+};
+
+inline const WarnCompare &warnCompare(uint64_t Predicate, unsigned Bytes) {
+  for (const auto &Form : WarnCompares)
+    if (unsigned(Form.Predicate) == Predicate && Form.Bytes == Bytes)
+      return Form;
+  throw std::invalid_argument("unsupported x86 Linux warning comparison");
+}
+
 inline bool validLabel(uint64_t Size, uint64_t Taken) {
   return (Size == 2 || Size == 5) && Taken <= 1;
 }
