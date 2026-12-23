@@ -419,6 +419,12 @@ private:
                                        const RegWriteMap &Writes);
 
   void mergeLoopCarriedPartialReads(MedFunc &Func);
+  /// The AVR's call ABI enters a function with r1 zero: define it so at the
+  /// entry, but in an interrupt handler, which the ABI does not enter.
+  void defineAVREntryZero(MedFunc &Func);
+  /// An AVR function that writes its result's high byte by itself returns
+  /// the pair its bytes make: read it whole at each return.
+  void composeAVRResult(MedFunc &Func);
   void mergeLoopCarriedVectorReads(MedFunc &Func);
   /// x86-64: a call returns scalar/vector floating point in XMM0, a
   /// caller-saved vector register the lifter did not model the call as defining

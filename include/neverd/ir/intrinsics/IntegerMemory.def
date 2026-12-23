@@ -47,6 +47,9 @@ NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaWriteUser, 18129, "neverd_xtensa_wur")
 NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaRaiseLevel, 18130, "neverd_xtensa_rsil")
 NEVERD_INTEGER_MEMORY_INTRINSIC(XtensaWaitInterrupt, 18131,
                                 "neverd_xtensa_waiti")
+// The AVR's SLEEP, WDR and BREAK, the selector naming the instruction
+// (integer_memory::AVRControlNames).
+NEVERD_INTEGER_MEMORY_INTRINSIC(AVRControl, 18152, "neverd_avr_control")
 
 NEVERD_RISCV_ATOMIC(0, Add, "amoadd")
 NEVERD_RISCV_ATOMIC(1, Swap, "amoswap")

@@ -1,4 +1,5 @@
 add_neverd_unittest(NeverDELFIntegerTargetTests
+  AVRTests.cpp
   ELFIntegerTargetTests.cpp
   PPC32PLTTests.cpp
   PPC64ELFv1Tests.cpp

@@ -1,0 +1,80 @@
+# AVR binary analysis
+
+NeverD reads linked little-endian AVR ELF executables (`EM_AVR`), as
+avr-gcc and Clang build them for 8-bit AVR microcontrollers. The support is
+experimental: the integer instruction set lifts to LowIR and the default
+pipeline writes C and LLVM output. The fast route and native rewriting are
+not available.
+
+## Profile
+
+| Item | What NeverD reads |
+| --- | --- |
+| Cores | `avr2`, `avr25`, `avr3`, `avr31`, `avr35`, `avr4`, `avr5`, `avr51` and `avr6`, from the ELF header's flags |
+| Program memory | flash at the byte addresses the ELF file gives; jumps and calls count words |
+| Data memory | data address `a` at image address `0x800000 + a`, as the GNU linker places it |
+| Registers | `r0`–`r31` as 16 pairs `r1:r0` … `r31:r30`, each byte its own view; `X`, `Y` and `Z` are `r27:r26`, `r29:r28` and `r31:r30` |
+| Arguments | avr-gcc's: from `r25` down, each starting at an even register, then the stack |
+| Results | `r24`, `r25:r24`, `r25`–`r22` or `r25`–`r18` |
+| Kept by a call | `r2`–`r17`, `r28` and `r29`; `r1` holds zero |
+
+The core decides which instructions decode: `avr2` has no `movw`, `mul`,
+`jmp` or `call`, `avr4` and up multiply, and `avr6`'s calls push a
+three-byte return address and reach through `EIND`. The `avr1` core, the
+reduced (`avrtiny`) and XMEGA cores, a header that names no core and AVR
+object files are refused by name: an object file is read once linked, as
+NeverD does not apply its relocations.
+
+The stack pointer is a register holding the image address of its 16-bit
+data address. `SREG`'s eight bits are flags of their own; `in` and `out`
+of `SREG`, `SPL`, `SPH`, `RAMPZ` and `EIND` reach them, and any other I/O
+address is memory. A load or store of a data address below `0x20`, where
+the registers themselves lie, is refused.
+
+A function starts with `r1` zero, as avr-gcc's convention keeps it, but for
+an interrupt handler, which avr-gcc names `__vector_N`: a handler starts
+with whatever `r1` held where it interrupted, and clears it itself.
+
+## What the lifter models
+
+- **Register pairs.** Code does a pair's 16-bit arithmetic a byte at a
+  time: `add` and `adc`, `sub` and `sbc`, `cp` and `cpc`, `subi` and `sbci`,
+  `cpi` and `cpc`, `lsl` and `rol`, `lsr`, `asr` or `ror` and `ror`, two
+  `mov` or `ldi`, two loads low byte first or two stores high byte first,
+  through `lds` and `sts`, `ldd` and `std`, a stepped pointer, or `in` and
+  `out`. Where the two instructions lie in one block, so that nothing
+  enters between them, they lift as the one 16-bit operation, with the flags
+  as the second leaves them. Elsewhere each byte is its own operation.
+- **The stack pointer.** `in` of `SPL` and `SPH` takes its data address
+  into a pair; writing `SPH` and `SPL` back, with `SREG` restored between
+  them as code that moves the stack pointer with interrupts off does, is
+  one write. A data address taken from the stack pointer and moved by a
+  constant reaches the stack pointer's own image address moved alike, so a
+  frame that code reaches through `Y` is the function's frame.
+- **Flags.** Every instruction sets `C`, `Z`, `N`, `V`, `S` and `H` as
+  Microchip's AVR Instruction Set Manual gives them. A subtraction or
+  comparison sets them as the comparisons of its operands it equals, and
+  one with carry keeps `Z` set only where every byte was zero.
+- **Skips.** `cpse`, `sbrc`, `sbrs`, `sbic` and `sbis` branch over the next
+  instruction, one word or two.
+- **Program memory.** `lpm` and `elpm` read flash through `Z`, `elpm` with
+  `RAMPZ` above it; `ijmp`, `icall`, `eijmp` and `eicall` go to the word
+  `Z` (and `EIND`) names.
+- **Native operations.** `sleep`, `wdr` and `break` become native
+  operations, which C output writes as inline assembly.
+
+`spm`, `des`, the XMEGA's `xch`, `las`, `lac` and `lat`, and the pointer
+forms the manual leaves undefined, which load or store a byte of the
+pointer they step, are refused.
+
+## Tests
+
+`AVRTests.cpp`, in `NeverDELFIntegerTargetTests`, checks the decoder
+against LLVM's names for the instruction words on each core, the skips,
+the loader's cores and refusals, the pair operations and the stack frame,
+and writes functions of linked AVR executables as C.
+
+```sh
+python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests --parallel 4
+ctest --test-dir build-release -R '^AVR' --output-on-failure
+```

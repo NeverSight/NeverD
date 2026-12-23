@@ -338,10 +338,14 @@ enum class Arch : uint8_t {
 #define NEVERD_MIPS_APPENDED_TARGET(Name, Spelling, Triple)
 #include "neverd/MIPSTargets.def"
 #define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling) Name,
+#define NEVERD_ELF_INTEGER_APPENDED_TARGET(Name, LLVMArch, Spelling)
 #include "neverd/ELFIntegerTargets.def"
 #define NEVERD_MIPS_TARGET(Name, Spelling, Triple)
 #define NEVERD_MIPS_APPENDED_TARGET(Name, Spelling, Triple) Name,
 #include "neverd/MIPSTargets.def"
+#define NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling)
+#define NEVERD_ELF_INTEGER_APPENDED_TARGET(Name, LLVMArch, Spelling) Name,
+#include "neverd/ELFIntegerTargets.def"
 };
 
 constexpr bool isRISCV32(Arch A) {
@@ -381,6 +385,9 @@ constexpr bool isSPARC(Arch A) {
 constexpr bool isXtensa(Arch A) {
   return A == Arch::XTENSA || A == Arch::XTENSACALL0;
 }
+
+/// AVR: 8-bit registers, 16-bit data addresses, a program counter of words.
+constexpr bool isAVR(Arch A) { return A == Arch::AVR; }
 
 constexpr bool isMIPSN32(Arch A) {
   return A == Arch::MIPS64N32 || A == Arch::MIPS64N32EL;

@@ -119,7 +119,7 @@ MedVar LowToMedConverter::spliceX86Subregister(const MedVar &Wide,
 // were already rewritten to temps by pre-SSA Phase B2, so they are skipped here
 // (Inp.Kind != Reg) and never double-merged.
 void LowToMedConverter::mergeLoopCarriedPartialReads(MedFunc &Func) {
-  if (TargetArch != Arch::X64 && TargetArch != Arch::X86)
+  if (!getTargetRegInfo(TargetArch).NarrowWritesKeepWideBytes)
     return;
 
   const auto &TRI = getTargetRegInfo(TargetArch);
@@ -271,7 +271,7 @@ void LowToMedConverter::mergeLoopCarriedPartialReads(MedFunc &Func) {
 // zero-extend (table WriteZeroExtends=true / handled by Phase A), so they
 // never need this and the pass is restricted to x86/x64.
 void LowToMedConverter::fixupPartialWritesX86(MedFunc &Func) {
-  if (TargetArch != Arch::X64 && TargetArch != Arch::X86)
+  if (!getTargetRegInfo(TargetArch).NarrowWritesKeepWideBytes)
     return;
 
   const auto &TRI = getTargetRegInfo(TargetArch);

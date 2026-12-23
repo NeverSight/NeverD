@@ -3923,6 +3923,8 @@ MedFunc LowToMedConverter::convertFunction(
             }
       }
     }
+    defineAVREntryZero(Func);
+    composeAVRResult(Func);
     fixupSubRegisters(Func);
     debugVerifyMedFunc(Func, "fixupSubRegisters");
 

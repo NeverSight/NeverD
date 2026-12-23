@@ -207,6 +207,8 @@ public:
   bool selectMode(const BinaryImage &Img, va_t Addr,
                   std::optional<InstructionMode> IncomingMode = {});
   InstructionMode currentMode() const { return CurrentMode; }
+  /// The AVR core whose instructions decode.
+  const avr::Profile &avrCore() const { return AVRCore; }
 
   /// Release active decoder state. Decoding returns failure until init
   /// succeeds.
@@ -401,6 +403,11 @@ private:
   template <bool X64Lift>
   int decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                         DecodedInsn &Out);
+  /// Install the AVR's decoder, which needs no Capstone handle.
+  bool initAVR();
+  /// Decode one AVR instruction into the instruction buffer.
+  int decodeAVROne(const uint8_t *Bytes, size_t Len, va_t Addr,
+                   DecodedInsn &Out);
   int decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                        DecodedInsn &Out);
   bool decodeOtherPhysical(const uint8_t *Bytes, size_t Len, va_t Addr);
@@ -486,6 +493,9 @@ private:
   uint64_t AArch64DecodeGeneration = 0;
   va_t InvalidInstructionAddressBits = 0;
   RISCVProfile RISCV;
+  /// The AVR core whose instructions decode; the largest classic core's
+  /// until an image names its own.
+  avr::Profile AVRCore;
   Arch TargetArch = Arch::Unknown;
   InstructionMode CurrentMode = InstructionMode::Default;
   uint8_t MIPSISARevision = 2;

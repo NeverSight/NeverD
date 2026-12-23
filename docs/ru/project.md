@@ -1,6 +1,6 @@
 **Языки**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
+<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
 
 <div align="center">
 
@@ -69,11 +69,12 @@ NeverD — движок анализа и декомпиляции нативн
 | **PowerPC** ELF | Экспериментально. PPC32 System V и PPC64 ELFv1 / ELFv2, big-endian и little-endian: подмножество скалярных целочисленных инструкций, префиксные инструкции POWER10 и часть VMX. | [RISC-V и PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Экспериментально. SPARC32 (V8, V8+) и SPARC64 (V9), big-endian: подмножество целочисленных инструкций со слотами задержки, регистровыми окнами, импортом через PLT и позиционно-независимым кодом GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, образ приложения ESP | Экспериментально. Little-endian-код ESP32 и ESP8266 с оконным ABI и ABI CALL0, а также образы приложений ESP32, ESP32-S2 и ESP32-S3: регистровые окна, пулы литералов, циклы без накладных расходов, вещественная арифметика одинарной точности, атомарные операции и собственные регистры процессора. | [Xtensa](../xtensa.md) |
+| **AVR** ELF | Экспериментально. Исполняемые файлы 8-битных микроконтроллеров AVR с ядрами avr2–avr6 в том виде, в каком их компонуют avr-gcc и Clang: 16-битные операции над парами регистров, кадр стека, флаги, команды пропуска и память программ. | [AVR](../avr.md) |
 | **EVM** | Все 150 назначенных опкодов вплоть до Fusaka → LLVM `i256`, C23 `_BitInt(256)` и Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Программы ELF v0–v4 → LLVM, переносимый C11 и безопасный Rust. | [Solana SBF](sbf.md) |
 | **Android / iOS** | Экспериментальная команда `neverd mobile`: APK, DEX и smali → Java; IPA, `.app` и Mach-O → C, Objective-C и Swift; отчёты JSON. | [Обзор](mobile.md), [Android](android.md), [iOS](ios.md) |
 
-RISC-V, PowerPC, SPARC и Xtensa поддерживают строгий лифтинг, восстановление CFG и вывод структурированного C и LLVM; нативная перезапись для них пока недоступна.
+RISC-V, PowerPC, SPARC, Xtensa и AVR поддерживают строгий лифтинг, восстановление CFG и вывод структурированного C и LLVM; нативная перезапись для них пока недоступна.
 
 <!-- i18n-section: how-it-works -->
 

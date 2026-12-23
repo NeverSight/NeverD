@@ -229,8 +229,18 @@ llvm::Error collectSymbols(const llvm::object::ELFFile<ELFT> &ELF,
         Value = It->second;
       }
       // Relocatable .o symbols at section start have st_value==0; SecBase may
-      // also be 0 — do not treat that as "no address".
-      if (Value == 0 && Sym.st_value == 0 && !IsRelocatable)
+      // also be 0 — do not treat that as "no address". In a linked image,
+      // zero names no address, but where the code a symbol is defined in
+      // starts there, as a microcontroller's flash does.
+      const auto CodeAtZero = [&] {
+        if (Sym.st_shndx >= SHN_LORESERVE || Sym.st_shndx >= Sections.size())
+          return false;
+        const Elf_Shdr &Section = Sections[Sym.st_shndx];
+        return Section.sh_addr == 0 && Section.sh_size != 0 &&
+               (Section.sh_flags & llvm::ELF::SHF_ALLOC) &&
+               (Section.sh_flags & llvm::ELF::SHF_EXECINSTR);
+      };
+      if (Value == 0 && Sym.st_value == 0 && !IsRelocatable && !CodeAtZero())
         continue;
 
       if (Img.Arch == Arch::ARM) {

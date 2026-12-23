@@ -25322,6 +25322,27 @@ Target inline assembly carries the ordering and reservation effects through
 both C projections. Native rewriting has a separate admission gate.
 See the [target profiles, gaps and roundtrip fixtures](riscv-powerpc.md).
 
+### Experimental AVR ELF analysis
+
+The ELF loader admits linked AVR executables of the classic and enhanced
+cores, `avr2` to `avr6`, and records the core (`BinaryImage::AVR`), which
+the decoder reads. `Arch::AVR` is numbered after every other identity. Data
+address `a` is image address `0x800000 + a`, and the stack pointer holds the
+image address of its data address. The register file is 16 two-byte pairs
+whose bytes are views of them, as x86's narrow registers are of their wide
+ones (`TargetRegInfo::NarrowWritesKeepWideBytes`), and C's `int` is two
+bytes (`TargetRegInfo::CIntBytes`).
+Code does a pair's 16-bit work a byte at a time. The CFG builder owns that
+fusion: once the blocks are final, the instructions of one block that are
+one 16-bit operation lift again as it (`CFGBuilderAVRPairs.cpp`), so a
+branch into the middle of one leaves it two operations. MedIR propagation
+folds the image address of a data address taken from the stack pointer and
+moved by a constant into the stack pointer moved alike
+(`MedAVRStackAddress.cpp`), which gives a frame reached through `Y` to the
+stack analysis, and folds a chain of narrow additions, subtractions,
+comparisons or shifts over the halves of wide values into the wide
+operation (`MedCarryChains.cpp`). See the [AVR guide](avr.md).
+
 ### Experimental MIPS ELF analysis
 
 MIPS32/o32, MIPS64/n32 and MIPS64/n64 have separate big- and

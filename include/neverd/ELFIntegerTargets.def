@@ -31,5 +31,14 @@ NEVERD_ELF_INTEGER_TARGET(SPARC64, sparcv9, "sparcv9")
 // CALL0 ABI, whose calls keep them.
 NEVERD_ELF_INTEGER_TARGET(XTENSA, xtensa, "xtensa")
 NEVERD_ELF_INTEGER_ABI_TARGET(XTENSACALL0, xtensa, "xtensa", "-call0")
+// AVR, whose 8-bit registers pass 16-bit values in pairs and whose program
+// counter counts 16-bit words. Common.h numbers it after every other identity,
+// so that the numbers of the identities before it stay as they were.
+#ifndef NEVERD_ELF_INTEGER_APPENDED_TARGET
+#define NEVERD_ELF_INTEGER_APPENDED_TARGET(Name, LLVMArch, Spelling)           \
+  NEVERD_ELF_INTEGER_TARGET(Name, LLVMArch, Spelling)
+#endif
+NEVERD_ELF_INTEGER_APPENDED_TARGET(AVR, avr, "avr")
+#undef NEVERD_ELF_INTEGER_APPENDED_TARGET
 #undef NEVERD_ELF_INTEGER_ABI_TARGET
 #undef NEVERD_ELF_INTEGER_TARGET

@@ -22,6 +22,8 @@
 #include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/lift/AArch64/AArch64Lifter.h"
 #include "neverd/lift/ARM/ARMLifter.h"
+#include "neverd/lift/AVR/AVRLifter.h"
+#include "neverd/lift/AVR/AVRRegisters.h"
 #include "neverd/lift/MIPS/MIPSLifter.h"
 #include "neverd/lift/PowerPC/PowerPCLifter.h"
 #include "neverd/lift/PowerPC/PowerPCPrefixed.h"
@@ -34,10 +36,12 @@
 #include "neverd/support/Diagnostic.h"
 #include "neverd/support/ProloguePatterns.h"
 
+#include "llvm/BinaryFormat/ELF.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -80,7 +84,9 @@ void recordPhysicalInsn(cs_insn *I, DecodedInsn &Out) {
 }
 
 IntegerControl integerControl(Arch A, const RISCVProfile &RV,
-                              const cs_insn &I) {
+                              const avr::Profile &AVR, const cs_insn &I) {
+  if (isAVR(A))
+    return avr::control(AVR, I);
   if (isRISCV(A))
     return riscv::control(A, RV, I);
   if (isPowerPC(A))
@@ -175,6 +181,9 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
                         : "unknown instruction mode for decoder\n");
     return false;
   }
+  // No Capstone module reads AVR code; the decoder's own table does.
+  if (isAVR(TheArch))
+    return Mode == InstructionMode::Default && initAVR();
   cs_arch CsArch;
   cs_mode CsMode;
   std::unique_ptr<X86Lifter> NewX86;
@@ -355,8 +364,54 @@ bool Decoder::initWithMIPSRevision(Arch TheArch, InstructionMode Mode,
   return true;
 }
 
+bool Decoder::initAVR() {
+  // Capstone frees the buffer with the C allocator it took it from.
+  auto *NewInsnBuf = static_cast<cs_insn *>(std::calloc(1, sizeof(cs_insn)));
+  if (!NewInsnBuf)
+    return false;
+  NewInsnBuf->detail =
+      static_cast<cs_detail *>(std::calloc(1, sizeof(cs_detail)));
+  if (!NewInsnBuf->detail) {
+    std::free(NewInsnBuf);
+    return false;
+  }
+  advanceAArch64DecodeGeneration();
+  if (MicroASEHandle)
+    cs_close(&MicroASEHandle);
+  if (InsnBuf)
+    cs_free(InsnBuf, 1);
+  if (Handle)
+    closeHandle(Handle, TargetArch);
+  X86Code32.reset();
+  X86Code32Start = X86Code64Start = InvalidVA;
+  Handle = 0;
+  InsnBuf = NewInsnBuf;
+  TargetArch = Arch::AVR;
+  CurrentMode = InstructionMode::Default;
+  ThumbIT = false;
+  ThumbState.resetHandle();
+  MIPSISARevision = 0;
+  MIPSHistoricalISA = 0;
+  MIPSR5900 = false;
+  MIPSNeedsDecodeGuard = false;
+  Detail = true;
+  Text = true;
+  X86.reset();
+  ARM.reset();
+  AArch64.reset();
+  MIPS.reset();
+  RISCV = {};
+  AVRCore = *avr::profileOf(llvm::ELF::EF_AVR_ARCH_AVR6);
+  // Instructions are words, and flash ends below the data space.
+  InvalidInstructionAddressBits = 1 | ~va_t(avr::reg::DataSpace - 1);
+  GoModule = nullptr;
+  return true;
+}
+
 void Decoder::configureFor(const BinaryImage &Img) {
   RISCV = Img.RISCV;
+  if (isAVR(TargetArch) && Img.AVR)
+    AVRCore = *Img.AVR;
   if (isRISCV(TargetArch))
     InvalidInstructionAddressBits =
         integerInvalidAddressBits(TargetArch, RISCV);
@@ -502,6 +557,8 @@ int Decoder::decodeIntegerOne(const uint8_t *Bytes, size_t Len, va_t Addr,
   clearDecodeEvidence(Out);
   if ((Addr & InvalidInstructionAddressBits) || Len < sizeof(uint16_t))
     return 0;
+  if (isAVR(TargetArch))
+    return decodeAVROne(Bytes, Len, Addr, Out);
 
   InsnBuf->illegal = false;
   uint64_t PC = Addr;
@@ -657,7 +714,7 @@ int Decoder::decodePhysicalOne(const uint8_t *Bytes, size_t Len, va_t Addr,
                                DecodedInsn &Out) {
   if constexpr (!X64Lift) {
     if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-        isXtensa(TargetArch))
+        isXtensa(TargetArch) || isAVR(TargetArch))
       return decodeIntegerOne(Bytes, Len, Addr, Out);
   }
   const Arch A = X64Lift ? Arch::X64 : TargetArch;
@@ -701,7 +758,7 @@ int Decoder::decodeOneLight(const uint8_t *Bytes, size_t Len, va_t Addr,
   if (MIPS)
     return decodeMIPSOne(Bytes, Len, Addr, Out);
   if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch))
+      isXtensa(TargetArch) || isAVR(TargetArch))
     return decodeIntegerOne(Bytes, Len, Addr, Out);
   if (!beginDecode(Out) || !Handle || !InsnBuf)
     return 0;
@@ -776,6 +833,10 @@ void Decoder::liftToLow(const DecodedInsn &Insn, std::vector<LowOp> &Ops,
     if (!sparc::lift(TargetArch, *Insn.Raw, Ops))
       throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
                                 Insn.Raw->op_str);
+  } else if (isAVR(TargetArch) && Insn.Raw) {
+    if (!avr::lift(AVRCore, *Insn.Raw, Ops))
+      throw UnliftedInstruction(Insn.Addr, Insn.Raw->mnemonic,
+                                Insn.Raw->op_str);
   } else if (isXtensa(TargetArch) && Insn.Raw) {
     // The last instruction of a loop whose LOOP came before it goes back
     // to the loop's first; one that two loops end at is not read.
@@ -843,7 +904,8 @@ bool Decoder::isFunctionTerminator(const DecodedInsn &Insn) const {
   if (ARM)
     return ARMLifter::isFunctionTerminator(Insn.Raw);
   return MIPS ? MIPS->isFunctionTerminator(*Insn.Raw)
-              : integerControl(TargetArch, RISCV, *Insn.Raw).terminates();
+              : integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw)
+                    .terminates();
 }
 
 bool Decoder::isAlignmentNop(const DecodedInsn &Insn) const {
@@ -876,8 +938,9 @@ std::optional<bool> Decoder::returnsToCaller(const DecodedInsn &Insn) const {
   if (MIPS)
     return MIPS->isReturn(*Insn.Raw);
   if (isRISCV(TargetArch) || isPowerPC(TargetArch) || isSPARC(TargetArch) ||
-      isXtensa(TargetArch))
-    return integerControl(TargetArch, RISCV, *Insn.Raw).Opcode == NdOp::RETURN;
+      isXtensa(TargetArch) || isAVR(TargetArch))
+    return integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw).Opcode ==
+           NdOp::RETURN;
   return std::nullopt;
 }
 
@@ -917,7 +980,7 @@ va_t Decoder::directCallTarget(const DecodedInsn &Insn) const {
     return ARMLifter::directCallTarget(Insn.Raw);
   if (MIPS)
     return MIPS->directCallTarget(*Insn.Raw);
-  const auto Flow = integerControl(TargetArch, RISCV, *Insn.Raw);
+  const auto Flow = integerControl(TargetArch, RISCV, AVRCore, *Insn.Raw);
   return Flow.Opcode == NdOp::CALL ? Flow.Target : InvalidVA;
 }
 

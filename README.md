@@ -67,11 +67,12 @@ The other targets each have their own guide:
 | **PowerPC** ELF | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |
 | **Xtensa** ELF, ESP app image | Experimental. Little-endian ESP32 and ESP8266 code under the windowed and CALL0 ABIs, and ESP32, ESP32-S2 and ESP32-S3 app images: register windows, literal pools, zero-overhead loops, single-precision floating point, atomics and the processor's own registers. | [Xtensa](docs/xtensa.md) |
+| **AVR** ELF | Experimental. 8-bit AVR microcontroller executables for the avr2 to avr6 cores, as avr-gcc and Clang link them: 16-bit register-pair operations, the stack frame, flags, skips and program memory. | [AVR](docs/avr.md) |
 | **EVM** | All 150 assigned opcodes through Fusaka → LLVM `i256`, C23 `_BitInt(256)` and Solidity. | [EVM](docs/evm.md) |
 | **Solana SBF** | v0–v4 ELF programs → LLVM, portable C11 and safe Rust. | [Solana SBF](docs/sbf.md) |
 | **Android / iOS** | Experimental `neverd mobile`: APK, DEX and smali → Java; IPA, `.app` and Mach-O → C, Objective-C and Swift; JSON reports. | [Overview](docs/mobile.md), [Android](docs/android.md), [iOS](docs/ios.md) |
 
-RISC-V, PowerPC, SPARC and Xtensa support strict lifting, CFG recovery, structured C and LLVM output; native rewriting is not available for them yet.
+RISC-V, PowerPC, SPARC, Xtensa and AVR support strict lifting, CFG recovery, structured C and LLVM output; native rewriting is not available for them yet.
 
 <!-- i18n-section: how-it-works -->
 

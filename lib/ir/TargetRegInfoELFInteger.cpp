@@ -12,6 +12,7 @@
 #include "TargetRegInfoDetail.h"
 
 #include "neverd/ArchSupport.h"
+#include "neverd/lift/AVR/AVRRegisters.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCFloatingRegisters.h"
 #include "neverd/lift/PowerPC/PowerPCVMXRegisters.h"
@@ -232,7 +233,102 @@ TargetRegInfo xtensaInfo(Arch A) {
   return Info;
 }
 
+// AVR: sixteen pairs, each an even register and the next as its low and
+// high byte. Arguments go in pairs from r25:r24 down to r9:r8, a value of
+// four bytes in two of them, its high half in the higher pair; the result
+// comes back the same way. The callee keeps r2-r17 and r28-r29; r1 holds
+// zero across calls and r0 is scratch. The stack pointer holds the image
+// address of the next free byte, past which a call's return address lies:
+// its arguments on the stack start three bytes up.
+using avr::reg::pair;
+constexpr uint64_t AVRArgs[] = {pair(12), pair(11), pair(10), pair(9), pair(8),
+                                pair(7),  pair(6),  pair(5),  pair(4)};
+constexpr uint64_t AVRSaved[] = {pair(1), pair(2), pair(3), pair(4), pair(5),
+                                 pair(6), pair(7), pair(8), pair(14)};
+constexpr uint64_t AVRPairs[] = {pair(0),  pair(1),  pair(2),  pair(3),
+                                 pair(4),  pair(5),  pair(6),  pair(7),
+                                 pair(8),  pair(9),  pair(10), pair(11),
+                                 pair(12), pair(13), pair(14), pair(15)};
+constexpr auto avrSubRegs() {
+  std::array<SubRegEntry, 32> Result{};
+  for (unsigned K = 0; K < 16; ++K) {
+    Result[2 * K] = {pair(K), 2, pair(K), 1, 0, false};
+    Result[2 * K + 1] = {pair(K), 2, pair(K) + 1, 1, 1, false};
+  }
+  return Result;
+}
+constexpr auto AVRSubRegs = avrSubRegs();
+// A call leaves its two-byte return address where the stack pointer names
+// the last byte pushed; the arguments past the registers lie above it.
+// avr6's three-byte return addresses move them a byte further.
+constexpr int64_t AVRStackArgumentBase = 2;
+const char *avrName(uint64_t Off, uint16_t Size) {
+  namespace ar = avr::reg;
+  static constexpr const char *Bytes[] = {
+      "r0",  "r1",  "r2",  "r3",  "r4",  "r5",  "r6",  "r7",
+      "r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15",
+      "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
+      "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"};
+  static constexpr const char *Pairs[] = {
+      "r0_1",   "r2_3",   "r4_5",   "r6_7",   "r8_9",   "r10_11",
+      "r12_13", "r14_15", "r16_17", "r18_19", "r20_21", "r22_23",
+      "r24_25", "r26_27", "r28_29", "r30_31"};
+  static constexpr const char *Flags[] = {"sreg_c", "sreg_z", "sreg_n",
+                                          "sreg_v", "sreg_s", "sreg_h",
+                                          "sreg_t", "sreg_i"};
+  if (Off == integerreg::PC)
+    return "pc";
+  if (Off == ar::SP)
+    return "sp";
+  if (Off == ar::RAMPZ)
+    return "rampz";
+  if (Off == ar::EIND)
+    return "eind";
+  if (Off >= ar::Flags && Off < ar::FlagsEnd)
+    return Flags[Off - ar::Flags];
+  if (Off >= pair(0) && Off < pair(16)) {
+    const uint64_t K = (Off - pair(0)) / 8, Byte = (Off - pair(0)) % 8;
+    if (Byte == 0 && Size >= 2)
+      return Pairs[K];
+    if (Byte < 2)
+      return Bytes[2 * K + Byte];
+  }
+  return "unknown";
+}
+
+TargetRegInfo avrInfo() {
+  TargetRegInfo Info;
+  Info.TheArch = Arch::AVR;
+  Info.FullRegWidth = 2;
+  Info.CIntBytes = 2;
+  // An image address: the data space lies at 0x800000.
+  Info.PointerSize = 4;
+  Info.MinInsnAlign = 2;
+  Info.IntParamRegs = AVRArgs;
+  Info.IntReturnRegs = llvm::ArrayRef(AVRArgs).take_front(2);
+  Info.IntReturnReg = pair(12);
+  Info.IntReturnReg2 = pair(11);
+  Info.IntegerReturnPairHighFirst = true;
+  Info.StackPointer = avr::reg::SP;
+  Info.ProgramCounter = integerreg::PC;
+  Info.CalleeSaveRegs = AVRSaved;
+  Info.GeneralRegs = AVRPairs;
+  Info.SubRegs = AVRSubRegs;
+  Info.NarrowWritesKeepWideBytes = true;
+  Info.FlagCF = avr::reg::flag(avr::reg::C);
+  Info.FlagZF = avr::reg::flag(avr::reg::Z_);
+  Info.FlagNF = avr::reg::flag(avr::reg::N);
+  Info.FlagVF = avr::reg::flag(avr::reg::V);
+  Info.FlagRangeStart = avr::reg::Flags;
+  Info.FlagRangeEnd = avr::reg::FlagsEnd - 1;
+  Info.GetRegName = avrName;
+  Info.CallStackArgumentBase = AVRStackArgumentBase;
+  return Info;
+}
+
 TargetRegInfo integerInfo(Arch A) {
+  if (isAVR(A))
+    return avrInfo();
   if (isSPARC(A))
     return sparcInfo(A);
   if (isXtensa(A))

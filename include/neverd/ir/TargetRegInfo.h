@@ -161,6 +161,11 @@ struct TargetRegInfo {
   /// Set by getTargetRegInfo() alongside SubRegs (not in the const table).
   uint16_t MinInsnAlign = 1;
 
+  /// Whether writing a byte or half of a register keeps the rest of it, as
+  /// x86's AL, AH and AX and the AVR's registers of a pair do: a later read
+  /// of the whole register sees the bytes merged.
+  bool NarrowWritesKeepWideBytes = false;
+
   /// AArch64's potential platform register x18, zero elsewhere. Whether the
   /// ABI reserves it is decided by isPlatformRegister(), not the ISA alone.
   uint64_t PlatformRegister = 0;
@@ -508,12 +513,16 @@ struct TargetRegInfo {
   /// In a two-register integer result, the first carrier holds the high
   /// word (MIPS big endian). Scalar results still use IntReturnReg.
   bool IntegerReturnPairHighFirst = false;
+  /// How wide C's int is, which an integer argument narrower than it is
+  /// promoted to: 2 on the AVR.
+  uint16_t CIntBytes = 4;
 
   /// n32 and EABI pass and return words as wide as their registers, wider
-  /// than their addresses.
+  /// than their addresses; the AVR, as wide as its register pairs, narrower.
   unsigned integerReturnWordBytes() const {
-    return isMIPSN32(TheArch) || isMIPSEABI(TheArch) ? FullRegWidth
-                                                     : PointerSize;
+    return isMIPSN32(TheArch) || isMIPSEABI(TheArch) || isAVR(TheArch)
+               ? FullRegWidth
+               : PointerSize;
   }
   unsigned integerReturnWordOffset(unsigned Lane) const {
     return (IntegerReturnPairHighFirst ? 1 - Lane : Lane) *

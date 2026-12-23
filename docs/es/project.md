@@ -1,6 +1,6 @@
 **Idiomas**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
+<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
 
 <div align="center">
 
@@ -69,11 +69,12 @@ Los demás objetivos tienen cada uno su propia guía:
 | **PowerPC** ELF | Experimental. PPC32 System V y PPC64 ELFv1 / ELFv2, big-endian y little-endian: un subconjunto de instrucciones escalares de enteros, instrucciones con prefijo de POWER10 y parte de VMX. | [RISC-V y PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) y SPARC64 (V9), big-endian: un subconjunto de instrucciones enteras con ranuras de retardo, ventanas de registros, importaciones PLT y código independiente de la posición de GCC. | [SPARC](../sparc.md) |
 | **Xtensa** ELF, imagen de aplicación ESP | Experimental. Código little-endian de ESP32 y ESP8266 con las ABI de ventanas y CALL0, e imágenes de aplicación de ESP32, ESP32-S2 y ESP32-S3: ventanas de registros, pools de literales, bucles sin sobrecarga, coma flotante de precisión simple, operaciones atómicas y los registros propios del procesador. | [Xtensa](../xtensa.md) |
+| **AVR** ELF | Experimental. Ejecutables para microcontroladores AVR de 8 bits con los núcleos avr2 a avr6, tal como los enlazan avr-gcc y Clang: operaciones de 16 bits sobre pares de registros, el marco de pila, las banderas, las instrucciones de salto condicional y la memoria de programa. | [AVR](../avr.md) |
 | **EVM** | Los 150 opcodes asignados hasta Fusaka → LLVM `i256`, C23 `_BitInt(256)` y Solidity. | [EVM](evm.md) |
 | **Solana SBF** | Programas ELF v0–v4 → LLVM, C11 portable y Rust seguro. | [Solana SBF](sbf.md) |
 | **Android / iOS** | `neverd mobile` experimental: APK, DEX y smali → Java; IPA, `.app` y Mach-O → C, Objective-C y Swift; informes JSON. | [Resumen](mobile.md), [Android](android.md), [iOS](ios.md) |
 
-RISC-V, PowerPC, SPARC y Xtensa admiten lifting estricto, recuperación del CFG y salida en C estructurado y LLVM; la reescritura nativa aún no está disponible para ellos.
+RISC-V, PowerPC, SPARC, Xtensa y AVR admiten lifting estricto, recuperación del CFG y salida en C estructurado y LLVM; la reescritura nativa aún no está disponible para ellos.
 
 <!-- i18n-section: how-it-works -->
 

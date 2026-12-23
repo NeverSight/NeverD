@@ -20,7 +20,7 @@ namespace neverd {
 inline bool archLiftSupported(Arch A) {
   return A == Arch::X64 || A == Arch::AArch64 || A == Arch::X86 ||
          A == Arch::ARM || isMIPS(A) || isRISCV(A) || isPowerPC(A) ||
-         isSPARC(A) || isXtensa(A);
+         isSPARC(A) || isXtensa(A) || isAVR(A);
 }
 
 /// Installing code in an existing image needs its fixups and layout writer.
@@ -46,7 +46,7 @@ constexpr bool archLittleEndian(Arch A) {
          A == Arch::MIPS64EL || A == Arch::MIPS64N32EL ||
          A == Arch::MIPS64O32EL || A == Arch::MIPS64EABIEL || isRISCV(A) ||
          A == Arch::PPC32LE || A == Arch::PPC64LE || A == Arch::PPC64LEELFv1 ||
-         isXtensa(A);
+         isXtensa(A) || isAVR(A);
 }
 
 inline bool archMachOPatchSupported(Arch A) {

@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
+<!-- i18n-source: 696aecb06d5be98b8dcd2d4226655fe9e7f3009f150e8c40a5d4d96f73f4cb5f -->
 
 <div align="center">
 
@@ -69,11 +69,12 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **PowerPC** ELF | 实验性。PPC32 System V 与 PPC64 ELFv1 / ELFv2，大小端均支持：标量整数子集、POWER10 前缀指令以及部分 VMX。 | [RISC-V 与 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 实验性。SPARC32（V8、V8+）与 SPARC64（V9），大端：整数子集，支持延迟槽、寄存器窗口、PLT 导入以及 GCC 位置无关代码。 | [SPARC](../sparc.md) |
 | **Xtensa** ELF、ESP 应用镜像 | 实验性。窗口 ABI 与 CALL0 ABI 下的小端 ESP32 和 ESP8266 代码，以及 ESP32、ESP32-S2、ESP32-S3 应用镜像：支持寄存器窗口、字面量池、零开销循环、单精度浮点、原子操作以及处理器自身的寄存器。 | [Xtensa](../xtensa.md) |
+| **AVR** ELF | 实验性。avr-gcc 与 Clang 链接的 avr2 至 avr6 内核 8 位 AVR 单片机可执行文件：支持寄存器对的 16 位运算、栈帧、标志位、跳过指令与程序存储器。 | [AVR](../avr.md) |
 | **EVM** | 截至 Fusaka 的全部 150 个已分配操作码 → LLVM `i256`、C23 `_BitInt(256)` 和 Solidity。 | [EVM](evm.md) |
 | **Solana SBF** | v0–v4 ELF 程序 → LLVM、可移植 C11 和安全的 Rust。 | [Solana SBF](sbf.md) |
 | **Android / iOS** | 实验性的 `neverd mobile`：APK、DEX 和 smali → Java；IPA、`.app` 和 Mach-O → C、Objective-C 和 Swift；JSON 报告。 | [概览](mobile.md)、[Android](android.md)、[iOS](ios.md) |
 
-RISC-V、PowerPC、SPARC 与 Xtensa 支持严格提升、CFG 恢复以及结构化 C 和 LLVM 输出，但暂不支持原生重写。
+RISC-V、PowerPC、SPARC、Xtensa 与 AVR 支持严格提升、CFG 恢复以及结构化 C 和 LLVM 输出，但暂不支持原生重写。
 
 <!-- i18n-section: how-it-works -->
 

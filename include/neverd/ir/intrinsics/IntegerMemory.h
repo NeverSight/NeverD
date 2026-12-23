@@ -75,6 +75,11 @@ struct Form {
 /// synchronize the processor's pipeline.
 inline constexpr const char *XtensaBarrierNames[] = {
     "memw", "extw", "isync", "rsync", "esync", "dsync", "excw"};
+
+/// The AVR instructions Intrinsic::AVRControl stands for, by its selector:
+/// SLEEP waits in the sleep mode the program set, WDR restarts the watchdog
+/// timer and BREAK stops for an on-chip debugger.
+inline constexpr const char *AVRControlNames[] = {"sleep", "wdr", "break"};
 constexpr bool owns(Intrinsic Id) {
   switch (Id) {
 #define NEVERD_INTEGER_MEMORY_INTRINSIC(Name, Value, CName)                    \
@@ -94,6 +99,9 @@ inline std::optional<Form> form(Arch A, Intrinsic Id, uint64_t Key) {
   if (Id == Intrinsic::XtensaBarrier && isXtensa(A) &&
       Key < std::size(XtensaBarrierNames))
     return Form{O::Fence, XtensaBarrierNames[Key], 0};
+  if (Id == Intrinsic::AVRControl && isAVR(A) &&
+      Key < std::size(AVRControlNames))
+    return Form{O::Fence, AVRControlNames[Key], 0};
   if (isXtensa(A) && Key <= 255) {
     switch (Id) {
     case Intrinsic::XtensaReadSpecial:

@@ -303,6 +303,8 @@ void initX86RegInfoTables() {
 
   X64RegInfo.MinInsnAlign = limits::kMinInsnAlignX86;
   X86RegInfo.MinInsnAlign = limits::kMinInsnAlignX86;
+  X64RegInfo.NarrowWritesKeepWideBytes = true;
+  X86RegInfo.NarrowWritesKeepWideBytes = true;
 
   X64RegInfo.IntReturnRegs = X64IntReturnRegs;
   X64RegInfo.FPReturnRegs = X64FPReturnRegs;

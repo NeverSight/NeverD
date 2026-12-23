@@ -9,6 +9,7 @@
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/SourceABI.h"
+#include "neverd/lift/AVR/AVRRegisters.h"
 
 #include <algorithm>
 #include <bit>
@@ -45,6 +46,49 @@ placeELFIntegers(const TargetRegInfo &TRI, const TypeRef &ReturnType,
       Result.Parameters.push_back({stackPiece(Offset, 0, Type->Size)});
       Stack += Word;
     }
+  }
+  return Result;
+}
+/// avr-gcc's placement: each argument takes the registers below the last
+/// one's, counting from r26 down, its size rounded up to even, its bytes
+/// little-endian from its lowest register, as long as they stay at r8 or
+/// above; that argument and every later one go on the stack, unpadded.
+std::optional<SourceParameterPlacement>
+placeAVR(const TargetRegInfo &TRI, const TypeRef &ReturnType,
+         llvm::ArrayRef<TypeRef> Types) {
+  auto Fits = [](const TypeRef &T) {
+    return isIntegerScalar(T) && T->Size <= 8 &&
+           std::has_single_bit(unsigned(T->Size));
+  };
+  if (!ReturnType ||
+      (ReturnType->Kind != NdTypeKind::Void && !Fits(ReturnType)))
+    return std::nullopt;
+  SourceParameterPlacement Result;
+  constexpr unsigned FirstFree = 26, LowestArgument = 8;
+  unsigned Next = FirstFree;
+  int64_t Stack = TRI.CallStackArgumentBase;
+  bool OnStack = false;
+  for (const auto &Type : Types) {
+    if (!Fits(Type))
+      break;
+    const unsigned Size = Type->Size, Rounded = (Size + 1) & ~1u;
+    if (!OnStack && Next >= LowestArgument + Rounded) {
+      Next -= Rounded;
+      std::vector<SourceParameterPiece> Pieces;
+      for (unsigned Offset = 0; Offset < Size; Offset += 2) {
+        const unsigned Reg = Next + Offset;
+        const uint16_t Bytes = std::min(2u, Size - Offset);
+        Pieces.push_back(registerPiece(SourceABICarrierKind::IntegerRegister,
+                                       Bytes == 2 ? avr::reg::pair(Reg / 2)
+                                                  : avr::reg::r(Reg),
+                                       Offset, Bytes));
+      }
+      Result.Parameters.push_back(std::move(Pieces));
+      continue;
+    }
+    OnStack = true;
+    Result.Parameters.push_back({stackPiece(Stack, 0, Size)});
+    Stack += Size;
   }
   return Result;
 }
@@ -171,6 +215,8 @@ neverd::placeSourceParameters(Arch A, BinaryFormat F, const TypeRef &ReturnType,
   if (Variadic && !isMIPS(A) && (A != Arch::AArch64 || F != BinaryFormat::COFF))
     return std::nullopt;
   const TargetRegInfo &TRI = getTargetRegInfo(A);
+  if (F == BinaryFormat::ELF && isAVR(A))
+    return placeAVR(TRI, ReturnType, ParamTypes);
   if (F == BinaryFormat::ELF &&
       (isRISCV(A) || isPowerPC(A) || isSPARC(A) || isXtensa(A)))
     return placeELFIntegers(TRI, ReturnType, ParamTypes);

@@ -41,7 +41,7 @@ namespace neverd {
 // block, so the straight-line and intra-block cases (already covered by Phase
 // B2) are untouched.
 void LowToMedConverter::mergePartialWritesCrossBlockX86(MedFunc &Func) {
-  if (TargetArch != Arch::X64 && TargetArch != Arch::X86)
+  if (!getTargetRegInfo(TargetArch).NarrowWritesKeepWideBytes)
     return;
 
   const auto &TRI = getTargetRegInfo(TargetArch);

@@ -342,6 +342,12 @@ bool TargetRegInfo::isCallPreserved(uint64_t RegOff, uint16_t Size) const {
   if (isPowerPC(TheArch) && RegOff >= PreservedCRBegin &&
       RegOff < PreservedCREnd)
     return Size <= PreservedCREnd - RegOff;
+  // An AVR register is a byte of its pair, which the convention keeps whole.
+  if (isAVR(TheArch) && RegOff >= integerreg::gpr(0)) {
+    const uint64_t Byte = (RegOff - integerreg::gpr(0)) % 8;
+    if (Byte == 1 && isCalleeSaveReg(RegOff - 1))
+      return Size == 1;
+  }
   if (isCalleeSaveReg(RegOff))
     return !isMIPS64O32(TheArch) || Size <= 4;
 

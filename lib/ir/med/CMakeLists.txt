@@ -101,6 +101,7 @@ add_neverd_component_library(NeverDIRMed
   lower/LowToMedScalarSelectors.cpp
   lower/LowToMedSourceCalls.cpp
   lower/ARM/LowToMedARM.cpp
+  lower/AVR/LowToMedAVR.cpp
   lower/MIPS/PICGlobalPointer.cpp
   lower/LowToMedCallReturnFP.cpp
   lower/GoCurrentGoroutine.cpp
@@ -137,6 +138,8 @@ add_neverd_component_library(NeverDIRMed
   pass/MedDisplay.cpp
   pass/MedMutableSource.cpp
   pass/MedNoReturn.cpp
+  pass/MedCarryChains.cpp
+  pass/AVR/MedAVRDataAddress.cpp
   pass/MedPropagation.cpp
   pass/MedPhiRecomposition.cpp
   pass/MedPrologueSaves.cpp

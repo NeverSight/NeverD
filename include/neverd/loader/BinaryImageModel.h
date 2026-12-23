@@ -19,6 +19,7 @@
 #include "neverd/Common.h"
 #include "neverd/Limits.h"
 #include "neverd/evm/EVMImageMetadata.h"
+#include "neverd/lift/AVR/AVRInstruction.h"
 #include "neverd/lift/RISCV/RISCVProfile.h"
 #include "neverd/loader/BinaryImageDynamic.h"
 #include "neverd/loader/BinaryImageRelocation.h"
@@ -333,6 +334,9 @@ struct BinaryImage {
   Bitness Bits = Bitness::Unknown;
   std::optional<MIPSImageMetadata> MIPS;
   RISCVProfile RISCV;
+  /// The AVR core the image's code runs on, which says the instructions it
+  /// has and the bytes of a return address.
+  std::optional<avr::Profile> AVR;
   /// ELFv1 function pointers name .opd storage. Keep that identity separate
   /// from code addresses used by symbol lookup and function discovery.
   struct PPC64FunctionDescriptor {

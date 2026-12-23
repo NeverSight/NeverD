@@ -129,6 +129,7 @@ add_neverd_component_library(NeverDIRLow
   ARM/SEHLocalUnwindARM.cpp
   X86/CFGBuilderX86GetPc.cpp
   SPARC/CFGBuilderSPARCGetPc.cpp
+  AVR/CFGBuilderAVRPairs.cpp
   Xtensa/CFGBuilderXtensaLiterals.cpp
   X86/CFGBuilderX86ConstantSlots.cpp
   MachO/DarwinThreadLocalCalls.cpp

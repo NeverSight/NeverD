@@ -1508,6 +1508,9 @@ private:
   /// change, in an image that runs where it was linked, is lifted as the
   /// constant the literal holds (CFGBuilderXtensaLiterals.cpp).
   void foldXtensaLiteralRead(const BinaryImage &Img, InsnRecord &Rec);
+  /// Two AVR instructions in one block that are one operation on register
+  /// pairs become one 16-bit operation (CFGBuilderAVRPairs.cpp).
+  void fuseAVRPairs(const BinaryImage &Img, const Decoder &Dec, LowFunc &Func);
   /// A direct call into one of the Go routines that run in their caller's
   /// place, Duff's device and the register argument transfers, is lifted as
   /// that routine's body from the entry to its return (goInlinedRoutineBody):

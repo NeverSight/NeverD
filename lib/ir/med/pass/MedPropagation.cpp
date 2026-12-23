@@ -11,6 +11,8 @@
 //===----------------------------------------------------------------------===//
 
 #include "../lower/RISCV/IndexedLoads.h"
+#include "AVR/MedAVRDataAddress.h"
+#include "MedCarryChains.h"
 
 #include "neverd/Limits.h"
 #include "neverd/ir/Limits.h"
@@ -179,6 +181,19 @@ void LowToMedConverter::propagate(MedFunc &Func) {
             }
           }
         }
+        // A chain of narrow additions, subtractions, comparisons or shifts
+        // that carry from piece to piece, over the halves of wide values.
+        const auto DefOf = [&](const MedVar &V) -> const MedOp * {
+          const auto At = Defs.find(keyOf(V));
+          return At == Defs.end() ? nullptr : At->second;
+        };
+        // The AVR does a pair's and a wider value's arithmetic a byte at a
+        // time; other targets' passes read their own pieces.
+        if (isAVR(TargetArch) && foldCarryChain(Op, DefOf))
+          Changed = true;
+        // An AVR data address taken from the stack pointer.
+        if (isAVR(TargetArch) && foldAVRStackAddress(Op, DefOf))
+          Changed = true;
         if (mipsScalarMedShapeIsValid(Op, TargetArch) &&
             static_cast<Intrinsic>(Op.Inputs[0].ConstVal) ==
                 Intrinsic::MIPSAccumulatorAfterWrite &&
@@ -620,6 +635,9 @@ void LowToMedConverter::propagate(MedFunc &Func) {
     riscv::recoverIndexedLoads(
         Func, *Image, SharedELFIndexedData, NextVarId,
         [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
+  // An AVR data address indexed by a value too small to wrap.
+  if (isAVR(TargetArch))
+    foldAVRIndexedDataAddresses(Func, TargetArch, NextVarId);
 }
 
 } // namespace neverd

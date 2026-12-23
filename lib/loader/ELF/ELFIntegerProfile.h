@@ -13,6 +13,7 @@
 #define NEVERD_LIB_LOADER_ELF_ELFINTEGERPROFILE_H
 
 #include "neverd/Common.h"
+#include "neverd/lift/AVR/AVRInstruction.h"
 #include "neverd/lift/RISCV/RISCVProfile.h"
 
 #include "llvm/ADT/ArrayRef.h"
@@ -37,6 +38,10 @@ struct PPC64LinkageTables {
   std::optional<va_t> Glink = std::nullopt;
   bool PLTLocalEntry = false;
 };
+/// The AVR core \p Object's flags name, for a linked AVR ELF file of a core
+/// NeverD reads.
+llvm::Expected<avr::Profile>
+readAVRProfile(const llvm::object::ObjectFile &Object);
 llvm::Error readIntegerProfile(const llvm::object::ObjectFile &Object, Arch &A,
                                RISCVProfile &Profile,
                                PPC64LinkageTables *Linkage = nullptr);
