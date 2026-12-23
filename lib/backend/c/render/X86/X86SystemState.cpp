@@ -37,34 +37,51 @@ std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
 }
 
 std::optional<std::string>
-renderI386EntryWords(llvm::ArrayRef<I386EntryWord> Inputs) {
+renderX86EntryWords(Arch A, llvm::ArrayRef<X86EntryWord> Inputs) {
   // Even at -O0 assigning the first asm's memory output to a C
   // temporary can reuse EAX before the last asm snapshots it. One
   // instruction template makes all inputs simultaneous to the compiler.
-  if (Inputs.size() < 2 || Inputs.size() > I386EntryWord::Registers)
+  if (Inputs.size() < 2 || Inputs.size() > X86EntryWord::Registers)
     return std::nullopt;
   unsigned Seen = 0;
   std::string Body, Outputs, Clobbers;
-  for (auto [Index, Word] : llvm::enumerate(Inputs)) {
-    if (!isX86EntryGPR(Arch::X86, Word.Register, 4) ||
-        Word.Register == x86reg::RBP || Word.Destination.empty())
+  const X86EntryWord *Frame = nullptr;
+  unsigned Index = 0;
+  for (const auto &[I, Word] : llvm::enumerate(Inputs)) {
+    if (!isX86EntryGPR(A, Word.Register, Word.Bytes) ||
+        Word.Destination.empty() ||
+        llvm::any_of(Inputs.take_front(I), [&](const X86EntryWord &Earlier) {
+          return Earlier.Destination == Word.Destination;
+        }))
       return std::nullopt;
     const auto Bit = 1u << (Word.Register / 8);
     if (Seen & Bit)
       return std::nullopt;
     Seen |= Bit;
-    const auto Name = x64GuestEntryName(Word.Register, 4);
+    // The caller's frame pointer is already saved by the prologue.
+    // Materialize it only after every live register has been captured.
+    if (Word.Register == x86reg::RBP) {
+      Frame = &Word;
+      continue;
+    }
+    const auto Name = x64GuestEntryName(Word.Register, Word.Bytes);
     const auto Slot = "%" + std::to_string(Index);
     if (Index) {
       Body += "\\n\\t";
       Outputs += ", ";
     }
-    Body += "mov{l %%" + Name + ", " + Slot + "| " + Slot + ", " + Name + "}";
+    ++Index;
+    Body += Word.Bytes == 8 ? "mov{q %%" : "mov{l %%";
+    Body += Name + ", " + Slot + "| " + Slot + ", " + Name + "}";
     Outputs += "\"=m\"(" + Word.Destination + ")";
     Clobbers += "\"" + Name + "\", ";
   }
-  return "__asm__ volatile(\"" + Body + "\" : " + Outputs + " : : " + Clobbers +
-         "\"memory\");\n";
+  auto Result = "__asm__ volatile(\"" + Body + "\" : " + Outputs +
+                " : : " + Clobbers + "\"memory\");\n";
+  if (Frame)
+    Result += Frame->Destination + " = " +
+              renderX86LinuxEntry(A, Frame->Register, Frame->Bytes) + ";\n";
+  return Result;
 }
 
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {

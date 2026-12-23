@@ -12,6 +12,7 @@
 #include "neverd/ir/med/MedStackAlignment.h"
 
 #include "../../../safety/StackSlotFlow.h"
+#include "../../AffineFrameState.h"
 #include "MedEntryStackOffsets.h"
 #include "MedScalarBounds.h"
 #include "MedScalarSelectRange.h"
@@ -245,6 +246,92 @@ public:
     Steps = 0;
     llvm::SaveAndRestore Exact(ExactQuery, true);
     return resolve(Value, 0);
+  }
+
+  // A join of SP versions may close over several overlapping loops, each
+  // with different outgoing stack arguments. Solve the reachable equations
+  // together: all incoming edges must agree, every component needs an entry
+  // origin, and even an adjustment cancelled later must fit the pointer.
+  std::optional<int64_t> cyclicStackOffset(const MedVar &Root) {
+    using Frame = detail::AffineFrameState;
+    size_t Remaining = kMaxProofSteps;
+    auto Charge = [&](size_t N) {
+      if (N > Remaining)
+        return false;
+      Remaining -= N;
+      return true;
+    };
+    Frame State(Charge);
+    llvm::DenseMap<Key, Frame::Result> Nodes;
+    llvm::SmallVector<std::pair<ValueDefinition *, Frame::Result>, 16> Pending;
+    auto Input = [&](const MedVar &V) {
+      if (!Charge(1) || V.Size != AddressBytes ||
+          (V.Kind != MedVar::Reg && V.Kind != MedVar::Temp))
+        return Frame::invalid();
+      const auto K = key(V);
+      const auto It = Definitions.find(K);
+      auto *Def = It == Definitions.end() ? nullptr : &It->second;
+      if (Def && Def->Ambiguous)
+        return Frame::invalid();
+      if (V.Kind == MedVar::Reg && V.RegOff == TRI.StackPointer &&
+          authenticatedEntryLiveIn(V, Def))
+        return Frame::constant(0);
+      if (!Def || (!Def->Join && !Def->Op) ||
+          !sameOccurrence(Def->Join ? Def->Join->Output : Def->Op->Output, V))
+        return Frame::invalid();
+      auto [At, New] = Nodes.try_emplace(K);
+      if (New) {
+        At->second = State.reference();
+        Pending.emplace_back(Def, At->second);
+      }
+      return At->second;
+    };
+    auto Transfer = [&](const ValueDefinition &Def) {
+      if (const auto *Phi = Def.Join) {
+        if (Phi->ExceptionalEntry || Phi->Args.size() > Remaining)
+          return Frame::invalid();
+        llvm::SmallVector<Frame::Result, 4> Inputs;
+        for (const auto &Edge : Phi->Args)
+          Inputs.push_back(Input(Edge.second));
+        return State.merge(Inputs);
+      }
+      const auto &Op = *Def.Op;
+      if (Op.Dead || Op.RegistrationRoot != MedOp::RegistrationRootKind::None ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Op.IntrinsicOutputs.empty())
+        return Frame::invalid();
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1)
+        return Input(Op.Inputs[0]);
+      if ((Op.Opcode != NdOp::INT_ADD && Op.Opcode != NdOp::INT_SUB) ||
+          Op.NumInputs != 2)
+        return Frame::invalid();
+      const unsigned Base =
+          Op.Opcode == NdOp::INT_ADD && Op.Inputs[0].isConst() ? 1 : 0;
+      const auto &Amount = Op.Inputs[1 - Base];
+      const auto Delta = safety::detail::signedStackConstant(Amount);
+      if (!Delta || Amount.Size != AddressBytes ||
+          !stableScalarConstant(Amount))
+        return Frame::invalid();
+      return State.adjust(Input(Op.Inputs[Base]), *Delta,
+                          Op.Opcode == NdOp::INT_SUB);
+    };
+    const auto Result = Input(Root);
+    while (!Pending.empty()) {
+      auto [Def, Node] = Pending.pop_back_val();
+      if (!State.define(Node, Transfer(*Def)))
+        return std::nullopt;
+    }
+    const auto Value = State.value(Result);
+    if (Value.K != Frame::Kind::Value)
+      return std::nullopt;
+    if (AddressBytes < 8)
+      for (const auto &Entry : Nodes) {
+        const auto At = State.value(Entry.second);
+        if (At.K != Frame::Kind::Value || !fitsPointerOffset(At.Offset))
+          return std::nullopt;
+      }
+    return Value.Offset;
   }
 
   std::optional<int64_t> independentOffset(const MedVar &Value) {
@@ -1623,6 +1710,13 @@ std::optional<int64_t> MedEntryStackOffsets::query(const MedVar &Value) {
   if (!Index)
     Index = std::make_unique<Impl>(Func, Architecture, Format);
   return Index->Proof.independentOffset(Value);
+}
+
+std::optional<int64_t>
+MedEntryStackOffsets::queryCyclicSP(const MedVar &Value) {
+  if (!Index)
+    Index = std::make_unique<Impl>(Func, Architecture, Format);
+  return Index->Proof.cyclicStackOffset(Value);
 }
 
 void MedEntryStackOffsets::invalidate() { Index.reset(); }

@@ -2649,26 +2649,32 @@ void HighCWriter::writeStmts(const std::vector<HighStmt> &Stmts, int Indent,
     return false;
   };
   size_t Start = 0;
-  if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::ELF &&
-      CurrentFunc && &Stmts == &CurrentFunc->Body && End >= 2) {
-    llvm::SmallVector<I386EntryWord, I386EntryWord::Registers> Words;
+  if ((Opts.TheArch == Arch::X86 || Opts.TheArch == Arch::X64) &&
+      Opts.Format == BinaryFormat::ELF && CurrentFunc &&
+      &Stmts == &CurrentFunc->Body && End >= 2) {
+    llvm::SmallVector<X86EntryWord, X86EntryWord::Registers> Words;
     for (const auto &S : llvm::ArrayRef(Stmts).take_front(End)) {
       if (S.Kind != StmtKind::Assign || !S.KeepsName || !S.Dst || !S.Val ||
           S.Val->Kind != ExprKind::EntryRegister ||
           S.Val->EntryVA != CurrentFunc->Entry ||
           S.Val->EntryFunctionVA != CurrentFunc->Entry ||
           S.Val->Var.Kind != MedVar::Reg || S.Val->Var.SSAVer ||
-          !S.Val->Operands.empty() || S.Val->Var.Size != 4 || !S.Val->Type ||
-          S.Val->Type->Size != 4 || S.Dst->Kind != ExprKind::Var ||
-          S.Dst->Var != S.Val->Var || CarriesLabel(S) || stmtHiddenFromC(S))
+          !S.Val->Operands.empty() || !S.Val->Type ||
+          S.Val->Type->Size != S.Val->Var.Size ||
+          S.Dst->Kind != ExprKind::Var || !S.Dst->Type ||
+          S.Dst->Type->Size != S.Val->Var.Size ||
+          S.Dst->Var.Size != S.Val->Var.Size || CarriesLabel(S) ||
+          stmtHiddenFromC(S))
         break;
-      Words.push_back({S.Val->Var.RegOff, varName(S.Dst->Var)});
-      if (Words.size() > I386EntryWord::Registers)
+      // A loop preheader can rename the destination into a fresh local.
+      // The source occurrence owns the physical register, not its C name.
+      Words.push_back(
+          {S.Val->Var.RegOff, S.Val->Var.Size, varName(S.Dst->Var)});
+      if (Words.size() > X86EntryWord::Registers)
         break;
     }
-    if (auto Capture = renderI386EntryWords(Words)) {
-      emitIndent(Indent);
-      OS << *Capture;
+    if (auto Capture = renderX86EntryWords(Opts.TheArch, Words)) {
+      writeCIndentedSnippet(OS, *Capture, Indent);
       Start = Words.size();
     }
   }

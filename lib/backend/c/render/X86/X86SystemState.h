@@ -31,16 +31,17 @@ struct HighExpr;
 std::optional<uint64_t> x86LinuxEntryRegister(Arch A,
                                               const llvm::CallInst &Call);
 
-struct I386EntryWord {
-  // Eight GPRs less the stack and frame pointers.
-  static constexpr unsigned Registers = 6;
+struct X86EntryWord {
+  // At most sixteen GPRs less the stack pointer.
+  static constexpr unsigned Registers = 15;
   uint64_t Register;
+  unsigned Bytes;
   std::string Destination;
 };
 
 /// Snapshot adjacent guest inputs before C can reuse any of their registers.
 std::optional<std::string>
-renderI386EntryWords(llvm::ArrayRef<I386EntryWord> Inputs);
+renderX86EntryWords(Arch A, llvm::ArrayRef<X86EntryWord> Inputs);
 
 /// Read a guest input at function entry, not at its use.
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes);

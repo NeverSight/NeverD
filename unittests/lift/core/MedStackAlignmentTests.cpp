@@ -2239,6 +2239,88 @@ TEST(MedStackAlignment, BatchedQueriesRestoreStateAfterCyclesAndDepthRefusals) {
   }
 }
 
+TEST(MedStackAlignment, InterlockingLoopsRestoreEachOutgoingStackWord) {
+  // The entry of a cold continuation has its own backedge. Several
+  // conditional calls push one stack word, pop it and rejoin the loop.
+  // The exit reads a word of the parent's frame, not an outgoing argument.
+  for (Arch A : {Arch::X64, Arch::X86})
+    for (bool Reverse : {false, true})
+      for (bool Balanced : {true, false}) {
+        auto F = frameWithEntrySP(A);
+        const auto Entry = reg(0, A);
+        const auto Width = Entry.Size;
+        const auto Outer = reg(1, A);
+        const auto Inner = reg(2, A);
+        const auto Back = reg(11, A);
+        auto Join = [&](MedVar Output, std::initializer_list<MedVar> Values) {
+          auto &B = F.Blocks.emplace_back();
+          B.Id = F.Blocks.size() - 1;
+          auto &Phi = B.Phis.emplace_back();
+          Phi.Output = Output;
+          int Pred = 0;
+          for (const auto &V : Values)
+            Phi.Args.emplace_back(Pred++, V);
+          if (Reverse)
+            std::reverse(Phi.Args.begin(), Phi.Args.end());
+        };
+        Join(Outer, {Entry, Back, Back, Back});
+        Join(Inner, {Outer, Back, Back, Back, Back});
+        auto Before = Inner;
+        for (unsigned I = 0; I != 3; ++I) {
+          const auto Pushed = reg(3 + I * 3, A);
+          const auto Restored = reg(4 + I * 3, A);
+          const auto After = reg(5 + I * 3, A);
+          auto &Ops = F.Blocks.back().Ops;
+          Ops.push_back(op(NdOp::INT_SUB, Pushed, Before,
+                           MedVar::makeConst(Width, Width)));
+          Ops.push_back(
+              op(NdOp::INT_ADD, temp(I, A), Pushed,
+                 MedVar::makeConst(!Balanced && I == 1 ? Width * 2 : Width,
+                                   Width)));
+          Ops.push_back(op(NdOp::COPY, Restored, temp(I, A)));
+          Join(After, {Before, Restored, Restored});
+          Before = After;
+        }
+        MedEntryStackOffsets Offsets(F, A, BinaryFormat::ELF);
+        for (const auto &V : {Inner, Outer, Back, Inner}) {
+          SCOPED_TRACE(V.display());
+          EXPECT_EQ(Offsets.queryCyclicSP(V),
+                    Balanced ? std::optional<int64_t>(0) : std::nullopt);
+        }
+      }
+}
+
+TEST(MedStackAlignment, CyclicStackInputsRequireAnOriginAndEveryIntermediate) {
+  for (Arch A : {Arch::X64, Arch::X86}) {
+    auto F = frameWithEntrySP(A);
+    const auto Width = reg(0, A).Size;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 1;
+    const auto Seed = reg(1, A), Join = reg(2, A), Back = reg(3, A);
+    const auto Max = Width == 8 ? INT64_MAX : INT32_MAX;
+    F.Blocks.front().Ops.push_back(
+        op(NdOp::INT_ADD, Seed, reg(0, A), MedVar::makeConst(Max, Width)));
+    B.Phis.push_back({Join, {{0, Seed}, {1, Back}}});
+    B.Ops.push_back(
+        op(NdOp::INT_ADD, temp(0, A), Join, MedVar::makeConst(1, Width)));
+    B.Ops.push_back(
+        op(NdOp::INT_SUB, Back, temp(0, A), MedVar::makeConst(1, Width)));
+    auto Offset = [&] {
+      return MedEntryStackOffsets(F, A, BinaryFormat::ELF).queryCyclicSP(Join);
+    };
+    EXPECT_FALSE(Offset()); // +1 wraps before the cancelling -1.
+    F.Blocks.front().Ops.back().Inputs[1] = MedVar::makeConst(16, Width);
+    EXPECT_EQ(Offset(), 16);
+    B.Phis.front().Args.emplace_back(2, reg(4, A));
+    B.Phis.push_back({reg(4, A), {{2, reg(4, A)}}});
+    EXPECT_FALSE(Offset()); // An independent, unseeded cycle.
+    B.Phis.back().Args.emplace_back(0, Seed);
+    EXPECT_EQ(Offset(), 16);
+    B.Phis.back().Args.emplace_back(1, reg(0, A));
+    EXPECT_FALSE(Offset()); // A different offset on one path.
+  }
+}
+
 TEST(MedStackAlignment, InterlockingPhiLoopsShareAllIncomingStackOrigins) {
   for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
     for (BinaryFormat Format :

@@ -41,6 +41,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/SymbolDecoration.h"
+#include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
 #include "neverd/support/Parallel.h"
@@ -931,6 +932,15 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
   const auto StackPointer = getTargetRegInfo(Img.Arch).StackPointer;
   const bool NeedsCallSetup =
       !SetupArguments && llvm::any_of(Result.MedFuncs, [&](const auto &F) {
+        // A cold transfer can carry both parent-frame slots and registers.
+        // Their private argument order, and an inherited register pushed for
+        // a fixed call, need the same ABI binding as the LLVM route even in
+        // a selection with no indirect calls or loop headers.
+        const bool Cold = KernelSetup && x86LinuxColdPart(Img, F.Entry);
+        if (Cold && llvm::any_of(F.Params, [](const MedVar &P) {
+              return P.RegOff == kNoParamReg && P.Id >= 0;
+            }))
+          return true;
         bool Direct = false, JoinedSP = false;
         for (const auto &B : F.Blocks) {
           if (KernelSetup && !JoinedSP && B.Preds.size() > 1)
@@ -943,6 +953,8 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
               return true;
             if (Op.Opcode != NdOp::CALL)
               continue;
+            if (Cold && Op.CalleeStackArgs > 0)
+              return true;
             Direct = true;
             // A runtime format needs the shared reaching-word proof
             // even in a direct-only selection. Literal calls already

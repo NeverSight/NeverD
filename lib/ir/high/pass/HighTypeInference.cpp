@@ -261,7 +261,10 @@ std::set<uint64_t> detectPtrParamRegs(const MedFunc &Med) {
           }))
         continue;
       if (Op.Opcode == NdOp::INDIR_BR || Op.Opcode == NdOp::INDIR_CALL) {
-        if (Op.NumInputs >= 1 && Op.Inputs[0].Kind == MedVar::Reg)
+        // The same physical register can hold an integer at entry and a
+        // freshly loaded callback later. Only a live-in types the input.
+        if (Op.NumInputs && Op.Inputs[0].Kind == MedVar::Reg &&
+            Op.Inputs[0].SSAVer == 0)
           PtrRegs.insert(Op.Inputs[0].RegOff);
       }
       const MedVar *MemoryAddress = nullptr;
