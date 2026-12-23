@@ -19607,9 +19607,19 @@ prototype; unrelated slots do not declare a shared external function.
 A linked nullary C helper takes no arguments on a sibling jump. For
 example, Xen grant-table version negotiation returns void, while setup
 and resume return a 32-bit status. An empty BTF record alone is not such
-a contract for an assembly routine.
+a contract for an assembly routine. The x86 hibernation entry points
+`swsusp_arch_suspend` and `restore_image` have explicit `int(void)`
+declarations. Saving the processor context does not add C parameters.
 At a split i386 cdecl call, a spill through the incoming EBP can be
 distinguished from a pushed argument only with a proved frame distance.
+For a separate x86 cold entry, a leading JNE can use the ZF from a
+parent's adjacent accumulator CMP and JBE. The taken unsigned bound is
+not an equality test. Rebuild the equality comparison from the entry AX
+word only for a unique edge, with no branch bypassing the CMP. Keep an
+unresolved flag when that proof is missing. In the standalone C projection
+the accumulator is an explicit continuation input: a compiler can reuse
+RAX to fetch stack parameters before even the first asm statement.
+
 An independently selected amd64 cold partition can read part or all
 of the first word at the parent's stack pointer. Require a direct branch
 with a consistent allocated frame before exposing this continuation
@@ -19679,7 +19689,7 @@ that live base and its immediate dispatch (a memory call, register call
 or matching retpoline). Do not substitute the saved frame slot's address,
 a pre-unlock value, or the method pointer for the receiver.
 
-For linked x86 calls to raw spin lock/trylock/unlock and read/write
+For linked x86 calls to raw spin lock/trylock/unlock, mutex and read/write
 semaphore helpers, the native-width lock argument must follow its stated
 data object when the image moves. A zero-sized lockdep key at the same
 address is not the lock's extent. Bind at the final call use, not by
@@ -20112,6 +20122,10 @@ preserve those registers. A verified void call with no result register
 uses a void declaration on both C routes. Its clobber can reach a return
 through a join; an intervening EAX write establishes a new result. An
 unused call result alone does not prove void.
+The amd64 CR2 read is a distinct, nullary callee-save operation. Require
+the patch record, mutable slot, native CR2-to-AX instruction and plain
+return. Keep the indirect call and pass its other live GPRs through;
+a CR3 read or a CR2 write cannot establish that contract.
 For a callee-save vCPU predicate or queued spin unlock, the thunk must
 save and restore the complete register set around the matching native
 call. Unlock consumes DI and keeps DX live across the call. AX is scratch,
@@ -20248,6 +20262,22 @@ For an untyped i386 kernel call modeled with an EDX:EAX result, a caller
 reading EAX alone and one reading both halves must agree on one integer
 declaration. The emitter collects the call widths and fixed argument
 prefix once per unit, before splitting the LLVM bodies across shards.
+A fixed integer parameter count must not change the return carrier.
+Reading EDX to *preserve* bytes while updating DL does not prove a
+second return word. Trace demand through masks, slices and constant
+shifts; keep the pair when a preserved byte is actually consumed. At a
+return, restrict demand to the proved bytes only when the integer result
+type agrees. A low view of an extracted register field must not read
+beyond the field's SSA storage, even before LLVM optimization.
+
+A nonvolatile save can feed a private i386 register argument. If a
+recovered call reads the restored word, retain its matching stack store
+and capture the original live-in in both projections. Capture adjacent
+i386 guest words in one asm with memory outputs; a C assignment between
+two separate captures can reuse a still-unread register even at O0.
+A plain dead
+restore remains a prologue detail.
+
 Explicit result fields, source signatures and floating results remain
 separate. A CPU query itself only writes one native accumulator, not a
 pair just because the operation also writes EDX.
@@ -20259,6 +20289,9 @@ fail. For a frozen field extracted after a join of aggregate calls, the
 definedness check visits every producer and its inputs under one budget.
 A plain word declaration takes a string's address through uintptr_t,
 including an address inside a pooled string or at its terminator.
+For linked x86 kernel strcmp and strncmp calls, check the original
+target, arity and read-only string rather than the disambiguated C name.
+Only the two text arguments are eligible, never the count.
 For a call in a loop, a negative immediate added to SP can establish
 the fixed frame above the call only through an exact native-width offset
 proof. This does not assume a negative allocation for a variable operand

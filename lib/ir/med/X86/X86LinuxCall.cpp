@@ -437,13 +437,17 @@ X86LinuxCall registerGsiCall(Arch A) {
 // and no arguments on both regparm i386 and SysV AMD64. The grant-table
 // setup, resume and initialization routines return int, unlike the void
 // version negotiation that precedes setup in drivers/xen/grant-table.c.
+// include/linux/suspend.h and arch/x86/power/power.h also declare the
+// two assembly hibernation hooks as int(void), not register arguments
+// inferred from the context that the suspend path saves.
 bool nullaryWordResult(llvm::StringRef Name) {
   return Name == "acpi_tb_resize_root_table_list" ||
          Name == "acpi_tb_initialize_facs" ||
          Name == "acpi_tb_load_namespace" || Name == "get_next_ino" ||
          Name == "gnttab_max_grant_frames" || Name == "gnttab_setup" ||
          Name == "gnttab_resume" || Name == "gnttab_init" ||
-         Name == "syscore_suspend";
+         Name == "syscore_suspend" || Name == "swsusp_arch_suspend" ||
+         Name == "restore_image";
 }
 
 // include/linux/tracepoint.h: static_call(tp_func_NAME)(__data, args).
@@ -1074,7 +1078,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       return fourRegparmWords();
     // SETcc only defines the low byte. A subsequent MOV of its full
     // register into EAX does not make the old high bytes parameters.
-    if (Name == "kprobe_disarmed" || Name == "bpf_helper_changes_pkt_data" ||
+    // net/ipv4/fib_trie.c: update_suffix returns the new u8 length
+    // stored in the node. Neither the stride nor the index is a high word.
+    if (Name == "update_suffix" || Name == "kprobe_disarmed" ||
+        Name == "bpf_helper_changes_pkt_data" ||
         Name == "acpi_dev_ready_for_enumeration" ||
         Name == "tick_check_replacement" || Name == "pm_wakeup_pending" ||
         Name == "nh_dump_filtered") {
@@ -1282,7 +1289,8 @@ nativeParavirtCall(const BinaryImage &Image, const Symbol &S) {
   using ABI = X86LinuxCalls::Paravirt::Contract;
   const llvm::StringRef Name = S.Name;
   const bool PageWord = Name == "_paravirt_ident_64";
-  if (!PageWord && !Name.starts_with("native_") &&
+  const bool ReadCR2 = Name == "pv_native_read_cr2";
+  if (!PageWord && !ReadCR2 && !Name.starts_with("native_") &&
       Name != "pv_native_write_cr2")
     return std::nullopt;
   const bool Halt = Name == "native_halt";
@@ -1293,7 +1301,7 @@ nativeParavirtCall(const BinaryImage &Image, const Symbol &S) {
                          Name == "native_set_pud" || Name == "native_set_p4d" ||
                          Name == "native_set_pgd";
   if (!PageWord && !PageStore && !Halt && !SafeHalt && !Cache && !CR2 &&
-      S.Name != "native_write_cr3")
+      !ReadCR2 && S.Name != "native_write_cr3")
     return std::nullopt;
   if (!S.Size || !Image.isCodeRange(S.Addr, S.Size) ||
       Image.hasBytePatchIn(S.Addr, S.Size))
@@ -1307,6 +1315,13 @@ nativeParavirtCall(const BinaryImage &Image, const Symbol &S) {
     // Neither initializer proves what a replacement will do.
     if (Body.size() < 3 || Body[0] != 0x48 || Body[1] != 0x89 ||
         Body[2] != (PageWord ? 0xf8 : 0x37))
+      return std::nullopt;
+    Body = Body.drop_front(3);
+  } else if (ReadCR2) {
+    // PVOP_ALT_CALLEE0(mmu.read_cr2) returns the fault address in AX.
+    // A CR3 read has an ordinary clobber set, even with a similar body.
+    if (Body.size() < 3 || Body[0] != 0x0f || Body[1] != 0x20 ||
+        Body[2] != 0xd0)
       return std::nullopt;
     Body = Body.drop_front(3);
   } else if (Halt || SafeHalt) {
@@ -1338,6 +1353,8 @@ nativeParavirtCall(const BinaryImage &Image, const Symbol &S) {
           (Body.front() == 0xc3 ? 1u : getDirectBranchLength(Image.Arch)) ||
       !isX86LinuxPlainReturn(Image, S.Addr + (S.Size - Body.size())))
     return std::nullopt;
+  if (ReadCR2)
+    return ABI::ReadCR2;
   if (PageWord)
     return ABI::PageWord;
   if (PageStore)
@@ -2397,7 +2414,10 @@ bool irqFlowHandler(llvm::StringRef Name) {
 bool lockHelper(llvm::StringRef Name) {
   return Name == "_raw_spin_lock" || Name == "_raw_spin_unlock" ||
          Name == "_raw_spin_trylock" || Name == "down_read" ||
-         Name == "up_read" || Name == "down_write" || Name == "up_write";
+         Name == "up_read" || Name == "down_write" || Name == "up_write" ||
+         Name == "mutex_lock" || Name == "mutex_unlock" ||
+         Name == "mutex_trylock" || Name == "mutex_lock_interruptible" ||
+         Name == "mutex_lock_killable";
 }
 
 // Propagation preserves a join even when each incoming lock is the same.
@@ -2640,7 +2660,7 @@ void bindTextWords(const BinaryImage &Image, MedOp &Op,
 // The symbol list is unsorted. Repeated acquisitions and releases in
 // this module should not have to look the same helper or object up again.
 struct LockBindings {
-  enum class Kind { Other, Semaphore, Spin };
+  enum class Kind { Other, Sleeping, Spin };
   llvm::SmallDenseMap<va_t, Kind, 8> Helpers;
   struct Use {
     MedFunc *Owner;
@@ -2664,7 +2684,7 @@ struct LockBindings {
       const auto Name = helperName(Image, Target);
       if (lockHelper(Name))
         Helper->second =
-            Name.starts_with("_raw_spin_") ? Kind::Spin : Kind::Semaphore;
+            Name.starts_with("_raw_spin_") ? Kind::Spin : Kind::Sleeping;
     }
     if (Helper->second != Kind::Other)
       Uses.push_back({&F, V, &Arg, Input, Helper->second == Kind::Spin});
@@ -5381,21 +5401,6 @@ MedOp *readbackBeforeCall(MedBlock &B, size_t I, const TargetRegInfo &TRI) {
   }
   return nullptr;
 }
-
-void settleByteDemand(const MedFunc &Func, MedByteDemand &Demand,
-                      size_t Count) {
-  Demand.reserve(Count);
-  for (const auto &Call : Func.CallInfos)
-    for (const auto &Arg : Call.Args)
-      Demand.need(Arg, medBytesOf(Arg));
-  for (const auto &B : Func.Blocks) {
-    for (const auto &Phi : B.Phis)
-      Demand.define(Phi);
-    for (const auto &Op : B.Ops)
-      Demand.define(Op);
-  }
-  Demand.settle();
-}
 } // namespace
 
 void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
@@ -5432,7 +5437,7 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
   }
   if (!Readbacks.empty()) {
     MedByteDemand Demand(getTargetRegInfo(TheArch), false);
-    settleByteDemand(Func, Demand, Count);
+    Demand.settle(Func, Count);
     for (auto *Read : Readbacks)
       if (!Demand.bytesRead(Read->Output))
         Read->SourceObservedLoad = true;
@@ -5624,7 +5629,7 @@ bool X86LinuxCalls::foldEfiSelectorSpill(MedFunc &Func) const {
     }
   }
   MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
-  settleByteDemand(Func, Demand, Count);
+  Demand.settle(Func, Count);
   if (Demand.bytesRead(Reload->Output) != medBytesOf(Merge->Inputs[1]))
     return false;
   Merge->Opcode = NdOp::INT_ZEXT;
@@ -5673,7 +5678,7 @@ void foldX86LinuxUnreadMerges(MedFunc &Func, Arch TheArch) {
   if (Merges.empty())
     return;
   MedByteDemand Demand(getTargetRegInfo(TheArch), false);
-  settleByteDemand(Func, Demand, Count);
+  Demand.settle(Func, Count);
   for (MedOp *Op : Merges) {
     const auto LowBytes = Op->Opcode == NdOp::CONCAT ? Op->Inputs[1].Size : 1;
     if (Demand.bytesRead(Op->Output) >> LowBytes)

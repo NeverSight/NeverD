@@ -684,17 +684,22 @@ bool isX86LinuxLogData(const BinaryImage &Image, va_t Addr, uint64_t Size) {
 
 bool isX86LinuxPathArgument(const BinaryImage &Image, va_t Target,
                             unsigned Arity, unsigned Index) {
-  // AML evaluation consumes a method path and the EFI flag check logs
-  // the service name. Neither retains the pointer.
-  if (!Image.X86LinuxSites || Index != 1 || (Arity != 4 && Arity != 2))
+  // A comparison consumes text by value, even when the C emitter has
+  // disambiguated the linked symbol from a header declaration. Never
+  // reinterpret the count as a string or a pointer-identity comparison.
+  if (!Image.X86LinuxSites || Index > 1 || Arity < 2 || Arity > 4)
     return false;
   const auto *S = Image.findSymbolAt(Target);
-  return S && S->IsFunc && !S->IsBoundaryGuess && !S->IsSection &&
-         S->Origin == NameOrigin::Stated && S->Size &&
-         ((Arity == 4 && (S->Name == "acpi_evaluate_integer" ||
-                          S->Name == "acpi_evaluate_object")) ||
-          (Arity == 2 && S->Name == "efi_call_virt_check_flags")) &&
-         Image.isCodeRange(Target, S->Size) &&
+  if (!S || !S->IsFunc || S->IsBoundaryGuess || S->IsSection ||
+      S->Origin != NameOrigin::Stated || !S->Size)
+    return false;
+  const bool Compare = (Arity == 2 && S->Name == "strcmp") ||
+                       (Arity == 3 && S->Name == "strncmp");
+  const bool Path =
+      Index == 1 && ((Arity == 4 && (S->Name == "acpi_evaluate_integer" ||
+                                     S->Name == "acpi_evaluate_object")) ||
+                     (Arity == 2 && S->Name == "efi_call_virt_check_flags"));
+  return (Compare || Path) && Image.isCodeRange(Target, S->Size) &&
          !Image.functionHasBytePatch(Target);
 }
 

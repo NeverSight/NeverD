@@ -17,6 +17,7 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/support/GraphCycles.h"
 
@@ -268,6 +269,31 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
     return HighReads->contains(At);
   };
   std::optional<std::set<va_t>> UnreadHighResults;
+  // A byte write such as SETNE DL reads EDX to preserve its upper
+  // bytes. Only a consumer of those bytes is evidence for a high result.
+  // Settle demand once, and only for functions with such a candidate.
+  std::optional<MedByteDemand> Demand;
+  size_t Count = 0;
+  bool Exceptional = false;
+  const auto ReadsKeptBytes = [&](const MedOp &Read) {
+    if (TheArch != Arch::X86 || Func.SkippedSSA || Read.NumInputs != 2 ||
+        Read.Output.Kind != MedVar::Temp || Read.Inputs[0].Size != Half ||
+        !Read.Inputs[1].isConst() || medReadsInputsWhole(Read))
+      return true;
+    const bool Mask = Read.Opcode == NdOp::INT_AND &&
+                      (Read.Inputs[1].ConstVal == UINT32_C(0xffffff00) ||
+                       Read.Inputs[1].ConstVal == UINT32_C(0xffff0000));
+    if (!Mask && (Read.Opcode != NdOp::SUBBYTES || !Read.Inputs[1].ConstVal))
+      return true;
+    if (!Demand) {
+      // This is a caller-side observation, not a liveness decision.
+      // An unused alias of the merge isn't a physical high-word read.
+      // Keep the original evidence when an exceptional edge can expose it.
+      Demand.emplace(TRI, Exceptional).settle(Func, Count);
+    }
+    const auto Zero = Mask ? Demand->zeroBytes(Read.Inputs[1]) : 0;
+    return (Demand->bytesRead(Read.Output) & ~Zero) != 0;
+  };
   int HiId = -1;
   uint16_t HiBest = 0;
   int MaxVer = 0, MaxId = 0;
@@ -286,6 +312,8 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
     reserve(V);
   };
   for (const auto &B : Func.Blocks) {
+    Count += B.Ops.size() + B.Phis.size();
+    Exceptional |= !B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty();
     for (const auto &Op : B.Ops) {
       consider(Op.Output);
       for (const auto &Output : Op.IntrinsicOutputs)
@@ -453,7 +481,8 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
             continue;
           if (!RedefLo && In.RegOff == LoReg)
             ReadLo = true;
-          if (!RedefHi && In.RegOff == HiReg && readsHigh(Nx.Addr))
+          if (!RedefHi && !ReadHi && In.RegOff == HiReg && readsHigh(Nx.Addr) &&
+              ReadsKeptBytes(Nx))
             ReadHi = true;
         }
         if (Nx.Output.Kind == MedVar::Reg && Nx.Output.RegOff == LoReg)

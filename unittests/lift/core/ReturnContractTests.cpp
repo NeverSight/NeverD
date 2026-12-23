@@ -3628,6 +3628,43 @@ static std::vector<uint8_t> instructionBytes(llvm::ArrayRef<uint32_t> Words,
   return Code;
 }
 
+TEST(ReturnContract, LeftShiftReadsOnlyLanesReachingTheConsumer) {
+  const auto Input = rax(1), Output = temporary(8);
+  const auto Read = [&](MedVar Count, MedByteMask Bytes) {
+    MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
+    auto Shift = operation(NdOp::INT_LEFT, Output, {Input, Count});
+    Demand.define(Shift);
+    Demand.need(Output, Bytes);
+    Demand.settle();
+    return Demand.bytesRead(Input);
+  };
+  // Two byte-wide port reads, merged as (first << 8) + second,
+  // are observed only through the low word.
+  EXPECT_EQ(Read(MedVar::makeConst(8, 8), 3), 1u);
+  EXPECT_EQ(Read(MedVar::makeConst(8, 8), 1), 0u);
+  EXPECT_EQ(Read(MedVar::makeConst(7, 8), 2), 3u);
+  EXPECT_EQ(Read(MedVar::makeConst(12, 8), 4), 3u);
+  EXPECT_EQ(Read(MedVar::makeConst(63, 8), 0x80), 1u);
+  EXPECT_EQ(Read(MedVar::makeConst(64, 8), 2), 3u);
+  EXPECT_EQ(Read(temporary(9), 4), 7u);
+  EXPECT_EQ(
+      Read(MedVar::makeConst(8, 8, ConstantAddressProvenance::AddressFragment),
+           4),
+      7u);
+}
+
+TEST(ReturnContract, ReturnByteMergeUsesOnlyAnEstablishedNarrowResult) {
+  for (bool Narrow : {false, true}) {
+    auto F = function(CallerEntry, {block({returning(rax(1))})});
+    F.DefinedReturnBytes = 1;
+    if (Narrow)
+      F.ReturnType = NdType::makeInt(1);
+    MedByteDemand Demand(getTargetRegInfo(Arch::X64), false);
+    Demand.settle(F, 1);
+    EXPECT_EQ(Demand.bytesRead(rax(1)), Narrow ? 1u : 0xffu);
+  }
+}
+
 TEST(ReturnContract, UnalignedByteExtractionReadsBothSourceBytes) {
   const auto Input = rax(1), Output = temporary(8);
   const auto Read = [&](MedVar Count) {
