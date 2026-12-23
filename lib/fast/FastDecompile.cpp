@@ -1025,6 +1025,12 @@ bool Worker::readBody(va_t Entry, const CallFacts &Facts, Purpose Use,
         break;
       }
     }
+    if (Registers.KeepsConvention) {
+      const std::string *Name = Names.functionAt(Function.Entry);
+      if (!Registers.KeepsConvention(Function, Name ? *Name : "", Image,
+                                     Function.Refusal))
+        break;
+    }
     if (Registers.FuseRuns &&
         !Registers.FuseRuns(Function, Graph, Image, Function.Refusal))
       break;
@@ -1865,7 +1871,7 @@ void Worker::incomingWords(uint32_t &Read, uint32_t &PassedOn,
 
 unsigned Worker::stackWords(bool &Reaches, uint64_t *Widths, uint32_t *PassedOn,
                             uint32_t *Takes) const {
-  const unsigned Word = Registers.AddressBytes;
+  const unsigned Word = Registers.stackWord();
   unsigned Words = 0;
   // Where the words lie in room the caller keeps for them, as on x86-64,
   // the function takes those it reads before it stores to them on some
@@ -2880,7 +2886,7 @@ std::optional<ArgumentShape> declaredArguments(const BinaryImage &Image,
         Widths.size() - Positions, fast::limits::kMaxStackArguments));
     for (unsigned K = 0; K < Shape.Stack; ++K)
       setStackArgumentBytes(Shape, K, Widths[Positions + K],
-                            Registers.AddressBytes);
+                            Registers.stackWord());
   }
   return Shape;
 }
@@ -3482,7 +3488,7 @@ llvm::Error run(const BinaryImage &Image,
         for (unsigned K = 0; K < Shape.Stack; ++K)
           if (Registered + K < Declaration.Bytes.size())
             setStackArgumentBytes(Shape, K, Declaration.Bytes[Registered + K],
-                                  Registers.AddressBytes);
+                                  Registers.stackWord());
       }
       return std::optional<CalleeFacts>(Declared);
     }
@@ -4252,7 +4258,7 @@ llvm::Error run(const BinaryImage &Image,
   const auto RaiseStack = [&](size_t I, const ArgumentShape &From,
                               unsigned Words) {
     ArgumentShape &Of = Shape[I];
-    const unsigned Word = Registers.AddressBytes;
+    const unsigned Word = Registers.stackWord();
     for (unsigned K = 0; K < Words; ++K) {
       unsigned Bytes = stackArgumentBytes(From, K, Word);
       if (K < Of.Stack)

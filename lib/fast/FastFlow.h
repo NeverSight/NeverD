@@ -398,6 +398,11 @@ private:
   /// too, and the address a call of the next instruction pushes is no
   /// value the function was passed.
   bool findUnreadStores(const FunctionGraph &Graph, const FunctionBody &Body);
+  /// The argument cells, by index, whose incoming value the function reads
+  /// no byte of, though the liveness has it read where a write of some of
+  /// a cell's bytes keeps the others (RegisterModel::WritesArgumentBytes).
+  uint64_t undemandedArguments(const FunctionGraph &Graph,
+                               const FunctionBody &Body) const;
   /// Fills Used from the reads counted, with every store taken to read
   /// what it stores.
   void markUses(const FunctionGraph &Graph, const FunctionBody &Body);
@@ -441,6 +446,9 @@ private:
   std::vector<uint64_t> Held;
   std::vector<uint64_t> HeldOut;
   uint32_t OwnReads = 0;
+  /// What undemandedArguments() found of the function analyze() was
+  /// given: no argument the liveness has where the function starts.
+  uint64_t UndemandedArguments = 0;
   /// By block, while the facts of later functions are to come: what its
   /// statements read but in what a transfer passes one of those, and the
   /// cells a path to where it starts, and to where it ends, may have

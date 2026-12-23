@@ -1145,7 +1145,7 @@ void FunctionFlow::secondResultsRead(
       const Value Top = Operands[Operands.size() - S.StackArguments - 1];
       if (!Values.isStack(Top))
         continue;
-      const unsigned Word = Registers.AddressBytes;
+      const unsigned Word = Registers.stackWord();
       Words.clear();
       bool Carries = false;
       for (uint32_t I = To; I-- > Body.Blocks[Id].FirstStatement;) {
@@ -1331,7 +1331,7 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
   // Where arguments are passed on the stack, the stores of the words a
   // transfer lists as well: the block's last store of each word before
   // the transfer, of the value listed. The text passes the value there.
-  const unsigned Word = Registers.AddressBytes;
+  const unsigned Word = Registers.stackWord();
   for (uint32_t Id : Graph.Order) {
     const BlockBody &B = Body.Blocks[Id];
     uint32_t SinceCall = B.FirstStatement;
@@ -1389,11 +1389,23 @@ bool FunctionFlow::findUnreadStores(const FunctionGraph &Graph,
         Candidates.push_back({At, S.Size, I, Holds::Nothing});
       if (!Registers.PushesUnreadArguments)
         continue;
-      const ValueNode &Stored = Values.node(S.B);
-      if (Stored.Kind == ValueKind::Entry &&
-          (Stored.B == Id || PadValue(Stored)) &&
-          S.Size == Registers.cellBytes(Stored.A) && IsArgument(Stored.A) &&
-          !writtenOnEntry(Id, Stored.A))
+      // The incoming value whole, or bytes of it, as the AVR pushes the
+      // bytes of a register pair one at a time.
+      const ValueNode *Stored = &Values.node(S.B);
+      bool Whole = true;
+      if (Stored->Kind == ValueKind::Operation &&
+          Stored->Opcode == NdOp::SUBBYTES && Values.isConstant(Stored->B))
+        if (const ValueNode &Of = Values.node(Stored->A);
+            Of.Kind == ValueKind::Entry &&
+            Values.constantBits(Stored->B) + S.Size <=
+                Registers.cellBytes(Of.A)) {
+          Stored = &Of;
+          Whole = false;
+        }
+      if (Stored->Kind == ValueKind::Entry &&
+          (Stored->B == Id || PadValue(*Stored)) &&
+          (!Whole || S.Size == Registers.cellBytes(Stored->A)) &&
+          IsArgument(Stored->A) && !writtenOnEntry(Id, Stored->A))
         Candidates.push_back({At, S.Size, I, Holds::Nothing, true});
     }
   }
@@ -1581,6 +1593,105 @@ void FunctionFlow::solveLiveness(const FunctionGraph &Graph,
     LiveIn[Id] = In;
     return Changed;
   });
+  if (UndemandedArguments && EntryBlock < Blocks)
+    LiveIn[EntryBlock] &= ~UndemandedArguments;
+}
+
+uint64_t FunctionFlow::undemandedArguments(const FunctionGraph &Graph,
+                                           const FunctionBody &Body) const {
+  // The argument cells the liveness has read as the function was passed
+  // them, of more than a byte.
+  uint64_t Candidates = 0;
+  for (uint32_t Cell : Registers.IntegerArguments)
+    if (const uint8_t Index = CellIndex[Cell];
+        Index < 64 && ((LiveIn[EntryBlock] >> Index) & 1) &&
+        Registers.cellBytes(Cell) > 1)
+      Candidates |= uint64_t(1) << Index;
+  if (!Candidates)
+    return 0;
+  const size_t Nodes = Values.size();
+  const size_t Blocks = Graph.Blocks.size();
+  // Which bytes of each value something reads: a statement all of what it
+  // names but a store nothing reads, a later block what it reads of a
+  // register, and a value as much of each operand as its own bytes read
+  // take. By block and tracked cell, the bytes later blocks read of what
+  // it holds where the block ends, and those the block reads of what it
+  // holds where it starts.
+  std::vector<uint64_t> Demand(Nodes, 0);
+  std::vector<uint64_t> Out(Blocks * 64, 0), In(Blocks * 64, 0);
+  const auto Operand = [&](Value V, uint64_t Read) {
+    if (V != NoValue)
+      Demand[V] |= Read & byteMask(Values.node(V).Size);
+  };
+  for (bool Changed = true; Changed;) {
+    std::fill(Demand.begin(), Demand.end(), 0);
+    for (uint32_t Id : Graph.Order) {
+      const BlockBody &B = Body.Blocks[Id];
+      for (uint32_t I = B.FirstStatement;
+           I != B.FirstStatement + B.StatementCount; ++I) {
+        const Statement &S = Body.Statements[I];
+        if (S.Kind == StatementKind::Store && storesForNothing(I)) {
+          Operand(S.A, ~uint64_t(0));
+          continue;
+        }
+        forEachUse(Body, S, [&](Value V) { Operand(V, ~uint64_t(0)); });
+      }
+      for (const CellValue &Held : Body.outs(B)) {
+        const uint8_t Index = CellIndex[Held.Cell];
+        if (Index < 64)
+          Operand(Held.V, Out[Id * 64 + Index]);
+        else if (Index == Untracked || liveOut(Id, Held.Cell))
+          Operand(Held.V, ~uint64_t(0));
+      }
+    }
+    std::fill(In.begin(), In.end(), 0);
+    for (Value V = static_cast<Value>(Nodes); V-- > 1;) {
+      const uint64_t Read = Demand[V];
+      if (!Read)
+        continue;
+      const ValueNode &N = Values.node(V);
+      if (N.Kind == ValueKind::Entry) {
+        if (const uint8_t Index = CellIndex[N.A]; Index < 64 && N.B < Blocks)
+          In[N.B * 64 + Index] |= Read;
+        continue;
+      }
+      takenBytes(Values, N, Read, Operand);
+    }
+    // What a block's successors read of a cell, through those that leave
+    // it as they find it.
+    Changed = false;
+    for (bool Moved = true; Moved;) {
+      Moved = false;
+      for (size_t K = Graph.Order.size(); K-- > 0;) {
+        const uint32_t Id = Graph.Order[K];
+        for (unsigned Bit = 0; Bit < 64; ++Bit) {
+          const uint64_t Mask = uint64_t(1) << Bit;
+          uint64_t Read = 0;
+          Graph.forEachSuccessor(Graph.Blocks[Id], [&](uint32_t To) {
+            Read |= In[To * 64 + Bit];
+            if (!((Writes[To] | CallWrites[To]) & Mask))
+              Read |= Out[To * 64 + Bit];
+          });
+          uint64_t &Now = Out[Id * 64 + Bit];
+          if ((Now | Read) != Now) {
+            Now |= Read;
+            Moved = Changed = true;
+          }
+        }
+      }
+    }
+  }
+  uint64_t Undemanded = 0;
+  for (unsigned Bit = 0; Bit < 64; ++Bit) {
+    if (!((Candidates >> Bit) & 1))
+      continue;
+    uint64_t Read = In[EntryBlock * 64 + Bit];
+    if (!((Writes[EntryBlock] | CallWrites[EntryBlock]) & (uint64_t(1) << Bit)))
+      Read |= Out[EntryBlock * 64 + Bit];
+    if (!Read)
+      Undemanded |= uint64_t(1) << Bit;
+  }
+  return Undemanded;
 }
 
 void FunctionFlow::reviseLiveness(const FunctionGraph &Graph,
@@ -1843,12 +1954,21 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   // What is read, with every store taken to read what it stores; and once
   // more where that shows a store of an argument as the function was
   // passed it to be one nothing reads.
+  UndemandedArguments = 0;
   for (bool Again = true; Again;) {
     computeLiveness(Graph, Body);
     Again =
         (Registers.PushesUnreadArguments || Registers.ListsStackArguments) &&
         !Body.OpaqueFloating && Body.Unknowns.empty() && UnreadStore.empty() &&
         findUnreadStores(Graph, Body);
+  }
+  // An argument whose incoming bytes nothing reads, as a register pair one
+  // byte of which the function writes and reads, keeping the other, is
+  // none.
+  if (Registers.WritesArgumentBytes && EntryBlock != NoBlock &&
+      !Body.OpaqueFloating && Body.Unknowns.empty()) {
+    UndemandedArguments = undemandedArguments(Graph, Body);
+    LiveIn[EntryBlock] &= ~UndemandedArguments;
   }
   Analyzed = true;
   // Where the facts of the functions of the image are still to come, what

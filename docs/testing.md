@@ -16876,8 +16876,11 @@ read and written by number, a compare-and-swap with `SCOMPARE1`, floating
 arithmetic, comparisons and conversions, and a float read of a call's
 integer result as its bits. `FastAVRTests.cpp` covers an image of AVR code:
 a register pair's addition done a byte at a time read as one 16-bit
-addition, a comparison against `r1`, zero where a function starts, and a
-pair's two loads read as one.
+addition, a comparison against `r1`, zero where a function starts, a pair's
+two loads read as one, a 32-bit result in two pairs, an interrupt handler
+left out with its reason, a comparison of pairs before a branch, registers
+saved a byte at a time that are no arguments, and an argument on the stack
+read through Y.
 `FastX86Tests.cpp` covers an image of
 32-bit x86 code: the words a function takes on the stack in its heading and
 in a call of it, without the stores that put them there, and such a store

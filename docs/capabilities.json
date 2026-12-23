@@ -26461,10 +26461,13 @@
         "Linked MIPS ELF images in either byte order, including n32 and classic MIPS III o32 with wide registers",
         "Linked 32-bit and 64-bit PowerPC ELF images in either byte order",
         "Linked 32-bit and 64-bit RISC-V ELF images",
+        "Linked 32-bit and 64-bit SPARC ELF images and Xtensa ELF images under the windowed or CALL0 ABI",
+        "Linked AVR ELF images of the classic and enhanced cores, a register pair's byte instructions read as one 16-bit operation",
         "EVM bytecode with the selected fork and Solana SBF programs"
       ],
       "docs": [
         "docs/architecture.md",
+        "docs/avr.md",
         "docs/gui.md",
         "docs/testing.md"
       ],
@@ -26919,6 +26922,61 @@
           "target": "NeverDFastDecompileTests",
           "source": "unittests/fast/FastRISCVTests.cpp",
           "filter": "FastRISCV.AcceptsTheRegisterModelOfTheLoadedImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.APairsBytesInTurnAreOneAddition",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AThirtyTwoBitResultIsBothPairs",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AnInterruptHandlerIsLeftOutWithItsReason",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.ARegisterSavedAByteAtATimeIsNoArgument",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDFastDecompileTests",
+          "source": "unittests/fast/FastAVRTests.cpp",
+          "filter": "FastAVR.AFramePointersReadIsAStackArgument",
           "platforms": [
             "darwin",
             "linux",
