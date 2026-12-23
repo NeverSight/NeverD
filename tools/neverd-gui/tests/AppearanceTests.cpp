@@ -24,6 +24,7 @@
 #include "FunctionEditDialog.h"
 #include "GnomeModalDialogs.h"
 #include "HighlightLocks.h"
+#include "HoverFade.h"
 #include "IconLabel.h"
 #include "Icons.h"
 #include "InstructionInspectorDialog.h"
@@ -520,6 +521,29 @@ private slots:
     }
   }
 
+  void hoverFeedbackFollowsTheLastTarget_data() { addControlThemes(); }
+
+  void hoverFeedbackFollowsTheLastTarget() {
+    QFETCH(int, mode);
+    auto &theme = Theme::instance();
+    theme.setMode(Theme::Mode(mode));
+    QWidget owner;
+    HoverFade hover(owner);
+    QCOMPARE(hover.amount(), 0.0);
+    hover.setActive(true);
+    if (theme.highContrast())
+      QCOMPARE(hover.amount(), 1.0);
+    QTRY_COMPARE(hover.amount(), 1.0);
+    hover.setActive(false);
+    // Grabbing a fading divider must not wait for the next frame.
+    hover.setActive(true, true);
+    QCOMPARE(hover.amount(), 1.0);
+    hover.setActive(false);
+    if (theme.highContrast())
+      QCOMPARE(hover.amount(), 0.0);
+    QTRY_COMPARE(hover.amount(), 0.0);
+  }
+
   void quickStartTextContrast_data() { addControlThemes(); }
 
   void quickStartTextContrast() {
@@ -527,6 +551,21 @@ private slots:
     auto &theme = Theme::instance();
     theme.setMode(Theme::Mode(mode));
     const auto side = theme.chrome("QuickStartSide");
+    const auto history = theme.chrome("QuickStartHistory");
+    QVERIFY(history.isValid());
+    QVERIFY(contrast(history, theme.chrome("Base")) >= 4.5);
+    if (!theme.highContrast()) {
+      // History is warm, but neither a folder nor a missing file.
+      QVERIFY(history.red() > history.green() &&
+              history.green() > history.blue());
+      QVERIFY(history.hue() < theme.chrome("IconFolder").hue());
+      QVERIFY(history.green() - history.blue() >
+              theme.chrome("IconError").green() -
+                  theme.chrome("IconError").blue());
+      if (theme.dark())
+        QVERIFY(luminance(over(theme.chrome("QuickStartPressed"), side)) <=
+                luminance(over(theme.chrome("QuickStartActionHover"), side)));
+    }
     QVERIFY(contrast(theme.chrome("QuickStartMetadataText"), side) >= 4.5);
     const auto selected = theme.chrome("QuickStartSelection");
     const auto detail = theme.chrome("QuickStartSelectionDetail");
@@ -544,6 +583,8 @@ private slots:
                              "QuickStartPressed"}) {
       const auto face = over(theme.chrome(role), side);
       QVERIFY2(contrast(key, face) >= 4.5, role);
+      QVERIFY2(contrast(history, face) >= 3.0, role);
+      QVERIFY2(contrast(theme.chrome("QuickStartTitle"), face) >= 4.5, role);
       QVERIFY2(contrast(theme.chrome("QuickStartSecondaryText"), face) >= 4.5,
                role);
     }
@@ -1452,8 +1493,8 @@ private slots:
     auto *answer = yes;
     for (const auto mode :
          {Theme::Mode::Light, Theme::Mode::Dark, Theme::Mode::HighContrastLight,
-          Theme::Mode::HighContrastDark}) {
-      // Move off the initial default before the two high contrast themes.
+          Theme::Mode::HighContrastDark, Theme::Mode::Dark}) {
+      // Also check the other answer on returning to the ordinary palette.
       if (mode == Theme::Mode::HighContrastLight) {
         answer = no;
         answer->setFocus(Qt::TabFocusReason);
@@ -1462,6 +1503,14 @@ private slots:
       theme.setMode(mode);
       QCOMPARE(question.focusWidget(), answer);
       QVERIFY(answer->isDefault());
+      if (!theme.highContrast()) {
+        auto *secondary = answer == yes ? no : yes;
+        secondary->setAttribute(Qt::WA_UnderMouse, false);
+        const auto image = secondary->grab().toImage();
+        QCOMPARE(image.pixelColor(image.width() / 2,
+                                  qRound(3 * image.devicePixelRatio())),
+                 theme.chrome("ChoiceField"));
+      }
       const int side = heading->style()->pixelMetric(QStyle::PM_SmallIconSize);
       QCOMPARE(heading->pixmap().toImage(),
                icon(prompt.glyph).pixmap(side, side).toImage());
@@ -1550,6 +1599,8 @@ private slots:
     layout->addWidget(editable);
     layout->addWidget(spin);
     layout->addWidget(notes);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
     choice->setFocus(Qt::TabFocusReason);
@@ -1560,6 +1611,11 @@ private slots:
       return image.pixelColor(image.width() / 2,
                               qRound(y * image.devicePixelRatio()));
     };
+    auto *closeControl = buttons->button(QDialogButtonBox::Close);
+    closeControl->setAttribute(Qt::WA_UnderMouse, false);
+    QVERIFY(!closeControl->isDefault());
+    if (!theme.highContrast())
+      QCOMPARE(color(closeControl, 3), theme.chrome("ChoiceField"));
     field->setAttribute(Qt::WA_UnderMouse, false);
     const auto input = color(field, 3);
     const auto surface = theme.chrome("Window");
@@ -1660,6 +1716,31 @@ private slots:
     QCOMPARE(reset->iconSize(), QSize(14, 14));
     QCOMPARE(buttons->buttonRole(reset), QDialogButtonBox::ResetRole);
     QVERIFY(apply->isDefault());
+  }
+
+  void declarationErrorFollowsTheWindow() {
+    auto &theme = Theme::instance();
+    const auto previous = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(previous); });
+    theme.setMode(Theme::Mode::Dark);
+    Session session(QStringLiteral("unused-worker"));
+    SetTypeDialog dialog(session, 0, std::nullopt, QStringLiteral("reader"));
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *box = dialog.findChild<QDialogButtonBox *>();
+    auto *status = dialog.findChild<QLabel *>("setTypeStatus");
+    QVERIFY(status && box);
+    QTRY_VERIFY(box->button(QDialogButtonBox::Close));
+    auto *close = box->button(QDialogButtonBox::Close);
+    for (auto mode : {Theme::Mode::Light, Theme::Mode::HighContrastDark,
+                      Theme::Mode::HighContrastLight, Theme::Mode::Dark}) {
+      theme.setMode(mode);
+      QCOMPARE(status->palette().color(QPalette::WindowText),
+               theme.chrome("IconError"));
+      QCOMPARE(dialog.focusWidget(), close);
+    }
+    QTest::keyClick(close, Qt::Key_Return);
+    QTRY_VERIFY(!dialog.isVisible());
   }
 
   void inspectorCopyCommandsLeaveTheAccentToClose() {
@@ -2630,6 +2711,15 @@ private slots:
       const auto search = theme.chrome("IconSearch");
       const auto view = theme.chrome("IconView");
       QVERIFY(file != view && view != search && file != search);
+      // Most commands start disabled. Keep thin strokes on the empty
+      // toolbar recognizable, without matching the available actions.
+      const auto disabled =
+          icon("save").pixmap(QSize(16, 16), 1.0, QIcon::Disabled).toImage();
+      int peak = 0;
+      for (int y = 0; y < disabled.height(); ++y)
+        for (int x = 0; x < disabled.width(); ++x)
+          peak = std::max(peak, qAlpha(disabled.pixel(x, y)));
+      QVERIFY(peak >= 100 && peak < 128);
       const auto warning = theme.chrome("IconWarning");
       QVERIFY(file.saturation() < warning.saturation());
       // A folder is warmer than Save, but never as vivid as an alert.
@@ -3289,6 +3379,10 @@ private slots:
     const QRect frame = flags->style()->subControlRect(
         QStyle::CC_GroupBox, &box, QStyle::SC_GroupBoxFrame, flags);
     QCOMPARE(at(flags).y() + frame.top(), at(name).y());
+    const auto panel = flags->grab().toImage();
+    QCOMPARE(panel.pixelColor(panel.width() / 2,
+                              qRound(3 * panel.devicePixelRatio())),
+             Theme::instance().chrome("ChoiceField"));
     // A box with a title still keeps its room.
     QGroupBox titled(QStringLiteral("Options"));
     titled.resize(160, 80);
@@ -4190,6 +4284,26 @@ private slots:
     toggle->click();
     QVERIFY(!panel->isVisible());
     QCOMPARE(toggle->arrowType(), closed);
+  }
+
+  void splitterHighlightKeepsTheTrackThin() {
+    for (const auto direction : {Qt::Vertical, Qt::Horizontal}) {
+      const bool upright = direction == Qt::Vertical;
+      const auto at = [upright](int offset, int distance) {
+        return upright ? QPoint(2 + offset, distance)
+                       : QPoint(distance, 2 + offset);
+      };
+      QImage frame(upright ? QSize(5, 201) : QSize(201, 5),
+                   QImage::Format_ARGB32_Premultiplied);
+      frame.fill(Qt::white);
+      QPainter painter(&frame);
+      paintDeviceSeparator(painter, QRect(at(0, 0), at(0, 200)), direction,
+                           Qt::gray, 3, Qt::black);
+      painter.end();
+      QCOMPARE(frame.pixelColor(at(1, 100)), QColor(Qt::black));
+      QCOMPARE(frame.pixelColor(at(0, 12)), QColor(Qt::gray));
+      QCOMPARE(frame.pixelColor(at(1, 12)), QColor(Qt::white));
+    }
   }
 
   void splitterHandlesKeepAHairlineInTheirRoom_data() {

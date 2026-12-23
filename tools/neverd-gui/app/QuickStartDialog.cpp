@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "BidiText.h"
 #include "DevicePixels.h"
+#include "HoverFade.h"
 #include "IconLabel.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -194,7 +195,7 @@ QString folderOf(const QString &path) {
 
 /// A compact, flat keycap.
 void drawKey(QPainter &painter, const QRect &cap, const QString &key,
-             const QFont &font) {
+             const QFont &font, bool highlighted) {
   {
     DevicePixels device(painter);
     painter.setPen(QPen(chrome("QuickStartKeyBorder"), device.width(1)));
@@ -203,7 +204,7 @@ void drawKey(QPainter &painter, const QRect &cap, const QString &key,
                             device.length(3));
   }
   painter.setFont(font);
-  painter.setPen(chrome("QuickStartKeyText"));
+  painter.setPen(chrome(highlighted ? "QuickStartTitle" : "QuickStartKeyText"));
   painter.drawText(cap, Qt::AlignCenter, key);
 }
 
@@ -315,10 +316,12 @@ public:
 protected:
   void enterEvent(QEnterEvent *event) override {
     QPushButton::enterEvent(event);
+    hover_.setActive(true);
     update();
   }
   void leaveEvent(QEvent *event) override {
     QPushButton::leaveEvent(event);
+    hover_.setActive(false);
     update();
   }
 
@@ -332,16 +335,23 @@ protected:
     painter.setPen(Qt::NoPen);
     if (isEnabled() && isDown())
       painter.setBrush(chrome("QuickStartPressed"));
-    else if (isEnabled() && underMouse())
-      painter.setBrush(chrome("QuickStartActionHover"));
-    else if (defaultAction)
+    else if (isEnabled() && hover_.amount() > 0) {
+      const QColor face = chrome("QuickStartActionHover");
+      // The default row must remain visible while the pointer leaves it.
+      const auto base =
+          chrome(defaultAction ? "QuickStartDefaultAction" : "QuickStartSide");
+      painter.setBrush(
+          hover_.amount() == 1 ? face : blend(base, face, hover_.amount()));
+    } else if (defaultAction)
       painter.setBrush(chrome("QuickStartDefaultAction"));
     else
       painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(
         row, ::neverd::limits::gui_config::kQuickStartDialogRowRadius,
         ::neverd::limits::gui_config::kQuickStartDialogRowRadius);
-    if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+    const bool keyboardFocus =
+        hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange);
+    if (keyboardFocus) {
       DevicePixels device(painter);
       painter.setPen(QPen(chrome("QuietFocus"), device.width(1)));
       painter.setBrush(Qt::NoBrush);
@@ -377,7 +387,8 @@ protected:
         width() - ::neverd::limits::gui_config::kQuickStartDialogActionPadding -
             capWidth(),
         middle - 10, capWidth(), 20);
-    drawKey(painter, visual(cap), key_, keyFont);
+    drawKey(painter, visual(cap), key_, keyFont,
+            isEnabled() && (underMouse() || keyboardFocus));
 
     const int left =
         glyphArea.right() + 1 +
@@ -410,6 +421,7 @@ private:
     return std::max(20, QFontMetrics(keyFont).horizontalAdvance(key_) + 12);
   }
 
+  HoverFade hover_{*this};
   QString glyph_;
   const char *glyphTone_;
   QString key_, title_, description_;
@@ -600,7 +612,7 @@ protected:
     int top = std::max(0, (area.height() - height) / 2);
     painter.drawPixmap((area.width() - size) / 2, top,
                        glyph(QStringLiteral("start_previous"), size,
-                             chrome("IconFile"), devicePixelRatioF()));
+                             chrome("QuickStartHistory"), devicePixelRatioF()));
     top += size + 12;
     painter.setFont(heading);
     painter.setPen(chrome("QuickStartTitle"));
@@ -724,7 +736,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
       new StartButton(QStringLiteral("start_go"), "IconNavigation", goTitle,
                       tr("Work on your own"), goKey, side);
   previous_ = new StartButton(
-      QStringLiteral("start_previous"), "IconFile", previousTitle,
+      QStringLiteral("start_previous"), "QuickStartHistory", previousTitle,
       tr("Load the selected recent file"), previousKey, side);
   sideLayout->addWidget(newButton);
   sideLayout->addSpacing(4);

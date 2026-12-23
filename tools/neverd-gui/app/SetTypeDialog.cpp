@@ -30,6 +30,11 @@ namespace {
 
 constexpr char GeometrySetting[] = "setType/geometry";
 
+QString problemStyle() {
+  const QColor ink = Theme::instance().chrome(QStringLiteral("IconError"));
+  return QStringLiteral("color: %1").arg(ink.name());
+}
+
 /// Where a problem the engine words as "line:column: message" is.
 std::optional<std::pair<int, QString>> problemAt(const QString &message) {
   static const QRegularExpression at(
@@ -83,6 +88,10 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
   status_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   status_->setWordWrap(true);
   status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  connect(&Theme::instance(), &Theme::changed, this, [this] {
+    if (!reads_ && !status_->text().isEmpty())
+      status_->setStyleSheet(problemStyle());
+  });
   layout->addWidget(status_);
 
   parameters_ = new QTreeWidget(this);
@@ -176,8 +185,19 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
       variable_.isEmpty() ? QJsonObject{{"address", hexAddress(function_)}}
                           : variable_,
       this, [this](const QJsonObject &reply) { loaded(reply); },
-      [this](const QString &, const QString &message) {
-        subject_->setText(message);
+      [this, buttons](const QString &, const QString &message) {
+        // There is no declaration to edit. Don't show a disabled example
+        // that could be mistaken for a value read from this document.
+        subject_->hide();
+        field_->hide();
+        apply_->hide();
+        buttons->setStandardButtons(QDialogButtonBox::Close);
+        showProblem(message, 0);
+        status_->setTextInteractionFlags(Qt::TextSelectableByMouse |
+                                         Qt::TextSelectableByKeyboard);
+        auto *close = buttons->button(QDialogButtonBox::Close);
+        close->setDefault(true);
+        close->setFocus(Qt::OtherFocusReason);
       });
 }
 
@@ -343,8 +363,7 @@ void SetTypeDialog::refused(quint64 serial, const QString &text,
 void SetTypeDialog::showProblem(const QString &message, int column) {
   status_->setAlignment(Qt::AlignCenter);
   status_->setFont(subject_->font());
-  const QColor bad = Theme::instance().color(ColorRole::FitOutside);
-  status_->setStyleSheet(QStringLiteral("color: %1").arg(bad.name()));
+  status_->setStyleSheet(problemStyle());
   status_->setText(column > 0
                        ? QStringLiteral("✗ ") +
                              tr("At column %1: %2").arg(column).arg(message)

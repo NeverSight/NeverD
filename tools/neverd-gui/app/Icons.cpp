@@ -21,7 +21,9 @@
 namespace neverd::gui {
 namespace {
 constexpr char IconPrefix[] = ":/neverd/icons/";
-constexpr qreal DisabledOpacity = 0.35;
+// On an empty workbench most of the toolbar is unavailable. Keep the
+// silhouette readable, at the same strength as a disabled startup action.
+constexpr qreal DisabledOpacity = 0.45;
 
 struct IconRoles {
   QString command;

@@ -19,10 +19,12 @@
 #include "ThemePalette.h"
 #include "WorkbenchStyle.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFontDialog>
 #include <QFontMetricsF>
 #include <QFormLayout>
@@ -33,6 +35,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
@@ -45,6 +48,10 @@ namespace neverd::gui {
 namespace {
 namespace config = ::neverd::limits::gui_config;
 constexpr char OpcodeBytesKey[] = "listing/opcodeBytes";
+
+Theme::Choice selectedTheme(const QComboBox &combo) {
+  return static_cast<Theme::Choice>(combo.currentData().toInt());
+}
 
 // Use a fixed, local example even with no file open. Changing a preview
 // never writes a preference, changes the worker's listing or reloads it.
@@ -63,9 +70,13 @@ public:
             qOverload<>(&QWidget::update));
   }
 
-  void setChoice(Theme::Choice choice) {
-    choice_ = choice;
-    update();
+  void followTheme(QComboBox &combo) {
+    themes_ = &combo;
+    combo.view()->installEventFilter(this);
+    connect(&combo, &QComboBox::highlighted, this,
+            qOverload<>(&QWidget::update));
+    connect(&combo, &QComboBox::currentIndexChanged, this,
+            qOverload<>(&QWidget::update));
   }
 
   void setCodeFont(const QFont &font) {
@@ -89,8 +100,15 @@ public:
   }
 
 protected:
+  bool eventFilter(QObject *object, QEvent *event) override {
+    // Escape and outside clicks hide the list without changing the index.
+    if (event->type() == QEvent::Hide)
+      update();
+    return QWidget::eventFilter(object, event);
+  }
+
   void paintEvent(QPaintEvent *) override {
-    const auto mode = resolveTheme(choice_, Theme::instance().mode());
+    const auto mode = resolveTheme(previewChoice(), Theme::instance().mode());
     const auto color = [mode](ColorRole role) { return viewColor(mode, role); };
     using Role = ColorRole;
     QPainter painter(this);
@@ -172,7 +190,17 @@ protected:
   }
 
 private:
-  Theme::Choice choice_ = Theme::instance().choice();
+  Theme::Choice previewChoice() const {
+    if (!themes_)
+      return Theme::instance().choice();
+    const auto *list = themes_->view();
+    if (list->isVisible() && list->currentIndex().isValid())
+      return static_cast<Theme::Choice>(
+          list->currentIndex().data(Qt::UserRole).toInt());
+    return selectedTheme(*themes_);
+  }
+
+  QPointer<QComboBox> themes_;
   QFont codeFont_ = Theme::instance().codeFont();
   bool prefixes_;
   int bytes_;
@@ -205,10 +233,6 @@ QIcon themeSwatch(Theme::Choice choice) {
   return icon;
 }
 
-Theme::Choice selectedTheme(const QComboBox &combo) {
-  return static_cast<Theme::Choice>(combo.currentData().toInt());
-}
-
 QComboBox *themeSelector(QFormLayout &form, ListingSample &sample) {
   auto *combo = new QComboBox(form.parentWidget());
   combo->setObjectName(QStringLiteral("appearanceTheme"));
@@ -225,9 +249,7 @@ QComboBox *themeSelector(QFormLayout &form, ListingSample &sample) {
   add(Theme::Choice::System, MainWindow::tr("System (follows the desktop)"));
   combo->setCurrentIndex(combo->findData(int(Theme::instance().choice())));
   form.addRow(MainWindow::tr("Theme:"), combo);
-  QObject::connect(
-      combo, &QComboBox::currentIndexChanged, &sample,
-      [combo, &sample] { sample.setChoice(selectedTheme(*combo)); });
+  sample.followTheme(*combo);
   return combo;
 }
 
@@ -308,14 +330,15 @@ void MainWindow::chooseTheme() {
   dialog.setWindowTitle(tr("Colors"));
   auto *layout = new QVBoxLayout(&dialog);
   layout->setSpacing(config::kWorkbenchStyleDialogMargin);
-  auto *form = new QFormLayout;
-  layout->addLayout(form);
+  // Keep the sample above the popup in both theme pickers.
   auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
-  auto *theme = themeSelector(*form, *sample);
   auto *preview =
       optionSection(dialog, QStringLiteral("colors"), sample->accessibleName());
   preview->addWidget(sample);
   layout->addLayout(preview);
+  auto *form = new QFormLayout;
+  layout->addLayout(form);
+  auto *theme = themeSelector(*form, *sample);
   if (accepted(dialog, *layout))
     Theme::instance().setChoice(selectedTheme(*theme));
 }
@@ -331,9 +354,10 @@ void MainWindow::showOptions() {
   auto *appearance =
       optionSection(dialog, QStringLiteral("options"), tr("Appearance"));
   layout->addLayout(appearance);
+  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
+  appearance->addWidget(sample);
   auto *form = new QFormLayout;
   appearance->addLayout(form);
-  auto *sample = new ListingSample(*disassembly_->listing(), &dialog);
   auto *theme = themeSelector(*form, *sample);
 
   auto *bytes = new QSpinBox(&dialog);
@@ -350,7 +374,6 @@ void MainWindow::showOptions() {
   columns->addWidget(bytes);
   columns->addWidget(prefixes, 1);
   form->addRow(label, columns);
-  appearance->addWidget(sample);
   const auto updateSample = [=] {
     sample->setColumns(prefixes->isChecked(), bytes->value());
   };

@@ -16873,7 +16873,23 @@ private slots:
             QVERIFY(!normal.isNull() && normal != system);
             QCOMPARE(swatch.pixmap(16, 16, QIcon::Selected).toImage(), normal);
           }
-          options->setCurrentIndex(options->findData(int(target)));
+          const int next = options->findData(int(target));
+          const int initial = options->currentIndex();
+          options->showPopup();
+          auto *list = options->view();
+          QTRY_VERIFY(list->isVisible());
+          list->setCurrentIndex(options->model()->index(next, 0));
+          const auto tentative = sample->grab().toImage();
+          QVERIFY(tentative != first);
+          QCOMPARE(options->currentIndex(), initial);
+          QVERIFY(sample->mapToGlobal(sample->rect().bottomLeft()).y() <
+                  options->mapToGlobal(QPoint()).y());
+          QTest::keyClick(list, Qt::Key_Escape);
+          QTRY_VERIFY(!list->isVisible());
+          QCOMPARE(sample->grab().toImage(), first);
+          QCOMPARE(options->currentIndex(), initial);
+          options->setCurrentIndex(next);
+          QCOMPARE(sample->grab().toImage(), tentative);
         }
         const auto second = sample->grab().toImage();
         QVERIFY(first != second);
@@ -17276,6 +17292,47 @@ private slots:
     QTRY_COMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
   }
 
+  void typePickerReportsAnUnavailableSourceOnce() {
+    Workbench bench;
+    QVERIFY(QTest::qWaitForWindowExposed(bench.window.get()));
+    TypePickerDialog picker(
+        bench.session,
+        {{"function", hexAddress(Base + 0x70)}, {"parameter", 0}}, "arg0",
+        bench.window.get());
+    picker.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&picker));
+    auto *subject = picker.findChild<QLabel *>("typePickerSubject");
+    auto *empty = picker.findChild<QLabel *>("typePickerEmpty");
+    QVERIFY(subject && empty);
+    QTRY_VERIFY(empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY2(!subject->isVisible() || subject->text() != empty->text(),
+             qPrintable(subject->text()));
+  }
+
+  void unavailableDeclarationLeavesOnlyTheProblemAndClose() {
+    Workbench bench;
+    QVERIFY(QTest::qWaitForWindowExposed(bench.window.get()));
+    SetTypeDialog dialog(bench.session, Base + 0x70, 1, QStringLiteral("arg1"),
+                         bench.window.get());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *status = dialog.findChild<QLabel *>("setTypeStatus");
+    auto *field = dialog.findChild<QLineEdit *>("setTypeField");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(status && field && buttons);
+    QTRY_VERIFY(!status->text().isEmpty());
+    QVERIFY(status->isVisible() && !field->isVisible());
+    QVERIFY(status->textInteractionFlags() & Qt::TextSelectableByKeyboard);
+    auto *close = buttons->button(QDialogButtonBox::Close);
+    QVERIFY(close && close->isVisible());
+    for (const auto *button : buttons->buttons())
+      if (button != close)
+        QVERIFY(!button->isVisible());
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    QVERIFY(!dialog.isVisible());
+  }
+
   void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
     QTemporaryDir directory;
     Workbench bench;
@@ -17312,6 +17369,16 @@ private slots:
     filter->clear();
     QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
     QVERIFY(!empty->isVisible() && evidence->isVisible() && apply->isEnabled());
+    QCOMPARE(preview->text(), selected);
+    // A compact window still has room for the candidate's name and a
+    // readable preview. The splitter must also remain adjustable.
+    picker.resize(610, 400);
+    QTRY_VERIFY(evidence->width() >= list->width());
+    auto *splitter = picker.findChild<QSplitter *>();
+    QVERIFY(splitter);
+    const int width = list->width();
+    splitter->setSizes({width + 30, evidence->width() - 30});
+    QVERIFY(list->width() > width);
     QCOMPARE(preview->text(), selected);
   }
 
