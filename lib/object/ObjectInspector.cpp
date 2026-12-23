@@ -12,13 +12,16 @@
 #include "ObjectInspectorInternal.h"
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
+#include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/NE/NEModule.h"
+#include "neverd/loader/PSX/PSXDisc.h"
 #include "neverd/loader/PSX/PSXExecutable.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/loader/XBE/XBEModule.h"
+#include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/support/LoadProgress.h"
@@ -377,7 +380,7 @@ Error inspectArchive(const Archive &ArchiveFile, const json::Object &Request,
       consumeError(std::move(Iteration));
       return Size.takeError();
     }
-    Field Row{"ar.member." + hex(Member.getChildOffset()), Name->str(),
+    Field Row{archive::memberID(Member.getChildOffset()), Name->str(),
               hex(*Size), "Archive member size"};
     Row.Evidence = json::Object{{"index", Index++}};
     if (!ArchiveFile.isThin()) {
@@ -419,49 +422,18 @@ Expected<MemoryBufferRef> selectArchiveMember(const Archive &Library,
   if (!Member || Library.isThin())
     return createStringError(errc::invalid_argument,
                              "Choose a physically stored archive member");
-  const auto Name = Member->getAsString();
-  const auto Index = Member->getAsUINT64();
-  if (!Name && !Index)
+  // A load reads a member as this chooses it.
+  const auto Choice = archive::parseMemberChoice(*Member);
+  if (!Choice)
     return createStringError(errc::invalid_argument,
                              "Expected a member id, name or index");
-  Error Iteration = Error::success();
-  std::optional<MemoryBufferRef> Selected;
-  uint64_t At = 0;
-  for (const auto &Child : Library.children(Iteration)) {
-    if (Stop && Stop()) {
-      consumeError(std::move(Iteration));
-      return llvm::errorCodeToError(
-          std::make_error_code(std::errc::operation_canceled));
-    }
-    auto EntryName = Child.getName();
-    if (!EntryName) {
-      consumeError(std::move(Iteration));
-      return EntryName.takeError();
-    }
-    const std::string ID = "ar.member." + hex(Child.getChildOffset());
-    const bool Match =
-        Index ? *Index == At : *Name == *EntryName || *Name == ID;
-    ++At;
-    if (!Match)
-      continue;
-    if (Selected) {
-      consumeError(std::move(Iteration));
-      return createStringError(
-          errc::invalid_argument,
-          "Ambiguous archive member name. Select its id or index");
-    }
-    auto Buffer = Child.getMemoryBufferRef();
-    if (!Buffer) {
-      consumeError(std::move(Iteration));
-      return Buffer.takeError();
-    }
-    Selected = *Buffer;
-  }
-  if (Iteration)
-    return std::move(Iteration);
+  auto Members = archive::listMembers(Library, Stop);
+  if (!Members)
+    return Members.takeError();
+  auto Selected = archive::selectMember(*Members, *Choice);
   if (!Selected)
-    return createStringError(errc::invalid_argument, "Unknown archive member");
-  return *Selected;
+    return Selected.takeError();
+  return MemoryBufferRef((*Selected)->Bytes, Library.getFileName());
 }
 
 std::string hex(uint64_t Value) {
@@ -951,6 +923,15 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                    "A PlayStation executable (PS-X EXE): neverd decompile "
                    "loads its program; the object inspector does not read "
                    "it");
+  if (xbe::hasXboxDisc(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "An original Xbox disc image: neverd decompile loads its "
+                   "default.xbe; the object inspector does not read it");
+  if (psx::hasPlayStationDisc(arrayRefFromStringRef(File)))
+    return failure("unsupported_input",
+                   "A PlayStation disc image: neverd decompile loads the "
+                   "boot file its SYSTEM.CNF names; the object inspector "
+                   "does not read it");
   if (esp::isAppImage(arrayRefFromStringRef(File)))
     return failure("unsupported_input",
                    "An ESP app image: neverd decompile loads its segments; "

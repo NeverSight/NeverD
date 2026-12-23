@@ -13,6 +13,7 @@
 #include "neverd/backend/MIPS/MIPSBarrierSource.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSMSASource.h"
+#include "neverd/backend/MIPS/MIPSR5900FloatSource.h"
 #include "neverd/backend/MIPS/MIPSScalarFPSource.h"
 #include "neverd/backend/MIPS/MIPSSourceCompiler.h"
 #include "neverd/ir/high/HighIR.h"
@@ -71,6 +72,29 @@ void writeMIPSScalarHelpers(
   const char *Reg = Wide ? "uint64_t" : "uint32_t";
   for (const auto &[Key, Name] : Helpers) {
     const auto [Id, Selector] = Key;
+    if (const auto F = mips::r5900FloatForm(Id)) {
+      // The R5900's own unit runs it: its arithmetic is not IEEE 754's.
+      if (!Image || !Image->MIPS || !Image->MIPS->R5900)
+        throw std::runtime_error(
+            "native R5900 floating point requires an R5900 image");
+      const auto Asm = mips::r5900FloatAssembly(*F);
+      OS << "static __attribute__((noinline)) "
+         << mips::instructionModeCAttribute(InstructionMode::MIPSClassic)
+         << (F->WritesCondition ? "uint8_t " : "uint32_t ") << Name << "(";
+      std::vector<std::string> Pointers;
+      if (!F->WritesCondition)
+        Pointers.push_back("&result");
+      for (unsigned I = 0; I < F->arity(); ++I) {
+        OS << (I ? ", " : "") << "uint32_t a" << I;
+        Pointers.push_back("&a" + std::to_string(I));
+      }
+      OS << ") { uint32_t " << (F->WritesCondition ? "fcsr" : "result") << "; "
+         << Asm.cStatement(Pointers, "fcsr")
+         << (F->WritesCondition ? " return (uint8_t)(fcsr >> 23 & 1u); }"
+                                : " return result; }")
+         << "\n\n";
+      continue;
+    }
     if (mips::isMSANativeVector(Id) || mips::isMSAControl(Id)) {
       if (!Image || !Image->MIPS || !Image->MIPS->HasMSA ||
           Image->MIPS->ISARevision != 5)
@@ -291,7 +315,8 @@ renderMIPSScalar(const HighExpr &E, Arch Target, const std::string &Name,
                        : "(" + Expression(*E.Operands[1], 1) + ")");
   }
   if (mips::isMSANativeVector(E.IntrinsicId) ||
-      mips::isScalarFPArithmetic(E.IntrinsicId)) {
+      mips::isScalarFPArithmetic(E.IntrinsicId) ||
+      mips::r5900FloatForm(E.IntrinsicId)) {
     std::string Call = Name + "(";
     const unsigned First = mips::scalarFPHasSelector(E.IntrinsicId) ? 1 : 0;
     for (unsigned I = First; I < E.Operands.size(); ++I) {

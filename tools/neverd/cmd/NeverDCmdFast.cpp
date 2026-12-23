@@ -54,13 +54,14 @@ void writeToStandardOutput(void *, const char *Bytes, size_t Size) {
 }
 
 /// The whole image's text, written as the route gives it rather than
-/// through one string of the whole text.
+/// through one string of the whole text. Nothing reads the session after
+/// it, so its image gives up its copy of the file first.
 int writeWholeImage(neverd_session_t Sess) {
   OutputFileAtFirstWrite File{OutputFile.getValue(), std::nullopt, {}};
   const bool ToFile = !OutputFile.empty();
   if (sdk::writeFastDecompile(
-          Sess, ToFile ? writeToOutputFile : writeToStandardOutput, &File) <
-      0) {
+          Sess, ToFile ? writeToOutputFile : writeToStandardOutput, &File,
+          /*ReleaseFileBytes=*/true) < 0) {
     WithColor::error() << "fast decompile failed: " << takeLastError(Sess)
                        << "\n";
     return 1;

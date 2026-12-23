@@ -34,6 +34,12 @@ llvm::Expected<MIPSELFCodegenTarget> configureMIPSELFCodegen(
   };
   if (Profile && Profile->architecture(archLittleEndian(Target)) != Target)
     return Unsupported("input ABI disagrees with the requested architecture");
+  // MIPS III code generation selects the doubleword multiplies and
+  // divides, LL/SC and doubles that the R5900 does not have, and EABI
+  // passes floats apart from integers, as no n32 code generation does.
+  if (isMIPSEABI(Target) || (Profile && Profile->R5900))
+    return Unsupported("no code generation keeps to the R5900's "
+                       "instructions and EABI's calls");
 
   const unsigned HistoricalISA =
       Profile ? Profile->HistoricalISA : (isMIPS64O32(Target) ? 3 : 0);

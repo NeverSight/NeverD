@@ -9284,6 +9284,66 @@ TEST(FastDecompile, RefusesWhatItDoesNotRead) {
   EXPECT_TRUE(Text.empty());
 }
 
+TEST(FastDecompile, AnObjectsUndefinedFunctionsAreImportsWithoutABody) {
+  // An object file as the loader lays it out: its text at 0, and a slot of
+  // no bytes for each undefined function, which its calls reach directly.
+  //   tail_len:     jmp strlen
+  //   called_twice: push rbx; mov rbx, rdi; call puts; mov rdi, rbx;
+  //                 call puts; inc eax; pop rbx; ret
+  //   pointer_to:   lea rax, [rip + strlen]; ret
+  constexpr va_t Strlen = 0x100, Puts = 0x108;
+  const uint8_t Code[] = {
+      0xe9, 0xfb, 0x00, 0x00, 0x00, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x48, 0x89, 0xfb, 0xe8, 0xef, 0x00, 0x00,
+      0x00, 0x48, 0x89, 0xdf, 0xe8, 0xe7, 0x00, 0x00, 0x00, 0xff, 0xc0, 0x5b,
+      0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+      0x48, 0x8d, 0x05, 0xc9, 0x00, 0x00, 0x00, 0xc3};
+  const uint8_t Slots[16] = {};
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Image.IsRelocatable = true;
+  fasttest::mapBytes(Image, ".text", 0,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Code), std::end(Code));
+  fasttest::mapBytes(Image, "extern", Strlen,
+                     SegmentFlags::Readable | SegmentFlags::Writable,
+                     std::begin(Slots), std::end(Slots));
+  fasttest::bindImport(Image, "strlen", Strlen);
+  fasttest::bindImport(Image, "puts", Puts);
+  Image.ObjectExternFunctionEntries = {Strlen, Puts};
+  // The session lists the undefined functions with the others.
+  const std::vector<std::pair<va_t, std::string>> Functions = {
+      {0, "tail_len"},
+      {0x10, "called_twice"},
+      {0x30, "pointer_to"},
+      {Strlen, "strlen"},
+      {Puts, "puts"}};
+  const std::string Text = fasttest::decompile(Image, Functions);
+  // A call or a jump to one is a call of the import, whose prototype the
+  // route knows; no body of one is written or left out.
+  EXPECT_NE(Text.find("3 functions, 0 left out"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("uint64_t tail_len(uint8_t *rdi)\n{\n    return "
+                      "strlen(rdi); // jumps there\n}"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(Text.find("    puts(rdi);\n    return (uint32_t)puts(rdi) + 1;"),
+            std::string::npos)
+      << Text;
+  // Its address is the function's, not a slot that holds it.
+  EXPECT_NE(Text.find("return &strlen;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("left out:"), std::string::npos) << Text;
+  // Read alone, one has no body to read.
+  fast::FastDecompileOutput Output;
+  llvm::Error Declared =
+      fast::fastDecompileFunction(Image, Functions, Strlen, Output);
+  ASSERT_TRUE(static_cast<bool>(Declared));
+  EXPECT_EQ(llvm::toString(std::move(Declared)),
+            "the object file declares the function at 0x100 and does not "
+            "define it: it has no body to read");
+}
+
 TEST(FastDecompile, UsesThePlatformOfMappedX64Code) {
   BinaryImage Image = fixtureImage();
   Image.Format = BinaryFormat::Raw;

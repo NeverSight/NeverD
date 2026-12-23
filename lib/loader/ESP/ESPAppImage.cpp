@@ -38,6 +38,10 @@ constexpr uint8_t kChecksumSeed = 0xEF;
 constexpr unsigned kDigestBytes = 32;
 // The app's description at the start of its read-only data.
 constexpr uint32_t kDescriptionMagic = 0xABCD5432;
+// esptool aligns a segment the chip maps from flash to the MMU's page by a
+// segment of padding before it, at a load address below this, which the
+// bootloader checksums and does not load.
+constexpr uint32_t kPaddingEnd = 0x10000;
 constexpr unsigned kDescriptionVersionAt = 16;
 constexpr unsigned kDescriptionProjectAt = 48;
 constexpr unsigned kDescriptionTextBytes = 32;
@@ -204,6 +208,12 @@ llvm::Expected<AppImage> readAppImage(llvm::ArrayRef<uint8_t> Bytes) {
       return failure("segment " + llvm::Twine(K) + " at " + hex(S.Address) +
                      " runs past the end of the file");
     const uint64_t End = uint64_t(S.Address) + S.Size;
+    if (End <= kPaddingEnd) {
+      for (uint8_t Byte : Bytes.slice(At, S.Size))
+        Checksum ^= Byte;
+      At += S.Size;
+      continue;
+    }
     const Region *Home = nullptr;
     for (const Region &R : Map)
       if (S.Address >= R.Begin && End <= R.End)

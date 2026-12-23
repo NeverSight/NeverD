@@ -21,6 +21,101 @@ def mentions(texts, previous, current):
     return SIGNALS[present(previous) + 2 * present(current)]
 
 
+def segment_trace(events, commit, previous, current):
+    """Project a complete accepted chain onto public trial literals, not raw text."""
+    if commit.get("prepared"):
+        # Background requests have a separate ledger. The installation and
+        # answer wire can be checked, but don't invent a foreground segment.
+        return dict(status="prepared")
+
+    def compact(value):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, sort_keys=True)
+
+    def digest(text):
+        return hashlib.sha256(compact({"summary": text}).encode()).hexdigest()
+
+    start = request = response = None
+    cursor, summary, steps = 0, "", []
+    try:
+        for e in events:
+            kind = e["kind"]
+            if kind == "context_compaction_started":
+                start = e
+                cursor, summary, steps = 0, "", []
+                request = response = None
+            elif kind == "context_summary_request":
+                request, response = e, None
+            elif kind == "context_summary_response":
+                response = e
+            elif kind == "context_summary_accepted":
+                if not start or not request or not response or "facts" not in e:
+                    return dict(status="unknown")
+                if (
+                    response.get("outputLimited")
+                    or response.get("error")
+                    or e["offset"] != cursor
+                    or request["offset"] != cursor
+                    or e["end"] != request["end"]
+                    or not cursor < e["end"] <= start["sourceCharacters"]
+                    or e["sourceCharacters"] != start["sourceCharacters"]
+                    or e["replaces"] != digest(summary)
+                ):
+                    return dict(status="mismatch")
+                body = request["request"]
+                turns = replay.public_turns(body.get("input", body.get("messages", [])))
+                if not turns or (summary and summary not in turns[-1][1]):
+                    return dict(status="mismatch")
+                (reply,) = replay.public_turns(response["output"])
+                state = json.loads(reply[1])
+                candidate = compact(state)
+                old = set(json.loads(summary)["facts"]) if summary else set()
+                new = set(state["facts"])
+                expected = {
+                    "in": len(old),
+                    "out": len(new),
+                    "carried": len(old & new),
+                    "added": len(new - old),
+                    "dropped": len(old - new),
+                }
+                if (
+                    reply[0] != "assistant"
+                    or digest(candidate) != e["result"]
+                    or e["facts"] != expected
+                ):
+                    return dict(status="mismatch")
+                values = [
+                    state["objective"],
+                    *new,
+                    *state["evidence"],
+                    *state["open_questions"],
+                    *state["next_steps"],
+                ]
+                steps.append(
+                    dict(
+                        offset=cursor,
+                        end=e["end"],
+                        facts=expected,
+                        incoming=steps[-1]["outgoing"] if steps else "neither",
+                        outgoing=mentions(values, previous, current),
+                    )
+                )
+                cursor, summary = e["end"], candidate
+                request = response = None
+        if not steps:
+            return dict(status="unknown")
+        if (
+            cursor != start["sourceCharacters"]
+            or request
+            or response
+            or digest(summary) != commit["result"]
+            or summary != commit["checkpoint"]
+        ):
+            return dict(status="mismatch")
+    except (KeyError, IndexError, AttributeError, TypeError, ValueError):
+        return dict(status="mismatch")
+    return dict(status="verified", segments=steps)
+
+
 def observe(events, saved, prompt, row, expected, previous, current, *, manual=False, update=None):
     """Follow the installed checkpoint, not the last (possibly abandoned) preview."""
     delivered = row["status"] == "succeeded" and bool(row["text"].strip())
@@ -80,6 +175,9 @@ def observe(events, saved, prompt, row, expected, previous, current, *, manual=F
         result["link"] = "mismatch"
         return result
     result["link"] = "verified"
+    result["transfer"] = segment_trace(events[:index], commit, previous, current)
+    if type(commit.get("beforeEstimate")) is int and type(commit.get("afterEstimate")) is int:
+        result["estimatedInputSaved"] = commit["beforeEstimate"] - commit["afterEstimate"]
     result["retained"] = mentions(
         [s for role, s in first[1:-1] if role == "user"], previous, current
     )

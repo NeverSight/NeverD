@@ -266,6 +266,9 @@ HARNESS_ACTION(QVariantMap, previewThread, (const QString &id, bool side),
 HARNESS_ACTION(bool, forkThread,
                (const QString &id, bool side, const QString &revision),
                (id, side, revision))
+HARNESS_ACTION(QVariantMap, previewPublicDraft, (bool side), (side))
+HARNESS_ACTION(bool, createPublicDraft, (bool side, const QVariantMap &selection),
+               (side, selection))
 HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
                (id, side))
 HARNESS_ACTION(bool, prepareReplyRecovery,

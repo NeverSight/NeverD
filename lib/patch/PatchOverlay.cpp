@@ -14,6 +14,7 @@
 
 #include "neverd/patch/PatchOverlay.h"
 
+#include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 #include "neverd/patch/Limits.h"
@@ -25,6 +26,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/Object/Archive.h"
 #include "llvm/Object/Binary.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/MachO.h"
@@ -181,9 +183,30 @@ llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
           *Img.InputFileSHA256)
     return patchError("input changed since it was loaded");
   File.Snapshot = std::move(*Buffer);
+  // A static library holds the image the loader read at its member's
+  // offset.
+  llvm::MemoryBufferRef ImageBytes = File.Snapshot->getMemBufferRef();
+  if (!Img.ArchiveMember.empty()) {
+    auto Library = llvm::object::Archive::create(ImageBytes);
+    if (!Library)
+      return Library.takeError();
+    auto Members = archive::listMembers(**Library);
+    if (!Members)
+      return Members.takeError();
+    auto Member = archive::selectMember(*Members, {Img.ArchiveMember, {}});
+    if (!Member || (*Member)->External ||
+        (*Member)->DataOffset != Img.ArchiveMemberOffset) {
+      if (!Member)
+        llvm::consumeError(Member.takeError());
+      return patchError("the static library lost the member its loader read");
+    }
+    File.Base = (*Member)->DataOffset;
+    ImageBytes = llvm::MemoryBufferRef((*Member)->Bytes,
+                                       ImageBytes.getBufferIdentifier());
+  }
   if (Img.Format != BinaryFormat::MachO && Img.Format != BinaryFormat::COFF)
     return File;
-  auto Binary = llvm::object::createBinary(File.Snapshot->getMemBufferRef());
+  auto Binary = llvm::object::createBinary(ImageBytes);
   if (!Binary)
     return Binary.takeError();
   const auto SetMachOHeaders =

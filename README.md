@@ -56,13 +56,13 @@ NeverD is a native and smart-contract analysis and decompilation engine built on
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables.
+Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables. A static library (`.a` or `.lib`) loads one object member at a time, chosen with `--archive-member`.
 
 The other targets each have their own guide:
 
 | Target | Scope | Guide |
 |--------|-------|-------|
-| **MIPS** ELF | Disassembly, CFG recovery, C and LLVM output. Admitted functions recompile to relocatable ELF, and `neverd patch --relink` rebuilds fixed-address executables, PIEs and shared libraries. | [MIPS](docs/mips.md) |
+| **MIPS** ELF | Disassembly, CFG recovery, C and LLVM output. Admitted functions recompile to relocatable ELF, and `neverd patch --relink` rebuilds fixed-address executables, PIEs and shared libraries. PlayStation 2 R5900 files (EABI, n32 and o32) decompile with their integer core, the Emotion Engine's multiplies and 128-bit loads and stores. | [MIPS](docs/mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP app image | Experimental. ELF supports little-endian RV32 (ILP32, ILP32D) and RV64 (LP64, LP64D) with M, A, C and selected Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm and Zicsr features. Linked RV32 and RV64 EFI images use the integer ABI with M, A, C and Zicsr. ESP32-C2, ESP32-C3, ESP32-C6 and ESP32-H2 app images load as RV32IMC or RV32IMAC under the integer ABI. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **PowerPC** ELF | Experimental. PPC32 System V and PPC64 ELFv1 / ELFv2, big- and little-endian: a scalar integer subset, POWER10 prefixed instructions and part of VMX. | [RISC-V and PowerPC](docs/riscv-powerpc.md) |
 | **SPARC** ELF | Experimental. SPARC32 (V8, V8+) and SPARC64 (V9), big-endian: an integer subset with delay slots, register windows, PLT imports and GCC’s position-independent code. | [SPARC](docs/sparc.md) |

@@ -62,6 +62,7 @@ set(NEVERD_SDK_SOURCES
     capi/LocalTypesDebugContext.cpp
     capi/SessionMsvcSource.cpp
     capi/SessionSidecar.cpp
+    capi/StaticLibraryChoice.cpp
     capi/ProjectInput.cpp
     capi/NeverDCAPIOptimize.cpp
     capi/NeverDCAPIPatch.cpp
@@ -188,6 +189,23 @@ neverd_stage_notices(neverd_shared nlohmann-json "${CMAKE_SOURCE_DIR}/LICENSES/n
 if(BUILD_TESTING)
     target_sources(neverd_shared PRIVATE capi/SessionTestAccess.cpp)
 endif()
+# The fast route's libraries come first. A template instance that many
+# objects define stays where the linker first loads it, so the instances
+# the fast route runs sit beside its own code, and a run maps fewer of the
+# 64 KiB windows of code the kernel maps around each page it touches.
+target_link_libraries(neverd_shared PRIVATE
+    NeverDFast
+    NeverDLoader
+    capstone_static
+    NeverDDecode
+    NeverDLift
+    NeverDIRLow
+    NeverDIR
+    NeverDSigs
+    NeverDLibC
+    NeverDSupport
+    NeverDDebugInfo
+    NeverDPipeline)
 if(NEVERD_ENABLE_WEB_ANALYSIS)
     target_sources(neverd_shared PRIVATE capi/TauriInitializer.cpp)
     target_link_libraries(neverd_shared PRIVATE NeverDWeb)
@@ -221,36 +239,27 @@ target_compile_features(neverd_shared PUBLIC cxx_std_20)
 # resolve those symbols from libneverd.dylib at link time.
 target_link_libraries(neverd_shared PRIVATE
     NeverDProjectDatabase
-    NeverDPipeline
     NeverDPatch
     NeverDBackendC
     NeverDBackendSwift
     NeverDBackendLLVM
     NeverDCodeGen
-    NeverDDecode
     NeverDAArch64UnwindRecovery
-    NeverDLift
-    NeverDLoader
     NeverDObjectInspector
     NeverDJVMRecovery
     NeverDModel
     NeverDPythonRecovery
     NeverDDalvik
     NeverDLuaRecovery
-    NeverDSupport
     NeverDPassIR
     NeverDPassMIR
-    NeverDLibC
-    NeverDDebugInfo
     NeverDModules
     NeverDSolver
     NeverDSymbolic
     NeverDConcolic
     NeverDSafety
     NeverDTranslate
-    NeverDSigs
     NeverDDiff
-    NeverDFast
     NeverDSBF
     NeverDTypes
     NeverDUnpack
@@ -362,6 +371,27 @@ if(UNIX AND NOT APPLE AND NOT CMAKE_CROSSCOMPILING)
     if(NEVERD_LINKER_PACKS_RELATIVE_RELOCATIONS)
         target_link_options(neverd_shared PRIVATE
             "LINKER:-z,pack-relative-relocs")
+    endif()
+endif()
+
+# On ELF the initializers already sit together in .text.startup, but the
+# llvm::cl templates they call are spread over .text, and each start maps
+# the fault-around window of every page it touches. text-section-order.ld
+# places them right after the initializers. This needs GNU ld 2.43; other
+# linkers keep their order.
+if(UNIX AND NOT APPLE)
+    set(_neverd_text_order "${CMAKE_CURRENT_SOURCE_DIR}/text-section-order.ld")
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS
+        "LINKER:--section-ordering-file=${_neverd_text_order}")
+    check_cxx_source_compiles("int main() { return 0; }"
+        NEVERD_LINKER_ORDERS_SECTIONS)
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(NEVERD_LINKER_ORDERS_SECTIONS)
+        target_link_options(neverd_shared PRIVATE
+            "LINKER:--section-ordering-file=${_neverd_text_order}")
+        set_property(TARGET neverd_shared APPEND PROPERTY
+            LINK_DEPENDS "${_neverd_text_order}")
     endif()
 endif()
 

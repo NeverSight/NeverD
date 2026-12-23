@@ -413,6 +413,9 @@ private:
   bool decodeR6HardwareRegister(const uint8_t *Bytes, uint32_t Word, va_t Addr);
   bool decodeMicroMIPSRelease6(const uint8_t *Bytes, size_t Len, va_t Addr);
   bool decodeMIPSReservation(const uint8_t *Bytes, uint32_t Word, va_t Addr);
+  /// The R5900's own instruction \p Word, spelled \p Name.
+  bool decodeR5900(const uint8_t *Bytes, uint32_t Word, const char *Name,
+                   va_t Addr);
   bool decodeMIPSPairedSingle(const uint8_t *Bytes, uint32_t Physical,
                               va_t Addr);
   /// Classic DSP64 forms have no native Capstone entry. Absent means the
@@ -488,6 +491,8 @@ private:
   uint8_t MIPSISARevision = 2;
   uint8_t MIPSHistoricalISA = 0;
   bool MIPSNeedsDecodeGuard = false;
+  /// The image's code is the R5900's (MIPSR5900.h).
+  bool MIPSR5900 = false;
   /// The ARM handle reads the M-profile instruction set (BinaryImage's
   /// ARMMicrocontrollerProfile).
   bool ARMMicrocontroller = false;

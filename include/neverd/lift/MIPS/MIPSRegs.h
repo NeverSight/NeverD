@@ -44,6 +44,18 @@ inline constexpr bool isVector(uint64_t Offset) {
   return Offset >= VectorBase && Offset < w(VectorCount) &&
          (Offset - VectorBase) % VectorBytes == 0;
 }
+/// The R5900's registers are 128 bits wide: the GPRs hold their low halves,
+/// and these slots, past the vector registers and the fast route's condition
+/// codes, their high halves, which only its 128-bit loads and stores and
+/// multimedia instructions name.
+inline constexpr uint64_t UpperBase = 0x500;
+inline constexpr uint64_t upper(unsigned Index) {
+  return UpperBase + Index * SlotBytes;
+}
+inline constexpr bool isUpper(uint64_t Offset) {
+  return Offset >= UpperBase && Offset < upper(32) &&
+         (Offset - UpperBase) % SlotBytes == 0;
+}
 
 } // namespace mipsreg
 

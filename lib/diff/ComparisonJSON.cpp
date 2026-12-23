@@ -330,6 +330,15 @@ void writeComparison(llvm::raw_ostream &OS, const ComparisonResult &R,
     });
     J.attributeObject("primary", [&] { writeIdentity(J, P); });
     J.attributeObject("secondary", [&] { writeIdentity(J, S); });
+    // This describes the loaded inputs, not the completeness of a match.
+    // A copy can have a different path; overlays can share the file hash.
+    if (SummaryOnly) {
+      const bool SameSnapshot = !P.Identity.SHA256.empty() &&
+                                !P.Identity.Revision.empty() &&
+                                programAnalysisIdentity(P.Identity) ==
+                                    programAnalysisIdentity(S.Identity);
+      J.attribute("same_snapshot", SameSnapshot);
+    }
     J.attribute("similarity", R.Similarity);
     J.attribute("confidence", R.Confidence);
     J.attributeObject("coverage", [&] {

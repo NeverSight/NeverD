@@ -31,7 +31,7 @@ symbols with `rg -n`, then read the surrounding section.
 | Change integer return recovery across shared exits, register views, variable shifts or MIPS stack-saved return addresses | [Return recovery skill](.agents/skills/neverd-return-recovery/SKILL.md) |
 | Change how an x86 RET that does not return to its caller is lifted or printed: `push label; ret`, a 16-bit LEAVE before RET, an overwritten return address | [x86 return transfers skill](.agents/skills/neverd-x86-return-transfers/SKILL.md) |
 | Change or review Windows SEH, `_local_unwind`, Control Flow Guard, or a rewrite of a PE with exception tables | [Windows SEH skill](.agents/skills/neverd-windows-seh/SKILL.md) |
-| Change a GitHub workflow, action pin, or workflow trigger | [Workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md) |
+| Change a GitHub workflow, action pin, trigger or Actions policy | [Workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md) and [CI trust boundary](.github/ci-policy.md#pull-request-trust-boundary) |
 | Add or fix an instruction-reference entry, example, translation or language; change `neverd isa`, the instruction-help API or the Explain-instruction dialog | [Instruction reference skill](.agents/skills/neverd-instruction-reference/SKILL.md) |
 | Add or fix an IR-reference entry (a LowIR or MedIR operation), example, translation or language; add an opcode to `NdOps.h`; change `neverd ir`, the IR-help API, the Explain-operation action or the IR reference window | [IR reference skill](.agents/skills/neverd-ir-reference/SKILL.md) |
 | Change CLI behavior or usage | [CLI usage](README.md#cli) |
@@ -76,8 +76,11 @@ symbols with `rg -n`, then read the surrounding section.
   Commit, push and merge them there before updating NeverD's LLVM submodule.
   Do not add LLVM patch files or build-directory source overlays to NeverD.
 - A workflow that runs in this repository is the file on the trusted branch.
-  A fork must not be able to replace that file or the actions it runs. Follow
-  the [workflow trust skill](.agents/skills/neverd-workflow-trust/SKILL.md).
+  A fork must not be able to replace that file or the actions it runs. Keep
+  [Actions policies 38277 and 38390](.github/ci-policy.md#pull-request-trust-boundary)
+  together. Only `.github/workflows/harness-handoff-pr.yml` may use
+  `pull_request_target`. It reads metadata and dispatches same-repository
+  heads only. Never check out code, run PR content or write caches in that job.
 
 ## Build, verify, finish
 

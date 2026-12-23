@@ -35,11 +35,12 @@ Do not add them. Mentioning `github.event.pull_request` inside a
 `pull_request_target` and `workflow_run` load the workflow from the default
 branch. Keep that definition:
 
-- `pull_request_target` may pass the pull request number, head ref, and head
-  repository to `gh` as environment values. It must not check out a
-  repository, the pull request head, or the merge ref, and it must not run a
-  script taken from the pull request. `cancel-closed-pr-runs.yml` is the
-  existing shape.
+- Only `harness-handoff-pr.yml` may use `pull_request_target`. Follow the
+  [CI trust boundary](../../../.github/ci-policy.md#pull-request-trust-boundary).
+  Pass PR metadata as environment values, not shell source. Never check out
+  a repository, run PR code or artifacts, write caches or dispatch a fork.
+  `cancel-closed-pr-runs.yml` still declares this event but is blocked by
+  policy; do not copy it as a working example.
 - `workflow_run` checks out `github.sha` or a commit the trusted trigger job
   has already bound, with `persist-credentials: false`. It must not check out
   `github.event.workflow_run.head_sha` or the triggering head repository.

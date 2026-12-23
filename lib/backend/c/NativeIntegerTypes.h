@@ -16,9 +16,11 @@
 namespace neverd {
 
 /// GNU-compatible C targets provide __int128 with 64-bit pointers, and also
-/// with the n32 ABI's 64-bit MIPS registers despite its 32-bit pointers.
+/// with the 64-bit MIPS registers of n32 and EABI despite their 32-bit
+/// pointers.
 inline bool cTargetHasInt128(Arch Target) {
-  return isMIPSN32(Target) || getTargetRegInfo(Target).PointerSize >= 8;
+  return isMIPSN32(Target) || isMIPSEABI(Target) ||
+         getTargetRegInfo(Target).PointerSize >= 8;
 }
 
 } // namespace neverd

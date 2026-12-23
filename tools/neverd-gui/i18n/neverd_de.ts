@@ -8018,8 +8018,16 @@ Abdeckung: %7</translation>
         <translation>Einstellungen</translation>
     </message>
     <message>
+        <source>Showing the previous comparison. Choose Compare to use the new inputs.</source>
+        <translation>Der vorherige Vergleich wird angezeigt. Wählen Sie „Vergleichen“, um die neuen Eingaben zu verwenden.</translation>
+    </message>
+    <message>
         <source>Starting comparison worker…</source>
         <translation>Vergleichsprozess wird gestartet…</translation>
+    </message>
+    <message>
+        <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
+        <translation>Die Binärdateien sind identisch (gleicher SHA-256-Wert). Konfidenz und Abdeckung beschreiben die Analyse, keine Dateiunterschiede.</translation>
     </message>
     <message>
         <source>Trace observed callers, callees and entry points of this function.</source>
@@ -8060,6 +8068,10 @@ Abdeckung: %7</translation>
     <message>
         <source>no</source>
         <translation>nein</translation>
+    </message>
+    <message>
+        <source>none observed</source>
+        <translation>keine festgestellt</translation>
     </message>
     <message>
         <source>not applicable</source>

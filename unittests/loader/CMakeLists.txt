@@ -66,10 +66,14 @@ add_neverd_unittest(NeverDNEModuleTests
 )
 
 add_neverd_unittest(NeverDXBEModuleTests
+  PSXDiscTests.cpp
   PSXExecutableTests.cpp
   ESPAppImageTests.cpp
+  StaticLibraryTests.cpp
   XBEModuleTests.cpp
+  XboxDiscTests.cpp
   LINK_COMPONENTS Fast Loader Support
+  LINK_LIBS LLVMObjectYAML
 )
 
 add_neverd_unittest(NeverDCILMetadataTests

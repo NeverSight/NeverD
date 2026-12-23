@@ -509,8 +509,11 @@ struct TargetRegInfo {
   /// word (MIPS big endian). Scalar results still use IntReturnReg.
   bool IntegerReturnPairHighFirst = false;
 
+  /// n32 and EABI pass and return words as wide as their registers, wider
+  /// than their addresses.
   unsigned integerReturnWordBytes() const {
-    return isMIPSN32(TheArch) ? FullRegWidth : PointerSize;
+    return isMIPSN32(TheArch) || isMIPSEABI(TheArch) ? FullRegWidth
+                                                     : PointerSize;
   }
   unsigned integerReturnWordOffset(unsigned Lane) const {
     return (IntegerReturnPairHighFirst ? 1 - Lane : Lane) *

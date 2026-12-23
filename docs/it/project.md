@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,13 +58,13 @@ NeverD è un motore di analisi e decompilazione per codice nativo e smart contra
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Ogni cella è implementata, anche se la profondità di integrazione varia; vedi la [matrice di copertura dell’architettura](architecture.md#support-and-test-depth). Mach-O i386 usa oggetti rilocabili thin (a singola architettura) perché le versioni attuali di macOS non sono più in grado di collegare i vecchi eseguibili i386.
+Ogni cella è implementata, anche se la profondità di integrazione varia; vedi la [matrice di copertura dell’architettura](architecture.md#support-and-test-depth). Mach-O i386 usa oggetti rilocabili thin (a singola architettura) perché le versioni attuali di macOS non sono più in grado di collegare i vecchi eseguibili i386. Una libreria statica (`.a` o `.lib`) si carica un membro oggetto alla volta, scelto con `--archive-member`.
 
 Gli altri target hanno ciascuno una propria guida:
 
 | Target | Ambito | Guida |
 |--------|--------|-------|
-| **MIPS** ELF | Disassemblaggio, recupero del CFG, output C e LLVM. Le funzioni ammesse si ricompilano in ELF rilocabile, e `neverd patch --relink` ricostruisce eseguibili a indirizzo fisso, PIE e librerie condivise. | [MIPS](mips.md) |
+| **MIPS** ELF | Disassemblaggio, recupero del CFG, output C e LLVM. Le funzioni ammesse si ricompilano in ELF rilocabile, e `neverd patch --relink` ricostruisce eseguibili a indirizzo fisso, PIE e librerie condivise. I file R5900 della PlayStation 2 (EABI, n32 e o32) si decompilano con il nucleo intero, le moltiplicazioni dell’Emotion Engine e i caricamenti e salvataggi a 128 bit. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, immagine applicativa ESP | Sperimentale. ELF supporta RV32 (ILP32, ILP32D) e RV64 (LP64, LP64D) little-endian con le estensioni M, A, C e alcune funzionalità Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm e Zicsr. Le immagini EFI collegate per RV32 e RV64 usano l'ABI per gli interi con M, A, C e Zicsr. Le immagini applicative di ESP32-C2, ESP32-C3, ESP32-C6 ed ESP32-H2 si caricano come RV32IMC o RV32IMAC con l'ABI per gli interi. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | Sperimentale. PPC32 System V e PPC64 ELFv1 / ELFv2, big-endian e little-endian: un sottoinsieme di istruzioni intere scalari, le istruzioni con prefisso di POWER10 e parte di VMX. | [RISC-V e PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | Sperimentale. SPARC32 (V8, V8+) e SPARC64 (V9), big-endian: un sottoinsieme di istruzioni intere con delay slot, finestre di registri, import PLT e codice indipendente dalla posizione di GCC. | [SPARC](../sparc.md) |

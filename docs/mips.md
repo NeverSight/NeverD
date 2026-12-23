@@ -3414,6 +3414,98 @@ and [R4000 manual](https://www.cs.columbia.edu/~youngjin/download/MIPSR4000.pdf)
 Independent instruction replay qualifies valid integer values, not the timing
 behavior of a historical physical processor.
 
+### The PlayStation 2's R5900
+
+An ELF32 file whose flags name the R5900 (`EF_MIPS_MACH_5900`) with MIPS III
+is admitted little-endian, for EABI with 64-bit registers as the console's
+own tools build it (`Arch::MIPS64EABIEL`), for n32 (`Arch::MIPS64N32EL`),
+or for o32 in 32-bit mode as Clang builds for `-march=r5900`
+(`Arch::MIPS64O32EL`). GNU tools' ABI record must name the R5900's
+instructions as the extension of the ISA (`AFL_EXT_5900`). Any other machine
+flag is still refused. EABI passes eight integer arguments in `a0`–`a3` and
+`t0`–`t3`, named floats in `f12`–`f19`, which it counts apart from the
+integer registers, and the rest in words of eight bytes from the stack
+pointer, with no home area; addresses are four bytes and the stack is
+aligned to eight. A record wider than a word goes by reference, which the
+record placements do not describe.
+
+The processor's instruction set (`mips::r5900StandardInstructionAvailable`,
+shared by the decoder and the lifter) is MIPS III's without doubleword
+multiplication and division, `LL`/`SC` and their doubleword forms,
+`LDC1`/`SDC1`, the doubleword moves of coprocessor 0 and the formats of
+double precision and long words, with MIPS IV's `MOVN`, `MOVZ` and `PREF`.
+It interlocks HI and LO and has no load delay, so its code carries no marks
+of timing and the default route lifts it. Every word GNU binutils names for
+the Emotion Engine decodes by name (`mips::r5900OwnMnemonic`): its own
+instructions, its breakpoint and performance counter registers, the vector
+unit's macro instructions with their destination masks, the moves, loads
+and stores of the vector unit's registers, and the branches on coprocessor
+0's and 2's conditions, which have delay slots. A word that sets a field
+its form leaves clear has no name.
+
+`mult` and `multu` that name a destination, `madd` and `maddu`, which also
+write it, the second multiply/divide pipeline (`mult1`, `multu1`, `div1`,
+`divu1`, `madd1`, `maddu1` and the moves of `hi1` and `lo1`) and `lq`/`sq`
+are lifted as the PCSX2 interpreter defines them; a division by zero traps,
+as MIPS III's does in the default route. The registers are 128 bits wide:
+the GPRs hold their low halves and `mipsreg::upper` their high halves,
+which `lq` and `sq` move with the low ones from the address without its low
+four bits; instructions of MIPS I–IV leave the high halves as they were, as
+that interpreter writes only the low halves. The multimedia instructions
+whose lanes QEMU's TX79 translator defines are lifted lane by lane on the
+two halves: `psub` and `padd` of words, halfwords and bytes without
+saturation, the signed `pcgt` and `pceq` that set a true lane's bits,
+`pand`, `por`, `pxor`, `pnor`, `ppacw`, `pextlw`, `pextuw`, `pextlh`,
+`pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and `prot3w`. So are those whose
+lanes the PCSX2 interpreter defines: the signed and unsigned saturating
+`padds`, `psubs`, `paddu` and `psubu`, `pmax`, `pmin`, `pabs` with the most
+negative number's magnitude the greatest, the shifts `psll`, `psrl` and
+`psra` of halfwords and words and `psllvw`, `psrlvw` and `psravw`, `plzcw`,
+`ppach`, `ppacb`, `pinth`, `pinteh`, `prevh`, `pexeh`, `pexew`, `pexch`,
+`pexcw`, `pextuh`, `pextub`, and `pmfhi`, `pmflo`, `pmthi` and `pmtlo`,
+which move the 128-bit HI and LO, pipeline 1's above pipeline 0's, with
+the five formats of `pmfhl` and `pmthl`, `pext5`, `ppac5`, `padsbh`, the
+lane multiplies `pmultw`, `pmultuw`, `pmadduw`, `pmulth`, `pmaddh`, `pmsubh`
+and `phmadh`, the divisions `pdivw`, `pdivuw` and `pdivbw`, whose zero
+divisor traps as MIPS III's division does, and the shift-amount register:
+`mtsa`, `mtsab` and `mtsah` set it in bytes, `mfsa` reads it, and `qfsrv`
+shifts rs above rt right by its bytes. `sync.p` is SYNC's encoding with its
+type 16 and is lifted as that SYNC. `pmaddw` and `pmsubw`, whose high words
+the interpreter derives from a multiply error it emulates, and `phmsbh`,
+whose odd words it gives as undocumented, `ei` and `di`, the vector unit's
+instructions, coprocessor 0's registers, the TLB instructions, `ERET`,
+`CACHE` and the branches on coprocessor 0's and 2's conditions are refused
+by name. `PREF` lifts as on other MIPS cores, whose source the C writer
+refuses.
+
+The floating-point unit holds 32 registers of single precision, an
+accumulator (`mipsreg::FPAccumulator`) and one condition
+(`mipsreg::FPCondition`). Its moves, loads and stores, `abs.s`, `neg.s`,
+`mov.s` and `c.f.s` are lifted as the bits they move. Its arithmetic is not
+IEEE 754's: it rounds toward zero and has no infinities, NaNs or denormals,
+an exponent of all ones being an ordinary number. Each arithmetic
+instruction, the multiply-adds of the accumulator, `max.s`, `min.s`,
+`rsqrt.s`, the conversions and the comparisons included, is lifted as one
+native operation (`neverd_r5900_add_s` and its family) that C and LLVM
+output run on the processor's own unit, the instruction words written out
+so that no assembler needs to know them: an accumulator it reads is put in
+place with `suba.s` of zero and one it writes is read back with `msub.s` of
+zeros, both exact. A comparison writes the condition, which `bc1f`, `bc1t`
+and their likely forms test; FCSR, which nothing else the lifter takes
+reads, is refused by name through `cfc1` and `ctc1`. `sqrt.s` takes its
+operand from ft and leaves fs clear, as the processor's manual has it; with
+fs set, as GNU as writes it, it is refused by name. The unit has no
+doubles, long words or rounding conversions, and those words do not
+decode.
+
+o32 code on the 64-bit registers saves the return address and the
+callee-saved registers with word stores and restores them with
+sign-extending word loads; the default route does not yet take those as
+the prologue and epilogue, so it refuses such a function for a return
+target it cannot prove, or leaves a saved register's incoming value
+undefined and traps where it is stored. EABI and n32 code saves and
+restores whole registers, which the default route reads as it reads n64's.
+
 ### Historical MIPS IV and V
 
 Linked classic n32/n64 ELF files can select MIPS IV or MIPS V in either byte

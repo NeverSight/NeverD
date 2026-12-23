@@ -6,6 +6,13 @@ binaries…**. Both use the shared comparison C API; the GUI runs it in a separa
 worker and does not replace the open project. The original name-based `diff`
 command remains available without `--structural`.
 
+When the input SHA-256 and analysis snapshot match, the desktop reports
+identical binary contents, even for a renamed copy. Confidence describes a
+function pairing, not the percentage of identical bytes. Incomplete decoding
+is a coverage gap, not a change. Editing an input labels the visible results
+as the previous comparison until you run **Compare**. A successful comparison
+clears the previous function's evidence; a failed or cancelled load keeps it.
+
 Both inputs may be NDDB saved projects, including a project compared with an
 ordinary binary. Select the `.nddb` file in the desktop, pass it to `-a`/`-b`,
 or use the same worker input `path`. Auto format uses the saved loader,
@@ -1494,6 +1501,12 @@ All returned strings use `neverd_free_string`.
 
 Use `summary_json` for bounded overview metadata, `functions_json` for filtered,
 sorted inventory pages, and `function_page_json` for aligned instruction pages.
+The summary's `same_snapshot` flag requires known input hashes and revisions
+and compares the full [analysis identity](binary-diff-lineage.md#evidence-and-identity)
+without the path. Equal file hashes alone do not account for different load
+settings or byte overlays. The flag does not override match or coverage
+results and is not stored in saved reports.
+
 `regions_json` pages hypotheses, a selected hypothesis's anchors (`region_id`),
 or every retained anchor (`all_anchors:true`). `region_page_json` pages one
 global anchor index's original instructions; optional `region_id` checks its

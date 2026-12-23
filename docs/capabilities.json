@@ -507,6 +507,7 @@
         "names": [
           "neverd annotate",
           "neverd annotate --add",
+          "neverd annotate --archive-member",
           "neverd annotate --arm-function-mode",
           "neverd annotate --download-symbols",
           "neverd annotate --dwarf",
@@ -536,6 +537,7 @@
           "neverd annotate --v",
           "neverd bookmarks",
           "neverd bookmarks --add",
+          "neverd bookmarks --archive-member",
           "neverd bookmarks --arm-function-mode",
           "neverd bookmarks --download-symbols",
           "neverd bookmarks --dwarf",
@@ -564,6 +566,7 @@
           "neverd bookmarks --symbol-path",
           "neverd bookmarks --v",
           "neverd callgraph",
+          "neverd callgraph --archive-member",
           "neverd callgraph --arm-function-mode",
           "neverd callgraph --dot",
           "neverd callgraph --download-symbols",
@@ -591,6 +594,7 @@
           "neverd callgraph --symbol-path",
           "neverd callgraph --v",
           "neverd calltree",
+          "neverd calltree --archive-member",
           "neverd calltree --arm-function-mode",
           "neverd calltree --callers",
           "neverd calltree --data-refs",
@@ -621,6 +625,7 @@
           "neverd calltree --processor",
           "neverd calltree --symbol-path",
           "neverd cfg",
+          "neverd cfg --archive-member",
           "neverd cfg --arm-function-mode",
           "neverd cfg --dot",
           "neverd cfg --download-symbols",
@@ -652,6 +657,7 @@
           "neverd cfg --symbol-path",
           "neverd cfg --v",
           "neverd dashboard",
+          "neverd dashboard --archive-member",
           "neverd dashboard --arm-function-mode",
           "neverd dashboard --download-symbols",
           "neverd dashboard --dwarf",
@@ -677,6 +683,7 @@
           "neverd dashboard --symbol-path",
           "neverd dashboard --v",
           "neverd decompile",
+          "neverd decompile --archive-member",
           "neverd decompile --arm-function-mode",
           "neverd decompile --auto",
           "neverd decompile --callees",
@@ -737,6 +744,7 @@
           "neverd diff --json",
           "neverd disasm",
           "neverd disasm --annotate",
+          "neverd disasm --archive-member",
           "neverd disasm --arm-function-mode",
           "neverd disasm --download-symbols",
           "neverd disasm --dwarf",
@@ -768,6 +776,7 @@
           "neverd disasm --symbol-path",
           "neverd disasm --v",
           "neverd entrypoints",
+          "neverd entrypoints --archive-member",
           "neverd entrypoints --arm-function-mode",
           "neverd entrypoints --download-symbols",
           "neverd entrypoints --dwarf",
@@ -793,6 +802,7 @@
           "neverd entrypoints --symbol-path",
           "neverd entrypoints --v",
           "neverd export",
+          "neverd export --archive-member",
           "neverd export --arm-function-mode",
           "neverd export --download-symbols",
           "neverd export --dwarf",
@@ -822,6 +832,7 @@
           "neverd export --symbol-path",
           "neverd export --v",
           "neverd exports",
+          "neverd exports --archive-member",
           "neverd exports --arm-function-mode",
           "neverd exports --download-symbols",
           "neverd exports --dwarf",
@@ -846,8 +857,10 @@
           "neverd exports --processor",
           "neverd exports --symbol-path",
           "neverd exports --v",
+          "neverd fast-decompile --archive-member",
           "neverd fast-decompile --macho-slice",
           "neverd funcs",
+          "neverd funcs --archive-member",
           "neverd funcs --arm-function-mode",
           "neverd funcs --auto",
           "neverd funcs --download-symbols",
@@ -877,6 +890,7 @@
           "neverd funcs --v",
           "neverd function-edits",
           "neverd function-edits --apply",
+          "neverd function-edits --archive-member",
           "neverd function-edits --arm-function-mode",
           "neverd function-edits --check",
           "neverd function-edits --create",
@@ -911,6 +925,7 @@
           "neverd function-edits --symbol-path",
           "neverd function-edits --v",
           "neverd headers",
+          "neverd headers --archive-member",
           "neverd headers --arm-function-mode",
           "neverd headers --download-symbols",
           "neverd headers --dwarf",
@@ -937,6 +952,7 @@
           "neverd headers --v",
           "neverd hex",
           "neverd hex --addr",
+          "neverd hex --archive-member",
           "neverd hex --arm-function-mode",
           "neverd hex --download-symbols",
           "neverd hex --dwarf",
@@ -966,6 +982,7 @@
           "neverd identify",
           "neverd identify --json",
           "neverd imports",
+          "neverd imports --archive-member",
           "neverd imports --arm-function-mode",
           "neverd imports --download-symbols",
           "neverd imports --dwarf",
@@ -991,6 +1008,7 @@
           "neverd imports --symbol-path",
           "neverd imports --v",
           "neverd info",
+          "neverd info --archive-member",
           "neverd info --arm-function-mode",
           "neverd info --download-symbols",
           "neverd info --dwarf",
@@ -1017,6 +1035,7 @@
           "neverd info --v",
           "neverd items",
           "neverd items --alignment",
+          "neverd items --archive-member",
           "neverd items --arm-function-mode",
           "neverd items --array",
           "neverd items --boundary",
@@ -1053,6 +1072,7 @@
           "neverd items --undefine",
           "neverd items --v",
           "neverd lift",
+          "neverd lift --archive-member",
           "neverd lift --arm-function-mode",
           "neverd lift --download-symbols",
           "neverd lift --dump-high",
@@ -1096,6 +1116,7 @@
           "neverd merge-project --path",
           "neverd operands",
           "neverd operands --addr",
+          "neverd operands --archive-member",
           "neverd operands --arm-function-mode",
           "neverd operands --base",
           "neverd operands --clear",
@@ -1149,6 +1170,7 @@
           "neverd optimize-ir --synthesis-verify-samples",
           "neverd optimize-ir --synthesize",
           "neverd patch",
+          "neverd patch --archive-member",
           "neverd patch --arm-function-mode",
           "neverd patch --artifact",
           "neverd patch --bind",
@@ -1212,6 +1234,7 @@
           "neverd patch --text-section",
           "neverd patch --v",
           "neverd paths",
+          "neverd paths --archive-member",
           "neverd paths --arm-function-mode",
           "neverd paths --data-refs",
           "neverd paths --download-symbols",
@@ -1250,6 +1273,7 @@
           "neverd plugins --plugin-dir",
           "neverd plugins --run",
           "neverd relocs",
+          "neverd relocs --archive-member",
           "neverd relocs --arm-function-mode",
           "neverd relocs --download-symbols",
           "neverd relocs --dwarf",
@@ -1276,6 +1300,7 @@
           "neverd relocs --v",
           "neverd rename",
           "neverd rename --addr",
+          "neverd rename --archive-member",
           "neverd rename --arm-function-mode",
           "neverd rename --clear",
           "neverd rename --download-symbols",
@@ -1304,8 +1329,10 @@
           "neverd rename --symbol-path",
           "neverd rename --to",
           "neverd rename --v",
+          "neverd scan --archive-member",
           "neverd scan --macho-slice",
           "neverd search",
+          "neverd search --archive-member",
           "neverd search --arm-function-mode",
           "neverd search --backward",
           "neverd search --case-sensitive",
@@ -1338,6 +1365,7 @@
           "neverd search --text",
           "neverd search --v",
           "neverd sections",
+          "neverd sections --archive-member",
           "neverd sections --arm-function-mode",
           "neverd sections --download-symbols",
           "neverd sections --dwarf",
@@ -1363,6 +1391,7 @@
           "neverd sections --symbol-path",
           "neverd sections --v",
           "neverd segments",
+          "neverd segments --archive-member",
           "neverd segments --arm-function-mode",
           "neverd segments --download-symbols",
           "neverd segments --dwarf",
@@ -1389,6 +1418,7 @@
           "neverd segments --v",
           "neverd setup-git",
           "neverd sigs",
+          "neverd sigs --archive-member",
           "neverd sigs --arm-function-mode",
           "neverd sigs --auto",
           "neverd sigs --download-symbols",
@@ -1438,6 +1468,7 @@
           "neverd simplify --verify-samples",
           "neverd simplify --width",
           "neverd strings",
+          "neverd strings --archive-member",
           "neverd strings --arm-function-mode",
           "neverd strings --code-page",
           "neverd strings --download-symbols",
@@ -1468,6 +1499,7 @@
           "neverd strings --symbol-path",
           "neverd strings --v",
           "neverd switches",
+          "neverd switches --archive-member",
           "neverd switches --arm-function-mode",
           "neverd switches --download-symbols",
           "neverd switches --dwarf",
@@ -1492,6 +1524,7 @@
           "neverd switches --processor",
           "neverd switches --symbol-path",
           "neverd switches --v",
+          "neverd sym-explore --archive-member",
           "neverd sym-explore --arm-function-mode",
           "neverd sym-explore --download-symbols",
           "neverd sym-explore --dwarf",
@@ -1521,6 +1554,7 @@
           "neverd sym-explore --symbol-path",
           "neverd sym-explore --v",
           "neverd symbols",
+          "neverd symbols --archive-member",
           "neverd symbols --arm-function-mode",
           "neverd symbols --download-symbols",
           "neverd symbols --dwarf",
@@ -1591,6 +1625,7 @@
           "neverd types --type",
           "neverd xrefs",
           "neverd xrefs --addr",
+          "neverd xrefs --archive-member",
           "neverd xrefs --arm-function-mode",
           "neverd xrefs --download-symbols",
           "neverd xrefs --dwarf",
@@ -15748,6 +15783,474 @@
       }
     },
     {
+      "id": "analysis.mips-r5900",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "lift",
+      "targets": [
+        "Little-endian ELF32 files of the PlayStation 2's R5900 for EABI with 64-bit registers, for n32 and for o32 in 32-bit mode",
+        "The R5900's MIPS III subset with MOVN, MOVZ and PREF, without marks of timing",
+        "Names for every word GNU binutils names for the Emotion Engine: its own instructions, breakpoint and performance counter registers, the vector unit's macro instructions, moves, loads and stores, and the branches on coprocessor 0's and 2's conditions with their delay slots",
+        "The Emotion Engine's mult and multu with a destination, madd and maddu, the second multiply/divide pipeline, the 128-bit lq and sq, sync.p, and the multimedia instructions QEMU's TX79 translator or the PCSX2 interpreter defines (wrapping and saturating additions and subtractions, comparisons, maxima, minima, magnitudes, logic, shifts, plzcw, packs, interleavings, exchanges, copies, the 128-bit HI and LO moves and formats, colour packs, lane multiplies and divides, and the shift-amount register with qfsrv)",
+        "The R5900's floating-point unit: moves, loads, stores and sign operations exactly, its non-IEEE arithmetic, accumulator multiply-adds, conversions and comparisons as native operations C and LLVM output run on the processor, and the condition BC1F and BC1T test"
+      ],
+      "docs": [
+        "docs/mips.md",
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "pmaddw, pmsubw and phmsbh, whose results no source the lifter follows defines, ei and di are refused by name.",
+        "The vector unit's instructions, coprocessor 0's registers, the breakpoint and counter registers, FCSR through cfc1 and ctc1, SQRT.S with its operand in fs and the branches on coprocessor 0's and 2's conditions are refused by name.",
+        "o32 functions that save the return address or callee-saved registers with word stores are refused for an unproven return target, or leave the saved register undefined; EABI and n32 functions save whole registers."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Loader.AdmitsEABI64AndO32FilesAndRefusesOthers",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Decode.ReadsItsOwnWordsAndNotThoseItLacks",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AMultiplyThatNamesItsDestinationWritesIt",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.EABITakesItsEighthArgumentInT3",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AQuadwordCopyMovesBothHalvesFromAnAlignedAddress",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.MultimediaLanesAreComputedFromBothHalves",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AMultimediaInstructionNoSourceDefinesIsRefusedByName",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.O32CodeNeedsNoMarksOfTiming",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Decode.NamesEveryEmotionEngineAndVectorUnitWord",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.ItsOtherInstructionsAreRefusedByName",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.PipelineSyncIsLiftedAndPrefetchAsMIPSIVs",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.FloatingArithmeticRunsOnTheProcessorsOwnUnit",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.TheAccumulatorCarriesAMultiplyIntoAMultiplyAdd",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.AComparisonSetsTheConditionABranchTests",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.FloatingMovesKeepTheirBits",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.TheInterpretersMultimediaLanesAreLifted",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMIPSPipelineTests",
+          "source": "unittests/lift/mips/R5900Tests.cpp",
+          "filter": "R5900Pipeline.TheShiftAmountAndTheLaneMultipliesAreLifted",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.playstation-disc",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it, a PlayStation 2 disc's R5900 ELF file included",
+        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "Only the primary volume descriptor's tree is read: no Joliet or Rock Ridge names, and no other track of the disc.",
+        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.ReadsTheBootFileSystemCnfNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.RefusesADiscWhoseChecksOrBootFileFail",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.IdentifyAndALoadReadTheBootExecutable",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/PSXDiscTests.cpp",
+          "filter": "PSXDisc.APlayStation2DiscLoadsTheR5900FileItsBoot2LineNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.xbox-disc",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Original Xbox disc images: the default.xbe of the root of the XDVDFS volume, loaded as the XBE loader loads it",
+        "Images of the game partition, and images of the whole disc with the volume where the game partition lies"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "Only the root's default.xbe is read: other files of the volume are not listed or extracted.",
+        "The video partition of a whole disc's image and Xbox 360 discs' default.xex are not read.",
+        "A volume whose directory links form a cycle or run past their table, or whose game runs past the image, does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.ReadsTheGameItsRootLinksTo",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.RefusesWhatTheVolumeDoesNotHold",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.IdentifyAndALoadReadTheGame",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/XboxDiscTests.cpp",
+          "filter": "XboxDisc.AnImageOfTheWholeDiscHoldsTheVolumeAtTheGamePartition",
+          "platforms": [
+            "darwin",
+            "linux"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
+      "id": "analysis.static-library",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Static libraries: GNU and BSD .a files and Windows .lib files, each object member loaded as its own ELF, COFF or Mach-O loader loads it, chosen by its name, its id or its position, or the only object file when the load names none",
+        "A load row for each member, one row for the records of each DLL an import library names, and the byte patches, project files and analysis identity of the member that was read"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "One member is read at a time: the library's objects are not linked into one image. Only the CLI's --func consults the library's symbol table to choose a member.",
+        "The members of a thin archive are files of their own and are listed, not read; import records and LLVM bitcode hold no machine code and do not load."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.EachMemberIsARowOfItsOwn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.ALoadReadsTheMemberItNames",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.EveryLayoutOfTheFormatReads",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.TheOnlyObjectIsReadUnasked",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.MembersThatShareANameAreToldApartByTheirIds",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.TheSymbolTableNamesTheMemberThatDefinesAFunction",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/StaticLibraryTests.cpp",
+          "filter": "StaticLibrary.ImportRecordsAndThinMembersHoldNoCode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDSessionCAPITests",
+          "source": "unittests/SessionCAPITests.cpp",
+          "filter": "SessionCAPITest.AMemberOfAStaticLibraryReadsAndKeepsWhatIsItsOwn",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.esp-app-image",
       "kind": "analysis",
       "status": "experimental",
@@ -15795,6 +16298,17 @@
           "target": "NeverDXBEModuleTests",
           "source": "unittests/loader/ESPAppImageTests.cpp",
           "filter": "ESPAppImage.ReadsTheImageOfARISCVChip",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDXBEModuleTests",
+          "source": "unittests/loader/ESPAppImageTests.cpp",
+          "filter": "ESPAppImage.ChecksumsPaddingWithoutLoadingIt",
           "platforms": [
             "darwin",
             "linux",

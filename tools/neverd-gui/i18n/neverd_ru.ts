@@ -8055,8 +8055,16 @@ Coverage: %7</source>
         <translation>Настройки</translation>
     </message>
     <message>
+        <source>Showing the previous comparison. Choose Compare to use the new inputs.</source>
+        <translation>Показано предыдущее сравнение. Нажмите «Сравнить», чтобы использовать новые входные данные.</translation>
+    </message>
+    <message>
         <source>Starting comparison worker…</source>
         <translation>Запуск рабочего процесса сравнения…</translation>
+    </message>
+    <message>
+        <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
+        <translation>Двоичные файлы идентичны (SHA-256 совпадает). Уверенность и охват характеризуют анализ, а не различия между файлами.</translation>
     </message>
     <message>
         <source>Trace observed callers, callees and entry points of this function.</source>
@@ -8097,6 +8105,10 @@ Coverage: %7</source>
     <message>
         <source>no</source>
         <translation>нет</translation>
+    </message>
+    <message>
+        <source>none observed</source>
+        <translation>не обнаружены</translation>
     </message>
     <message>
         <source>not applicable</source>

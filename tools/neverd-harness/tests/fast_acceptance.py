@@ -21,6 +21,7 @@ import contract
 import checker
 import machine
 import probes
+import scalars
 
 
 class FastAcceptance(unittest.TestCase):
@@ -120,6 +121,138 @@ class FastAcceptance(unittest.TestCase):
         self.assertEqual(
             receipt, dict(types=6, listings=12, functions=18, machine=576, calls=576)
         )
+
+    def test_scalar_dispatch_preserves_unwritten_result(self):
+        source = self.project / "scalar"
+        source.mkdir()
+        with tempfile.TemporaryDirectory() as tmp:
+            arch, name, path, image = scalars.dispatch_fixture(self.tools, Path(tmp))
+            row = prepare.seal(
+                self.tools,
+                source,
+                image,
+                [name],
+                name,
+                arch,
+                402,
+                contract.digest(path.read_bytes()),
+            )
+        contract.save(
+            source / "job.json",
+            dict(item="word-copies", profile="scalars", initial="", images=[row]),
+        )
+        out = self.project / "checked-scalar"
+        out.mkdir()
+        self.invoke("runner", source, self.chain, out)
+        self.assertEqual(
+            json.loads(self.invoke("checker", source, out)),
+            dict(types=1, listings=2, functions=1, machine=scalars.TRIALS),
+        )
+
+    def test_scalar_edges_and_abi(self):
+        # Reject a lost zero return as well as a wrong nonzero return.
+        dispatch = list(scalars.states("jt_large_a64", 1))
+        self.assertEqual([r[3] for r in dispatch[2:4]], [0, 1])
+        quotient = list(scalars.states("remquo", 1))
+        self.assertEqual(quotient[0][1], [scalars.bits(2.5), scalars.bits(1)])
+        self.assertEqual(quotient[0][3], scalars.bits(0.5))
+        self.assertEqual(quotient[0][4][:4], (2).to_bytes(4, "little"))
+        self.assertEqual(quotient[2][3], 1 << 63)  # Negative zero.
+        self.assertEqual(next(scalars.states("round", 1))[3], scalars.bits(3))
+        self.assertEqual(next(scalars.states("rint", 1))[3], scalars.bits(2))
+        positive = list(scalars.states("fdim", 1))
+        self.assertEqual(positive[0][3], 0)
+        self.assertEqual(positive[4][3], 0)
+        self.assertEqual(positive[5][3], scalars.bits(1.5))
+        maximum = list(scalars.states("fmax", 1))
+        self.assertEqual(maximum[1][3], 0)  # -0 and +0.
+        self.assertEqual(maximum[6][3], 0)  # +0 and -0.
+        self.assertEqual(maximum[7][3], 1 << 63)
+        multiply = list(scalars.states("sqlite3MulInt64", 1))
+        self.assertEqual(multiply[1][4][:8], (256 * 37).to_bytes(8, "little"))
+        self.assertEqual(multiply[5][3], 1)  # INT64_MIN * -1: no write.
+        self.assertEqual(multiply[5][2], multiply[5][4])
+        self.assertEqual(scalars.varint(128), b"\x81\x00")
+        self.assertEqual(scalars.varint(2**64 - 1), b"\xff" * 9)
+
+    def test_mixed_float_and_pointer_registers(self):
+        # The source takes FP arguments in its target ABI; the pointer is
+        # still the first integer register. Also exercise a nonzero store.
+        program = (
+            "double combine(double a, double b, double *out) {\n"
+            "    *out = a - b;\n    return a + 2.0 * b;\n}\n"
+        )
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as tmp:
+                path = machine.build(
+                    self.tools, program, Path(tmp), arch, "combine", "O1"
+                )
+                fixture = machine.Fixture(path, arch)
+                (pc,) = fixture.functions
+                value, page = fixture.run(
+                    pc,
+                    [machine.DATA],
+                    bytes(machine.PAGE),
+                    doubles=[scalars.bits(1.25), scalars.bits(-2.0)],
+                )
+                self.assertEqual(value, scalars.bits(-2.75))
+                self.assertEqual(int.from_bytes(page[:8], "little"), scalars.bits(3.25))
+                self.assertEqual(page[8:], bytes(machine.PAGE - 8))
+
+    def test_wide_product_is_a_local_intermediate(self):
+        # A high product in naturalLiteralRadix uses unsigned __int128 in C.
+        # That does not make a 128-bit parameter, result or variable runnable.
+        fast = prepare.fast
+        product = "(uint64_t)((uint128_t)rdi * 0xcccccccccccccccd >> 64)"
+
+        def check(expr, machine=fast.X86_64):
+            reg = machine.arguments[0] if machine.arguments else "eax"
+            params = "uint64_t " + reg
+            f = fast.Function(
+                1, "high", params, ["    return " + expr.replace("rdi", reg) + ";"]
+            )
+            text = fast.transform(f, {"high": 1}, set(), machine, {}, set())
+            return f.facts["wide"], text
+
+        count, text = check(product)
+        self.assertEqual(count, 0)
+        self.assertIn(product, text)
+        pair = product + " + " + product
+        count, text = check(pair)
+        self.assertEqual(count, 0)
+        self.assertIn(pair, text)
+        other = "(uint128_t)rdi"
+        for unsupported in (
+            other,
+            product.replace("uint128_t", "int128_t"),
+            product.replace("uint128_t", "uint96_t"),
+            product.replace(">> 64", ">> 63"),
+            product.replace(" * ", " + "),
+            product.replace("rdi", "rdi[0]"),
+            product.replace("rdi", "rdi()"),
+            product.replace("0xcccccccccccccccd", "0x10000000000000000"),
+            product.replace("uint64_t", "uint32_t"),
+            product + " + " + other,
+            other + " + " + product,
+        ):
+            with self.subTest(unsupported):
+                self.assertEqual(check(unsupported)[0], 1)
+        self.assertEqual(check(product, fast.X86_32)[0], 1)
+
+    def test_pointer_bits_are_not_loads(self):
+        before = "r9 = (uint32_t)p - (uint8_t)other + (int8_t)p[1];"
+        want = "r9 = (uint32_t)(uintptr_t)p - (uint8_t)(uintptr_t)other + (int8_t)p[1];"
+        args = before, {"p", "other"}, {"r9"}
+        self.assertEqual(prepare.fast.word_copies(*args), want)
+        probes.same_copies(args, want, prepare.fast)
+        for invalid in [
+            want.replace("p[1]", "(uintptr_t)p[1]"),
+            want.replace("other", "p"),
+            want.replace(" - ", " + "),
+            want.replace("uint32_t", "uint16_t"),
+        ]:
+            with self.assertRaises(machine.Rejected):
+                probes.same_copies(args, invalid, prepare.fast)
 
     def test_loop_preserves_record_pointer_in_word(self):
         source, out, job = self.cases["word-copies"]

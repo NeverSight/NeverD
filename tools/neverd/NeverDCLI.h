@@ -674,6 +674,7 @@ extern llvm::cl::opt<std::string> OperandAddr;
 extern llvm::cl::opt<std::string> LoadLoader;
 extern llvm::cl::opt<std::string> LoadCacheImage;
 extern llvm::cl::opt<std::string> LoadMachOSlice;
+extern llvm::cl::opt<std::string> LoadArchiveMember;
 extern llvm::cl::opt<bool> ListCacheImages;
 extern llvm::cl::opt<std::string> LoadProcessor;
 extern llvm::cl::opt<std::string> LoadPlatform;

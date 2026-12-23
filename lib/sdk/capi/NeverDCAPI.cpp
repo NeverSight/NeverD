@@ -39,6 +39,7 @@
 #include "neverd/debug/SymbolStore.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/MachO/MachOLoader.h"
@@ -660,6 +661,9 @@ const char *neverd_identify_json(const char *Path) {
     // The slice of a universal file, which load options name to read it.
     if (!Row.MachOSlice.empty())
       Entry[macho_loader::kSliceKey] = jsonSafeText(Row.MachOSlice);
+    // The member of a static library, which load options name to read it.
+    if (!Row.ArchiveMember.empty())
+      Entry[archive::kMemberKey] = jsonSafeText(Row.ArchiveMember);
     // What a headerless file's bytes show of the processor they hold code
     // for, and the processor a load reads them as unasked.
     if (Row.ISA) {
@@ -956,6 +960,10 @@ int neverd_session_load_cancellable(neverd_session_t Sess, const char *Path,
                           ProjectSettings ? &*ProjectSettings : nullptr);
     if (Result) {
       S->LoadedChoice = LoadOpts.Choice;
+      // A member chosen by its position or id, or the only object read
+      // unasked, is kept by the key the library's rows name it by.
+      if (!S->Img.ArchiveMember.empty())
+        S->LoadedChoice.ArchiveMember = {S->Img.ArchiveMember, std::nullopt};
       S->ReadFromFile = true;
     }
     Trace.finish(Result != 0);

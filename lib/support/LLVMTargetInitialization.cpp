@@ -30,6 +30,9 @@ void initializeLLVMCodegenTargets() {
 }
 
 bool archCodegenSupported(Arch A) {
+  // EABI passes floats apart from integers, as no LLVM MIPS ABI does.
+  if (isMIPSEABI(A))
+    return false;
 #define NEVERD_LLVM_CODEGEN_TARGET(Name, Availability, Supports)               \
   if (Supports)                                                                \
     return true;

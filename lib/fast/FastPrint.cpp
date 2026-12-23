@@ -31,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <utility>
 
 using namespace neverd;
@@ -130,6 +131,18 @@ enum : uint8_t { NoTouch = 0, TouchesSlot = 1, IntactZero = 2 };
 /// what is narrower than int to int.
 unsigned naturalBytes(unsigned Size) {
   return Size <= 4 ? 4 : Size <= 8 ? 8 : Size <= 16 ? 16 : Size;
+}
+
+/// Whether a value of \p Size bytes fits a C integer type of no exact
+/// width: 3, 5, 6 or 7 bytes.
+bool oddBytes(unsigned Size) {
+  return Size < 8 && Size != 1 && Size != 2 && Size != 4;
+}
+
+/// Bytes of the type that holds a value of \p Size bytes in a variable:
+/// its own, or for a width C has no type of, the type it is computed in.
+unsigned naturalHeld(unsigned Size) {
+  return oddBytes(Size) ? naturalBytes(Size) : Size;
 }
 
 } // namespace
@@ -565,6 +578,10 @@ FunctionPrinter::Shown FunctionPrinter::constant(const ValueNode &N,
 }
 
 bool FunctionPrinter::isImportSlot(uint64_t Address) const {
+  // An object file's undefined function has a slot of no bytes that stands
+  // for the function, not a pointer to it.
+  if (Image.IsRelocatable && Image.ObjectExternFunctionEntries.count(Address))
+    return false;
   return Image.getSegmentFor(Address) && !Image.isCodeAddress(Address);
 }
 
@@ -746,6 +763,39 @@ void FunctionPrinter::slot(int64_t Offset) {
 FunctionPrinter::Shown FunctionPrinter::cast(size_t Begin, size_t End,
                                              unsigned Size, bool Signed,
                                              const Shown &Was) {
+  if (oddBytes(Size)) {
+    // C has no type of 3, 5, 6 or 7 bytes: the value is the low bytes of
+    // the type it is computed in, cut there with a mask or, read as
+    // signed, moved to the top and back.
+    const unsigned Natural = naturalBytes(Size);
+    const unsigned Shift = (Natural - Size) * 8;
+    InsertionScratch.assign(Signed ? "((" : "(");
+    if (Signed) {
+      typeName(InsertionScratch, Natural, true);
+      InsertionScratch.append(")((");
+    } else {
+      InsertionScratch.push_back('(');
+    }
+    typeName(InsertionScratch, Natural, false);
+    InsertionScratch.append(")(");
+    Out->insert(Begin, InsertionScratch);
+    // The text moved right by what was put before it.
+    End += InsertionScratch.size();
+    if (Signed) {
+      Out->insert(End, ") << " + std::to_string(Shift) + ") >> " +
+                           std::to_string(Shift) + ")");
+    } else {
+      std::string Mask = ") & 0x";
+      for (unsigned I = 0; I < Size * 2; ++I)
+        Mask.push_back('f');
+      Mask.push_back(')');
+      Out->insert(End, Mask);
+    }
+    Shown T = typed(Size, PrecPrimary);
+    T.Signed = Signed;
+    T.Ext = Signed ? Extension::Sign : Extension::Zero;
+    return T;
+  }
   InsertionScratch.assign(1, '(');
   typeName(InsertionScratch, Size, Signed);
   InsertionScratch.push_back(')');
@@ -808,8 +858,14 @@ FunctionPrinter::Shown FunctionPrinter::operand(Value V, unsigned Parent,
     // one an unsigned type where it fits, which a minus sign would not
     // make negative.
     const uint64_t Magnitude = uint64_t(0) - static_cast<uint64_t>(Number);
-    Out->push_back('-');
-    decimal(Magnitude);
+    // C types the positive token before applying unary minus. The
+    // magnitude of the most negative int64_t has no signed decimal type.
+    if (Number == INT64_MIN)
+      Out->append("(-9223372036854775807LL - 1LL)");
+    else {
+      Out->push_back('-');
+      decimal(Magnitude);
+    }
     Shown T;
     T.Literal = true;
     T.Bytes = Magnitude <= 0x7fffffffu ? 4 : 8;
@@ -1769,6 +1825,15 @@ FunctionPrinter::Shown FunctionPrinter::body(Value V, unsigned Parent) {
         return T;
       return cast(At, Out->size(), N.Size, false, T);
     }
+    if (oddBytes(N.Size)) {
+      const size_t At = Out->size();
+      operand(N.A, PrecShift, Need::Wide);
+      Out->append(" >> ");
+      decimal(Offset * 8);
+      Shown T = typed(Values.node(N.A).Size, PrecShift);
+      T.Ext = Extension::Dirty;
+      return cast(At, Out->size(), N.Size, false, T);
+    }
     const bool Wrapped = Open(PrecUnary);
     Out->push_back('(');
     type(N.Size);
@@ -2696,13 +2761,21 @@ void FunctionPrinter::define(Value V) {
     return;
   const ValueNode &N = Values.node(V);
   const uint32_t Name = newTemp();
+  // A value of 3, 5, 6 or 7 bytes is held in the type C computes it in,
+  // with nothing above its own bytes.
+  const auto Holds = [&](Value Of) {
+    const size_t At = Out->size();
+    const Shown T = value(Of, PrecLowest);
+    if (oddBytes(N.Size) && T.Ext != Extension::Zero)
+      cast(At, Out->size(), N.Size, false, T);
+  };
   indent();
   if (Needs[V] & InStatements) {
-    type(N.Size);
+    type(naturalHeld(N.Size));
     Out->push_back(' ');
     temp(Name);
     Out->append(" = ");
-    value(N.C, PrecLowest);
+    Holds(N.C);
     Out->append(";\n");
     indent();
     Out->append("if (");
@@ -2710,7 +2783,7 @@ void FunctionPrinter::define(Value V) {
     Out->append(") ");
     temp(Name);
     Out->append(" = ");
-    value(N.B, PrecLowest);
+    Holds(N.B);
     Out->append(";\n");
     TempOf[V] = Name;
     return;
@@ -2722,11 +2795,14 @@ void FunctionPrinter::define(Value V) {
     Out->append(" = ");
     floatValue(V, PrecLowest, FloatOf[V]);
   } else {
-    type(N.Size);
+    type(naturalHeld(N.Size));
     Out->push_back(' ');
     temp(Name);
     Out->append(" = ");
-    body(V, PrecLowest);
+    const size_t At = Out->size();
+    const Shown T = body(V, PrecLowest);
+    if (oddBytes(N.Size) && T.Ext != Extension::Zero)
+      cast(At, Out->size(), N.Size, false, T);
   }
   Out->append(";\n");
   TempOf[V] = Name;

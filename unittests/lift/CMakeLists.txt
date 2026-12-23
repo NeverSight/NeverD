@@ -20,6 +20,7 @@ add_neverd_unittest(NeverDMIPSPipelineTests
   mips/MIPSMergeValueTests.cpp
   mips/MIPSPipelineTests.cpp
   mips/MIPSInstructionRelocationsTests.cpp
+  mips/R5900Tests.cpp
   LINK_COMPONENTS Pipeline BackendLLVM BackendC)
 
 if(TARGET neverd_shared)

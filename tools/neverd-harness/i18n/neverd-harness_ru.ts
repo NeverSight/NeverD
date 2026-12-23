@@ -1085,6 +1085,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>Цитировать в новом чате</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>В неотправленный черновик попадёт только выбранный текст. Вложения, рассуждения, действия и разрешения не копируются.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>Черновик не создан. Снова откройте предпросмотр, когда чат завершит обработку.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>Предпросмотр черновика · пропущено сообщений: %1</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>Создать черновик</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>Ответ пропущен · проверьте оригинал</translation>
     </message>

@@ -748,7 +748,8 @@ llvm::Value *MedLLVMEmitter::materializeDataRelationConstant(
   llvm::Constant *Global = OwnerVA != InvalidVA
                                ? tryResolveOwnedGlobalData(Val, OwnerVA, Size)
                                : tryResolveGlobalData(Val, Size);
-  if (Global && isMIPSN32(TargetArch) && Size == 8 && OwnerVA != InvalidVA &&
+  if (Global && (isMIPSN32(TargetArch) || isMIPSEABI(TargetArch)) &&
+      Size == 8 && OwnerVA != InvalidVA &&
       mipsPICGPAnchor(*Img, Val) == OwnerVA)
     return Builder.CreateSExt(Builder.CreatePtrToInt(Global, sizeToType(4)),
                               sizeToType(8), "gp");

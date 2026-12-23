@@ -334,6 +334,9 @@ LoadOptions LoadFileDialog::options() const {
     const auto picked = rows_[chosen].toObject();
     if (binary() || picked.value("by_name").toBool())
       options.loader = picked.value("loader").toString();
+    // A static library's row reads the member it names.
+    if (picked.contains(QLatin1String("archive_member")))
+      options.archiveMember = picked.value("archive_member");
   }
   if (binary()) {
     // The detected processor, kept, is the engine's to read again and
@@ -373,12 +376,18 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
     entries.append(it.key() + QLatin1Char(':') + it.value().toString());
   armModes_->setText(entries.join(QStringLiteral(", ")));
   const auto loader = load.value("loader").toString();
-  for (int index = 0; index < loaders_->count(); ++index)
+  // The member of a static library the load read, by the key its row
+  // names it by, else the row of the loader.
+  const auto member = load.value("archive_member");
+  for (int index = 0; index < loaders_->count(); ++index) {
+    const auto row = rows_[index].toObject();
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
-        rows_[index].toObject().value("loader").toString() == loader) {
+        (member.isUndefined() ? row.value("loader").toString() == loader
+                              : row.value("archive_member") == member)) {
       loaders_->setCurrentRow(index);
       break;
     }
+  }
   const auto chosen = [&](const char *source) {
     return load.value(QLatin1String(source)).toString() ==
            QLatin1String("chosen");

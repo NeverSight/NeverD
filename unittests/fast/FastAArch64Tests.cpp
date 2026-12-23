@@ -772,6 +772,77 @@ TEST(FastAArch64, WritesAStubAsTheImportItJumpsTo) {
       << Function;
 }
 
+TEST(FastAArch64, KeepsTheMostNegativeDividendSigned) {
+  // The portable overflow test compares against INT64_MIN / x. C first
+  // types the magnitude of a literal and only then applies unary minus.
+  constexpr uint8_t Bytes[] = {
+      0x08, 0x00, 0xf0, 0xd2, // mov x8, #0x8000000000000000
+      0x00, 0x0d, 0xc0, 0x9a, // sdiv x0, x8, x0
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0x48, 0x0c, 0x80, 0x92, // mov x8, #-99
+      0x00, 0x0d, 0xc0, 0x9a, // sdiv x0, x8, x0
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  auto Image = fixtureImage();
+  Image.Entry = 0x405000;
+  fasttest::mapBytes(Image, ".bounds", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Text = fasttest::decompile(
+      Image, {{Image.Entry, "limit"}, {Image.Entry + 12, "neighbor"}});
+  const auto Limit = functionText(Text, "limit");
+  EXPECT_NE(Limit.find("(-9223372036854775807LL - 1LL) / (int64_t)"),
+            std::string::npos)
+      << Text;
+  EXPECT_EQ(Limit.find("-9223372036854775808"), std::string::npos) << Text;
+  EXPECT_NE(functionText(Text, "neighbor").find("-99 / (int64_t)x0"),
+            std::string::npos)
+      << Text;
+}
+
+TEST(FastAArch64, RetainsAnArgumentOnASeparateUnwrittenExit) {
+  // One exit computes a result; another already has the answer in the
+  // first argument. A store with no result on any path stays void.
+  constexpr uint8_t Bytes[] = {
+      0x1f, 0x08, 0x00, 0x71, // cmp w0, #2
+      0x63, 0x00, 0x00, 0x54, // b.lo keep_integer
+      0x80, 0x00, 0x80, 0x52, // mov w0, #4
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xc0, 0x03, 0x5f, 0xd6, // keep_integer: ret
+      0x08, 0x20, 0x60, 0x1e, // fcmp d0, #0.0
+      0x60, 0x00, 0x00, 0x54, // b.eq keep_float
+      0x00, 0x28, 0x60, 0x1e, // fadd d0, d0, d0
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      0xc0, 0x03, 0x5f, 0xd6, // keep_float: ret
+      0x01, 0x00, 0x00, 0xb9, // str w1, [x0]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+  };
+  auto Image = fixtureImage();
+  Image.Entry = 0x405000;
+  fasttest::mapBytes(Image, ".paths", Image.Entry,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  const auto Text = fasttest::decompile(Image, {{Image.Entry, "dispatch"},
+                                                {Image.Entry + 20, "twice"},
+                                                {Image.Entry + 40, "store"}});
+  for (const auto *Name : {"dispatch", "twice"}) {
+    const auto Function = functionText(Text, Name);
+    EXPECT_FALSE(Function.empty()) << Text;
+    EXPECT_EQ(Function.find("return;"), std::string::npos) << Text;
+  }
+  EXPECT_NE(functionText(Text, "dispatch").find("return x0;"),
+            std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "dispatch").find("return 4;"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "twice").find("return q0_0;"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "twice").find("q0_0 + q0_0"), std::string::npos)
+      << Text;
+  EXPECT_NE(functionText(Text, "store").find("void store("), std::string::npos)
+      << Text;
+}
+
 TEST(FastAArch64, ReturnsAFloatingResultReadThroughAWorkRegister) {
   // x0 only holds the address the number is read at: the number, which
   // nothing reads after it is loaded, is what the function returns: a

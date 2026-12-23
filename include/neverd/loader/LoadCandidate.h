@@ -70,6 +70,9 @@ struct LoadCandidate {
   /// The slice of a universal Mach-O file the row reads, by the name load
   /// options give it; empty for every other row.
   std::string MachOSlice;
+  /// The member of a static library the row reads, by its name, or by its
+  /// id where another member has the same name; empty for every other row.
+  std::string ArchiveMember;
   /// The binary file row of a file no header describes: the instruction set
   /// its bytes show.
   std::optional<ISAIdentification> ISA;

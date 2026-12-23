@@ -19,6 +19,7 @@
 #include "neverd/ir/intrinsics/MIPS/MIPSDSP.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalTiming.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalar.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
@@ -36,9 +37,10 @@ MIPSLifter::MIPSLifter(Arch Target, InstructionMode Mode, uint8_t Revision,
       RegisterBytes(isMIPS64(Target) ? 8 : 4),
       EncodingProfile(Revision | uint16_t(Historical) << 8),
       TimedInstructions(Historical >= 1 && Historical <= 3) {
-  if (isMIPS64O32(Target) &&
+  if ((isMIPS64O32(Target) || isMIPSEABI(Target)) &&
       (Revision || Historical != 3 || isMIPSCompressedMode(Mode)))
-    throw std::invalid_argument("wide-GPR o32 requires classic MIPS III");
+    throw std::invalid_argument(
+        "wide-GPR o32 and EABI require classic MIPS III");
 }
 
 uint32_t MIPSLifter::word(const cs_insn &Instruction) const {
@@ -62,6 +64,9 @@ bool MIPSLifter::hasDelaySlot(uint32_t Word) {
     const unsigned RS = (Word >> 21) & 31;
     return RS == 8 || RS == 11 || RS == 15 || RS >= 24;
   }
+  // The branches on coprocessor 0's and 2's conditions, as on COP1's.
+  if (Opcode == mips::major::COP0 || Opcode == mips::r5900::COP2)
+    return ((Word >> 21) & 31) == 8;
   return (Opcode >= mips::major::J && Opcode <= mips::major::BGTZ) ||
          (Opcode >= mips::major::BEQL && Opcode <= mips::major::BGTZL);
 }
@@ -146,9 +151,18 @@ MIPSLifter::encoding(const cs_insn &Instruction) const {
   if (Mode == InstructionMode::MIPS16)
     return HistoricalISA ? std::nullopt : mips16Encoding(Instruction);
   uint32_t Word = word(Instruction);
+  // The R5900 has its own instruction set, a subset of MIPS IV with the
+  // Emotion Engine's instructions, of which only the branches on
+  // coprocessor 0's and 2's conditions have delay slots.
+  if (R5900) {
+    if (mips::r5900OwnMnemonic(Word))
+      return Encoding{Word, hasDelaySlot(Word) ? 4u : 0u};
+    if (!mips::r5900StandardInstructionAvailable(Word))
+      return std::nullopt;
+  }
   // Classify the immutable profile once at construction; the common r2 path
   // uses one load/comparison without admitting contradictory historical data.
-  if (EncodingProfile != 2) {
+  if (EncodingProfile != 2 && !R5900) {
     if (EncodingProfile == 6)
       return release6Encoding(Word);
     if (EncodingProfile == 1) {
@@ -166,9 +180,11 @@ MIPSLifter::encoding(const cs_insn &Instruction) const {
   if ((Word & 0xfc1fffffu) == 9)
     return Encoding{(Word & ~63u) | 8u, 4};
 
+  // The R5900's branches on its floating condition read the register its
+  // comparisons write.
   if (((Word >> 16) == 0x041c && !HasDSP) ||
       (Word >> 26 == mips::major::COP1 && hasDelaySlot(Word) &&
-       (((Word >> 21) & 31) == 8 ? !HasScalarFP : !HasMSA)))
+       (((Word >> 21) & 31) == 8 ? !HasScalarFP && !R5900 : !HasMSA)))
     return std::nullopt;
   if (Word >> 26 == mips::major::JALX) {
     if (Mode != InstructionMode::MIPSClassic)
@@ -745,6 +761,16 @@ bool MIPSLifter::liftHistoricalSystem(State &S, uint32_t Word) const {
 }
 
 bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
+  if (R5900 && mips::r5900OwnMnemonic(Code.Word))
+    return liftR5900(S, Code.Word);
+  // The R5900 prefetches as MIPS IV does.
+  if (R5900 && Code.Word >> 26 == mips::r5900::PREF)
+    return liftSystem(S, Code.Word);
+  // Its floating-point unit is not IEEE 754's.
+  if (R5900 && (Code.Word >> 26 == mips::r5900::COP1 ||
+                Code.Word >> 26 == mips::r5900::LWC1 ||
+                Code.Word >> 26 == mips::r5900::SWC1))
+    return liftR5900Float(S, Code.Word);
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {
@@ -936,7 +962,10 @@ LowDelaySlot MIPSLifter::liftControl(const cs_insn &Head, const cs_insn *Slot,
                            NdVar::cst(0, 4), 1);
     } else if (Opcode == mips::major::COP1 &&
                RS == 8) { // BC1F/T and likely variants
-      const auto Control = S.floatConditions(HistoricalISA != 0);
+      // The R5900's comparisons write its one condition apart from FCSR.
+      const auto Control =
+          R5900 ? S.resize(NdVar::reg(mipsreg::FPCondition, 1), 4)
+                : S.floatConditions(HistoricalISA != 0);
       const auto Bit =
           S.binary(NdOp::INT_AND, Control, NdVar::cst(1u << (RT >> 2), 4));
       Condition = S.binary(RT & 1 ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL, Bit,
@@ -955,6 +984,13 @@ LowDelaySlot MIPSLifter::liftControl(const cs_insn &Head, const cs_insn *Slot,
                                  Condition, Test, 1)
                       : Test;
       }
+    } else if (Opcode == mips::major::COP0 || Opcode == mips::r5900::COP2) {
+      // A branch on coprocessor 0's or 2's condition tests state no source
+      // the lifter follows defines: on the R5900, the DMA controller's and
+      // the vector unit's.
+      throw UnliftedInstruction(
+          Head.address, Head.mnemonic,
+          "MIPS branch on a coprocessor 0 or 2 condition is not modeled");
     } else if (Opcode == mips::major::REGIMM) {
       Link = RT >= 16 ? 31 : 0;
       if (Link && RS == 31)

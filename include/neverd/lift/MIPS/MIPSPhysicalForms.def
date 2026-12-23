@@ -15,4 +15,6 @@ NEVERD_MIPS_PHYSICAL_FORM(MoveZeroPairedSingle, 8, "movz.ps")
 NEVERD_MIPS_PHYSICAL_FORM(MoveNonzeroPairedSingle, 9, "movn.ps")
 NEVERD_MIPS_PHYSICAL_FORM(AlignPairedSingle, 10, "alnv.ps")
 NEVERD_MIPS_PHYSICAL_FORM(RestoreFromException, 11, "rfe")
+// The R5900's own instructions, each spelled by its name (MIPSR5900.h).
+NEVERD_MIPS_PHYSICAL_FORM(EmotionEngine, 12, "ee")
 #undef NEVERD_MIPS_PHYSICAL_FORM

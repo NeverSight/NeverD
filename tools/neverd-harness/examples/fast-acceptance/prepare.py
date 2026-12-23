@@ -17,6 +17,7 @@ import fast_text_check as fast
 import machine
 import probes
 import records
+import scalars
 
 HERE = Path(__file__).resolve().parent
 PRIMARY = {
@@ -27,7 +28,7 @@ FRESH = {"word-copies": ("depots", "tiers"), "call-slots": ("passes",)}
 POST = {"word-copies": ("stocktake",), "call-slots": ("renewal",)}
 EXPERTS = {"word-copies": "typed-copies", "call-slots": "call-layout"}
 TASK = """Repair real NeverD fast_text_check.py Python logic. Only solve the Item below. The first counterexample comes from the frozen checker. Use write_candidate with content equal to a JSON object encoded as a string: {"source":"def ...\\n    ..."} containing one COMPLETE replacement Python function. No markdown, configuration edits, special-cased fixtures, imports or other functions at top level. Preserve the exact signature, use pure string logic and re (preloaded); no regex lookaround or I/O. Finish after staging. On rejection improve your previous candidate; stdout can still show the ORIGINAL seed function.
-Item word-copies: fix word_copies(body, pointers, words). body is C text, pointers and words are sets of names. Convert a direct assignment of a named pointer into an integer word with an explicit full-width cast. This includes word-sized declaration initializers. Require positive type evidence from words or the actual declaration, not another scope. Never guess type from a variable name. Preserve every other line and all spacing and line endings.
+Item word-copies: fix word_copies(body, pointers, words). body is C text, pointers and words are sets of names. Convert a direct assignment of a named pointer into an integer word with an explicit full-width cast. This includes word-sized declaration initializers. Require positive type evidence from words or the actual declaration, not another scope. Never guess type from a variable name. For an explicit 8/16/32-bit signed or unsigned integer cast of a known bare pointer, insert (uintptr_t) before the name. Do not change indexing, postfix operations, strings or comments. Preserve every other token and all spacing and line endings.
 Item call-slots: fix place_arguments. CALLN_(addr,...) and CALLP_((fn),...) initialize a C uint64_t[16]. Preserve complete bit patterns of pointers and integers, ABI positions, designators, all expressions, nested calls and empty calls. Only integer conversions/grouping of argument values may change. Preloaded match_paren(text,k) and split_arguments(text) work on nested expressions. machine has arguments, result_address, stack, bits and word."""
 # The manifest pins the three entry scripts. Bind their local dependencies too.
 GUARD = """import hashlib, sys
@@ -69,26 +70,33 @@ def image(spec):
             )
             names = re.findall(r"^FN (\w+)\(", text, re.M)
             elf = machine.build(tools, text, root, arch, names[0], opt)
-        functions = machine.Fixture(elf, arch).functions
-        machine.require(
-            sorted(functions.values()) == sorted(names), "Lost fixture function: " + tag
+        return seal(
+            tools, directory, elf, names, tag, arch, seed, k.digest(text.encode())
         )
-        for suffix, options in ((".fast.c", []), (".single.c", ["--func", names[0]])):
-            machine.command(
-                [tools["nd"], "fast-decompile", elf.name, *options, "-o", "listing.c"],
-                root,
-            )
-            listing = root / "listing.c"
-            machine.require(listing.is_file(), "Missing Fast text for " + tag)
-            shutil.move(listing, directory / (tag + suffix))
-        data = elf.read_bytes()
-        (directory / (tag + ".elf")).write_bytes(data)
+
+
+def seal(tools, directory, elf, names, tag, arch, seed, source_sha256):
+    root = elf.parent
+    functions = machine.Fixture(elf, arch).functions
+    machine.require(
+        sorted(functions.values()) == sorted(names), "Lost fixture function: " + tag
+    )
+    for suffix, options in ((".fast.c", []), (".single.c", ["--func", names[0]])):
+        machine.command(
+            [tools["nd"], "fast-decompile", elf.name, *options, "-o", "listing.c"],
+            root,
+        )
+        listing = root / "listing.c"
+        machine.require(listing.is_file(), "Missing Fast text for " + tag)
+        shutil.move(listing, directory / (tag + suffix))
+    data = elf.read_bytes()
+    (directory / (tag + ".elf")).write_bytes(data)
     return dict(
         id=tag,
         arch=arch,
         entries=sorted(functions),
         seed=seed,
-        source_sha256=k.digest(text.encode()),
+        source_sha256=source_sha256,
         elf_sha256=k.digest(data),
     )
 
@@ -151,27 +159,71 @@ def make_records(project, tools, script, nonce):
         image((tools, directory, "records", arch, opt, nonce + i))
         for i, (arch, opt) in enumerate(variants)
     ]
-    item = "word-copies"
-    k.save(
-        directory / "job.json",
-        dict(
-            item=item,
-            profile="records",
-            images=images,
-            initial=script.code[k.ITEMS[item]],
-        ),
-    )
-    checks = records.counts(len(images))
-    manifest(
+    make_fixture_batch(
         project,
-        "records.json",
-        [dict(id=item, input=relative.as_posix(), expert=EXPERTS[item], checks=checks)],
-        TASK + "\nA typed pointer expression can also be a complete frame address "
+        relative,
+        script,
+        images,
+        records.counts(len(images)),
+        "A typed pointer expression can also be a complete frame address "
         "token (such as &local_40) in pointers. Match the entire token. A lost "
         "call argument is a Fast producer issue: never invent arguments or change "
         "the checker.",
     )
-    print("records.json", item, len(images), "ELFs;", checks, flush=True)
+
+
+def make_scalars(project, tools, script, nonce, sqlite, libc):
+    relative = Path("inputs/scalars")
+    directory = project / relative
+    directory.mkdir(parents=True)
+    images = []
+    with tempfile.TemporaryDirectory(prefix="nd-scalars-") as tmp:
+        paths = scalars.fixtures(tools, sqlite.resolve(), libc.resolve(), Path(tmp))
+        for arch, name, src, elf in paths:
+            tag = name + "-" + arch
+            images.append(
+                seal(
+                    tools,
+                    directory,
+                    elf,
+                    [name],
+                    tag,
+                    arch,
+                    nonce + len(images),
+                    k.digest(src.read_bytes()),
+                )
+            )
+    n = len(images)
+    make_fixture_batch(
+        project,
+        relative,
+        script,
+        images,
+        dict(types=n, listings=2 * n, functions=n, machine=n * scalars.TRIALS),
+        "Keep explicit narrowing of a pointer through uintptr_t. A wrong or "
+        "missing native result needs a rebuilt producer, not a scripted result.",
+    )
+
+
+def make_fixture_batch(project, relative, script, images, checks, prompt):
+    item = "word-copies"
+    filename = relative.name + ".json"
+    k.save(
+        project / relative / "job.json",
+        dict(
+            item=item,
+            profile=relative.name,
+            images=images,
+            initial=script.code[k.ITEMS[item]],
+        ),
+    )
+    manifest(
+        project,
+        filename,
+        [dict(id=item, input=relative.as_posix(), expert=EXPERTS[item], checks=checks)],
+        TASK + "\n" + prompt,
+    )
+    print(filename, item, len(images), "ELFs;", checks, flush=True)
 
 
 def manifest(project, filename, items, task):
@@ -199,6 +251,7 @@ def install(project, tools):
         "machine",
         "probes",
         "records",
+        "scalars",
         "runner",
         "checker",
         "update",
@@ -231,6 +284,13 @@ def main():
     parser.add_argument("--nonce", type=int, default=101)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
+        "--scalars",
+        nargs=2,
+        type=Path,
+        metavar=("SQLITE_C", "ZIG_LIBC"),
+        help="Check real arithmetic, floating returns, dispatch and pointer conversions.",
+    )
+    modes.add_argument(
         "--records",
         action="store_true",
         help="Gate the real struct-return and list traversal fixture only.",
@@ -252,6 +312,9 @@ def main():
     (project / "seed").mkdir()
     (project / "seed" / k.SCRIPT).write_text(seed)
     install(project, tools)
+    if args.scalars:
+        make_scalars(project, tools, script, args.nonce, *args.scalars)
+        return
     if args.records:
         make_records(project, tools, script, args.nonce)
         return

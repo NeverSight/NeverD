@@ -214,6 +214,12 @@ void ModelProfile::useAdvisorModel(const QString &model) {
   AdvisorModel.clear();
 }
 
+bool ModelProfile::useTightTextEffort() {
+  return ReasoningEffort.isEmpty() &&
+         chatOutputLimit() <= model_limits::kTightTextOutputTokens &&
+         disableTextThinking(*this);
+}
+
 QString ModelProfile::useAutomaticEffort(EffortTask task, bool compactedText) {
   if (!ReasoningEffort.isEmpty())
     return ReasoningEffort;
@@ -244,8 +250,7 @@ QString ModelProfile::useAutomaticEffort(EffortTask task, bool compactedText) {
   // completion and paying for a retry. Keep the Auto preference for audit.
   if (compactedText &&
       (task == EffortTask::Quick || task == EffortTask::Conversation) &&
-      chatOutputLimit() <= model_limits::kTightTextOutputTokens &&
-      disableTextThinking(*this))
+      useTightTextEffort())
     return preferred;
 
   // Prefer an advertised middle level over forcing an extreme. Native

@@ -2488,6 +2488,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     }
   }
 
+  // For scalar literals only: subtracting link-time address bits would
+  // detach a symbolic operand from its backing when the image moves.
   // (x + c) == k is x == k - c, and likewise !=: the sum wraps at its width
   // and equality compares the bits, so the fold is exact where an ordered
   // comparison's would not be.  `x + 1 == 0` is how a compiler tests for -1.
@@ -2496,10 +2498,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
   if ((E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL) &&
       E->Operands[0]->Kind == ExprKind::BinOp &&
       E->Operands[0]->Op == NdOp::INT_ADD &&
-      E->Operands[0]->Operands.size() == 2 &&
-      E->Operands[1]->Kind == ExprKind::Const &&
-      E->Operands[1]->Operands.empty() && E->Operands[0]->Type &&
-      E->Operands[0]->Type->Kind == NdTypeKind::Int) {
+      E->Operands[0]->Operands.size() == 2 && isScalarLiteral(E->Operands[1]) &&
+      E->Operands[0]->Type && E->Operands[0]->Type->Kind == NdTypeKind::Int) {
     const ExprPtr Sum = E->Operands[0];
     const unsigned Bytes = Sum->Type->Size;
     const auto SameWidth = [&](const ExprPtr &Operand) {
@@ -2508,9 +2508,8 @@ static void simplifyExprNode(ExprPtr &E, const HighExprSet &OrderedMemory,
     for (unsigned Index = 0; Index < 2 && Bytes >= 1 && Bytes <= 8; ++Index) {
       const ExprPtr &Addend = Sum->Operands[Index];
       const ExprPtr &Value = Sum->Operands[1 - Index];
-      if (!Addend || Addend->Kind != ExprKind::Const ||
-          !Addend->Operands.empty() || !SameWidth(Addend) ||
-          !SameWidth(Value) || !SameWidth(E->Operands[1]))
+      if (!isScalarLiteral(Addend) || !SameWidth(Addend) || !SameWidth(Value) ||
+          !SameWidth(E->Operands[1]))
         continue;
       const uint64_t Mask =
           Bytes == 8 ? ~uint64_t(0) : (uint64_t(1) << (8 * Bytes)) - 1;

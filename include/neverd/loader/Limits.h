@@ -306,6 +306,20 @@ inline constexpr uint32_t kMaxXBESections = 4096;
 inline constexpr uint32_t kMaxXBEKernelImports = 4096;
 inline constexpr uint32_t kMaxXBESectionNameBytes = 256;
 
+// lib/loader/ISO/ISO9660.cpp, lib/loader/PSX/PSXDisc.cpp
+/// The largest directory of an ISO 9660 image read, the most names a path
+/// through its tree may have, and the largest boot file and SYSTEM.CNF read
+/// from a PlayStation disc: the PlayStation 2 has 32 MiB of RAM.
+inline constexpr uint32_t kMaxISODirectoryBytes = 4u << 20;
+inline constexpr uint32_t kMaxISOPathDepth = 32;
+inline constexpr uint32_t kMaxDiscBootFileBytes = 32u << 20;
+inline constexpr uint32_t kMaxDiscConfigBytes = 64u << 10;
+
+// lib/loader/XBE/XboxDisc.cpp
+/// The largest default.xbe read from an Xbox disc: the console has 64 MiB
+/// of RAM.
+inline constexpr uint32_t kMaxXboxGameFileBytes = 64u << 20;
+
 // lib/loader/Wasm/WasmModule.cpp
 /// The largest WebAssembly module read.
 inline constexpr uint64_t kMaxWasmModuleBytes = uint64_t(1) << 30;

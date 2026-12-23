@@ -107,6 +107,9 @@ void FunctionGraph::build(const ExploredFunction &Function,
   for (Block &B : Blocks) {
     const uint32_t LastIndex = B.First + B.Count - 1;
     const ExploredInstruction &Last = Instructions[LastIndex];
+    if (Last.Leaves == Transfer::Return)
+      B.GuardedReturn =
+          Last.Joined || (LastIndex && Instructions[LastIndex - 1].GuardsNext);
     if (B.Taken != NoBlock)
       B.Taken = BlockOf[B.Taken];
     if (Last.fallsThrough() && LastIndex + 1 < N) {

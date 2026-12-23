@@ -1135,8 +1135,8 @@ llvm::Error UnicornBackend::runImpl(uint64_t PC, uint64_t TimeoutMicroseconds,
   State->Deadline = *Limit;
   // The mandatory instruction hook checks this absolute deadline, including
   // time spent preparing entry or in observers. Unicorn's optional timer
-  // creates and joins a sleeping host thread for every short scheduling slice.
-  // Its zero timeout disables that second timer, not this adapter's budget.
+  // would be a second deadline; its zero timeout disables that timer, not
+  // this adapter's budget.
   const uc_err Status = uc_emu_start(State->Engine, PC, UINT64_MAX, 0, 0);
   State->Running = false;
   if (!State->InstructionFailure.empty())

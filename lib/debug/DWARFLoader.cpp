@@ -19,6 +19,7 @@
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
+#include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/support/FilePath.h"
 #include "neverd/types/DWARFCallingConvention.h"
@@ -40,6 +41,7 @@
 #include "llvm/DebugInfo/DWARF/DWARFLocationExpression.h"
 #include "llvm/DebugInfo/DWARF/DWARFUnit.h"
 #include "llvm/DebugInfo/DWARF/LowLevel/DWARFExpression.h"
+#include "llvm/Object/Archive.h"
 #include "llvm/Object/ELFObjectFile.h"
 #include "llvm/Object/MachO.h"
 #include "llvm/Object/MachOUniversal.h"
@@ -565,6 +567,32 @@ static std::unique_ptr<llvm::object::ObjectFile> getObjectFromBuffer(
   return Fallback;
 }
 
+/// A copy of the member of the static library \p Buf whose bytes are
+/// \p Bytes, the object a load read; none when no member holds them.
+static std::unique_ptr<llvm::MemoryBuffer>
+archiveMemberHolding(const llvm::MemoryBuffer &Buf,
+                     std::span<const uint8_t> Bytes) {
+  if (Bytes.empty())
+    return nullptr;
+  auto Library = llvm::object::Archive::create(Buf.getMemBufferRef());
+  if (!Library) {
+    llvm::consumeError(Library.takeError());
+    return nullptr;
+  }
+  auto Members = archive::listMembers(**Library);
+  if (!Members) {
+    llvm::consumeError(Members.takeError());
+    return nullptr;
+  }
+  const llvm::StringRef Wanted(reinterpret_cast<const char *>(Bytes.data()),
+                               Bytes.size());
+  for (const archive::Member &M : *Members)
+    if (!M.External && M.Bytes == Wanted)
+      return llvm::MemoryBuffer::getMemBufferCopy(
+          M.Bytes, Buf.getBufferIdentifier().str() + "(" + M.Name + ")");
+  return nullptr;
+}
+
 /// \p Obj, or the copy of it whose compressed sections \p Expanded keeps
 /// expanded, for a DWARF reader without decompressors.
 static std::unique_ptr<llvm::object::ObjectFile>
@@ -687,6 +715,15 @@ DWARFDebugContext::load(const std::filesystem::path &BinaryPath,
     return Ctx;
   }
   Ctx->PImpl->BinaryBuf = std::move(*BufOr);
+  // A member of a static library: the object whose bytes the image holds,
+  // read from a copy, as an archive aligns its members to two bytes only.
+  if (archive::hasArchiveMagic(Ctx->PImpl->BinaryBuf->getBuffer())) {
+    std::unique_ptr<llvm::MemoryBuffer> Member =
+        archiveMemberHolding(*Ctx->PImpl->BinaryBuf, ExpectedImageBytes);
+    if (!Member)
+      return Ctx;
+    Ctx->PImpl->BinaryBuf = std::move(Member);
+  }
 
   auto Obj = getObjectFromBuffer(*Ctx->PImpl->BinaryBuf, RequiredArch,
                                  ExpectedImageBytes);

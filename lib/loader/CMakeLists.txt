@@ -61,12 +61,17 @@ add_neverd_component_library(NeverDLoader
   CIL/CILSignature.cpp
   NE/NECode.cpp
   NE/NEModule.cpp
+  ISO/ISO9660.cpp
+  PSX/PSXDisc.cpp
   PSX/PSXExecutable.cpp
   PSX/PSXLoader.cpp
+  Archive/StaticLibrary.cpp
+  Archive/StaticLibraryLoader.cpp
   ESP/ESPAppImage.cpp
   ESP/ESPImageLoader.cpp
   XBE/XBELoader.cpp
   XBE/XBEModule.cpp
+  XBE/XboxDisc.cpp
   Wasm/WasmCode.cpp
   Wasm/WasmModule.cpp
   COFF/COFFLoader.cpp

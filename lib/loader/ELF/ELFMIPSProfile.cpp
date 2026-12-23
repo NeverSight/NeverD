@@ -99,9 +99,22 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
     return profileError("MIPS16 64-bit encoding is not supported");
   if ((Flags & EF_MIPS_MICROMIPS) && (Flags & EF_MIPS_ARCH_ASE_M16))
     return profileError("conflicting microMIPS and MIPS16 capabilities");
+  // The PlayStation 2's R5900 runs little-endian MIPS III code: built for
+  // EABI with 64-bit registers, as the console's own tools build it, for n32,
+  // or for o32 with 64-bit registers.
+  const bool R5900 = (Flags & EF_MIPS_MACH) == EF_MIPS_MACH_5900;
+  const bool EABI64 = R5900 && (Flags & EF_MIPS_ABI) == EF_MIPS_ABI_EABI64;
+  if (R5900 &&
+      (ELFT::Is64Bits || ELFT::Endianness != llvm::endianness::little ||
+       (Flags & EF_MIPS_ARCH) != EF_MIPS_ARCH_3 ||
+       (Flags & (EF_MIPS_MICROMIPS | EF_MIPS_ARCH_ASE_M16 | EF_MIPS_NAN2008 |
+                 EF_MIPS_FP64)) ||
+       (!EABI64 && !N32 && (Flags & EF_MIPS_ABI) != EF_MIPS_ABI_O32)))
+    return profileError("the R5900 profile requires a little-endian ELF32 MIPS "
+                        "III file for EABI64, n32 or o32");
   if (Flags &
       ((EF_MIPS_ARCH_ASE & ~(EF_MIPS_MICROMIPS | EF_MIPS_ARCH_ASE_M16)) |
-       EF_MIPS_MACH))
+       (R5900 ? 0 : EF_MIPS_MACH)))
     return profileError("vendor/ASE profile is not supported");
   const uint32_t ISA = Flags & EF_MIPS_ARCH;
   const unsigned Historical = ISA <= EF_MIPS_ARCH_5 ? (ISA >> 28) + 1 : 0;
@@ -121,18 +134,24 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
       ISA != (WideISA ? EF_MIPS_ARCH_64R2 : EF_MIPS_ARCH_32R2))
     return profileError(
         "requires matching ELF class and MIPS32/MIPS64 release flags");
-  if ((Flags & EF_MIPS_ABI) != (Wide ? 0u : EF_MIPS_ABI_O32) ||
+  if ((Flags & EF_MIPS_ABI) != (EABI64 ? EF_MIPS_ABI_EABI64
+                                : Wide ? 0u
+                                       : EF_MIPS_ABI_O32) ||
       (!WideO32 && (Flags & EF_MIPS_32BITMODE)))
     return profileError("requires ELF32/o32, ELF32/n32 or ELF64/n64 ABI");
   constexpr uint32_t KnownFlags =
       EF_MIPS_NOREORDER | EF_MIPS_PIC | EF_MIPS_CPIC | EF_MIPS_ABI2 |
       EF_MIPS_ABI | EF_MIPS_32BITMODE | EF_MIPS_FP64 | EF_MIPS_NAN2008 |
       EF_MIPS_ARCH | EF_MIPS_MICROMIPS | EF_MIPS_ARCH_ASE_M16;
-  if (Flags & ~KnownFlags)
+  if (Flags & ~(KnownFlags | (R5900 ? EF_MIPS_MACH : 0)))
     return profileError("unrecognized ELF flags");
 
   MIPSImageMetadata Profile;
-  Profile.ABI = N32 ? MIPSABI::N32 : Wide ? MIPSABI::N64 : MIPSABI::O32;
+  Profile.ABI = EABI64 ? MIPSABI::EABI64
+                : N32  ? MIPSABI::N32
+                : Wide ? MIPSABI::N64
+                       : MIPSABI::O32;
+  Profile.R5900 = R5900;
   Profile.ELFFlags = Flags;
   Profile.ISARevision = Historical ? 0 : R1 ? 1 : R6 ? 6 : 2;
   Profile.HistoricalISA = Historical;
@@ -364,8 +383,11 @@ readProfile(const llvm::object::ELFObjectFile<ELFT> &Object) {
          Bytes[3] != (Profile.HasMSA ? 5 : Profile.ISARevision)) ||
         (Bytes[4] != (Wide ? 2 : 1) && !(WideO32 && Bytes[4] == 2)))
       return profileError("ABI flags conflict with the admitted GPR profile");
+    // GNU tools name the R5900's own instructions as an extension of the
+    // ISA, which must agree with the machine the header names.
     if (Bytes[5] > (Profile.HasMSA ? 3 : 2) || Bytes[6] != 0 || Bytes[7] > 7 ||
-        Read32(8) != 0 ||
+        Read32(8) !=
+            (Profile.R5900 ? uint32_t(llvm::Mips::AFL_EXT_5900) : 0u) ||
         (ASE & ~(llvm::Mips::AFL_ASE_DSP | llvm::Mips::AFL_ASE_DSPR2 |
                  llvm::Mips::AFL_ASE_MSA | llvm::Mips::AFL_ASE_MT |
                  kMIPS16E2ASE | AllowedXPA)) !=

@@ -44,8 +44,9 @@ constexpr bool archLittleEndian(Arch A) {
   return A == Arch::X64 || A == Arch::AArch64 || A == Arch::X86 ||
          A == Arch::ARM || A == Arch::SBF || A == Arch::MIPS32EL ||
          A == Arch::MIPS64EL || A == Arch::MIPS64N32EL ||
-         A == Arch::MIPS64O32EL || isRISCV(A) || A == Arch::PPC32LE ||
-         A == Arch::PPC64LE || A == Arch::PPC64LEELFv1 || isXtensa(A);
+         A == Arch::MIPS64O32EL || A == Arch::MIPS64EABIEL || isRISCV(A) ||
+         A == Arch::PPC32LE || A == Arch::PPC64LE || A == Arch::PPC64LEELFv1 ||
+         isXtensa(A);
 }
 
 inline bool archMachOPatchSupported(Arch A) {
@@ -94,7 +95,8 @@ syntheticEntryStackResidue(Arch A, BinaryFormat Fmt = BinaryFormat::Unknown,
 constexpr uint64_t
 guaranteedEntryStackAlignment(Arch A, BinaryFormat Fmt,
                               StackEntryKind Kind = StackEntryKind::Call) {
-  if (A == Arch::ARM || isMIPSO32(A))
+  // EABI keeps the stack aligned to eight bytes, as o32 does.
+  if (A == Arch::ARM || isMIPSO32(A) || isMIPSEABI(A))
     return 8;
   if (isMIPS64(A) || isRISCV(A) || isPowerPC(A) || A == Arch::SPARC64 ||
       isXtensa(A))

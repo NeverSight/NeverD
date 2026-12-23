@@ -634,8 +634,8 @@ IntrinsicMeaning readAArch64Intrinsic(ValueGraph &Values,
 /// MIPS's reader for code of the legacy NaN encoding, and for that of the
 /// 2008 one, whose conversions to an integer saturate as LowIR's do.
 /// Where the MIPS model keeps COP1's eight condition codes, one byte each,
-/// past every register the lifter writes: a comparison writes one, and the
-/// branches read them through FCCR.
+/// past the vector registers and before the R5900's high halves: a
+/// comparison writes one, and the branches read them through FCCR.
 inline constexpr uint64_t MIPSConditionCodes = 0x400;
 inline constexpr unsigned MIPSConditionCodeCount = 8;
 IntrinsicMeaning readMIPSIntrinsic(ValueGraph &Values, const IntrinsicUse &Use);

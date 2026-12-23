@@ -433,9 +433,96 @@ uint16_t FunctionFlow::forwarded(const Statement &S) const {
   return Mask;
 }
 
+void FunctionFlow::analyzeResultSources(const FunctionGraph &Graph,
+                                        const FunctionBody &Body) {
+  ForwardInteger = ForwardFloat = false;
+  PreferFloat = false;
+  const uint32_t Integer = Registers.IntegerResult;
+  const uint32_t Float = Registers.FloatResult;
+  // A single block has neither another exit nor a join to reconsider.
+  if (Graph.Order.size() < 2 || ReturnsNothing || StackResult >= 0 ||
+      Body.OpaqueFloating || Body.UnverifiedReturn || Body.StoppedAtGap ||
+      !Body.Unknowns.empty() || Integer == UINT32_MAX || Float == UINT32_MAX ||
+      CellIndex[Integer] >= 64 || CellIndex[Float] >= 64)
+    return;
+
+  // Only a cell read before any write to it can be a forwarded argument.
+  bool FloatInput = false;
+  bool IntegerExit = false, FloatExit = false;
+  bool IntegerInput = false;
+  bool IntegerWritten = false, FloatWritten = false;
+  bool GuardedExit = false;
+  const bool Dedicated = Registers.DedicatedIntegerResult;
+  bool CopiedInput = false, BoundInput = false, OtherInteger = false;
+  for (uint32_t Id : Graph.Order) {
+    const BlockBody &B = Body.Blocks[Id];
+    const auto Statements = Body.statements(B);
+    const bool Returns =
+        !Statements.empty() && Statements.back().Kind == StatementKind::Return;
+    if (B.LastCall != NoStatement || Graph.Blocks[Id].LandingPad ||
+        clearedResults(Id) || (Last[Id] && !Returns) ||
+        (!Statements.empty() && Statements.back().hasUnknownSuccessor()))
+      return;
+    FloatInput |=
+        (B.ResultUses[1] & ResultReadFirst) && !writtenOnEntry(Id, Float);
+    IntegerInput |=
+        (B.ResultUses[0] & ResultReadFirst) && !writtenOnEntry(Id, Integer);
+    if (Dedicated && (B.ResultUses[0] & ResultWritten)) {
+      for (const CellValue &C : Body.outs(B)) {
+        if (C.Cell != Integer)
+          continue;
+        const ValueNode &N = Values.node(C.V);
+        const bool Input = N.Kind == ValueKind::Entry && N.A == Float &&
+                           !writtenOnEntry(N.B, Float);
+        CopiedInput |= Input;
+        // The cell may instead hold a bound tested against the bits
+        // of the incoming floating argument in this same block.
+        bool Bound = false;
+        if (Id == Graph.Entry && N.Kind == ValueKind::Constant &&
+            !(B.ResultUses[1] & ResultWritten) && !Statements.empty() &&
+            Statements.back().Kind == StatementKind::Branch) {
+          const Value Condition = Statements.back().A;
+          const ValueNode &Test = Values.node(Condition);
+          Bound = Test.Kind == ValueKind::Operation &&
+                  (Test.Opcode == NdOp::INT_LESS ||
+                   Test.Opcode == NdOp::INT_LESSEQUAL) &&
+                  (Test.A == C.V || Test.B == C.V) &&
+                  leaves(Condition) == (uint64_t(1) << CellIndex[Float]);
+        }
+        BoundInput |= Bound;
+        OtherInteger |= !Input && !Bound;
+      }
+    }
+    if (!Returns)
+      continue;
+    IntegerExit |= IntegerUnread[Id] != 0;
+    FloatExit |= (FloatUnread[Id] & SomePath) != 0;
+    IntegerWritten |= writtenBefore(Id, Integer);
+    FloatWritten |= writtenBefore(Id, Float);
+    GuardedExit |= Graph.Blocks[Id].GuardedReturn;
+  }
+  FloatInput &= !Registers.FloatArguments.empty() &&
+                Registers.FloatArguments.front() == Float;
+  IntegerInput &= !Registers.IntegerArguments.empty() &&
+                  Registers.IntegerArguments.front() == Integer;
+
+  // Keep the original argument on a separate, unwritten return only
+  // with evidence of the same result channel on another path. A
+  // predicated return is not an independent exit instruction.
+  ForwardInteger = !GuardedExit && IntegerInput && IntegerExit && !FloatWritten;
+  ForwardFloat = !GuardedExit && FloatInput && FloatExit && !IntegerWritten;
+
+  // A test of the input's bits can leave its old integer copy or a
+  // comparison limit alongside a new floating value. Don't discard a
+  // genuine integer computation.
+  PreferFloat = Dedicated && FloatInput && !OtherInteger && FloatExit &&
+                !IntegerExit && (CopiedInput || BoundInput);
+}
+
 bool FunctionFlow::returnsInteger(const Statement &S) const {
   return !ReturnsNothing && Registers.IntegerResult != UINT32_MAX &&
-         writtenBefore(S.Block, Registers.IntegerResult) && !returnsFloat(S);
+         (ForwardInteger || writtenBefore(S.Block, Registers.IntegerResult)) &&
+         !returnsFloat(S);
 }
 
 bool FunctionFlow::returnsFloat(const Statement &S) const {
@@ -446,12 +533,14 @@ bool FunctionFlow::returnsFloat(const Statement &S) const {
   // Cleared with the registers a call may change, it holds no result.
   if (clearedResults(S.Block) & FloatResultCleared)
     return false;
+  if (ForwardFloat || PreferFloat)
+    return true;
   if (!writtenBefore(S.Block, Registers.FloatResult))
     return false;
   if (Registers.IntegerResult == UINT32_MAX ||
       !writtenBefore(S.Block, Registers.IntegerResult))
     return true;
-  return FloatUnread[S.Block] && !IntegerUnread[S.Block];
+  return (FloatUnread[S.Block] & AllPaths) && !IntegerUnread[S.Block];
 }
 
 void FunctionFlow::markUses(const FunctionGraph &Graph,
@@ -1525,14 +1614,15 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
   ChangedOut.assign(Later ? Blocks : 0, 0);
   // Each forward fact depends only on predecessor outputs. Propagate
   // them together. The integer result may be unread on some path, but
-  // the floating result and the call arguments must agree on every path.
+  // the floating result normally has to be unread on every path. Keep
+  // both facts for it: a join can mix a fresh result and a pass-through.
   auto StillUnread = [](uint8_t Use, bool In) {
     if (Use & ResultWritten)
       return !(Use & ResultReadSince);
     return !(Use & ResultLeftByCall) && In && !(Use & ResultReadFirst);
   };
   IntegerUnread.assign(Blocks, 0);
-  FloatUnread.assign(Blocks, 1);
+  FloatUnread.assign(Blocks, AllPaths);
   // A block that returns with zero in argument registers no call of its
   // own then reads cleared them, and the result cells it leaves zero in
   // with them.
@@ -1565,7 +1655,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const llvm::ArrayRef<uint32_t> Preds = Graph.preds(Graph.Blocks[Id]);
     const bool Root = Id == Graph.Entry || Preds.empty();
     uint64_t In = 0, Lost = 0, Kept = 0;
-    bool Integer = false, Float = !Root;
+    bool Integer = false, AnyFloat = false, EveryFloat = !Root;
     uint16_t Set = Root ? 0 : 0xffff, Untouched = Set;
     for (uint32_t Pred : Preds) {
       In |= WrittenOut[Pred];
@@ -1573,7 +1663,8 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
       if (Later)
         Lost |= ChangedOut[Pred];
       Integer |= IntegerUnread[Pred] != 0;
-      Float &= FloatUnread[Pred] != 0;
+      AnyFloat |= (FloatUnread[Pred] & SomePath) != 0;
+      EveryFloat &= (FloatUnread[Pred] & AllPaths) != 0;
       Set &= SetOut[Pred];
       Untouched &= UnreadOut[Pred];
     }
@@ -1590,7 +1681,9 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     const BlockBody &B = Body.Blocks[Id];
     const uint64_t Out = In | Writes[Id] | (CallWrites[Id] & Results);
     const uint8_t IntResult = StillUnread(B.ResultUses[0], Integer);
-    const uint8_t FloatResult = StillUnread(B.ResultUses[1], Float);
+    const uint8_t FloatResult =
+        (StillUnread(B.ResultUses[1], AnyFloat) ? SomePath : 0) |
+        (StillUnread(B.ResultUses[1], EveryFloat) ? AllPaths : 0);
     const uint16_t Assigned = (Set & ~B.ArgumentsLost) | B.ArgumentsSet;
     const uint16_t Fresh =
         (Untouched & B.ArgumentsUntouched) | B.ArgumentsUnreadOut;
@@ -1612,6 +1705,7 @@ void FunctionFlow::analyze(const FunctionGraph &Graph, const FunctionBody &Body,
     return Changed;
   });
 
+  analyzeResultSources(Graph, Body);
   UnreadStore.clear();
   Revised = false;
   // What is read, with every store taken to read what it stores; and once

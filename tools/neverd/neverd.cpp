@@ -14,11 +14,13 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/sdk/capi/FastSessionLoad.h"
+#include "../../lib/sdk/capi/StaticLibraryChoice.h"
 #include "NeverDCLI.h"
 #include "NeverDSymbolDownload.h"
 
 #include "neverd/Common.h"
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/FilePath.h"
@@ -377,10 +379,19 @@ static int realMain(int Argc, char *Argv[]) {
         },
         nullptr);
   }
-  // A binary file reads as --loader and its placement say, and a universal
-  // Mach-O file as the slice --macho-slice names.
+  // A static library of several objects is read as the member that defines
+  // the function --func names, as a linker resolves it, unless
+  // --archive-member names one.
+  std::string ArchiveMember = LoadArchiveMember.getValue();
+  if (ArchiveMember.empty() && !ExportFunc.empty() &&
+      !StringRef(ExportFunc.getValue()).starts_with_insensitive("0x"))
+    ArchiveMember = sdk::staticLibraryMemberDefining(
+        InputFile.getValue().c_str(), ExportFunc.getValue().c_str());
+  // A binary file reads as --loader and its placement say, a universal
+  // Mach-O file as the slice --macho-slice names, and a static library as
+  // the member --archive-member names.
   if (!LoadLoader.empty() || !LoadCacheImage.empty() ||
-      !LoadMachOSlice.empty()) {
+      !LoadMachOSlice.empty() || !ArchiveMember.empty()) {
     json::Object Options;
     if (!LoadLoader.empty() || !LoadCacheImage.empty())
       Options[macho_loader::cache_load::kLoaderKey] =
@@ -388,6 +399,8 @@ static int realMain(int Argc, char *Argv[]) {
                              : LoadLoader.getValue();
     if (!LoadMachOSlice.empty())
       Options[macho_loader::kSliceKey] = LoadMachOSlice.getValue();
+    if (!ArchiveMember.empty())
+      Options[archive::kMemberKey] = ArchiveMember;
     if (!LoadCacheImage.empty())
       Options[macho_loader::cache_load::kImageKey] = LoadCacheImage.getValue();
     if (!LoadProcessor.empty())
@@ -430,7 +443,7 @@ static int realMain(int Argc, char *Argv[]) {
   }
   // The input is read this way from now on, as the GUI keeps it.
   if ((!LoadLoader.empty() || !LoadCacheImage.empty() ||
-       !LoadMachOSlice.empty()) &&
+       !LoadMachOSlice.empty() || !LoadArchiveMember.empty()) &&
       neverd_load_options_save(Sess) != 0)
     WithColor::warning() << "load options were not kept: "
                          << takeLastError(Sess) << "\n";

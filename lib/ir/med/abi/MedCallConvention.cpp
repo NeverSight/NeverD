@@ -110,6 +110,8 @@ std::optional<CallingConv> callingConventionOf(Arch A, BinaryFormat F) {
   case Arch::MIPS64:
   case Arch::MIPS64EL:
     return CallingConv::MIPS_N64;
+  case Arch::MIPS64EABIEL:
+    return CallingConv::MIPS_EABI64;
   default:
     return std::nullopt;
   }

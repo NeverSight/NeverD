@@ -222,6 +222,8 @@ private:
     return SerialReadTrial && LocalRead && LocalRead->ready();
   }
   bool acceptReadAnswer(ModelTurn &turn);
+  bool startReadJudge(ModelTurn &turn);
+  bool finishReadJudge(ModelTurn &turn, ReadCheck::Comparison &comparison);
   bool startEffortJudge(TurnProfile &turn);
   void finishEffortJudge(const ModelTurn &turn);
   void next();
@@ -338,6 +340,12 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
+  bool ReadSemantic = false;
+  struct ReadJudgment {
+    ModelTurn Draft;
+    ReadCheck::Witness Witness;
+  };
+  std::optional<ReadJudgment> ReadingDraft;
   QStringList ReadSources;
   bool ReadIdle = false, ReadStalled = false, CompactRead = false;
   std::shared_ptr<RunBudget> Budget;
@@ -373,6 +381,14 @@ private:
   TextFormat Format = TextFormat::Plain;
   bool RetryingStructure = false;
   bool structured() const { return Format != TextFormat::Plain; }
+  // May be used on the wire, never as a visible or recoverable draft.
+  QString JsonRestart;
+  QString CsvRetryMarker;
+  const QString &continuationDraft() const {
+    return JsonRestart.isEmpty() ? ContinuationPrefix : JsonRestart;
+  }
+  bool jsonRestart(QStringView suffix, qsizetype skip) const;
+  void retryStructure();
   bool ambiguousJoin(QStringView reply, qsizetype skip) const;
   bool PlainChat = false, PublicReply = false, RecoveringOverflow = false;
   bool AnswerRequested = false, ProviderRejected = false, FormatCut = false;

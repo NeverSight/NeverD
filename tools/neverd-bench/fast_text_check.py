@@ -727,7 +727,7 @@ def place_arguments(body, takes, machine, registers=None):
 
 
 def word_copies(body, pointers, words):
-    """Add an explicit full-width cast to direct pointer-to-word copies."""
+    """Add full-width casts to pointer-to-word copies and wide-narrow pointer casts."""
     copy = re.compile(
         r"^([ \t]*(?:(?:(?:const|volatile)[ \t]+)*"
         r"(word_t|u?int64_t|uintptr_t)[ \t]+)?"
@@ -735,18 +735,48 @@ def word_copies(body, pointers, words):
         r"([A-Za-z_]\w*|&[A-Za-z_]\w*)"
         r"([ \t]*;[ \t]*\r?\n?)$"
     )
+    narrow = re.compile(
+        r"\([ \t]*(?:u?int(?:8|16|32)_t)[ \t]*\)[ \t]*([A-Za-z_]\w*)"
+    )
     out = []
     for line in body.splitlines(True):
         m = copy.match(line)
-        if not m:
+        if m:
+            prefix, kind, dest, source, ending = m.groups()
+            if source in pointers and dest not in pointers and (kind or dest in words):
+                out.append(prefix + "(" + (kind or "word_t") + ")" + source + ending)
+                continue
+        if any(q in line for q in ('"', "'", "//", "/*", "*/")):
             out.append(line)
             continue
-        prefix, kind, dest, source, ending = m.groups()
-        if source not in pointers or dest in pointers or not (kind or dest in words):
-            out.append(line)
+        pieces = []
+        last = 0
+        for nm in narrow.finditer(line):
+            ident = nm.group(1)
+            if ident not in pointers:
+                continue
+            rest = line[nm.end(1):].lstrip(" \t")
+            if rest.startswith(("[", ".", "->", "(", "++", "--")):
+                continue
+            pieces.append(line[last:nm.start(1)])
+            pieces.append("(uintptr_t)")
+            last = nm.start(1)
+        if pieces:
+            pieces.append(line[last:])
+            out.append("".join(pieces))
         else:
-            out.append(prefix + "(" + (kind or "word_t") + ")" + source + ending)
+            out.append(line)
     return "".join(out)
+
+
+def high_product(body, start):
+    if start < 12 or body[start - 12:start] != "(uint64_t)((":
+        return False
+    m = re.match(
+        r"uint128_t\)([A-Za-z_]\w*|0x[0-9A-Fa-f]{1,16}) \* ([A-Za-z_]\w*|0x[0-9A-Fa-f]{1,16}) >> 64\)",
+        body[start:]
+    )
+    return m is not None
 
 
 def transform(f, names, imports, machine, import_slots, takes,
@@ -874,7 +904,11 @@ def transform(f, names, imports, machine, import_slots, takes,
             pieces.append(tok)
             continue
         if WIDE.match(tok):
-            facts["wide"] += 1
+            # The high word of a full 64-bit product has an exact C
+            # intermediate. Keep the multiplication and shift intact.
+            if not (machine.bits == 64 and tok == "uint128_t" and
+                    high_product(body, m.start())):
+                facts["wide"] += 1
             pieces.append(tok)
             continue
         if tok in slots:

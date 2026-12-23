@@ -98,6 +98,59 @@ including typed frame addresses. The project cannot rebuild the native
 producer or invent arguments. If the producer loses them, publication
 must fail; fix and rebuild Fast, then prepare a fresh project.
 
+## Check scalar results and memory
+
+The scalar batch tests **eleven different functions** at one input optimization
+level (`-O1`). It uses the in-tree
+[dispatch fixture](../../../../unittests/lift/aarch64/test_jumptable_enhanced_a64.c),
+SQLite from the [project database build](../../../../cmake/NeverDProjectDatabase.cmake)
+and musl sources from a local Zig installation. No download or source patch
+is performed. Use trusted local headers and libraries. The example was tested
+with Clang 22, the pinned SQLite 3.54.1 amalgamation and the `libc` directory
+of Zig 0.15.2 (containing `include/generic-musl` and `musl/src`).
+
+```sh
+P="$HOME/nd-fast-scalars"
+SQLITE_C=build-release/_deps/neverd_project_sqlite-src/sqlite3.c
+ZIG_LIBC="$(zig env | sed -n 's/.*\.lib_dir = "\([^"]*\)".*/\1/p')/libc"
+python3 -I -B tools/neverd-harness/examples/fast-acceptance/prepare.py "$P" \
+  --nd "$(command -v neverd)" --guest "$(command -v neverd-harness-python)" \
+  --scalars "$SQLITE_C" "$ZIG_LIBC"
+neverd-harness run --project "$P" --batch scalars.json \
+  --attempts 6 --expert-tokens 320000 --check-timeout-ms 300000
+```
+
+Set `ZIG_LIBC` explicitly if your distribution uses another library layout.
+The example checks the amalgamation's digest. It exposes internal SQLite
+helpers for linking with `SQLITE_PRIVATE=`; it does not change their bodies.
+
+| Original routines | Targets | Independent check |
+| --- | --- | --- |
+| `sqlite3MulInt64` | AArch64, RV64IM | Signed overflow and conditional write-back |
+| `sqlite3GetVarint`, `sqlite3GetVarint32` | All three | Byte count and decoded integer, including the ninth byte and 32-bit saturation |
+| `memccpy` | All three | Return pointer and copied prefix, including unaligned addresses |
+| `ceil`, `rint`, `round`, `remquo` | x86-64, AArch64 | Binary64 result bits, including ties, subnormals, signed zero and, for `remquo`, the quotient store |
+| `fdim`, `fmax` | x86-64 | Positive difference and maximum, including comparisons of both signed zeros |
+| `jt_large_a64` | AArch64 | All 20 cases and the default, including returns that preserve the input |
+
+Each ELF contains a single entry. Its complete and selected listings must
+agree. Each side starts from reset state; the rebuilt code links separately
+and can read the original constants but not run the original instructions.
+The checker compares each side with a source-derived answer, not just the
+two programs with each other. A bare return is **not** a zero result.
+Strict conversion diagnostics, a bad return, different bytes anywhere on
+the 4 KiB page or a missing case block publication. The expected receipt is
+`types=22`, `listings=44`, `functions=22`, `machine=1408` (64 pairs per ELF).
+This is finite testing at round-to-nearest, ties-to-even, not exhaustive
+IEEE behavior or a proof of equivalence.
+
+As in the record batch, the shipped example allows the expert to repair
+the Python conversion only. It never compiles model-supplied native source.
+The rule recognizing the high half of an unsigned product is part of the
+reviewed checker, not an editable skip list. A native result-selection or
+printing error requires a reviewed Fast rebuild and fresh listings before
+this gate can pass.
+
 ## What is checked in the default and combined batches
 
 - Each input group has its own stable item and expert: `typed-copies` and
@@ -114,6 +167,7 @@ must fail; fix and rebuild Fast, then prepare a fresh project.
   compiles the actual generated C for its target with strict pointer and
   integer conversions. The type group also covers pointer, floating,
   untyped, shadowed and narrow destinations; direct integer initializers;
+  explicit narrowing of pointer bits without changing indexed loads;
   and four snippets through the Fast CLI. A deliberately invalid
   pointer-to-double assignment **must** remain a specific type error. The
   call group also checks ten ABI layouts, including nested and marked calls.

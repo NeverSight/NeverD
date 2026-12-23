@@ -35,6 +35,7 @@
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedTypePass.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
@@ -984,6 +985,9 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
                          /*SourceDeclarations=*/false,
                          /*SourceParameterReads=*/true);
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch);
+  } else if (KernelSetup) {
+    // No full call recovery here: the direct operands are already final.
+    bindX86LinuxDirectLocks(Img, Result.MedFuncs);
   }
   if (SetupArguments) {
     // A variadic callee takes its call sites' overflow arguments as trailing

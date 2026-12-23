@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 6909c410f0e3753f20e4d51960f739139c00dbfbca9f781ce62b61aace80b958 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,13 +58,13 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **ELF**(Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**(macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다.
+표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다. 정적 라이브러리(`.a` 또는 `.lib`)는 `--archive-member`로 고른 오브젝트 멤버를 하나씩 불러옵니다.
 
 그 밖의 타깃에는 각각 전용 가이드가 있습니다.
 
 | 타깃 | 범위 | 가이드 |
 |------|------|--------|
-| **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. | [MIPS](mips.md) |
+| **MIPS** ELF | 디스어셈블, CFG 복원, C 및 LLVM 출력을 지원합니다. 허용 기준을 통과한 함수는 재배치 가능 ELF로 다시 컴파일되며, `neverd patch --relink` 명령으로 고정 주소 실행 파일, PIE, 공유 라이브러리를 다시 빌드할 수 있습니다. PlayStation 2 R5900 파일(EABI, n32 및 o32)은 정수 코어, Emotion Engine의 곱셈, 128비트 로드와 스토어를 디컴파일합니다. | [MIPS](mips.md) |
 | **RISC-V** ELF, UEFI PE, ESP 앱 이미지 | 실험적. ELF는 리틀 엔디언 RV32(ILP32, ILP32D)와 RV64(LP64, LP64D)를 지원하며, M, A, C 확장과 Zba, Zbb, Zbs, Zbkb, Zcb, Zicond, Zicntr, Zihpm, Zicsr 기능 중 일부를 다룹니다. 링크된 RV32 및 RV64 EFI 이미지는 정수 ABI와 M, A, C, Zicsr 확장을 사용합니다. ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2 앱 이미지는 정수 ABI의 RV32IMC 또는 RV32IMAC로 로드됩니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **PowerPC** ELF | 실험적. PPC32 System V와 PPC64 ELFv1 / ELFv2를 빅 엔디언과 리틀 엔디언 모두 지원합니다. 스칼라 정수 하위 집합, POWER10 접두 명령어, VMX 일부를 다룹니다. | [RISC-V와 PowerPC](riscv-powerpc.md) |
 | **SPARC** ELF | 실험적. SPARC32(V8, V8+)와 SPARC64(V9), 빅 엔디언: 지연 슬롯, 레지스터 윈도우, PLT 임포트, GCC 위치 독립 코드를 다루는 정수 하위 집합입니다. | [SPARC](../sparc.md) |

@@ -467,6 +467,11 @@ struct BinaryImage {
   /// false for every other image.
   std::string MachOUniversalSlice;
   bool MachOUniversalOtherSlice = false;
+  /// The member of a static library the image was read from, by its name,
+  /// or by its id where another member has the same name, and where its
+  /// bytes start in the library's.  Empty and 0 for every other image.
+  std::string ArchiveMember;
+  uint64_t ArchiveMemberOffset = 0;
   /// Indirect-table names on cache-owned slide slots. These are symbolic
   /// references, not ordinary import-storage or unsigned-pointer proofs.
   std::map<va_t, std::string> MachOSharedCacheSymbolPointers;

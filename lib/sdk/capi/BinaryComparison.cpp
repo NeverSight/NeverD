@@ -743,6 +743,11 @@ readComparisonInputImpl(Session &S, const ComparisonInputOptions &Options,
     AddressInputIdentity.add("universal-slice-v1")
         .add(S.Img.MachOUniversalSlice);
   }
+  // A static library's digest is every member's: the member says whose.
+  if (!S.Img.ArchiveMember.empty()) {
+    Identity.Analysis += ":archive-member-v1:" + S.Img.ArchiveMember;
+    AddressInputIdentity.add("archive-member-v1").add(S.Img.ArchiveMember);
+  }
   if (!S.BytePatches.empty()) {
     const auto Overlay = byteOverlayIdentity(S.BytePatches);
     Identity.Analysis += ":byte-overlay-v1:" + Overlay;

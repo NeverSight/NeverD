@@ -26,7 +26,7 @@
 
 namespace neverd {
 
-enum class MIPSABI : uint8_t { O32, N64, N32 };
+enum class MIPSABI : uint8_t { O32, N64, N32, EABI64 };
 
 struct MIPSCodeRegion {
   uint64_t Start, End;
@@ -57,6 +57,10 @@ struct MIPSImageMetadata {
   bool HasDSPR2 = false;
   /// MSA in classic or microMIPS32r5/o32 code with FP64 register mode.
   bool HasMSA = false;
+  /// The PlayStation 2's R5900 (EF_MIPS_MACH_5900): MIPS III without 64-bit
+  /// multiplication and division, LL/SC or double precision, with the
+  /// Emotion Engine's own instructions and interlocked HI and LO.
+  bool R5900 = false;
   std::map<uint64_t, InstructionMode> CodeModeEntries;
   std::vector<MIPSCodeRegion> CodeRegions;
   bool HasABIFlags = false;
@@ -99,6 +103,8 @@ struct MIPSImageMetadata {
   std::vector<MIPSInstructionRelocation> InstructionRelocations;
 
   Arch architecture(bool LittleEndian) const {
+    if (ABI == MIPSABI::EABI64)
+      return Arch::MIPS64EABIEL;
     if (ABI == MIPSABI::N64)
       return LittleEndian ? Arch::MIPS64EL : Arch::MIPS64;
     if (ABI == MIPSABI::N32)

@@ -443,6 +443,9 @@ inline constexpr int kEngineExecuteImplOpenLoaderStringFieldMax = 16;
 inline constexpr int kEngineExecuteImplOpenOptionsProcessorStringFieldMax = 32;
 inline constexpr int kEngineExecuteImplOpenOptionsPlatformStringFieldMax = 16;
 inline constexpr int kEngineExecuteImplOpenOptionsFieldStringFieldMax = 32;
+// The name or id of a static library's member a load reads: names as long
+// as a Windows library's paths.
+inline constexpr int kEngineExecuteImplOpenArchiveMemberStringFieldMax = 32768;
 inline constexpr int kEngineExecuteImplAnalysisSectionAddPathStringFieldMax =
     32768;
 inline constexpr int kEngineExecuteImplPdbLoadPdbInspectPathPathStringFieldMax =

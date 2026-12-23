@@ -38,6 +38,12 @@ inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {
 void bindX86EntryHighBytes(std::vector<MedOp> &Seeds,
                            llvm::function_ref<MedVar(uint64_t)> Word);
 
+/// For a bound check on an incoming ABI parameter, return the operand
+/// that is the exact call-entry SP, not a later adjustment.
+std::optional<unsigned> x86LinuxEntryStackBound(const BinaryImage &Image,
+                                                const MedFunc &Func,
+                                                const MedOp &Op);
+
 /// A Linux hardware entry can read its stack-switch pointer from above
 /// the incoming SP. This is not a local in the reconstructed frame.
 bool isI386LinuxSysenter(const BinaryImage &Image, va_t Entry);

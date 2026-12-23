@@ -7981,8 +7981,16 @@ Coverage: %7</source>
         <translation>设置</translation>
     </message>
     <message>
+        <source>Showing the previous comparison. Choose Compare to use the new inputs.</source>
+        <translation>当前显示的是上一次的对比结果。点击“对比”以使用新输入。</translation>
+    </message>
+    <message>
         <source>Starting comparison worker…</source>
         <translation>正在启动对比工作进程…</translation>
+    </message>
+    <message>
+        <source>The binaries are identical (matching SHA-256). Confidence and coverage describe the analysis, not file differences.</source>
+        <translation>两份二进制文件内容相同（SHA-256 一致）。置信度和覆盖情况反映的是分析结果，不是文件差异。</translation>
     </message>
     <message>
         <source>Trace observed callers, callees and entry points of this function.</source>
@@ -8023,6 +8031,10 @@ Coverage: %7</source>
     <message>
         <source>no</source>
         <translation>否</translation>
+    </message>
+    <message>
+        <source>none observed</source>
+        <translation>未发现更改</translation>
     </message>
     <message>
         <source>not applicable</source>

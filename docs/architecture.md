@@ -3269,6 +3269,26 @@ slice's), analysis identities include it, and reanalysis keeps it. The slice
 read by default keeps the file's own project files; another slice's are kept
 apart under `.slice-<arch>`. `neverd_identify_json` names each slice's row
 by the same `macho_slice` its load options take.
+A static library (a GNU or BSD `.a` file, or a Windows `.lib` file) is read
+as one of its members, by that member's own ELF, COFF or Mach-O loader:
+the member the load options name (`archive_member`; the CLI's
+`--archive-member`) by its name, by its id (`ar.member.0x` and the offset of
+its header, which the object inspector also gives) or by its position, else
+the library's only object file. A name two members share chooses neither,
+and a library of several objects refuses a load that names none, listing
+them; the CLI's `--func NAME` reads the member whose definition of `NAME`
+(or of `_NAME`) the library's symbol table names first, as a linker resolves
+it, unless `--archive-member` names one. `neverd_identify_json` gives each member a row named by the key a load
+takes, its name or, where another member shares it, its id; the records of an
+import library make one row per DLL, which holds no code, and the members of
+a thin archive, files of their own, are listed but not read. One authority,
+`archive::selectMember`, chooses the member for loads and for the object
+inspector. The image records its member (`ArchiveMember`) and where the
+member's bytes start in the library (`ArchiveMemberOffset`); its input digest
+stays the library's. Byte patches land in the member's bytes in the library,
+the project input names the member, analysis identities include it,
+reanalysis keeps it, and every member's project files are kept apart under
+`.member-<SHA-256 of its key>`.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.
@@ -17689,10 +17709,30 @@ any frame address as a value. A read of memory before a store that is left
 out sees what one after it sees, so it needs no name for standing before
 it.
 
+A negative number in a signed operand is printed in decimal. The magnitude
+of the minimum signed 64-bit value is the exception: C chooses the type of
+the positive token before applying unary minus. Fast prints the boundary
+as grouped arithmetic on representable signed constants, so a signed
+division stays signed.
+
 A shift by a count that is not known to be less than the width C computes in
 is written with a test of the count first, on every architecture: C leaves
 such a shift undefined, while the operation leaves nothing of the value, or
 only its sign. Only ARM shifts by a count its instruction does not mask.
+
+Fast normally decides which register a return gives back from writes
+reaching that exit. In a fully tracked leaf, another exit can establish
+that an unwritten first argument is already the result. That needs an
+actual read of the incoming argument, a fresh result of the same kind
+on some path and no competing result writes. A store alone is not evidence
+of a return. A predicated return is not an independent exit for this rule.
+
+The dedicated integer result register might hold only a copy of the
+incoming floating bits, or a constant compared against them at entry.
+A fresh floating result on one path can then survive a join with an
+unchanged argument. The flow tracks whether some or all paths leave a
+floating result unread. It keeps the ordinary rule for competing computed
+integer results.
 
 The text writes floating values in C's floating types. A value a floating
 operation makes, or that only floating operations read, is a `float`,
@@ -19536,6 +19576,14 @@ not evidence for dropping operands. On amd64 a logger's register save
 area is not a list of required words. Keep the named prefix and use the
 same SSA setup proof for direct-only selections and mixed selections.
 A previous call clobber on every path cannot supply an unnamed argument.
+A terminal consumer can take a private SysV `va_list` by address at the
+call SP. Check all three fields and keep their stores for list recovery;
+they are not three extra stack arguments. In an audit loop, all reaching
+writes of the format word must select immutable strings of the same
+arity. A netdev name scan requires the checked first percent, conversion
+byte, absent second percent and the same input template on every path.
+Neither rule makes an arbitrary runtime format a literal.
+
 An indexed data section starting at zero must not turn an unrelated null
 format into a pointer to the section. For an untyped SysV callback, the
 load can also precede the call in its only normal predecessor. An actual
@@ -19604,12 +19652,77 @@ exact full-sized REP copy in the reverse direction between those two
 stated objects. Keep the field length and all REP completion results;
 this proves the base address, not the number of bytes copied at runtime.
 
-A safe list iterator can read the next pointer before checking for the
-end of the list. In a linked x86-64 kernel, an unpatched two-pointer
-data object whose initial links both point back to itself identifies a
-circular head. Rebase a branch comparison with that head only if the
-same block also reads a flat pointer through the exact SSA cursor being
-compared. The initial links do not justify folding either runtime load.
+In a linked x86 kernel, a stated, unpatched data object of exactly two
+native pointers whose initial links point back to itself identifies a
+circular list head. Retained ELF `R_386_32` and `R_X86_64_32S` records can
+identify an exact operand even across a backedge or a flag-consuming
+`SETcc`. Check the encoded target and the object or section it names;
+the containing section owns the field's target, not the interior symbol.
+Without an explicit field, a branch may compare the first link directly
+with the head (no intervening memory effects), or a safe iterator may
+first load through the same SSA cursor it compares. In either case
+relocate the sentinel, not other integers with the same bits. Keep the
+mutable loads. For a container cursor, prove the offset subtracted from
+the initial link and the subsequent link loaded through the same field.
+Compare the reconstructed link with the head, never a fabricated adjacent
+object at `head - offset`. HighIR may fold `x + c == k` (or `!=`) to a
+difference only for two scalar literals. Folding a relocated address back
+into the bias loses the link even if the MedIR comparison was correct.
+
+When the linked kernel lacks relocation records, HighC's own storage must
+initialize both links to that same object. LLVMC uses the relocated image
+view for both the load and the comparison.
+
+For the i386 inline fallback in `padata_do_parallel`, the work object's
+parallel method receives the object in EAX. Require the method load from
+that live base and its immediate dispatch (a memory call, register call
+or matching retpoline). Do not substitute the saved frame slot's address,
+a pre-unlock value, or the method pointer for the receiver.
+
+For linked x86 calls to raw spin lock/trylock/unlock and read/write
+semaphore helpers, the native-width lock argument must follow its stated
+data object when the image moves. A zero-sized lockdep key at the same
+address is not the lock's extent. Bind at the final call use, not by
+numeric value; a PHI requires the same constant on every incoming edge. A
+signature-owned operand and the recovered argument must agree before
+either gains pointer provenance. Do not reinterpret per-CPU offsets.
+An interior lock needs a complete word inside a stated object and its
+section. Resolve these uses together, including direct-only HighC calls
+that keep their operands on the operation. For a two-word sequence lock,
+preserve each actual sequence read as one volatile word through both
+named storage and LLVM's byte image. When HighC groups the word with
+other members, keep its alignment relative to the relocated byte array.
+A check after a traversal must see a possible change; neither duplicate
+the read nor split it into bytes.
+For a reader without a lock call, require both a PAUSE loop and a
+second edge that compares a fresh read of the same global word with
+the polled SSA value. A WARN checking a pointer against its own
+pointer-sized contents also observes the reload: a preceding store
+must not let the C compiler remove the warning and its continuation.
+
+An unsigned range check may compare a full-width incoming argument
+directly with the original x86 Linux call-entry SP. Use the address
+of the return slot and keep that function out of line. An adjusted
+SP, a hardware stack switch and a reconstructed local array do not
+establish this bound.
+
+In i386 `d_walk`, both the parent and child visitor calls under the
+dentry lock pass data in EAX and the current dentry in EDX. Distinguish
+the visitor and context by their separate reloads before dispatch.
+For the amd64 `ip_rcv_core` destructor, require the forwarded receiver
+and named BTF callback. Only a unique anonymous struct in an anonymous
+union can promote such a member; an offset-only query cannot pick an arm.
+
+A SysV alignment push does not supply a parameter if a full-width
+store replaces its slot before any possible observation in the entry
+block. The subsequent load or call reads the replacement. Partial
+stores, intervening frame reads and ambiguous control flow must not
+discharge the original register read.
+
+A guarded i386 call through `__fib6_flush_trees` takes the live network
+pointer in EAX. Follow the actual mutable slot load across the guard,
+including a retpoline, without devirtualizing it. A different slot, a
+partial overwrite or conflicting incoming targets cannot supply this ABI.
 
 In linked x86 Linux, `raw_pci_read` and `raw_pci_write` forward domain,
 bus, devfn, register, length and an output pointer or a 32-bit value.
@@ -24997,6 +25110,8 @@ Input format logic and output rewrite logic are deliberately separate:
 | Mach-O | `lib/loader/MachO` | `lib/backend/codegen/MachO` |
 | XBE (original Xbox) | `lib/loader/XBE` | none |
 | PS-X EXE (original PlayStation) | `lib/loader/PSX` | none |
+| PlayStation disc image (ISO 9660) | `lib/loader/ISO`, `lib/loader/PSX` | none |
+| Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
 An XBE image, the executable of the original Xbox, loads as the system maps
@@ -25012,6 +25127,18 @@ key, or more than one, reads so. The image's code is 32-bit x86 under the
 Windows conventions (`ConventionFormat` COFF), and `identify` names the title
 its certificate gives.
 
+An original Xbox disc image loads its game (`xbe::XboxDiscLoader`), the
+`default.xbe` of the root of its XDVDFS volume, as the XBE loader loads it.
+The volume starts at the image's start, as an image of the game partition
+holds it, or where the game partition lies on an image of the whole disc
+(0x18300000 on the original Xbox's discs). Its descriptor in the volume's
+sector 32 starts and ends with `MICROSOFT*XBOX*MEDIA` and names the root's
+directory table, whose entries link to the entries before and after each by
+name, in words of four bytes from the table's start; a link to the word
+0xFFFF goes on at the next sector. `xbe::readXboxDisc` follows every link
+from the first entry, and refuses a table whose links form a cycle or run
+past it; `identify` names the title the game's certificate gives.
+
 A PS-X EXE, the executable of the original PlayStation, loads as the console
 loads it (`PSXLoader`): the program's bytes from past the 0x800-byte header
 at the address the header names, in memory the code may write, the region the
@@ -25023,6 +25150,21 @@ processor's timing. `psx::readPSX` refuses an executable whose program the
 file does not hold, whose entry is no instruction of the program, or whose
 zero-filled region lies over the program; `identify` names the region text
 the header carries.
+
+A PlayStation or PlayStation 2 disc image loads its boot file
+(`psx::PSXDiscLoader`), as the console's BIOS finds it: the ISO 9660
+volume whose system identifier is `PLAYSTATION`, the file the `BOOT` line
+of its `SYSTEM.CNF` names on the drive `cdrom:`, or the `BOOT2` line on the
+drive `cdrom0:` of a PlayStation 2 disc, and `PSX.EXE` on a PlayStation
+disc without that file. A PS-X EXE loads as the PS-X EXE loader loads it
+and the ELF file of a PlayStation 2 disc as the ELF loader does, which reads
+the R5900's EABI files ([MIPS](mips.md#the-playstation-2s-r5900)). `iso9660::Disc` reads an image of 2048-byte
+sectors, as an `.iso` file holds them, or of the raw 2352-byte sectors a
+CD holds, of Mode 1 or of Mode 2 Form 1, as a `.bin` file of the disc's
+data track does; each raw sector's sync pattern, its address and its
+error-detection code must hold, and a sector of Form 2 is no file's. It
+reads the primary volume descriptor and its directory tree; `identify`
+names the console, the volume and the boot file.
 
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each
@@ -25183,7 +25325,13 @@ See the [target profiles, gaps and roundtrip fixtures](riscv-powerpc.md).
 ### Experimental MIPS ELF analysis
 
 MIPS32/o32, MIPS64/n32 and MIPS64/n64 have separate big- and
-little-endian target identities. The n32 loader requires a linked ELF32
+little-endian target identities. The PlayStation 2's R5900 adds a
+little-endian identity for EABI with 64-bit registers and four-byte
+addresses (`Arch::MIPS64EABIEL`), numbered after every other identity so
+that theirs stay as they were; its EABI counts integer and floating
+arguments apart (`CallArgumentConvention::PositionalArgumentSlots` is off)
+and its own instruction set is shared by the decoder and the lifter
+(`MIPSR5900.h`, [MIPS](mips.md#the-playstation-2s-r5900)). The n32 loader requires a linked ELF32
 image marked ABI2 with a 64-bit ISA and matching register evidence.
 Its pointers and C longs occupy four bytes. Its argument slots and GPRs
 occupy eight. Scalar hard-float calls use f12–f19 for named n32/n64
