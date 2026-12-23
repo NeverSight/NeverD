@@ -602,9 +602,9 @@ public:
     // Reuse EL0 only after a complete, successful capture on this mapping.
     UserSpace.reset();
     if (CPU.UserMode && !UserReady) {
-      // The pinned engine's direct PSTATE write does not rebuild cached EL
-      // flags. Configure EL1 before CP_REG writes, then use architectural ERET
-      // to enter EL0. Selector/mode metadata alone is not privilege evidence.
+      // Configure EL1 before the CP_REG writes, then use architectural ERET
+      // to enter EL0, as a guest would. Selector/mode metadata alone is not
+      // privilege evidence.
       uint64_t Mode = aarch64::PStateEL1h | aarch64::PStateDAIF;
       if (auto E = check(uc_reg_write(CPU.Engine, UC_ARM64_REG_PSTATE, &Mode)))
         return E;
