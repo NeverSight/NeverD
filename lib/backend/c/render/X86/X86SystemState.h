@@ -12,6 +12,7 @@
 
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/StringRef.h"
 
 #include <optional>
@@ -29,6 +30,17 @@ struct HighExpr;
 /// Decode the validated fixed-register capture shared with freeze analysis.
 std::optional<uint64_t> x86LinuxEntryRegister(Arch A,
                                               const llvm::CallInst &Call);
+
+struct I386EntryWord {
+  // Eight GPRs less the stack and frame pointers.
+  static constexpr unsigned Registers = 6;
+  uint64_t Register;
+  std::string Destination;
+};
+
+/// Snapshot adjacent guest inputs before C can reuse any of their registers.
+std::optional<std::string>
+renderI386EntryWords(llvm::ArrayRef<I386EntryWord> Inputs);
 
 /// Read a guest input at function entry, not at its use.
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes);

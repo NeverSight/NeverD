@@ -30,6 +30,12 @@ struct LowBlock;
 struct X86LinuxCalls;
 struct NdVar;
 
+/// Private register inputs to the relocated x86 wakeup routine. The
+/// destination remains the actual pointer loaded at run time.
+std::optional<FixedIntegerCallArguments>
+x86LinuxRestoreTransfer(const BinaryImage &Image, const LowFunc &Func,
+                        const LowBlock &Block, size_t Index, size_t &Work);
+
 /// Dispatch register of a verified direct call to an x86 kernel thunk.
 std::optional<uint64_t> x86LinuxDispatchRegister(const BinaryImage &Image,
                                                  const MedOp &Call);
@@ -124,7 +130,8 @@ struct X86LinuxCalls {
       VcpuPreempted,
       SpinUnlock,
       Void,
-      VoidDI
+      VoidDI,
+      ReadCR2
     };
     Contract ABI;
 
@@ -141,7 +148,7 @@ struct X86LinuxCalls {
     bool calleeSave() const {
       return ABI == Contract::CalleeSaveVoid || ABI == Contract::Flags ||
              ABI == Contract::PageWord || ABI == Contract::VcpuPreempted ||
-             ABI == Contract::SpinUnlock;
+             ABI == Contract::SpinUnlock || ABI == Contract::ReadCR2;
     }
   };
   llvm::DenseMap<va_t, Paravirt> ParavirtSites;

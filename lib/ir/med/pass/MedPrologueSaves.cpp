@@ -120,7 +120,9 @@ struct ValueReads {
       PhiOutputs;
   llvm::DenseSet<ValueKey, ValueKeyInfo> ImplicitReads;
 
-  explicit ValueReads(const MedFunc &Func) {
+  enum class CallInputs { Whole, SeparateWidthProof };
+  explicit ValueReads(const MedFunc &Func,
+                      CallInputs Calls = CallInputs::Whole) {
     auto Note = [&](const MedVar &V, const MedOp *By) {
       if (V.isConst() || V.Id < 0)
         return;
@@ -145,6 +147,18 @@ struct ValueReads {
         for (unsigned I = 0; I < Op.NumInputs; ++I)
           Note(Op.Inputs[I], &Op);
     }
+    // A restored word can be forwarded directly to a sibling call.
+    // After ABI recovery the use may exist only in CallInfos, not in
+    // the target-only CALL operation. It is not a dead restore.
+    // The register-prefix proof accounts for these same values in
+    // CallReads, at the width the current callee is proved to consume.
+    if (Calls == CallInputs::Whole)
+      for (const auto &Call : Func.CallInfos)
+        for (const auto &Arg : Call.Args)
+          if (!Arg.isConst() && Arg.Id >= 0) {
+            Note(Arg, nullptr);
+            ImplicitReads.insert(keyOf(Arg));
+          }
     for (const MedCallClobber &Clobber : Func.CallClobbers) {
       Note(Clobber.Value, nullptr);
       Note(Clobber.PreservedInput, nullptr);
@@ -2639,6 +2653,36 @@ void markSourceStackAccesses(MedFunc &Func, Arch Architecture,
   UnobservedUnknownStores(Func, Architecture, Format, Image).mark(Entry);
 }
 
+void retainI386RegisterArgumentSaves(MedFunc &Func) {
+  // The initial save proof predates call binding. An i386 regparm callee
+  // using more than AX, DX and CX has a private register convention.
+  // In particular a POP may pass its LOAD directly to the callee after
+  // the copy into the physical register has been propagated away.
+  llvm::DenseSet<ValueKey, ValueKeyInfo> Inputs;
+  for (const auto &Call : Func.CallInfos)
+    if (Call.IntegerRegisterArgCount > 3)
+      for (const auto &Arg :
+           llvm::ArrayRef(Call.Args).take_front(Call.IntegerRegisterArgCount))
+        if (Arg.Kind == MedVar::Temp && Arg.Size == 4)
+          Inputs.insert(keyOf(Arg));
+  if (Inputs.empty())
+    return;
+  std::vector<FrameAccess> Loads, Stores;
+  frameAccessesOf(Func, Arch::X86, BinaryFormat::ELF, Func.EntryKind, Loads,
+                  Stores);
+  llvm::SmallDenseSet<int64_t, 4> Slots;
+  for (const auto &Load : Loads)
+    if (Load.Size == 4 && Inputs.contains(keyOf(Load.Op->Output)))
+      Slots.insert(Load.Offset);
+  for (const auto &Store : Stores) {
+    const auto &Saved = Store.Op->Inputs[1];
+    if (Store.Op->PrologueSave && Store.Size == 4 &&
+        Slots.contains(Store.Offset) && Saved.Kind == MedVar::Reg &&
+        isEntryLiveInValue(Func, Saved, Saved.RegOff))
+      Store.Op->PrologueSave = false;
+  }
+}
+
 void markSettledSourceStackSpills(MedFunc &Func, Arch Architecture,
                                   BinaryFormat Format,
                                   const BinaryImage *Image) {
@@ -3531,7 +3575,8 @@ private:
 } // namespace
 
 struct MedValueReads {
-  explicit MedValueReads(const MedFunc &Func) : Reads(Func), Body(Func) {}
+  explicit MedValueReads(const MedFunc &Func)
+      : Reads(Func, ValueReads::CallInputs::SeparateWidthProof), Body(Func) {}
   const ValueReads Reads;
   const SourceRegisterBody Body;
 };
@@ -3635,7 +3680,9 @@ SourceRegisterParameterReads sourceRegisterParameterReads(
                                         : std::optional(Read->second);
   };
   std::optional<ValueReads> Own;
-  const ValueReads &Reads = Index ? Index->Reads : Own.emplace(Func);
+  const ValueReads &Reads =
+      Index ? Index->Reads
+            : Own.emplace(Func, ValueReads::CallInputs::SeparateWidthProof);
   for (unsigned P = 0; P < Func.Params.size() && P < Layout.Registers.size();
        ++P) {
     const uint64_t Register = Layout.Registers[P];

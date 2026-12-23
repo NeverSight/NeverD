@@ -565,6 +565,117 @@ bool linkedEAXResult(Arch A, const X86LinuxCall &ABI) {
          ABI.ResultBytes == 4 && !ABI.Preserved;
 }
 
+// A cold continuation can start with JNE on the same comparison that
+// entered it via JBE. The unsigned bound does not imply equality. Recover
+// ZF only from an adjacent CMP of the live accumulator, with no other
+// edge to the conditional branch or the continuation.
+void bindColdEntryComparison(MedFunc &Func, const BinaryImage &Image) {
+  if (Func.Blocks.empty() || Func.SourceTypeHint ||
+      Func.SourceParametersBound || Func.StackArgumentsOnly ||
+      !Func.IntegerArgumentRegisters.empty())
+    return;
+  auto &First = Func.Blocks.front();
+  if (First.StartAddr != Func.Entry || !First.Preds.empty() ||
+      !First.ExceptionalPreds.empty() || First.Ops.size() < 2)
+    return;
+  auto &Branch = First.Ops.back();
+  auto &Not = First.Ops[First.Ops.size() - 2];
+  if (Branch.Addr != Func.Entry || Branch.Opcode != NdOp::COND_BR ||
+      Branch.NumInputs != 2 || Not.Addr != Func.Entry ||
+      Not.Opcode != NdOp::BOOL_NOT || Not.NumInputs != 1 ||
+      Branch.Inputs[1] != Not.Output || Not.Inputs[0].Kind != MedVar::Flag ||
+      Not.Inputs[0].RegOff != x86reg::ZF || Not.Inputs[0].SSAVer)
+    return;
+  const auto *Part = x86LinuxColdPart(Image, Func.Entry);
+  if (!Part || Part->ParentSize > limits::ir::kSourceFrameAnalysisRemaining ||
+      Part->Size > limits::ir::kSourceFrameAnalysisRemaining - Part->ParentSize)
+    return;
+  const auto Word = Image.getPointerSize();
+  const MedVar *Accumulator = nullptr;
+  for (const auto &Op : llvm::ArrayRef(First.Ops).drop_back(2)) {
+    if (Op.Opcode != NdOp::COPY || Op.NumInputs != 1 || Op.Output.SSAVer)
+      return;
+    // MedSSA seeds DF with zero rather than a self-copy when a later
+    // string instruction needs the direction flag.
+    if (Op.Output.Kind == MedVar::Flag && Op.Output.RegOff == x86reg::DF &&
+        Op.Inputs[0].isConst() && !Op.Inputs[0].ConstVal)
+      continue;
+    if (Op.Output != Op.Inputs[0])
+      return;
+    if (Op.Output.Kind == MedVar::Reg && Op.Output.RegOff == x86reg::RAX &&
+        Op.Output.Size == Word)
+      Accumulator = &Op.Output;
+  }
+  if (!Accumulator)
+    return;
+
+  Decoder Dec;
+  if (!Dec.init(Image.Arch))
+    return;
+  std::optional<va_t> Edge;
+  uint64_t Limit = 0;
+  llvm::SmallDenseSet<va_t, 16> Targets;
+  for (const va_t Start : {Part->Parent, Func.Entry}) {
+    const auto Size = Start == Func.Entry ? Part->Size : Part->ParentSize;
+    const auto *Bytes = Image.readVA(Start, Size);
+    if (!Bytes || Image.hasBytePatchIn(Start, Size))
+      return;
+    std::optional<uint64_t> Compare;
+    for (uint64_t At = 0; At < Size;) {
+      const va_t PC = Start + At;
+      DecodedInsn I;
+      if (!Dec.decodeOne(Bytes + At, Size - At, PC, I))
+        return;
+      At += I.Size;
+      const auto &X = I.Raw->detail->x86;
+      const auto &A = X.operands[0], &B = X.operands[1];
+      const bool Jump = cs_insn_group(Dec.getHandle(), I.Raw, CS_GRP_JUMP);
+      if (Jump || I.Id == X86_INS_CALL) {
+        if (X.op_count != 1 || A.type != X86_OP_IMM)
+          return;
+        const va_t Target = Word == 8 ? va_t(A.imm) : uint32_t(A.imm);
+        if (Target == Func.Entry) {
+          if (Edge || !Compare || I.Id != X86_INS_JBE || Start != Part->Parent)
+            return;
+          Edge = PC;
+          Limit = *Compare;
+        }
+        Targets.insert(Target);
+      }
+      if (Start == Part->Parent && Start + At == Func.Entry &&
+          I.Id != X86_INS_RET && I.Id != X86_INS_JMP)
+        return;
+      Compare.reset();
+      if (I.Id == X86_INS_CMP && X.op_count == 2 && A.type == X86_OP_REG &&
+          A.reg == (Word == 8 ? X86_REG_RAX : X86_REG_EAX) &&
+          B.type == X86_OP_IMM)
+        Compare = Word == 8 ? uint64_t(B.imm) : uint32_t(B.imm);
+    }
+  }
+  if (!Edge || Targets.contains(*Edge))
+    return;
+  for (const auto &J : Image.X86LinuxSites->Jumps)
+    if (J.Target == Func.Entry || J.Target == *Edge || J.Site == *Edge)
+      return;
+  Not.Opcode = NdOp::INT_NOTEQUAL;
+  Not.Inputs[0] = *Accumulator;
+  Not.addInput(
+      MedVar::makeConst(Limit, Word, ConstantAddressProvenance::Scalar));
+
+  // An independently selected continuation takes the compared word as
+  // input. i386 regparm already starts with AX. In a 64-bit C prologue,
+  // even materializing stacked parameters can reuse RAX before the first
+  // inline asm. Bind the live word before argument and stack recovery.
+  if (Image.Arch == Arch::X64) {
+    const auto Layout =
+        getTargetRegInfo(Image.Arch).integerArgumentLayout(BinaryFormat::ELF);
+    Func.IntegerArgumentRegisters.push_back(x86reg::RAX);
+    Func.IntegerArgumentRegisters.insert(Func.IntegerArgumentRegisters.end(),
+                                         Layout.Registers.begin(),
+                                         Layout.Registers.end());
+  }
+}
+
 // A separately selected cold part can jump back into the parent's
 // list loop without executing its initializer. Only transfer address
 // identity to the comparison in the actual parent. Require a preserved
@@ -3215,6 +3326,16 @@ MedFunc LowToMedConverter::convertFunction(
           MOp.NumInputs = 1;
           bindIntegerCall(MB, MOp, LOp, *Args, TailCall);
         }
+      if (LinuxCalls && Image && SourceReturnProjectionEnabled && TailCall &&
+          MOp.Opcode == NdOp::INDIR_CALL && MOp.NumInputs == 1 &&
+          Func.Name == "restore_image" && !MOp.IntegerCallSignature &&
+          !MOp.ScalarCallSignature && !MOp.SourceCallHint && !X87Arguments &&
+          (!SourceEntryTypeHints ||
+           !SourceEntryTypeHints->contains(Func.Entry)) &&
+          (!UserPrototypeCallees || !UserPrototypeCallees->count(Func.Entry)))
+        if (auto Args = x86LinuxRestoreTransfer(*Image, Low, LB, LowOpIndex,
+                                                CallTargetWork))
+          bindIntegerCall(MB, MOp, LOp, *Args, true);
       const bool LookupCallback =
           LinuxCalls &&
           (LinuxCalls->Callbacks ||
@@ -4411,6 +4532,9 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "AVR folds before ABI recovery");
     }
+    if (LinuxCalls && SourceReturnProjectionEnabled && !Func.SkippedSSA &&
+        !BoundEntry)
+      bindColdEntryComparison(Func, *Image);
     detectCc(Func, TheArch, Fmt, BoundEntry);
     // An interrupt handler takes no arguments: what it reads of the
     // registers is the state of the code it interrupts, which it keeps.
