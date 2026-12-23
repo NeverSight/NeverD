@@ -1,15 +1,13 @@
-name: Apple signing only - Intel runner smoke
+name: Apple Signing Demo - Hello World (manual only)
 
 on:
-  push:
-    branches: ['1222']
-    paths: ['.github/workflows/apple-signing-only.yml']
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   sign-hello:
-    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'push' }}
+    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'workflow_dispatch' }}
     runs-on: macos-15-intel
     timeout-minutes: 12
     steps:

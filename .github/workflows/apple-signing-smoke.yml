@@ -1,15 +1,13 @@
-name: Apple notarization - standalone smoke
+name: Apple Signing and Notarization Demo - Hello World (manual only)
 
 on:
-  push:
-    branches: ['1222']
-    paths: ['.github/workflows/apple-signing-smoke.yml']
+  workflow_dispatch:
 
 permissions: {}
 
 jobs:
   sign-and-notarize-hello:
-    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'push' }}
+    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/1222' && github.event_name == 'workflow_dispatch' }}
     runs-on: macos-15-intel
     timeout-minutes: 35
     steps:
