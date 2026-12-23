@@ -19,6 +19,48 @@ from expert_batch import (
 from expert_team import chat, last_user, tool_reply
 
 
+def final_write(**values):
+    """One complete tool reply uses all the authorized tokens."""
+    reply = submit("complete", **values)
+    remaining = 20000 - reply["usage"]["completion_tokens"]
+    reply["usage"] = chat(None, tokens=remaining)["usage"]
+    return reply
+
+
+def series_last_request(w, server, width=5):
+    """Do not ask the provider to acknowledge a staged proposal."""
+    setup(w)
+    w.close()
+    path = w.book / "series.json"
+    manifest = path_json(path)
+    write(path, dict(manifest, batches=manifest["batches"][:1]))
+    server.respond = lambda body: final_write(field="width", value=width)
+    correct = width == 5
+    result = run(
+        w,
+        "series.json",
+        "--attempts",
+        "2",
+        "--expert-tokens",
+        "20000",
+        code=0 if correct else 1,
+    )
+    assert len(server.requests) == result["attempts"] == 1
+    assert result["tokens"] == 20000
+    assert result["accepted"] == correct
+    if correct:
+        assert result["round"] == 2 and result["passed"] == 1
+        assert result["release"] == contents(w)[0]["release"]
+    else:
+        assert result["status"] == "exhausted"
+        assert result["items"][0]["last_failure"]["stage"] == "checker"
+        assert not result["releases"] and not (w.book / "delivery").exists()
+
+
+def series_last_request_rejected(w, server):
+    series_last_request(w, server, width=4)
+
+
 def series(w, server):
     setup(w)
     preview = w.invoke("previewBatch", "series.json")
@@ -64,7 +106,7 @@ def series(w, server):
     )
     assert result["accepted"] and result["batch_index"] == result["batch_count"] == 3
     assert result["count"] == result["passed"] == result["initial_passed"] == 4
-    assert result["attempts"] == 2 and len(server.requests) == 5
+    assert result["attempts"] == 2 and len(server.requests) == 3
     assert len(list(w.book.rglob("subagent-*.json"))) == 1
     assert result["tokens"] == sum(r["tokens"] for r in result["items"])
     a, b, c = result["releases"]
@@ -98,7 +140,7 @@ def series(w, server):
     }
     rolled = run(w, "series.json", "--rollback-release", c["release"])
     assert rolled["release"] == b["release"] == contents(w)[0]["release"]
-    assert len(server.requests) == 5
+    assert len(server.requests) == 3
 
 
 def series_interleaved(w, server):
@@ -248,7 +290,12 @@ def series_cutoff(w, server):
         calls.append(body)
         assert not (w.book / "delivery/current.json").exists()
         if len(calls) == 1:
-            return submit("before_cutoff", field="width", value=5)
+            # A mixed tool turn is not a final submission.
+            proposal = json.dumps(dict(field="width", value=5))
+            return tool_reply(
+                ("before_cutoff", "write_candidate", dict(content=proposal)),
+                ("inspect", "read_candidate", {}),
+            )
         if len(calls) in (2, 3):
             # Includes the loop's normal shorter-reply request.
             return chat("unfinished draft", "length")
@@ -272,10 +319,10 @@ def series_cutoff(w, server):
         "--repair-reserve-tokens",
         "24000",
     )
-    assert result["accepted"] and result["attempts"] == 3 and len(calls) == 6
+    assert result["accepted"] and result["attempts"] == 3 and len(calls) == 5
     (row,) = result["items"]
     assert row["output_cutoffs"] == 1 and not row.get("reserve_released")
-    assert row["tokens"] == result["tokens"] and row["tokens"] >= 6 * 112
+    assert row["tokens"] == result["tokens"] and row["tokens"] >= 5 * 112
     assert len(list(w.book.rglob("subagent-*.json"))) == 1
 
 
@@ -314,11 +361,7 @@ def series_first_cutoff(w, server):
 def series_exhausted(w, server, attempts=1, budget=36000):
     setup(w)
     w.close()
-    server.respond = lambda b: (
-        chat("Staged.", tokens=19828)
-        if b["messages"][-1]["role"] == "tool"
-        else submit("first", field="width", value=5)
-    )
+    server.respond = lambda b: final_write(field="width", value=5)
     result = run(
         w,
         "series.json",
@@ -330,7 +373,7 @@ def series_exhausted(w, server, attempts=1, budget=36000):
     )
     assert not result["accepted"] and result["status"] == "exhausted"
     assert result["tokens"] == 20000 and "inventory" in result["issue"]
-    assert result["batch_index"] == 2 and len(server.requests) == 2
+    assert result["batch_index"] == 2 and len(server.requests) == 1
     assert result["attempts"] == 1 and len(result["releases"]) == 1
     assert contents(w)[0]["release"] == result["series_id"]
     assert len(list((w.book / "delivery/releases").iterdir())) == 1
@@ -400,7 +443,7 @@ if (project / "delivery/current.json").exists() and row["source"] == "south":
         w, "series.json", "--attempts", "2", "--expert-tokens", "32000", code=1
     )
     assert failed["status"] == "blocked" and "transcript" in failed["issue"]
-    assert failed["batch_index"] == 2 and len(server.requests) == 2
+    assert failed["batch_index"] == 2 and len(server.requests) == 1
     assert contents(w)[0]["release"] == failed["series_id"]
 
 
@@ -419,13 +462,15 @@ def series_changed_input(w, server):
         w, "series.json", "--attempts", "2", "--expert-tokens", "32000", code=1
     )
     assert failed["status"] == "blocked" and "input changed" in failed["issue"]
-    assert failed["batch_index"] == 2 and len(server.requests) == 2
+    assert failed["batch_index"] == 2 and len(server.requests) == 1
     assert contents(w)[0]["release"] == failed["series_id"]
 
 
 if __name__ == "__main__":
     run_cases(
         (
+            series_last_request,
+            series_last_request_rejected,
             series,
             series_interleaved,
             series_replay,

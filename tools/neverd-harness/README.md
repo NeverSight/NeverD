@@ -2431,8 +2431,14 @@ the tests and fail on any mismatch.
   They apply to the logical item across the whole series, not to each
   appearance. The reserve is part of that one budget. A later failure
   against this item's published fix can use the remaining reserve, not
-  a second opening allowance. In a series, if
-  even the shorter-reply retry hits the provider's output limit, the
+  a second opening allowance.
+- In a series, a successful `write_candidate` as the **only tool call**
+  in a reply ends that attempt and hands the proposal to the local checks.
+  No extra model request is needed to acknowledge the write, even if the
+  reply used the last available tokens. A failed check still requires
+  remaining budget to ask for another repair. A mixed tool turn, failed
+  write or partial call does not get this shortcut.
+- If even the shorter-reply retry hits the provider's output limit, the
   same worker can use another remaining attempt. It must submit a new,
   complete candidate. A cutoff alone never unlocks the reserve. Check
   the item's `output_cutoffs` count when diagnosing a stopped series.

@@ -44,6 +44,7 @@ public:
   const QString &id() const { return Id; }
   bool unchanged(QString &error) const;
   bool batch() const { return !BatchId.isEmpty(); }
+  bool series() const { return Series; }
   const QString &batchScope() const { return BatchScope; }
   int attempts() const { return Limits.Attempts; }
   qint64 tokenBudget() const { return Limits.TokenBudget; }

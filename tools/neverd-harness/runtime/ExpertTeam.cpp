@@ -370,7 +370,7 @@ private:
     const QString prefix =
         "The last reply reached the output limit. Do not continue a partial "
         "call. Use read_candidate for context, submit one complete "
-        "write_candidate and finish briefly.\n";
+        "write_candidate as the only call in its reply.\n";
     if (!Work.Prompt.startsWith(prefix))
       Work.Prompt.prepend(prefix);
     retry();
