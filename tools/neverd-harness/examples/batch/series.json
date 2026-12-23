@@ -1,0 +1,31 @@
+{
+  "version": 2,
+  "name": "stock",
+  "runner": "convert.py",
+  "checker": "accept.py",
+  "updater": "update.py",
+  "seed": "seed",
+  "publish": "delivery",
+  "task": "For each source repair the general inventory conversion rule. Inspect read_candidate. Submit one JSON object as the content string of write_candidate. For a split error use {\"field\":\"separator\",\"value\":\"<one character>\"}. For a code mismatch use {\"field\":\"width\",\"value\":<integer>} with the number of digits including leading zeroes. Do not resubmit an earlier rule if it is already installed.",
+  "batches": [
+    {
+      "id": "first",
+      "items": [
+        {"id": "inventory", "expert": "converter", "input": "inputs/south.json", "checks": {"files": 2}}
+      ]
+    },
+    {
+      "id": "second",
+      "items": [
+        {"id": "inventory", "expert": "converter", "input": "inputs/west.json", "checks": {"files": 2}}
+      ]
+    },
+    {
+      "id": "fresh",
+      "items": [
+        {"id": "new-west", "input": "inputs/next-west.json", "checks": {"files": 2}},
+        {"id": "new-south", "input": "inputs/next-south.json", "checks": {"files": 2}}
+      ]
+    }
+  ]
+}

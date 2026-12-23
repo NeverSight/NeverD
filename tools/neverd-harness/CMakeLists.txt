@@ -174,7 +174,8 @@ if(BUILD_TESTING)
     add_test(NAME NeverDHarness.Backups COMMAND NeverDHarnessBackupTests)
   endif()
   set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
-  foreach(test gateway_protocol tool_hub client_registration host_access subagent_threads expert_team expert_batch fork_thread)
+  foreach(test gateway_protocol tool_hub client_registration host_access
+          subagent_threads expert_team expert_batch expert_series fork_thread)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)

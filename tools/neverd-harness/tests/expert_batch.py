@@ -1197,39 +1197,14 @@ class BatchModel(Model):
         )
 
 
-def main():
+def run_cases(cases):
     with (
         tempfile.TemporaryDirectory() as tmp,
         ThreadingHTTPServer(("127.0.0.1", 0), BatchModel) as s,
     ):
         threading.Thread(target=s.serve_forever, daemon=True).start()
         try:
-            for case in (
-                no_repairs,
-                required_checks,
-                repaired,
-                regressions,
-                failed_promotion,
-                background,
-                cancellation,
-                rollback,
-                invalid,
-                mutations,
-                interrupted,
-                bad_candidate,
-                missing_files,
-                repair_reserve,
-                replay_checks,
-                repeat_repair,
-                loop_guard,
-                script_control,
-                competing,
-                directories,
-                bounded,
-                continuation,
-                provider_refusal,
-                fresh_output,
-            ):
+            for case in cases:
                 s.requests, s.errors = [], []
 
                 def unexpected(body):
@@ -1248,4 +1223,31 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run_cases(
+        (
+            no_repairs,
+            required_checks,
+            repaired,
+            regressions,
+            failed_promotion,
+            background,
+            cancellation,
+            rollback,
+            invalid,
+            mutations,
+            interrupted,
+            bad_candidate,
+            missing_files,
+            repair_reserve,
+            replay_checks,
+            repeat_repair,
+            loop_guard,
+            script_control,
+            competing,
+            directories,
+            bounded,
+            continuation,
+            provider_refusal,
+            fresh_output,
+        )
+    )

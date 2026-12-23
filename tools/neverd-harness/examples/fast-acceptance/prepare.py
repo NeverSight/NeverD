@@ -101,7 +101,7 @@ def seal(tools, directory, elf, names, tag, arch, seed, source_sha256):
     )
 
 
-def make_batch(project, filename, suites, tools, script, nonce):
+def make_batch(project, filename, suites, tools, script, nonce, *, batches=None):
     items = []
     for item, families in suites.items():
         relative = Path("inputs") / Path(filename).stem / item
@@ -128,21 +128,24 @@ def make_batch(project, filename, suites, tools, script, nonce):
             )
         else:
             checks["abi"] = len(probes.slots(fast))
-        k.save(
-            directory / "job.json",
-            dict(item=item, images=images, initial=script.code[k.ITEMS[item]]),
+        job = dict(item=item, images=images, initial=script.code[k.ITEMS[item]])
+        entry = dict(
+            id=item,
+            input=relative.as_posix(),
+            expert=EXPERTS[item],
+            checks=checks,
+            proposal_guide=script.guide(item),
         )
-        items.append(
-            dict(
-                id=item,
-                input=relative.as_posix(),
-                expert=EXPERTS[item],
-                checks=checks,
-                proposal_guide=script.guide(item),
-            )
-        )
+        if batches is not None:
+            job["series"] = True
+            entry["replay_checks"] = checks
+        k.save(directory / "job.json", job)
+        items.append(entry)
         print(filename, item, len(images), "ELFs;", checks, flush=True)
-    manifest(project, filename, items, TASK)
+    if batches is None:
+        manifest(project, filename, items, TASK)
+    else:
+        batches.append(dict(id=Path(filename).stem, items=items))
     return nonce
 
 
@@ -251,21 +254,33 @@ def make_fixture_batch(
     print(filename, item, len(images), "ELFs;", checks, flush=True)
 
 
-def manifest(project, filename, items, task):
-    k.save(
-        project / filename,
-        dict(
-            version=1,
-            name="nd-fast",
-            seed="seed",
-            publish="delivery",
-            runner="runner.py",
-            checker="checker.py",
-            updater="update.py",
-            task=task,
-            items=items,
-        ),
+def manifest(project, filename, entries, task, *, series=False):
+    plan = dict(
+        version=2 if series else 1,
+        name="nd-fast",
+        seed="seed",
+        publish="delivery",
+        runner="runner.py",
+        checker="checker.py",
+        updater="update.py",
+        task=task,
     )
+    plan["batches" if series else "items"] = entries
+    k.save(project / filename, plan)
+
+
+def prepare_families(project, tools, script, nonce, *, series=False):
+    batches = [] if series else None
+    for filename, suites in (
+        ("batch.json", PRIMARY),
+        ("next.json", FRESH),
+        ("post.json", POST),
+    ):
+        nonce = make_batch(
+            project, filename, suites, tools, script, nonce, batches=batches
+        )
+    if series:
+        manifest(project, "series.json", batches, TASK, series=True)
 
 
 def install(project, tools):
@@ -332,6 +347,11 @@ def main():
         action="store_true",
         help="Gate one release on every family instead of reserving two holdouts.",
     )
+    modes.add_argument(
+        "--series",
+        action="store_true",
+        help="Run all three batches in order with shared experts and cumulative checks.",
+    )
     args = parser.parse_args()
     tools = {n: executable(getattr(args, n)) for n in ("nd", "cc", "ld", "guest")}
     ref = Path(fast.__file__).read_text()
@@ -357,9 +377,7 @@ def main():
         families = {item: PRIMARY[item] + FRESH[item] + POST[item] for item in EXPERTS}
         make_batch(project, "all.json", families, tools, script, args.nonce)
         return
-    nonce = make_batch(project, "batch.json", PRIMARY, tools, script, args.nonce)
-    nonce = make_batch(project, "next.json", FRESH, tools, script, nonce)
-    make_batch(project, "post.json", POST, tools, script, nonce)
+    prepare_families(project, tools, script, args.nonce, series=args.series)
 
 
 if __name__ == "__main__":

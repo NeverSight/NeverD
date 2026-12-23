@@ -665,6 +665,7 @@ ExpertTeam {
         function previewBatch(path) {
             team.record = "preview/" + path
             return {revision:"approved", name:"stock", count:3, root:"/project", base:"/project/seed",
+                    batches:path === "test input.json" ? ["alpha","beta"] : undefined,
                     runner:"/project/convert.py", checker:"/project/check.py",
                     updater:"/project/update.py", publish:"/project/delivery"}
         }
@@ -785,9 +786,18 @@ ExpertTeam {
     QVERIFY(QMetaObject::invokeMethod(submit, "click"));
     QCOMPARE(panel->property("record").toString(), "preview/test input.json");
     QTRY_VERIFY(item("batchReview"));
-    for (auto part :
-         {"stock", "convert.py", "check.py", "update.py", "delivery"})
+    for (auto part : {"stock", "alpha", "beta", "convert.py", "check.py",
+                      "update.py", "delivery"})
       QVERIFY(item("batchReview")->property("text").toString().contains(part));
+    item("expertAttempts")->setProperty("text", "0");
+    QVERIFY(!submit->isEnabled());
+    item("expertAttempts")->setProperty("text", "3");
+    reserve->setProperty("text", "");
+    item("expertTokens")->setProperty("text", "");
+    QVERIFY(!submit->isEnabled());
+    item("expertTokens")->setProperty("text", "1200");
+    reserve->setProperty("text", "250");
+    QVERIFY(submit->isEnabled());
     // A changed path always requires a new preview before dispatch.
     item("batchManifest")->setProperty("text", "batch.json");
     QTRY_VERIFY(!item("batchReview"));
@@ -816,6 +826,9 @@ ExpertTeam {
     panel->setProperty("side", false);
     backend->setProperty("expertTeam", QVariantList{});
     backend->setProperty("expertBatch", QVariantMap{{"batch_id", "batch-1"},
+                                                    {"batch_name", "beta"},
+                                                    {"batch_index", 2},
+                                                    {"batch_count", 4},
                                                     {"name", "stock"},
                                                     {"active", true},
                                                     {"status", "replaying"},
@@ -823,6 +836,8 @@ ExpertTeam {
                                                     {"count", 3},
                                                     {"round", 2}});
     QTRY_VERIFY(panel->property("text").toString().contains("2/3"));
+    QVERIFY(panel->property("text").toString().contains("2/4"));
+    QVERIFY(panel->property("text").toString().contains("beta"));
     QVERIFY(QMetaObject::invokeMethod(panel.get(), "click"));
     QTRY_VERIFY(item("stopExpert"));
     QVERIFY(QMetaObject::invokeMethod(item("stopExpert"), "click"));

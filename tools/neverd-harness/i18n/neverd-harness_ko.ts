@@ -6883,6 +6883,22 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>ExpertTeam</name>
     <message>
+        <source>Batch %1</source>
+        <translation>배치 %1</translation>
+    </message>
+    <message>
+        <source>Published: %1</source>
+        <translation>게시됨: %1</translation>
+    </message>
+    <message>
+        <source>Batch order: %1</source>
+        <translation>배치 순서: %1</translation>
+    </message>
+    <message>
+        <source>Scripts run as you. Model charges may apply. Set positive attempt and token limits per item, shared across batches. Each batch must pass with all earlier inputs before publication.</source>
+        <translation>스크립트는 사용자 권한으로 실행되며 모델 사용료가 발생할 수 있습니다. 항목마다 모든 배치에 걸쳐 공유할 시도 횟수와 토큰 한도를 양수로 설정하세요. 각 배치는 이전 입력을 포함한 모든 검사를 통과해야 게시됩니다.</translation>
+    </message>
+    <message>
         <source>Expert team</source>
         <translation>전문가 팀</translation>
     </message>

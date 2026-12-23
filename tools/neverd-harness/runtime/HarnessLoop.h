@@ -125,6 +125,8 @@ public:
   std::function<bool(const QJsonObject &, QString &)> Audit;
   std::shared_ptr<const AnswerSchema> OutputSchema;
   bool AllowTextContinuation = false;
+  // In a series the handoff is a staged proposal, not a model verdict.
+  bool FinishOnProposal = false;
   // An isolated study catalog, not permission to run a script in chat.
   bool CalculationTrial = false;
   enum class CalculationForm { Single, LocalPair, Certified };

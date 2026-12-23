@@ -17,12 +17,14 @@
 
 #include <QByteArray>
 #include <QElapsedTimer>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QMap>
 #include <QObject>
 #include <QQueue>
 #include <QString>
+#include <QStringList>
 
 namespace neverd::harness {
 class ResearchRuntime;
@@ -50,20 +52,34 @@ public:
 
 private:
   struct ItemState {
-    QString InputHash, OutputHash, JobId, StagedRun, StagedHash;
-    QJsonObject Failure;
-    QByteArray Proposal = "{}";
-    int Attempts = 0;
-    qint64 Tokens = 0, BudgetUsed = 0;
+    QString InputHash, OutputHash, JobId;
+    QJsonObject Failure, PreviousRepair;
+    int Attempts = 0, OutputCutoffs = 0;
+    qint64 Tokens = 0, BudgetUsed = 0, ReserveUsed = 0;
     bool Passed = false, UsageIncomplete = false, RequireReplay = false;
     bool ReserveReleased = false;
+  };
+  // One ledger and one in-flight correction for the same logical item,
+  // even when several of its inputs regress in a single scan.
+  struct Repair {
+    qsizetype Selected = -1;
+    int Attempts = 0;
+    qint64 BudgetUsed = 0;
+    QString JobId, StagedRun, StagedHash;
+    QByteArray Proposal = "{}";
+    QJsonObject Previous;
   };
   ResearchRuntime &Owner;
   BatchPlan Plan;
   Project ProjectValue;
   ModelProfile Profile;
   QString Key, Id, Root, BaseHash, ChainHash, RoundDir;
+  QString SeriesId, Revision;
+  QStringList Inputs;
+  QJsonArray Releases;
+  qsizetype Step = 0;
   QList<ItemState> Items;
+  QMap<QString, Repair> Repairs;
   QQueue<qsizetype> Backlog;
   QMap<QString, qsizetype> Pending;
   QElapsedTimer Clock;
@@ -76,6 +92,8 @@ private:
   bool Settled = false;
 
   QString chain() const;
+  bool prepare(QString &error, const QJsonObject &published = {});
+  void advance(const QJsonObject &release);
   BatchTrial trial(qsizetype index, const QString &output,
                    const QString &proposal = {}) const;
   void scan();
@@ -84,7 +102,8 @@ private:
   void update();
   void publish();
   void stop(const QString &status, const QString &message = {});
-  void finish(const QString &status, const QString &message = {});
+  void finish(const QString &status, const QString &message = {},
+              const QJsonObject &release = {});
   void progress(const QString &phase, const QString &item = {});
   QJsonObject report() const;
   bool save(const QJsonObject &state, QString &error);

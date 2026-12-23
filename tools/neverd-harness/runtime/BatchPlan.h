@@ -24,6 +24,14 @@ struct BatchItem {
   QJsonObject Checks, ReplayChecks;
   // Reviewed, item-local data exposed only through read_candidate.
   QJsonObject ProposalGuide;
+  QString Batch;
+  QString output() const { return Batch.isEmpty() ? Id : Batch + "/" + Id; }
+};
+
+// A release covers the entire prefix through End, not just the latest inputs.
+struct BatchStep {
+  QString Id;
+  qsizetype End;
 };
 
 // Paths in a manifest are relative to its project, not to a model-selected
@@ -32,12 +40,14 @@ struct BatchPlan {
   QString ProjectRoot, File, Name, Task, Seed, Publish, Current;
   ExpertScript Runner, Checker, Updater;
   QList<BatchItem> Items;
+  QList<BatchStep> Batches;
   QJsonObject Previous;
   QByteArray ManifestDigest, PointerDigest;
   QString revision() const;
   QString base() const;
   bool load(const Project &project, const QString &file, QString &error);
   bool unchanged(QString &error) const;
+  bool advance(const QJsonObject &published, QString &error);
   // Roll back exactly one generation after verifying the target on disk.
   QJsonObject rollback(const QString &expected, QString &error) const;
   QJsonObject preview() const;

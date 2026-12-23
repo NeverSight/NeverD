@@ -16,4 +16,4 @@ if lines != ["code,quantity", f"{code},{count}"]:
     sys.exit(
         f"Code mismatch at {row['source']}: expected code {code!r}; actual CSV: {lines!r}. Preserve leading zeroes."
     )
-print("Accepted both files.")
+print(json.dumps({"files": 2}))

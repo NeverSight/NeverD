@@ -3705,6 +3705,10 @@ void HarnessLoop::invokeNext() {
                                                    : CalculationPhase::Review;
       }
     }
+    const bool proposed = FinishOnProposal && PendingSteers.isEmpty() &&
+                          batch == ToolBatch::Single && Calls.size() == 1 &&
+                          Calls.first().Name == "write_candidate" &&
+                          Results.first()["staged"].toBool();
     ProviderCodec::toolResults(Profile.Protocol, Current, Calls, Results);
     const bool checkpoint = !Candidate.Receipt.isEmpty() &&
                             Calls.last().Name == "submit_result" &&
@@ -3727,6 +3731,11 @@ void HarnessLoop::invokeNext() {
     // waiting for another model request, even if it never gets a response.
     if (PendingToolSave == ToolSave::AfterBatch && !saveToolProgress())
       return;
+    // Keep the paired tool result in history. Don't spend another request
+    // on an acknowledgement, or lose a complete write at the token limit.
+    // The worker must still run its checks and the batch must still replay.
+    if (proposed)
+      return complete({});
     if (!localAnswer.isEmpty()) {
       if (CalculationValue.isEmpty() && beginCountFallback())
         return;

@@ -17737,6 +17737,16 @@ unchanged argument. The flow tracks whether some or all paths leave a
 floating result unread. It keeps the ordinary rule for competing computed
 integer results.
 
+An integer register can also serve two different tests of a scalar
+argument at a shared return. Fast first checks that the entry tests the
+low 32 bits with the sign cleared by an immutable `0x7fffffff` mask and
+that a later branch tests the saved magnitude again. One predecessor
+tests a biased magnitude against a bound and leaves the scalar alone.
+The other tests the original sign and writes a fresh scalar. Both tests
+must use the actual integer assignments and lead directly to the same
+return. A separate exit must establish a floating result. A writable
+mask, another integer write or a pending integer result rules this out.
+
 The text writes floating values in C's floating types. A value a floating
 operation makes, or that only floating operations read, is a `float`,
 `double` or `long double` of its width; a register, and a choice between two

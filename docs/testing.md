@@ -17146,11 +17146,46 @@ When the text already requests the low bits of a pointer, the rewrite
 converts the address through `uintptr_t` before the explicit narrow cast.
 It must not reinterpret a load such as `(int8_t)p[i]` as address arithmetic.
 
+On x86-64 and AArch64, an explicit `uint64_t` or `int64_t` parameter in
+a floating argument register takes its raw bits from the corresponding
+slot. A register used only in the body does not establish a parameter.
+The rewrite handles a non-imported `__lzcount32` on those targets at
+32-bit width, including a result of 32 for zero. The string argument to
+a NaN builtin stays a literal, not a word-sized address.
+
+In freestanding Clang builds the rewrite keeps separate floating
+operations separately rounded. An explicit fused multiply-add is still
+fused. Where available, Clang's elementwise square root avoids an
+external math library call. These rules do not make an otherwise
+unsupported function eligible for native `--run`.
+
 On a 64-bit target the high half of a word product can use `uint128_t`
 as an exact intermediate. The checker recognizes a cast of one operand,
 multiplication, a shift by 64 and conversion back to `uint64_t`. It keeps
 the whole expression in the C that runs. This exception applies to that
 cast only, not to another wide operation in the same function.
+
+A 128-bit memory transfer does not imply a 16-byte-aligned address.
+The rewrite lowers signed and unsigned 128-bit dereferences, including
+frame slots, with byte alignment. This does not relax an explicit
+`__neverd_require_aligned` check or change the type of a wide arithmetic
+intermediate. The opt-in tests check Clang IR as well as machine results:
+an emulator may accept a misaligned access that the instruction forbids.
+
+For the Harness orchestration itself, run `ctest --test-dir build-harness
+-C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
+--no-tests=error --output-on-failure`. The series test runs the
+[series fixture](../tools/neverd-harness/examples/batch/series.json)
+with a local test provider and real project scripts. It checks per-expert
+history across interleaved publications, digest-only recall for large
+repairs, shared limits, changed future inputs, rollback, a lost transcript,
+reply cutoffs and a replay that rejects both a previous row and a new one.
+These are scheduler tests, not evidence of target-code equivalence.
+
+The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)
+adds a separate machine qualification to each publication. Both suites
+run on the same generated C. The second uses different boundary values,
+random inputs and initial memory and compiles the rewrite at `-O1`.
 
 The [Harness record batch](../tools/neverd-harness/examples/fast-acceptance/README.md#check-a-real-aggregate-return)
 checks the unmodified `test_debug_records.c` fixture on three target
