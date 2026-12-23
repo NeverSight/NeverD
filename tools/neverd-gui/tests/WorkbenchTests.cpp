@@ -2465,12 +2465,16 @@ private slots:
 
   void stringsRejoinTheListingOnRequest_data() {
     QTest::addColumn<bool>("closed");
-    QTest::newRow("visible-lower-pane") << false;
-    QTest::newRow("closed-lower-pane") << true;
+    QTest::addColumn<bool>("reset");
+    QTest::newRow("visible-lower-pane") << false << false;
+    QTest::newRow("closed-lower-pane") << true << false;
+    QTest::newRow("reset-open-pane") << false << true;
+    QTest::newRow("reset-closed-pane") << true << true;
   }
 
   void stringsRejoinTheListingOnRequest() {
     QFETCH(bool, closed);
+    QFETCH(bool, reset);
     QTemporaryDir directory;
     const auto desktop = directory.filePath("desktop.json");
     const auto file = writeFixture(directory, "tabs.bin");
@@ -2517,6 +2521,10 @@ private slots:
       QVERIFY(stringsIn(bench) && stringsIn(bench)->isVisible());
       QVERIFY(bench.dockFor(stringsIn(bench))->group() != listing->group());
     }
+    if (reset) {
+      bench.action(ActionId::WindowsResetDesktop)->trigger();
+      QTRY_VERIFY(listing->widget()->isVisible() && output->isVisible());
+    }
     const auto outputSize = output->size();
     const auto functionsSize = bench.functions()->size();
     QToolButton *button = nullptr;
@@ -2547,14 +2555,19 @@ private slots:
   void codeReopensBesideTheListing_data() {
     QTest::addColumn<int>("command");
     QTest::addColumn<bool>("closed");
-    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false;
-    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true;
-    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false;
+    QTest::addColumn<bool>("reset");
+    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false << false;
+    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true << false;
+    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false << false;
+    QTest::newRow("reset-f5") << int(ActionId::ViewPseudocode) << false << true;
+    QTest::newRow("reset-tab") << int(ActionId::JumpPseudocode) << true << true;
+    QTest::newRow("reset-ir") << int(ActionId::ViewMedIR) << false << true;
   }
 
   void codeReopensBesideTheListing() {
     QFETCH(int, command);
     QFETCH(bool, closed);
+    QFETCH(bool, reset);
     const auto action = ActionId(command);
     const auto representation = action == ActionId::ViewMedIR
                                     ? QStringLiteral("med")
@@ -2599,14 +2612,29 @@ private slots:
     auto *assembly = bench.window->disassembly();
     auto *output = bench.window->findChild<OutputWindow *>();
     QVERIFY(output && bench.functions());
+    if (reset) {
+      auto *resetAction = bench.action(ActionId::WindowsResetDesktop);
+      resetAction->trigger();
+      auto *menu = bench.window->actions().menu("Windows");
+      QVERIFY(menu);
+      menu->popup(bench.window->mapToGlobal(QPoint()));
+      QTRY_VERIFY(menu->isVisible());
+      QSignalSpy triggered(resetAction, &QAction::triggered);
+      QTest::mouseClick(menu, Qt::LeftButton, {},
+                        menu->actionGeometry(resetAction).center());
+      QTRY_COMPARE(triggered.size(), 1);
+      QTRY_VERIFY(assembly->isVisible() && output->isVisible());
+      // Tab must work without clicking the listing again after a reset.
+      QTRY_VERIFY(assembly->listing()->hasFocus());
+    }
     const auto functionsWidth = bench.functions()->width();
     const auto outputSize = output->size();
     if (action == ActionId::ViewMedIR)
       bench.action(action)->trigger();
     else
-      QTest::keyClick(assembly->listing(), action == ActionId::JumpPseudocode
-                                               ? Qt::Key_Tab
-                                               : Qt::Key_F5);
+      QTest::keyClick(bench.window->windowHandle(),
+                      action == ActionId::JumpPseudocode ? Qt::Key_Tab
+                                                         : Qt::Key_F5);
     QTRY_VERIFY(bench.codeView(representation));
     auto *view = bench.codeView(representation);
     QTRY_VERIFY(view->isVisible() && assembly->isVisible());
@@ -2662,6 +2690,15 @@ private slots:
     QTRY_VERIFY(view->isVisible());
     QVERIFY(first->isVisible() && second->isVisible());
     QVERIFY(view->mapToGlobal(QPoint()).y() > first->mapToGlobal(QPoint()).y());
+
+    // Reset also forgets a split made in this session, with no saved
+    // desktop involved. The extra listing must not remain the anchor.
+    bench.action(ActionId::WindowsResetDesktop)->trigger();
+    QTRY_VERIFY(first->isVisible() && !second->isVisible() &&
+                !view->isVisible());
+    bench.action(ActionId::ViewTypeLibraries)->trigger();
+    QTRY_VERIFY(view->isVisible() && !first->isVisible());
+    QVERIFY(libraries->group() == listing->group());
   }
 
   void reopeningPaneDoesNotFollowFloatingAssembly() {

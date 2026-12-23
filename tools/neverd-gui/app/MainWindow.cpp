@@ -168,6 +168,8 @@
 #include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/DropArea.h>
 #include <kddockwidgets/core/FloatingWindow.h>
+#include <kddockwidgets/core/Layout.h>
+#include <kddockwidgets/core/MainWindow.h>
 #include <kddockwidgets/qtcommon/View.h>
 #include <kddockwidgets/qtwidgets/views/FloatingWindow.h>
 
@@ -7498,7 +7500,13 @@ void MainWindow::resetDesktop() {
   leaveFocusMode();
   resetWorkspaceHistory();
   closeDesktopPanes();
+  // Closing a pane normally keeps its slot for the next open. A reset
+  // discards even the slots of panes that were already closed, so they
+  // follow the same tab and split rules as a fresh desktop.
+  mainWindow()->layout()->clearLayout();
   applyDefaultLayout();
+  activateWindow();
+  primaryDisassembly_->focusContent();
 }
 
 void MainWindow::closeTransientDocks(bool discardContents) {

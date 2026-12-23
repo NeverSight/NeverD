@@ -436,8 +436,12 @@ In focus mode, saving captures the panes from before focus mode. Switching
 layouts leaves focus mode.
 
 **Windows → Save desktop** and **Load desktop** still use the single desktop
-that is saved on exit. **Reset desktop** restores the default panes. None of
-these commands replaces your named layouts.
+that is saved on exit. **Reset desktop** restores the default panes, forgets
+closed panes' old positions and returns focus to the disassembly. **Strings**
+opens in the same tab group. Press **F5** or **Tab** on a function to open
+pseudocode on the right. The first IR pane also opens there. Without a
+reset, closing and reopening a pane keeps a split you made by hand.
+These commands leave named layouts alone.
 
 ## Views
 
