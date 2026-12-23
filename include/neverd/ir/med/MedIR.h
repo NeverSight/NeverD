@@ -728,6 +728,9 @@ struct MedFunc {
   /// another language runs on the system stack, which assembly that has no
   /// such check switches to.
   bool ChecksGoStack = false;
+  /// The function keeps every register for the code it interrupts, as an
+  /// AVR interrupt handler does: a save of any register is a save.
+  bool PreservesAllRegisters = false;
 
   /// Trusted return-value evidence for consumers that need declaration
   /// semantics rather than a code-generation type.  Debug providers remain

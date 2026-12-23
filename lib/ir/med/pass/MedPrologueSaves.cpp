@@ -916,7 +916,8 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     if (Save.Op->PrologueSave || Saved.Kind != MedVar::Reg || !Saved.Size ||
         !isEntryLiveInValue(Func, Saved, Saved.RegOff) ||
         !((!KeepsOnlyFrame &&
-           TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention)) ||
+           (Func.PreservesAllRegisters ||
+            TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention))) ||
           TRI.isFramePointer(Saved.RegOff) || TRI.isLinkRegister(Saved.RegOff)))
       continue;
     if (Root) {
@@ -1021,7 +1022,8 @@ void markSavesInFrame(MedFunc &Func, Arch Architecture, BinaryFormat Format,
     // it is keeps the save (staysInside).
     const bool Forwardable =
         !Reused && !Root && SaveAt &&
-        TRI.isCallPreserved(Saved.RegOff, Saved.Size) &&
+        (Func.PreservesAllRegisters ||
+         TRI.isCallPreserved(Saved.RegOff, Saved.Size)) &&
         !TRI.isFramePointer(Saved.RegOff) &&
         !TRI.isLinkRegister(Saved.RegOff) &&
         llvm::none_of(Func.Params, [&](const MedVar &Param) {
@@ -4265,7 +4267,8 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
     if (Barrier)
       return goWriteBarrierKeeps(Architecture, Barrier->Kind, Saved.RegOff);
     return !KeepsOnlyFrame &&
-           TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention);
+           (Func.PreservesAllRegisters ||
+            TRI.isCallPreserved(Saved.RegOff, Saved.Size, Convention));
   };
   // Only a join brings a reload back to its save.
   std::map<ValueKey, const PhiNode *> Joins;

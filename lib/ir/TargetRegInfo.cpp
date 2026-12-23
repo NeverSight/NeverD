@@ -517,6 +517,10 @@ IntegerArgumentLayout TargetRegInfo::integerArgumentLayout(bool IsWin64) const {
                                : CallStackArgumentBase;
   Layout.EntryStackBase =
       Layout.CallStackBase + (CallPushesReturnAddress ? PointerSize : 0);
+  // An AVR call pushes a two-byte return address, narrower than the image's
+  // addresses (avr6's three bytes are the image's to say: avr::Profile).
+  if (isAVR(TheArch))
+    Layout.EntryStackBase = Layout.CallStackBase + 2;
   return Layout;
 }
 

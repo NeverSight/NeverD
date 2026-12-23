@@ -29,6 +29,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/loader/BinaryImage.h"
 
 #include "llvm/ADT/STLExtras.h"
 
@@ -362,8 +363,13 @@ void detectVariadic(MedFunc &Func, const TargetRegInfo &TRI, Arch TargetArch,
   // Without such a pointer the base is past the return address the call
   // pushed, if any.
   Func.IsVariadic = true;
-  Func.VariadicOverflowBase =
-      Base.value_or(TRI.CallPushesReturnAddress ? TRI.PointerSize : 0);
+  const IntegerArgumentLayout EntryLayout = TRI.integerArgumentLayout(false);
+  int64_t ReturnAddress =
+      EntryLayout.EntryStackBase - EntryLayout.CallStackBase;
+  // An AVR core with a 22-bit program counter pushes a three-byte one.
+  if (isAVR(TargetArch) && Image && Image->AVR)
+    ReturnAddress += int64_t(Image->AVR->returnAddressBytes()) - 2;
+  Func.VariadicOverflowBase = Base.value_or(ReturnAddress);
   Func.VariadicFirstRegister = FirstVariadicRegister.value_or(-1);
   Func.VariadicFirstVectorRegister = FirstVariadicVectorRegister.value_or(-1);
   // Where the prologue initializes one va_list, gp_offset counts the named

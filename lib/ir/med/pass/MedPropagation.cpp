@@ -637,7 +637,9 @@ void LowToMedConverter::propagate(MedFunc &Func) {
         [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
   // An AVR data address indexed by a value too small to wrap.
   if (isAVR(TargetArch))
-    foldAVRIndexedDataAddresses(Func, TargetArch, NextVarId);
+    foldAVRIndexedDataAddresses(
+        Func, TargetArch, NextVarId,
+        [&](const MedVar &V) { return Defs.lookup(keyOf(V)); });
 }
 
 } // namespace neverd

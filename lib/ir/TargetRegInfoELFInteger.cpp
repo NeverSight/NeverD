@@ -258,10 +258,10 @@ constexpr auto avrSubRegs() {
   return Result;
 }
 constexpr auto AVRSubRegs = avrSubRegs();
-// A call leaves its two-byte return address where the stack pointer names
-// the last byte pushed; the arguments past the registers lie above it.
-// avr6's three-byte return addresses move them a byte further.
-constexpr int64_t AVRStackArgumentBase = 2;
+// A caller leaves the arguments past the registers from where its stack
+// pointer names the last byte pushed; the callee finds them past the return
+// address (integerArgumentLayout).
+constexpr int64_t AVRStackArgumentBase = 0;
 const char *avrName(uint64_t Off, uint16_t Size) {
   namespace ar = avr::reg;
   static constexpr const char *Bytes[] = {

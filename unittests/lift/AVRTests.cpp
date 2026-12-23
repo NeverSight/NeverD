@@ -439,6 +439,199 @@ TEST(AVRLift, APairsOneOperationLeavesWhatItsInstructionsLeave) {
   }
 }
 
+/// An instruction's result and its six arithmetic flags as the AVR
+/// Instruction Set Manual's equations give them; -1 where it keeps a flag.
+struct ManualFlags {
+  unsigned Result;
+  int C, Z, N, V, S, H;
+};
+
+unsigned bitOf(unsigned V, unsigned K) { return (V >> K) & 1u; }
+
+ManualFlags addFlags(unsigned A, unsigned B, unsigned Cin) {
+  const unsigned R = (A + B + Cin) & 0xFF;
+  ManualFlags F{};
+  F.Result = R;
+  F.H = (bitOf(A, 3) & bitOf(B, 3)) | (bitOf(B, 3) & !bitOf(R, 3)) |
+        (!bitOf(R, 3) & bitOf(A, 3));
+  F.V = (bitOf(A, 7) & bitOf(B, 7) & !bitOf(R, 7)) |
+        (!bitOf(A, 7) & !bitOf(B, 7) & bitOf(R, 7));
+  F.N = bitOf(R, 7);
+  F.Z = R == 0;
+  F.C = (bitOf(A, 7) & bitOf(B, 7)) | (bitOf(B, 7) & !bitOf(R, 7)) |
+        (!bitOf(R, 7) & bitOf(A, 7));
+  F.S = F.N ^ F.V;
+  return F;
+}
+
+/// SUB and CP, or with \p Chain SBC and CPC, whose Z stays set only where
+/// it was.
+ManualFlags subFlags(unsigned A, unsigned B, unsigned Cin, unsigned Zin,
+                     bool Chain) {
+  const unsigned R = (A - B - Cin) & 0xFF;
+  ManualFlags F{};
+  F.Result = R;
+  F.H = (!bitOf(A, 3) & bitOf(B, 3)) | (bitOf(B, 3) & bitOf(R, 3)) |
+        (bitOf(R, 3) & !bitOf(A, 3));
+  F.V = (bitOf(A, 7) & !bitOf(B, 7) & !bitOf(R, 7)) |
+        (!bitOf(A, 7) & bitOf(B, 7) & bitOf(R, 7));
+  F.N = bitOf(R, 7);
+  F.Z = Chain ? int(R == 0 && Zin) : int(R == 0);
+  F.C = (!bitOf(A, 7) & bitOf(B, 7)) | (bitOf(B, 7) & bitOf(R, 7)) |
+        (bitOf(R, 7) & !bitOf(A, 7));
+  F.S = F.N ^ F.V;
+  return F;
+}
+
+ManualFlags logicFlags(unsigned R) {
+  return {R, -1, R == 0, int(R >> 7), 0, int(R >> 7), -1};
+}
+
+// Each instruction's flags as the manual gives them, against its lifted
+// operations run on random states.
+TEST(AVRLift, EachInstructionSetsTheFlagsTheManualGives) {
+  namespace F = avr::reg;
+  const avr::Profile Core = *avr::profileOf(6);
+  const uint64_t D = avr::reg::r(24), R = avr::reg::r(22);
+  using Rule = ManualFlags (*)(unsigned, unsigned, unsigned, unsigned);
+  struct Case {
+    uint16_t Word;
+    const char *Name;
+    Rule Expect;
+    bool Writes;
+  };
+  const Case Cases[] = {
+      {0x0f86, "add",
+       [](unsigned A, unsigned B, unsigned, unsigned) {
+         return addFlags(A, B, 0);
+       },
+       true},
+      {0x1f86, "adc",
+       [](unsigned A, unsigned B, unsigned C, unsigned) {
+         return addFlags(A, B, C);
+       },
+       true},
+      {0x1b86, "sub",
+       [](unsigned A, unsigned B, unsigned, unsigned Z) {
+         return subFlags(A, B, 0, Z, false);
+       },
+       true},
+      {0x0b86, "sbc",
+       [](unsigned A, unsigned B, unsigned C, unsigned Z) {
+         return subFlags(A, B, C, Z, true);
+       },
+       true},
+      {0x1786, "cp",
+       [](unsigned A, unsigned B, unsigned, unsigned Z) {
+         return subFlags(A, B, 0, Z, false);
+       },
+       false},
+      {0x0786, "cpc",
+       [](unsigned A, unsigned B, unsigned C, unsigned Z) {
+         return subFlags(A, B, C, Z, true);
+       },
+       false},
+      {0x2386, "and",
+       [](unsigned A, unsigned B, unsigned, unsigned) {
+         return logicFlags(A & B);
+       },
+       true},
+      {0x2b86, "or",
+       [](unsigned A, unsigned B, unsigned, unsigned) {
+         return logicFlags(A | B);
+       },
+       true},
+      {0x2786, "eor",
+       [](unsigned A, unsigned B, unsigned, unsigned) {
+         return logicFlags(A ^ B);
+       },
+       true},
+      {0x9580, "com",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = ~A & 0xFF;
+         return ManualFlags{R, 1, R == 0, int(R >> 7), 0, int(R >> 7), -1};
+       },
+       true},
+      {0x9581, "neg",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = (0 - A) & 0xFF;
+         const int N = R >> 7, V = R == 0x80;
+         return ManualFlags{
+             R, R != 0, R == 0, N, V, N ^ V, int(bitOf(R, 3) | bitOf(A, 3))};
+       },
+       true},
+      {0x9583, "inc",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = (A + 1) & 0xFF;
+         const int N = R >> 7, V = R == 0x80;
+         return ManualFlags{R, -1, R == 0, N, V, N ^ V, -1};
+       },
+       true},
+      {0x958a, "dec",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = (A - 1) & 0xFF;
+         const int N = R >> 7, V = R == 0x7F;
+         return ManualFlags{R, -1, R == 0, N, V, N ^ V, -1};
+       },
+       true},
+      {0x9586, "lsr",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = A >> 1;
+         const int C = A & 1;
+         return ManualFlags{R, C, R == 0, 0, C, C, -1};
+       },
+       true},
+      {0x9585, "asr",
+       [](unsigned A, unsigned, unsigned, unsigned) {
+         const unsigned R = (A >> 1) | (A & 0x80);
+         const int C = A & 1, N = R >> 7;
+         return ManualFlags{R, C, R == 0, N, N ^ C, C, -1};
+       },
+       true},
+      {0x9587, "ror",
+       [](unsigned A, unsigned, unsigned Cin, unsigned) {
+         const unsigned R = (A >> 1) | (Cin << 7);
+         const int C = A & 1, N = R >> 7;
+         return ManualFlags{R, C, R == 0, N, N ^ C, C, -1};
+       },
+       true},
+  };
+  for (const Case &Each : Cases) {
+    std::vector<LowOp> Ops;
+    const std::vector<uint8_t> Bytes = bytesOf({Each.Word});
+    ASSERT_TRUE(avr::lift(Core, recordOf(Bytes, 0x100), Ops)) << Each.Name;
+    for (uint64_t Seed = 1; Seed <= 3000; ++Seed) {
+      Machine M;
+      M.Seed = Seed;
+      const unsigned A = M.byte(0, D), B = M.byte(0, R);
+      const unsigned Cin = M.byte(0, F::flag(F::C));
+      const unsigned Zin = M.byte(0, F::flag(F::Z_));
+      const unsigned Hin = M.byte(0, F::flag(F::H));
+      const ManualFlags Want = Each.Expect(A, B, Cin, Zin);
+      ASSERT_TRUE(M.run(Ops)) << Each.Name;
+      // A flag the instruction keeps is checked where it keeps C or H.
+      const auto Check = [&](int Expected, unsigned Flag, const char *Which) {
+        if (Expected < 0 && Flag != F::C && Flag != F::H)
+          return;
+        const unsigned Kept = Flag == F::C ? Cin : Hin;
+        EXPECT_EQ(M.byte(0, F::flag(Flag)),
+                  Expected < 0 ? Kept : unsigned(Expected))
+            << Each.Name << " " << Which << " of " << A << ", " << B
+            << " carry " << Cin;
+      };
+      Check(Want.C, F::C, "C");
+      Check(Want.Z, F::Z_, "Z");
+      Check(Want.N, F::N, "N");
+      Check(Want.V, F::V, "V");
+      Check(Want.S, F::S, "S");
+      Check(Want.H, F::H, "H");
+      ASSERT_EQ(M.byte(0, D), Each.Writes ? Want.Result : A) << Each.Name;
+      if (testing::Test::HasFailure())
+        return;
+    }
+  }
+}
+
 TEST(AVRLift, TheStackPointerWrittenWithInterruptsOffIsOneWrite) {
   std::vector<LowOp> Ops;
   // out SPH, r29; out SREG, r0; out SPL, r28.
@@ -551,21 +744,23 @@ Symbols:
 
 /// The C the pipeline writes for the function at 0 of \p Code, for the
 /// core \p Flags names.
-std::string decompile(llvm::ArrayRef<uint8_t> Code, uint32_t Flags = 0x85) {
+std::string decompile(llvm::ArrayRef<uint8_t> Code, uint32_t Flags = 0x85,
+                      std::vector<va_t> Entries = {0}) {
   LinkedImage File(Code, Flags);
   auto Img = ELFLoader().loadBuffer(File.buffer());
   EXPECT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
   if (!Img)
     return {};
   PipelineOptions Options;
-  Options.OnlyFunctionEntries = {0};
+  Options.OnlyFunctionEntries = {Entries.begin(), Entries.end()};
   Options.EmitDumpOutput = false;
   llvm::LLVMContext Ctx;
   auto Result = Pipeline().run(*Img, Ctx, Options);
   EXPECT_TRUE(Result.Success) << Result.Error;
-  if (!Result.Success || Result.FunctionAudits.size() != 1)
+  if (!Result.Success || Result.FunctionAudits.size() != Entries.size())
     return {};
-  EXPECT_TRUE(Result.FunctionAudits.front().UnsupportedInstructions.empty());
+  for (const auto &Audit : Result.FunctionAudits)
+    EXPECT_TRUE(Audit.UnsupportedInstructions.empty());
   CEmitterOptions Emit;
   Emit.TheArch = Arch::AVR;
   Emit.Format = BinaryFormat::ELF;
@@ -662,6 +857,60 @@ TEST(AVRTarget, AStackArgumentLiesPastTheCoresReturnAddress) {
     EXPECT_EQ(Text.find("var_"), std::string::npos) << Text;
     EXPECT_EQ(Text.find("0x800000"), std::string::npos) << Text;
   }
+}
+
+// An interrupt handler as avr-gcc writes one, found by its RETI: it saves
+// r1, r0, SREG and r24, increments a byte, restores them all and takes and
+// returns nothing.
+//   push r1; push r0; in r0, SREG; push r0; clr r1; push r24
+//   lds r24, 0x100; subi r24, 0xff; sts 0x100, r24
+//   pop r24; pop r0; out SREG, r0; pop r0; pop r1; reti
+TEST(AVRTarget, AnInterruptHandlerKeepsEveryRegister) {
+  const std::string Text = decompile(bytesOf(
+      {0x921f, 0x920f, 0xb60f, 0x920f, 0x2411, 0x938f, 0x9180, 0x0100, 0x5f8f,
+       0x9380, 0x0100, 0x918f, 0x900f, 0xbe0f, 0x900f, 0x901f, 0x9518}));
+  EXPECT_NE(Text.find("void "), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(void)"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("arg0"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+}
+
+// A caller that leaves an argument on the stack, from its stack pointer
+// up, for a callee that finds it past the return address.
+//   in r30, SPL; in r31, SPH; sbiw r30, 2; (SP = Z with interrupts off)
+//   ldi r24, 10; ldi r25, 0; std Z+2, r25; std Z+1, r24; rcall pick
+//   (SP = Z + 2 with interrupts off); ret
+// pick:
+//   push r28; push r29; in r28, SPL; in r29, SPH; ldd r24, Y+5;
+//   ldd r25, Y+6; pop r29; pop r28; ret
+TEST(AVRTarget, ACallersStackArgumentReachesItsCallee) {
+  const std::string Text = decompile(
+      bytesOf({0xb7ed, 0xb7fe, 0x9732, 0xb60f, 0x94f8, 0xbffe, 0xbe0f, 0xbfed,
+               0xe08a, 0xe090, 0x8392, 0x8381, 0xd009, 0xb7ed, 0xb7fe, 0x9632,
+               0xb60f, 0x94f8, 0xbffe, 0xbe0f, 0xbfed, 0x9508, 0x93cf, 0x93df,
+               0xb7cd, 0xb7de, 0x818d, 0x819e, 0x91df, 0x91cf, 0x9508}),
+      0x85, {0, 0x2c});
+  EXPECT_NE(Text.find("sub_2C(10)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("return arg0;"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("0x800000"), std::string::npos) << Text;
+}
+
+// A 32-bit result in r25..r22, its low pair read by the caller:
+//   rcall wide; subi r22, 0xff; sbci r23, 0xff; movw r24, r22; ret
+// wide:
+//   ldi r22, 0x45; ldi r23, 0x23; ldi r24, 0x01; ldi r25, 0x00; ret
+TEST(AVRTarget, AThirtyTwoBitResultIsBothPairs) {
+  std::vector<uint16_t> Words = {0xd015, 0x5f6f, 0x4f7f, 0x01cb, 0x9508};
+  Words.resize(22, 0x0000);
+  for (uint16_t W : {0xe465, 0xe273, 0xe081, 0xe090, 0x9508})
+    Words.push_back(W);
+  const std::string Text = decompile(bytesOf(Words), 0x85, {0, 0x2c});
+  EXPECT_NE(Text.find("int32_t sub_2C(void)"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("1 << 16 | 0x2345"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("(uint16_t)(sub_2C())"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("+ 1"), std::string::npos) << Text;
+  EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
 }
 
 } // namespace
