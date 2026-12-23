@@ -116,6 +116,10 @@ zstdMemoryParameters(llvm::StringRef Name) {
   return {};
 }
 
+static bool bitmapSearch(llvm::StringRef Name) {
+  return Name == "_find_next_zero_bit" || Name == "_find_next_bit";
+}
+
 static llvm::ArrayRef<FixedIntegerCallArguments::Parameter>
 extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
   using Param = FixedIntegerCallArguments::Parameter;
@@ -193,6 +197,10 @@ std::optional<unsigned> x86LinuxVoidParameters(llvm::StringRef Name,
   if (Part.consume_front("cpufreq_stop_governor.part.") && !Part.empty() &&
       Part.find_first_not_of("0123456789") == llvm::StringRef::npos)
     return 1;
+  // arch/x86/xen/suspend.c: a pop into EAX may just discard the
+  // wait word after on_each_cpu(). Neither hook returns that value.
+  if (Name == "xen_arch_suspend" || Name == "xen_arch_resume")
+    return 0;
   // These polling and I/O paths can exit on a test result or a void
   // delay. Neither carries an integer return, on either x86 ABI.
   if (Name == "amd_pmu_check_overflow" || Name == "hfi_disable" ||
@@ -800,7 +808,7 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
-    if (Name == "_find_next_zero_bit" || Name == "_find_next_bit")
+    if (bitmapSearch(Name))
       return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (rawPciAccess(Name))
       return rawPciCall(Image.Arch, Name);
@@ -2516,6 +2524,34 @@ MedVar *pushedCpuMask(MedBlock &B, const MedOp &Call) {
   return &Mask->Inputs[1];
 }
 
+// Linux i386 passes bitmaps either in a regparm slot (the search
+// helpers) or on the stack (the fifth argument of the SMP dispatch).
+void bindBitmapAddress(const BinaryImage &Image, MedVar &V) {
+  if (!V.isConst() || V.Size != 4 ||
+      V.Provenance != ConstantAddressProvenance::Unknown ||
+      !Image.isDataAddress(V.ConstVal))
+    return;
+  const auto *S = Image.findSymbolAt(V.ConstVal);
+  if (S && S->Size && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+      S->Origin == NameOrigin::Stated)
+    V.Provenance = ConstantAddressProvenance::DataAddress;
+}
+
+// lib/find_bit.c: bitmap, bit count, start. Only the first is an
+// address, including when another argument has the same numeric value.
+void bindBitmapSearch(const BinaryImage &Image, MedOp &Op,
+                      MedCallInfo *CI = nullptr) {
+  if (Image.Arch != Arch::X86 || !Op.IntegerCallSignature ||
+      Op.NumInputs != 4 || !Op.Inputs[0].isConst() || !Op.Inputs[1].isConst() ||
+      Op.SourceCallHint || Image.IsRelocatable || !Image.LoadsAtLinkAddress ||
+      (CI && (CI->Args.size() != 3 || CI->Args.front() != Op.Inputs[1])) ||
+      !bitmapSearch(helperName(Image, Op.Inputs[0].ConstVal)))
+    return;
+  bindBitmapAddress(Image, Op.Inputs[1]);
+  if (CI)
+    CI->Args.front() = Op.Inputs[1];
+}
+
 // Only the first two arguments of this SMP call are callbacks. A
 // machine word in the data slot is not evidence for a code relocation.
 void bindSmpOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
@@ -2540,14 +2576,8 @@ void bindSmpOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
       !Image.LoadsAtLinkAddress || (CI && CI->Args.back() != Op.Inputs[5]))
     return;
   auto *V = pushedCpuMask(Block, Op);
-  if (!V || !V->isConst() || V->Size != 4 ||
-      V->Provenance != ConstantAddressProvenance::Unknown ||
-      !Image.isDataAddress(V->ConstVal))
-    return;
-  const auto *S = Image.findSymbolAt(V->ConstVal);
-  if (S && S->Size && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
-      S->Origin == NameOrigin::Stated)
-    V->Provenance = ConstantAddressProvenance::DataAddress;
+  if (V)
+    bindBitmapAddress(Image, *V);
 }
 
 // VMCOREINFO_SYMBOL serializes the address of a text label as an
@@ -2721,6 +2751,8 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
           bindTextWords(Image, Op);
         else if (Op.IntegerCallSignature && Op.NumInputs == 6)
           bindSmpOperands(Image, B, Op);
+        else if (Op.IntegerCallSignature && Op.NumInputs == 4)
+          bindBitmapSearch(Image, Op);
         if (Op.NumInputs == 2 && !Op.SourceCallHint &&
             !Op.ScalarCallSignature && Op.Inputs[0].isConst() &&
             Op.Inputs[1].Size == Image.getPointerSize() &&
@@ -2781,6 +2813,8 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
                       Op.IntegerCallSignature ? &Op.Inputs[1] : nullptr);
       if (!BindResult)
         continue;
+      if (!CI.IsIndirect && CI.Args.size() == 3)
+        bindBitmapSearch(Image, Op, &CI);
       if (Op.Output.Size || !Op.IntegerCallSignature ||
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)

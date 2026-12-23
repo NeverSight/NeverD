@@ -8911,7 +8911,11 @@ checks, link at another base and compare individual call arguments: the
 VMCOREINFO symbol value and SMP callback move, but a numeric word equal to
 the old text address must not. Compiling the output alone cannot tell these
 cases apart. On i386, check the pushed mask address as well as the two
-register callbacks. In a specialized Xen machine-log reader, compare the
+register callbacks. Where a bitmap search and an SMP dispatch share a
+mask, check both uses against the relocated address. The bit count stays
+numeric. In a named Xen suspend hook, popping the wait word into EAX
+during stack cleanup does not make it an integer result.
+In a specialized Xen machine-log reader, compare the
 guest handle passed to the fetch operation even when the compiler has
 eliminated the converter's original pointer argument.
 

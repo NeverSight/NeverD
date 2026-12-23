@@ -11268,6 +11268,70 @@ TEST(X86LinuxKernelSource, SmpCallRelocatesOnlyStatedCallbacks) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386BitmapSearchRelocatesOnlyTheBuffer) {
+  // lib/find_bit.c: only the first argument is a pointer. The bit
+  // count in EDX may have the exact same bits.
+  for (const auto *Name : {"_find_next_bit", "_find_next_zero_bit"}) {
+    std::vector<uint8_t> Code = {0xb8, 0,    0,    0,    0, 0xba, 0, 0, 0,
+                                 0,    0x31, 0xc9, 0xe8, 1, 0,    0, 0, 0xc3};
+    llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    llvm::support::endian::write32le(Code.data() + 6, SiteData);
+    const auto Target = Entry + Code.size();
+    Code.push_back(0xc3);
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = Target - Entry;
+    I.addSymbol(Name, Target, 1, true).Origin = NameOrigin::Stated;
+    I.addSymbol("search_words", SiteData, 8, false).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef Text) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::CALL) {
+            Found = true;
+            ASSERT_EQ(Op.NumInputs, 4u);
+            EXPECT_EQ(Op.Inputs[1].Provenance,
+                      ConstantAddressProvenance::DataAddress);
+            EXPECT_NE(Op.Inputs[2].Provenance,
+                      ConstantAddressProvenance::DataAddress);
+          }
+      EXPECT_TRUE(Found) << Text.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386SmpCleanupDoesNotReturnWait) {
+  // The caller discards wait and mask with pop eax; pop edx. This is
+  // not a result of the Xen hooks. Do not guess for an untyped caller.
+  for (const auto *Name :
+       {"xen_arch_suspend", "xen_arch_resume", "return_wait"}) {
+    std::vector<uint8_t> Code = {0x68, 0, 0, 0, 0,    0x31, 0xc0, 0xba,
+                                 0,    0, 0, 0, 0x31, 0xc9, 0x6a, 1,
+                                 0xe8, 3, 0, 0, 0,    0x58, 0x5a, 0xc3};
+    const auto Target = Entry + Code.size();
+    llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    llvm::support::endian::write32le(Code.data() + 8, Target + 1);
+    Code.insert(Code.end(), {0xc3, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Name = Name;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = Target - Entry;
+    I.addSymbol("on_each_cpu_cond_mask", Target, 1, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("notify", Target + 1, 1, true).Origin = NameOrigin::Stated;
+    I.addSymbol("active_cpus", SiteData, 16, false).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef Text) {
+      EXPECT_EQ(Text.contains("void " + std::string(Name) + "("),
+                llvm::StringRef(Name) != "return_wait")
+          << Text.str();
+      EXPECT_TRUE(Text.contains("on_each_cpu_cond_mask("));
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, MachineLogCloneRequiresAnUnusedInput) {
   for (bool Forward : {false, true}) {
     // The clone reads a fixed input via RIP. Only a full overwrite of
