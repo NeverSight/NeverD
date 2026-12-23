@@ -12,217 +12,22 @@
 /// and exports each function at the ARM64EC code its x64 thunk leads to.
 //===----------------------------------------------------------------------===//
 
+#include "PEHybridFixture.h"
 #include "gtest/gtest.h"
 
 #include "neverd/loader/COFF/COFFLoader.h"
 
 #include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/SmallString.h"
 #include "llvm/Object/COFF.h"
-#include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
-#include "llvm/Support/Path.h"
-#include "llvm/Support/Program.h"
 
-#include <fstream>
-#include <optional>
 #include <string>
 
 using namespace neverd;
 
 namespace {
 
-constexpr const char *EC = R"c(
-__declspec(dllexport) int add_ec(int a, int b) { return a + b * 3; }
-__declspec(dllexport) long long mix_ec(long long a, int s) {
-  return (a << (s & 15)) ^ (a >> 3);
-}
-)c";
-
-constexpr const char *Native = R"c(
-__declspec(dllexport) int add_native(int a, int b) { return a - b * 5; }
-)c";
-
-constexpr const char *Calls = R"c(
-__declspec(dllimport) int ext_twice(int);
-__declspec(dllexport) int call_ext(int a) { return ext_twice(a + 1) * 2; }
-)c";
-
-constexpr const char *Library = R"def(
-LIBRARY ext
-EXPORTS
-  ext_twice
-)def";
-
-// The pointers the system fills for ARM64EC code, zero here as the images
-// are only read, and the helper lld-link's import thunks call.
-constexpr const char *Helpers = R"c(
-void __icall_helper_arm64ec(void) {}
-void *__os_arm64x_dispatch_ret;
-void *__os_arm64x_dispatch_call_no_redirect;
-void *__os_arm64x_dispatch_call;
-void *__os_arm64x_dispatch_icall;
-void *__os_arm64x_dispatch_icall_cfg;
-void *__os_arm64x_dispatch_fptr;
-void *__os_arm64x_check_icall;
-void *__os_arm64x_check_icall_cfg;
-)c";
-
-// CHPE metadata, version 2, whose fields lld-link fills through the symbols
-// it defines for a hybrid image, and a load configuration of 0x138 bytes
-// whose CHPEMetadataPointer, at 0xc8, names it.
-constexpr const char *Metadata = R"s(
-        .section .rdata,"dr"
-        .globl __chpe_metadata
-        .p2align 3
-__chpe_metadata:
-        .word 2
-        .rva __hybrid_code_map
-        .word __hybrid_code_map_count
-        .rva __x64_code_ranges_to_entry_points
-        .rva __arm64x_redirection_metadata
-        .rva __os_arm64x_dispatch_call_no_redirect
-        .rva __os_arm64x_dispatch_ret
-        .rva __os_arm64x_dispatch_call
-        .rva __os_arm64x_dispatch_icall
-        .rva __os_arm64x_dispatch_icall_cfg
-        .word 0
-        .rva __hybrid_auxiliary_iat
-        .word __x64_code_ranges_to_entry_points_count
-        .word __arm64x_redirection_metadata_count
-        .word 0
-        .word 0
-        .rva __arm64x_extra_rfe_table
-        .word __arm64x_extra_rfe_table_size
-        .rva __os_arm64x_dispatch_fptr
-        .rva __hybrid_auxiliary_iat_copy
-        .rva __hybrid_auxiliary_delayload_iat
-        .rva __hybrid_auxiliary_delayload_iat_copy
-        .word __hybrid_image_info_bitfield
-        .globl _load_config_used
-        .p2align 3
-_load_config_used:
-        .word 0x138
-        .fill 196, 1, 0
-        .xword __chpe_metadata
-        .fill 104, 1, 0
-)s";
-
-constexpr const char *NativeLoadConfig = R"s(
-        .section .rdata,"dr"
-        .globl _load_config_used
-        .p2align 3
-_load_config_used:
-        .word 0x138
-        .fill 308, 1, 0
-)s";
-
-class PEHybrid : public ::testing::Test {
-protected:
-  void SetUp() override {
-#ifdef NEVERD_TEST_CLANG
-    Clang = NEVERD_TEST_CLANG;
-#endif
-    if (Clang.empty())
-      GTEST_SKIP() << "Clang is unavailable";
-    llvm::SmallString<128> Beside(llvm::sys::path::parent_path(Clang));
-    llvm::sys::path::append(Beside, "lld-link");
-    if (llvm::sys::fs::can_execute(Beside))
-      Linker = std::string(Beside);
-    else if (auto Found = llvm::sys::findProgramByName("lld-link"))
-      Linker = *Found;
-    if (Linker.empty())
-      GTEST_SKIP() << "lld-link is unavailable";
-    llvm::SmallString<128> Made;
-    ASSERT_FALSE(llvm::sys::fs::createUniqueDirectory("pe-hybrid", Made));
-    Directory = std::string(Made);
-  }
-  void TearDown() override {
-    if (!Directory.empty())
-      llvm::sys::fs::remove_directories(Directory);
-  }
-
-  std::string path(llvm::StringRef Name) const {
-    llvm::SmallString<128> P(Directory);
-    llvm::sys::path::append(P, Name);
-    return std::string(P);
-  }
-
-  bool run(llvm::StringRef Program, llvm::ArrayRef<std::string> Args) {
-    llvm::SmallVector<llvm::StringRef, 16> Argv{Program};
-    for (const std::string &A : Args)
-      Argv.push_back(A);
-    std::string Failure;
-    const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
-                                                 {}, 120, 0, &Failure);
-    if (Status != 0)
-      ADD_FAILURE() << Program.str() << " failed: " << Failure;
-    return Status == 0;
-  }
-
-  /// Compiles \p Text, named \p Name, for \p Target into an object.
-  std::optional<std::string> compile(llvm::StringRef Name, llvm::StringRef Text,
-                                     llvm::StringRef Target) {
-    const std::string Source = path(Name);
-    std::ofstream(Source) << Text.str();
-    const std::string Object = Source + ".obj";
-    if (!run(Clang,
-             {"--target=" + Target.str(), "-O2", "-c", Source, "-o", Object}))
-      return std::nullopt;
-    return Object;
-  }
-
-  /// Links a DLL for \p Machine of the objects.
-  std::optional<std::string> link(llvm::StringRef Name, llvm::StringRef Machine,
-                                  llvm::ArrayRef<std::string> Objects) {
-    std::vector<std::string> Args{"-machine:" + Machine.str(), "-dll",
-                                  "-noentry", "-out:" + path(Name)};
-    llvm::append_range(Args, Objects);
-    if (!run(Linker, Args))
-      return std::nullopt;
-    return path(Name);
-  }
-
-  std::optional<std::string> ecImage() {
-    const auto Code = compile("ec.c", EC, "arm64ec-pc-windows-msvc");
-    const auto Pointers =
-        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
-    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
-    if (!Code || !Pointers || !Chpe)
-      return std::nullopt;
-    return link("ec.dll", "arm64ec", {*Code, *Pointers, *Chpe});
-  }
-
-  std::optional<std::string> callingImage() {
-    const auto Code = compile("calls.c", Calls, "arm64ec-pc-windows-msvc");
-    const auto Pointers =
-        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
-    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
-    const std::string Definitions = path("ext.def");
-    std::ofstream(Definitions) << Library;
-    if (!Code || !Pointers || !Chpe ||
-        !run(Linker, {"-lib", "-machine:arm64ec", "-def:" + Definitions,
-                      "-out:" + path("ext.lib")}))
-      return std::nullopt;
-    return link("calls.dll", "arm64ec",
-                {*Code, *Pointers, *Chpe, path("ext.lib")});
-  }
-
-  std::optional<std::string> hybridImage() {
-    const auto Code = compile("ec.c", EC, "arm64ec-pc-windows-msvc");
-    const auto Own = compile("native.c", Native, "aarch64-pc-windows-msvc");
-    const auto Pointers =
-        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
-    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
-    const auto Config =
-        compile("lc.s", NativeLoadConfig, "aarch64-pc-windows-msvc");
-    if (!Code || !Own || !Pointers || !Chpe || !Config)
-      return std::nullopt;
-    return link("x.dll", "arm64x", {*Code, *Own, *Pointers, *Chpe, *Config});
-  }
-
-  std::string Clang, Linker, Directory;
-};
+using PEHybrid = test::PEHybridFixture;
 
 const Export *exportNamed(const BinaryImage &Image, llvm::StringRef Name) {
   for (const Export &E : Image.Exports)
@@ -309,6 +114,45 @@ TEST_F(PEHybrid, ACallThroughTheAuxiliaryIATIsACallOfTheImport) {
   const auto Names = Image->getImportAddressNames();
   ASSERT_TRUE(Names.count(Mirror));
   EXPECT_EQ(Names.at(Mirror), "ext_twice");
+}
+
+// An ARM64EC image's header is its x64 view's: its exception directory
+// holds the record of its x64 code's function, and the CHPE metadata's
+// ExtraRFETable those of its ARM64EC code. The loader reads the latter,
+// and leaves the x64 function its export enters out.
+TEST_F(PEHybrid, AnARM64ECImagesFunctionRecordsAreItsExtraTable) {
+  const auto Path = mixedImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Export *X64 = exportNamed(*Image, "framed_x64");
+  ASSERT_TRUE(X64);
+  ASSERT_TRUE(rangeAt(*Image, X64->Addr));
+  EXPECT_EQ(rangeAt(*Image, X64->Addr)->Kind, HybridCodeKind::Amd64);
+  EXPECT_FALSE(Image->isCodeAddress(X64->Addr));
+  ASSERT_FALSE(Image->ExceptionMetadata.Functions.empty());
+  for (const ExceptionFunction &F : Image->ExceptionMetadata.Functions) {
+    const HybridCodeRange *Range = rangeAt(*Image, F.CodeRange.Begin);
+    ASSERT_TRUE(Range) << std::hex << F.CodeRange.Begin;
+    EXPECT_NE(Range->Kind, HybridCodeKind::Amd64)
+        << std::hex << F.CodeRange.Begin;
+  }
+}
+
+// ARM64EC code calls through call checkers the system fills, whose slots
+// the CHPE metadata names: the loader records them.
+TEST_F(PEHybrid, TheCallCheckersSlotsAreRecorded) {
+  const auto Path = callingImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  ASSERT_EQ(Image->HybridCallCheckers.size(), 3u);
+  for (const va_t Slot : Image->HybridCallCheckers) {
+    EXPECT_TRUE(Image->hybridCallChecker(Slot));
+    EXPECT_FALSE(Image->isCodeAddress(Slot));
+  }
 }
 
 // A code map that names code for a machine of no known kind is malformed:

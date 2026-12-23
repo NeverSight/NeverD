@@ -25184,13 +25184,23 @@ at its code and named `#` and its name where the native view exports the
 name elsewhere, as ARM64EC names its code. Its ARM64EC code calls imports
 through the auxiliary IAT, whose slots are the imports of the IAT slots they
 mirror (`BinaryImage::hybridImportSlot`); `neverd inspect` lists the code
-map, the thunks and those slots as its Hybrid Code table. ARM64EC code is
-read under the Windows ARM64 convention: an indirect call reads as a call of
-the checker the system fills, then of what it leaves in x11, and an entry
-thunk calls the x9 it is entered with. A code map that names code for a
-machine of no known kind, ranges that overlap, or a thunk led to two places
-is refused, and a hybrid image is not rewritten. Its x64 code, the x64
-view's own entry, and the CHPE images of 32-bit x86 are not read.
+map, the thunks and those slots as its Hybrid Code table. An ARM64EC image's
+function records are the CHPE metadata's ExtraRFETable: its exception
+directory, the x64 view's, holds its x64 code's. ARM64EC code is read under
+the Windows ARM64 convention, which it follows but for variadic calls. It
+calls a function through a pointer by a call checker the system fills
+(`BinaryImage::HybridCallCheckers`, the slots the metadata names, or an
+ARM64EC object's externs by name): the checker gives back in x11 what to
+call for the destination x11 names and keeps the registers that pass
+arguments, so both routes read the checker's call as nothing and the call of
+x11 after it as the destination's (`removeHybridCallCheckerCalls`). An entry
+thunk calls the x9 it is entered with. A variadic call of ARM64EC code
+passes four integer registers, the floating arguments among them, and the
+rest on the stack with x4 pointing at them; NeverD reads it as Windows ARM64
+passes eight. A code map that names code for a machine of no known kind,
+ranges that overlap, or a thunk led to two places is refused, and a hybrid
+image is not rewritten. Its x64 code, the x64 view's own entry, and the
+CHPE images of 32-bit x86 are not read.
 
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each

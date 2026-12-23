@@ -420,6 +420,15 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
       return PlanOr.takeError();
     Externs = std::move(*PlanOr);
     coff_loader::addObjectExterns(Externs, Img.Arch, Img);
+    // An ARM64EC object calls its call checkers through externs of their
+    // names; a linked image's CHPE metadata names their slots instead.
+    if (Obj.getMachine() == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC) {
+      for (const llvm::StringRef Name : coff_loader::HybridCallCheckerNames)
+        if (const auto It = Externs.SymbolSlots.find(Name.str());
+            It != Externs.SymbolSlots.end())
+          Img.HybridCallCheckers.push_back(It->second);
+      llvm::sort(Img.HybridCallCheckers);
+    }
   }
 
   Progress.check();

@@ -2285,6 +2285,20 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
       if (!Op.Inputs[0].isConst() &&
           (Destination = read(Op.Inputs[0])) == NoValue)
         return false;
+      // ARM64EC code calls a checker the system fills, with x11 naming the
+      // destination: it gives back in x11 what to call for it and keeps the
+      // registers that pass arguments. As a call it is nothing; the call of
+      // x11 after it calls the destination.
+      if (Calls && Destination != NoValue && !Registers.CallCheckers.empty()) {
+        const ValueNode &Read =
+            Values.node(jumpTarget(Values, Registers, Destination));
+        if (Read.Kind == ValueKind::Load && Read.Aux == 0 &&
+            Read.Size == Registers.AddressBytes)
+          if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
+              Slot && std::binary_search(Registers.CallCheckers.begin(),
+                                         Registers.CallCheckers.end(), *Slot))
+            break;
+      }
 
       // The address the transfer goes to where that is a constant: a
       // direct call's operand, or what earlier instructions of the block

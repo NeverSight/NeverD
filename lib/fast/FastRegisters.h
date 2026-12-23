@@ -254,6 +254,11 @@ struct RegisterModel {
   /// window where StackWindowBytes is zero.
   uint64_t StackWindowBase = 0;
   unsigned StackWindowBytes = 0;
+  /// The slots ARM64EC code calls its call checkers through, sorted
+  /// (BinaryImage::HybridCallCheckers): a call through one is nothing to
+  /// the route, as the checker gives back in x11 what to call for the
+  /// destination x11 names and keeps the registers that pass arguments.
+  std::vector<va_t> CallCheckers;
   /// The caller keeps room on its stack for the arguments it passes in
   /// registers, and a function with a variable argument list puts them
   /// there: such a function has no save area in a frame of its own.

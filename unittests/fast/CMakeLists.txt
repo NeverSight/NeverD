@@ -5,6 +5,7 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastBytecodeTests.cpp
   FastDecompileTests.cpp
   FastFloatTests.cpp
+  FastHybridTests.cpp
   FastMIPSTests.cpp
   FastPowerPCTests.cpp
   FastRISCVTests.cpp
@@ -15,3 +16,8 @@ add_neverd_unittest(NeverDFastDecompileTests
   FastX86WindowsTests.cpp
   LINK_COMPONENTS Fast
 )
+# The ARM64EC images are built by Clang and lld-link when both are present.
+if(NEVERD_TEST_CLANG_EXECUTABLE)
+  target_compile_definitions(NeverDFastDecompileTests PRIVATE
+    NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+endif()

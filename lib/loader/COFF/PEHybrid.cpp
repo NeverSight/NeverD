@@ -116,6 +116,24 @@ llvm::Error readHybridMetadata(const COFFObjectFile &Obj, BinaryImage &Img,
     Img.HybridRedirections.push_back({*Source, *Destination});
   }
   llvm::sort(Img.HybridRedirections);
+
+  // The slots of the call checkers, which the system fills: the metadata's
+  // words for them hold the checkers' slots, __os_arm64x_check_call,
+  // __os_arm64x_check_icall and __os_arm64x_check_icall_cfg.
+  for (const uint32_t Slot :
+       {uint32_t(Metadata->__os_arm64x_dispatch_call),
+        uint32_t(Metadata->__os_arm64x_dispatch_icall),
+        uint32_t(Metadata->__os_arm64x_dispatch_icall_cfg)}) {
+    if (!Slot)
+      continue;
+    auto Address = addressOf(ImageBase, Slot, "call checker");
+    if (!Address)
+      return Address.takeError();
+    Img.HybridCallCheckers.push_back(*Address);
+  }
+  llvm::sort(Img.HybridCallCheckers);
+  Img.HybridCallCheckers.erase(llvm::unique(Img.HybridCallCheckers),
+                               Img.HybridCallCheckers.end());
   for (size_t K = 1; K < Img.HybridRedirections.size(); ++K)
     if (Img.HybridRedirections[K].first == Img.HybridRedirections[K - 1].first)
       return invalid("its redirection metadata leads the thunk at 0x" +

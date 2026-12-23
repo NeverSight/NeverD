@@ -469,6 +469,11 @@ private:
   /// Runs before buildSsa; no-op when StackProbeSlots is null/empty.  See
   /// setStackProbeSlots.
   void neutralizeStackProbeCalls(MedFunc &Func);
+  /// Removes the calls ARM64EC code makes of its call checkers
+  /// (BinaryImage::HybridCallCheckers), which keep the registers that pass
+  /// arguments and give back in x11 what to call: the call of x11 after one
+  /// is the destination's.  Runs before buildSsa.
+  void removeHybridCallCheckerCalls(MedFunc &Func);
   /// Rewrite each direct call to a runtime routine whose whole contract an
   /// intrinsic models (RuntimeRoutineIntrinsics.def), `bl __aeabi_read_tp`,
   /// into that intrinsic: it takes no argument and clobbers no register but

@@ -396,6 +396,103 @@ void LowToMedConverter::modelArmDivModCalls(MedFunc &Func) {
 // Stack-probe (chkstk) call neutralization
 //===----------------------------------------------------------------------===//
 
+namespace {
+
+/// The pointer slot the call at \p CI of \p Blk loads its destination
+/// from, or the destination itself where the call names a constant.
+std::optional<va_t> calledSlot(const MedBlock &Blk, size_t CI) {
+  const MedOp &Op = Blk.Ops[CI];
+  if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+      Op.NumInputs < 1)
+    return std::nullopt;
+
+  // Within-block backward def of a register/temp var, searching only the
+  // ops BEFORE position \p Before.  Pre-SSA a register Id is shared by
+  // every write (e.g. `adrp x16` then `ldr x16,[x16,#off]` both define
+  // x16), so the search must start above each use site rather than always
+  // above the call — otherwise resolving the load address's base would
+  // re-find the load itself.  Returns {def, its index}.  A GOT-load target
+  // chain lives entirely in its block, so the within-block scope is
+  // sufficient and safe.
+  auto findDefBefore = [&](const MedVar &V,
+                           size_t Before) -> std::pair<const MedOp *, size_t> {
+    if (!V.isConst())
+      for (size_t J = Before; J-- > 0;) {
+        const MedOp &O = Blk.Ops[J];
+        if (O.Output.Size > 0 && O.Output.Kind == V.Kind && O.Output.Id == V.Id)
+          return {&O, J};
+      }
+    return {nullptr, 0};
+  };
+
+  // Resolve a var to a constant address, threading copies/width casts and a
+  // folded `GOT_base + slot_offset` add (mirrors the emitter's constAddr in
+  // isStackProbeCall, but with the position-aware within-block def finder).
+  std::function<bool(const MedVar &, uint64_t &, int, size_t)> constAddr =
+      [&](const MedVar &V, uint64_t &Out, int Depth, size_t Before) -> bool {
+    if (Depth >
+        ::neverd::limits::ir::
+            kLowToMedConverterNeutralizeStackProbeCallsConstAddrDepthLimit)
+      return false;
+    if (V.isConst()) {
+      Out = V.ConstVal;
+      return true;
+    }
+    auto [D, DIdx] = findDefBefore(V, Before);
+    if (!D || D->NumInputs < 1)
+      return false;
+    switch (D->Opcode) {
+    case NdOp::COPY:
+    case NdOp::INT_ZEXT:
+    case NdOp::INT_SEXT:
+      return constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
+    case NdOp::SUBBYTES:
+      return D->NumInputs >= 2 && D->Inputs[1].isConst() &&
+             D->Inputs[1].ConstVal == 0 &&
+             constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
+    case NdOp::INT_ADD: {
+      uint64_t A = 0, B = 0;
+      if (D->NumInputs >= 2 && constAddr(D->Inputs[0], A, Depth + 1, DIdx) &&
+          constAddr(D->Inputs[1], B, Depth + 1, DIdx)) {
+        Out = A + B;
+        return true;
+      }
+      return false;
+    }
+    default:
+      return false;
+    }
+  };
+
+  // The call target is `LOAD <slot>` (possibly threaded through copies); a
+  // direct CALL to the routine's own address has no GOT indirection.
+  uint64_t SlotAddr = 0;
+  auto [D, DIdx] = findDefBefore(Op.Inputs[0], CI);
+  for (int Guard = 0;
+       D &&
+       Guard <=
+           ::neverd::limits::ir::
+               kLowToMedLowToMedConverterNeutralizeStackProbeCallsGuardLimit;
+       ++Guard) {
+    if (D->Opcode == NdOp::COPY && D->NumInputs >= 1) {
+      auto Next = findDefBefore(D->Inputs[0], DIdx);
+      D = Next.first;
+      DIdx = Next.second;
+      continue;
+    }
+    if (D->Opcode == NdOp::LOAD && D->NumInputs >= 1 &&
+        D->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+        constAddr(D->Inputs[0], SlotAddr, 0, DIdx))
+      return static_cast<va_t>(SlotAddr);
+    break;
+  }
+  if (Op.Inputs[0].isConst())
+    return static_cast<va_t>(Op.Inputs[0].ConstVal);
+  return std::nullopt;
+}
+
+} // namespace
+
 void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   if (!StackProbeSlots || StackProbeSlots->empty())
     return;
@@ -403,100 +500,10 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
   for (auto &Blk : Func.Blocks) {
     for (size_t CI = 0; CI < Blk.Ops.size(); ++CI) {
       MedOp &Op = Blk.Ops[CI];
-      if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
-          Op.NumInputs < 1 || Op.Output.Size == 0)
+      if (Op.Output.Size == 0)
         continue;
-
-      // Within-block backward def of a register/temp var, searching only the
-      // ops BEFORE position \p Before.  Pre-SSA a register Id is shared by
-      // every write (e.g. `adrp x16` then `ldr x16,[x16,#off]` both define
-      // x16), so the search must start above each use site rather than always
-      // above the call — otherwise resolving the load address's base would
-      // re-find the load itself.  Returns {def, its index}.  The probe's
-      // GOT-load target chain lives entirely in the prologue (entry) block, so
-      // the within-block scope is sufficient and safe.
-      auto findDefBefore =
-          [&](const MedVar &V,
-              size_t Before) -> std::pair<const MedOp *, size_t> {
-        if (!V.isConst())
-          for (size_t J = Before; J-- > 0;) {
-            const MedOp &O = Blk.Ops[J];
-            if (O.Output.Size > 0 && O.Output.Kind == V.Kind &&
-                O.Output.Id == V.Id)
-              return {&O, J};
-          }
-        return {nullptr, 0};
-      };
-
-      // Resolve a var to a constant address, threading copies/width casts and a
-      // folded `GOT_base + slot_offset` add (mirrors the emitter's constAddr in
-      // isStackProbeCall, but with the position-aware within-block def finder).
-      std::function<bool(const MedVar &, uint64_t &, int, size_t)> constAddr =
-          [&](const MedVar &V, uint64_t &Out, int Depth,
-              size_t Before) -> bool {
-        if (Depth >
-            ::neverd::limits::ir::
-                kLowToMedConverterNeutralizeStackProbeCallsConstAddrDepthLimit)
-          return false;
-        if (V.isConst()) {
-          Out = V.ConstVal;
-          return true;
-        }
-        auto [D, DIdx] = findDefBefore(V, Before);
-        if (!D || D->NumInputs < 1)
-          return false;
-        switch (D->Opcode) {
-        case NdOp::COPY:
-        case NdOp::INT_ZEXT:
-        case NdOp::INT_SEXT:
-          return constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
-        case NdOp::SUBBYTES:
-          return D->NumInputs >= 2 && D->Inputs[1].isConst() &&
-                 D->Inputs[1].ConstVal == 0 &&
-                 constAddr(D->Inputs[0], Out, Depth + 1, DIdx);
-        case NdOp::INT_ADD: {
-          uint64_t A = 0, B = 0;
-          if (D->NumInputs >= 2 &&
-              constAddr(D->Inputs[0], A, Depth + 1, DIdx) &&
-              constAddr(D->Inputs[1], B, Depth + 1, DIdx)) {
-            Out = A + B;
-            return true;
-          }
-          return false;
-        }
-        default:
-          return false;
-        }
-      };
-
-      // The call target is `LOAD <slot>` (possibly threaded through copies); a
-      // direct CALL to the routine's own address has no GOT indirection.
-      uint64_t SlotAddr = 0;
-      bool HaveSlot = false;
-      auto [D, DIdx] = findDefBefore(Op.Inputs[0], CI);
-      for (
-          int Guard = 0;
-          D &&
-          Guard <=
-              ::neverd::limits::ir::
-                  kLowToMedLowToMedConverterNeutralizeStackProbeCallsGuardLimit;
-          ++Guard) {
-        if (D->Opcode == NdOp::COPY && D->NumInputs >= 1) {
-          auto Next = findDefBefore(D->Inputs[0], DIdx);
-          D = Next.first;
-          DIdx = Next.second;
-          continue;
-        }
-        if (D->Opcode == NdOp::LOAD && D->NumInputs >= 1 &&
-            D->MemoryAddressSpace == NdMemoryAddressSpace::Default)
-          HaveSlot = constAddr(D->Inputs[0], SlotAddr, 0, DIdx);
-        break;
-      }
-      if (!HaveSlot && Op.Inputs[0].isConst()) {
-        SlotAddr = Op.Inputs[0].ConstVal;
-        HaveSlot = true;
-      }
-      if (!HaveSlot || !StackProbeSlots->count(static_cast<va_t>(SlotAddr)))
+      const std::optional<va_t> Slot = calledSlot(Blk, CI);
+      if (!Slot || !StackProbeSlots->count(*Slot))
         continue;
 
       // Neutralize: the probe preserves argument registers, so its modeled x0
@@ -510,6 +517,24 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
       Op.PreservesCallerSaved = true;
     }
   }
+}
+
+void LowToMedConverter::removeHybridCallCheckerCalls(MedFunc &Func) {
+  if (!Image || Image->HybridCallCheckers.empty())
+    return;
+  // ARM64EC code calls a checker the system fills with x11 naming the
+  // destination: the checker gives back in x11 the address to call for it,
+  // the destination or the thunk that calls it, and keeps the registers
+  // that pass arguments. As a call it is nothing; the call of x11 after it
+  // calls the destination.
+  for (auto &Blk : Func.Blocks)
+    for (size_t CI = 0; CI < Blk.Ops.size();) {
+      const std::optional<va_t> Slot = calledSlot(Blk, CI);
+      if (Slot && Image->hybridCallChecker(*Slot))
+        Blk.Ops.erase(Blk.Ops.begin() + CI);
+      else
+        ++CI;
+    }
 }
 
 namespace {
@@ -4169,6 +4194,8 @@ MedFunc LowToMedConverter::convertFunction(
     // provided the chkstk slot set (Mach-O only).
     neutralizeStackProbeCalls(Func);
     debugVerifyMedFunc(Func, "neutralizeStackProbeCalls");
+    removeHybridCallCheckerCalls(Func);
+    debugVerifyMedFunc(Func, "removeHybridCallCheckerCalls");
     liftRuntimeRoutineCalls(Func);
     debugVerifyMedFunc(Func, "liftRuntimeRoutineCalls");
     modelArmDivModCalls(Func);

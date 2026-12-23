@@ -338,6 +338,16 @@ struct BinaryImage {
   /// imports: each of its slots with the IAT slot of the same import, which
   /// it mirrors, sorted. The import is the IAT slot's.
   std::vector<std::pair<va_t, va_t>> HybridAuxiliaryImportSlots;
+  /// The slots ARM64EC code calls its call checkers through, which the
+  /// system fills, sorted: a checker gives back in x11 the address to call
+  /// for the destination x11 names and keeps the registers that pass
+  /// arguments, x0-x8, x15 and q0-q7. The CHPE metadata of a linked image
+  /// names them, and an ARM64EC object's externs by their names.
+  std::vector<va_t> HybridCallCheckers;
+  bool hybridCallChecker(va_t Slot) const {
+    return std::binary_search(HybridCallCheckers.begin(),
+                              HybridCallCheckers.end(), Slot);
+  }
   /// The IAT slot a slot of a hybrid image's auxiliary IAT mirrors, or
   /// \p Addr itself.
   va_t hybridImportSlot(va_t Addr) const {
