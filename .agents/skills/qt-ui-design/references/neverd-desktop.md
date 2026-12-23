@@ -428,6 +428,16 @@ judge each change in the real window.
   heights match, the first document opens to the right, and another
   representation reuses that column. Do not reapply the default to
   panes the user moves in the current workspace.
+  Test **Reset desktop** separately. Move both Strings and pseudocode
+  below the listing, leave them open, then repeat with both closed.
+  Reset twice. Click Strings and press F5 from the listing. Reverse
+  that order and try Tab immediately after reset. Send the key to the
+  active window: explicitly focusing the listing hides a missing focus
+  handoff. Check groups and pane geometry, save, restart and repeat. Closing
+  a dock by itself retains a placeholder; resetting a desktop must not.
+  Clear only that window's layout, never the whole process, the saved
+  workspace catalog or the documents. An ordinary close and reopen must
+  still recover a split the user made after reset.
   Give a full-height task inspector a document tab. Split search matches
   below the document only: keep Functions and Output visible, and check
   Jump still lands over the document after a click in the matches.
@@ -1475,6 +1485,11 @@ replacement and deletion with Cancel as the default.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
   preserve the address suffix when the full prefix would crowd out the text.
+- In Colors and General, put the sample above the theme field. While the
+  popup is visible, paint the highlighted row's palette in the sample only.
+  On Escape or an outside click, show the field's value again, which can
+  differ from the application theme. Verify this without relying on a
+  change signal: closing the list may not change the index at all.
 - Caption the listing in Colors and Code font with its accessible name.
   Preserve the Qt font picker's separate writing-system sample and buttons.
   Leave a gap between the font fields and lists. Measure the change in the
@@ -1554,6 +1569,11 @@ replacement and deletion with Cancel as the default.
   the next file. Give the heading more weight than the count. Align the
   startup checkbox with the action icons. Check the empty state too: the
   history icon should look available, not like an inactive command.
+  Give **New** green, **Go** blue and **Previous** the apricot
+  `QuickStartHistory` ink. Use the same clock in the empty list. Check it
+  beside the wheat folder and the rose missing-file status. Keep the
+  shortcuts neutral. Hover fades the row, not the mark, and pressing
+  should not brighten a dark row.
 - Check the Quick Start version against the side pane and the shortcut
   letters against every enabled action state. The keycap has an outline,
   not a fill. Composite the default, hover and pressed colors over the
@@ -1741,6 +1761,16 @@ replacement and deletion with Cancel as the default.
   Check a valid declaration, a typo, a clear, a completion and a function
   without parameters. Retire the previous answer before the typing delay.
   Neither an error nor an empty signature needs a table of old parameters.
+  Distinguish a failed initial read from a typo. For the former, hide
+  the example and Apply, keep the reason selectable, and focus Close.
+  Switch all four palettes with that window open. A diagnostic that kept
+  the previous palette's soft red can disappear on the new surface.
+- In the type picker, start with room to compare the preview and its
+  candidates. Reserve the name and score before the secondary description.
+  Measure the minimum from the list font, not a wide monitor. Drag the
+  full gutter, reopen and check the saved split. Also test a query with
+  no candidates and one without a source. Do not repeat a single failure
+  as both the summary and the empty state.
 
 ### Opening a file and answering load questions
 
@@ -1794,6 +1824,8 @@ replacement and deletion with Cancel as the default.
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,
   including when the user has moved focus away from the initial default.
+  Let the dialog decide which answer is primary. A non-default Yes, No
+  or Close gets the same quiet face as Cancel in ordinary palettes.
 
 ### Resizable forms and translated actions
 
@@ -1941,10 +1973,11 @@ a different hue for each position and a gray row of unrelated commands.
   copy action must not replace the pin. Give long authors and timestamps
   separate space and keep the ID and pin in one compact group.
 - In the workbench, preserve each named command's family across toolbar,
-  menu and tab. Navigation and lists lead. Keep the hue of secondary
-  search, transformation and library marks while tempering chroma in
-  the standard themes. Do not lower opacity to do this. Test the enabled
-  toolbar as well as an empty window with mostly disabled commands.
+  menu and tab. Keep blue views, green edits and warm searches distinct
+  at one-pixel strokes. Repeated rows use quieter colors, not a disabled
+  alpha. Check an idle toolbar first: unavailable SVGs at 45% still
+  have recognizable silhouettes. Compare with enabled commands before
+  adjusting the palette. Never recolor an icon to indicate hover.
 - State is independent: pair status color with a distinct shape or word.
   Selection changes the surface, not the identity of an enabled symbol.
   Keep a visible keyboard cue and the high-contrast foreground rules.
@@ -2167,6 +2200,12 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   state, so `WorkbenchStyle::polish` turns it on. A rule that keeps a fill for
   boxes the style does not paint, such as the field rule's radius for
   read-only editors, must stay.
+- In docks, splitters and Harness sidebars, highlight about 48 logical
+  pixels in the middle, not the whole seam. Keep the entire edge draggable.
+  Test a press at the ends, a reversal and a release outside. Leave row
+  geometry and hit targets still. For Quick Start and the dock or sidebar
+  grip, allow at most 90 ms for a hover fade. Direct manipulation, high
+  contrast and reduced motion should not wait for the fade.
 - Qt passes the splitter, not the handle, as `CE_Splitter`'s widget; a
   default-constructed `QSizeF` is -1 by -1, not empty.
 - A splitter between panes that hold controls needs a gutter. The theme's
@@ -2176,7 +2215,7 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   filled all of it: a band of the fields' own gray that the "All functions"
   box ran into, with the next pane's title flush against it.
   `WorkbenchStyle` draws a handle's hairline along the middle of its room,
-  under a dock separator's bar while the pointer is over it, so a wider
+  under a short, centered grip while the pointer is over it, so a wider
   handle is a gutter: a layout's spacing on either side of the line
   (`kPaneGutter`). Across such a gutter, put what the panes show
   first on one row (the details' title on the inventory's filters' row), so
@@ -2873,6 +2912,26 @@ the workbench.
   the focused field with its mapped window pixel after scrolling
   (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
   form releases its window and can reopen.
+- In the evidence rail, let the form and article share a viewport.
+  Show matching workbench choices when they arrive, without choosing
+  one or stealing keyboard focus. Page through the same record with an
+  unfinished name. Preserve the draft and keep paging within reach.
+  At the largest reading size, measure both translated captions together.
+  If necessary, switch both to named tools and restore their captions
+  when the panel grows. Do not split a word over three tiny lines.
+  If the choices exceed the viewport, bring the first complete path into
+  view. Stack the name field and its action before either becomes too
+  narrow. Resize both ways with a draft; typing must not shift the button.
+- Give research and review the same reference treatment. Compare the
+  visible labels, not just the IDs behind them. Disambiguate equal
+  prefixes with the tail, then the full ID. Check targets with distinct
+  items sharing the same prefix. A long before/after pair reads top to
+  bottom; a short pair can share a row. Resize both ways with a live
+  selection. Keep review actions and permissions independent of width.
+- Honor high contrast and the desktop's reduced motion preference in
+  Qt Quick. Skip the interpolation, not the result: complete a wheel
+  step, preserve trackpad pixels, stop repeating decoration, and keep
+  progress legible without it. Check both keyboard and pointer use.
 - Open model settings at the top with advanced controls expanded and
   limit help folded. Use a disclosure and a quiet rule, not a selected
   button face. Align the two column pairs; wrap translated labels above
@@ -3446,6 +3505,11 @@ dense tool window; a window that holds a conversation takes these instead
   LayoutMirroring.enabled, not an incidental ancestor's mirrored property.
 - Preview the proposed reading colors and font sizes in a single sample
   before saving. Use the same palette as the real view, not approximations.
+  Open the theme list first and keep the size lists above their fields so
+  the sample remains visible. The highlight previews a candidate; the check
+  stays with the draft. Keep the form and menu still as the sample changes.
+  Use the actual sample colors for fixed theme swatches, and distinguish
+  following the workbench from following the desktop by shape.
   Confirm the settings page itself is still legible when previewing its
   opposite. Check large fonts and long translations with the footer visible.
   Size empty tool lists and short forms to their content; let longer forms
