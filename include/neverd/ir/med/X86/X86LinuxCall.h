@@ -214,6 +214,11 @@ bool isX86LinuxBoundVoidHelper(const BinaryImage &Image, const MedOp &Op);
 /// The register widths of a verified void contract own its C declaration.
 TypeRef x86LinuxVoidType(const FixedIntegerCallArguments &Signature);
 
+/// Direct-only x86 Linux source projections can keep the exact operands
+/// in the operation without a separate MedCallInfo.
+void bindX86LinuxDirectLocks(const BinaryImage &Image,
+                             llvm::MutableArrayRef<MedFunc> Functions);
+
 /// Publish proved pointer arguments and void results after final ABI recovery.
 void bindX86LinuxCallContracts(const BinaryImage &Image,
                                llvm::ArrayRef<LowFunc> LowFunctions,

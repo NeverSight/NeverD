@@ -4405,8 +4405,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       NoteAccessAddress(E.Operands[0], E.Type);
       if (auto VA = constAddress(*E.Operands[0])) {
         const uint16_t Size = E.Type ? E.Type->Size : 0;
-        if (!foldReadonlyScalar(*VA, Size))
+        if (E.SourceObservedLoad || !foldReadonlyScalar(*VA, Size))
           noteImageObject(*VA, E.Type, false, true);
+        // A volatile word may share a byte backing with another member.
+        // Retain its alignment (or residue) when the backing moves.
+        if (E.SourceObservedLoad && Size > 1 && llvm::isPowerOf2_32(Size)) {
+          auto &Alignment = GuardedAlignments[*VA];
+          Alignment = std::max(Alignment, Size);
+        }
       }
       if (E.MemoryOrdering != NdMemoryOrdering::None)
         NoteAtomic(*E.Operands[0], E.Type);
