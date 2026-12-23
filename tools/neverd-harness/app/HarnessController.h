@@ -237,6 +237,8 @@ public:
   void cancelRun();
   bool createSideChat();
   QVariantMap previewNextContext(bool side);
+  QVariantMap previewPublicDraft(bool side);
+  bool createPublicDraft(bool side, const QVariantMap &selection);
   QVariantMap previewBranch(const QString &id, bool side);
   QVariantMap previewThread(const QString &id, bool side);
   bool forkThread(const QString &id, bool side, const QString &revision);

@@ -1085,6 +1085,26 @@
 <context>
     <name>ContextMeter</name>
     <message>
+        <source>Quote in a new chat</source>
+        <translation>اقتباس في محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Only selected text goes into an unsent draft. No attachments, reasoning, actions or permissions are copied.</source>
+        <translation>يُضاف النص المحدد فقط إلى مسودة غير مرسلة. لا تُنسخ المرفقات أو الاستدلالات أو الإجراءات أو الأذونات.</translation>
+    </message>
+    <message>
+        <source>No draft created. Reopen the preview when the chat is idle.</source>
+        <translation>لم تُنشأ مسودة. أعد فتح المعاينة عند انتهاء المعالجة في المحادثة.</translation>
+    </message>
+    <message>
+        <source>Draft preview · %1 messages omitted</source>
+        <translation>معاينة المسودة · عدد الرسائل المستبعدة: %1</translation>
+    </message>
+    <message>
+        <source>Create draft</source>
+        <translation>إنشاء مسودة</translation>
+    </message>
+    <message>
         <source>Reply omitted · review the original</source>
         <translation>حُذف الرد من السياق · راجع الأصل</translation>
     </message>
