@@ -555,14 +555,17 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     valid_request_count = (
         len(posts) == len(steps) > 0 and (c.workspace or calculate or len(posts) == 1)
     )
-    if not valid_request_count:
-        # A retry can leave a visible answer but no comparable measurement.
-        # Preserve the attempt before stopping. Never price a partial request
-        # sequence or report its answer as a verified score.
-        live.check(keep_incomplete and len(task.turns) == 1)
+    # The provider may deliver a final answer after an unmetered POST.
+    # Preserve the observed digest and time, not a partial price or strict
+    # credit. Never carry a session with an incomplete ledger into a follow-up.
+    final_read = (c.workspace and (c.effort_budget or {}).get("serialRead") is True
+                  and index + 1 == len(task.turns))
+    missing_receipt = final_read and any(not post["receipt"] for post in posts)
+    if not valid_request_count or missing_receipt:
+        live.check(keep_incomplete and (len(task.turns) == 1 or final_read))
         digest = live.answer_digest(row["text"])
         return dict(
-            case=task.name,
+            case=task.name if not index else f"{task.name}/{index + 1}",
             task=task.name,
             mode=mode,
             cap=cap,
@@ -574,7 +577,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             requestKinds=Counter(p["kind"] for p in posts),
             judgeRequests=len(requests),
             steps=steps,
-            usageIssue="unverified_request_shape",
+            usageIssue="incomplete_answer_receipt" if missing_receipt else "unverified_request_shape",
             elapsedMs=elapsed,
             input=None,
             output=None,
@@ -596,11 +599,9 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         live.check(ratings[0]["kind"] == ("read_judge_response" if semantic else "effort_judge_response"))
         live.check(ratings[0]["usage"] == judge and requests[0]["model"] == c.model)
         if unpriced:
-            # A standalone assessment can fail while its answer succeeds,
-            # also for an implicit file read. Keep the delivery and timing
-            # before the temporary project disappears. Never price it or
-            # carry an incomplete session into a follow-up.
-            live.check(standalone)
+            # An assessment can fail even when the answer succeeds. Keep
+            # its timing only where the temporary session ends here.
+            live.check(standalone or (keep_incomplete and final_read))
         if not unpriced or ratings[0].get("reportedModelHash"):
             live.check(
                 ratings[0].get("reportedModelHash") == posts[0]["reportedModelHash"]
@@ -1545,6 +1546,45 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False):
     extract(rank, "From the ledger. cost for milk is 9. salt.", "3|salt",
             "conflict", correction="oil")
     extract(rank, "From the ledger. cost for milk is 8. salt.", "3|salt")
+
+    # A failed or unmetered POST can precede a successful answer on the
+    # last follow-up. Retain the visible result, never a strict pass or a
+    # partial price. A session with missing usage cannot be reused.
+    follow = Task("lastreceipt", (lookup, total))
+    for position in (0, 1):
+        server.requests, server.times = [], []
+        server.plan = []
+        for i, turn in enumerate(follow.turns):
+            server.plan.append(mock_call(f"read{i}", "read_project_file", path=turn.reads[0][0]))
+            reply = replay.protocol_reply("responses", turn.answer)
+            if i == position:
+                reply = dict(status="completed", output=[replay.response_item(turn.answer)])
+            server.plan.append(reply)
+        try:
+            first, last = trial(cli, model, follow, "auto", server, policy=policy, keep_incomplete=True)
+        except ValueError:
+            live.check(position == 0 and len(server.requests) == 2)
+        else:
+            live.check(position == 1 and first["correct"] and len(server.requests) == 4)
+            live.check(last["case"] == "lastreceipt/2" and last["answerCorrect"])
+            live.check(last["usageIssue"] == "incomplete_answer_receipt")
+            live.check(last["input"] is last["output"] is last["correct"] is None)
+            live.check(last["elapsedMs"] > 0 and last["requests"] == 2)
+
+    server.requests, server.times = [], []
+    server.plan = [
+        mock_call("prior", "read_project_file", path=lookup.reads[0][0]),
+        replay.protocol_reply("responses", lookup.answer),
+        mock_call("current", "read_project_file", path=total.reads[0][0]),
+        replay.protocol_reply("responses", "I used the filter. 61."),
+        dict(status="completed", output=[replay.response_item("2|61")]),
+    ]
+    first, last = trial(cli, model, follow, "auto", server,
+                        policy=dict(policy, readCandidate=True), keep_incomplete=True)
+    live.check(first["correct"] and len(server.requests) == 5)
+    live.check(last["usageIssue"] == "judge_receipt_estimated_or_incomplete")
+    live.check(last["extraction"] == "invalid" and "recheckVerdict" not in last)
+    live.check(last["correct"] is last["input"] is last["output"] is None)
 
 
 def check_read_conclusions(cli, model, server, route, *, discourse=False):
@@ -3803,8 +3843,8 @@ def main():
                     route=endpoint,
                 )
                 problem = STOP_REASONS.get(row.get("usageIssue"))
-                if (cross in ("calibrate", "fallback") or read_study) and (
-                    row.get("usageIssue") == "unverified_request_shape"
+                if (cross in ("calibrate", "fallback") or read_study) and row.get("usageIssue") in (
+                    "unverified_request_shape", "incomplete_answer_receipt"
                 ):
                     # The reply finished; its receipt cannot price a pair.
                     # Keep this attempt and move to the next isolated task.
