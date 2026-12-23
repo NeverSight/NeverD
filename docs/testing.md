@@ -17165,6 +17165,13 @@ multiplication, a shift by 64 and conversion back to `uint64_t`. It keeps
 the whole expression in the C that runs. This exception applies to that
 cast only, not to another wide operation in the same function.
 
+A 128-bit memory transfer does not imply a 16-byte-aligned address.
+The rewrite lowers signed and unsigned 128-bit dereferences, including
+frame slots, with byte alignment. This does not relax an explicit
+`__neverd_require_aligned` check or change the type of a wide arithmetic
+intermediate. The opt-in tests check Clang IR as well as machine results:
+an emulator may accept a misaligned access that the instruction forbids.
+
 For the Harness orchestration itself, run `ctest --test-dir build-harness
 -C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
 --no-tests=error --output-on-failure`. The series test runs the

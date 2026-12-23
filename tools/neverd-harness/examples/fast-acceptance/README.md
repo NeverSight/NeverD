@@ -290,7 +290,10 @@ The opt-in integration tests need no model. Use Clang with
 Clang 22); set `CC` if it is not the default `clang`. They compare raw
 argument bits, leading-zero counts, signed-zero square roots and the
 different results of a multiply followed by an add versus an explicit
-fused operation. They also cover compile-green return-value and
+fused operation. An x86-64 round trip copies 16 bytes at all 16 source
+and destination alignments. A separate IR check rejects an unjustified
+alignment even if the emulator executes the resulting load or store.
+The tests also cover compile-green return-value and
 write-address faults, missing returns, nontermination, wrong ABI and
 rejection of a pointer-name guess. A scripted loopback
 protocol fixture exercises a second machine rejection and the same

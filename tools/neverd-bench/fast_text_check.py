@@ -779,6 +779,14 @@ def high_product(body, start):
     return m is not None
 
 
+def storage_type(kind, dereference):
+    # A 16-byte transfer need not be aligned (e.g. MOVUPS). Keep
+    # explicit machine alignment checks separate from C type alignment.
+    if dereference and kind in ("uint128_t", "int128_t"):
+        return "mem_" + kind
+    return kind
+
+
 def transform(f, names, imports, machine, import_slots, takes,
               registers=None):
     """The function as C, with f.facts and f.called filled in."""
@@ -914,7 +922,9 @@ def transform(f, names, imports, machine, import_slots, takes,
             if not (machine.bits == 64 and tok == "uint128_t" and
                     high_product(body, m.start())):
                 facts["wide"] += 1
-            pieces.append(tok)
+            access = (body[max(0, m.start() - 2):m.start()] == "*(" and
+                      body.startswith(" *)", m.end()))
+            pieces.append(storage_type(tok, access))
             continue
         if tok in slots:
             if not tok.startswith("local_") and tok not in passed:
@@ -1129,7 +1139,8 @@ def transform(f, names, imports, machine, import_slots, takes,
         if kind == "uint8_t[]":
             head.append("#define %s ((uint8_t *)(%s))" % (name, where))
         else:
-            head.append("#define %s (*(%s *)(%s))" % (name, kind, where))
+            head.append("#define %s (*(%s *)(%s))" %
+                        (name, storage_type(kind, True), where))
     if slots or machine.stack:
         # The frame, with the stack pointer the function starts with as far
         # off the stack's alignment as a call of the machine leaves it; the
@@ -1153,6 +1164,8 @@ PRELUDE = r"""
 typedef @WORD@ word_t;
 typedef unsigned __int128 uint128_t;
 typedef __int128 int128_t;
+typedef uint128_t mem_uint128_t __attribute__((aligned(1), may_alias));
+typedef int128_t mem_int128_t __attribute__((aligned(1), may_alias));
 /* Widths C has no type for: enough to compile; such functions are not run. */
 typedef unsigned __int128 uint24_t, uint40_t, uint48_t, uint56_t, uint72_t,
     uint80_t, uint88_t, uint96_t, uint104_t, uint112_t, uint120_t, uint136_t,

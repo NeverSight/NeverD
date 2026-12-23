@@ -22,6 +22,7 @@ import contract
 import checker
 import machine
 import probes
+import runner
 import scalars
 
 
@@ -463,6 +464,88 @@ class FastAcceptance(unittest.TestCase):
                 entries[name], [scalars.bits(arg)], bytes(machine.PAGE)
             )
             self.assertEqual(got, expected, name)
+
+    def test_wide_memory_does_not_imply_alignment(self):
+        # A Fast 128-bit transfer can come from MOVUPS. Some execution
+        # engines accept an unaligned MOVAPS too, so check the C lowering.
+        fast = prepare.fast
+        for kind in ("uint128_t", "int128_t"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as tmp:
+                f = fast.Function(
+                    1,
+                    "copy",
+                    "uint64_t rdi, uint64_t rsi",
+                    [
+                        f"    {kind} local_30;",
+                        f"    local_30 = *({kind} *)rsi;",
+                        f"    *({kind} *)rdi = local_30;",
+                        "    return rdi;",
+                    ],
+                )
+                text = fast.transform(f, {}, set(), fast.X86_64, {}, set())
+                self.assertTrue(f.facts["wide"])
+                _, errors = fast.compile_check(
+                    self.tools["cc"], [f], [text], tmp, fast.X86_64
+                )
+                self.assertEqual(errors, {})
+                ir = machine.command(
+                    [
+                        self.tools["cc"],
+                        *machine.flags("x86_64"),
+                        "-O0",
+                        "-S",
+                        "-emit-llvm",
+                        "all.c",
+                        "-o",
+                        "-",
+                    ],
+                    tmp,
+                )
+                for op in ("load", "store"):
+                    lines = [s for s in ir.splitlines() if op + " i128" in s]
+                    self.assertEqual(len(lines), 2)
+                    for line in lines:
+                        self.assertRegex(line, r"\balign 1\b")
+
+        # An explicit machine alignment check remains a separate operation.
+        guarded = fast.Function(
+            2,
+            "aligned",
+            "uint64_t rdi",
+            ["    __neverd_require_aligned(rdi, 16);", "    *(uint128_t *)rdi = 0;"],
+        )
+        converted = fast.transform(guarded, {}, set(), fast.X86_64, {}, set())
+        self.assertIn("__neverd_require_aligned(rdi, 16);", converted)
+
+    def test_unaligned_transfer_round_trip(self):
+        arch = "x86_64"
+        source = (
+            "unsigned long transfer(unsigned char *dst, const unsigned char *src) {"
+            " __builtin_memcpy(dst, src, 16); return (unsigned long)dst; }"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            image = machine.build(self.tools, source, root, arch, "transfer", "O2")
+            original = machine.Fixture(image, arch)
+            (entry,) = original.functions
+            listing = root / "transfer.c"
+            machine.command(
+                [self.tools["nd"], "fast-decompile", image, "-o", listing], root
+            )
+            status, audit, c = runner.convert(
+                self.tools["cc"], image, listing.read_text()
+            )
+            self.assertEqual(status, 0, audit)
+            program = c + machine.adapter([entry], original.abi)
+            built = machine.build(self.tools, program, root, arch, "nd_entry", "O2")
+            compiled = machine.Fixture(built, arch)
+        (pc,) = (p for p, name in compiled.functions.items() if name == "nd_entry")
+        data = bytes(range(256)) * (machine.PAGE // 256)
+        for offset in range(16):
+            dst, src = machine.DATA + 128 + offset, machine.DATA + 15 - offset
+            result = original.run(entry, [dst, src], data)
+            self.assertEqual(result[0], dst)
+            self.assertEqual(compiled.run(pc, [entry, dst, src], data), result)
 
     def test_wide_product_is_a_local_intermediate(self):
         # A high product in naturalLiteralRadix uses unsigned __int128 in C.
