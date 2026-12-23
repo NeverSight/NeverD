@@ -649,7 +649,10 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(session.loaded() && session.canUndo(), 30000);
     QCOMPARE(session.history()["cursor"].toInt(), 1);
     QVERIFY(click(panel, "reviewInGui"));
-    QTRY_VERIFY_WITH_TIMEOUT(approval(), 20000);
+    // Reopening can still be syncing project files after history is ready.
+    // Session::publishReview refuses a write while a command is pending.
+    QTRY_VERIFY_WITH_TIMEOUT(approval() && !session.queries().hasCommands(),
+                             20000);
     approval()->button(QMessageBox::Yes)->click();
     QTRY_COMPARE_WITH_TIMEOUT(change()["status"].toString(), "undone", 30000);
     QCOMPARE(change()["undoReceipt"].toMap()["name"].toString(),
