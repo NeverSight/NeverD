@@ -19604,8 +19604,10 @@ and the record returned by a call. Check every reaching type, including
 a default implementation chosen by a conditional move. LLVMC preserves
 the original image backing for an integer join used both to install a
 table and dispatch through it. A numeric store alone is not sufficient.
-Even small pushed flags remain scalar when a zero-based per-CPU
-template covers their values. Explicit relocations still take precedence.
+An untagged immediate in a pushed word or a register copy remains
+numeric when its bits fall in a zero-based per-CPU template. Carry this
+fact through joins. A relocation of the same value elsewhere is not a
+relocation of this operand; an explicit one here still takes precedence.
 A scheduled CR or DR read does not overwrite a pushed argument.
 When a loop branches to the entry address, both C routes capture the
 register live-ins from the one-time preheader, not from the backedge.

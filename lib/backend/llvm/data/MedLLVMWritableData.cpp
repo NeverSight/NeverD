@@ -17,6 +17,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/object/SectionNames.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-global-data"
@@ -92,7 +93,10 @@ MedLLVMEmitter::writableDataSegOf(const MedVar &AddrVar,
     // (the base is definitionally a pointer there, and an i386 PIC GOTOFF base
     // folds to a VA that never appears as a literal the reloc set or
     // constUsedAsPointer can confirm).
-    if (RequireRelocBase && !Img->WritableRelocDataAddrs.count(C))
+    // A value join cannot acquire a writable base from a per-CPU offset.
+    // Exact owners and address operands do not use this inference.
+    if (RequireRelocBase && (!Img->WritableRelocDataAddrs.count(C) ||
+                             isLinkedPerCpuOffset(*Img, C)))
       return nullptr;
     return S;
   };

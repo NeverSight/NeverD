@@ -36,6 +36,7 @@
 #include "neverd/ir/med/X86/X87ControlWord.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ELF/MIPSGPAnchor.h"
+#include "neverd/loader/ELF/PerCpuTemplate.h"
 #include "neverd/support/Diagnostic.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -246,6 +247,10 @@ bool MedLLVMEmitter::getVarHasDirectDataSymbolizationIntent(
   // the shared predicate describes the value that is actually emitted.
   const Segment *Seg = Img->getSegmentFor(Val);
   if ((!Seg || !Seg->isReadable()) && !LoaderProven)
+    return false;
+  // A value match in a zero-based per-CPU template is not a flat address.
+  // Explicit relocations are handled before this value-only classifier.
+  if (Seg && !Seg->VA && isLinkedPerCpuOffset(*Img, Val))
     return false;
   bool Collidable = Seg && (Seg->isExecutable() || isMutableDataSeg(Seg));
   return !Collidable || constUsedAsPointer(Val);

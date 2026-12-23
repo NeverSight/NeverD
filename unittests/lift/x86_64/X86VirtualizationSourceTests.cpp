@@ -17082,6 +17082,38 @@ TEST(X86LinuxKernelSource, ZeroBasedPerCpuOffsetsDoNotNameFlatFields) {
   });
 }
 
+TEST(X86LinuxKernelSource, PerCpuRelocationDoesNotRebaseAnIntegerJoin) {
+  // One mask coincides with a relocation elsewhere in the image. Neither
+  // immediate at this join carries an address relocation of its own.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x85, 0xff, 0x74, 7, 0xb8, 0, 0x24, 0,    0, 0xeb,
+                  5,    0xb8, 0,    2, 0,    0, 0x48, 0x89, 6, 0xc3});
+  I.Base = I.Entry = I.Segments.front().VA = I.Symbols.front().Addr = 0x8000;
+  I.LoadsAtLinkAddress = true;
+  Segment Area;
+  Area.VA = 0;
+  Area.Size = Area.FileSz = 0x3000;
+  Area.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Area.Data.resize(Area.Size);
+  Section Template;
+  Template.Name = ".data..percpu";
+  Template.VA = Area.VA;
+  Template.Size = Template.FileSz = Area.Size;
+  Template.Flags = Area.Flags;
+  I.Segments.insert(I.Segments.begin(), std::move(Area));
+  I.Sections.push_back(Template);
+  I.WritableRelocDataAddrs.insert(0x2400);
+  I.RelocDataAddrs.insert(0x2400);
+  checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+    const auto Body = C.rsplit("virtualization_test(").second;
+    ASSERT_FALSE(Body.empty()) << C.str();
+    EXPECT_FALSE(Body.contains("unk_0")) << C.str();
+    EXPECT_TRUE(Body.contains("0x2400") || Body.contains("9216")) << C.str();
+    EXPECT_TRUE(Body.contains("0x200") || Body.contains("512")) << C.str();
+    EXPECT_FALSE(Body.contains("__builtin_trap")) << C.str();
+  });
+}
+
 TEST(X86LinuxKernelSource, HighDataDoesNotShareAnArrayWithPerCpuStorage) {
   constexpr va_t Data = 0xffffffff94200000;
   auto I = image(Arch::X64, BinaryFormat::ELF,
