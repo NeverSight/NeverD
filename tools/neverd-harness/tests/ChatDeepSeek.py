@@ -742,10 +742,11 @@ def crossed(cli, model, service, cap, server, judge):
         )
 
 
-def run(args, model, server=None, output=None):
-    cli = args.cli.resolve()
-    if server:
-        replay.args, replay.server, replay.passed = args, server, set()
+SHARDS = ("context", *replay.PROTOCOLS, "deadlines", "providers")
+
+
+def replay_shard(name, cli, model, server):
+    if name == "context":
         checks.resources()
         checks.history()
         checks.native(cli, server)
@@ -755,14 +756,27 @@ def run(args, model, server=None, output=None):
         reduction()
         projected_followups()
         tight_checkpoints()
-        for protocol in replay.PROTOCOLS:
-            for cap in (128, 512):
-                for mode in QUEUE_JOINS:
-                    queued_join(protocol, cap, mode)
-                for mode in SPACING_CASES:
-                    queued_spacing(protocol, cap, mode)
+    elif name == "deadlines":
         deadlines()
+    elif name == "providers":
         panels(cli, model, server)
+    else:
+        assert name in replay.PROTOCOLS
+        for cap in (128, 512):
+            for mode in QUEUE_JOINS:
+                queued_join(name, cap, mode)
+            for mode in SPACING_CASES:
+                queued_spacing(name, cap, mode)
+
+
+def run(args, model, server=None, output=None):
+    cli = args.cli.resolve()
+    if server:
+        replay.args, replay.server, replay.passed = args, server, set()
+        for name in (args.shard,) if args.shard else SHARDS:
+            replay_shard(name, cli, model, server)
+        if args.shard not in (None, "providers"):
+            return 0
         assert live.effort_bands("deepseek", ["medium", "xhigh", "high"]) == ["high"]
         assert live.effort_bands("morph", ["medium", "xhigh", "high"]) == [
             "high",
@@ -802,4 +816,4 @@ def run(args, model, server=None, output=None):
 
 
 if __name__ == "__main__":
-    sys.exit(studies.main(run, __doc__))
+    sys.exit(studies.main(run, __doc__, shards=SHARDS))
