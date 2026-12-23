@@ -395,6 +395,21 @@ struct RegisterModel {
     uint8_t Environment;
   };
   llvm::SmallVector<EntryConstant, 1> EntryConstants;
+  /// Bytes of cells that the convention fixes where every function starts:
+  /// the AVR's r1, the high byte of the pair that also holds r0, is zero.
+  struct EntryByte {
+    uint32_t Cell;
+    uint8_t Within;
+    uint8_t Bits;
+  };
+  llvm::SmallVector<EntryByte, 1> EntryBytes;
+  /// Lifts again as one operation the instructions of a block of \p Graph
+  /// that are one operation on the machine's register pairs, as the AVR's
+  /// byte instructions are: called with each round's graph before the
+  /// function is evaluated. False, with \p Why, where a jump a later round
+  /// found enters a run fused before.
+  bool (*FuseRuns)(ExploredFunction &Function, const FunctionGraph &Graph,
+                   const BinaryImage &Image, std::string &Why) = nullptr;
   /// Where 32-bit SEH's runtime puts the frame pointer it enters an
   /// __except body with: these bytes above the registration record the
   /// function put in fs:[0]. Zero where the platform has no such runtime.
@@ -617,6 +632,7 @@ unsigned armInstructionFollowers(InstructionMode Mode, const uint8_t *Bytes,
 RegisterModel riscvRegisterModel(const BinaryImage &Image);
 RegisterModel sparcRegisterModel(const BinaryImage &Image);
 RegisterModel xtensaRegisterModel(const BinaryImage &Image);
+RegisterModel avrRegisterModel(const BinaryImage &Image);
 bool matchX86JumpTable(const ValueGraph &Values, unsigned AddressBytes,
                        Value Destination, JumpTableShape &Shape);
 bool matchAArch64JumpTable(const ValueGraph &Values, unsigned AddressBytes,

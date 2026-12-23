@@ -202,6 +202,12 @@ public:
     return llvm::MutableArrayRef<WalkOp>(Chunks[Insn.Chunk].Ops)
         .slice(Insn.First, Insn.Count);
   }
+  /// Puts \p Ops in place of the operations of \p Run, instructions whose
+  /// operations lie one after another in one chunk: the first holds them
+  /// and the others none. False, changing nothing, where theirs do not lie
+  /// so or \p Ops would not fit where they were.
+  bool fuse(llvm::MutableArrayRef<ExploredInstruction> Run,
+            llvm::ArrayRef<LowOp> Ops);
   /// A later instruction can change where a guarded part leads.
   void replaceLast(const ExploredInstruction &Insn, const LowOp &Op) {
     edit(Insn).back() = WalkOp(Op, extraInputs(Op));
@@ -258,6 +264,13 @@ struct ExploredFunction {
   std::vector<uint32_t> Starts;
   /// Their operations, in the order the walk lifted them.
   WalkOperations Ops;
+  /// The runs of instructions a model fused into their first one
+  /// (RegisterModel::FuseRuns): its address and how many instructions.
+  struct FusedRun {
+    va_t Head;
+    uint8_t Taken;
+  };
+  std::vector<FusedRun> FusedRuns;
   /// Only populated for a partial listing. A skipped scalar invalidates
   /// whole cells by register-file offset. A path end has no successor.
   struct Gap {
@@ -358,6 +371,7 @@ struct ExploredFunction {
     Instructions.clear();
     Starts.clear();
     Ops.clear();
+    FusedRuns.clear();
   }
 
   void clear() {

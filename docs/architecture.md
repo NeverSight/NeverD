@@ -17129,8 +17129,8 @@ state transport.
 
 `neverd fast-decompile` and `neverd_fast_decompile` write pseudocode of a
 linked ELF, PE or Mach-O image for x86, x86-64, ARM (including Thumb) and
-AArch64. They also read linked MIPS, PowerPC, RISC-V, SPARC and Xtensa ELF
-images. Mapped
+AArch64. They also read linked MIPS, PowerPC, RISC-V, SPARC, Xtensa and AVR
+ELF images. Mapped
 raw x86 and ARM code uses the platform identified or selected at load time.
 For a relocatable object, the loader supplies the mapped sections and
 relocation evidence. An unresolved instruction operand affects its own
@@ -17160,7 +17160,7 @@ it answers as the ordinary scan of every relocation does:
 | Explore | `FastExplore` | The walk from each entry over direct transfers, with the default decoder and lifters. |
 | Blocks | `FastGraph` | Basic blocks, reverse post-order and dominators. |
 | Values | `FastValue` | One graph of immutable values per function. An operation keeps its LowIR opcode; constants fold through the shared evaluator. |
-| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
+| Evaluate | `FastEvaluate`, `FastRegisters`, `FastImageBytes`, and for each architecture its register model and, on x86, AArch64, MIPS and RISC-V, its reader of intrinsics: `FastX86Registers`, `FastX86Intrinsics` and `FastX87`, `FastAArch64Registers` and `FastAArch64Intrinsics`, `FastARMRegisters`, `FastMIPSRegisters` and `FastMIPSIntrinsics`, `FastPowerPCRegisters`, `FastRISCVRegisters` and `FastRISCVIntrinsics`, `FastSPARCRegisters`, `FastXtensaRegisters`, `FastAVRRegisters` | Each block read once into values, statements and the registers it leaves changed. An operation whose result nothing can see is not read: a flag that every path on from it writes again before reading it, where a computed jump or an edge that closes a loop may lead to a read of any flag and a way out of the function to a read of those calls keep, and a temporary only such flags read; `FastDecompileStats::Evaluated` counts the operations read in the functions kept. |
 | Computed jumps | `FastJumps`, and for each architecture its `FastX86JumpTables`, `FastAArch64JumpTables`, `FastARMJumpTables`, `FastMIPSJumpTables`, `FastPowerPCJumpTables` or `FastRISCVJumpTables`, and `FastSPARCRegisters` for SPARC | Jump tables and jumps to other functions. |
 | Flow | `FastFlow` | Register liveness, what is written before a block, and what each call passes. |
 | Structure | `FastStructure` | Loops and where each block is written. |
@@ -25362,7 +25362,10 @@ moved by a constant into the stack pointer moved alike
 (`MedAVRDataAddress.cpp`), which gives a frame reached through `Y` to the
 stack analysis, and folds a chain of narrow additions, subtractions,
 comparisons or shifts over the halves of wide values into the wide
-operation (`MedCarryChains.cpp`). Both run before ABI recovery reads the
+operation (`MedCarryChains.cpp`). The fast route fuses the same runs with
+each round's graph (`RegisterModel::FuseRuns`), in place where the run's
+operations lie side by side, and leaves out a function a later round finds
+a jump into a fused run in. Both run before ABI recovery reads the
 frame. Stack arguments start past the return address, two bytes on most
 cores and three on those with a 22-bit program counter, whose calls push
 three. See the [AVR guide](avr.md).

@@ -2,9 +2,9 @@
 
 NeverD reads linked little-endian AVR ELF executables (`EM_AVR`), as
 avr-gcc and Clang build them for 8-bit AVR microcontrollers. The support is
-experimental: the integer instruction set lifts to LowIR, and the default
-pipeline writes C and LLVM IR. The fast route and native rewriting are not
-available.
+experimental: the integer instruction set lifts to LowIR, the default
+pipeline writes C and LLVM IR, and `neverd fast-decompile` reads it too.
+Native rewriting is not available.
 
 ## Profile
 
@@ -75,6 +75,15 @@ arguments and returns nothing.
 forms the manual leaves undefined, which load or store a byte of the
 pointer they step, are refused.
 
+## Routes
+
+Both routes read a register pair's byte instructions as one 16-bit
+operation where nothing enters between them, from the same lifting
+(`avr::liftRun`): the default route once the CFG builder's blocks are final,
+the fast route with each round's graph, where a jump a later round finds
+into such a pair leaves the function out and says why. The fast route takes
+r1 as zero where a function starts and reads the pairs as two-byte cells.
+
 ## Limits
 
 - A 32-bit result is read as one where a caller reads its low pair
@@ -96,10 +105,14 @@ pointer they step, are refused.
 
 `AVRTests.cpp`, in `NeverDELFIntegerTargetTests`, checks the decoder
 against LLVM's names for the instruction words on each core, the skips,
-the loader's cores and refusals, the pair operations and the stack frame,
-and writes functions of linked AVR executables as C.
+the loader's cores and refusals, each instruction's flags against the
+manual's equations, the pair operations against their instructions lifted
+alone, the stack frame, stack arguments, 32-bit results and interrupt
+handlers, and writes functions of linked AVR executables as C.
+`FastAVRTests.cpp`, in `NeverDFastDecompileTests`, covers the fast route:
+a pair's addition, a comparison against r1 and a pair's loads.
 
 ```sh
-python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests --parallel 4
-ctest --test-dir build-release -R '^AVR' --output-on-failure
+python3 scripts/build.py build-release --target NeverDELFIntegerTargetTests NeverDFastDecompileTests --parallel 4
+ctest --test-dir build-release -R '^(AVR|FastAVR)' --output-on-failure
 ```

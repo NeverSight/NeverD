@@ -454,6 +454,15 @@ Value ValueGraph::piece(Value Old, Value New, unsigned Offset) {
   // A later write of the same bytes replaces the earlier one.
   if (O.Kind == ValueKind::Piece && O.C == Offset && Nodes[O.B].Size == Width)
     Old = O.A;
+  // Two writes that together cover the value, as a register pair's two
+  // bytes written in turn, leave nothing of what it held.
+  if (O.Kind == ValueKind::Piece && Nodes[O.B].Size + Width == O.Size) {
+    const Value Earlier = O.B;
+    if (O.C == 0 && Offset == Nodes[Earlier].Size)
+      return joined(New, Earlier);
+    if (Offset == 0 && O.C == Width)
+      return joined(Earlier, New);
+  }
   if (isConstant(Old) && isConstant(New) && O.Size <= 8 &&
       O.Aux == NotAddress && Nodes[New].Aux == NotAddress) {
     const uint64_t Mask = maskOf(Width) << (Offset * 8);

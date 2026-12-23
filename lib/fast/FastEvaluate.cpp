@@ -2619,6 +2619,15 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
             *Address || !Registers.EntryRegisterAddress ? ValueGraph::IsAddress
                                                         : 0);
     }
+    // Bytes the convention fixes where every function starts, as the AVR's
+    // zero register: the rest of the cell is what the function was given.
+    if (Graph->preds(B).empty())
+      for (const RegisterModel::EntryByte &Fixed : Registers.EntryBytes) {
+        const unsigned Width = Registers.cellBytes(Fixed.Cell);
+        EntryFacts[Fixed.Cell] =
+            Values.piece(Values.entry(Fixed.Cell, Id, Width),
+                         Values.constant(Fixed.Bits, 1), Fixed.Within);
+      }
     // A cell the model takes as a constant where the function starts, as
     // C's floating environment has it, in a function that leaves that
     // alone: it holds it until an instruction writes it.
