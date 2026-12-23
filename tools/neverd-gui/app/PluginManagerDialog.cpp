@@ -112,7 +112,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Retry = new QPushButton(icon(QStringLiteral("refresh")),
                           tr("Retry activation"), Commands);
   Retry->setObjectName(QStringLiteral("pluginManagerRetry"));
-  Uninstall = new QPushButton(icon(QStringLiteral("function_delete")),
+  Uninstall = new QPushButton(icon(QStringLiteral("list_remove")),
                               tr("Uninstall"), Commands);
   Uninstall->setObjectName(QStringLiteral("pluginManagerUninstall"));
   Uninstall->setToolTip(tr("Remove the saved registration. Plugin files and "
@@ -157,7 +157,7 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   Header->setSectionResizeMode(0, QHeaderView::Stretch);
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Header->setSectionResizeMode(Column, QHeaderView::ResizeToContents);
-  Empty = emptyStateLabel(*Plugins, {}, icon(QStringLiteral("extensions")));
+  Empty = emptyStateLabel(*Plugins, {});
   Details = new QPlainTextEdit(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));
@@ -257,6 +257,11 @@ void PluginManagerDialog::refresh() {
     Item->setToolTip(0,
                      Installation.Id + QLatin1Char('\n') + Installation.Path);
   }
+  // Filtering to zero must not move the field while the user types.
+  const bool HasPlugins = Plugins->topLevelItemCount() != 0;
+  for (auto *Button : {Toggle, Retry, Uninstall, Location})
+    Button->setVisible(HasPlugins);
+  Plugins->setHeaderHidden(!HasPlugins);
   filterPlugins();
   selectPlugin();
 }

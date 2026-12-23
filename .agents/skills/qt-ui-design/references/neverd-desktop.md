@@ -1646,9 +1646,13 @@ replacement and deletion with Cancel as the default.
   correct side in the evidence table.
 - In Plugin manager, the selected item must be visible. With zero results
   forget the current item and hide its details, but remember the stable ID
-  for restoration. Disable item actions, not Import. Test filtering to zero,
-  refreshing the catalog and clearing the filter. Distinguish an empty
-  installation from a search that found nothing. Give spare column width
+  for restoration. When nothing is installed, omit the item commands,
+  column headings and repeated title glyph. Leave Import and the filter
+  available. When a filter finds nothing, keep the headings and disable
+  the item commands in place so the field stays put. Removing a saved
+  registration uses the list-minus glyph, not a trash can: it leaves the
+  files alone. Test installing the first plugin, filtering to zero,
+  refreshing the catalog and clearing the filter. Give spare column width
   to the plugin name. In the details, keep saved intent and the current
   activation side by side, then any diagnostic, before a long path or
   registration counts. Keep paths selectable as plain text. Use
@@ -2809,6 +2813,14 @@ the workbench.
   question and an empty selection. Clicking must not move the next
   target. Give both scroll areas a mirrored gutter and test the bottom
   action at reduced height. Opening the preview never creates a draft.
+- In **Tool Center**, use the workbench extension drawing for process
+  plugins and the sliders for MCP servers, both in the form heading and
+  the list. Keep the source type separate from the ID; truncate only
+  the middle of a long ID and reveal it on hover. Use text alone for
+  the empty list. Give neighboring Browse buttons file and list marks,
+  with the target label in each accessible name. Check that they open
+  the correct pickers without adding a source. Check both contrast
+  themes, translated text and the list clip at fractional scale.
 - In backup forms, size action groups against the available page or
   footer, not the grid's collapsed width. Check wide → narrow → wide with
   translated labels. Keep Back at the trailing edge. Give a short confirmation

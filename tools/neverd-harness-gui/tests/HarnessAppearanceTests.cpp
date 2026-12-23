@@ -10498,6 +10498,14 @@ ApplicationWindow {
     QTRY_VERIFY(visibleItem(window->contentItem(), "externalClients"));
     const auto emptyHeight = dialog->property("height").toReal();
     QVERIFY(emptyHeight > 0);
+    click("addProcessPlugin");
+    auto *manifest = visibleItem(window->contentItem(), "browseTool");
+    auto *catalog = visibleItem(window->contentItem(), "browseCatalog");
+    QVERIFY(manifest && catalog);
+    QVERIFY(manifest->property("glyph") != catalog->property("glyph"));
+    QVERIFY(manifest->property("hint") != catalog->property("hint"));
+    QCOMPARE(manifest->property("glyphSize"), catalog->property("glyphSize"));
+    click("toolCenterBack");
     click("externalClients");
     QTRY_VERIFY(dialog->property("height").toReal() > emptyHeight);
     const auto config = directory.filePath("codex/config.toml");

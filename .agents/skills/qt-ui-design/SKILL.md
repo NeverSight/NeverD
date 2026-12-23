@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.113"
+  version: "1.114"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish folder actions from captions. Check the path field both closed and expanded, and compare places in both desktop pickers."
+  changelog: "Distinguish no installations from no filter results. Check source identity and adjacent file pickers in the Tool Center."
 ---
 # Qt UI Design
 
@@ -29,6 +29,9 @@ and Downloads by shape alone? Compare the closed path with the popup,
 then try an empty folder, a filter miss and Save. In a new project, look
 for competing folder marks near Browse. Check the files pane with no files,
 then with a long path; give the path the space between compact actions.
+Compare an empty Plugin manager with a filtered one. Does the filter
+stay under the pointer? In Tool Center try a long source ID, then check
+that both Browse actions identify the file they choose.
 Compare Quick Start's recent menu and the Harness project menu. Can you
 distinguish removing one list entry from permanently deleting records with
 colour turned off? Toggle the choice without moving the pointer. Check the

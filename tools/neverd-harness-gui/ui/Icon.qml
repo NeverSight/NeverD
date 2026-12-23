@@ -35,8 +35,8 @@ Item {
         }
         layer.enabled: formViewport !== null && Theme.clipsGlyph(icon, formViewport)
 
-        // Codicons 0.0.36 supplies search and source-control on a 24-unit canvas.
-        width: icon.name === "search" || icon.name === "git" ? 24 : 16
+        // Keep each Codicon on its upstream viewBox.
+        width: icon.name === "search" || icon.name === "git" || icon.name === "extensions" ? 24 : 16
         height: width
         anchors.centerIn: parent
         scale: Math.min(icon.width, icon.height) / width

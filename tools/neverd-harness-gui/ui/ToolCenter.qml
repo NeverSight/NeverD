@@ -41,9 +41,10 @@ SheetDialog {
     Overlay.modal: ModalDim {}
     background: Surface { glass: true; color: Theme.background }
     header: SheetHeading {
-        ink: dialog.page === "backups" ? Theme.draftInk : Theme.activityInk
+        ink: dialog.page === "backups" ? Theme.draftInk
+           : dialog.page === "plugin" || dialog.page === "gateway" ? Theme.workbenchInk : Theme.activityInk
         glyph: dialog.page === "backups" ? "archive" : dialog.page === "history" ? "clock"
-             : dialog.page === "plugin" ? "subviews" : dialog.page === "mcp" ? "options"
+             : dialog.page === "plugin" ? "extensions" : dialog.page === "mcp" ? "options"
              : dialog.page === "probe" ? "sync" : dialog.page === "gateway" ? "link" : "settings"
         text: dialog.page === "mcp" ? qsTr("Add MCP server")
             : dialog.page === "plugin" ? qsTr("Add process plugin")
@@ -242,6 +243,15 @@ SheetDialog {
         onAccepted: field.text = dialog.backend.pathFromUrl(selectedFile.toString())
     }
 
+    component BrowseAction: ActionButton {
+        required property Field field
+        text: qsTr("Browse…")
+        hint: text + " · " + field.Accessible.name
+        glyphSize: Theme.iconSize - 2
+        compactFace: true
+        onClicked: picker.choose(field)
+    }
+
     component GatewayText: TextArea {
         id: gatewayText
         textFormat: TextEdit.PlainText
@@ -397,7 +407,7 @@ SheetDialog {
                 anchors.centerIn: parent
                 width: parent.width
                 visible: dialog.emptyList
-                glyph: "subviews"
+                glyph: ""
                 text: qsTr("No tool sources yet. Add a server or plugin, then choose who can use it.")
             }
             ScrollList {
@@ -414,19 +424,42 @@ SheetDialog {
                     width: sources.width - Theme.spaceLarge
                     x: Theme.spaceSmall
                     spacing: Theme.spaceTiny
-                    Label {
-                        textFormat: Text.PlainText
+                    RowLayout {
                         Layout.topMargin: Theme.spaceSmall
                         Layout.fillWidth: true
-                        text: row.source.id + " · " + (row.source.type === "mcp" ? qsTr("MCP server") : qsTr("Process plugin"))
-                        color: Theme.text
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
+                        spacing: Theme.spaceSmall
+                        Icon {
+                            name: row.source.type === "mcp" ? "options" : "extensions"
+                            color: Theme.highContrast ? Theme.text : row.source.type === "mcp"
+                                   ? Theme.chrome("RowIconNavigation") : Theme.chrome("RowIconLibrary")
+                            layer.enabled: Theme.clipsGlyph(this, sources)
+                        }
+                        // Keep the kind readable even when a long ID needs elision.
+                        Label {
+                            id: sourceName
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: row.source.id || ""
+                            // Keep Latin IDs next to the icon in mirrored layouts.
+                            horizontalAlignment: Text.AlignLeft
+                            color: Theme.text
+                            font.weight: Font.Medium
+                            elide: Text.ElideMiddle
+                            HoverHandler { id: nameHover }
+                            ThemedToolTip { visible: nameHover.hovered && sourceName.truncated; text: sourceName.text }
+                        }
+                        Label {
+                            textFormat: Text.PlainText
+                            text: row.source.type === "mcp" ? qsTr("MCP server") : qsTr("Process plugin")
+                            color: Theme.secondary
+                            font.pointSize: Theme.smallPointSize
+                        }
                     }
                     Label {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.source.command || (row.source.manifest + "\n" + row.source.catalog)
+                        horizontalAlignment: Text.AlignLeft
                         color: Theme.secondary
                         font.pointSize: Theme.smallPointSize
                         wrapMode: Text.WrapAnywhere
@@ -513,12 +546,11 @@ SheetDialog {
                         Accessible.name: programLabel.text
                         placeholderText: qsTr("Absolute local path")
                     }
-                    ActionButton {
+                    BrowseAction {
                         objectName: "browseTool"
-                        text: qsTr("Browse…")
-                        glyph: "open"
-                        glyphColor: Theme.folderInk
-                        onClicked: picker.choose(program)
+                        field: program
+                        glyph: dialog.page === "plugin" ? "file" : "open"
+                        glyphColor: dialog.page === "plugin" ? Theme.chrome("IconFile") : Theme.folderInk
                     }
                 }
                 Label {
@@ -533,7 +565,12 @@ SheetDialog {
                     visible: dialog.page === "plugin"
                     Layout.fillWidth: true
                     Field { id: catalog; Layout.fillWidth: true; Accessible.name: catalogLabel.text; placeholderText: qsTr("Absolute local path") }
-                    ActionButton { text: qsTr("Browse…"); glyph: "open"; glyphColor: Theme.folderInk; onClicked: picker.choose(catalog) }
+                    BrowseAction {
+                        objectName: "browseCatalog"
+                        field: catalog
+                        glyph: "outline"
+                        glyphColor: Theme.resultInk
+                    }
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -849,6 +886,7 @@ SheetDialog {
                 objectName: "externalClients"
                 visible: dialog.page === "list"
                 glyph: "link"; text: qsTr("Connect external clients…")
+                glyphColor: Theme.workbenchInk
                 enabled: !!dialog.gateway
                 onClicked: dialog.changePage("gateway")
             }
