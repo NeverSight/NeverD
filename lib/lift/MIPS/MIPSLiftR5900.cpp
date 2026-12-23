@@ -282,6 +282,8 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
     default:
       return false;
     }
+  case COP1:
+    return liftR5900Float(S, Word);
   case LQ:
   case SQ: {
     // The effective address without its low four bits: a quadword access
@@ -312,6 +314,99 @@ bool MIPSLifter::liftR5900(State &S, uint32_t Word) const {
   default:
     return false;
   }
+}
+
+bool MIPSLifter::liftR5900Float(State &S, uint32_t Word) const {
+  using namespace mips::r5900;
+  const unsigned Op = Word >> 26, RS = Word >> 21 & 31, RT = Word >> 16 & 31,
+                 FS = Word >> 11 & 31, FD = Word >> 6 & 31, Fn = Word & 63;
+  // Its 32 floating registers hold single precision each: the low words of
+  // the FPR slots.
+  const auto FPR = [](unsigned Register) {
+    return NdVar::reg(mipsreg::w(Register), 4);
+  };
+  const auto Store = [&](unsigned Register, NdVar Value) {
+    S.emit(NdOp::COPY, FPR(Register), {Value});
+  };
+  if (Op == LWC1 || Op == SWC1) {
+    const NdVar Address =
+        S.binary(NdOp::INT_ADD, S.read(RS),
+                 NdVar::cst(uint64_t(int64_t(int16_t(Word))), S.Width));
+    if (!Address.isConst() || (Address.Offset & 3))
+      S.emitIntrinsic(Intrinsic::RequireAligned, {},
+                      {S.resize(Address, 8), NdVar::scalar(4, 8)});
+    if (Op == SWC1) {
+      S.emit(NdOp::STORE, {}, {Address, FPR(RT)});
+    } else {
+      const NdVar Value = S.makeTemp(4);
+      S.emit(NdOp::LOAD, Value, {Address});
+      Store(RT, Value);
+    }
+    return true;
+  }
+  if (Op != COP1)
+    return false;
+  // MFC1 and MTC1 move the bits; CFC1 and CTC1 reach FCSR, which the lifter
+  // keeps only as the condition its comparisons write.
+  if (RS == 0 || RS == 4) {
+    if (Word & 0x7ff)
+      return false;
+    if (RS == 4)
+      Store(FS, S.read(RT, 4));
+    else if (RT)
+      S.write(RT, FPR(FS));
+    return true;
+  }
+  const NdVar Condition = NdVar::reg(mipsreg::FPCondition, 1);
+  if (RS == 16) {
+    switch (Fn) {
+    case 5: // ABS.S, NEG.S and MOV.S change no bit but the sign.
+    case 6:
+    case 7: {
+      if (RT)
+        return false;
+      NdVar Value = FPR(FS);
+      if (Fn == 5)
+        Value = S.binary(NdOp::INT_AND, Value, NdVar::cst(0x7fffffff, 4), 4);
+      else if (Fn == 7)
+        Value = S.binary(NdOp::INT_XOR, Value, NdVar::cst(0x80000000, 4), 4);
+      Store(FD, Value);
+      return true;
+    }
+    case 48: // C.F.S: never true.
+      if (FD)
+        return false;
+      S.emit(NdOp::COPY, Condition, {NdVar::cst(0, 1)});
+      return true;
+    default:
+      break;
+    }
+  }
+  const auto Form = mips::r5900FloatWordForm(Word);
+  if (!Form)
+    return false;
+  llvm::SmallVector<NdVar, 3> Inputs;
+  if (Form->ReadsFS)
+    Inputs.push_back(FPR(FS));
+  if (Form->ReadsFT)
+    Inputs.push_back(FPR(RT));
+  const NdVar Accumulator = NdVar::reg(mipsreg::FPAccumulator, 4);
+  if (Form->ReadsAccumulator)
+    Inputs.push_back(Accumulator);
+  const NdVar Result = S.makeTemp(Form->resultBytes());
+  if (Inputs.size() == 1)
+    S.emitIntrinsic(Form->Id, Result, {Inputs[0]});
+  else if (Inputs.size() == 2)
+    S.emitIntrinsic(Form->Id, Result, {Inputs[0], Inputs[1]});
+  else
+    S.emitIntrinsic(Form->Id, Result, {Inputs[0], Inputs[1], Inputs[2]});
+  if (Form->WritesCondition)
+    S.emit(NdOp::COPY, Condition, {Result});
+  else if (Form->WritesAccumulator)
+    S.emit(NdOp::COPY, Accumulator, {Result});
+  else
+    Store(FD, Result);
+  return true;
 }
 
 } // namespace neverd

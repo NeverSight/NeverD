@@ -13,6 +13,7 @@
 
 #include "neverd/ArchSupport.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/intrinsics/MIPS/MIPSR5900.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSScalarFPOperations.h"
 
 #include <cstdint>
@@ -293,7 +294,8 @@ constexpr bool isScalarIntrinsic(Intrinsic Id) {
          isBarrier(Id) || isStatefulScalar(Id) ||
          Id == Intrinsic::MIPSAccumulatorAfterWrite ||
          Id == Intrinsic::MIPSExtractResult ||
-         Id == Intrinsic::MIPSRelease6DivideResult;
+         Id == Intrinsic::MIPSRelease6DivideResult ||
+         r5900FloatForm(Id).has_value();
 }
 
 struct ScalarShape {
@@ -313,6 +315,12 @@ constexpr bool scalarShapeIsValid(Intrinsic Id, const ScalarShape &S) {
   if (!S.IdIsValid || !S.Ordinary ||
       (S.Target != Arch::Unknown && !isMIPS(S.Target)))
     return false;
+  if (const auto F = r5900FloatForm(Id)) {
+    const unsigned N = F->arity();
+    return S.OutputWritable && S.OutputBytes == F->resultBytes() &&
+           S.Inputs == N + 1 && S.FirstBytes == 4 &&
+           (N < 2 || S.SecondBytes == 4) && (N < 3 || S.ThirdBytes == 4);
+  }
   if (isScalarFPControl(Id)) {
     const bool Write = Id == Intrinsic::MIPSWriteFPControl;
     return S.FirstBytes == 1 && S.FirstConstant && *S.FirstConstant < 32 &&

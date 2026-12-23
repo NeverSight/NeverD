@@ -19,6 +19,16 @@
 #define NEVERD_MIPS_MERGE_STORE(Id, Value, Opcode, Bytes, Left, CName)         \
   NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, CName)
 #endif
+// The R5900's floating-point arithmetic, which is not IEEE 754's: the
+// instruction of format Format and function Function, reading of fs, ft
+// and the accumulator what Reads says (bits 1, 2 and 4, in that order as
+// its inputs) and writing fd, the accumulator or the condition (Writes 0,
+// 1 or 2). Its inputs and result are the 32-bit values of the registers.
+#ifndef NEVERD_MIPS_R5900_FLOAT
+#define NEVERD_MIPS_R5900_FLOAT(Id, Value, CName, Format, Function, Reads,     \
+                                Writes)                                        \
+  NEVERD_MIPS_SCALAR_INTRINSIC(Id, Value, CName)
+#endif
 
 NEVERD_MIPS_MERGE_LOAD(MIPSLwl, 16000, 0x22, 4, true, "neverd_mips_lwl")
 NEVERD_MIPS_MERGE_LOAD(MIPSLwr, 16001, 0x26, 4, false, "neverd_mips_lwr")
@@ -130,7 +140,45 @@ NEVERD_MIPS_SCALAR_TEXT(kPartialLwrRequiresWord,
                         "partial MIPS64 LWR requires a sign-extended word or "
                         "an explicit CPU policy")
 
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900AddS, 18132, "neverd_r5900_add_s", 16, 0, 3, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900SubS, 18133, "neverd_r5900_sub_s", 16, 1, 3, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MulS, 18134, "neverd_r5900_mul_s", 16, 2, 3, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900DivS, 18135, "neverd_r5900_div_s", 16, 3, 3, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900SqrtS, 18136, "neverd_r5900_sqrt_s", 16, 4, 2,
+                        0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900RsqrtS, 18137, "neverd_r5900_rsqrt_s", 16, 22,
+                        3, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900AddaS, 18138, "neverd_r5900_adda_s", 16, 24, 3,
+                        1)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900SubaS, 18139, "neverd_r5900_suba_s", 16, 25, 3,
+                        1)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MulaS, 18140, "neverd_r5900_mula_s", 16, 26, 3,
+                        1)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MaddS, 18141, "neverd_r5900_madd_s", 16, 28, 7,
+                        0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MsubS, 18142, "neverd_r5900_msub_s", 16, 29, 7,
+                        0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MaddaS, 18143, "neverd_r5900_madda_s", 16, 30,
+                        7, 1)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MsubaS, 18144, "neverd_r5900_msuba_s", 16, 31,
+                        7, 1)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900CvtWS, 18145, "neverd_r5900_cvt_w_s", 16, 36,
+                        1, 0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MaxS, 18146, "neverd_r5900_max_s", 16, 40, 3,
+                        0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900MinS, 18147, "neverd_r5900_min_s", 16, 41, 3,
+                        0)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900CEqS, 18148, "neverd_r5900_c_eq_s", 16, 50, 3,
+                        2)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900CLtS, 18149, "neverd_r5900_c_lt_s", 16, 52, 3,
+                        2)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900CLeS, 18150, "neverd_r5900_c_le_s", 16, 54, 3,
+                        2)
+NEVERD_MIPS_R5900_FLOAT(MIPSR5900CvtSW, 18151, "neverd_r5900_cvt_s_w", 20, 32,
+                        1, 0)
+
 #undef NEVERD_MIPS_MERGE_LOAD
 #undef NEVERD_MIPS_MERGE_STORE
+#undef NEVERD_MIPS_R5900_FLOAT
 #undef NEVERD_MIPS_SCALAR_INTRINSIC
 #undef NEVERD_MIPS_SCALAR_TEXT

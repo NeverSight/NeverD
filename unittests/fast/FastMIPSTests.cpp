@@ -480,6 +480,35 @@ TEST(FastMIPS, HoldsAValueOfAWidthCHasNoTypeOfInTheTypeItIsComputedIn) {
     EXPECT_EQ(Body.find(Missing), std::string::npos) << Missing << Text;
 }
 
+// The R5900's floating-point arithmetic is not IEEE 754's: the text names
+// each instruction's native operation rather than writing C's.
+TEST(FastMIPS, NamesTheR5900sFloatingArithmetic) {
+  BinaryImage Image;
+  Image.Arch = Arch::MIPS64EABIEL;
+  Image.Bits = Bitness::Bits32;
+  Image.Format = BinaryFormat::ELF;
+  Image.Base = 0x400000;
+  Image.Entry = AddOne;
+  Image.MIPS.emplace();
+  Image.MIPS->ABI = MIPSABI::EABI64;
+  Image.MIPS->ISARevision = 0;
+  Image.MIPS->HistoricalISA = 3;
+  Image.MIPS->R5900 = true;
+  // lwc1 $f0, 0(a0); lwc1 $f1, 0(a1); add.s $f2, $f0, $f1; swc1 $f2, 0(a2);
+  // jr ra; nop
+  constexpr uint8_t Bytes[] = {0x00, 0x00, 0x80, 0xc4, 0x00, 0x00, 0xa1, 0xc4,
+                               0x80, 0x00, 0x01, 0x46, 0x00, 0x00, 0xc2, 0xe4,
+                               0x08, 0x00, 0xe0, 0x03, 0x00, 0x00, 0x00, 0x00};
+  fasttest::mapBytes(Image, ".text", AddOne,
+                     SegmentFlags::Readable | SegmentFlags::Executable,
+                     std::begin(Bytes), std::end(Bytes));
+  ASSERT_EQ(fast::fastDecompileRefusal(Image), std::nullopt);
+  const auto Text = fasttest::decompile(Image, {{AddOne, "sum"}});
+  const std::string Body = functionText(Text, "sum");
+  EXPECT_NE(Body.find("__neverd_r5900_add_s("), std::string::npos) << Text;
+  EXPECT_EQ(Body.find(" + "), std::string::npos) << Text;
+}
+
 TEST(FastMIPS, N32ReturnsItsFullWidthFifthArgument) {
   BinaryImage Image;
   Image.Arch = Arch::MIPS64N32EL;

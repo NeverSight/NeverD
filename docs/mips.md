@@ -3458,11 +3458,31 @@ saturation, the signed `pcgt` and `pceq` that set a true lane's bits,
 `pand`, `por`, `pxor`, `pnor`, `ppacw`, `pextlw`, `pextuw`, `pextlh`,
 `pextlb`, `pcpyld`, `pcpyud`, `pcpyh` and `prot3w`. `sync.p` is SYNC's
 encoding with its type 16 and is lifted as that SYNC. The other multimedia
-instructions, the shift-amount register, `ei` and `di`, the floating-point
-unit, whose arithmetic is not IEEE's, its moves included, the vector unit's
+instructions, the shift-amount register, `ei` and `di`, the vector unit's
 instructions, coprocessor 0's registers, the TLB instructions, `ERET`,
-`CACHE` and the branches on coprocessor conditions are refused by name.
-`PREF` lifts as on other MIPS cores, whose source the C writer refuses.
+`CACHE` and the branches on coprocessor 0's and 2's conditions are refused
+by name. `PREF` lifts as on other MIPS cores, whose source the C writer
+refuses.
+
+The floating-point unit holds 32 registers of single precision, an
+accumulator (`mipsreg::FPAccumulator`) and one condition
+(`mipsreg::FPCondition`). Its moves, loads and stores, `abs.s`, `neg.s`,
+`mov.s` and `c.f.s` are lifted as the bits they move. Its arithmetic is not
+IEEE 754's: it rounds toward zero and has no infinities, NaNs or denormals,
+an exponent of all ones being an ordinary number. Each arithmetic
+instruction, the multiply-adds of the accumulator, `max.s`, `min.s`,
+`rsqrt.s`, the conversions and the comparisons included, is lifted as one
+native operation (`neverd_r5900_add_s` and its family) that C and LLVM
+output run on the processor's own unit, the instruction words written out
+so that no assembler needs to know them: an accumulator it reads is put in
+place with `suba.s` of zero and one it writes is read back with `msub.s` of
+zeros, both exact. A comparison writes the condition, which `bc1f`, `bc1t`
+and their likely forms test; FCSR, which nothing else the lifter takes
+reads, is refused by name through `cfc1` and `ctc1`. `sqrt.s` takes its
+operand from ft and leaves fs clear, as the processor's manual has it; with
+fs set, as GNU as writes it, it is refused by name. The unit has no
+doubles, long words or rounding conversions, and those words do not
+decode.
 
 o32 code on the 64-bit registers saves the return address and the
 callee-saved registers with word stores and restores them with

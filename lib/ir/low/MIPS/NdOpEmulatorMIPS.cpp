@@ -605,6 +605,10 @@ bool NdOpEmulator::executeMIPSScalar(const LowOp &Op) {
   if (!mipsScalarLowShapeIsValid(Op, Img.Arch))
     return false;
   const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  // No source the emulator follows defines the R5900's floating-point
+  // results bit for bit.
+  if (mips::r5900FloatForm(Id))
+    return false;
   if (mips::isSystemIntrinsic(Id) || mips::isCacheIntrinsic(Id) ||
       mips::isMSAControl(Id) || mips::isMSAFloat(Id) ||
       mips::isScalarFPArithmetic(Id) || mips::isScalarFPControl(Id) ||

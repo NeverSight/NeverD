@@ -22,7 +22,8 @@ struct RegisterNames {
 };
 
 constexpr auto Names = [] {
-  std::array<RegisterNames, mipsreg::SA / mipsreg::SlotBytes + 1> Result{};
+  std::array<RegisterNames, mipsreg::FPCondition / mipsreg::SlotBytes + 1>
+      Result{};
 #define NEVERD_MIPS_REGISTER(Name, Index, O32, N64) Result[Index] = {O32, N64};
 #include "neverd/lift/MIPS/MIPSRegisters.def"
   return Result;
@@ -61,14 +62,16 @@ constexpr auto UpperNames = [] {
   return Result;
 }();
 
-// The R5900's second HI and LO, its shift amount and its high halves.
+// The R5900's second HI and LO, its shift amount, its floating-point
+// accumulator and condition, and its high halves.
 const char *r5900Name(uint64_t Offset, uint16_t Size, bool N64) {
   if (mipsreg::isUpper(Offset) && Size <= 8) {
     const auto &Name = UpperNames[(Offset - mipsreg::UpperBase) / 8];
     return N64 ? Name.N64 : Name.O32;
   }
   if ((Offset == mipsreg::HI1 || Offset == mipsreg::LO1 ||
-       Offset == mipsreg::SA) &&
+       Offset == mipsreg::SA || Offset == mipsreg::FPAccumulator ||
+       Offset == mipsreg::FPCondition) &&
       Size <= 8)
     return Names[Offset / mipsreg::SlotBytes].O32;
   return nullptr;

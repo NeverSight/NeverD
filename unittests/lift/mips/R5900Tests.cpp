@@ -337,16 +337,15 @@ TEST(R5900Pipeline, AMultimediaInstructionNoSourceDefinesIsRefusedByName) {
 
 // The instructions the lifter does not model are refused by name, not
 // lifted as something else: the shift-amount register, the interrupt
-// enable, the floating-point unit, whose arithmetic is not IEEE's, its
-// moves included, the vector unit and the breakpoint registers.
+// enable, FCSR, the vector unit and the breakpoint registers.
 TEST(R5900Pipeline, ItsOtherInstructionsAreRefusedByName) {
-  // mtsab a0, 3; mtsah a0, 5; mfsa v0; mtsa a0; ei; di; adda.s $f1, $f0;
-  // add.s $f0, $f12, $f13; c.eq.s $f12, $f13; mfc1 v0, $f12;
-  // vadd.xyzw; qmfc2 v0, $vf1; lqc2 $vf1, 16(a0); mfbpc v0
+  // mtsab a0, 3; mtsah a0, 5; mfsa v0; mtsa a0; ei; di; cfc1 v0, $31;
+  // sqrt.s with its operand in fs, as GNU as writes it; vadd.xyzw;
+  // qmfc2 v0, $vf1; lqc2 $vf1, 16(a0); mfbpc v0
   for (const uint32_t Word :
        {0x04980003u, 0x04990005u, 0x00001028u, 0x00800029u, 0x42000038u,
-        0x42000039u, 0x46010018u, 0x460d6000u, 0x460d6032u, 0x44026000u,
-        0x4be31068u, 0x48220800u, 0xd8810010u, 0x4002c000u}) {
+        0x42000039u, 0x4442f800u, 0x46006004u, 0x4be31068u, 0x48220800u,
+        0xd8810010u, 0x4002c000u}) {
     SCOPED_TRACE(std::to_string(Word));
     const auto L = lift(kEABI64, {Word, 0x03e00008, 0});
     ASSERT_EQ(L.Result.FunctionAudits.size(), 1u) << L.Result.Error;
@@ -376,6 +375,56 @@ TEST(R5900Pipeline, PipelineSyncIsLiftedAndPrefetchAsMIPSIVs) {
     EXPECT_EQ(B.Result.FunctionAudits.front().UnsupportedInstructions,
               std::vector<va_t>{0x10100});
   }
+}
+
+// The floating-point unit's arithmetic is not IEEE 754's: each instruction
+// is a native operation that C output runs on the processor's own unit,
+// written out word by word.
+TEST(R5900Pipeline, FloatingArithmeticRunsOnTheProcessorsOwnUnit) {
+  // lwc1 $f0, 0(a0); lwc1 $f1, 0(a1); add.s $f2, $f0, $f1; swc1 $f2, 0(a2);
+  // jr ra; nop
+  const auto L = lift(
+      kEABI64, {0xc4800000, 0xc4a10000, 0x46010080, 0xe4c20000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  EXPECT_NE(L.Text.find("neverd_r5900_add_s("), std::string::npos) << L.Text;
+  // add.s $f0, $f2, $f4 as the helper runs it.
+  EXPECT_NE(L.Text.find(".word 1174671360"), std::string::npos) << L.Text;
+  EXPECT_EQ(L.Text.find(" + "), std::string::npos) << L.Text;
+}
+
+// MULA.S writes the accumulator, which MADD.S reads: the helper puts the
+// accumulator in place with SUBA.S of zero and reads it back with MSUB.S of
+// zeros, both exact.
+TEST(R5900Pipeline, TheAccumulatorCarriesAMultiplyIntoAMultiplyAdd) {
+  // mula.s $f12, $f13; madd.s $f0, $f14, $f15; swc1 $f0, 0(a0); jr ra; nop
+  const auto L =
+      lift(kEABI64, {0x460d601a, 0x460f701c, 0xe4800000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  EXPECT_NE(L.Text.find("neverd_r5900_mula_s("), std::string::npos) << L.Text;
+  EXPECT_NE(L.Text.find("neverd_r5900_madd_s("), std::string::npos) << L.Text;
+  // suba.s $f6, $f8 and msub.s $f0, $f8, $f8.
+  EXPECT_NE(L.Text.find(".word 1174941721"), std::string::npos) << L.Text;
+  EXPECT_NE(L.Text.find(".word 1174945821"), std::string::npos) << L.Text;
+}
+
+// A comparison writes the unit's one condition, which BC1T tests.
+TEST(R5900Pipeline, AComparisonSetsTheConditionABranchTests) {
+  // c.lt.s $f12, $f13; bc1t 1f; li v0, 0; jr ra; nop; 1: jr ra; li v0, 1
+  const auto L = lift(kEABI64, {0x460d6034, 0x45010003, 0x24020000, 0x03e00008,
+                                0, 0x03e00008, 0x24020001});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  EXPECT_NE(L.Text.find("neverd_r5900_c_lt_s("), std::string::npos) << L.Text;
+  EXPECT_NE(L.Text.find("fcsr >> 23"), std::string::npos) << L.Text;
+}
+
+// Moves, ABS.S, NEG.S and MOV.S change bits the processor's manual names,
+// which C writes as they are.
+TEST(R5900Pipeline, FloatingMovesKeepTheirBits) {
+  // abs.s $f0, $f12; mfc1 v0, $f0; jr ra; nop
+  const auto L = lift(kEABI64, {0x46006005, 0x44020000, 0x03e00008, 0});
+  ASSERT_TRUE(clean(L)) << L.Result.Error << L.Text;
+  EXPECT_EQ(L.Text.find("neverd_r5900"), std::string::npos) << L.Text;
+  EXPECT_NE(L.Text.find("& 0x7FFFFFFF"), std::string::npos) << L.Text;
 }
 
 TEST(R5900Pipeline, O32CodeNeedsNoMarksOfTiming) {

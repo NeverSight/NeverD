@@ -19,18 +19,20 @@
 #ifndef NEVERD_IR_INTRINSICS_MIPS_MIPSR5900_H
 #define NEVERD_IR_INTRINSICS_MIPS_MIPSR5900_H
 
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/intrinsics/MIPS/MIPSHistoricalISA.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace neverd::mips {
 
 namespace r5900 {
 inline constexpr unsigned SPECIAL = 0, REGIMM = 1, COP0 = 16, COP1 = 17,
                           COP2 = 18, COP1X = 19, MMI = 28, LQ = 30, SQ = 31,
-                          CACHE = 47, LL = 48, LWC2 = 50, PREF = 51, LLD = 52,
-                          LDC1 = 53, LQC2 = 54, SC = 56, SWC2 = 58, SCD = 60,
-                          SDC1 = 61, SQC2 = 62;
+                          CACHE = 47, LL = 48, LWC1 = 49, LWC2 = 50, PREF = 51,
+                          LLD = 52, LDC1 = 53, LQC2 = 54, SC = 56, SWC1 = 57,
+                          SWC2 = 58, SCD = 60, SDC1 = 61, SQC2 = 62;
 // The multimedia groups' names, by the sa field.
 inline constexpr const char *MMI0[32] = {
     "paddw",  "psubw",  "pcgtw",  "pmaxw",  "paddh",  "psubh",  "pcgth",
@@ -240,6 +242,70 @@ constexpr const char *r5900VU0Mnemonic(uint32_t Word) {
 }
 } // namespace r5900
 
+/// One of the R5900's floating-point operations, which are not IEEE 754's:
+/// they round toward zero, take no infinities or NaNs, an exponent of all
+/// ones being an ordinary number, and read and write denormals as zero. The
+/// lifter keeps each as a native operation whose inputs are the 32-bit
+/// values it reads, fs, ft and the accumulator in that order as it reads
+/// them, and whose result is the value it writes to fd or the accumulator,
+/// or the byte of its condition.
+struct R5900FloatForm {
+  Intrinsic Id;
+  const char *Name;
+  unsigned Format, Function;
+  bool ReadsFS, ReadsFT, ReadsAccumulator;
+  bool WritesAccumulator, WritesCondition;
+  constexpr unsigned arity() const {
+    return ReadsFS + ReadsFT + ReadsAccumulator;
+  }
+  constexpr unsigned resultBytes() const { return WritesCondition ? 1 : 4; }
+  /// The instruction with fd, fs and ft the registers \p FD, \p FS and
+  /// \p FT, its fields for those it does not name clear.
+  constexpr uint32_t word(unsigned FD, unsigned FS, unsigned FT) const {
+    const bool NamesFD = !WritesAccumulator && !WritesCondition;
+    return 0x44000000u | Format << 21 | (ReadsFT ? FT : 0) << 16 |
+           (ReadsFS ? FS : 0) << 11 | (NamesFD ? FD : 0) << 6 | Function;
+  }
+};
+
+/// The floating-point operation \p Id stands for, or none.
+constexpr std::optional<R5900FloatForm> r5900FloatForm(Intrinsic Id) {
+  switch (Id) {
+#define NEVERD_MIPS_R5900_FLOAT(Name, Value, CName, Format, Function, Reads,   \
+                                Writes)                                        \
+  case Intrinsic::Name:                                                        \
+    return R5900FloatForm{Intrinsic::Name,  CName,                             \
+                          Format,           Function,                          \
+                          (Reads & 1) != 0, (Reads & 2) != 0,                  \
+                          (Reads & 4) != 0, Writes == 1,                       \
+                          Writes == 2};
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
+  default:
+    return std::nullopt;
+  }
+}
+
+/// The floating-point operation of the R5900 that \p Word encodes with the
+/// fields its form leaves clear clear, or none: COP1's single-precision
+/// arithmetic and the conversion of a word.
+constexpr std::optional<R5900FloatForm> r5900FloatWordForm(uint32_t Word) {
+  const unsigned Format = Word >> 21 & 31, Function = Word & 63;
+  switch (Format << 6 | Function) {
+#define NEVERD_MIPS_R5900_FLOAT(Name, Value, CName, Format, Function, Reads,   \
+                                Writes)                                        \
+  case Format << 6 | Function: {                                               \
+    const auto Form = r5900FloatForm(Intrinsic::Name);                         \
+    if (Word >> 26 != 17 ||                                                    \
+        Form->word(Word >> 6 & 31, Word >> 11 & 31, Word >> 16 & 31) != Word)  \
+      return std::nullopt;                                                     \
+    return Form;                                                               \
+  }
+#include "neverd/ir/intrinsics/MIPS/MIPSScalar.def"
+  default:
+    return std::nullopt;
+  }
+}
+
 /// The name of the Emotion Engine's own instruction \p Word, or null for a
 /// word that is no such instruction.
 constexpr const char *r5900OwnMnemonic(uint32_t Word) {
@@ -375,7 +441,7 @@ constexpr const char *r5900OwnMnemonic(uint32_t Word) {
   case SQ:
     return "sq";
   case COP1:
-    if (RS != 16)
+    if (RS != 16 || !r5900FloatWordForm(Word))
       return nullptr;
     switch (Fn) {
     case 22:
@@ -446,12 +512,23 @@ constexpr bool r5900StandardInstructionAvailable(uint32_t Word) {
   case COP2:
     return false;
   case COP1:
-    // Doubleword moves, and the formats of double precision and long words.
-    if (RS == 1 || RS == 5 || RS == 17 || RS == 21)
-      return false;
+    // The moves of words, the branches on the condition, and of the
+    // arithmetic of single precision what the R5900 has besides its own:
+    // no doubles, long words, doubleword moves or rounding conversions.
+    if (RS == 0 || RS == 2 || RS == 4 || RS == 6)
+      return !(Word & 0x7ff);
     if (RS == 8)
-      return RT < 2; // BC1F and BC1T
-    break;
+      return RT < 4;
+    if (RS == 16 && (Fn == 5 || Fn == 6 || Fn == 7))
+      return !RT;
+    if (RS == 16 && Fn == 48)
+      return !(Word >> 6 & 31);
+    // SQRT.S takes its operand from ft and leaves fs clear, as the
+    // processor's manual has it; GNU as writes it in fs, which the lifter
+    // refuses by name.
+    if (RS == 16 && Fn == 4)
+      return true;
+    return r5900FloatWordForm(Word).has_value();
   default:
     break;
   }

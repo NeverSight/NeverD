@@ -180,9 +180,11 @@ MIPSLifter::encoding(const cs_insn &Instruction) const {
   if ((Word & 0xfc1fffffu) == 9)
     return Encoding{(Word & ~63u) | 8u, 4};
 
+  // The R5900's branches on its floating condition read the register its
+  // comparisons write.
   if (((Word >> 16) == 0x041c && !HasDSP) ||
       (Word >> 26 == mips::major::COP1 && hasDelaySlot(Word) &&
-       (((Word >> 21) & 31) == 8 ? !HasScalarFP : !HasMSA)))
+       (((Word >> 21) & 31) == 8 ? !HasScalarFP && !R5900 : !HasMSA)))
     return std::nullopt;
   if (Word >> 26 == mips::major::JALX) {
     if (Mode != InstructionMode::MIPSClassic)
@@ -764,6 +766,11 @@ bool MIPSLifter::liftNonControl(State &S, Encoding Code, va_t BasePC) const {
   // The R5900 prefetches as MIPS IV does.
   if (R5900 && Code.Word >> 26 == mips::r5900::PREF)
     return liftSystem(S, Code.Word);
+  // Its floating-point unit is not IEEE 754's.
+  if (R5900 && (Code.Word >> 26 == mips::r5900::COP1 ||
+                Code.Word >> 26 == mips::r5900::LWC1 ||
+                Code.Word >> 26 == mips::r5900::SWC1))
+    return liftR5900Float(S, Code.Word);
   if (Code.R6)
     return liftRelease6(S, Code.Word);
   if (Code.hasSequence()) {
@@ -955,7 +962,10 @@ LowDelaySlot MIPSLifter::liftControl(const cs_insn &Head, const cs_insn *Slot,
                            NdVar::cst(0, 4), 1);
     } else if (Opcode == mips::major::COP1 &&
                RS == 8) { // BC1F/T and likely variants
-      const auto Control = S.floatConditions(HistoricalISA != 0);
+      // The R5900's comparisons write its one condition apart from FCSR.
+      const auto Control =
+          R5900 ? S.resize(NdVar::reg(mipsreg::FPCondition, 1), 4)
+                : S.floatConditions(HistoricalISA != 0);
       const auto Bit =
           S.binary(NdOp::INT_AND, Control, NdVar::cst(1u << (RT >> 2), 4));
       Condition = S.binary(RT & 1 ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL, Bit,

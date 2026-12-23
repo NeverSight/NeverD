@@ -194,9 +194,13 @@ bool Decoder::decodeR5900(const uint8_t *Bytes, uint32_t Word, const char *Name,
       std::snprintf(Ops, N, "$%s", Reg(RT));
     else if (Op == mips::r5900::REGIMM)
       std::snprintf(Ops, N, "$%s, %u", Reg(RS), Word & 0xffff);
-    else if (Op == mips::r5900::COP1)
-      std::snprintf(Ops, N, "$f%u, $f%u, $f%u", SA, RD, RT);
-    else if (Op == mips::r5900::COP0 || (Op == 0 && Fn == 15))
+    else if (Op == mips::r5900::COP1) {
+      // The forms that write the accumulator name no fd.
+      if (Fn == 24 || Fn == 25 || Fn == 26 || Fn == 30 || Fn == 31)
+        std::snprintf(Ops, N, "$f%u, $f%u", RD, RT);
+      else
+        std::snprintf(Ops, N, "$f%u, $f%u, $f%u", SA, RD, RT);
+    } else if (Op == mips::r5900::COP0 || (Op == 0 && Fn == 15))
       Ops[0] = 0;
     else if (Op == 0 && Fn == 40)
       std::snprintf(Ops, N, "$%s", Reg(RD));

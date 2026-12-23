@@ -179,8 +179,10 @@ void requireMIPSSourceVectors(
     throw LowToMedConversionError(
         "MIPS FP/vector source requires a MIPS target");
   const bool FP64 = Image && hasScalarFP64ABI(*Image, Target);
+  // The R5900's unit holds 32 registers of single precision, 32 bits each.
   const bool FP32 =
-      Image && Image->MIPS && Image->MIPS->hasScalarFP32ABI(Target);
+      Image && Image->MIPS &&
+      (Image->MIPS->hasScalarFP32ABI(Target) || Image->MIPS->R5900);
   const bool Scalar = FP64 || FP32;
   const auto &TRI = getTargetRegInfo(Target);
   const auto RequireRestore = [&](const NdVar &V) {

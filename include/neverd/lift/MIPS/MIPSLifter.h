@@ -154,6 +154,9 @@ private:
   bool liftHistoricalSystem(State &S, uint32_t Word) const;
   bool liftNonControl(State &S, Encoding Code, va_t BasePC) const;
   bool liftR5900(State &S, uint32_t Word) const;
+  /// The R5900's floating-point instruction \p Word: COP1's and its loads
+  /// and stores.
+  bool liftR5900Float(State &S, uint32_t Word) const;
   std::optional<Encoding> encoding(const cs_insn &Instruction) const;
   unsigned microDelaySlotBytes(const cs_insn &Instruction) const;
   std::optional<Encoding> microLegacyJump(uint16_t First,

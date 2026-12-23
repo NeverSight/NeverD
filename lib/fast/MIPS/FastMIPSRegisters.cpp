@@ -38,10 +38,11 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
   // that is always zero as the number.
   const uint8_t Width = Model.Target->FullRegWidth;
   const unsigned ABIWord = Model.Target->integerReturnWordBytes();
-  // The R5900 adds its second HI and LO and its shift amount after them.
+  // The R5900 adds its second HI and LO, its shift amount and its
+  // floating-point accumulator and condition after them.
   const bool R5900 = Image.MIPS && Image.MIPS->R5900;
   const uint64_t IntegerEnd =
-      (R5900 ? mipsreg::SA : mipsreg::AC0Pending) + mipsreg::SlotBytes;
+      (R5900 ? mipsreg::FPCondition : mipsreg::AC0Pending) + mipsreg::SlotBytes;
   // Wide-GPR o32 passes and returns words in the low halves of its argument
   // and result registers, and preserves only the low halves of s0 through s7.
   // Read a full-width operation on those registers across the two cells.
@@ -51,15 +52,18 @@ RegisterModel neverd::fast::mipsRegisterModel(const BinaryImage &Image) {
     Model.Ranges.push_back({0, SplitEnd, 0, static_cast<uint8_t>(ABIWord)});
   Model.Ranges.push_back({SplitEnd, IntegerEnd, SplitCells, Width});
   const uint32_t IntegerCells = SplitCells + (IntegerEnd - SplitEnd) / Width;
-  Model.Ranges.push_back(
-      {mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount), IntegerCells, 8});
+  // The R5900's floating registers hold single precision only: a cell of
+  // four bytes each.
+  const uint8_t FloatBytes = R5900 ? 4 : 8;
+  Model.Ranges.push_back({mipsreg::VectorBase, mipsreg::w(mipsreg::VectorCount),
+                          IntegerCells, FloatBytes});
   // COP1's condition codes, which the lifter keeps inside its comparisons
   // and its reads of FCCR: the reader writes and reads them here.
   static_assert(mipsreg::w(mipsreg::VectorCount) <= MIPSConditionCodes,
                 "the condition codes follow the vector registers");
   const uint32_t FirstCode = static_cast<uint32_t>(
       IntegerCells +
-      (mipsreg::w(mipsreg::VectorCount) - mipsreg::VectorBase) / 8);
+      (mipsreg::w(mipsreg::VectorCount) - mipsreg::VectorBase) / FloatBytes);
   Model.Ranges.push_back({MIPSConditionCodes,
                           MIPSConditionCodes + MIPSConditionCodeCount,
                           FirstCode, 1});

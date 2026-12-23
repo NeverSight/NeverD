@@ -13,6 +13,7 @@
 #include "neverd/backend/MIPS/MIPSDSPSource.h"
 #include "neverd/backend/MIPS/MIPSInstructionModeSource.h"
 #include "neverd/backend/MIPS/MIPSMSASource.h"
+#include "neverd/backend/MIPS/MIPSR5900FloatSource.h"
 #include "neverd/backend/MIPS/MIPSScalarFPSource.h"
 #include "neverd/backend/llvm/LLVMSourceBody.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
@@ -36,6 +37,41 @@ llvm::Value *MedLLVMEmitter::emitMIPSScalar(const MedOp &Op, Intrinsic Id,
     throw std::runtime_error(mips::kAccumulatorHistoryUnknown);
   if (Id == Intrinsic::MIPSLwrUpper)
     throw std::runtime_error(mips::kPartialLwrRequiresWord);
+  if (const auto F = mips::r5900FloatForm(Id)) {
+    // The R5900's own unit runs it: its arithmetic is not IEEE 754's.
+    if (!Img || !Img->MIPS || !Img->MIPS->R5900)
+      throw std::runtime_error(
+          "native R5900 floating point requires an R5900 image");
+    const auto Asm = mips::r5900FloatAssembly(*F);
+    auto &Entry = B.GetInsertBlock()->getParent()->getEntryBlock();
+    llvm::IRBuilder<> Frame(&Entry, Entry.getFirstInsertionPt());
+    llvm::SmallVector<llvm::Value *, 4> Args;
+    llvm::SmallVector<llvm::Type *, 4> Types;
+    llvm::Value *Result = nullptr;
+    if (!F->WritesCondition) {
+      Result = Frame.CreateAlloca(B.getInt32Ty(), nullptr, "r5900.fp");
+      Args.push_back(Result);
+    }
+    for (unsigned J = 0; J < F->arity(); ++J) {
+      auto *Slot = Frame.CreateAlloca(B.getInt32Ty(), nullptr, "r5900.fp");
+      B.CreateStore(
+          B.CreateZExtOrTrunc(getVar(Op.Inputs[1 + J], B), B.getInt32Ty()),
+          Slot);
+      Args.push_back(Slot);
+    }
+    for (auto *V : Args)
+      Types.push_back(V->getType());
+    auto *Ty = llvm::FunctionType::get(
+        F->WritesCondition ? static_cast<llvm::Type *>(B.getInt32Ty())
+                           : B.getVoidTy(),
+        Types, false);
+    auto *Call = B.CreateCall(
+        llvm::InlineAsm::get(Ty, Asm.llvmText(), Asm.Constraints, true), Args);
+    if (F->WritesCondition)
+      return B.CreateTrunc(B.CreateAnd(B.CreateLShr(Call, 23), B.getInt32(1)),
+                           B.getInt8Ty());
+    return B.CreateLoad(B.getInt32Ty(), Result);
+  }
   const bool ScalarFP =
       mips::isScalarFPArithmetic(Id) || mips::isScalarFPControl(Id);
   if (ScalarFP || mips::isMSANativeVector(Id) || mips::isMSAControl(Id)) {
