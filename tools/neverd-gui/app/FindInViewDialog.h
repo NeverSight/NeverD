@@ -36,6 +36,7 @@ class FindInViewDialog final : public QDialog {
 public:
   explicit FindInViewDialog(QWidget *parent);
   ~FindInViewDialog() override;
+  QSize sizeHint() const override;
   void search(CodeText *code, ListingView *listing);
 
 protected:

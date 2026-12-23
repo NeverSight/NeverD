@@ -140,6 +140,11 @@ QtObject {
         }
         return Seti.languages["." + (language || "")] || Seti.fallback
     }
+    // Fence labels can be language IDs or short extensions, not filenames.
+    function codeGlyph(language) {
+        const key = "." + (language || "").toLowerCase()
+        return Seti.languages[key] || Seti.suffixes[key] || "code"
+    }
     // Keep color in the glyph. Derive ink from the current workbench, once
     // per theme, so a selected file doesn't lose its identity on a gray row.
     readonly property var filePalette: ({

@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.114"
+  version: "1.115"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish no installations from no filter results. Check source identity and adjacent file pickers in the Tool Center."
+  changelog: "Keep Find options together on resize. Check language glyphs, clipped rows and jump targets in reply and history pickers."
 ---
 # Qt UI Design
 
@@ -29,6 +29,11 @@ and Downloads by shape alone? Compare the closed path with the popup,
 then try an empty folder, a filter miss and Save. In a new project, look
 for competing folder marks near Browse. Check the files pane with no files,
 then with a long path; give the path the space between compact actions.
+Stretch Find in view, then narrow it. Does the input take the space
+without separating the three options? In Harness, open /copy on a reply
+with a quote and several languages. Inspect the gap above the composer
+at both ends of the list. Check that moving the highlight preserves the
+language marks, then click the history arrow rather than its row.
 Compare an empty Plugin manager with a filtered one. Does the filter
 stay under the pointer? In Tool Center try a long source ID, then check
 that both Browse actions identify the file they choose.

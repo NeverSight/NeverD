@@ -277,10 +277,12 @@ Popup {
                     ActionButton {
                         id: jumpButton
                         visible: !history.navigating
-                        // Only edge rows need a software clipping layer.
-                        clipGlyph: row.y < rows.contentY || row.y + row.height > rows.contentY + rows.height
+                        clipGlyph: Theme.clipsGlyph(this, rows)
                         objectName: "jumpToPrompt:" + row.modelData.id
                         glyph: "forward"
+                        glyphSize: Theme.iconSize - 2
+                        glyphColor: Theme.highContrast ? (row.highlighted ? Theme.rowSelectedText : Theme.menuText)
+                                                       : Theme.chatRowInk
                         hint: qsTr("Go to question") + " · " + history.jumpShortcut
                         opacity: row.highlighted || row.hovered || hovered ? 1 : 0
                         focusPolicy: Qt.NoFocus

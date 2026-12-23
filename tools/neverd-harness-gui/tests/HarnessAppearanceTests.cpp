@@ -9779,9 +9779,18 @@ Item {
     editor->setProperty("text", "/copy 2");
     key(Qt::Key_Return);
     QTRY_VERIFY(picker->property("visible").toBool());
+    // A fenced block keeps its editor glyph when the highlight moves.
+    const auto blockMark = [&] {
+      return visibleItem(window.contentItem(), "replyMark:code");
+    };
+    QTRY_VERIFY(blockMark());
+    QCOMPARE(blockMark()->property("name").toString(), "_cpp");
+    const auto ink = blockMark()->property("paint").value<QColor>();
+    QVERIFY(ink.isValid());
+    key(Qt::Key_Down);
+    QCOMPARE(blockMark()->property("paint").value<QColor>(), ink);
     if (hasIsolatedClipboard()) {
       auto *clipboard = QGuiApplication::clipboard();
-      key(Qt::Key_Down);
       key(Qt::Key_Return);
       QTRY_COMPARE(clipboard->text(), "  keep indent");
       QTRY_VERIFY(editor->hasActiveFocus());
@@ -9958,7 +9967,9 @@ Item {
     QTRY_VERIFY(visible());
     QTRY_VERIFY(visibleItem(window.contentItem(), "jumpToPrompt:7"));
     auto *jump = visibleItem(window.contentItem(), "jumpToPrompt:7");
-    QTRY_VERIFY(jump->width() > 0);
+    QTRY_VERIFY(jump->width() >= 28);
+    QVERIFY(jump->height() >= 28);
+    QCOMPARE(jump->property("glyphSize").toInt(), 14);
     QTest::mouseClick(
         &window, Qt::LeftButton, {},
         jump->mapToScene(jump->boundingRect().center()).toPoint());

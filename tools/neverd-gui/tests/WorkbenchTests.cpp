@@ -4743,6 +4743,14 @@ private slots:
     auto *input = find->findChild<QLineEdit *>("findInViewText");
     QVERIFY(input);
     QVERIFY(input->height() > QLineEdit().sizeHint().height());
+    // Widening a query should not spread the checkboxes across the dialog.
+    auto *wrap = find->findChild<QCheckBox *>("findInViewWrap");
+    QVERIFY(wrap);
+    const int wrapX = wrap->x();
+    const int fieldWidth = input->width();
+    find->resize(find->width() + 180, find->height());
+    QTRY_VERIFY(input->width() > fieldWidth);
+    QCOMPARE(wrap->x(), wrapX);
     QVERIFY(close->isFlat());
     QTest::keyClick(close, Qt::Key_Escape);
     QVERIFY(!find->isVisible());

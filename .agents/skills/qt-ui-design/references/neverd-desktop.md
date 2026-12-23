@@ -1517,6 +1517,10 @@ replacement and deletion with Cancel as the default.
   neighboring checkboxes than between a check and its text. In a list,
   center a 14 px funnel on a target at least 28 px wide. Check that
   clicking it and using the keyboard focus the same filter.
+- Start Find at the input dialog's preferred width, not a fixed minimum.
+  Let a long translation set the minimum. On widening, grow the query and
+  leave the three options together at the leading edge. Keep Close apart
+  from the Previous/Next pair and check Tab order with Clear filters shown.
 - **Clear filters** belongs only to a completed miss with case or word
   restrictions. Retry once, preserving the query, the pane and wrap setting.
   Test Return on a focused button separately from Return in the field, and
@@ -3106,6 +3110,23 @@ the workbench.
   Separate shortcuts with a hairline and shorten them before they collide
   with the count. Test both contrast outlines, a stationary pointer over
   another row, a two-digit count, a narrow side chat and large RTL text.
+- In **/copy**, use the editor's Seti marks for recognized fence languages
+  and short extensions. A missing or unknown tag gets the code mark, not
+  a file type inferred from the preview. Keep Copy quiet and use the same
+  quote ink as the history preview. Move the highlight over the same code
+  twice: the language ink stays put except in high contrast. In RTL, align
+  the tag with its icon without changing the order of code characters.
+  Try Home and End with more blocks than visible rows. In software rendering
+  inspect the gap above the composer for stray marks. Clip the glyphs
+  crossing the viewport, not every visible row. Keep the Enter hint and
+  the history arrow at 14 px; the arrow still needs a 28 px hit target.
+- For a single arrow step in **/copy**, move just the selection fill
+  for 90 ms, easing out. Never defer the Enter target or move the type.
+  Check key repeat, Home/End, paging, high contrast and reduced motion
+  without a glide. For multi-line or elided code, use spare room above
+  the picker for up to three plain, monospaced lines. Keep the list
+  rooted at the composer. Copy the original with its indentation, not
+  the preview. Do not turn an anchored hint into a pointer-following card.
 - Prompt recall searches **this chat** only. Take a snapshot on opening,
   newest first, without duplicates, goals, inherited or pending turns.
   Keep lookup separate from navigation between side conversations. With
