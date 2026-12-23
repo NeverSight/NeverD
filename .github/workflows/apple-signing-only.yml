@@ -1,0 +1,82 @@
+name: Apple Signing Demo - Hello World (manual only)
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  sign-hello:
+    if: ${{ github.repository == 'NeverSight/NeverD' && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 12
+    steps:
+      - name: Verify credentials using a harmless standalone executable
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          for key in APPLE_CERTIFICATE_BASE64 APPLE_CERTIFICATE_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!key}" ]]; then
+              echo "::error::Required secret is missing: $key"
+              exit 1
+            fi
+          done
+          if [[ ! "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+            echo '::error::Team ID must have ten alphanumeric characters.'
+            exit 1
+          fi
+          umask 077
+          tmp=$(mktemp -d)
+          keychain="$tmp/signing.keychain-db"
+          old_keychains=()
+          while IFS= read -r line; do
+            [[ -n "$line" ]] && old_keychains+=("$line")
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"([^"]*)"$/\1/')
+          cleanup() {
+            if (( ${#old_keychains[@]} )); then security list-keychains -d user -s "${old_keychains[@]}" >/dev/null 2>&1 || true; fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -rf "$tmp"
+          }
+          trap cleanup EXIT
+          keypass=$(openssl rand -hex 32)
+          echo "::add-mask::$keypass"
+          if ! printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 -D > "$tmp/cert.p12"; then
+            echo '::error::Certificate secret is not valid Base64.'
+            exit 1
+          fi
+          security create-keychain -p "$keypass" "$keychain" >/dev/null
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keypass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          if ! security import "$tmp/cert.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null 2>&1; then
+            echo '::error::PKCS#12 import failed. Check certificate file and export password.'
+            exit 1
+          fi
+          rm -f "$tmp/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keypass" "$keychain" >/dev/null
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="$APPLE_TEAM_ID" 'index($0,"Developer ID Application:") && index($0,"(" team ")") {print $2}')
+          if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+            echo '::error::Expected one valid Developer ID Application identity for the configured team.'
+            exit 1
+          fi
+          echo "::add-mask::$identity"
+          echo 'Certificate and private key import: PASS'
+          printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("Hello, signing smoke test!"); return 0; }' > "$tmp/hello.c"
+          [[ "$(uname -m)" == x86_64 ]]
+          xcrun clang -arch x86_64 -o "$tmp/hello" "$tmp/hello.c"
+          echo 'Standalone program compiled: PASS'
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello"
+          echo 'Developer ID signature applied: PASS'
+          codesign --verify --strict "$tmp/hello"
+          echo 'Strict signature verification: PASS'
+          "$tmp/hello"
+          echo 'Developer ID signing and local verification: PASS'
+          xcrun clang -arch arm64 -o "$tmp/hello-arm64" "$tmp/hello.c"
+          codesign --force --timestamp --options runtime --sign "$identity" "$tmp/hello-arm64"
+          codesign --verify --strict "$tmp/hello-arm64"
+          echo 'ARM64 Mach-O signing and strict verification: PASS'
+          echo 'Signing-only check complete. Notarization was not requested; no artifacts or product release created.'
