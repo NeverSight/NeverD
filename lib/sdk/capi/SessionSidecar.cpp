@@ -7,6 +7,7 @@
 #include "JSONText.h"
 #include "SessionImpl.h"
 
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
 #include "neverd/support/AtomicOutput.h"
@@ -23,7 +24,8 @@ using namespace neverd;
 using namespace neverd::sdk;
 
 std::filesystem::path Session::projectInputPath() const {
-  if (!Img.MachOSharedCache && !Img.MachOUniversalOtherSlice)
+  if (!Img.MachOSharedCache && !Img.MachOUniversalOtherSlice &&
+      Img.ArchiveMember.empty())
     return FilePath;
   auto Path = SanitizeSourcePath;
   Path += projectNamespaceSuffix();
@@ -36,6 +38,13 @@ std::string Session::projectNamespaceSuffix() const {
   if (Img.MachOUniversalOtherSlice)
     return std::string(macho_loader::kSliceProjectSuffix) +
            Img.MachOUniversalSlice;
+  // Each member of a static library has addresses of its own, and the
+  // library none: every member's files are apart from the others'. Its key
+  // can hold characters no file name can.
+  if (!Img.ArchiveMember.empty())
+    return std::string(archive::kMemberProjectSuffix) +
+           llvm::toHex(sha256(llvm::arrayRefFromStringRef(Img.ArchiveMember)),
+                       true);
   if (!Img.MachOSharedCache)
     return {};
   const auto Digest =
@@ -63,9 +72,12 @@ bool neverd::sdk::matchesProjectInput(const llvm::json::Object &Left,
   // slice was recorded, of the slice read by default.
   const auto LeftSlice = Left.getString(macho_loader::kSliceKey);
   const auto RightSlice = Right.getString(macho_loader::kSliceKey);
+  // A library's member is always recorded with the project of its files.
   return Left.getString("sha256") == Right.getString("sha256") &&
          ((!L && !R) || (L && R && *L == *R)) &&
-         (!LeftSlice || !RightSlice || *LeftSlice == *RightSlice);
+         (!LeftSlice || !RightSlice || *LeftSlice == *RightSlice) &&
+         Left.getString(archive::kMemberKey) ==
+             Right.getString(archive::kMemberKey);
 }
 
 bool neverd::sdk::saveSidecar(Session *S, const std::filesystem::path &Path,
@@ -158,6 +170,8 @@ llvm::json::Object neverd::sdk::projectInput(Session &S) {
     Input[macho_loader::cache_load::kCacheKey] = sharedCacheIdentity(S.Img);
   if (!S.Img.MachOUniversalSlice.empty())
     Input[macho_loader::kSliceKey] = S.Img.MachOUniversalSlice;
+  if (!S.Img.ArchiveMember.empty())
+    Input[archive::kMemberKey] = jsonSafeText(S.Img.ArchiveMember);
   return Input;
 }
 

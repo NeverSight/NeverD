@@ -3269,6 +3269,26 @@ slice's), analysis identities include it, and reanalysis keeps it. The slice
 read by default keeps the file's own project files; another slice's are kept
 apart under `.slice-<arch>`. `neverd_identify_json` names each slice's row
 by the same `macho_slice` its load options take.
+A static library (a GNU or BSD `.a` file, or a Windows `.lib` file) is read
+as one of its members, by that member's own ELF, COFF or Mach-O loader:
+the member the load options name (`archive_member`; the CLI's
+`--archive-member`) by its name, by its id (`ar.member.0x` and the offset of
+its header, which the object inspector also gives) or by its position, else
+the library's only object file. A name two members share chooses neither,
+and a library of several objects refuses a load that names none, listing
+them; the CLI's `--func NAME` reads the member whose definition of `NAME`
+(or of `_NAME`) the library's symbol table names first, as a linker resolves
+it, unless `--archive-member` names one. `neverd_identify_json` gives each member a row named by the key a load
+takes, its name or, where another member shares it, its id; the records of an
+import library make one row per DLL, which holds no code, and the members of
+a thin archive, files of their own, are listed but not read. One authority,
+`archive::selectMember`, chooses the member for loads and for the object
+inspector. The image records its member (`ArchiveMember`) and where the
+member's bytes start in the library (`ArchiveMemberOffset`); its input digest
+stays the library's. Byte patches land in the member's bytes in the library,
+the project input names the member, analysis identities include it,
+reanalysis keeps it, and every member's project files are kept apart under
+`.member-<SHA-256 of its key>`.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.

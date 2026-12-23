@@ -71,8 +71,9 @@ struct PatchRow {
 class InputFile {
 public:
   /// \p Path as \p Img's input.  A universal Mach-O places the image at the
-  /// offset of the slice its loader reads; a dyld shared cache image is
-  /// refused, its file offsets naming several files.
+  /// offset of the slice its loader reads, and a static library at that of
+  /// its member; a dyld shared cache image is refused, its file offsets
+  /// naming several files.
   static llvm::Expected<InputFile> open(const std::filesystem::path &Path,
                                         const BinaryImage &Img);
 

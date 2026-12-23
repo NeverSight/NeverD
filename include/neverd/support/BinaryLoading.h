@@ -13,6 +13,7 @@
 #ifndef NEVERD_SUPPORT_BINARYLOADING_H
 #define NEVERD_SUPPORT_BINARYLOADING_H
 
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/Raw/RawLoader.h"
 #include "neverd/support/LoadProgress.h"
@@ -39,6 +40,9 @@ struct LoaderChoice {
   /// its header gives (`arm64`, `x86_64`); empty reads the host's, else the
   /// first that reads. Any other file is refused with one.
   std::string MachOSlice;
+  /// The member of a static library to read; empty reads its only object
+  /// file. Any other file is refused with one.
+  archive::MemberChoice ArchiveMember;
   /// Instruction states explicitly selected for unmarked AArch32 functions.
   std::map<va_t, InstructionMode> ARMFunctionModes;
 };

@@ -16,6 +16,7 @@
 #include "AArch64LinuxKallsyms.h"
 
 #include "neverd/evm/bytecode/EVMBytecode.h"
+#include "neverd/loader/Archive/StaticLibraryLoader.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoader.h"
 #include "neverd/loader/ELF/ELFLoader.h"
@@ -389,6 +390,10 @@ std::vector<LoadCandidate> identifyFile(const std::filesystem::path &Path) {
                                       esp::chipName(App.Chip), Program)
                             .str();
       Rows.push_back(std::move(Row));
+    } else if (archive::hasArchiveMagic(Ref.getBuffer())) {
+      // A static library: a row for each member, which its own format's
+      // loader reads.
+      archive::StaticLibraryLoader::identify(Ref, Rows);
     } else
       switch (magicToFormat(llvm::identify_magic(Ref.getBuffer()))) {
       case BinaryFormat::ELF:
@@ -486,6 +491,8 @@ std::unique_ptr<Loader> Loader::create(const std::filesystem::path &Path) {
       return std::make_unique<xbe::XboxDiscLoader>();
     if (esp::isAppImage(llvm::arrayRefFromStringRef(Bytes)))
       return std::make_unique<ESPImageLoader>();
+    if (archive::hasArchiveMagic(Bytes))
+      return std::make_unique<archive::StaticLibraryLoader>();
     if (auto Boot = RawLoader::detect(llvm::arrayRefFromStringRef(Bytes)))
       return Boot;
     if (Fmt == BinaryFormat::Unknown &&

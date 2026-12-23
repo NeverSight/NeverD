@@ -11,6 +11,7 @@
 
 #include "neverd/support/BinaryLoading.h"
 
+#include "neverd/loader/Archive/StaticLibraryLoader.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
 #include "neverd/loader/ESP/ESPImageLoader.h"
@@ -95,6 +96,20 @@ void setARMFunctionModes(Loader &Target, const BinaryLoadOptions &Opts) {
   Target.setARMFunctionModes(std::move(Modes));
 }
 
+/// Have \p Target read the member \p Member of a static library; a member
+/// chosen for a file of any other format refuses the load.
+Error chooseArchiveMember(Loader &Target, const archive::MemberChoice &Member) {
+  if (auto *Library = dynamic_cast<archive::StaticLibraryLoader *>(&Target)) {
+    Library->setMember(Member);
+    return Error::success();
+  }
+  if (Member.empty())
+    return Error::success();
+  return createStringError(inconvertibleErrorCode(),
+                           "a member is chosen, but the file is no static "
+                           "library");
+}
+
 Error checkLoadedOptions(const BinaryImage &Img,
                          const BinaryLoadOptions &Opts) {
   // Bytecode loaders have no ARM mode map to validate.
@@ -148,6 +163,8 @@ Expected<BinaryImage> loadBinary(const std::filesystem::path &Path,
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
+  if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
+    return std::move(E);
   Opts.Progress.report("identify", 1, 1);
   auto ImgOrErr = TheLoader->loadWithProgress(Path, Opts.Progress);
   if (!ImgOrErr)
@@ -202,6 +219,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
     TheLoader = std::make_unique<xbe::XboxDiscLoader>();
   else if (esp::isAppImage(llvm::arrayRefFromStringRef(Buffer.getBuffer())))
     TheLoader = std::make_unique<ESPImageLoader>();
+  else if (archive::hasArchiveMagic(Buffer.getBuffer()))
+    TheLoader = std::make_unique<archive::StaticLibraryLoader>();
   else
     TheLoader =
         RawLoader::detect(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
@@ -214,6 +233,8 @@ Expected<BinaryImage> loadBinaryBuffer(llvm::MemoryBufferRef Buffer,
   setARMFunctionModes(*TheLoader, Opts);
   TheLoader->setReadsStaticSymbols(Opts.ReadStaticSymbols);
   TheLoader->setUniversalSlice(Opts.Choice.MachOSlice);
+  if (Error E = chooseArchiveMember(*TheLoader, Opts.Choice.ArchiveMember))
+    return std::move(E);
   Opts.Progress.report("identify", 1, 1);
   auto Image = TheLoader->loadBufferWithProgress(Buffer, Opts.Progress);
   if (!Image)

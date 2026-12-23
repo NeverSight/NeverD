@@ -34,12 +34,15 @@
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Object/Archive.h"
+#include "llvm/Object/ArchiveWriter.h"
 #include "llvm/Object/ELFTypes.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/Error.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/FormatVariadic.h"
 #include "llvm/Support/JSON.h"
+#include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Program.h"
 #include "llvm/Support/SHA256.h"
 #include "llvm/Support/SourceMgr.h"
@@ -7071,6 +7074,138 @@ TEST_F(SessionCAPITest, AnotherSliceReadsAndKeepsWhatIsItsOwn) {
   EXPECT_EQ(takeString(neverd_annotation_get(Session, Entry)),
             "the default slice");
   EXPECT_EQ(Project().getString("folder"), DefaultProject.getString("folder"));
+}
+
+// A static library is read as the member the load options name, by its
+// name or position, or as its only object when they name none; each member
+// keeps its own names, project files and patches, which land in the
+// member's bytes in the library.
+TEST_F(SessionCAPITest, AMemberOfAStaticLibraryReadsAndKeepsWhatIsItsOwn) {
+  const std::string Left = makeObservedMachO(false, "_left");
+  const std::string Right = makeObservedMachO(false, "_right");
+  std::vector<llvm::NewArchiveMember> Members;
+  for (const auto &[Name, Bytes] :
+       {std::pair{"left.o", &Left}, std::pair{"right.o", &Right}}) {
+    llvm::NewArchiveMember Member;
+    Member.Buf = llvm::MemoryBuffer::getMemBufferCopy(*Bytes, Name);
+    Member.MemberName = Name;
+    Members.push_back(std::move(Member));
+  }
+  auto Archive = llvm::writeArchiveToBuffer(
+      Members, llvm::SymtabWritingMode::NoSymtab, llvm::object::Archive::K_GNU,
+      /*Deterministic=*/true, /*Thin=*/false);
+  ASSERT_TRUE(bool(Archive)) << llvm::toString(Archive.takeError());
+  const std::string Bytes = (*Archive)->getBuffer().str();
+  const auto LibraryPath = write("members.a", Bytes);
+  constexpr neverd_va_t Entry = 0x100000400;
+  const auto Named = [&](const char *Name) {
+    for (int I = 0; I < neverd_func_count(Session); ++I)
+      if (takeString(neverd_func_name(Session, I)) == Name)
+        return true;
+    return false;
+  };
+  const auto Project = [&] {
+    auto Parsed = llvm::json::parse(takeString(neverd_project_json(Session)));
+    EXPECT_TRUE(bool(Parsed));
+    return Parsed ? *Parsed->getAsObject() : llvm::json::Object();
+  };
+  // The listing names each member as load options name it.
+  auto Listed =
+      llvm::json::parse(takeString(neverd_identify_json(LibraryPath.c_str())));
+  ASSERT_TRUE(bool(Listed));
+  std::vector<std::string> Listing;
+  for (const auto &Row : *Listed->getAsObject()->getArray("rows"))
+    if (const auto Member = Row.getAsObject()->getString("archive_member")) {
+      Listing.push_back(Member->str());
+      EXPECT_TRUE(Row.getAsObject()->getBoolean("loadable").value_or(false));
+    }
+  EXPECT_EQ(Listing, (std::vector<std::string>{"left.o", "right.o"}));
+  // With two objects, a load that names none reads none.
+  EXPECT_EQ(neverd_session_load(Session, LibraryPath.c_str()), 0);
+  EXPECT_NE(takeString(neverd_last_error(Session))
+                .find("holds 2 object files (left.o, right.o)"),
+            std::string::npos);
+  ASSERT_EQ(neverd_session_set_load_options(Session,
+                                            R"({"archive_member":"left.o"})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, LibraryPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Named("_left"));
+  EXPECT_FALSE(Named("_right"));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  neverd_annotation_set(Session, Entry, "the left member");
+  ASSERT_EQ(neverd_annotations_save(Session), 0)
+      << takeString(neverd_last_error(Session));
+  const auto LeftProject = Project();
+  EXPECT_NE(LeftProject.getString("folder")->str(), LibraryPath + ".neverd");
+  EXPECT_EQ(LeftProject.getObject("input")->getString("archive_member"),
+            "left.o");
+  // By its position, the other member; nothing of the first is its own.
+  ASSERT_EQ(neverd_session_set_load_options(Session, R"({"archive_member":1})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, LibraryPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Named("_right"));
+  EXPECT_FALSE(Named("_left"));
+  EXPECT_EQ(takeString(neverd_session_load_options_json(Session)),
+            R"({"archive_member":1,"loader":"auto"})");
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_TRUE(takeString(neverd_annotation_get(Session, Entry)).empty());
+  const auto RightProject = Project();
+  EXPECT_NE(RightProject.getString("folder"), LeftProject.getString("folder"));
+  EXPECT_EQ(RightProject.getBoolean("matches"), true);
+  // A patch is made in the member that was read, where the library holds
+  // its bytes.
+  const size_t RightOffset = Bytes.find(Right);
+  ASSERT_NE(RightOffset, std::string::npos);
+  neverd_byte_patch_options_v1 Patch{};
+  Patch.struct_size = sizeof(Patch);
+  Patch.address = Entry + 1;
+  Patch.kind = "bytes";
+  Patch.bytes = "09";
+  ASSERT_FALSE(takeString(neverd_byte_patch_apply(Session, &Patch)).empty())
+      << takeString(neverd_last_error(Session));
+  const auto *Patches = neverd_byte_patches_snapshot_v1(Session);
+  ASSERT_TRUE(Patches);
+  ASSERT_EQ(Patches->row_count, 1u);
+  EXPECT_EQ(Patches->rows[0].file_offset, RightOffset + 0x401);
+  neverd_byte_patch_snapshot_free_v1(Patches);
+  ASSERT_EQ(neverd_byte_patch_revert(Session, Entry + 1, 1), 0)
+      << takeString(neverd_last_error(Session));
+  // Saved, the member is read again by the next load that names none.
+  ASSERT_EQ(neverd_load_options_save(Session), 0)
+      << takeString(neverd_last_error(Session));
+  neverd_session_destroy(Session);
+  Session = neverd_session_create();
+  ASSERT_TRUE(Session);
+  neverd_session_set_debug_info_enabled(Session, 0);
+  ASSERT_EQ(neverd_session_load(Session, LibraryPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  EXPECT_TRUE(Named("_right"));
+  // The first member keeps what was made of it.
+  ASSERT_EQ(neverd_session_set_load_options(Session,
+                                            R"({"archive_member":"left.o"})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, LibraryPath.c_str()), 1)
+      << takeString(neverd_last_error(Session));
+  ASSERT_EQ(neverd_annotations_load(Session), 0);
+  EXPECT_EQ(takeString(neverd_annotation_get(Session, Entry)),
+            "the left member");
+  EXPECT_EQ(Project().getString("folder"), LeftProject.getString("folder"));
+  // A member is read by its file's own loader, and named by a name, an id
+  // or a position.
+  for (const char *Invalid :
+       {R"({"loader":"binary","archive_member":"left.o"})",
+        R"({"archive_member":""})", R"({"archive_member":-1})",
+        R"({"archive_member":"left.o","macho_slice":"x86_64"})"})
+    EXPECT_EQ(neverd_session_set_load_options(Session, Invalid), -1) << Invalid;
+  const auto ELFPath = write("member.elf", makeNativeELF(false));
+  ASSERT_EQ(neverd_session_set_load_options(Session,
+                                            R"({"archive_member":"left.o"})"),
+            0);
+  EXPECT_EQ(neverd_session_load(Session, ELFPath.c_str()), 0);
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("no static library"),
+            std::string::npos);
 }
 
 TEST_F(SessionCAPITest, BinaryFilesReadTheirProcessorFromTheirBytes) {

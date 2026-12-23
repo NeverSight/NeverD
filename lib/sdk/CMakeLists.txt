@@ -62,6 +62,7 @@ set(NEVERD_SDK_SOURCES
     capi/LocalTypesDebugContext.cpp
     capi/SessionMsvcSource.cpp
     capi/SessionSidecar.cpp
+    capi/StaticLibraryChoice.cpp
     capi/ProjectInput.cpp
     capi/NeverDCAPIOptimize.cpp
     capi/NeverDCAPIPatch.cpp

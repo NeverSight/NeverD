@@ -1,6 +1,6 @@
 **언어**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD는 **1:1 명령어 수준 리프트**를 중심으로 한 네이티브 �
 | **ELF**(Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**(macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다.
+표의 모든 칸이 구현되어 있지만 통합 깊이는 다릅니다. 자세한 내용은 [아키텍처 커버리지 매트릭스](architecture.md#support-and-test-depth)를 참고하세요. 최신 macOS는 과거의 i386 실행 파일을 링크할 수 없기 때문에, Mach-O i386은 thin(단일 아키텍처) 재배치 가능 오브젝트를 사용합니다. 정적 라이브러리(`.a` 또는 `.lib`)는 `--archive-member`로 고른 오브젝트 멤버를 하나씩 불러옵니다.
 
 그 밖의 타깃에는 각각 전용 가이드가 있습니다.
 

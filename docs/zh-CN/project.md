@@ -1,6 +1,6 @@
 **语言**: [English](../../README.md) | [简体中文](project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD 是面向原生程序与智能合约的分析和反编译引擎，核心�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表中每一格都已实现，只是集成深度不同；详见[架构覆盖矩阵](architecture.md#support-and-test-depth)。Mach-O i386 使用单架构（thin）的可重定位对象，因为现代 macOS 已无法链接历史遗留的 i386 可执行文件。
+表中每一格都已实现，只是集成深度不同；详见[架构覆盖矩阵](architecture.md#support-and-test-depth)。Mach-O i386 使用单架构（thin）的可重定位对象，因为现代 macOS 已无法链接历史遗留的 i386 可执行文件。静态库（`.a` 或 `.lib`）一次加载一个对象成员，用 `--archive-member` 选择。
 
 其他目标各有独立的指南：
 

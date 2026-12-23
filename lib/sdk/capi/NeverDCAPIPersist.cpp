@@ -21,6 +21,7 @@
 #include "neverd/ir/low/LowNoReturn.h"
 #include "neverd/ir/low/PlatformEvidence.h"
 #include "neverd/libc/LibCNames.h"
+#include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/LoadCandidate.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/UniversalSliceLoad.h"
@@ -1890,12 +1891,22 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
                               "Mach-O file, read by its own loader");
     Choice.MachOSlice = Slice->str();
   }
+  // The member of a static library, which its own format's loader reads.
+  if (const auto *Field = Object->get(archive::kMemberKey)) {
+    const auto Member = archive::parseMemberChoice(*Field);
+    if (!Member || !Choice.MachOSlice.empty() ||
+        (Loader && *Loader != AutomaticLoaderName))
+      return loadOptionsError("archive_member names a member of a static "
+                              "library by its name, id or position, read by "
+                              "its own format's loader");
+    Choice.ArchiveMember = *Member;
+  }
   using namespace macho_loader::cache_load;
   if (Object->get(kImageKey) || Loader == kLoader) {
     const auto Image = Object->getString(kImageKey);
     if (Object->get("arm_function_modes") || !Choice.MachOSlice.empty() ||
-        (Object->get(kLoaderKey) && !Loader) || !Image || Image->empty() ||
-        Image->contains('\0') ||
+        !Choice.ArchiveMember.empty() || (Object->get(kLoaderKey) && !Loader) ||
+        !Image || Image->empty() || Image->contains('\0') ||
         (Loader && *Loader != AutomaticLoaderName && *Loader != kLoader))
       return loadOptionsError(kChoiceInvalid);
     Choice.Format = BinaryFormat::MachO;
@@ -1982,6 +1993,9 @@ std::string neverd::sdk::loadOptionsJson(const LoaderChoice &Choice) {
   }
   if (!Choice.MachOSlice.empty())
     Object[macho_loader::kSliceKey] = Choice.MachOSlice;
+  if (!Choice.ArchiveMember.empty())
+    Object[archive::kMemberKey] =
+        archive::memberChoiceJSON(Choice.ArchiveMember);
   if (!Choice.ARMFunctionModes.empty()) {
     llvm::json::Object Modes;
     for (const auto &[Entry, Mode] : Choice.ARMFunctionModes)
@@ -2049,10 +2063,11 @@ neverd::sdk::sessionLoadOptions(const Session *S,
   if (S && S->RequestedLoad)
     return *S->RequestedLoad;
   if (S && S->Loaded &&
-      (S->Img.MachOSharedCache || !S->Img.MachOUniversalSlice.empty())) {
+      (S->Img.MachOSharedCache || !S->Img.MachOUniversalSlice.empty() ||
+       !S->Img.ArchiveMember.empty())) {
     // Reanalysis must retain this session's image even if another window
     // saved a different selection in the input's root load-options file:
-    // a cache's image, or a universal file's slice.
+    // a cache's image, a universal file's slice, or a library's member.
     std::error_code Error;
     if (Input == S->FilePath ||
         std::filesystem::equivalent(Input, S->SanitizeSourcePath, Error))
@@ -2193,7 +2208,8 @@ int neverd_load_options_save(neverd_session_t Sess) {
   // A file read as its header or contents say needs no sidecar.
   if (S->LoadedChoice.Format == BinaryFormat::Unknown &&
       S->LoadedChoice.ARMFunctionModes.empty() &&
-      S->LoadedChoice.MachOSlice.empty()) {
+      S->LoadedChoice.MachOSlice.empty() &&
+      S->LoadedChoice.ArchiveMember.empty()) {
     std::error_code EC;
     std::filesystem::remove(Path, EC);
     if (EC) {

@@ -65,6 +65,8 @@ add_neverd_component_library(NeverDLoader
   PSX/PSXDisc.cpp
   PSX/PSXExecutable.cpp
   PSX/PSXLoader.cpp
+  Archive/StaticLibrary.cpp
+  Archive/StaticLibraryLoader.cpp
   ESP/ESPAppImage.cpp
   ESP/ESPImageLoader.cpp
   XBE/XBELoader.cpp

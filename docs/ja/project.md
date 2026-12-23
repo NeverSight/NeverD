@@ -1,6 +1,6 @@
 **言語**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD は、**命令レベルの 1:1 リフト**を中核とする、ネイテ�
 | **ELF**（Linux / Android） | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O**（macOS / iOS） | ✓ | ✓ | ✓ | ✓ |
 
-表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。
+表のすべてのセルが実装済みですが、統合の深さは異なります。詳しくは[アーキテクチャのカバレッジ表](architecture.md#support-and-test-depth)を参照してください。Mach-O i386 は、現在の macOS が過去の i386 実行ファイルをリンクできないため、thin（単一アーキテクチャ）の再配置可能オブジェクトを使います。静的ライブラリ（`.a` または `.lib`）は、`--archive-member` で選んだオブジェクトメンバーを 1 つずつ読み込みます。
 
 そのほかのターゲットには、それぞれ専用のガイドがあります。
 

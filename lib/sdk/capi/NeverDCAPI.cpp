@@ -39,6 +39,7 @@
 #include "neverd/debug/SymbolStore.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/FuncDetector.h"
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/MachO/MachOLoader.h"
@@ -660,6 +661,9 @@ const char *neverd_identify_json(const char *Path) {
     // The slice of a universal file, which load options name to read it.
     if (!Row.MachOSlice.empty())
       Entry[macho_loader::kSliceKey] = jsonSafeText(Row.MachOSlice);
+    // The member of a static library, which load options name to read it.
+    if (!Row.ArchiveMember.empty())
+      Entry[archive::kMemberKey] = jsonSafeText(Row.ArchiveMember);
     // What a headerless file's bytes show of the processor they hold code
     // for, and the processor a load reads them as unasked.
     if (Row.ISA) {

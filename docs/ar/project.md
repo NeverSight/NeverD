@@ -1,6 +1,6 @@
 **اللغات**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](../it/project.md) | [Русский](../ru/project.md) | [العربية](project.md)
 
-<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center" dir="rtl">
 
@@ -58,7 +58,7 @@ NeverD محرك لتحليل الشيفرة الأصلية والعقود الذ
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-كل خلية مُنفَّذة، مع اختلاف عمق التكامل؛ راجع [مصفوفة تغطية المعمارية](architecture.md#support-and-test-depth). يستخدم Mach-O i386 كائنات قابلة لإعادة التموضع أحادية المعمارية (thin) لأن إصدارات macOS الحالية لا تستطيع ربط ملفات i386 التنفيذية القديمة.
+كل خلية مُنفَّذة، مع اختلاف عمق التكامل؛ راجع [مصفوفة تغطية المعمارية](architecture.md#support-and-test-depth). يستخدم Mach-O i386 كائنات قابلة لإعادة التموضع أحادية المعمارية (thin) لأن إصدارات macOS الحالية لا تستطيع ربط ملفات i386 التنفيذية القديمة. تُحمَّل المكتبة الثابتة (`.a` أو `.lib`) عضوًا كائنيًا واحدًا في كل مرة، يُختار بـ `--archive-member`.
 
 لكل من الأهداف الأخرى دليل خاص به:
 

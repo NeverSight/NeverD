@@ -56,7 +56,7 @@ NeverD is a native and smart-contract analysis and decompilation engine built on
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables.
+Every cell is implemented, though integration depth differs; see the [architecture coverage matrix](docs/architecture.md#support-and-test-depth). Mach-O i386 uses thin relocatable objects because modern macOS cannot link historical i386 executables. A static library (`.a` or `.lib`) loads one object member at a time, chosen with `--archive-member`.
 
 The other targets each have their own guide:
 

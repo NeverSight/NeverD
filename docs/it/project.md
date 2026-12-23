@@ -1,6 +1,6 @@
 **Lingue**: [English](../../README.md) | [简体中文](../zh-CN/project.md) | [繁體中文](../zh-TW/project.md) | [日本語](../ja/project.md) | [한국어](../ko/project.md) | [Français](../fr/project.md) | [Deutsch](../de/project.md) | [Español](../es/project.md) | [Italiano](project.md) | [Русский](../ru/project.md) | [العربية](../ar/project.md)
 
-<!-- i18n-source: 0e275602905ac95046d70823a2056cabaccedf59a0c309d0dbd8903aaaadcf48 -->
+<!-- i18n-source: b01f1019ac05df8370a6020ef53d7afd8a318c8761d16f1b598bf20122df622c -->
 
 <div align="center">
 
@@ -58,7 +58,7 @@ NeverD è un motore di analisi e decompilazione per codice nativo e smart contra
 | **ELF** (Linux / Android) | ✓ | ✓ | ✓ | ✓ |
 | **Mach-O** (macOS / iOS) | ✓ | ✓ | ✓ | ✓ |
 
-Ogni cella è implementata, anche se la profondità di integrazione varia; vedi la [matrice di copertura dell’architettura](architecture.md#support-and-test-depth). Mach-O i386 usa oggetti rilocabili thin (a singola architettura) perché le versioni attuali di macOS non sono più in grado di collegare i vecchi eseguibili i386.
+Ogni cella è implementata, anche se la profondità di integrazione varia; vedi la [matrice di copertura dell’architettura](architecture.md#support-and-test-depth). Mach-O i386 usa oggetti rilocabili thin (a singola architettura) perché le versioni attuali di macOS non sono più in grado di collegare i vecchi eseguibili i386. Una libreria statica (`.a` o `.lib`) si carica un membro oggetto alla volta, scelto con `--archive-member`.
 
 Gli altri target hanno ciascuno una propria guida:
 
