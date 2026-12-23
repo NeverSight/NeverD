@@ -2582,7 +2582,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
           It != EffectiveImportStorageSlots.end() && It->second.Addend == 0)
         Routine = It->second.Name;
       else if (const Import *Imp = Img ? Img->findImportAt(Slot) : nullptr;
-               Imp && Imp->IATAddr == Slot)
+               Imp && Imp->IATAddr == Img->hybridImportSlot(Slot))
         Routine = Imp->Name;
     }
     if (Routine.empty() && KnownTarget) {

@@ -101,6 +101,11 @@ Arch objectArchitecture(const COFFObjectFile &Obj) {
     return Arch::X86;
   case IMAGE_FILE_MACHINE_ARM64:
     return Arch::AArch64;
+  // A hybrid image: its ARM64 and ARM64EC code is AArch64 code, and the CHPE
+  // code map says where its x64 code lies (readHybridMetadata()).
+  case IMAGE_FILE_MACHINE_ARM64EC:
+  case IMAGE_FILE_MACHINE_ARM64X:
+    return Arch::AArch64;
   case IMAGE_FILE_MACHINE_ARMNT:
     return Arch::ARM;
   case IMAGE_FILE_MACHINE_RISCV32:

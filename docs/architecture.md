@@ -25133,6 +25133,27 @@ Input format logic and output rewrite logic are deliberately separate:
 | Xbox disc image (XDVDFS) | `lib/loader/XBE` | none |
 | ESP app image (ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6, ESP32-H2) | `lib/loader/ESP` | none |
 
+A hybrid PE image, ARM64EC or ARM64X, loads as AArch64 code
+(`coff_loader::readHybridMetadata`). The code map of its CHPE metadata says
+which ranges hold ARM64, ARM64EC and x64 code. The x64 ranges are no code of
+the image's processor (`BinaryImage::foreignHybridCodeAt`): discovery and
+both routes leave them out, and an export or entry that names one of the x64
+thunks x64 callers enter the image by is the ARM64EC code the redirection
+metadata leads that thunk to. An ARM64EC image's header says AMD64. An
+ARM64X image's header is its native view's; its x64 view's export table,
+which its dynamic value relocations name, adds the ARM64EC functions, each
+at its code and named `#` and its name where the native view exports the
+name elsewhere, as ARM64EC names its code. Its ARM64EC code calls imports
+through the auxiliary IAT, whose slots are the imports of the IAT slots they
+mirror (`BinaryImage::hybridImportSlot`); `neverd inspect` lists the code
+map, the thunks and those slots as its Hybrid Code table. ARM64EC code is
+read under the Windows ARM64 convention: an indirect call reads as a call of
+the checker the system fills, then of what it leaves in x11, and an entry
+thunk calls the x9 it is entered with. A code map that names code for a
+machine of no known kind, ranges that overlap, or a thunk led to two places
+is refused, and a hybrid image is not rewritten. Its x64 code, the x64
+view's own entry, and the CHPE images of 32-bit x86 are not read.
+
 An XBE image, the executable of the original Xbox, loads as the system maps
 it (`XBELoader`): its headers at the base address the header names, each
 section at its own address with zeros past the bytes the file holds, and each

@@ -16069,6 +16069,77 @@
       }
     },
     {
+      "id": "analysis.pe-hybrid",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "ARM64EC images, whose header says AMD64, and ARM64X images, which hold a native ARM64 view and an x64 one: their ARM64 and ARM64EC code read as AArch64 code by the CHPE code map, their x64 code left out",
+        "Exports and entries that name an x64 thunk, at the ARM64EC code the redirection metadata leads it to; an ARM64X image's x64-view exports beside its native ones",
+        "Calls through the auxiliary IAT, by the import of the IAT slot each of its slots mirrors"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "x64 code in a hybrid image, the CHPE images of 32-bit x86 and the auxiliary IAT of delay-loaded imports are not read. ARM64EC code is read under the Windows ARM64 convention, its variadic calls as such: an indirect call reads as a call of the checker the system fills, then of what it leaves in x11, and an entry thunk calls the x9 it is entered with.",
+        "A hybrid image is not rewritten: its code map and dynamic value relocations would have to follow the code.",
+        "A code map that names code for a machine of no known kind, ranges that overlap, or a thunk led to two places does not load and says why."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.AnARM64ECImageIsAArch64CodeWithoutItsX64Code",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.AnARM64XImageExportsTheFunctionsOfBothViews",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDPEHeaderMappingTests",
+          "source": "unittests/loader/PEHybridTests.cpp",
+          "filter": "PEHybrid.ACodeMapOfNoKnownMachineIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.ACallThroughTheAuxiliaryIATIsACallOfTheImport",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.xbox-disc",
       "kind": "analysis",
       "status": "experimental",

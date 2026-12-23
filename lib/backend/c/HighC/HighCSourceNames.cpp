@@ -124,7 +124,9 @@ void HighCWriter::prepareRecordDefinitions(const std::vector<HighFunc> &Funcs) {
         const auto Callee = debugCallee(E);
         const Import *Imported =
             Opts.Image ? Opts.Image->findImportAt(E.CallAddr) : nullptr;
-        const bool ImportSlot = Imported && Imported->IATAddr == E.CallAddr;
+        const bool ImportSlot =
+            Imported &&
+            Imported->IATAddr == Opts.Image->hybridImportSlot(E.CallAddr);
         if ((!Callee || Callee->PrototypeLibrary != UserPrototypeLibrary) &&
             (ImportSlot || !isOwnFunctionName(Symbol, Funcs)))
           HeaderPrototypes.insert(Prototype);

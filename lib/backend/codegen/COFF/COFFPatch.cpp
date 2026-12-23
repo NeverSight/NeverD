@@ -380,6 +380,13 @@ PatchResult COFFPatcher::patch(const std::filesystem::path &InputPath,
         << "coff_patch: unsupported arch " << getArchName(TargetArch) << "\n";
     return PatchResult{};
   }
+  // Its CHPE code map and dynamic value relocations would have to follow
+  // the code a rewrite moves.
+  if (CachedImage && CachedImage->HybridMachine) {
+    llvm::WithColor::error() << "coff_patch: a hybrid (ARM64EC or ARM64X) "
+                                "image is not rewritten\n";
+    return PatchResult{};
+  }
 
   std::vector<PatchedFunctionEntry> InstalledFunctions;
   PatchResult Patch = readPatchWrite(

@@ -174,6 +174,17 @@ struct ARMCodeRegion {
   ARMCodeRegionKind Kind = ARMCodeRegionKind::Data;
 };
 
+/// The machine a range of a hybrid PE image's code is for, as the image's
+/// CHPE code map says: an ARM64EC or ARM64X image holds ARM64 code, ARM64EC
+/// code and x64 code side by side.
+enum class HybridCodeKind : uint8_t { Arm64 = 0, Arm64EC = 1, Amd64 = 2 };
+
+struct HybridCodeRange {
+  va_t Start = 0;
+  va_t End = 0;
+  HybridCodeKind Kind = HybridCodeKind::Arm64;
+};
+
 /// Exact encoded relocation field that materializes a complete address
 /// operand. EncodedValue is the canonical unsigned value written to Width
 /// bytes; TargetVA is the mapped address it denotes. Keeping both prevents a
@@ -312,6 +323,33 @@ struct BinaryImage {
   std::map<va_t, InstructionMode> ARMCodeModeEntries;
   /// Sorted, disjoint section-relative ELF mapping intervals, including $d.
   std::vector<ARMCodeRegion> ARMCodeRegions;
+  /// A hybrid PE image's CHPE code map, sorted and disjoint: the machine
+  /// each range of its code is for. The image's processor, AArch64, reads
+  /// its ARM64 and ARM64EC code; its x64 code is no code of that processor.
+  std::vector<HybridCodeRange> HybridCodeRanges;
+  /// The machine of a hybrid PE image: IMAGE_FILE_MACHINE_ARM64EC for one
+  /// an x64 loader runs, whose header says AMD64, IMAGE_FILE_MACHINE_ARM64X
+  /// for one that holds a native ARM64 view as well; zero otherwise.
+  uint16_t HybridMachine = 0;
+  /// Where each x64 thunk of a hybrid image leads in its ARM64EC code, by
+  /// thunk, sorted: the CHPE redirection metadata.
+  std::vector<std::pair<va_t, va_t>> HybridRedirections;
+  /// A hybrid image's auxiliary IAT, through which its ARM64EC code calls
+  /// imports: each of its slots with the IAT slot of the same import, which
+  /// it mirrors, sorted. The import is the IAT slot's.
+  std::vector<std::pair<va_t, va_t>> HybridAuxiliaryImportSlots;
+  /// The IAT slot a slot of a hybrid image's auxiliary IAT mirrors, or
+  /// \p Addr itself.
+  va_t hybridImportSlot(va_t Addr) const {
+    const auto It = std::lower_bound(
+        HybridAuxiliaryImportSlots.begin(), HybridAuxiliaryImportSlots.end(),
+        Addr, [](const std::pair<va_t, va_t> &Entry, va_t Address) {
+          return Entry.first < Address;
+        });
+    return It != HybridAuxiliaryImportSlots.end() && It->first == Addr
+               ? It->second
+               : Addr;
+  }
   /// Decoded instruction spans reachable from exact AArch32 code entries.
   /// Unlike mapping intervals, these do not claim the gaps between paths.
   std::vector<ARMCodeRegion> ARMReachableCodeRegions;
@@ -863,6 +901,42 @@ struct BinaryImage {
   /// Exact ELF mapping interval, when one owns this AArch32 address. A $d
   /// interval is data even when it lies inside an executable section or a
   /// sized function symbol.
+  /// The range of a hybrid PE image's x64 code that holds \p Addr, or
+  /// null: code, but not of the image's processor.
+  const HybridCodeRange *foreignHybridCodeAt(va_t Addr) const {
+    if (HybridCodeRanges.empty())
+      return nullptr;
+    const auto It =
+        std::upper_bound(HybridCodeRanges.begin(), HybridCodeRanges.end(), Addr,
+                         [](va_t Address, const HybridCodeRange &Range) {
+                           return Address < Range.Start;
+                         });
+    if (It == HybridCodeRanges.begin())
+      return nullptr;
+    const HybridCodeRange &Range = *std::prev(It);
+    return Addr < Range.End && Range.Kind == HybridCodeKind::Amd64 ? &Range
+                                                                   : nullptr;
+  }
+  /// The start of the first range of a hybrid image's x64 code at or past
+  /// \p Addr, or InvalidVA.
+  va_t nextForeignHybridCode(va_t Addr) const {
+    for (const HybridCodeRange &Range : HybridCodeRanges)
+      if (Range.Kind == HybridCodeKind::Amd64 && Range.End > Addr)
+        return std::max(Range.Start, Addr);
+    return InvalidVA;
+  }
+  /// The ARM64EC code a hybrid image's x64 thunk at \p Thunk leads to.
+  std::optional<va_t> hybridRedirection(va_t Thunk) const {
+    const auto It = std::lower_bound(
+        HybridRedirections.begin(), HybridRedirections.end(), Thunk,
+        [](const std::pair<va_t, va_t> &Entry, va_t Address) {
+          return Entry.first < Address;
+        });
+    if (It == HybridRedirections.end() || It->first != Thunk)
+      return std::nullopt;
+    return It->second;
+  }
+
   const ARMCodeRegion *armMappingRegionAt(va_t Addr) const {
     if (Arch != neverd::Arch::ARM)
       return nullptr;
@@ -1340,6 +1414,18 @@ struct BinaryImage {
   /// metadata has no owner; a genuinely section-less segment owns its
   /// materialized bytes as one compatibility range.
   std::optional<va_t> mappedObjectOwnerEnd(va_t Addr) const {
+    const std::optional<va_t> End = formatObjectOwnerEnd(Addr);
+    // A hybrid image's x64 code owns its range, and the code of the image's
+    // own processor ends where the next such range starts.
+    if (!End || HybridCodeRanges.empty())
+      return End;
+    if (const HybridCodeRange *Foreign = foreignHybridCodeAt(Addr))
+      return std::min<va_t>(Foreign->End, *End);
+    return std::min<va_t>(nextForeignHybridCode(Addr), *End);
+  }
+
+  /// mappedObjectOwnerEnd() by the format's own records alone.
+  std::optional<va_t> formatObjectOwnerEnd(va_t Addr) const {
     const Segment *Seg = getSegmentFor(Addr);
     if (!Seg || Addr < Seg->VA || Seg->Data.empty() ||
         Seg->Data.size() > InvalidVA - Seg->VA)
@@ -1375,6 +1461,8 @@ struct BinaryImage {
   bool isCodeAddress(va_t Addr) const {
     if (!machODataInCodeRanges(MachODataInCode, Addr, 1).empty())
       return false;
+    if (foreignHybridCodeAt(Addr))
+      return false;
     const Segment *Seg = getSegmentFor(Addr);
     if (!Seg)
       return false;
@@ -1400,6 +1488,9 @@ struct BinaryImage {
     if (Size == 0 || Size - 1 > InvalidVA - Addr)
       return false;
     if (!machODataInCodeRanges(MachODataInCode, Addr, Size).empty())
+      return false;
+    if (!HybridCodeRanges.empty() &&
+        nextForeignHybridCode(Addr) <= Addr + (Size - 1))
       return false;
     const va_t Last = Addr + Size - 1;
     const Segment *FirstSeg = getSegmentFor(Addr);
@@ -1947,8 +2038,9 @@ struct BinaryImage {
   /// veneer registered for it.  IAT identity retains precedence for existing
   /// data-slot callers; use findImportStubAt when executable identity matters.
   const Import *findImportAt(va_t Addr) const {
+    const va_t Slot = hybridImportSlot(Addr);
     for (const auto &Imp : Imports)
-      if (Imp.IATAddr == Addr)
+      if (Imp.IATAddr == Slot)
         return &Imp;
     return findImportStubAt(Addr);
   }
@@ -1961,6 +2053,11 @@ struct BinaryImage {
     for (const auto &Imp : Imports)
       if (Imp.IATAddr != 0 && !Imp.Name.empty())
         Result.try_emplace(Imp.IATAddr, Imp.Name);
+    // A slot of a hybrid image's auxiliary IAT names the import of the IAT
+    // slot it mirrors.
+    for (const auto &[Aux, Slot] : HybridAuxiliaryImportSlots)
+      if (const auto It = Result.find(Slot); It != Result.end())
+        Result.try_emplace(Aux, std::string(It->second));
     for (const auto &[Addr, Index] : ImportStubIndices)
       if (Index < Imports.size() && !Imports[Index].Name.empty() &&
           isFunctionEntryCandidateAt(Addr))
