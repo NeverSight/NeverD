@@ -475,7 +475,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // that unwinds into a landing pad ends its block, and its straight-line
       // code goes on in the block after it (straightLineContinuation).
       MedBlock *const Continuation = straightLineContinuation(Func, Blk, OI);
-      bool Straight = ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false);
+      bool Straight =
+          ScanReads(Blk.Ops, OI + 1, Redefined, /*PastBlock=*/false);
       if (Straight && Continuation)
         Straight =
             ScanReads(Continuation->Ops, 0, Redefined, /*PastBlock=*/false);
@@ -728,7 +729,6 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       Op.RegisterReturnFields = std::move(ReturnFields);
 
       std::vector<MedOp> Extracts;
-      std::vector<std::pair<uint64_t, std::pair<int, int>>> NewVers;
       uint16_t Cum = 0;
       for (auto &F : Fields) {
         int Id = (F.RegOff == OrigOut.RegOff) ? OrigOut.Id : NextId++;
@@ -747,11 +747,23 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         Ex.addInput(Tv);
         Ex.addInput(MedVar::makeConst(Cum, TRI.PointerSize));
         Extracts.push_back(Ex);
-        NewVers.push_back({F.RegOff, {Id, Ver}});
         Cum += F.Size;
       }
       Blk.Ops.insert(Blk.Ops.begin() + OI + 1, Extracts.begin(),
                      Extracts.end());
+
+      // A self-view may still spell the pre-call register at full width.
+      // Read the extracted field itself if it covers the complete slice;
+      // a wider access would load past the field's SSA storage at -O0.
+      const auto Rewire = [&](MedOp &Read, unsigned I, const MedVar &Field) {
+        auto &Input = Read.Inputs[I];
+        Input.Id = Field.Id;
+        Input.SSAVer = Field.SSAVer;
+        if (I == 0 && Read.NumInputs == 2 && isSelfView(Read) &&
+            Input.Size > Field.Size && Read.Inputs[1].isConst() &&
+            Read.Inputs[1].ConstVal == 0 && Read.Output.Size <= Field.Size)
+          Input.Size = Field.Size;
+      };
 
       // Whether \p Nx ends the reads of field \p F: it writes the field's
       // register (a view of the register's own value forwards it), or it is
@@ -786,11 +798,9 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
           auto &In = Nx.Inputs[I];
           if (In.Kind != MedVar::Reg)
             continue;
-          for (auto &NV : NewVers)
-            if (In.RegOff == NV.first && !Done.count(NV.first)) {
-              In.Id = NV.second.first;
-              In.SSAVer = NV.second.second;
-            }
+          for (const auto &Ex : Extracts)
+            if (In.RegOff == Ex.Output.RegOff && !Done.count(In.RegOff))
+              Rewire(Nx, I, Ex.Output);
         }
         // A view of the extract is not a redefinition; marking it Done would
         // strand a later full-width read of the same field (e.g. a pointer
@@ -798,9 +808,9 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
         // would keep its stale pre-call version (#470-style sub-register view
         // handling).
         if (Nx.Output.Kind == MedVar::Reg && !isSelfView(Nx))
-          for (auto &NV : NewVers)
-            if (Nx.Output.RegOff == NV.first)
-              Done.insert(NV.first);
+          for (const auto &Ex : Extracts)
+            if (Nx.Output.RegOff == Ex.Output.RegOff)
+              Done.insert(Ex.Output.RegOff);
       }
 
       // Cross-block straight-line reads: a field still live at the call block's
@@ -812,9 +822,9 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
       // single-predecessor successors so the call block provably dominates
       // them; a field carried through a PHI is handled by the PHI-arg update
       // below.
-      for (size_t K = 0; K < NewVers.size(); ++K) {
-        const auto &NV = NewVers[K];
-        if (Done.count(NV.first))
+      for (size_t K = 0; K < Extracts.size(); ++K) {
+        const auto &Field = Extracts[K].Output;
+        if (Done.count(Field.RegOff))
           continue;
         std::set<int> Seen{Blk.Id};
         std::vector<int> Work(Blk.Succs.begin(), Blk.Succs.end());
@@ -828,7 +838,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
             continue; // not dominated solely by the call chain
           bool HasFieldPhi = false;
           for (const auto &Phi : SB->Phis)
-            if (Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == NV.first)
+            if (Phi.Output.Kind == MedVar::Reg &&
+                Phi.Output.RegOff == Field.RegOff)
               HasFieldPhi = true;
           if (HasFieldPhi)
             continue; // the PHI (updated below) carries the value
@@ -836,10 +847,8 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
           for (auto &Nx : SB->Ops) {
             for (uint8_t I = 0; I < Nx.NumInputs; ++I)
               if (Nx.Inputs[I].Kind == MedVar::Reg &&
-                  Nx.Inputs[I].RegOff == NV.first) {
-                Nx.Inputs[I].Id = NV.second.first;
-                Nx.Inputs[I].SSAVer = NV.second.second;
-              }
+                  Nx.Inputs[I].RegOff == Field.RegOff)
+                Rewire(Nx, I, Field);
             if (EndsField(Nx, Fields[K])) {
               Redef = true;
               break;
@@ -855,9 +864,9 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
               for (auto &Phi : Join->Phis)
                 for (auto &A : Phi.Args)
                   if (A.first == SB->Id && A.second.Kind == MedVar::Reg &&
-                      A.second.RegOff == NV.first) {
-                    A.second.Id = NV.second.first;
-                    A.second.SSAVer = NV.second.second;
+                      A.second.RegOff == Field.RegOff) {
+                    A.second.Id = Field.Id;
+                    A.second.SSAVer = Field.SSAVer;
                   }
           Work.insert(Work.end(), SB->Succs.begin(), SB->Succs.end());
         }
@@ -878,10 +887,11 @@ void LowToMedConverter::modelCallStructReturn(MedFunc &Func) {
           for (auto &Phi : B.Phis)
             for (auto &A : Phi.Args)
               if (A.first == Blk.Id && A.second.Kind == MedVar::Reg)
-                for (auto &NV : NewVers)
-                  if (A.second.RegOff == NV.first && !Done.count(NV.first)) {
-                    A.second.Id = NV.second.first;
-                    A.second.SSAVer = NV.second.second;
+                for (const auto &Ex : Extracts)
+                  if (A.second.RegOff == Ex.Output.RegOff &&
+                      !Done.count(A.second.RegOff)) {
+                    A.second.Id = Ex.Output.Id;
+                    A.second.SSAVer = Ex.Output.SSAVer;
                   }
         }
       OI += Extracts.size();

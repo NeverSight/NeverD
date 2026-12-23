@@ -79,6 +79,7 @@ add_neverd_component_library(NeverDLoader
   COFF/COFFLoaderUtils.cpp
   COFF/COFFObjectExterns.cpp
   COFF/COFFObjectView.cpp
+  COFF/PEHybrid.cpp
   COFF/PEImports.cpp
   COFF/PEHeaderMapping.cpp
   COFF/PEHeaderInitialization.cpp

@@ -31,6 +31,10 @@ struct BinaryImage;
 struct IntegerArgumentLayout;
 struct MedValueReads;
 
+/// A private i386 call can read a restored nonvolatile register after
+/// source-stack classification. Retain the store backing that argument.
+void retainI386RegisterArgumentSaves(MedFunc &Func);
+
 /// Whether \p V is the value register \p RegOff holds at \p Func's entry:
 /// its version zero, or the entry seed that copies it (`COPY RSI.1 = RSI`).
 bool isEntryLiveInValue(const MedFunc &Func, const MedVar &V, uint64_t RegOff);

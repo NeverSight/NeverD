@@ -913,6 +913,21 @@ TEST_P(MedPrologueSaves, AlignedSaveMustBePrivateForEveryEntryResidue) {
   }
 }
 
+TEST_P(MedPrologueSaves, ARecoveredCallArgumentObservesTheSavedWord) {
+  for (bool Forward : {false, true}) {
+    auto Func = pushedRbx();
+    auto &Ops = Func.Blocks.front().Ops;
+    Ops.back() = op(NdOp::CALL, none(), {MedVar::makeConst(0x3000, 8)});
+    Ops.back().IsTailCall = true;
+    auto &Call = Func.CallInfos.emplace_back();
+    Call.BlockId = 0;
+    Call.OpIdx = Ops.size() - 1;
+    Call.Args = {Forward ? temp(10) : rbx(1)};
+    markStackAccesses(Func, Arch::X64, BinaryFormat::ELF);
+    EXPECT_EQ(save(Func).PrologueSave, !Forward);
+  }
+}
+
 TEST_P(MedPrologueSaves, ACallCanObserveAnExposedSaveSlot) {
   for (bool InMetadata : {false, true}) {
     for (bool PassSlot : {false, true}) {
@@ -2134,6 +2149,11 @@ TEST(SourceStackSpills, RegisterSuffixesNeedCurrentSourceCalleeProofs) {
         : Mode == 10           ? SourceRegisterParameterReads{{0, 4}}
                                : SourceRegisterParameterReads{};
     EXPECT_EQ(Reads, Expected);
+    const auto Index = valueReadsOf(Func);
+    Budget = Mode == 11 ? 1 : 4096;
+    EXPECT_EQ(
+        sourceRegisterParameterReads(Func, Callees, Budget, {}, Index.get()),
+        Expected);
   }
 }
 

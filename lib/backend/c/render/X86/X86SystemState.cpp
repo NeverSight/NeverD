@@ -17,6 +17,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
@@ -33,6 +34,37 @@ std::string renderX64LinuxBootJump(uint32_t Target, uint32_t BootParams) {
   return "__asm__ volatile(\"jmp {*%0|%0}\" : : \"a\"((uint64_t)0x" +
          llvm::utohexstr(Target) + "), \"S\"((uint64_t)0x" +
          llvm::utohexstr(BootParams) + ") : \"memory\");\n";
+}
+
+std::optional<std::string>
+renderI386EntryWords(llvm::ArrayRef<I386EntryWord> Inputs) {
+  // Even at -O0 assigning the first asm's memory output to a C
+  // temporary can reuse EAX before the last asm snapshots it. One
+  // instruction template makes all inputs simultaneous to the compiler.
+  if (Inputs.size() < 2 || Inputs.size() > I386EntryWord::Registers)
+    return std::nullopt;
+  unsigned Seen = 0;
+  std::string Body, Outputs, Clobbers;
+  for (auto [Index, Word] : llvm::enumerate(Inputs)) {
+    if (!isX86EntryGPR(Arch::X86, Word.Register, 4) ||
+        Word.Register == x86reg::RBP || Word.Destination.empty())
+      return std::nullopt;
+    const auto Bit = 1u << (Word.Register / 8);
+    if (Seen & Bit)
+      return std::nullopt;
+    Seen |= Bit;
+    const auto Name = x64GuestEntryName(Word.Register, 4);
+    const auto Slot = "%" + std::to_string(Index);
+    if (Index) {
+      Body += "\\n\\t";
+      Outputs += ", ";
+    }
+    Body += "mov{l %%" + Name + ", " + Slot + "| " + Slot + ", " + Name + "}";
+    Outputs += "\"=m\"(" + Word.Destination + ")";
+    Clobbers += "\"" + Name + "\", ";
+  }
+  return "__asm__ volatile(\"" + Body + "\" : " + Outputs + " : : " + Clobbers +
+         "\"memory\");\n";
 }
 
 std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {

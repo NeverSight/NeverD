@@ -1023,10 +1023,15 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // (goRegisterArgumentLayout).
   const std::optional<IntegerArgumentLayout> GoRegisters =
       goRegisterArgumentLayout(TargetArch, Func.IntegerArgumentRegisters);
-  const auto Layout = Func.StackArgumentsOnly
-                          ? goStackArgumentLayout(TargetArch)
-                      : GoRegisters ? *GoRegisters
-                                    : TRI.integerArgumentLayout(Fmt);
+  auto Layout = Func.StackArgumentsOnly ? goStackArgumentLayout(TargetArch)
+                : GoRegisters           ? *GoRegisters
+                                        : TRI.integerArgumentLayout(Fmt);
+  // A private Linux continuation may have a leading register before
+  // the ABI arguments. Don't synthesize a second SysV prefix when it
+  // also reads a stack slot. The physical stack base hasn't changed.
+  if (LinuxCalls && TargetArch == Arch::X64 && !GoRegisters &&
+      !Func.StackArgumentsOnly && !Func.IntegerArgumentRegisters.empty())
+    Layout.Registers = Func.IntegerArgumentRegisters;
   // A declared MEMORY argument need not exhaust the integer registers.
   // Its first word follows the declared prefix, just as at the call site.
   const auto ParamRegs = BoundStackWords
@@ -1806,6 +1811,11 @@ void LowToMedConverter::detectCc(MedFunc &Func, Arch TheArch, BinaryFormat Fmt,
   std::vector<uint64_t> ParamRegs;
   llvm::ArrayRef<uint64_t> IntegerRegs =
       TRI.integerArgumentLayout(Fmt).Registers;
+  // A proved hot-to-cold comparison can already have established a
+  // private continuation order. Ordinary callees retain the ABI order.
+  if (TheArch == Arch::X64 && LinuxCalls && SourceReturnProjectionEnabled &&
+      !Func.IntegerArgumentRegisters.empty())
+    IntegerRegs = Func.IntegerArgumentRegisters;
   // A function that reads at entry, as a value and not as scratch, a
   // register only the convention's alternate order has takes its arguments
   // in that order (GCC's i386 regparm EAX, EDX, ECX).  A push that only
