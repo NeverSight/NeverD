@@ -45,6 +45,8 @@ Aprire un binario o un progetto con **File → Apri**, oppure trascinare un file
 
 In **Avvio rapido**, l’icona indica il formato del file. Tranne che per i progetti, il formato viene riconosciuto dall’intestazione. Se è sconosciuto, compare `BIN`. Nel menu **File** e nella finestra di selezione dei file, le icone si basano solo sull’estensione.
 
+Fare clic con il pulsante destro su un file recente e scegliere **Cancella cronologia**. Dopo la conferma vengono rimossi solo i percorsi e le date di apertura, non i file.
+
 **Applica automaticamente le firme incluse quando apri un file** è disattivato per impostazione predefinita in **Opzioni → Generale**. Se attivo, usa solo `signature/` accanto all’eseguibile. Un errore di caricamento non impedisce di aprire il file. Il caricamento manuale rimane disponibile.
 
 **File → Carica file → Applica le firme incluse** applica subito la stessa cartella `signature/` al file aperto, senza scegliere una directory. Anche il menu contestuale della finestra delle funzioni lo offre, su una riga o sotto le righe.

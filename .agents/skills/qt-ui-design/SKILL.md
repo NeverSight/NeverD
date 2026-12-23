@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.111"
+  version: "1.119"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Keep the same destination ink across the title bar and sidebar. Distinguish Dock from Restore and review every unsaved file."
+  changelog: "Test reset separately from restore; keep compact review panes readable and controls usable with motion off."
 ---
 # Qt UI Design
 
@@ -24,6 +24,39 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Check **Reset desktop** with an open pane and with its closed placeholder.
+Verify the actual tab group and split geometry. Send Tab to the active
+window immediately after reset, without refocusing the listing in the test.
+Try a narrow Harness pane with a large interface font, long translated
+actions and two different references whose visible prefixes match.
+Open the same folder in the two file pickers. Can you find Home, Documents
+and Downloads by shape alone? Compare the closed path with the popup,
+then try an empty folder, a filter miss and Save. In a new project, look
+for competing folder marks near Browse. Check the files pane with no files,
+then with a long path; give the path the space between compact actions.
+Open the theme list in Colors, General and Harness. Can you read the
+sample while browsing options with the mouse or arrow keys? Press Esc,
+then try a different option and cancel the dialog. Check the sample, the
+field and the saved value separately. Repeat with the largest code size.
+Search for a documented English command in a translated workbench. Can
+you see why it matched? Clear a filter that isolated a late shortcut and
+check where the selection is. In Harness, compare two nearly identical
+long names by keyboard, then hold the key and filter down to no matches.
+Stretch Find in view, then narrow it. Does the input take the space
+without separating the three options? In Harness, open /copy on a reply
+with a quote and several languages. Inspect the gap above the composer
+at both ends of the list. Check that moving the highlight preserves the
+language marks, then click the history arrow rather than its row.
+Compare an empty Plugin manager with a filtered one. Does the filter
+stay under the pointer? In Tool Center try a long source ID, then check
+that both Browse actions identify the file they choose.
+Compare Quick Start's recent menu and the Harness project menu. Can you
+distinguish removing one list entry from permanently deleting records with
+colour turned off? Toggle the choice without moving the pointer. Check the
+Cancel position, dismiss and reopen. Narrow Quick Start with a long translation
+and a missing file selected; try the same window with no history.
+Read the title with the project tree open and closed. No duplicate folder
+or empty icon slot; pin a conversation and check its mark and the switcher.
 Compare the Files and Side chat marks in the title bar with their sidebar
 counterparts. Keep utilities neutral. Distinguish a destructive command from
 a dismiss button by shape, even without colour.
@@ -52,6 +85,10 @@ button. Check Open, Save, Back, Copy, Settings and Zoom together on the
 enabled toolbar and menus. Compare the folder with a warning and with
 a directory list. Reserve dimming for unavailable actions.
 Compare Quick Start with a full history, an empty one and a missing file.
+Sweep the three actions, stop halfway and press. Does the shortcut
+identify the action without flashing? Compare a full toolbar with an
+idle one. Check a splitter in Jump and drag the Harness sidebar by its
+ends, not only over the short grip. Check reduced motion separately.
 Read the folder and date on the selected row in both high-contrast themes.
 Match the same file in the File menu and picker without opening it to
 choose an icon. Check About and Quick Start on both sides of a theme change.
@@ -382,7 +419,7 @@ Motion communicates state, relationship, and causality. Every animation must be 
 - **Duration budgets:** Small elements (icons, badges): 100–150 ms. Medium elements (cards, panels): 200–300 ms. Full-screen transitions: 300–400 ms. Never exceed 500 ms for any UI animation — slower feels broken.
 - **Limit simultaneous animations** to one or two elements. Animating the whole screen at once disorients.
 - **Animate only `transform` and `opacity`** in QML/CSS — these are GPU-composited. Animating geometry (width, height, anchors) triggers layout recalculation and causes jank.
-- **Honour user preference for reduced motion.** On the web, gate non-essential animation behind the `prefers-reduced-motion` CSS media query. Qt 6.x has no built-in equivalent: expose a project-level setting (for example a singleton property bound to `QSettings` or to a runtime accessibility option) and gate animations on it. When the user opts out, replace animation with instant transitions — do not simply slow them down.
+- **Honour user preference for reduced motion.** On the web, gate non-essential animation behind the `prefers-reduced-motion` CSS media query. On Qt 6.12 and newer, check the system [motion preference](https://doc.qt.io/qt-6/qaccessibilityhints.html#motionPreference-prop) via `QGuiApplication::styleHints()->accessibility()` or `Application.styleHints.accessibility` in QML. On older versions use a project-level setting or a platform preference. When the user opts out, replace animation with instant transitions — do not simply slow them down.
 - **Spatial consistency:** Elements that move between screens should animate in the direction that matches their destination (forward = slide left, back = slide right for LTR layouts).
 ### 1.2 Typography scale (desktop/web)
 

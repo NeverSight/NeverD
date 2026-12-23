@@ -45,6 +45,8 @@ Ouvrez un binaire ou un projet avec **Fichier → Ouvrir**, ou déposez un fichi
 
 Dans le **Démarrage rapide**, l’icône indique le format du fichier. Sauf pour les projets, le format est déduit de l’en-tête. Si celui-ci n’est pas reconnu, l’icône affiche `BIN`. Dans le menu **Fichier** et la boîte de sélection de fichiers, les icônes se fondent uniquement sur l’extension.
 
+Faites un clic droit sur un fichier récent et choisissez **Effacer l’historique**. Après confirmation, seuls les chemins et les dates d’ouverture sont effacés, pas les fichiers.
+
 **Appliquer automatiquement les signatures fournies à l’ouverture** est désactivé par défaut dans **Options → Général**. Une fois cette option activée, seul le dossier `signature/` à côté de l’exécutable est utilisé. Une erreur de chargement ne bloque pas l’ouverture. Le chargement manuel reste disponible.
 
 **Fichier → Charger un fichier → Appliquer les signatures fournies** applique immédiatement le même dossier `signature/` au fichier ouvert, sans choisir de répertoire. Le menu contextuel de la fenêtre des fonctions le propose aussi, sur une ligne ou sous les lignes.

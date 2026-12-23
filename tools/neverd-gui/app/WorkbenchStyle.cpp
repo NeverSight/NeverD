@@ -55,6 +55,8 @@ namespace neverd::gui {
 namespace {
 /// The location combo and its navigation and view tools in Qt's file dialog.
 constexpr char FileDialogTools[] = "hboxLayout";
+constexpr char FileDialogLocation[] = "lookInCombo";
+constexpr char FileDialogName[] = "fileNameEdit";
 /// The object name of Qt's file dialog places pane.
 constexpr char FileDialogPlaces[] = "sidebar";
 /// The object name of Qt's file dialog detail view.
@@ -476,6 +478,8 @@ DeviceBox fieldFace(const QWidget &field) {
   const bool command =
       field.objectName() == QLatin1String("outputCommand") ||
       field.objectName() == QLatin1String("bookmarkDescription") ||
+      (field.objectName() == QLatin1String(FileDialogName) &&
+       qobject_cast<const QFileDialog *>(field.window())) ||
       field.objectName() == QLatin1String("findInViewText") ||
       (qobject_cast<const QLineEdit *>(&field) &&
        qobject_cast<QInputDialog *>(field.parentWidget()));
@@ -504,9 +508,9 @@ DeviceBox fieldFace(const QWidget &field) {
 }
 
 /// A standalone action keeps an edge. Flat commands need one only in high
-/// contrast. A standard Cancel or a copy action beside Close has a quiet
-/// face, not a second primary action. None of these choices changes Return or
-/// keyboard focus.
+/// contrast. A secondary answer, Cancel, Close or copy command has a
+/// quiet face. The actual default, including a cautious No, takes priority
+/// without changing keyboard focus or what Return does.
 DeviceBox pushButtonFace(const QPushButton &button) {
   const auto option = paintedOption<QPushButton, QStyleOptionButton>(button);
   const bool enabled = option.state & QStyle::State_Enabled;
@@ -538,6 +542,9 @@ DeviceBox pushButtonFace(const QPushButton &button) {
       qobject_cast<const QDialogButtonBox *>(button.parentWidget());
   if (box && !Theme::instance().highContrast() &&
       (box->button(QDialogButtonBox::Cancel) == &button ||
+       box->button(QDialogButtonBox::Close) == &button ||
+       box->button(QDialogButtonBox::Yes) == &button ||
+       box->button(QDialogButtonBox::No) == &button ||
        (flat && button.property("copyCommand").toBool()))) {
     face.fill = chrome("ChoiceField");
     face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
@@ -656,8 +663,8 @@ std::optional<DeviceBox> faceOf(const QWidget &widget, QRect &bounds) {
 
 /// A check box's, radio button's or list item's box and its mark, as the
 /// theme drew them through the style sheet: a quiet fill and white mark while
-/// on, the focus color's outline under the pointer, and only an outline while
-/// it cannot act.  A list's boxes neither answer the pointer nor dim.
+/// on, a quiet edge under the pointer, and only an outline while it cannot
+/// act. A list's boxes neither answer the pointer nor dim.
 void paintIndicator(QStyle::PrimitiveElement element,
                     const QStyleOption &option, QPainter &painter) {
   namespace config = ::neverd::limits::gui_config;
@@ -676,10 +683,13 @@ void paintIndicator(QStyle::PrimitiveElement element,
     box.border = chrome(marked ? "DisabledText" : "DisabledBorder");
   } else if (marked) {
     box.fill = chrome("CheckboxChecked");
-    box.border = chrome("CheckboxCheckedBorder");
+    box.border = chrome(hover ? "QuietFocus" : "CheckboxCheckedBorder");
   } else {
     box.fill = chrome("CheckboxBackground");
-    box.border = chrome(hover ? "Focus" : "CheckboxBorder");
+    box.border = chrome(hover ? "QuietFocus" : "CheckboxBorder");
+    if (hover && !Theme::instance().highContrast())
+      box.fill = chrome(option.state & QStyle::State_Sunken ? "ButtonPressed"
+                                                            : "ButtonHover");
   }
   paintDeviceBox(painter, option.rect, box);
   if (!marked)
@@ -992,6 +1002,18 @@ void WorkbenchStyle::drawPrimitive(PrimitiveElement element,
       // that shows its fields only while checked would around none of them.
       const auto *frame = qstyleoption_cast<const QStyleOptionFrame *>(option);
       const bool flat = frame && (frame->features & QStyleOptionFrame::Flat);
+      // Untitled groups collect related controls without another outline.
+      // A titled group still needs its frame, as does high contrast.
+      if (!flat && widget && widget->property("untitled").toBool() &&
+          !Theme::instance().highContrast()) {
+        paintDeviceBox(*painter, option->rect,
+                       DeviceBox{chrome("ChoiceField"),
+                                 {},
+                                 0,
+                                 DeviceBox().edges,
+                                 config::kIconButtonFaceRadius});
+        return;
+      }
       paintDeviceBox(
           *painter, option->rect,
           DeviceBox{QColor(), chrome("Border"), 1,
@@ -1429,8 +1451,9 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_DirIcon:
   case SP_DirClosedIcon:
   case SP_DirLinkIcon:
-  case SP_DirHomeIcon:
     return rowIcon(QStringLiteral("folder"));
+  case SP_DirHomeIcon:
+    return rowIcon(QStringLiteral("place_home"));
   case SP_DirOpenIcon:
   case SP_DirLinkOpenIcon:
     return rowIcon(QStringLiteral("open"));
@@ -1440,8 +1463,9 @@ QIcon WorkbenchStyle::standardIcon(StandardPixmap pixmap, const QStyleOption *,
   case SP_FileLinkIcon:
     return icon(QStringLiteral("file"));
   case SP_ComputerIcon:
-  case SP_DesktopIcon:
     return icon(QStringLiteral("computer"));
+  case SP_DesktopIcon:
+    return rowIcon(QStringLiteral("computer"));
   case SP_DriveHDIcon:
   case SP_DriveFDIcon:
   case SP_DriveCDIcon:
@@ -1564,6 +1588,15 @@ void WorkbenchStyle::polish(QWidget *widget) {
   // draws them as the style sheet's item rules say, like a menu's.
   if (auto *combo = qobject_cast<QComboBox *>(widget)) {
     combo->setAttribute(Qt::WA_Hover);
+    // Leave the closed location field to the path. Keep icons in the
+    // popup, where they help distinguish locations just as in the sidebar.
+    if (combo->objectName() == QLatin1String(FileDialogLocation) &&
+        qobject_cast<QFileDialog *>(combo->window())) {
+      constexpr int side =
+          ::neverd::limits::gui_config::kWorkbenchStyleSmallIconSize;
+      combo->setIconSize(QSize(0, 0));
+      combo->view()->setIconSize(QSize(side, side));
+    }
     if (!qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
       combo->setItemDelegate(new QStyledItemDelegate(combo));
   }

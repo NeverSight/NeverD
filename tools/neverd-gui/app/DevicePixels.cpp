@@ -316,13 +316,20 @@ void fillDeviceLine(QPainter &painter, const QRect &line,
   painter.fillRect(run, color);
 }
 
-void paintDeviceSeparator(QPainter &painter, const QRect &line,
+void paintDeviceSeparator(QPainter &painter, const QRect &track,
                           Qt::Orientation orientation, const QColor &color,
                           qreal barWidth, const QColor &bar) {
-  fillDeviceLine(painter, line, orientation, color);
-  if (line.isEmpty() || !shows(bar))
+  fillDeviceLine(painter, track, orientation, color);
+  if (track.isEmpty() || !shows(bar))
     return;
+  // Highlight the grip, not the full height or width of the window.
+  // Trim both ends equally before snapping. The hit area does not change.
+  constexpr int kGripLength = 48;
   const bool across = orientation == Qt::Horizontal;
+  const int length = across ? track.width() : track.height();
+  const int inset = qMax(0, (length - kGripLength) / 2);
+  const QRect line = across ? track.adjusted(inset, 0, -inset, 0)
+                            : track.adjusted(0, inset, 0, -inset);
   DevicePixels device(painter);
   painter.setRenderHint(QPainter::Antialiasing);
   painter.setPen(Qt::NoPen);

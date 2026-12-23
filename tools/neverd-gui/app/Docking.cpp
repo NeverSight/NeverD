@@ -11,6 +11,7 @@
 
 #include "../Config.h"
 #include "DevicePixels.h"
+#include "HoverFade.h"
 #include "Icons.h"
 #include "Theme.h"
 #include "TitleBar.h"
@@ -35,10 +36,7 @@
 #include <QStyleOptionTab>
 #include <QTimer>
 #include <QToolButton>
-#include <QVariantAnimation>
 #include <QWindow>
-#include <algorithm>
-#include <cmath>
 #include <kddockwidgets/Config.h>
 #include <kddockwidgets/KDDockWidgets.h>
 #include <kddockwidgets/core/DockWidget.h>
@@ -76,8 +74,6 @@ bool onWayland() {
 
 // A pointer that only crosses a separator does not light it up.
 constexpr int SeparatorHoverDelayMs = 300;
-constexpr int SeparatorFadeInMs = 150;
-constexpr int SeparatorFadeOutMs = 100;
 // Docked windows reach the window's sides and bottom.  The gap above the
 // first row of tabs separates it from the toolbar.
 constexpr QMargins DockAreaMargins(0, 5, 0, 0);
@@ -142,8 +138,7 @@ protected:
   void paintEvent(QPaintEvent *) override {}
 };
 
-/// The hairline between docked windows.  It lights up in the focus color
-/// while it is hovered or dragged.
+/// Hover reveals a short grip on the hairline. Dragging shows it immediately.
 class DockSeparator final : public KDDockWidgets::QtWidgets::Separator {
 public:
   DockSeparator(KDDockWidgets::Core::Separator *controller,
@@ -152,13 +147,7 @@ public:
     hoverDelay_.setSingleShot(true);
     hoverDelay_.setInterval(SeparatorHoverDelayMs);
     connect(&hoverDelay_, &QTimer::timeout, this,
-            [this] { setHighlighted(true); });
-    fade_.setEasingCurve(QEasingCurve::OutCubic);
-    connect(&fade_, &QVariantAnimation::valueChanged, this,
-            [this](const QVariant &value) {
-              highlight_ = value.toReal();
-              update();
-            });
+            [this] { grip_.setActive(true); });
     connect(&Theme::instance(), &Theme::changed, this, [this] { update(); });
   }
 
@@ -171,7 +160,7 @@ protected:
     const int inset = (config.separatorThickness() - line) / 2;
     QPainter painter(this);
     QColor accent = theme.chrome(QStringLiteral("DockSeparatorHover"));
-    accent.setAlphaF(accent.alphaF() * std::max(0.0, highlight_));
+    accent.setAlphaF(accent.alphaF() * grip_.amount());
     // On whole device pixels, so the hairline stays one pixel at any scale.
     paintDeviceSeparator(
         painter,
@@ -179,8 +168,7 @@ protected:
                      : QRect(inset, 0, line, height()),
         horizontal() ? Qt::Horizontal : Qt::Vertical,
         theme.chrome(QStringLiteral("DockSeparator")),
-        ::neverd::limits::gui_config::kDockingSeparatorHighlightWidth,
-        highlight_ > 0 ? accent : QColor());
+        ::neverd::limits::gui_config::kDockingSeparatorHighlightWidth, accent);
   }
 
   void enterEvent(QEnterEvent *event) override {
@@ -188,7 +176,7 @@ protected:
     // The cursors of Qt's own splitters and of GTK's panes.
     setCursor(horizontal() ? Qt::SplitVCursor : Qt::SplitHCursor);
     if (pressed_)
-      setHighlighted(true);
+      grip_.setActive(true, true);
     else
       hoverDelay_.start();
   }
@@ -197,7 +185,7 @@ protected:
     Separator::leaveEvent(event);
     hoverDelay_.stop();
     if (!pressed_)
-      setHighlighted(false);
+      grip_.setActive(false);
   }
 
   void mousePressEvent(QMouseEvent *event) override {
@@ -206,7 +194,7 @@ protected:
       return;
     pressed_ = true;
     hoverDelay_.stop();
-    setHighlighted(true);
+    grip_.setActive(true, true);
   }
 
   void mouseMoveEvent(QMouseEvent *event) override {
@@ -228,27 +216,11 @@ private:
   void release(QPoint position) {
     pressed_ = false;
     if (!rect().contains(position))
-      setHighlighted(false);
-  }
-
-  void setHighlighted(bool on) {
-    const qreal target = on ? 1 : 0;
-    if (target == target_)
-      return;
-    target_ = target;
-    fade_.stop();
-    fade_.setStartValue(highlight_);
-    fade_.setEndValue(target);
-    // A fade that reverses midway takes only as long as the way back.
-    const int duration = on ? SeparatorFadeInMs : SeparatorFadeOutMs;
-    fade_.setDuration(qRound(duration * std::abs(target - highlight_)));
-    fade_.start();
+      grip_.setActive(false);
   }
 
   QTimer hoverDelay_;
-  QVariantAnimation fade_;
-  qreal highlight_ = 0;
-  qreal target_ = 0;
+  HoverFade grip_{*this};
   bool pressed_ = false;
 };
 

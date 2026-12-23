@@ -4674,6 +4674,14 @@ Ziel %1</translation>
         <translation>Datei hierher ziehen, um sie zu öffnen</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Verlauf leeren</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>Liste der zuletzt geöffneten Dateien leeren? Die Dateien selbst bleiben erhalten.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Datei wählen…</translation>
     </message>

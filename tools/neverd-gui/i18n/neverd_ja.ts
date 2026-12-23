@@ -4668,6 +4668,14 @@ Target %1</source>
         <translation>ここにファイルをドロップすると開きます</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>履歴を消去</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>最近使ったファイルの一覧を消去しますか？ ファイル自体は削除されません。</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>ファイルを選択…</translation>
     </message>

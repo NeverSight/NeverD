@@ -29,7 +29,7 @@ SearchPicker {
             const name = path.slice(path.lastIndexOf("/") + 1)
             const label = path.startsWith(prefix) ? path.slice(prefix.length) : name
             listed.push({name, path, label, key: label.toLowerCase(),
-                         folder: label.slice(0, label.lastIndexOf("/") + 1) || "./"})
+                         folder: label.slice(0, label.lastIndexOf("/") + 1)})
         }
         files = listed
         show()

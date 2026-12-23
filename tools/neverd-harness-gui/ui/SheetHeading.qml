@@ -12,7 +12,7 @@ Label {
     topPadding: padding ? Theme.spaceMedium : 0
     bottomPadding: padding ? Theme.spaceSmall : 0
     readonly property bool rtl: LayoutMirroring.enabled
-    readonly property int indent: Theme.iconSize + Theme.spaceSmall
+    readonly property int indent: glyph ? Theme.iconSize + Theme.spaceSmall : 0
     leftPadding: padding + (rtl ? 0 : indent)
     rightPadding: padding + (rtl ? indent : 0)
     font.pointSize: Theme.titlePointSize
@@ -23,6 +23,7 @@ Label {
     maximumLineCount: 2
     elide: Text.ElideRight
     Icon {
+        visible: !!heading.glyph
         name: heading.glyph
         color: Theme.highContrast ? Theme.text : heading.ink
         x: heading.rtl ? heading.width - heading.padding - width : heading.padding

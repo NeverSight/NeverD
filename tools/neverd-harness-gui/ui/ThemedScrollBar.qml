@@ -28,7 +28,7 @@ ScrollBar {
             from: "shown"
             SequentialAnimation {
                 PauseAnimation { duration: 360 }
-                NumberAnimation { property: "opacity"; duration: 130 }
+                NumberAnimation { property: "opacity"; duration: Theme.motionAllowed ? 130 : 0 }
             }
         }
     }

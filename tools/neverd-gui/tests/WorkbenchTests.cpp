@@ -51,6 +51,7 @@
 #include "QuickStartDialog.h"
 #include "RenamedPages.h"
 #include "ResourceLimits.h"
+#include "SecondaryTextDelegate.h"
 #include "Session.h"
 #include "SessionTestAccess.h"
 #include "SetTypeDialog.h"
@@ -392,6 +393,23 @@ QPushButton *buttonNamed(QWidget *window, const QString &text) {
       return button;
   return nullptr;
 }
+/// Exercise a Quick Start menu action on the selected recent file.
+void withRecentMenu(QListWidget *list,
+                    const std::function<void(QMenu *)> &use) {
+  QTimer probe;
+  QObject::connect(&probe, &QTimer::timeout, &probe, [&] {
+    auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    if (!menu)
+      return;
+    probe.stop();
+    use(menu);
+    menu->close();
+  });
+  probe.start(10);
+  emit list->customContextMenuRequested(
+      list->visualItemRect(list->currentItem()).center());
+}
+
 /// Accepts every "Load a new file" dialog with its defaults while it lives,
 /// as pressing Enter does.
 /// Shows \p code's context menu at its cursor and hands it to \p use, which
@@ -2447,12 +2465,16 @@ private slots:
 
   void stringsRejoinTheListingOnRequest_data() {
     QTest::addColumn<bool>("closed");
-    QTest::newRow("visible-lower-pane") << false;
-    QTest::newRow("closed-lower-pane") << true;
+    QTest::addColumn<bool>("reset");
+    QTest::newRow("visible-lower-pane") << false << false;
+    QTest::newRow("closed-lower-pane") << true << false;
+    QTest::newRow("reset-open-pane") << false << true;
+    QTest::newRow("reset-closed-pane") << true << true;
   }
 
   void stringsRejoinTheListingOnRequest() {
     QFETCH(bool, closed);
+    QFETCH(bool, reset);
     QTemporaryDir directory;
     const auto desktop = directory.filePath("desktop.json");
     const auto file = writeFixture(directory, "tabs.bin");
@@ -2499,6 +2521,10 @@ private slots:
       QVERIFY(stringsIn(bench) && stringsIn(bench)->isVisible());
       QVERIFY(bench.dockFor(stringsIn(bench))->group() != listing->group());
     }
+    if (reset) {
+      bench.action(ActionId::WindowsResetDesktop)->trigger();
+      QTRY_VERIFY(listing->widget()->isVisible() && output->isVisible());
+    }
     const auto outputSize = output->size();
     const auto functionsSize = bench.functions()->size();
     QToolButton *button = nullptr;
@@ -2529,14 +2555,19 @@ private slots:
   void codeReopensBesideTheListing_data() {
     QTest::addColumn<int>("command");
     QTest::addColumn<bool>("closed");
-    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false;
-    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true;
-    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false;
+    QTest::addColumn<bool>("reset");
+    QTest::newRow("f5") << int(ActionId::ViewPseudocode) << false << false;
+    QTest::newRow("tab") << int(ActionId::JumpPseudocode) << true << false;
+    QTest::newRow("ir") << int(ActionId::ViewMedIR) << false << false;
+    QTest::newRow("reset-f5") << int(ActionId::ViewPseudocode) << false << true;
+    QTest::newRow("reset-tab") << int(ActionId::JumpPseudocode) << true << true;
+    QTest::newRow("reset-ir") << int(ActionId::ViewMedIR) << false << true;
   }
 
   void codeReopensBesideTheListing() {
     QFETCH(int, command);
     QFETCH(bool, closed);
+    QFETCH(bool, reset);
     const auto action = ActionId(command);
     const auto representation = action == ActionId::ViewMedIR
                                     ? QStringLiteral("med")
@@ -2581,14 +2612,29 @@ private slots:
     auto *assembly = bench.window->disassembly();
     auto *output = bench.window->findChild<OutputWindow *>();
     QVERIFY(output && bench.functions());
+    if (reset) {
+      auto *resetAction = bench.action(ActionId::WindowsResetDesktop);
+      resetAction->trigger();
+      auto *menu = bench.window->actions().menu("Windows");
+      QVERIFY(menu);
+      menu->popup(bench.window->mapToGlobal(QPoint()));
+      QTRY_VERIFY(menu->isVisible());
+      QSignalSpy triggered(resetAction, &QAction::triggered);
+      QTest::mouseClick(menu, Qt::LeftButton, {},
+                        menu->actionGeometry(resetAction).center());
+      QTRY_COMPARE(triggered.size(), 1);
+      QTRY_VERIFY(assembly->isVisible() && output->isVisible());
+      // Tab must work without clicking the listing again after a reset.
+      QTRY_VERIFY(assembly->listing()->hasFocus());
+    }
     const auto functionsWidth = bench.functions()->width();
     const auto outputSize = output->size();
     if (action == ActionId::ViewMedIR)
       bench.action(action)->trigger();
     else
-      QTest::keyClick(assembly->listing(), action == ActionId::JumpPseudocode
-                                               ? Qt::Key_Tab
-                                               : Qt::Key_F5);
+      QTest::keyClick(bench.window->windowHandle(),
+                      action == ActionId::JumpPseudocode ? Qt::Key_Tab
+                                                         : Qt::Key_F5);
     QTRY_VERIFY(bench.codeView(representation));
     auto *view = bench.codeView(representation);
     QTRY_VERIFY(view->isVisible() && assembly->isVisible());
@@ -2644,6 +2690,15 @@ private slots:
     QTRY_VERIFY(view->isVisible());
     QVERIFY(first->isVisible() && second->isVisible());
     QVERIFY(view->mapToGlobal(QPoint()).y() > first->mapToGlobal(QPoint()).y());
+
+    // Reset also forgets a split made in this session, with no saved
+    // desktop involved. The extra listing must not remain the anchor.
+    bench.action(ActionId::WindowsResetDesktop)->trigger();
+    QTRY_VERIFY(first->isVisible() && !second->isVisible() &&
+                !view->isVisible());
+    bench.action(ActionId::ViewTypeLibraries)->trigger();
+    QTRY_VERIFY(view->isVisible() && !first->isVisible());
+    QVERIFY(libraries->group() == listing->group());
   }
 
   void reopeningPaneDoesNotFollowFloatingAssembly() {
@@ -3709,6 +3764,12 @@ private slots:
       QCOMPARE(list->currentItem()->data(Qt::UserRole).toString(),
                command->objectName());
       QCOMPARE(list->currentItem()->text(), command->text());
+      QCOMPARE(list->currentItem()
+                   ->data(SecondaryTextDelegate::SearchAliasRole)
+                   .toString(),
+               query.startsWith("palette")
+                   ? command->property("sourceTitle").toString()
+                   : QString());
       QCOMPARE(tip->accessibleName(), command->statusTip());
     }
     filter->setText(QStringLiteral("view hex"));
@@ -3745,6 +3806,16 @@ private slots:
     QVERIFY(row > 0);
     QCOMPARE(commands->visualItemRect(commands->item(1)).top(), row);
     QCOMPARE(commands->viewport()->height() % row, 0);
+    const int full = palette->height();
+    const auto anchor = filter->mapToGlobal(QPoint());
+    filter->setText("Ctrl+Shift+P");
+    QTRY_COMPARE(commands->count(), 1);
+    QTRY_VERIFY(palette->height() < full);
+    QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
+    QVERIFY(commands->viewport()->height() >= row);
+    filter->clear();
+    QTRY_COMPARE(palette->height(), full);
+    QCOMPARE(filter->mapToGlobal(QPoint()), anchor);
     QTest::keyClick(filter, Qt::Key_Up);
     QCOMPARE(commands->currentRow(), commands->count() - 1);
     QTest::keyClick(filter, Qt::Key_Down);
@@ -3767,6 +3838,15 @@ private slots:
     const int initial = tree->visualItemRect(tree->currentItem()).height();
     QVERIFY(initial > 0);
     QCOMPARE(tree->viewport()->height() % initial, 0);
+    // A late match is still the current row after clearing. It must
+    // actually be on screen before the reader tries the next command.
+    filter->setText("Ctrl+Shift+P");
+    auto *match = tree->currentItem();
+    QVERIFY(match && !match->isHidden());
+    filter->clear();
+    QCOMPARE(tree->currentItem(), match);
+    QTRY_VERIFY(
+        tree->viewport()->rect().intersects(tree->visualItemRect(match)));
     filter->setText("Ctrl+E");
     filter->setCursorPosition(2);
     const auto *first = tree->currentItem();
@@ -4726,6 +4806,14 @@ private slots:
     auto *input = find->findChild<QLineEdit *>("findInViewText");
     QVERIFY(input);
     QVERIFY(input->height() > QLineEdit().sizeHint().height());
+    // Widening a query should not spread the checkboxes across the dialog.
+    auto *wrap = find->findChild<QCheckBox *>("findInViewWrap");
+    QVERIFY(wrap);
+    const int wrapX = wrap->x();
+    const int fieldWidth = input->width();
+    find->resize(find->width() + 180, find->height());
+    QTRY_VERIFY(input->width() > fieldWidth);
+    QCOMPARE(wrap->x(), wrapX);
     QVERIFY(close->isFlat());
     QTest::keyClick(close, Qt::Key_Escape);
     QVERIFY(!find->isVisible());
@@ -15913,6 +16001,110 @@ private slots:
     QCOMPARE(dialog.file(), elf);
   }
 
+  void quickStartRemovesAHistoryEntryNotAFile() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath(QStringLiteral("notes.bin"));
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    QSettings().setValue(settings::RecentFiles, QStringList{path});
+    const auto restore = qScopeGuard([] {
+      QSettings().remove(settings::RecentFiles);
+      QSettings().remove(settings::QuickStartSize);
+    });
+    QuickStartDialog start(noFile);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    QVERIFY(list && list->currentItem());
+    withRecentMenu(list, [](QMenu *menu) {
+      for (auto *action : menu->actions()) {
+        if (action->text() != QStringLiteral("&Remove from list"))
+          continue;
+        QVERIFY(!action->icon().isNull());
+        QCOMPARE(action->icon().cacheKey(), icon("list_remove").cacheKey());
+        QVERIFY(action->isShortcutVisibleInContextMenu());
+        QCOMPARE(action->shortcut(), QKeySequence(QKeySequence::Delete));
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                          menu->actionGeometry(action).center());
+        return;
+      }
+      QFAIL("No Remove from list action");
+    });
+    QCOMPARE(list->count(), 0);
+    QVERIFY(QFile::exists(path));
+  }
+
+  void quickStartClearsOnlyHistoryAfterConfirmation() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath(QStringLiteral("notes.bin"));
+    QVERIFY(QFile(path).open(QIODevice::WriteOnly));
+    const QStringList files{path, dir.filePath(QStringLiteral("missing"))};
+    const QVariantMap opened{{path, QDateTime::currentDateTime()}};
+    QSettings store;
+    store.setValue(settings::RecentFiles, files);
+    store.setValue(settings::RecentOpened, opened);
+    const auto restore = qScopeGuard([&] {
+      store.remove(settings::RecentFiles);
+      store.remove(settings::RecentOpened);
+      store.remove(settings::QuickStartSize);
+    });
+    QuickStartDialog start(noFile);
+    start.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&start));
+    auto *list = start.findChild<QListWidget *>();
+    auto *count = start.findChild<QLabel *>("quickStartCount");
+    auto *pick = start.findChild<QToolButton *>("quickStartChooseFile");
+    auto *newFile = buttonNamed(&start, QStringLiteral("&New"));
+    auto *previous = buttonNamed(&start, QStringLiteral("&Previous"));
+    QVERIFY(list && count && pick && newFile && previous);
+    list->setCurrentRow(1);
+    QTRY_VERIFY(pick->isVisible());
+
+    for (bool confirm : {false, true}) {
+      withRecentMenu(list, [pick](QMenu *menu) {
+        QCOMPARE(menu->actions().first()->icon().cacheKey(),
+                 pick->icon().cacheKey());
+        for (auto *action : menu->actions()) {
+          if (action->text() == QStringLiteral("Clear history")) {
+            QCOMPARE(action->icon().cacheKey(),
+                     rowIcon("output_clear").cacheKey());
+            QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                              menu->actionGeometry(action).center());
+            return;
+          }
+        }
+        QFAIL("No Clear history action");
+      });
+      auto *box =
+          qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+      QVERIFY(box);
+      QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+      if (!confirm) {
+        QTest::keyClick(box, Qt::Key_Escape);
+        QCOMPARE(list->currentRow(), 1);
+        QCOMPARE(list->count(), files.size());
+        QCOMPARE(store.value(settings::RecentFiles).toStringList(), files);
+        QCOMPARE(store.value(settings::RecentOpened).toMap(), opened);
+      } else {
+        QAbstractButton *clear = nullptr;
+        for (auto *button : box->buttons())
+          if (box->buttonRole(button) == QMessageBox::AcceptRole)
+            clear = button;
+        QVERIFY(clear);
+        clear->click();
+      }
+    }
+    QCOMPARE(list->count(), 0);
+    QVERIFY(count->text().isEmpty());
+    QVERIFY(!pick->isVisible());
+    QVERIFY(!previous->isEnabled());
+    QVERIFY(newFile->isDefault());
+    QVERIFY(!store.contains(settings::RecentFiles));
+    QVERIFY(!store.contains(settings::RecentOpened));
+    QVERIFY(QFile::exists(path));
+  }
+
   void quickStartOffersAChoiceForMissingFiles() {
     QTemporaryDir directory;
     QVERIFY(directory.isValid());
@@ -15946,10 +16138,20 @@ private slots:
     QTRY_VERIFY(pickFile->isVisible());
     QCOMPARE(list->geometry(), geometry);
     QVERIFY(!pickFile->accessibleName().isEmpty());
+    QCOMPARE(pickFile->icon().cacheKey(), rowIcon("open").cacheKey());
     QVERIFY(list->currentItem()
                 ->data(Qt::AccessibleDescriptionRole)
                 .toString()
                 .contains(QDir::toNativeSeparators(path)));
+
+    // Leave room for the heading even when the translated command is long.
+    const auto label = pickFile->text();
+    pickFile->setText(label.repeated(5));
+    start.resize(720, start.height());
+    QTRY_COMPARE(pickFile->toolButtonStyle(), Qt::ToolButtonIconOnly);
+    QCOMPARE(pickFile->accessibleName(), label);
+    start.resize(1500, start.height());
+    QTRY_COMPARE(pickFile->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
 
     // Cancelling the picker leaves both the history and the selection alone.
     QTest::keyClick(list, Qt::Key_Return);
@@ -16671,7 +16873,23 @@ private slots:
             QVERIFY(!normal.isNull() && normal != system);
             QCOMPARE(swatch.pixmap(16, 16, QIcon::Selected).toImage(), normal);
           }
-          options->setCurrentIndex(options->findData(int(target)));
+          const int next = options->findData(int(target));
+          const int initial = options->currentIndex();
+          options->showPopup();
+          auto *list = options->view();
+          QTRY_VERIFY(list->isVisible());
+          list->setCurrentIndex(options->model()->index(next, 0));
+          const auto tentative = sample->grab().toImage();
+          QVERIFY(tentative != first);
+          QCOMPARE(options->currentIndex(), initial);
+          QVERIFY(sample->mapToGlobal(sample->rect().bottomLeft()).y() <
+                  options->mapToGlobal(QPoint()).y());
+          QTest::keyClick(list, Qt::Key_Escape);
+          QTRY_VERIFY(!list->isVisible());
+          QCOMPARE(sample->grab().toImage(), first);
+          QCOMPARE(options->currentIndex(), initial);
+          options->setCurrentIndex(next);
+          QCOMPARE(sample->grab().toImage(), tentative);
         }
         const auto second = sample->grab().toImage();
         QVERIFY(first != second);
@@ -17074,6 +17292,47 @@ private slots:
     QTRY_COMPARE(types->currentType(), QStringLiteral("_LIST_ENTRY"));
   }
 
+  void typePickerReportsAnUnavailableSourceOnce() {
+    Workbench bench;
+    QVERIFY(QTest::qWaitForWindowExposed(bench.window.get()));
+    TypePickerDialog picker(
+        bench.session,
+        {{"function", hexAddress(Base + 0x70)}, {"parameter", 0}}, "arg0",
+        bench.window.get());
+    picker.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&picker));
+    auto *subject = picker.findChild<QLabel *>("typePickerSubject");
+    auto *empty = picker.findChild<QLabel *>("typePickerEmpty");
+    QVERIFY(subject && empty);
+    QTRY_VERIFY(empty->isVisible() && !empty->text().isEmpty());
+    QVERIFY2(!subject->isVisible() || subject->text() != empty->text(),
+             qPrintable(subject->text()));
+  }
+
+  void unavailableDeclarationLeavesOnlyTheProblemAndClose() {
+    Workbench bench;
+    QVERIFY(QTest::qWaitForWindowExposed(bench.window.get()));
+    SetTypeDialog dialog(bench.session, Base + 0x70, 1, QStringLiteral("arg1"),
+                         bench.window.get());
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    auto *status = dialog.findChild<QLabel *>("setTypeStatus");
+    auto *field = dialog.findChild<QLineEdit *>("setTypeField");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(status && field && buttons);
+    QTRY_VERIFY(!status->text().isEmpty());
+    QVERIFY(status->isVisible() && !field->isVisible());
+    QVERIFY(status->textInteractionFlags() & Qt::TextSelectableByKeyboard);
+    auto *close = buttons->button(QDialogButtonBox::Close);
+    QVERIFY(close && close->isVisible());
+    for (const auto *button : buttons->buttons())
+      if (button != close)
+        QVERIFY(!button->isVisible());
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCOMPARE(dialog.result(), int(QDialog::Rejected));
+    QVERIFY(!dialog.isVisible());
+  }
+
   void typePickerWaitsForTheCurrentSearchAndRestoresThePreview() {
     QTemporaryDir directory;
     Workbench bench;
@@ -17110,6 +17369,16 @@ private slots:
     filter->clear();
     QTRY_COMPARE_WITH_TIMEOUT(list->count(), 2, OpenTimeoutMs);
     QVERIFY(!empty->isVisible() && evidence->isVisible() && apply->isEnabled());
+    QCOMPARE(preview->text(), selected);
+    // A compact window still has room for the candidate's name and a
+    // readable preview. The splitter must also remain adjustable.
+    picker.resize(610, 400);
+    QTRY_VERIFY(evidence->width() >= list->width());
+    auto *splitter = picker.findChild<QSplitter *>();
+    QVERIFY(splitter);
+    const int width = list->width();
+    splitter->setSizes({width + 30, evidence->width() - 30});
+    QVERIFY(list->width() > width);
     QCOMPARE(preview->text(), selected);
   }
 

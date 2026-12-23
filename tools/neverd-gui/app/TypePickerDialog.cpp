@@ -3,6 +3,7 @@
 #include "../ResourceLimits.h"
 #include "Address.h"
 #include "BidiText.h"
+#include "EmptyState.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
 #include "Session.h"
@@ -27,6 +28,7 @@
 #include <QSplitter>
 #include <QStackedLayout>
 #include <QStyledItemDelegate>
+#include <QTextDocument>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -134,6 +136,22 @@ int drawLit(QPainter *painter, const QRect &rect, int x, const QString &text,
   return x;
 }
 
+QString candidateOrigin(const QJsonObject &candidate) {
+  const QString origin = candidate.value(QStringLiteral("origin")).toString();
+  return origin == QLatin1String("header") ? TypePickerDialog::tr("header")
+         : origin == QLatin1String("user") ? TypePickerDialog::tr("user")
+                                           : origin.toUpper();
+}
+
+QString candidateSize(const QJsonObject &candidate) {
+  if (!candidate.contains(QStringLiteral("size")))
+    return {};
+  return QStringLiteral("0x") +
+         QString::number(candidate.value(QStringLiteral("size")).toInteger(),
+                         16)
+             .toUpper();
+}
+
 /// A candidate of the list in one row: its name, the match lit, its
 /// typedefs and the member path a search matched, then on the right how
 /// many accesses land exactly, where the pointer points into it, its size
@@ -181,39 +199,28 @@ public:
                Qt::AlignCenter, selected ? QIcon::Selected : QIcon::Normal);
     rect.setLeft(rect.left() + 24);
 
-    // From the right: origin, size, the pointer's place, the fit.
+    // Reading from the trailing edge, keep the score in a steady column.
+    // A smaller pane sheds metadata before it covers the identity.
     const QFont font = item.font;
     QFont small = font;
     small.setPointSizeF(std::max(7.0, QFontInfo(font).pointSizeF() - 1));
-    const QFontMetrics metrics(font), smallMetrics(small);
+    const QString name = index.data().toString();
+    const int nameRoom = QFontMetrics(font).horizontalAdvance(name);
     int right = rect.right();
     const auto rightText = [&](const QString &shown, const QFont &face,
-                               const QColor &color, int gap) {
+                               const QColor &color, int gap, int reserve) {
       if (shown.isEmpty())
         return;
       const int width = QFontMetrics(face).horizontalAdvance(shown);
+      if (right - gap - width < rect.left() + reserve)
+        return;
       painter->setFont(face);
       painter->setPen(color);
       painter->drawText(QRect(right - width, rect.top(), width, rect.height()),
                         Qt::AlignRight | Qt::AlignVCenter, shown);
       right -= width + gap;
     };
-    const QString origin = candidate.value(QStringLiteral("origin")).toString();
-    rightText(origin == QLatin1String("header") ? TypePickerDialog::tr("header")
-              : origin == QLatin1String("user") ? TypePickerDialog::tr("user")
-                                                : origin.toUpper(),
-              small, dim, 14);
-    if (candidate.contains(QStringLiteral("size")))
-      rightText(QStringLiteral("0x") +
-                    QString::number(
-                        candidate.value(QStringLiteral("size")).toInteger(), 16)
-                        .toUpper(),
-                small, dim, 14);
     if (accesses_ > 0 && candidate.contains(QStringLiteral("exact"))) {
-      if (candidate.contains(QStringLiteral("shift")))
-        rightText(QStringLiteral("→ ") +
-                      candidate.value(QStringLiteral("shiftPath")).toString(),
-                  small, dim, 12);
       const int exact =
           candidate.value(QStringLiteral("exact")).toInt() +
           candidate.value(QStringLiteral("exactElements")).toInt();
@@ -224,13 +231,18 @@ public:
       QFont bold = font;
       bold.setBold(true);
       rightText(QStringLiteral("%1/%2").arg(exact).arg(accesses_), bold,
-                selected ? text : fitColor(fit), 14);
+                selected ? text : fitColor(fit), 14, rect.width() / 3);
+      if (candidate.contains(QStringLiteral("shift")))
+        rightText(QStringLiteral("→ ") +
+                      candidate.value(QStringLiteral("shiftPath")).toString(),
+                  small, dim, 12, nameRoom);
     }
+    rightText(candidateSize(candidate), small, dim, 14, nameRoom);
+    rightText(candidateOrigin(candidate), small, dim, 14, nameRoom);
 
     // The name, its typedefs and a member a search matched.
     QRect left(rect.left(), rect.top(), std::max(0, right - rect.left()),
                rect.height());
-    const QString name = candidate.value(QStringLiteral("name")).toString();
     const QString matched =
         candidate.value(QStringLiteral("matchedName")).toString();
     const QJsonValue runs = candidate.value(QStringLiteral("matched"));
@@ -315,17 +327,19 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
 
   auto *splitter = new QSplitter(Qt::Horizontal, this);
   splitter->setChildrenCollapsible(false);
+  splitter->setHandleWidth(::neverd::limits::gui::kPaneGutter);
   list_ = new QListWidget(splitter);
   list_->setObjectName(QStringLiteral("typePickerList"));
   list_->setUniformItemSizes(true);
   list_->setItemDelegate(new CandidateDelegate(0, list_));
-  list_->setMinimumWidth(360);
+  // Include the icon, a short name and its score. A fixed desktop
+  // minimum used to leave less than a third of a small window for preview.
+  list_->setMinimumWidth(40 + 20 * list_->fontMetrics().averageCharWidth());
   activateOnReturn(*list_);
 
   auto *preview = new QWidget(splitter);
   auto *previewLayout = new QVBoxLayout(preview);
-  previewLayout->setContentsMargins(isRightToLeft() ? 0 : 12, 0,
-                                    isRightToLeft() ? 12 : 0, 0);
+  previewLayout->setContentsMargins(0, 0, 0, 0);
   member_ = new QLabel(preview);
   member_->setObjectName(QStringLiteral("typePickerMember"));
   QFont code = Theme::instance().codeFont();
@@ -334,6 +348,7 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   large.setBold(true);
   member_->setFont(large);
   member_->setTextFormat(Qt::PlainText);
+  member_->setWordWrap(true);
   member_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   memberType_ = new QLabel(preview);
   memberType_->setTextFormat(Qt::PlainText);
@@ -344,12 +359,14 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   expression_->setObjectName(QStringLiteral("typePickerExpression"));
   expression_->setFont(code);
   expression_->setTextFormat(Qt::PlainText);
+  expression_->setWordWrap(true);
   expression_->setVisible(!parameter_);
   expression_->setTextInteractionFlags(Qt::TextSelectableByMouse);
   note_ = new QLabel(preview);
   note_->setWordWrap(true);
   note_->hide();
   evidenceTitle_ = new QLabel(preview);
+  evidenceTitle_->setWordWrap(true);
   evidence_ = new QTreeWidget(preview);
   evidence_->setObjectName(QStringLiteral("typePickerEvidence"));
   evidence_->setRootIsDecorated(false);
@@ -369,13 +386,11 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   previewLayout->addWidget(evidence_, 1);
   splitter->addWidget(list_);
   splitter->addWidget(preview);
-  splitter->setStretchFactor(0, 5);
-  splitter->setStretchFactor(1, 6);
 
   // A miss replaces both panes, not just the rows under the old headings.
   results_ = new QStackedLayout;
   results_->addWidget(splitter);
-  empty_ = new QLabel(this);
+  empty_ = new EmptyStateLabel({}, icon(QStringLiteral("local_types")), this);
   empty_->setObjectName(QStringLiteral("typePickerEmpty"));
   empty_->setProperty("emptyState", true);
   empty_->setTextFormat(Qt::PlainText);
@@ -436,7 +451,8 @@ TypePickerDialog::TypePickerDialog(Session &session, QJsonObject query,
   resize(1000, 600);
   const QSettings settings;
   restoreGeometry(settings.value(GeometrySetting).toByteArray());
-  splitter->restoreState(settings.value(SplitterSetting).toByteArray());
+  if (!splitter->restoreState(settings.value(SplitterSetting).toByteArray()))
+    splitter->setSizes({width() * 2 / 5, width() * 3 / 5});
   connect(this, &QDialog::finished, this, [splitter] {
     QSettings().setValue(SplitterSetting, splitter->saveState());
   });
@@ -559,6 +575,16 @@ void TypePickerDialog::listed(const QJsonObject &payload, bool first) {
     auto *item = new QListWidgetItem(list_);
     item->setData(CandidateRole, candidate);
     item->setText(candidate.value(QStringLiteral("name")).toString());
+    // A narrow pane may leave only the name and score. Keep the rest
+    // available to the pointer and to a screen reader.
+    QStringList detail{candidateOrigin(candidate), candidateSize(candidate),
+                       candidate.value(QStringLiteral("shiftPath")).toString()};
+    detail.removeAll(QString{});
+    const auto description = detail.join(QStringLiteral(" · "));
+    item->setData(Qt::AccessibleDescriptionRole, description);
+    item->setToolTip(Qt::convertFromPlainText(
+        description.isEmpty() ? item->text()
+                              : item->text() + QChar::LineFeed + description));
     if (item->text() == previousType_)
       select = list_->count() - 1;
   }
@@ -577,12 +603,16 @@ void TypePickerDialog::listed(const QJsonObject &payload, bool first) {
                         ? tr("%1 of %n types", "", total).arg(list_->count())
                         : tr("%n types", "", total));
   list_->setCurrentRow(select);
+  subject_->show();
   results_->setCurrentIndex(0);
   every_->setEnabled(true);
   apply_->setEnabled(true);
 }
 
 void TypePickerDialog::showEmpty(const QString &message) {
+  // An unavailable source can fail the ranked search and its name-only
+  // fallback with the same explanation. Show it once, not twice.
+  subject_->setVisible(subject_->text() != message);
   empty_->setText(message);
   results_->setCurrentWidget(empty_);
   summary_->clear();
@@ -782,6 +812,7 @@ void TypePickerDialog::preview() {
       line->setForeground(4, fitColor(kind));
     if (!row.at.isEmpty())
       line->setToolTip(4, tr("At %1").arg(row.at.join(QStringLiteral(", "))));
+    line->setToolTip(5, Qt::convertFromPlainText(line->text(5)));
   }
   for (int column = 0; column < evidence_->columnCount() - 1; ++column)
     evidence_->resizeColumnToContents(column);

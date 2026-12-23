@@ -20,7 +20,8 @@ void SecondaryTextDelegate::paint(QPainter *painter,
                                   const QStyleOptionViewItem &option,
                                   const QModelIndex &index) const {
   const QString secondary = index.data(SecondaryTextRole).toString();
-  if (secondary.isEmpty()) {
+  const QString alias = index.data(SearchAliasRole).toString();
+  if (secondary.isEmpty() && alias.isEmpty()) {
     QStyledItemDelegate::paint(painter, option, index);
     return;
   }
@@ -54,8 +55,34 @@ void SecondaryTextDelegate::paint(QPainter *painter,
     style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
     return;
   }
-  item.text = item.fontMetrics.elidedText(item.text, item.textElideMode, room);
+  if (!secondary.isEmpty())
+    item.text =
+        item.fontMetrics.elidedText(item.text, item.textElideMode, room);
   style->drawControl(QStyle::CE_ItemViewItem, &item, painter, widget);
+
+  // Use only leftover space between the command and its keycap. Never
+  // truncate a translated title just to show its English search alias.
+  if (!alias.isEmpty()) {
+    const int start =
+        text.left() + item.fontMetrics.horizontalAdvance(item.text) +
+        ::neverd::limits::gui_config::kSecondaryTextDelegateSecondaryGap;
+    const int end = secondary.isEmpty() ? right : text.left() + room;
+    const int aliasWidth = item.fontMetrics.horizontalAdvance(alias);
+    if (aliasWidth <= end - start) {
+      const QRect slot(start, item.rect.top(), aliasWidth, item.rect.height());
+      painter->save();
+      painter->setFont(item.font);
+      painter->setPen(
+          item.state & QStyle::State_Selected
+              ? item.palette.color(QPalette::HighlightedText)
+              : Theme::instance().chrome(QStringLiteral("SecondaryText")));
+      painter->drawText(QStyle::visualRect(item.direction, item.rect, slot),
+                        Qt::AlignCenter, alias);
+      painter->restore();
+    }
+  }
+  if (secondary.isEmpty())
+    return;
 
   // A fixed opacity on Text makes descriptions look disabled on light
   // surfaces, particularly in high contrast.

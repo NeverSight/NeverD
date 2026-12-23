@@ -161,7 +161,7 @@ ColumnLayout {
                  : trace.quiet ? Theme.quiet
                  : trace.run?.activeTools || !trace.run?.finishedTools ? Theme.activityInk : Theme.resultInk
             SequentialAnimation on opacity {
-                running: trace.visible && trace.active && !trace.quiet && !Theme.highContrast
+                running: trace.visible && trace.active && !trace.quiet && Theme.motionAllowed
                 loops: Animation.Infinite
                 NumberAnimation { from: 1; to: 0.5; duration: 680; easing.type: Easing.InOutSine }
                 NumberAnimation { from: 0.5; to: 1; duration: 680; easing.type: Easing.InOutSine }

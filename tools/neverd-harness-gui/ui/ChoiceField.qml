@@ -8,6 +8,9 @@ ComboBox {
     // `quiet` shows the choice as a tool button does: no field around it
     // until the pointer is on it, for a picker inside another surface.
     property bool quiet: false
+    // Optional menu-only mark. The field stays aligned with plain values.
+    property Component optionMark: null
+    readonly property int markSpace: optionMark ? Theme.iconSize + Theme.spaceSmall : 0
     property alias elide: captionLabel.elide
     readonly property string clippedHint: captionLabel.truncated ? displayText : ""
     property string hint: clippedHint
@@ -100,8 +103,16 @@ ComboBox {
         padding: 0
         readonly property int gutter: control.optionGutter
         readonly property int trailing: gutter + Theme.iconSize + Theme.spaceSmall
-        leftPadding: Theme.spaceSmall + (mirrored ? trailing : 0)
-        rightPadding: Theme.spaceSmall + (mirrored ? 0 : trailing)
+        leftPadding: Theme.spaceSmall + (mirrored ? trailing : control.markSpace)
+        rightPadding: Theme.spaceSmall + (mirrored ? control.markSpace : trailing)
+        Loader {
+            readonly property var optionValue: control.optionMark ? option.modelData[control.valueRole] : null
+            sourceComponent: control.optionMark
+            width: Theme.iconSize
+            height: width
+            x: option.mirrored ? option.width - Theme.spaceSmall - width : Theme.spaceSmall
+            y: Math.round((option.height - height) / 2)
+        }
         text: control.textRole ? modelData[control.textRole] : modelData
         highlighted: control.highlightedIndex === index
         // The check stays on the saved value while arrows preview another.
@@ -146,7 +157,7 @@ ComboBox {
         // The field reserves a chevron. The list instead needs two insets,
         // a gap and a check. Reserve the scroll track before laying out text
         // so a wrapped row cannot make the popup repeatedly change width.
-        readonly property int rowWidth: control.labelWidth + 3 * Theme.spaceSmall
+        readonly property int rowWidth: control.labelWidth + control.markSpace + 3 * Theme.spaceSmall
             + Theme.iconSize + options.bar.width + leftPadding + rightPadding
         readonly property real preferred: Math.max(control.width, control.quiet ? 220 : 0,
                                                     Math.min(rowWidth, Theme.menuWidthLimit))

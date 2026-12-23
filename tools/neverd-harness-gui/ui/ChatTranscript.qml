@@ -507,7 +507,8 @@ ListView {
             }
             const distance = end - messageList.contentY
             const last = messageList.messages[messageList.messages.length - 1]
-            if (last?.status === "running" && distance > 1 && distance < messageList.height / 3) {
+            if (Theme.motionAllowed && last?.status === "running"
+                    && distance > 1 && distance < messageList.height / 3) {
                 if (tailMotion.running && tailMotion.to === end) return
                 tailMotion.to = end
                 tailMotion.restart()

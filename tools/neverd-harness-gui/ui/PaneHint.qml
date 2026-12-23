@@ -13,9 +13,10 @@ Label {
     color: Theme.secondary
     leftPadding: Theme.spaceMedium
     rightPadding: Theme.spaceMedium
-    topPadding: Theme.iconSize + Theme.spaceSmall
+    topPadding: glyph ? Theme.iconSize + Theme.spaceSmall : 0
     Icon {
         anchors.horizontalCenter: parent.horizontalCenter
+        visible: !!hint.glyph
         name: hint.glyph
         color: Theme.highContrast ? Theme.text : hint.ink
     }

@@ -168,6 +168,8 @@
 #include <kddockwidgets/core/DockWidget.h>
 #include <kddockwidgets/core/DropArea.h>
 #include <kddockwidgets/core/FloatingWindow.h>
+#include <kddockwidgets/core/Layout.h>
+#include <kddockwidgets/core/MainWindow.h>
 #include <kddockwidgets/qtcommon/View.h>
 #include <kddockwidgets/qtwidgets/views/FloatingWindow.h>
 
@@ -243,6 +245,17 @@ bool matchesCommand(const QStringList &words, const QString &fields) {
   return std::all_of(words.begin(), words.end(), [&](const QString &word) {
     return fields.contains(word, Qt::CaseInsensitive);
   });
+}
+
+// When the reader types an English command from the documentation, let
+// them see why a translated title matched. Keys and scopes need no alias.
+QString commandAlias(const QStringList &words, const QString &label,
+                     const QString &source) {
+  for (const auto &word : words)
+    if (!label.contains(word, Qt::CaseInsensitive) &&
+        source.contains(word, Qt::CaseInsensitive))
+      return source;
+  return {};
 }
 
 /// Keep typing in the query. The view knows which rows are hidden and how
@@ -632,6 +645,7 @@ private:
 class ShortcutDelegate final : public QStyledItemDelegate {
 public:
   static constexpr int UnassignedRole = Qt::UserRole + 1;
+  static constexpr int SourceTitleRole = Qt::UserRole + 2;
   using QStyledItemDelegate::QStyledItemDelegate;
 
   QSize sizeHint(const QStyleOptionViewItem &option,
@@ -5574,6 +5588,8 @@ void MainWindow::showShortcuts() {
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
   tree->setItemDelegate(new ShortcutDelegate(tree));
+  tree->setItemDelegateForColumn(0,
+                                 new SecondaryTextDelegate(std::nullopt, tree));
   new FilterNavigation(*filter, *tree);
   // The first item fixes the uniform height, including style sheet padding.
   tree->ensurePolished();
@@ -5589,6 +5605,7 @@ void MainWindow::showShortcuts() {
     auto *item = new QTreeWidgetItem(tree);
     item->setIcon(0, icon.isNull() ? noIcon : icon);
     item->setText(0, withoutMnemonic(text));
+    item->setData(0, ShortcutDelegate::SourceTitleRole, sourceTitle);
     const auto hint = shortcutHint(keys);
     item->setText(1, hint.isEmpty() ? tr("Unassigned") : hint);
     if (hint.isEmpty()) {
@@ -5673,12 +5690,23 @@ void MainWindow::showShortcuts() {
            !item->data(1, ShortcutDelegate::UnassignedRole).toBool()) &&
           matchesCommand(words, item->data(1, Qt::UserRole).toString());
       item->setHidden(!matches);
-      if (matches && !first)
+      if (!matches)
+        continue;
+      const auto source =
+          item->data(0, ShortcutDelegate::SourceTitleRole).toString();
+      item->setData(0, SecondaryTextDelegate::SearchAliasRole,
+                    commandAlias(words, item->text(0), source));
+      if (!first)
         first = item;
-      visible += matches;
+      ++visible;
     }
     if (!tree->currentItem() || tree->currentItem()->isHidden())
       tree->setCurrentItem(first);
+    else if (!tree->viewport()->rect().intersects(
+                 tree->visualItemRect(tree->currentItem())))
+      // Clearing a filter can restore hundreds of rows above the match.
+      tree->scrollToItem(tree->currentItem(),
+                         QAbstractItemView::PositionAtCenter);
     empty->setVisible(!visible);
     count->setText(QStringLiteral("%1 / %2").arg(visible).arg(total));
   };
@@ -5758,9 +5786,10 @@ void MainWindow::showCommandPalette() {
         continue;
       const QString label = withoutMnemonic(action->text());
       const auto hint = shortcutHint(action->shortcuts());
+      const auto source = action->property("sourceTitle").toString();
       if (!words.isEmpty()) {
         QStringList fields{
-            label, action->property("sourceTitle").toString(), hint,
+            label, source, hint,
             shortcutHint(action->shortcuts(), QKeySequence::PortableText)};
         // A tab and its command need not have the same title: "Hex view"
         // is opened by "Hex dump". Search descriptions for phrases, but
@@ -5776,6 +5805,8 @@ void MainWindow::showCommandPalette() {
       auto *item = new QListWidgetItem(action->icon(), label, list);
       item->setStatusTip(action->statusTip());
       item->setData(SecondaryTextDelegate::SecondaryTextRole, hint);
+      item->setData(SecondaryTextDelegate::SearchAliasRole,
+                    commandAlias(words, label, source));
       item->setData(Qt::UserRole, action->objectName());
     }
     if (list->count())
@@ -5787,7 +5818,17 @@ void MainWindow::showCommandPalette() {
   dialog->ensurePolished();
   populate({});
   fitCommandRows(*dialog, *list);
-  connect(filter, &QLineEdit::textChanged, dialog, populate);
+  // Keep the field anchored. Short result sets should uncover the
+  // document below the popup, without resizing the Shortcuts window.
+  const int row = list->sizeHintForRow(0);
+  const int full = dialog->height();
+  const int fixed = full - list->contentsRect().height();
+  connect(filter, &QLineEdit::textChanged, dialog, [=](const QString &text) {
+    populate(text);
+    if (row > 0)
+      dialog->resize(dialog->width(),
+                     std::min(full, fixed + row * std::max(1, list->count())));
+  });
   connect(filter, &QLineEdit::returnPressed, dialog, [dialog, list] {
     if (list->currentItem())
       dialog->accept();
@@ -7459,7 +7500,13 @@ void MainWindow::resetDesktop() {
   leaveFocusMode();
   resetWorkspaceHistory();
   closeDesktopPanes();
+  // Closing a pane normally keeps its slot for the next open. A reset
+  // discards even the slots of panes that were already closed, so they
+  // follow the same tab and split rules as a fresh desktop.
+  mainWindow()->layout()->clearLayout();
   applyDefaultLayout();
+  activateWindow();
+  primaryDisassembly_->focusContent();
 }
 
 void MainWindow::closeTransientDocks(bool discardContents) {

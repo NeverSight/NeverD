@@ -194,8 +194,9 @@ Build refinement through proportion, alignment, typography, and coherent states.
   Use semantic roles in `ChromeColors.def`, including light and dark values;
   treat the current palette as a reference, not a reason to recolor other views.
 - Identify file formats with labels and shapes. ELF, BIN, and other formats
-  do not need separate brightly colored tiles. Missing files retain a disabled
-  treatment so the same accent does not imply availability.
+  do not need separate brightly colored tiles. A missing file is still
+  actionable. Soften the name, not the status, and keep a replacement
+  picker within reach of the selection.
 - Distinguish selection, hover, press, and keyboard focus. Use a restrained row
   fill for the default action or selected file. A thin, visible neutral keyboard
   focus outline is appropriate; a persistent bright blue frame is too dominant
@@ -249,6 +250,9 @@ judge each change in the real window.
 - In the command palette and shortcut help, show “No results” over the
   empty list, not in a dummy row. Clear the filter and check that the
   message disappears and the palette has a current command again.
+  Short results free the space below the command palette. Keep the
+  field anchored, restore the full row budget on clear and never
+  resize the separate Shortcuts window while filtering.
 - Every list shows each row's icon in the first column (`itemIcon` in
   `ChooserView.cpp`, else the list's own icon from `Choosers.def`):
   Functions and Names by kind (`functions`,
@@ -424,6 +428,16 @@ judge each change in the real window.
   heights match, the first document opens to the right, and another
   representation reuses that column. Do not reapply the default to
   panes the user moves in the current workspace.
+  Test **Reset desktop** separately. Move both Strings and pseudocode
+  below the listing, leave them open, then repeat with both closed.
+  Reset twice. Click Strings and press F5 from the listing. Reverse
+  that order and try Tab immediately after reset. Send the key to the
+  active window: explicitly focusing the listing hides a missing focus
+  handoff. Check groups and pane geometry, save, restart and repeat. Closing
+  a dock by itself retains a placeholder; resetting a desktop must not.
+  Clear only that window's layout, never the whole process, the saved
+  workspace catalog or the documents. An ordinary close and reopen must
+  still recover a split the user made after reset.
   Give a full-height task inspector a document tab. Split search matches
   below the document only: keep Functions and Output visible, and check
   Jump still lands over the document after a click in the matches.
@@ -637,6 +651,17 @@ against its actual paper on normal, hovered and selected rows. In high
 contrast keep the paper clear and use the selection text on a selected row.
 Keep New, Go and Previous in their action colors. A quiet change of fill
 indicates what Enter will do, independently of the keyboard focus frame.
+Keep the heading with its count. On a narrow window let Choose file give up
+its caption first. Use the same soft gold open folder (`open`,
+`RowIconFolder`) here and in the menu. Reserve the muted rose of `IconError`
+for the question mark and Missing text, not the whole row. Keep amber for
+project badges. High contrast selection keeps its reversed foreground.
+Keep the accessible name and tooltip. Reserve the slot when the file exists.
+Restore the caption on widening. Keep Clear history in the context menu,
+separate from Delete for one entry. Test both Escape and confirmation with
+one missing and one present file. Never remove either file. With no
+history, center the clock and both wrapped labels as a group, measuring the
+actual translation. Compare a short Chinese hint to a long German one.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
 selected row. Match the neutral list gray between a menu hover and the
@@ -720,9 +745,17 @@ looked unfinished to the user once pointed out.
   GB" and "mp3Folder" and elides "10.02 MiB" and "Windows or EFI program". The
   font dialog opens at 600 by 460, where its lists show more than three rows.
   `WorkbenchStyle` applies both as the dialogs show. In the workbench file
-  picker, fit the six tools beside the path together (16 px glyphs, 24 px
-  buttons, 4 px apart). Keep the places pane user-resizable. Check the
-  navigation and view buttons after changing Qt: the row is owned by Qt.
+  picker, fit the six tools beside the path together (14 px glyphs, adjacent
+  28 px targets). Keep the places pane user-resizable. Check the navigation
+  and view buttons after changing Qt: the row is owned by Qt.
+- In both file pickers, the shape identifies a standard place. Home uses
+  `RowIconNavigation`, Desktop and Downloads `RowIconLibrary`, Documents
+  `RowIconList`. Use the system paths, not names: a project's own Downloads
+  is an ordinary folder. Keep the quieter wheat for actual folders. In
+  `lookInCombo` give the closed field to the path; restore the 16 px icons
+  on the popup view, not by changing items in Qt's shared model. Verify
+  both surfaces. The file name is a direct prompt, not a recessed editor;
+  keep the high-contrast focus cue.
 - Return in a dialog presses its default button on every platform, also from
   a check box, a radio button, or a combo box that takes no typing
   (`DialogReturnKey`). Qt's GNOME theme otherwise makes Return toggle the box
@@ -1365,7 +1398,12 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   after filtering and after clearing it. Do not resize on filtering.
   Use the selected action's own status tip and a quiet position count.
   Search translated and source names and both native and portable keys.
-  Do not change shortcut routing or command ownership.
+  Do not change shortcut routing or command ownership. If a search term
+  matched only the original command name, show that name in the space
+  left after the translation and keycap. Omit the entire alias rather
+  than shortening the command. Test a search by key alone and a narrow
+  RTL column. In Shortcuts, clear a filter that left a match near the
+  end: retain its identity and bring it back into view if necessary.
 - Bound the File menu by eliding **display** paths on the left, escaping
   mnemonics after elision and keeping the full path available on hover.
   The original path belongs in action data, never reconstructed from text.
@@ -1447,6 +1485,11 @@ replacement and deletion with Cancel as the default.
   Never change the application theme, the open file or saved settings to draw
   a preview; commit only on OK. Check Cancel and reopen. On narrow screens,
   preserve the address suffix when the full prefix would crowd out the text.
+- In Colors and General, put the sample above the theme field. While the
+  popup is visible, paint the highlighted row's palette in the sample only.
+  On Escape or an outside click, show the field's value again, which can
+  differ from the application theme. Verify this without relying on a
+  change signal: closing the list may not change the index at all.
 - Caption the listing in Colors and Code font with its accessible name.
   Preserve the Qt font picker's separate writing-system sample and buttons.
   Leave a gap between the font fields and lists. Measure the change in the
@@ -1497,6 +1540,10 @@ replacement and deletion with Cancel as the default.
   neighboring checkboxes than between a check and its text. In a list,
   center a 14 px funnel on a target at least 28 px wide. Check that
   clicking it and using the keyboard focus the same filter.
+- Start Find at the input dialog's preferred width, not a fixed minimum.
+  Let a long translation set the minimum. On widening, grow the query and
+  leave the three options together at the leading edge. Keep Close apart
+  from the Previous/Next pair and check Tab order with Clear filters shown.
 - **Clear filters** belongs only to a completed miss with case or word
   restrictions. Retry once, preserving the query, the pane and wrap setting.
   Test Return on a focused button separately from Return in the field, and
@@ -1522,6 +1569,11 @@ replacement and deletion with Cancel as the default.
   the next file. Give the heading more weight than the count. Align the
   startup checkbox with the action icons. Check the empty state too: the
   history icon should look available, not like an inactive command.
+  Give **New** green, **Go** blue and **Previous** the apricot
+  `QuickStartHistory` ink. Use the same clock in the empty list. Check it
+  beside the wheat folder and the rose missing-file status. Keep the
+  shortcuts neutral. Hover fades the row, not the mark, and pressing
+  should not brighten a dark row.
 - Check the Quick Start version against the side pane and the shortcut
   letters against every enabled action state. The keycap has an outline,
   not a fill. Composite the default, hover and pressed colors over the
@@ -1535,7 +1587,9 @@ replacement and deletion with Cancel as the default.
   offer **Choose file…** only for that selection. Reserve its header space so
   the list stays put. Count history entries, not files found on disk. Check
   Return, picker cancellation, a path restored since startup and deleting
-  the last entry: **New** must take over as the default.
+  the last entry: **New** must take over as the default. Close the dialog
+  after cancel and after clearing. Refresh via rowsRemoved for both one
+  and all entries: QListWidget also resets its model during destruction.
 - At minimum height, shrink the space around the logo before the action
   rows touch the startup checkbox. Mirror the badge, key cap, separator
   and text slots in RTL; keep paths readable left to right.
@@ -1624,9 +1678,13 @@ replacement and deletion with Cancel as the default.
   correct side in the evidence table.
 - In Plugin manager, the selected item must be visible. With zero results
   forget the current item and hide its details, but remember the stable ID
-  for restoration. Disable item actions, not Import. Test filtering to zero,
-  refreshing the catalog and clearing the filter. Distinguish an empty
-  installation from a search that found nothing. Give spare column width
+  for restoration. When nothing is installed, omit the item commands,
+  column headings and repeated title glyph. Leave Import and the filter
+  available. When a filter finds nothing, keep the headings and disable
+  the item commands in place so the field stays put. Removing a saved
+  registration uses the list-minus glyph, not a trash can: it leaves the
+  files alone. Test installing the first plugin, filtering to zero,
+  refreshing the catalog and clearing the filter. Give spare column width
   to the plugin name. In the details, keep saved intent and the current
   activation side by side, then any diagnostic, before a long path or
   registration counts. Keep paths selectable as plain text. Use
@@ -1703,6 +1761,16 @@ replacement and deletion with Cancel as the default.
   Check a valid declaration, a typo, a clear, a completion and a function
   without parameters. Retire the previous answer before the typing delay.
   Neither an error nor an empty signature needs a table of old parameters.
+  Distinguish a failed initial read from a typo. For the former, hide
+  the example and Apply, keep the reason selectable, and focus Close.
+  Switch all four palettes with that window open. A diagnostic that kept
+  the previous palette's soft red can disappear on the new surface.
+- In the type picker, start with room to compare the preview and its
+  candidates. Reserve the name and score before the secondary description.
+  Measure the minimum from the list font, not a wide monitor. Drag the
+  full gutter, reopen and check the saved split. Also test a query with
+  no candidates and one without a source. Do not repeat a single failure
+  as both the summary and the empty state.
 
 ### Opening a file and answering load questions
 
@@ -1756,6 +1824,8 @@ replacement and deletion with Cancel as the default.
   match a fresh window. Check the focused button and what Return activates,
   not just the fill. Restyling a button box must not change the answer,
   including when the user has moved focus away from the initial default.
+  Let the dialog decide which answer is primary. A non-default Yes, No
+  or Close gets the same quiet face as Cancel in ordinary palettes.
 
 ### Resizable forms and translated actions
 
@@ -1852,8 +1922,19 @@ a different hue for each position and a gray row of unrelated commands.
   In side chat, keep Rename and New visible; inline Export can be quiet
   while Export in a menu retains the file action ink. In Git, pick out
   the branch and remote; a history clock is not an unsent draft. Leave
-  disclosure, overflow and ordinary Close neutral. Removing a project
-  and dismissing a tab are different actions even with the same glyph.
+  disclosure, overflow and ordinary Close neutral.
+- Removing an entry is not deleting a file. Use the same 16 px teal list
+  and circled minus (`list_remove`) in Quick Start and on both available and
+  unavailable Harness projects. Keep the shortcut in the menu on the platform
+  that owns it. An unavailable project gets the same muted rose as a
+  missing recent file, not a disabled glyph. Only its name recedes. Reopening it uses navigation
+  blue, unlike the neutral Refresh on an open file list.
+- In the project confirmation put the path by the name, not between the
+  explanation and the check box. When deletion is chosen, change the list
+  mark to the rose bin used for deleting a conversation. Reserve the taller
+  explanation and wider translated command so neither the check box nor
+  Cancel moves. Dismiss and reopen: simple removal is the default again.
+  In high contrast check the two silhouettes without relying on their ink.
 - The Harness title bar has two wayfinding marks: Files in the folder
   row ink and Side chat in the conversation row ink. Echo these quieter
   marks in the file tree, editor return button and conversation picker.
@@ -1892,10 +1973,11 @@ a different hue for each position and a gray row of unrelated commands.
   copy action must not replace the pin. Give long authors and timestamps
   separate space and keep the ID and pin in one compact group.
 - In the workbench, preserve each named command's family across toolbar,
-  menu and tab. Navigation and lists lead. Keep the hue of secondary
-  search, transformation and library marks while tempering chroma in
-  the standard themes. Do not lower opacity to do this. Test the enabled
-  toolbar as well as an empty window with mostly disabled commands.
+  menu and tab. Keep blue views, green edits and warm searches distinct
+  at one-pixel strokes. Repeated rows use quieter colors, not a disabled
+  alpha. Check an idle toolbar first: unavailable SVGs at 45% still
+  have recognizable silhouettes. Compare with enabled commands before
+  adjusting the palette. Never recolor an icon to indicate hover.
 - State is independent: pair status color with a distinct shape or word.
   Selection changes the surface, not the identity of an enabled symbol.
   Keep a visible keyboard cue and the high-contrast foreground rules.
@@ -2118,6 +2200,12 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   state, so `WorkbenchStyle::polish` turns it on. A rule that keeps a fill for
   boxes the style does not paint, such as the field rule's radius for
   read-only editors, must stay.
+- In docks, splitters and Harness sidebars, highlight about 48 logical
+  pixels in the middle, not the whole seam. Keep the entire edge draggable.
+  Test a press at the ends, a reversal and a release outside. Leave row
+  geometry and hit targets still. For Quick Start and the dock or sidebar
+  grip, allow at most 90 ms for a hover fade. Direct manipulation, high
+  contrast and reduced motion should not wait for the fade.
 - Qt passes the splitter, not the handle, as `CE_Splitter`'s widget; a
   default-constructed `QSizeF` is -1 by -1, not empty.
 - A splitter between panes that hold controls needs a gutter. The theme's
@@ -2127,7 +2215,7 @@ field looked sharp. Chrome boxes and hairlines do not have to look like this.
   filled all of it: a band of the fields' own gray that the "All functions"
   box ran into, with the next pane's title flush against it.
   `WorkbenchStyle` draws a handle's hairline along the middle of its room,
-  under a dock separator's bar while the pointer is over it, so a wider
+  under a short, centered grip while the pointer is over it, so a wider
   handle is a gutter: a layout's spacing on either side of the line
   (`kPaneGutter`). Across such a gutter, put what the panes show
   first on one row (the details' title on the inventory's filters' row), so
@@ -2635,6 +2723,11 @@ the workbench.
   check that the rail cannot take the click. Keep the name and its
   quieter parent separate in the replace question. Cancel it and check the
   original selection. Distinguish an empty folder from no filter matches.
+  In Open and New project, let the browse action own its folder. Don't
+  stamp another on the heading or above empty-list text; reclaim the
+  padding in both directions. Save still marks a write. Keep the side
+  panel's project name aligned with the tab label and give the copy and
+  open actions the same compact strip as the file tools above.
 - In the project tree and editor tabs, Tab must reveal an elided filename
   without opening it. Move the pointer off the controls before testing.
   A short keyboard-focused label needs no popup. Hover still gives the
@@ -2771,6 +2864,14 @@ the workbench.
   question and an empty selection. Clicking must not move the next
   target. Give both scroll areas a mirrored gutter and test the bottom
   action at reduced height. Opening the preview never creates a draft.
+- In **Tool Center**, use the workbench extension drawing for process
+  plugins and the sliders for MCP servers, both in the form heading and
+  the list. Keep the source type separate from the ID; truncate only
+  the middle of a long ID and reveal it on hover. Use text alone for
+  the empty list. Give neighboring Browse buttons file and list marks,
+  with the target label in each accessible name. Check that they open
+  the correct pickers without adding a source. Check both contrast
+  themes, translated text and the list clip at fractional scale.
 - In backup forms, size action groups against the available page or
   footer, not the grid's collapsed width. Check wide → narrow → wide with
   translated labels. Keep Back at the trailing edge. Give a short confirmation
@@ -2811,6 +2912,26 @@ the workbench.
   the focused field with its mapped window pixel after scrolling
   (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
   form releases its window and can reopen.
+- In the evidence rail, let the form and article share a viewport.
+  Show matching workbench choices when they arrive, without choosing
+  one or stealing keyboard focus. Page through the same record with an
+  unfinished name. Preserve the draft and keep paging within reach.
+  At the largest reading size, measure both translated captions together.
+  If necessary, switch both to named tools and restore their captions
+  when the panel grows. Do not split a word over three tiny lines.
+  If the choices exceed the viewport, bring the first complete path into
+  view. Stack the name field and its action before either becomes too
+  narrow. Resize both ways with a draft; typing must not shift the button.
+- Give research and review the same reference treatment. Compare the
+  visible labels, not just the IDs behind them. Disambiguate equal
+  prefixes with the tail, then the full ID. Check targets with distinct
+  items sharing the same prefix. A long before/after pair reads top to
+  bottom; a short pair can share a row. Resize both ways with a live
+  selection. Keep review actions and permissions independent of width.
+- Honor high contrast and the desktop's reduced motion preference in
+  Qt Quick. Skip the interpolation, not the result: complete a wheel
+  step, preserve trackpad pixels, stop repeating decoration, and keep
+  progress legible without it. Check both keyboard and pointer use.
 - Open model settings at the top with advanced controls expanded and
   limit help folded. Use a disclosure and a quiet rule, not a selected
   button face. Align the two column pairs; wrap translated labels above
@@ -3056,6 +3177,32 @@ the workbench.
   Separate shortcuts with a hairline and shorten them before they collide
   with the count. Test both contrast outlines, a stationary pointer over
   another row, a two-digit count, a narrow side chat and large RTL text.
+- In **/copy**, use the editor's Seti marks for recognized fence languages
+  and short extensions. A missing or unknown tag gets the code mark, not
+  a file type inferred from the preview. Keep Copy quiet and use the same
+  quote ink as the history preview. Move the highlight over the same code
+  twice: the language ink stays put except in high contrast. In RTL, align
+  the tag with its icon without changing the order of code characters.
+  Try Home and End with more blocks than visible rows. In software rendering
+  inspect the gap above the composer for stray marks. Clip the glyphs
+  crossing the viewport, not every visible row. Keep the Enter hint and
+  the history arrow at 14 px; the arrow still needs a 28 px hit target.
+- In search pickers and **/copy**, move just the selection fill on
+  a single arrow step between adjacent visible rows (90 ms, easing out).
+  Never defer the Enter target or move the type. Check key repeat,
+  filtering, Home/End, paging, high contrast and reduced motion without
+  a glide. Keep selection distinct from the saved choice.
+- Try two similar file names and a long conversation or model ID without
+  a pointer. If the current label elides and there is space below the
+  list, show the clipped text there, not in front of other choices.
+  Keep the input and the first row anchored. Test a short window, a wheel
+  scroll away from the selection, and zero results. Use plain text, not
+  rich text. Show folder names, not a column of repeated `./` at the
+  project root. Do not read a file to preview its name.
+- In **/copy**, for multi-line or elided code, use spare room above
+  the picker for up to three plain, monospaced lines. Keep the list
+  rooted at the composer. Copy the original with its indentation, not
+  the preview. Do not turn an anchored hint into a pointer-following card.
 - Prompt recall searches **this chat** only. Take a snapshot on opening,
   newest first, without duplicates, goals, inherited or pending turns.
   Keep lookup separate from navigation between side conversations. With
@@ -3261,9 +3408,13 @@ dense tool window; a window that holds a conversation takes these instead
   prose, code and both edges of the main input. Use 16 px corners for the
   composer and sent questions, 20 for the larger inline editor. The two
   inputs are flat, not cards with a second dark edge below the border.
-- Keep the project name quieter than the conversation in the title. The
-  slash sits between independent plain-text labels so mixed scripts don't
-  move it to the far end. Drop the prefix before shortening the chat.
+- In the Harness caption the text path is the location, not a second
+  Open folder action. Keep ordinary titles free of a leading folder and
+  remove its spacing from the width calculation, with either sidebar
+  state. Only a pinned conversation earns a leading mark when it fits.
+  Keep the project name quieter than the conversation. The slash sits
+  between independent plain-text labels so mixed scripts don't move it
+  to the far end. Drop the prefix before shortening the chat.
   Inset leaf highlights, not the project row. Treat a row's icon and title
   as one hit target; the chevron still folds. Scroll the last draft or
   running glyph out past Settings at 1× and 2× in software rendering.
@@ -3354,6 +3505,11 @@ dense tool window; a window that holds a conversation takes these instead
   LayoutMirroring.enabled, not an incidental ancestor's mirrored property.
 - Preview the proposed reading colors and font sizes in a single sample
   before saving. Use the same palette as the real view, not approximations.
+  Open the theme list first and keep the size lists above their fields so
+  the sample remains visible. The highlight previews a candidate; the check
+  stays with the draft. Keep the form and menu still as the sample changes.
+  Use the actual sample colors for fixed theme swatches, and distinguish
+  following the workbench from following the desktop by shape.
   Confirm the settings page itself is still legible when previewing its
   opposite. Check large fonts and long translations with the footer visible.
   Size empty tool lists and short forms to their content; let longer forms

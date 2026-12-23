@@ -475,26 +475,27 @@ ApplicationWindow {
                         readonly property string session: backend.activeProject.sessionTitle || ""
                         readonly property string project: backend.activeProject.name || ""
                         readonly property string path: project + (session ? "  /  " + session : "")
-                        readonly property int iconSpace: Theme.iconSize + Theme.spaceSmall
                         readonly property real titleWidth: width - (switchButton.visible ? switchButton.width : 0)
                         readonly property bool pinned: !!backend.activeProject.sessionPinned
-                        readonly property bool showIcon: window.projectsVisible || pinned
+                        // The tree already marks the project with a folder.
+                        // Reserve title space only for conversation state.
+                        readonly property int pinSpace: pinned ? Theme.iconSize + Theme.spaceSmall : 0
                         readonly property real prefixWidth: session ? projectLabel.implicitWidth + slash.implicitWidth + 2 * Theme.spaceSmall : 0
-                        readonly property bool fits: prefixWidth + titleLabel.implicitWidth + (showIcon ? iconSpace : 0) <= titleWidth
+                        readonly property bool fits: prefixWidth + titleLabel.implicitWidth + pinSpace <= titleWidth
                         Icon {
-                            id: projectIcon
-                            visible: !!backend.activeId && heading.showIcon && heading.fits
-                            name: heading.pinned ? "pin" : "folder"
+                            id: titlePin
+                            visible: heading.pinned && heading.fits
+                            name: "pin"
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
-                            color: heading.pinned ? Theme.activityInk : Theme.folderInk
+                            color: Theme.activityInk
                         }
                         Label {
                             id: projectLabel
                             visible: heading.fits && !!heading.session
                             textFormat: Text.PlainText
                             anchors.left: parent.left
-                            anchors.leftMargin: projectIcon.visible ? heading.iconSpace : 0
+                            anchors.leftMargin: titlePin.visible ? heading.pinSpace : 0
                             anchors.verticalCenter: parent.verticalCenter
                             text: heading.project
                             font.pointSize: Theme.basePointSize
@@ -895,7 +896,7 @@ ApplicationWindow {
         WorkspaceMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
         ThemedSeparator { visible: !window.menuObject }
         WorkspaceMenuItem {
-            glyph: "close_small"
+            glyph: "list_remove"
             text: qsTr("Remove project…")
             visible: !window.menuObject
             onTriggered: window.confirmRemove(backend.activeProject.name, backend.activeProject.directory, true)
@@ -903,9 +904,15 @@ ApplicationWindow {
     }
     ThemedMenu {
         id: unavailableMenu
-        WorkspaceMenuItem { glyph: "refresh"; text: qsTr("Try opening again"); onTriggered: backend.openProject(window.removeDirectory) }
+        WorkspaceMenuItem {
+            // Reopens the project rather than refreshing the current view.
+            glyph: "refresh"
+            ink: Theme.activityInk
+            text: qsTr("Try opening again")
+            onTriggered: backend.openProject(window.removeDirectory)
+        }
         ThemedSeparator {}
-        WorkspaceMenuItem { glyph: "close_small"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
+        WorkspaceMenuItem { glyph: "list_remove"; text: qsTr("Remove project…"); onTriggered: removeDialog.open() }
     }
     ThemedMenu {
         id: viewMenu
@@ -1038,23 +1045,15 @@ ApplicationWindow {
     }
     Sheet {
         id: removeDialog
-        glyph: "folder_alert"
-        ink: Theme.attention
+        objectName: "removeProjectDialog"
+        glyph: removeRecords.checked ? "trash" : "list_remove"
+        ink: Theme.workspaceInk(glyph)
         title: qsTr("Remove %1?").arg(window.removeName)
         // Deleting is chosen anew each time, never left on from the last.
         onAboutToShow: removeRecords.checked = false
         onOpened: removeButton.forceActiveFocus()
         contentItem: ColumnLayout {
             spacing: 12
-            Label {
-                textFormat: Text.PlainText
-                text: removeRecords.checked
-                      ? qsTr("The project leaves the list, and its conversation, memory and evidence are deleted with the .nd-harness folder. This cannot be undone. Other files in the folder are kept.")
-                      : qsTr("This only takes the project off the list. Nothing on disk is deleted: its folder, conversation and memory stay where they are, and Open project brings it back.")
-                color: Theme.text
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-            }
             // Keep the location readable without floating a tooltip over
             // the deletion choice. Only very long paths need to scroll.
             ScrollPane {
@@ -1077,6 +1076,24 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                 }
             }
+            // Keep the project name and location together. Reserve the taller
+            // translation so the check box stays under the pointer on toggle.
+            StackLayout {
+                Layout.fillWidth: true
+                currentIndex: removeRecords.checked ? 1 : 0
+                Label {
+                    textFormat: Text.PlainText
+                    text: qsTr("This only takes the project off the list. Nothing on disk is deleted: its folder, conversation and memory stay where they are, and Open project brings it back.")
+                    color: Theme.text
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    text: qsTr("The project leaves the list, and its conversation, memory and evidence are deleted with the .nd-harness folder. This cannot be undone. Other files in the folder are kept.")
+                    color: Theme.text
+                    wrapMode: Text.Wrap
+                }
+            }
             CheckField {
                 id: removeRecords
                 objectName: "removeProjectRecords"
@@ -1088,12 +1105,23 @@ ApplicationWindow {
                 Layout.topMargin: Theme.spaceSmall
                 spacing: Theme.spaceSmall
                 Item { Layout.fillWidth: true }
-                ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: removeDialog.close() }
+                ActionButton {
+                    objectName: "cancelRemoveProject"
+                    compactFace: true
+                    text: qsTr("Cancel")
+                    onClicked: removeDialog.close()
+                }
                 ActionButton {
                     compactFace: true
                     id: removeButton
-                    // The button says what it will do.
-                    text: removeRecords.checked ? qsTr("Remove and delete") : qsTr("Remove project")
+                    // The label changes, but Cancel must not move.
+                    readonly property string removeOnly: qsTr("Remove project")
+                    readonly property string alsoDelete: qsTr("Remove and delete")
+                    text: removeRecords.checked ? alsoDelete : removeOnly
+                    FontMetrics { id: buttonMetrics; font: removeButton.font }
+                    Layout.minimumWidth: removeRecords.visible
+                        ? Math.ceil(Math.max(buttonMetrics.advanceWidth(removeOnly), buttonMetrics.advanceWidth(alsoDelete)))
+                          + leftPadding + rightPadding : implicitWidth
                     primary: true
                     onClicked: {
                         // A refusal says why in its own sheet.
@@ -1133,8 +1161,9 @@ ApplicationWindow {
     }
     Sheet {
         id: createDialog
-        glyph: "folder_new"
-        ink: Theme.folderInk
+        objectName: "newProjectDialog"
+        // Browse is the folder action; the title is the form's first label.
+        glyph: ""
         title: qsTr("New project")
         width: Math.min(Math.max(560, Theme.baseMetrics.height * 25), window.width - 48)
         focus: true
@@ -1229,7 +1258,7 @@ ApplicationWindow {
     Sheet {
         id: deleteSessionDialog
         glyph: "trash"
-        ink: Theme.attention
+        ink: Theme.workspaceInk(glyph)
         property string projectId
         property string sessionId
         property string sessionTitle

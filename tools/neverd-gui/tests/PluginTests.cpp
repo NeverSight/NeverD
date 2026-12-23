@@ -488,11 +488,10 @@ raise SystemExit(run(handler))
     ActionRegistry registry;
     AnalysisPlugins pane(session, registry);
     QString error;
-    QVERIFY2(pane.installPlugin(manifest, error), qPrintable(error));
     PluginManagerDialog manager(session.pluginServices());
     auto *list = manager.findChild<QTreeWidget *>("pluginManagerList");
     QVERIFY(list);
-    QCOMPARE(list->topLevelItemCount(), 1);
+    QCOMPARE(list->topLevelItemCount(), 0);
     auto *filter = manager.findChild<QLineEdit *>("pluginManagerFilter");
     auto *details = manager.findChild<QPlainTextEdit *>("pluginManagerDetails");
     auto *remove = manager.findChild<QPushButton *>("pluginManagerUninstall");
@@ -500,7 +499,13 @@ raise SystemExit(run(handler))
     auto *toggle = manager.findChild<QPushButton *>("pluginManagerToggle");
     auto *retry = manager.findChild<QPushButton *>("pluginManagerRetry");
     QVERIFY(filter && details && remove && location && toggle && retry);
-    for (auto *button : {toggle, retry, remove, location}) {
+    const auto actions = {toggle, retry, remove, location};
+    for (auto *button : actions)
+      QVERIFY(button->isHidden());
+    QVERIFY2(pane.installPlugin(manifest, error), qPrintable(error));
+    QTRY_COMPARE(list->topLevelItemCount(), 1);
+    for (auto *button : actions) {
+      QVERIFY(!button->isHidden());
       QVERIFY(button->isFlat());
       QVERIFY(!button->icon().isNull());
     }
@@ -532,6 +537,9 @@ raise SystemExit(run(handler))
     QVERIFY(remove->isEnabled() && location->isEnabled() &&
             toggle->isEnabled());
     filter->setText("no_such_plugin_123");
+    // No matches must not reflow the toolbar as the user types.
+    for (auto *button : actions)
+      QVERIFY(!button->isHidden());
     QVERIFY(list->topLevelItem(0)->isHidden());
     QVERIFY(details->toPlainText().isEmpty());
     QVERIFY(!remove->isEnabled() && !location->isEnabled() &&

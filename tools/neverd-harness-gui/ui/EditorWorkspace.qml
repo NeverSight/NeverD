@@ -416,7 +416,7 @@ Popup {
                 if (!terms.every(term => key.includes(term))) continue
                 const folder = path.slice(0, path.lastIndexOf("/") + 1)
                 const name = kind ? page.filename + " · " + kind : page.filename + (page.dirty ? "  •" : "")
-                found.push({page, path, kind, name, detail: folder || "./"})
+                found.push({page, path, kind, name, detail: folder})
             }
             return found
         }

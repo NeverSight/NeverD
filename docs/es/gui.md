@@ -45,6 +45,8 @@ Abra un binario o un proyecto con **Archivo → Abrir**, o suelte un archivo sob
 
 En **Inicio rápido**, el icono indica el formato del archivo. Salvo en los proyectos, el formato se reconoce por la cabecera. Si no se reconoce, aparece `BIN`. En el menú **Archivo** y en el selector de archivos, los iconos solo se basan en la extensión.
 
+Haga clic con el botón derecho en un archivo reciente y elija **Borrar historial**. Tras la confirmación, solo se borran las rutas y las fechas de apertura, no los archivos.
+
 **Aplicar las firmas incluidas al abrir un archivo** está desactivado por defecto en **Opciones → General**. Al activarlo, solo se buscan firmas en `signature/` junto al ejecutable. Si falla la carga, el archivo se abre de todos modos. La carga manual sigue disponible.
 
 **Archivo → Cargar archivo → Aplicar las firmas incluidas** aplica al instante la misma carpeta `signature/` al archivo abierto, sin elegir un directorio. El menú contextual de la ventana de funciones también lo ofrece, sobre una fila o debajo de las filas.

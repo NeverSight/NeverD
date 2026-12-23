@@ -4680,6 +4680,14 @@ Target %1</source>
         <translation>Перетащите файл сюда, чтобы открыть его</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Очистить историю</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>Очистить список недавних файлов? Сами файлы не будут удалены.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Выбрать файл…</translation>
     </message>

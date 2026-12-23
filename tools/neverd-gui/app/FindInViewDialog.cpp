@@ -9,6 +9,7 @@
 
 #include "FindInViewDialog.h"
 
+#include "../Config.h"
 #include "../ResourceLimits.h"
 #include "CodeView.h"
 #include "IconLabel.h"
@@ -79,6 +80,7 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   options->addWidget(MatchCase);
   options->addWidget(WholeWords);
   options->addWidget(Wrap);
+  options->addStretch();
   layout->addLayout(options);
 
   // A boundary message used to take width from Previous. Reserve one
@@ -94,14 +96,16 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
   Relax->setSizePolicy(policy);
   result->addWidget(Relax);
   layout->addLayout(result);
+  layout->addStretch();
   auto *buttons = new QHBoxLayout;
-  buttons->addStretch();
-  buttons->addWidget(Previous);
-  buttons->addWidget(Next);
   auto *close = new QPushButton(this);
   close->setObjectName(QStringLiteral("findInViewClose"));
   close->setFlat(true);
   buttons->addWidget(close);
+  buttons->addStretch();
+  buttons->addWidget(Previous);
+  buttons->addWidget(Next);
+  setTabOrder(Relax, close);
   layout->addLayout(buttons);
   keepTranslated(*this, [this, label, close] {
     setWindowTitle(tr("Find in view"));
@@ -163,6 +167,12 @@ FindInViewDialog::FindInViewDialog(QWidget *parent)
 }
 
 FindInViewDialog::~FindInViewDialog() { releaseTarget(); }
+
+QSize FindInViewDialog::sizeHint() const {
+  // Start with room for a long query, but let a compact pane shrink to fit.
+  return QDialog::sizeHint().expandedTo(
+      QSize(::neverd::limits::gui_config::kMainWindowInputDialogWidth, 0));
+}
 
 QWidget *FindInViewDialog::target() const {
   return Code ? static_cast<QWidget *>(Code.data()) : Listing.data();

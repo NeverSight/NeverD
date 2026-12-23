@@ -83,7 +83,7 @@ RowLayout {
                 const key = path.toLowerCase()
                 if (!words.every(word => key.includes(word))) continue
                 const slash = path.lastIndexOf("/") + 1
-                found.push({path, name: path.slice(slash), folder: path.slice(0, slash) || "./"})
+                found.push({path, name: path.slice(slash), folder: path.slice(0, slash)})
             }
             return found
         }

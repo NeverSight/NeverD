@@ -134,12 +134,8 @@ Surface {
         RowLayout {
             Layout.fillWidth: true
             spacing: 0
-            Icon {
-                name: "folder"
-                color: Theme.folderInk
-                Layout.rightMargin: Theme.spaceSmall
-            }
             Label {
+                Layout.leftMargin: Theme.spaceSmall
                 textFormat: Text.PlainText
                 text: panel.backend.activeProject.name || qsTr("Open a project first")
                 horizontalAlignment: Text.AlignLeft
@@ -231,8 +227,9 @@ Surface {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Theme.spaceTiny
+                spacing: 0
                 Label {
+                    Layout.rightMargin: Theme.spaceTiny
                     text: panel.directory
                     textFormat: Text.PlainText
                     horizontalAlignment: Text.AlignLeft
@@ -246,6 +243,7 @@ Surface {
                 }
                 ActionButton {
                     objectName: "copyProjectDirectory"
+                    groupedTool: true
                     glyph: pathCopied.running ? "check" : "copy"
                     glyphColor: pathCopied.running ? Theme.resultInk : Theme.secondary
                     hint: pathCopied.running ? qsTranslate("ChatTranscript", "Copied")
@@ -256,6 +254,8 @@ Surface {
                     Timer { id: pathCopied; interval: 1500 }
                 }
                 ActionButton {
+                    objectName: "openProjectDirectory"
+                    groupedTool: true
                     glyph: "open"
                     glyphColor: Theme.folderInk
                     hint: qsTr("Open folder")

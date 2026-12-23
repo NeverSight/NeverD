@@ -2018,6 +2018,7 @@ private slots:
                  {"options", "IconSettings"},
                  // Tones that differ from the group's.
                  {"function_create", "IconEdit"},
+                 {"list_remove", "IconList"},
                  {"function_delete", "IconAnalysis"},
                  {"about", "IconNavigation"},
                  {"message_warning", "IconWarning"},
@@ -2059,6 +2060,7 @@ private slots:
       const char *rowTone;
     } cases[] = {{"folder", "Folder", "Folder"},
                  {"open", "Folder", "Folder"},
+                 {"output_clear", "Analysis", "List"},
                  {"functions", "List", "List"},
                  {"imports", "Navigation", "Navigation"},
                  {"exports", "Transform", "Transform"},

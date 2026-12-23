@@ -251,19 +251,22 @@ file to disassemble over the quick start, which stays if you cancel, **Go** (G)
 or Escape works on your own and **Previous** (P) loads the selected recent
 file; the one Enter takes has a subtle row background, and keyboard focus has a
 thin outline. In Dark+ and Light+, the line icons distinguish **New**
-(green), **Go** (blue) and **Previous** (cyan). Each recent file shows its
+(green), **Go** (blue) and **Previous** (apricot). Hover over an action
+or focus it with the keyboard to emphasize its shortcut. Each recent file shows its
 name above the folder and last-opened time. The folded page shows a label
 as well as a color: for example, orange ELF, blue PE or teal BIN. Quick
 start checks for a project or a known file header. The icons next to paths
 in the **File** menu and the file picker are hints based on the filename
 extension, not format checks. Long names in Quick start retain both ends;
 hovering shows the full path and time. The count beside **Recent files**
-includes missing entries. Select a
-file marked **Missing** to reveal **Choose file…**. Activating a path that
+includes missing entries. Select a file marked **Missing** to reveal
+**Choose file…** (an open folder when space is tight). Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or
-**Remove from list** forgets a path without deleting the file. After the last
-removal, **New** is the default. A file dragged over the dialog shows that a
+**Remove from list** forgets a path without deleting the file. Right-click
+an entry and choose **Clear history** to remove all recent paths and opening
+times after confirmation. Cancel is the default. No files are deleted.
+When the list is empty, **New** is the default. A file dragged over the dialog shows that a
 drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
 workbench, restoring the existing Quick Start window if one is already open.
@@ -365,7 +368,9 @@ right in right-to-left languages. A bar animates only while it is on screen and
 NeverD is the active application. Without idle-time analysis the indicator stays
 idle until a query builds the reference index.
 
-Every window is a dock: drag tabs to split, stack or float them. Each group's
+Every window is a dock: drag tabs to split, stack or float them. A short
+grip marks the middle of a divider on hover. Drag anywhere along the
+divider to resize the panes. Each group's
 current tab shares the page background. In light and dark themes, the focused
 pane's title has the strongest contrast, without a line under the tab. In
 high contrast, a line across the top identifies each group's current tab.
@@ -434,8 +439,12 @@ In focus mode, saving captures the panes from before focus mode. Switching
 layouts leaves focus mode.
 
 **Windows → Save desktop** and **Load desktop** still use the single desktop
-that is saved on exit. **Reset desktop** restores the default panes. None of
-these commands replaces your named layouts.
+that is saved on exit. **Reset desktop** restores the default panes, forgets
+closed panes' old positions and returns focus to the disassembly. **Strings**
+opens in the same tab group. Press **F5** or **Tab** on a function to open
+pseudocode on the right. The first IR pane also opens there. Without a
+reset, closing and reopening a pane keeps a split you made by hand.
+These commands leave named layouts alone.
 
 ## Views
 
@@ -2128,7 +2137,11 @@ by, ahead of the debug information. In pseudocode, with the cursor on a
 parameter, it types that parameter alone. On an ordinary local or global object,
 it sets that value's source type. Elsewhere, and in the disassembly,
 it edits the function's whole declaration. The dialog starts from the
-declaration as the decompiler prints it. Each keystroke reads the text
+declaration as the decompiler prints it. If the declaration cannot be
+read, the dialog shows the reason instead of an example to edit. You can
+select the explanation and copy it, or press Enter to close the dialog.
+
+Each keystroke reads the text
 against the local types, and the dialog then shows one of two things:
 - the resulting declaration and, for each parameter, the register or stack
   slot it arrives in;
@@ -2148,7 +2161,9 @@ after Set type, as Hex-Rays offers it) makes the parameter under the cursor a
 pointer to a local type. The types are ranked by what the function does
 through the register the parameter arrives in, with the same preview of each
 access as a structure offset, and the parameter can take a new name in the
-same step. Either change is one step of undo history, kept in
+same step. Drag the divider to adjust the preview. The dialog remembers
+that split. Hover over a shortened candidate to see the full name and score.
+Either change is one step of undo history, kept in
 the project folder's `functions.json`; callers see the new prototype. Names the user
 gave the function's locals stay while the code keeps its locals. The command
 line does the same (`neverd function-edits <input> --declaration <entry>`,
@@ -2349,7 +2364,9 @@ jump targets and export status icons follow theme changes while the
 window stays open.
 
 **Options → Colors** and **Options → General** preview the chosen palette
-on a short example listing, even with no file open. General also previews
+on a short example listing, even with no file open. With the theme list
+open, hover or use the arrow keys to try a palette in the sample above it.
+**Esc** closes the list and restores the previous choice. General also previews
 the address prefixes and up to the three bytes in the longest example
 instruction. In **Options → Font**, **Appearance preview** shows the same
 listing at the selected typeface and size below the writing-system sample.

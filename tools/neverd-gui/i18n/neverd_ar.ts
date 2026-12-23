@@ -4698,6 +4698,14 @@ Target %1</source>
         <translation>أفلِت ملفًا هنا لفتحه</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>مسح السجل</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>هل تريد مسح قائمة الملفات الأخيرة؟ لن يُحذف أي ملف.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>اختيار ملف…</translation>
     </message>

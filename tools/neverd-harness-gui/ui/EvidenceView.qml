@@ -7,6 +7,19 @@ ColumnLayout {
     id: view
     required property var backend
     readonly property var record: backend.evidence
+    readonly property bool choosing: !!record.workbenches?.length
+    // The reply can insert choices below the fold. Only reveal them
+    // when they arrive, not on later edits or switches between tabs.
+    onChoosingChanged: if (choosing) Qt.callLater(revealProjects)
+    function revealProjects() {
+        if (!projects.visible) return
+        projects.forceLayout()
+        fields.ensurePolished()
+        // With a large font even the explanation can fill a short panel.
+        // Leave at least the first path in view, without picking it.
+        page.revealItem(projects.height <= page.availableHeight
+                        ? projects : projectRows.itemAt(0))
+    }
     readonly property string displayText: {
         const text = record.text || ""
         const end = text.indexOf("\n")
@@ -19,96 +32,216 @@ ColumnLayout {
         }
         return text
     }
-    spacing: 10
-    ChoiceField {
-        id: objects
-        Layout.fillWidth: true; textRole: "name"; valueRole: "id"
-        model: view.backend.activeProject.objects || []
-        Accessible.name: qsTr("Analysis object for evidence")
-    }
-    Field { id: query; objectName: "evidenceQuery"; Layout.fillWidth: true; placeholderText: qsTr("Function name or address, e.g. 0x140001000") }
-    Flow {
-        Layout.fillWidth: true; spacing: 6
-        Repeater {
-            model: [{id:"c",title:qsTr("Pseudocode")},{id:"disasm",title:qsTr("Disassembly")},{id:"xrefs",title:qsTr("Cross references")},{id:"cfg",title:qsTr("Control flow") }]
-            // A view switch: quiet tool buttons, the shown view checked.
-            ActionButton {
-                required property var modelData
-                objectName: "inspect_" + modelData.id
-                quiet: true
-                text: modelData.title
-                checked: view.record.representation === modelData.id
-                enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue && query.text.trim().length > 0
-                onClicked: view.backend.inspectObject(objects.currentValue, query.text, modelData.id)
+    spacing: Theme.spaceSmall
+
+    // A project chooser, a hint and a draft can be taller than the
+    // entire rail. They scroll with the text, not on top of it.
+    FormScrollView {
+        id: page
+        horizontalInset: 0
+        Layout.fillWidth: true; Layout.fillHeight: true
+        ColumnLayout {
+            id: fields
+            width: page.availableWidth
+            spacing: Theme.spaceSmall
+            ChoiceField {
+                id: objects
+                Layout.fillWidth: true; textRole: "name"; valueRole: "id"
+                model: view.backend.activeProject.objects || []
+                Accessible.name: qsTr("Analysis object for evidence")
+            }
+            Field { id: query; objectName: "evidenceQuery"; Layout.fillWidth: true; placeholderText: qsTr("Function name or address, e.g. 0x140001000") }
+            Flow {
+                Layout.fillWidth: true; spacing: 6
+                Repeater {
+                    model: [{id:"c",title:qsTr("Pseudocode")},{id:"disasm",title:qsTr("Disassembly")},{id:"xrefs",title:qsTr("Cross references")},{id:"cfg",title:qsTr("Control flow") }]
+                    // A view switch: quiet tool buttons, the shown view checked.
+                    ActionButton {
+                        required property var modelData
+                        objectName: "inspect_" + modelData.id
+                        width: Math.min(implicitWidth, parent.width)
+                        quiet: true; wrapLabel: true
+                        text: modelData.title
+                        checked: view.record.representation === modelData.id
+                        enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue && query.text.trim().length > 0
+                        onClicked: view.backend.inspectObject(objects.currentValue, query.text, modelData.id)
+                    }
+                }
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                text: view.backend.evidenceBusy ? qsTr("Reading and saving evidence…") : view.record.id
+                      ? qsTr("%1 · %2\nAnalysis revision %3 · %4").arg(view.record.objectName).arg(view.record.address || view.record.tool).arg(view.record.revision || "—").arg(new Date(view.record.createdAt).toLocaleString(Qt.locale(), Locale.ShortFormat))
+                      : qsTr("Read a function, or click an evidence link in an answer.")
+            }
+            Label { textFormat: Text.PlainText; visible: !!view.record.issue; text: view.record.issue || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
+            Flow {
+                spacing: 6
+                visible: !!view.record.id; Layout.fillWidth: true
+                ActionButton {
+                    width: Math.min(implicitWidth, parent.width); wrapLabel: true
+                    quiet: true; glyph: "plus"
+                    text: qsTr("Attach as reference")
+                    onClicked: view.backend.attachEvidence(view.record.id)
+                }
+                ActionButton {
+                    width: Math.min(implicitWidth, parent.width); wrapLabel: true
+                    objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; glyphColor: Theme.workbenchInk
+                    text: qsTr("Open in the NeverD workbench")
+                    onClicked: view.backend.openEvidenceInGui(view.record.id)
+                }
+            }
+            Label {
+                visible: !!view.record.workbenchHint && !view.record.issue; Layout.fillWidth: true
+                text: view.record.workbenchHint || ""
+                textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
+            }
+            Column {
+                id: projects
+                visible: view.choosing
+                spacing: Theme.spaceSmall
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                Label {
+                    width: page.availableWidth
+                    text: qsTr("Choose the workbench project for this build. The saved evidence stays in its original project.")
+                    textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
+                }
+                Repeater {
+                    id: projectRows
+                    model: view.record.workbenches || []
+                    ActionButton {
+                        required property int index
+                        required property string modelData
+                        text: modelData; wrapLabel: true
+                        glyph: "file"; glyphColor: Theme.workbenchInk
+                        glyphSize: Theme.iconSize - 2
+                        width: page.availableWidth
+                        // Resolve wrapped captions before the column is revealed.
+                        Component.onCompleted: contentItem.ensurePolished()
+                        onClicked: view.backend.openEvidenceInGui(view.record.id, index)
+                    }
+                }
+            }
+            GridLayout {
+                id: proposal
+                visible: !!view.record.hasWorkbenchLocation
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                rowSpacing: Theme.spaceTiny; columnSpacing: Theme.spaceSmall
+                // The placeholder is stable as the user types a longer name.
+                readonly property TextMetrics prompt: TextMetrics {
+                    font: rename.font; text: rename.placeholderText
+                }
+                columns: page.availableWidth >= Math.ceil(prompt.advanceWidth)
+                    + rename.leftPadding + rename.rightPadding + columnSpacing
+                    + suggest.implicitWidth ? 2 : 1
+                Field {
+                    id: rename; objectName: "proposedName"
+                    Layout.minimumWidth: 0; Layout.fillWidth: true
+                    placeholderText: qsTr("New function name")
+                }
+                ActionButton {
+                    id: suggest; objectName: "proposeRename"
+                    Layout.minimumWidth: 0; Layout.maximumWidth: page.availableWidth
+                    Layout.fillWidth: proposal.columns === 1
+                    wrapLabel: true; text: qsTr("Propose rename")
+                    enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && rename.text.trim().length > 0
+                    onClicked: view.backend.proposeRename(view.record.id, rename.text)
+                }
+            }
+            MarkdownView {
+                id: article; objectName: "evidenceText"
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                source: view.displayText
+                markdown: false; font.family: "JetBrains Mono NL"
+                canReference: true; canAskSide: true
+                onReferenceRequested: text => view.backend.attachSelection(text, view.record.objectName + " · " + view.record.address)
+                onSideQuestionRequested: text => view.backend.createSideChatFromSelection(text)
+                onLinkRequested: link => view.backend.openTextLink(link)
             }
         }
     }
-    Label {
-        textFormat: Text.PlainText
-        Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary; font.pointSize: Theme.smallPointSize
-        text: view.backend.evidenceBusy ? qsTr("Reading and saving evidence…") : view.record.id
-              ? qsTr("%1 · %2\nAnalysis revision %3 · %4").arg(view.record.objectName).arg(view.record.address || view.record.tool).arg(view.record.revision || "—").arg(new Date(view.record.createdAt).toLocaleString(Qt.locale(), Locale.ShortFormat))
-              : qsTr("Read a function, or click an evidence link in an answer.")
-    }
-    Label { textFormat: Text.PlainText; visible: !!view.record.issue; text: view.record.issue || ""; color: Theme.error; wrapMode: Text.Wrap; Layout.fillWidth: true }
-    Flow {
-        spacing: 6
-        visible: !!view.record.id; Layout.fillWidth: true
-        ActionButton { quiet: true; glyph: "plus"; text: qsTr("Attach as reference"); onClicked: view.backend.attachEvidence(view.record.id) }
-        ActionButton { objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; glyphColor: Theme.workbenchInk; text: qsTr("Open in the NeverD workbench"); onClicked: view.backend.openEvidenceInGui(view.record.id) }
-    }
-    Label {
-        visible: !!view.record.workbenchHint && !view.record.issue; Layout.fillWidth: true
-        text: view.record.workbenchHint || ""
-        textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
-    }
-    Label {
-        visible: !!view.record.workbenches; Layout.fillWidth: true
-        text: qsTr("Choose the workbench project for this build. The saved evidence stays in its original project.")
-        textFormat: Text.PlainText; color: Theme.secondary; wrapMode: Text.Wrap
-    }
-    Repeater {
-        model: view.record.workbenches || []
-        ActionButton {
-            required property int index
-            required property string modelData
-            text: modelData; Layout.fillWidth: true
-            onClicked: view.backend.openEvidenceInGui(view.record.id, index)
+    GridLayout {
+        id: footer
+        visible: !!view.record.id
+        Layout.fillWidth: true; Layout.minimumWidth: 0
+        columns: width >= status.implicitWidth + navigation.implicitWidth + columnSpacing ? 2 : 1
+        columnSpacing: Theme.spaceSmall
+        rowSpacing: Theme.spaceTiny
+        Label {
+            id: status
+            textFormat: Text.PlainText
+            text: view.record.complete === false ? qsTr("Partially saved") : qsTr("Saved to the current project")
+            color: Theme.quiet; font.pointSize: Theme.smallPointSize
+            wrapMode: Text.Wrap; Layout.fillWidth: true
+        }
+        RowLayout {
+            id: navigation
+            visible: view.record.offset > 0 || view.record.nextOffset >= 0
+            Layout.alignment: Qt.AlignRight
+            spacing: Theme.spaceTiny
+
+            // A translated label may need more than a whole row at
+            // reading sizes. Change both faces together, not the targets.
+            readonly property bool captions: start.captionWidth + next.captionWidth
+                + (start.visible && next.visible ? spacing : 0) <= footer.width
+            component PageButton: ActionButton {
+                required property string symbol
+                id: command
+                readonly property TextMetrics label: TextMetrics {
+                    text: command.hint; font: Theme.baseFont
+                }
+                readonly property int captionWidth: visible
+                    ? Math.max(Theme.compactPushMinimum, Math.ceil(label.advanceWidth)
+                               + 2 * Theme.compactPushPadding) : 0
+                compactFace: true
+                glyphSize: Theme.iconSize + Theme.spaceTiny
+                text: navigation.captions ? hint : ""
+                glyph: navigation.captions ? "" : symbol
+            }
+            PageButton {
+                id: start
+                objectName: "evidenceStart"
+                visible: view.record.offset > 0
+                symbol: "home"
+                hint: qsTr("Back to start")
+                onClicked: view.backend.openEvidence(view.record.id, 0)
+            }
+            PageButton {
+                id: next
+                objectName: "evidenceNext"
+                visible: view.record.nextOffset >= 0
+                symbol: "forward"
+                hint: qsTr("Next page")
+                onClicked: view.backend.openEvidence(view.record.id, view.record.nextOffset)
+            }
         }
     }
-    RowLayout {
-        visible: !!view.record.hasWorkbenchLocation; Layout.fillWidth: true
-        Field { id: rename; objectName: "proposedName"; property string evidenceId: ""; Layout.fillWidth: true; placeholderText: qsTr("New function name") }
-        ActionButton {
-            objectName: "proposeRename"
-            text: qsTr("Propose rename")
-            enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && rename.text.trim().length > 0
-            onClicked: view.backend.proposeRename(view.record.id, rename.text)
-        }
-    }
-    ScrollPane {
-        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; contentWidth: availableWidth
-        MarkdownView {
-            width: parent.width
-            source: view.displayText
-            markdown: false; font.family: "JetBrains Mono NL"
-            canReference: true; canAskSide: true
-            onReferenceRequested: text => view.backend.attachSelection(text, view.record.objectName + " · " + view.record.address)
-            onSideQuestionRequested: text => view.backend.createSideChatFromSelection(text)
-            onLinkRequested: link => view.backend.openTextLink(link)
-        }
-    }
-    RowLayout {
-        visible: !!view.record.id; Layout.fillWidth: true
-        Label { textFormat: Text.PlainText; text: view.record.complete === false ? qsTr("Partially saved") : qsTr("Saved to the current project"); color: Theme.quiet; font.pointSize: Theme.smallPointSize; Layout.fillWidth: true }
-        ActionButton { visible: view.record.offset > 0; text: qsTr("Back to start"); onClicked: view.backend.openEvidence(view.record.id, 0) }
-        ActionButton { visible: view.record.nextOffset >= 0; text: qsTr("Next page"); onClicked: view.backend.openEvidence(view.record.id, view.record.nextOffset) }
-    }
+
+    property string shownId: ""
+    property real shownOffset: 0
     function syncRecord() {
-        if (rename.evidenceId !== record.id) { rename.text = ""; rename.evidenceId = record.id || "" }
+        const offset = record.offset || 0
+        if (shownId !== (record.id || "")) {
+            shownId = record.id || ""
+            rename.text = ""
+            page.scrollToStart()
+        } else if (shownOffset !== offset) {
+            // Advancing a page should reveal its first line, not require
+            // another trip through the query form. Keep the draft intact.
+            Qt.callLater(showText)
+        }
+        shownOffset = offset
         if (!record.id) return
         objects.currentIndex = (backend.activeProject.objects || []).findIndex(o => o.id === record.objectId)
         query.text = record.address || ""
+    }
+    function showText() {
+        page.scrollToStart()
+        if (!shownOffset) return
+        const viewport = page.contentItem
+        const top = article.mapToItem(viewport, 0, 0).y
+        viewport.contentY = viewport.originY + Math.min(top, Math.max(0, viewport.contentHeight - viewport.height))
     }
     Component.onCompleted: syncRecord()
     Connections { target: view.backend; function onEvidenceChanged() { view.syncRecord() } }

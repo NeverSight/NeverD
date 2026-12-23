@@ -4674,6 +4674,14 @@ Destino %1</translation>
         <translation>Suelte un archivo aquí para abrirlo</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>Borrar historial</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>¿Borrar la lista de archivos recientes? No se eliminará ningún archivo.</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>Elegir archivo…</translation>
     </message>

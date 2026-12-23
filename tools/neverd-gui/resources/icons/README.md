@@ -6,10 +6,10 @@ commands whose color it takes, and where it comes from.
 
 | Part | Files | Source | License |
 | --- | --- | --- | --- |
-| Codicons | 145 icons, 127 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
+| Codicons | 148 icons, 130 different drawings | [`@vscode/codicons`](https://github.com/microsoft/vscode-codicons) 0.0.36, unmodified | CC BY 4.0, © Microsoft Corporation |
 | Operand formats | 8 `operand_*` icons | glyph outlines of JetBrains Mono NL | SIL OFL 1.1, with the font in `../fonts` |
 | Control chrome, quick start glyphs | 26 files: `check*`, `radio_dot`, `chevron_*`, `grip_*`, `menu_check-*`, `close_small`, `start_*` | NeverD | AGPL-3.0-only |
-| Dock command | `dock_back` | NeverD | AGPL-3.0-only |
+| Window and list commands | `dock_back`, `list_remove` | NeverD | AGPL-3.0-only |
 | Window icon | `app`, from `docs/assets` | NeverD (the logo) | AGPL-3.0-only |
 
 ## Codicons
@@ -57,7 +57,7 @@ analysis, library, settings), and each color is one solid color, chosen for the
 Dark, Light and the two high-contrast themes. The message box icons take the
 color of their severity. `NEVERD_ICON_TONE` assigns another group's color
 when the destination or action matters more: Imports is blue in the menu,
-toolbar and tab, and a removal is red. Thunks use the same drawing as
+toolbar and tab, and a destructive action is red. Thunks use the same drawing as
 Imports but have their own name to keep their teal in a list of functions.
 
 In Dark+ and Light+, Open and Save share the file blue, Back and Forward
@@ -72,6 +72,10 @@ specifies a `NEVERD_ICON_ROW_TONE`. Repeated rows are quieter than commands
 in standard themes. Selection changes the background, not the icon color.
 
 A plugin's own icons (`iconFromFile`) keep the colors they were drawn in.
+
+NeverD's `list_remove` pairs a short list with a circled minus. The teal
+mark removes one entry from a list, not a file from disk. The project menu
+in Harness uses the same drawing at 16 px. Reserve the bin for deletion.
 
 NeverD's `dock_back` draws a pane and an inward arrow on the 16 px grid.
 It uses `currentColor` (the Navigation role) both in the floating title bar

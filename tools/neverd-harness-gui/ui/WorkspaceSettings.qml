@@ -170,7 +170,10 @@ Popup {
                     anchors.verticalCenter: parent.verticalCenter
                     radius: width / 2
                     color: toggle.checked ? Theme.primaryText : Theme.secondary
-                    Behavior on x { enabled: !toggle.down; NumberAnimation { duration: 110 } }
+                    Behavior on x {
+                        enabled: !toggle.down && Theme.motionAllowed
+                        NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                    }
                 }
             }
         }

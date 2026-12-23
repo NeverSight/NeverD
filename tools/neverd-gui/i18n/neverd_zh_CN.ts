@@ -4668,6 +4668,14 @@ Target %1</source>
         <translation>将文件拖放到此处即可打开</translation>
     </message>
     <message>
+        <source>Clear history</source>
+        <translation>清空历史记录</translation>
+    </message>
+    <message>
+        <source>Clear the Recent files list? No files will be deleted.</source>
+        <translation>确定清空最近的文件记录？磁盘上的文件不会被删除。</translation>
+    </message>
+    <message>
         <source>Choose file…</source>
         <translation>选择文件…</translation>
     </message>
