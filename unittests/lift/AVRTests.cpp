@@ -23,13 +23,18 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/IR/Module.h"
+#include "llvm/IR/Verifier.h"
 #include "llvm/Object/ObjectFile.h"
 #include "llvm/ObjectYAML/yaml2obj.h"
 #include "llvm/Support/MemoryBufferRef.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace neverd;
@@ -120,6 +125,16 @@ TEST(AVRDecode, ASkipPassesOverOneOrTwoWords) {
   EXPECT_EQ(Dec.decodeOne(Code, 2, 0x100, Insn), 0);
 }
 
+/// The bytes of \p Words.
+std::vector<uint8_t> bytesOf(std::vector<uint16_t> Words) {
+  std::vector<uint8_t> Code;
+  for (uint16_t W : Words) {
+    Code.push_back(uint8_t(W));
+    Code.push_back(uint8_t(W >> 8));
+  }
+  return Code;
+}
+
 /// The instructions of \p Words on avr6, one after another.
 std::vector<avr::Instruction> instructions(std::vector<uint16_t> Words) {
   std::vector<uint8_t> Bytes;
@@ -180,6 +195,248 @@ TEST(AVRLift, APairsBytesInTurnAreOneSixteenBitOperation) {
   EXPECT_EQ(fused({0x9380, 0x0100, 0x9390, 0x0101}, Ops), 0u);
   EXPECT_EQ(fused({0x81e0, 0x81f1}, Ops), 0u);
   EXPECT_TRUE(Ops.empty());
+}
+
+/// A concrete machine for the LowIR the AVR lifter writes: register,
+/// temporary and memory bytes, those nothing wrote drawn from a seed, flags
+/// as 0 or 1 and the stack pointer in the data space.
+struct Machine {
+  std::map<uint64_t, uint8_t> Reg, Temp, Mem;
+  uint64_t Seed = 0;
+  uint8_t initial(uint64_t Key, int Space) const {
+    uint64_t X = (Key * 3 + uint64_t(Space) + Seed) * 0x9E3779B97F4A7C15ull;
+    X ^= X >> 29;
+    X *= 0xBF58476D1CE4E5B9ull;
+    X ^= X >> 32;
+    if (Space == 0 && Key >= avr::reg::Flags && Key < avr::reg::FlagsEnd)
+      return X & 1;
+    return uint8_t(X);
+  }
+  uint8_t byte(int Space, uint64_t Key) {
+    auto &Store = Space == 0 ? Reg : Space == 1 ? Temp : Mem;
+    auto It = Store.find(Key);
+    if (It != Store.end())
+      return It->second;
+    // The stack pointer's image address keeps the data space's place.
+    if (Space == 0 && Key >= avr::reg::SP && Key < avr::reg::SP + 4) {
+      const uint32_t SP = 0x800000u + (initial(avr::reg::SP, 3) << 4) + 0x100u;
+      return uint8_t(SP >> (8 * (Key - avr::reg::SP)));
+    }
+    return initial(Key, Space);
+  }
+  static uint64_t mask(unsigned Bytes) {
+    return Bytes >= 8 ? ~uint64_t(0) : (uint64_t(1) << (8 * Bytes)) - 1;
+  }
+  uint64_t get(int Space, uint64_t At, unsigned Bytes) {
+    uint64_t V = 0;
+    for (unsigned I = 0; I < Bytes; ++I)
+      V |= uint64_t(byte(Space, At + I)) << (8 * I);
+    return V;
+  }
+  void put(int Space, uint64_t At, unsigned Bytes, uint64_t V) {
+    auto &Store = Space == 0 ? Reg : Space == 1 ? Temp : Mem;
+    for (unsigned I = 0; I < Bytes; ++I)
+      Store[At + I] = uint8_t(V >> (8 * I));
+  }
+  uint64_t value(const NdVar &V) {
+    if (V.isConst())
+      return V.Offset & mask(V.Size);
+    return get(V.isReg() ? 0 : 1, V.Offset, V.Size);
+  }
+  void set(const NdVar &V, uint64_t X) {
+    put(V.isReg() ? 0 : 1, V.Offset, V.Size, X & mask(V.Size));
+  }
+  static int64_t signedOf(uint64_t X, unsigned Bytes) {
+    const unsigned Bits = 8 * Bytes;
+    return Bits >= 64 ? int64_t(X) : int64_t(X << (64 - Bits)) >> (64 - Bits);
+  }
+  /// Run \p Ops; false at an operation this machine does not know.
+  bool run(const std::vector<LowOp> &Ops) {
+    for (const LowOp &Op : Ops) {
+      const auto In = [&](unsigned I) { return value(Op.Inputs[I]); };
+      const unsigned InBytes = Op.NumInputs ? Op.Inputs[0].Size : 0;
+      const uint64_t M = mask(InBytes);
+      uint64_t R = 0;
+      switch (Op.Opcode) {
+      case NdOp::COPY:
+        R = In(0);
+        break;
+      case NdOp::INT_ADD:
+        R = In(0) + In(1);
+        break;
+      case NdOp::INT_SUB:
+        R = In(0) - In(1);
+        break;
+      case NdOp::INT_AND:
+        R = In(0) & In(1);
+        break;
+      case NdOp::INT_OR:
+        R = In(0) | In(1);
+        break;
+      case NdOp::INT_XOR:
+        R = In(0) ^ In(1);
+        break;
+      case NdOp::INT_MULT:
+        R = In(0) * In(1);
+        break;
+      case NdOp::INT_NOT:
+        R = ~In(0);
+        break;
+      case NdOp::INT_NEGATE:
+        R = 0 - In(0);
+        break;
+      case NdOp::INT_LEFT:
+        R = In(1) >= 64 ? 0 : In(0) << In(1);
+        break;
+      case NdOp::INT_RIGHT:
+        R = In(1) >= 64 ? 0 : In(0) >> In(1);
+        break;
+      case NdOp::INT_ASHR:
+        R = uint64_t(signedOf(In(0), InBytes) >> std::min<uint64_t>(In(1), 63));
+        break;
+      case NdOp::INT_ZEXT:
+        R = In(0);
+        break;
+      case NdOp::INT_SEXT:
+        R = uint64_t(signedOf(In(0), InBytes));
+        break;
+      case NdOp::SUBBYTES:
+        R = In(0) >> (8 * In(1));
+        break;
+      case NdOp::CONCAT:
+        R = (In(0) << (8 * Op.Inputs[1].Size)) | In(1);
+        break;
+      case NdOp::INT_EQUAL:
+        R = In(0) == In(1);
+        break;
+      case NdOp::INT_NOTEQUAL:
+        R = In(0) != In(1);
+        break;
+      case NdOp::INT_LESS:
+        R = In(0) < In(1);
+        break;
+      case NdOp::INT_LESSEQUAL:
+        R = In(0) <= In(1);
+        break;
+      case NdOp::INT_SLESS:
+        R = signedOf(In(0), InBytes) < signedOf(In(1), InBytes);
+        break;
+      case NdOp::INT_SLESSEQUAL:
+        R = signedOf(In(0), InBytes) <= signedOf(In(1), InBytes);
+        break;
+      case NdOp::INT_CARRY:
+        R = ((In(0) + In(1)) & M) < In(0);
+        break;
+      case NdOp::INT_SOVF: {
+        const int64_t Sum = signedOf(In(0), InBytes) + signedOf(In(1), InBytes);
+        R = Sum != signedOf(uint64_t(Sum), InBytes);
+        break;
+      }
+      case NdOp::INT_SBOR: {
+        const int64_t Diff =
+            signedOf(In(0), InBytes) - signedOf(In(1), InBytes);
+        R = Diff != signedOf(uint64_t(Diff), InBytes);
+        break;
+      }
+      case NdOp::BOOL_AND:
+        R = (In(0) & 1) & (In(1) & 1);
+        break;
+      case NdOp::BOOL_OR:
+        R = (In(0) & 1) | (In(1) & 1);
+        break;
+      case NdOp::BOOL_XOR:
+        R = (In(0) & 1) ^ (In(1) & 1);
+        break;
+      case NdOp::BOOL_NOT:
+        R = !(In(0) & 1);
+        break;
+      case NdOp::LOAD:
+        R = get(2, In(0), Op.Output.Size);
+        break;
+      case NdOp::STORE:
+        put(2, In(0), Op.Inputs[1].Size, In(1));
+        continue;
+      default:
+        return false;
+      }
+      set(Op.Output, R);
+    }
+    return true;
+  }
+};
+
+/// One instruction's capstone record, as the decoder gives it.
+cs_insn recordOf(llvm::ArrayRef<uint8_t> Bytes, va_t Address) {
+  cs_insn Insn{};
+  Insn.address = Address;
+  Insn.size = static_cast<uint16_t>(Bytes.size());
+  std::copy(Bytes.begin(), Bytes.end(), Insn.bytes);
+  return Insn;
+}
+
+TEST(AVRLift, APairsOneOperationLeavesWhatItsInstructionsLeave) {
+  // Every run liftRun takes, each instruction of it lifted alone and run in
+  // turn on the same state, against the one operation.
+  const std::vector<std::vector<uint16_t>> Runs = {
+      {0x0f86, 0x1f97},
+      {0x1f86, 0x1f97},
+      {0x1b86, 0x0b97},
+      {0x0b86, 0x0b97},
+      {0x1786, 0x0797},
+      {0x0786, 0x0797},
+      {0x5085, 0x4090},
+      {0x4085, 0x4090},
+      {0x3083, 0x0591},
+      {0x0f88, 0x1f99},
+      {0x1f88, 0x1f99},
+      {0x9596, 0x9587},
+      {0x9595, 0x9587},
+      {0x9597, 0x9587},
+      {0x2f86, 0x2f97},
+      {0xe085, 0xe090},
+      {0x9180, 0x0100, 0x9190, 0x0101},
+      {0x9390, 0x0101, 0x9380, 0x0100},
+      {0x8180, 0x8191},
+      {0x8391, 0x8380},
+      {0x918d, 0x919d},
+      {0x918d, 0x919c},
+      {0xb7cd, 0xb7de},
+      {0xbfde, 0xbe0f, 0xbfcd},
+      {0xbfde, 0xbfcd}};
+  const avr::Profile Core = *avr::profileOf(6);
+  for (const auto &Words : Runs) {
+    const std::vector<uint8_t> Bytes = bytesOf(Words);
+    const std::vector<avr::Instruction> Run = instructions(Words);
+    std::vector<LowOp> Fused;
+    ASSERT_EQ(avr::liftRun(Core, 0x100, Run, Fused), Run.size())
+        << std::hex << Words[0];
+    for (uint64_t Seed = 1; Seed <= 2000; ++Seed) {
+      Machine One, Each;
+      One.Seed = Each.Seed = Seed;
+      ASSERT_TRUE(One.run(Fused)) << std::hex << Words[0];
+      size_t At = 0;
+      for (const avr::Instruction &I : Run) {
+        std::vector<LowOp> Ops;
+        const cs_insn Insn = recordOf(
+            llvm::ArrayRef<uint8_t>(Bytes).slice(At, I.Bytes), 0x100 + At);
+        ASSERT_TRUE(avr::lift(Core, Insn, Ops)) << std::hex << Words[0];
+        ASSERT_TRUE(Each.run(Ops)) << std::hex << Words[0];
+        At += I.Bytes;
+      }
+      for (uint64_t R = avr::reg::pair(0); R < avr::reg::FlagsEnd; ++R)
+        ASSERT_EQ(One.byte(0, R), Each.byte(0, R))
+            << std::hex << Words[0] << " register byte 0x" << R << " seed "
+            << std::dec << Seed;
+      std::set<uint64_t> Written;
+      for (const auto &[Address, Byte] : One.Mem)
+        Written.insert(Address);
+      for (const auto &[Address, Byte] : Each.Mem)
+        Written.insert(Address);
+      for (uint64_t Address : Written)
+        ASSERT_EQ(One.byte(2, Address), Each.byte(2, Address))
+            << std::hex << Words[0] << " memory 0x" << Address;
+    }
+  }
 }
 
 TEST(AVRLift, TheStackPointerWrittenWithInterruptsOffIsOneWrite) {
@@ -292,9 +549,10 @@ Symbols:
   EXPECT_NE(Named("second"), Img->Symbols.end());
 }
 
-/// The C the pipeline writes for the function at 0 of \p Code.
-std::string decompile(llvm::ArrayRef<uint8_t> Code) {
-  LinkedImage File(Code);
+/// The C the pipeline writes for the function at 0 of \p Code, for the
+/// core \p Flags names.
+std::string decompile(llvm::ArrayRef<uint8_t> Code, uint32_t Flags = 0x85) {
+  LinkedImage File(Code, Flags);
   auto Img = ELFLoader().loadBuffer(File.buffer());
   EXPECT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
   if (!Img)
@@ -327,6 +585,24 @@ TEST(AVRTarget, ASixteenBitAddToC) {
   EXPECT_NE(Text.find("arg0 + "), std::string::npos) << Text;
   EXPECT_EQ(Text.find("int8_t"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("__builtin_add_overflow"), std::string::npos) << Text;
+}
+
+// The same sum lifted to LLVM IR, which verifies.
+TEST(AVRTarget, ASixteenBitAddToVerifiedLLVM) {
+  const uint8_t Code[] = {0x86, 0x0f, 0x97, 0x1f, 0x08, 0x95};
+  LinkedImage File(Code);
+  auto Img = ELFLoader().loadBuffer(File.buffer());
+  ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+  PipelineOptions Options;
+  Options.OnlyFunctionEntries = {0};
+  Options.LiftMode = true;
+  Options.EmitDumpOutput = false;
+  llvm::LLVMContext Ctx;
+  auto Result = Pipeline().run(*Img, Ctx, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_NE(Result.LlvmModule, nullptr);
+  EXPECT_FALSE(llvm::verifyModule(*Result.LlvmModule, &llvm::errs()));
+  EXPECT_TRUE(Result.LlvmModule->getDataLayout().isLittleEndian());
 }
 
 // lsl r24; rol r25, three times: one shift of the pair by three.
@@ -366,6 +642,26 @@ TEST(AVRTarget, AFrameReachedThroughYIsTheFunctionsFrame) {
   EXPECT_NE(Text.find("(int16_t arg0)"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("0x800000"), std::string::npos) << Text;
   EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
+}
+
+// push r28; push r29; in r28, SPL; in r29, SPH; ldd r24, Y+q; ldd r25, Y+q+1;
+// pop r29; pop r28; ret: the first argument the caller left on the stack,
+// past a two-byte return address on avr5 and a three-byte one on avr6.
+TEST(AVRTarget, AStackArgumentLiesPastTheCoresReturnAddress) {
+  const std::vector<uint16_t> Prologue = {0x93cf, 0x93df, 0xb7cd, 0xb7de};
+  const std::vector<uint16_t> Epilogue = {0x91df, 0x91cf, 0x9508};
+  for (const auto &[Flags, Low, High] :
+       {std::tuple<uint32_t, uint16_t, uint16_t>{0x85, 0x818d, 0x819e},
+        {0x86, 0x818e, 0x819f}}) {
+    std::vector<uint16_t> Words = Prologue;
+    Words.push_back(Low);
+    Words.push_back(High);
+    Words.insert(Words.end(), Epilogue.begin(), Epilogue.end());
+    const std::string Text = decompile(bytesOf(Words), Flags);
+    EXPECT_NE(Text.find("return arg"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("var_"), std::string::npos) << Text;
+    EXPECT_EQ(Text.find("0x800000"), std::string::npos) << Text;
+  }
 }
 
 } // namespace

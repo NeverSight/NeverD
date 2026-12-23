@@ -2,9 +2,9 @@
 
 NeverD reads linked little-endian AVR ELF executables (`EM_AVR`), as
 avr-gcc and Clang build them for 8-bit AVR microcontrollers. The support is
-experimental: the integer instruction set lifts to LowIR and the default
-pipeline writes C and LLVM output. The fast route and native rewriting are
-not available.
+experimental: the integer instruction set lifts to LowIR, and the default
+pipeline writes C and LLVM IR. The fast route and native rewriting are not
+available.
 
 ## Profile
 
@@ -14,8 +14,8 @@ not available.
 | Program memory | flash at the byte addresses the ELF file gives; jumps and calls count words |
 | Data memory | data address `a` at image address `0x800000 + a`, as the GNU linker places it |
 | Registers | `r0`–`r31` as 16 pairs `r1:r0` … `r31:r30`, each byte its own view; `X`, `Y` and `Z` are `r27:r26`, `r29:r28` and `r31:r30` |
-| Arguments | avr-gcc's: from `r25` down, each starting at an even register, then the stack |
-| Results | `r24`, `r25:r24`, `r25`–`r22` or `r25`–`r18` |
+| Arguments | avr-gcc's: from `r25` down, each starting at an even register, then the stack past the return address |
+| Results | `r24` or `r25:r24` |
 | Kept by a call | `r2`–`r17`, `r28` and `r29`; `r1` holds zero |
 
 The core decides which instructions decode: `avr2` has no `movw`, `mul`,
@@ -25,15 +25,20 @@ reduced (`avrtiny`) and XMEGA cores, a header that names no core and AVR
 object files are refused by name: an object file is read once linked, as
 NeverD does not apply its relocations.
 
-The stack pointer is a register holding the image address of its 16-bit
-data address. `SREG`'s eight bits are flags of their own; `in` and `out`
+The stack pointer is a register holding the image address of the last byte
+pushed, one above the free byte the processor's stack pointer names, so a
+function starts with its return address there, as on other machines; its
+arguments past the registers follow, two bytes up, or three on `avr6`, whose
+calls push a three-byte return address. `SREG`'s eight bits are flags of
+their own; `in` and `out`
 of `SREG`, `SPL`, `SPH`, `RAMPZ` and `EIND` reach them, and any other I/O
 address is memory. A load or store of a data address below `0x20`, where
 the registers themselves lie, is refused.
 
 A function starts with `r1` zero, as avr-gcc's convention keeps it, but for
-an interrupt handler, which avr-gcc names `__vector_N`: a handler starts
-with whatever `r1` held where it interrupted, and clears it itself.
+an interrupt handler, one that returns with `reti` or that avr-gcc names
+`__vector_N`: a handler starts with whatever `r1` held where it
+interrupted, and clears it itself.
 
 ## What the lifter models
 
@@ -66,6 +71,17 @@ with whatever `r1` held where it interrupted, and clears it itself.
 `spm`, `des`, the XMEGA's `xch`, `las`, `lac` and `lat`, and the pointer
 forms the manual leaves undefined, which load or store a byte of the
 pointer they step, are refused.
+
+## Limits
+
+- A value wider than a pair, such as a 32-bit `long` in `r25`–`r22`, is read
+  a pair at a time: a 32-bit argument is two parameters and a 32-bit result
+  its high pair `r25:r24`.
+- A data address reached through a pointer prints as the image address it
+  is, `0x800000` past the pointer, and an I/O register by its image address.
+- The LLVM C route (`--llvm`) refuses a function that reaches memory through
+  such a pointer or an I/O register's address, which it cannot yet place;
+  the default C route and `neverd lift` write it.
 
 ## Tests
 

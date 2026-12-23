@@ -19,8 +19,17 @@ namespace neverd {
 void LowToMedConverter::defineAVREntryZero(MedFunc &Func) {
   if (!isAVR(TargetArch) || Func.Blocks.empty())
     return;
-  // avr-gcc names an interrupt handler __vector_N: the handler starts with
-  // whatever r1 held where it interrupted, and clears it itself.
+  // An interrupt handler starts with whatever r1 held where it interrupted,
+  // and clears it itself. It returns with RETI, which enables interrupts
+  // where it returns; avr-gcc names one __vector_N.
+  const uint64_t Enable = avr::reg::flag(avr::reg::I);
+  for (const MedBlock &Block : Func.Blocks)
+    for (size_t I = 0; I + 1 < Block.Ops.size(); ++I)
+      if (Block.Ops[I + 1].Opcode == NdOp::RETURN &&
+          Block.Ops[I].Addr == Block.Ops[I + 1].Addr &&
+          Block.Ops[I].Output.Kind == MedVar::Reg &&
+          Block.Ops[I].Output.RegOff == Enable)
+        return;
   if (llvm::StringRef(Func.Name).starts_with("__vector_"))
     return;
   MedVar Zero;

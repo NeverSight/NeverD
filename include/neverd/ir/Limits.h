@@ -1037,6 +1037,15 @@ inline constexpr int
 inline constexpr int kMaxMedCopyPropagationRounds = 10;
 inline constexpr int kMaxMedFoldPropagationRounds = 5;
 
+// lib/ir/med/pass/MedCarryChains.cpp: the copies followed back to a value's
+// source, and how deep two values' operations are compared as one value.
+inline constexpr unsigned kMedCarryChainCopyHops = 8;
+inline constexpr unsigned kMedCarryChainEquivalenceDepth = 4;
+
+// lib/ir/med/pass/AVR/MedAVRDataAddress.cpp: the operations followed back
+// from an AVR data address to the stack pointer or to an index's bound.
+inline constexpr unsigned kMedAVRDataAddressDepth = 8;
+
 // lib/ir/med/pass/MedTypePass.cpp
 inline constexpr int kMedTypePassFpReturnElemSizeStepLimit = 16;
 inline constexpr int kMedTypePassIsStackPtrDLimit = 8;

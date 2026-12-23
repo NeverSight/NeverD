@@ -11,6 +11,7 @@
 
 #include "MedAVRDataAddress.h"
 
+#include "neverd/ir/Limits.h"
 #include "neverd/lift/AVR/AVRRegisters.h"
 
 #include <algorithm>
@@ -24,9 +25,6 @@ namespace neverd {
 namespace {
 
 using Lookup = llvm::function_ref<const MedOp *(const MedVar &)>;
-
-/// The deepest chain of moves followed back to the stack pointer.
-constexpr unsigned kMoves = 8;
 
 bool plain(const MedOp &Op) {
   return !Op.Dead && Op.RegistrationRoot == MedOp::RegistrationRootKind::None &&
@@ -50,7 +48,8 @@ int64_t signedConstant(const MedVar &V) {
 /// \p Base accepts: that value and the constant.
 template <typename BaseFn>
 std::optional<std::pair<MedVar, int64_t>>
-moved(const MedVar &V, Lookup Def, BaseFn Base, unsigned Depth = kMoves) {
+moved(const MedVar &V, Lookup Def, BaseFn Base,
+      unsigned Depth = limits::ir::kMedAVRDataAddressDepth) {
   if (std::optional<MedVar> Found = Base(V))
     return std::make_pair(*Found, int64_t(0));
   if (!Depth)
@@ -79,7 +78,8 @@ moved(const MedVar &V, Lookup Def, BaseFn Base, unsigned Depth = kMoves) {
 }
 
 /// The largest value \p V can hold, from what it is made of.
-uint64_t largest(const MedVar &V, Lookup Def, unsigned Depth = kMoves) {
+uint64_t largest(const MedVar &V, Lookup Def,
+                 unsigned Depth = limits::ir::kMedAVRDataAddressDepth) {
   const uint64_t Full =
       V.Size >= 8 ? ~uint64_t(0) : (uint64_t(1) << (8u * V.Size)) - 1;
   if (V.isConst())

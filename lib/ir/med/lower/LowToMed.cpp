@@ -4346,6 +4346,14 @@ MedFunc LowToMedConverter::convertFunction(
       runDce(Func);
       debugVerifyMedFunc(Func, "foldUnusedShiftCarriers");
     }
+    if (isAVR(TheArch)) {
+      // Fold the byte chains and the data addresses taken from the stack
+      // pointer before ABI recovery reads the frame: an argument the caller
+      // left on the stack, read through Y, is the entry stack pointer's.
+      propagate(Func);
+      runDce(Func);
+      debugVerifyMedFunc(Func, "AVR folds before ABI recovery");
+    }
     detectCc(Func, TheArch, Fmt, BoundEntry);
     completeX86RegistrationEntryParameters(Func);
     debugVerifyMedFunc(Func, "detectCc");

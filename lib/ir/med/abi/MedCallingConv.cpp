@@ -1047,6 +1047,10 @@ void detectStackParams(MedFunc &Func, Arch TargetArch, BinaryFormat Fmt,
   // the four home slots. Home bytes are not additional incoming arguments.
   // Hardware exception delivery and a verified Xen jump push no CALL PC.
   int64_t Base = InterruptFrame ? 0 : Layout.EntryStackBase;
+  // An AVR core with a 22-bit program counter pushes a three-byte return
+  // address, a byte past the two the target's layout takes.
+  if (!InterruptFrame && isAVR(TargetArch) && Image && Image->AVR)
+    Base += int64_t(Image->AVR->returnAddressBytes()) - 2;
   if (BoundStackWords)
     MaxStackOff = Base + int64_t(BoundStackWords) * Slot;
 

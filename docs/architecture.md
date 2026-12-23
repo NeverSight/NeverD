@@ -25328,7 +25328,9 @@ The ELF loader admits linked AVR executables of the classic and enhanced
 cores, `avr2` to `avr6`, and records the core (`BinaryImage::AVR`), which
 the decoder reads. `Arch::AVR` is numbered after every other identity. Data
 address `a` is image address `0x800000 + a`, and the stack pointer holds the
-image address of its data address. The register file is 16 two-byte pairs
+image address of the last byte pushed, one above the free byte the
+processor's stack pointer names, so that a function starts with its return
+address there as on other machines. The register file is 16 two-byte pairs
 whose bytes are views of them, as x86's narrow registers are of their wide
 ones (`TargetRegInfo::NarrowWritesKeepWideBytes`), and C's `int` is two
 bytes (`TargetRegInfo::CIntBytes`).
@@ -25338,10 +25340,13 @@ one 16-bit operation lift again as it (`CFGBuilderAVRPairs.cpp`), so a
 branch into the middle of one leaves it two operations. MedIR propagation
 folds the image address of a data address taken from the stack pointer and
 moved by a constant into the stack pointer moved alike
-(`MedAVRStackAddress.cpp`), which gives a frame reached through `Y` to the
+(`MedAVRDataAddress.cpp`), which gives a frame reached through `Y` to the
 stack analysis, and folds a chain of narrow additions, subtractions,
 comparisons or shifts over the halves of wide values into the wide
-operation (`MedCarryChains.cpp`). See the [AVR guide](avr.md).
+operation (`MedCarryChains.cpp`). Both run before ABI recovery reads the
+frame. Stack arguments start past the return address, two bytes on most
+cores and three on those with a 22-bit program counter, whose calls push
+three. See the [AVR guide](avr.md).
 
 ### Experimental MIPS ELF analysis
 

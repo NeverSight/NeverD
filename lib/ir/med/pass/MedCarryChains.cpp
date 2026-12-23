@@ -29,6 +29,8 @@
 
 #include "MedCarryChains.h"
 
+#include "neverd/ir/Limits.h"
+
 #include <optional>
 
 namespace neverd {
@@ -46,7 +48,8 @@ bool plain(const MedOp &Op) {
 /// The operation \p V is the value of, through plain copies.
 const MedOp *source(const MedVar &V, Lookup Def) {
   const MedOp *Op = V.isConst() ? nullptr : Def(V);
-  for (unsigned Hops = 0; Op && Hops < 8; ++Hops) {
+  for (unsigned Hops = 0; Op && Hops < limits::ir::kMedCarryChainCopyHops;
+       ++Hops) {
     if (!plain(*Op))
       return nullptr;
     if (Op->Opcode != NdOp::COPY || Op->NumInputs != 1 ||
@@ -114,7 +117,7 @@ bool pure(NdOp Opcode) {
 /// or the same pure operation of such operands, as two reads of a register
 /// pair each build their own copy of its bytes.
 bool equivalent(const MedVar &A, const MedVar &B, Lookup Def,
-                unsigned Depth = 4) {
+                unsigned Depth = limits::ir::kMedCarryChainEquivalenceDepth) {
   const MedVar X = valueOf(A, Def), Y = valueOf(B, Def);
   if (X == Y)
     return true;
