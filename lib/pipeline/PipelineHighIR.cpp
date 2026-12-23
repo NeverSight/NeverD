@@ -987,7 +987,7 @@ void Pipeline::prepareSourceMedIR(const BinaryImage &Img,
     propagateForwardedPointerParams(Result.MedFuncs, Img.Arch);
   } else if (KernelSetup) {
     // No full call recovery here: the direct operands are already final.
-    bindX86LinuxDirectLocks(Img, Result.MedFuncs);
+    bindX86LinuxDirectOperands(Img, Result.MedFuncs);
   }
   if (SetupArguments) {
     // A variadic callee takes its call sites' overflow arguments as trailing

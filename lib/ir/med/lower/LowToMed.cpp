@@ -44,6 +44,7 @@
 #include "neverd/ir/intrinsics/X86/X64Syscall.h"
 #include "neverd/ir/intrinsics/X86/X86DescriptorState.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
+#include "neverd/ir/intrinsics/X86/X86SgxLeaves.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
 #include "neverd/ir/low/AArch64WritebackMemory.h"
 #include "neverd/ir/low/BlockRegisterConstant.h"
@@ -512,6 +513,50 @@ void LowToMedConverter::neutralizeStackProbeCalls(MedFunc &Func) {
 }
 
 namespace {
+// Resolve the guards emitted by emitSgx before return discovery. Otherwise
+// even a dead RDX arm is a read of a preceding call's second result. Use only
+// the immediately preceding definition in this block: the ordinary post-SSA
+// fold still handles more distant constants and dynamic leaves keep the tests.
+void specializeSgxInputs(MedBlock &Block, const MedOp &Call, Intrinsic Id) {
+  llvm::MutableArrayRef<MedOp> Ops(Block.Ops);
+  size_t Start = Ops.size();
+  while (Start && Ops[Start - 1].Addr == Call.Addr)
+    --Start;
+  if (!Start)
+    return;
+  auto Setup = Ops.take_front(Start);
+  auto IsAx = [](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == x86reg::RAX && V.Size >= 4;
+  };
+  // MOV to EAX zero extends into RAX in long mode.
+  const auto &Last = Setup.back();
+  if (Last.Opcode == NdOp::INT_ZEXT && Last.NumInputs == 1 &&
+      IsAx(Last.Output) && IsAx(Last.Inputs[0]))
+    Setup = Setup.drop_back();
+  if (Setup.empty())
+    return;
+  const auto &Def = Setup.back();
+  if (Def.Opcode != NdOp::COPY || !IsAx(Def.Output) || Def.NumInputs != 1 ||
+      !Def.Inputs[0].isConst())
+    return;
+  const uint32_t Leaf = Def.Inputs[0].ConstVal;
+  if (Leaf >= X86SgxLeafMaskBits)
+    return;
+  const auto &Masks = Id == Intrinsic::X86Enclv ? X86EnclvInputLeafMasks
+                                                : X86EnclsInputLeafMasks;
+  for (auto &Guard : Ops.drop_front(Start)) {
+    if (Guard.Opcode != NdOp::SELECT || Guard.Output.Kind != MedVar::Temp ||
+        Guard.NumInputs != 3 || !Guard.Inputs[2].isConst() ||
+        Guard.Inputs[2].ConstVal)
+      continue;
+    for (unsigned I = 0; I < Masks.size(); ++I)
+      if (!(Masks[I] & (uint32_t{1} << Leaf)) &&
+          Call.Inputs[2 + I].Kind == MedVar::Temp &&
+          Call.Inputs[2 + I].Id == Guard.Output.Id)
+        Guard.Inputs[1] = Guard.Inputs[2];
+  }
+}
+
 // The argument plan alone doesn't say how much of AX the declaration
 // returns. Keep a known int result the same width at both ends of a
 // linked amd64 call, including a tail transfer to a method.
@@ -3462,6 +3507,8 @@ MedFunc LowToMedConverter::convertFunction(
       if (LOp.Opcode == NdOp::INTRINSIC && LOp.NumInputs > 0 &&
           LOp.Inputs[0].isConst()) {
         const auto Id = static_cast<Intrinsic>(LOp.Inputs[0].Offset);
+        if (isX86SgxIntrinsic(Id))
+          specializeSgxInputs(MB, MOp, Id);
         const uint8_t Count = intrinsicOutputCount(Id);
         for (const auto &Source : collectLowIntrinsicOutputBindings(
                  LOp, llvm::ArrayRef(LB.Ops).drop_front(LowOpIndex + 1), Count))

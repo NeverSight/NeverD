@@ -110,6 +110,8 @@ void HighCWriter::writeObjectExternDeclarations() {
     OS.write_escaped(Name);
     OS << "\");\n";
   };
+  for (const auto &[Addr, Label] : TextLabels)
+    Declare(Label);
   if (const auto &Kernel = Opts.Image->AArch64LinuxKernel)
     for (const auto &[Page, Address] : Kernel->LinkerAddresses)
       if (!Address.Addend && ExternalDataNames.contains(Address.Name))

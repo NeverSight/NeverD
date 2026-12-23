@@ -477,8 +477,22 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
     if (Name == "verbose" && Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr))
       VerifierLogs.push_back(S.Addr);
+    // GCC may bake the literal into a variadic callee. It keeps the
+    // original va_start position and the caller still passes the format.
+    // Do not generalize this to clones with a different calling convention.
+    auto Routine = Name;
+    if (Name.starts_with("devkmsg_emit.") ||
+        Name.starts_with("test_can_verify_check.")) {
+      const auto [Base, Suffix] = Name.split(".constprop.");
+      unsigned Clone;
+      if (!Suffix.empty() && !Suffix.getAsInteger(10, Clone))
+        Routine = Base;
+    }
     const auto Contract =
-        llvm::StringSwitch<Logger>(Name)
+        llvm::StringSwitch<Logger>(Routine)
+            .Case("devkmsg_emit", {3, true, Logger::Prefix::FacilityLevel})
+            .Case("test_can_verify_check",
+                  {1, true, Logger::Prefix::CursorReader})
             .Cases({"_printk", "_printk_deferred"}, {1, true})
             .Case("sscanf", {2, true, Logger::Prefix::Context, true})
             .Case("xenbus_scanf", {4, true, Logger::Prefix::LeadingWord, true})
