@@ -6242,6 +6242,13 @@ It verifies every result and checks canonical dump hashes outside the measured
 interval. Its single-thread timings exclude pipeline-owned interprocedural
 summaries and do not establish end-to-end CLI or GUI latency.
 
+`NeverDAppleCompressionTests` decodes streams Apple's reference LZFSE encoder
+wrote (a block of compressed tables over text and over zeros, an LZVN block),
+the same block with its tables written out, a raw block that the next block's
+match reaches back into, an LZSS stream laid out by hand, and streams cut
+short, corrupted or decoding to more than allowed, each failing with its
+reason.
+
 `NeverDDigestTests` owns the former Lift `InputDigest.*` vector checks and adds
 multi-block vectors, every byte alignment and padding boundary, read-only input
 next to an inaccessible page, bounded progress, cancellation and retry.
