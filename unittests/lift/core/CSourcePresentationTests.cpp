@@ -24,6 +24,7 @@
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/HighIR.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
 
@@ -802,6 +803,14 @@ static void checkWindowsCall(
                     .first;
     Check(Source, Args);
   }
+}
+
+TEST(CSourcePresentation, OnlyExactIntrinsicNamesReplaceCallees) {
+  EXPECT_EQ(llvmIntrinsicToCName(nullptr), nullptr);
+  EXPECT_EQ(llvmIntrinsicToCName(""), nullptr);
+  EXPECT_EQ(llvmIntrinsicToCName("ExAllocatePool2"), nullptr);
+  EXPECT_EQ(llvmIntrinsicToCName("llvm.ctpop.i32.other"), nullptr);
+  EXPECT_STREQ(llvmIntrinsicToCName("llvm.ctpop.i32"), "__builtin_popcount");
 }
 
 TEST(CSourcePresentation, WindowsTagLiteralsBelongToOneParameter) {
