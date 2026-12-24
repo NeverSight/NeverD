@@ -208,14 +208,13 @@ def experiment(args, model, server, output):
     rows = []
     for i, delay in enumerate(DELAYS, 1):
         for join in (False, True) if i % 2 else (True, False):
-            if server is None:
-                signal.alarm(180)
-            row = sample(cli, version, model, server, args.usd_per_million, i, delay, join)
-            if server is None:
-                signal.alarm(0)
-            score.validate(row)
+            with live.attempt(None if server else output, f"preview_{i}_{join}", 180) as save:
+                row = sample(cli, version, model, server, args.usd_per_million, i, delay, join)
+                score.validate(row)
+                if save:
+                    save(row)
             rows.append(row)
-            if output:
+            if output and server:
                 print(json.dumps(row), file=output, flush=True)
     result = report(rows)
     print(json.dumps(result))

@@ -16,8 +16,12 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ChatReplay as replay  # noqa: E402
+
 # These fields describe the experiment, not the product. Default settings
 # have their own track and are reported, never equated to a matched budget.
+INTERRUPTION = "interrupted-attempt-v1"
 BLIND_SUITE = "dialogue-holdout-v6"
 MULTILINGUAL = "dialogue-holdout-v7"
 DRAWN_SUITES = (BLIND_SUITE, MULTILINGUAL)
@@ -84,6 +88,8 @@ def validate_budget(row):
 
 
 def validate(row):
+    if row.get("record") == INTERRUPTION:
+        raise ValueError("interrupted campaign: not a scoreable sample")
     for key in (*STRATA, *PROFILE[:3], "case"):
         if not isinstance(row[key], str) or not row[key].strip():
             raise ValueError(f"invalid {key}")
@@ -202,7 +208,10 @@ def measure(rows):
         rescues=None if any(r["manual"] and r.get("rescues") is None for r in rows)
         else sum(r.get("rescues") or 0 for r in rows),
         nextDayP95=p95([r["returnVisit"]["elapsedMs"] for r in rows if r.get("returnVisit")]),
-        falseSuccess=rate([not r["passed"] for r in rows if r.get("status") == "succeeded"]),
+        falseSuccess=rate([
+            not r["passed"] for r in rows
+            if r.get("status") == "succeeded" and not r.get("unverifiedDialogue")
+        ]),
         correction=rate([r["correctionKept"] for r in rows]),
         consistency=rate([r["draftConsistent"] for r in rows]),
         posts=len(posts),
@@ -267,6 +276,8 @@ def scoreboard(rows, ratings=None, *, collect=None):
             unavailable.add(tuple((k, row[k]) for k in coverage_axes))
             unavailable.add(tuple((k, row[k]) for k in coverage_axes if k not in DIMENSIONS))
             continue
+        # A direct import may not have passed through the panel organizer.
+        verify_dialogue(row)
         group = tuple((k, row[k]) for k in axes)
         settings = tuple((k, row[k]) for k in PROFILE)
         if experience:
@@ -348,6 +359,136 @@ def compare(products, left, right, ratings, collect):
     return pair
 
 
+def verified_stops(replies):
+    for i, post in enumerate(replies):
+        if "boundaryRetry" not in post:
+            if post.get("limited") is not (i < len(replies) - 1):
+                return False
+            continue
+        # The runtime can reject a completed continuation at the join.
+        # Require a real cut, that exact retry ordinal and a new final
+        # continuation, never a guessed retry or duplicate transmission.
+        if (
+            i == 0
+            or i != len(replies) - 2
+            or post["kind"] != "continuation"
+            or post.get("limited") is not False
+            or type(post["boundaryRetry"]) is not int
+            or post["boundaryRetry"] != i + 1
+            or replies[-1]["kind"] != "continuation"
+            or post["fingerprint"] == replies[-1]["fingerprint"]
+        ):
+            return False
+    return True
+
+
+def delivery(replies):
+    """A partial answer cannot be closed by a judge, summary or later turn."""
+    if not replies or replies[0]["kind"] != "answer":
+        return False
+    if any(p.get("failed") or p.get("contextExceeded") for p in replies):
+        return False
+    if any(p["kind"] != "continuation" for p in replies[1:]):
+        return False
+    if any(
+        p.get("receipt") is not True or type(p.get("limited")) is not bool
+        or not p.get("providerStop")
+        for p in replies
+    ):
+        return None
+    # A claimed boolean alone is not proof. The same provider stop vocabulary
+    # must describe every answer and continuation in this step.
+    return verified_stops(replies) and any(
+        all(p["providerStop"] == stops[p["limited"]] for p in replies)
+        for stops in replay.CHAT_STOPS.values()
+    )
+
+
+def dialogue_proof(row, phases=None):
+    """Return separate tri-state history and delivery evidence for a public script."""
+    script, trace = row.get("script"), row.get("trace")
+    if not script or not trace:
+        return None, None
+    if not isinstance(trace, list) or not isinstance(script, list) or len(trace) > len(script):
+        raise ValueError("invalid dialogue trace")
+    history, deliveries = [], []
+    cursor = 0
+    for action, step in zip(script, trace):
+        n = step["posts"]
+        if type(n) is not int or n < 0 or step["action"] != action["action"]:
+            raise ValueError("invalid dialogue step")
+        posts = row["posts"][cursor : cursor + n]
+        cursor += n
+        # Routing calls are billable, but never receive the answer history.
+        checks = step.get("historyChecks", [])
+        if not isinstance(checks, list):
+            raise ValueError("invalid dialogue history receipts")
+        public = [p for p in posts if p["kind"] != "judge"]
+        for index, post in enumerate(public):
+            kind = post["kind"]
+            if kind not in ("answer", "summary", "continuation"):
+                raise ValueError("unexpected dialogue phase")
+            match = None
+            if len(checks) == len(public):
+                c = checks[index]
+                if not isinstance(c, dict) or not all(
+                    isinstance(c.get(k), str) and re.fullmatch("[0-9a-f]{64}", c[k])
+                    for k in ("expected", "actual")
+                ):
+                    raise ValueError("invalid dialogue history digest")
+                match = (
+                    c.get("kind") == kind and c.get("sourceValid", kind == "answer") is True
+                    and c["expected"] == c["actual"]
+                )
+            if phases is not None:
+                phases[kind].append(match)
+            history.append(match)
+        if step["action"] == "cancel":
+            deliveries.append(step["status"] == "cancelled" and step["observed"] is True)
+        elif (
+            step["status"] != "succeeded" or step["observed"] is not True
+            or not step["answer"].strip() or not posts
+            or posts[-1]["kind"] not in ("answer", "continuation")
+        ):
+            deliveries.append(False)
+        else:
+            deliveries.append(delivery([p for p in public if p["kind"] != "summary"]))
+    if cursor != len(row["posts"]):
+        raise ValueError("missing dialogue POSTs")
+    if len(trace) != len(script) or row["status"] != "succeeded":
+        deliveries.append(False)
+
+    def proven(values):
+        return False if False in values else None if not values or None in values else True
+
+    return proven(history), proven(deliveries)
+
+
+def dialogue_gaps(row):
+    if row["source"] != "live" or row.get("status") != "succeeded" or (
+        "script" not in row and row["suite"] not in DRAWN_SUITES
+    ):
+        return set()
+    history, delivered = dialogue_proof(row)
+    gaps = set()
+    if history is not True:
+        gaps.add("history-mismatch" if history is False else "unverified-history")
+    if delivered is not True:
+        gaps.add("invalid-delivery" if delivered is False else "unverified-delivery")
+    return gaps
+
+
+def verify_dialogue(row):
+    # Reject a positive claim, never promote a failed or manually rescued row.
+    gaps = dialogue_gaps(row)
+    if gaps:
+        row["passed"] = False
+    if gaps and not gaps & {"invalid-delivery", "history-mismatch"}:
+        row["unverifiedDialogue"] = True
+    else:
+        row.pop("unverifiedDialogue", None)
+
+
 def evidence_gaps(rows):
     """Unpriced or incomplete live records are still descriptive observations."""
     gaps = set()
@@ -356,6 +497,7 @@ def evidence_gaps(rows):
             gaps.add("incomplete-accounting")
         if row["source"] != "live":
             continue
+        gaps.update(dialogue_gaps(row))
         posts = row["posts"]
         if row.get("status") == "succeeded" and (not posts or posts[-1].get("failed")):
             gaps.add("missing-successful-post")
@@ -540,10 +682,6 @@ def mock_posts(kinds, requests, replies):
 
 
 def fixture(cli):
-    # -I omits the script's directory; import just the sibling loopback fixture.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import ChatReplay as replay
-
     replay.args = argparse.Namespace(cli=cli)
     replay.passed = set()
     version = hashlib.sha256(Path(cli).read_bytes()).hexdigest()

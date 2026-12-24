@@ -57,6 +57,56 @@ def cold_prose():
                 )
 
 
+def cold_sources():
+    # Same prefix and suffix, but a different value inside an old reply.
+    # A locally safe wire must carry the original, including on continuation.
+    for protocol in replay.PROTOCOLS:
+        for kind in ("table", "array", "hard"):
+            for value in ("π-043", "μ-972"):
+                line = "Pond,302384\n"
+                unique = "Lake," + value
+                if kind == "array":
+                    block = '{"k":3,"v":"Cloud"},' * 580
+                    answer = "[" + block + json.dumps([value], ensure_ascii=False) + "," + block + "0]"
+                else:
+                    rows = line * (1850 if kind == "hard" else 1200)
+                    answer = rows + unique + "\n" + rows
+                plan = [
+                    replay.protocol_reply(protocol, "A. ", limited=True),
+                    replay.protocol_reply(protocol, "B."),
+                ]
+                with replay.case(
+                    f"cold_source_{protocol}_{kind}_{value[-3:]}",
+                    plan,
+                    protocol=protocol,
+                    model=replay.chat_model(protocol),
+                    outputTokens=128,
+                    contextTokens=12288,
+                ) as c:
+                    assert c.invoke("updateToolAccess", "chat-only")
+                    c.book = c.book.resolve()
+                    path = live.seed(c, [("A", answer), ("B", "2"), ("C", "3")])
+                    original = json.loads(path.read_bytes())
+                    for i, group in enumerate(original["groups"]):
+                        group["runId"] = f"source-{i}"
+                    path.write_text(json.dumps(original), encoding="utf-8")
+                    c.reopen()
+                    assert c.ask("What was the value?")["text"] == "A. B."
+                    assert len(c.requests) == 2
+                    for wire in c.requests:
+                        assert wire.get("max_output_tokens", wire.get("max_tokens")) == 128
+                        items = wire.get("input", wire.get("messages"))
+                        assert not wire.get("tools")
+                        assert json.dumps(wire, ensure_ascii=False).count(value) == 1
+                        projected = [m["content"] for m in items if m["role"] == "assistant"][0]
+                        if kind == "hard":
+                            assert unique in projected and "middle omitted" in projected
+                            assert len(projected) < len(answer)
+                        else:
+                            assert projected == answer
+                    assert json.loads(path.read_bytes())["groups"][0]["answer"] == answer
+
+
 def protections():
     for side in (False, True):
         for protocol in replay.PROTOCOLS:
@@ -297,6 +347,7 @@ def run(args, model, server=None, output=None):
     assert server is not None
     replay.args, replay.server, replay.passed = args, server, set()
     cold_prose()
+    cold_sources()
     protections()
     repeated()
     panel(args.cli.resolve(), model, server)

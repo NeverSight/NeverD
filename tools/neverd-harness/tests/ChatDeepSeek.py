@@ -5,7 +5,6 @@ import hashlib
 import json
 import re
 from pathlib import Path
-import signal
 import sys
 import uuid
 
@@ -798,16 +797,15 @@ def run(args, model, server=None, output=None):
     for service, profile in models:
         for cap in (128, 512):
             for judge in (True, False) if cap == 128 else (False, True):
-                if not server:
-                    signal.alarm(240)
                 name = f"cross_{service}_{profile['protocol']}_{profile['model']}_{cap}_{judge}"
                 print("RUN", name, flush=True)
-                row = crossed(cli, profile, service, cap, server, judge)
+                with live.attempt(output, name, 240) as save:
+                    row = crossed(cli, profile, service, cap, server, judge)
+                    if save:
+                        save(dict(version=version, **row))
                 if server:
                     assert row["passed"], row["checks"]
                 else:
-                    signal.alarm(0)
-                    print(json.dumps(dict(version=version, **row)), file=output, flush=True)
                     print(row["checks"], flush=True)
                 passed &= row["passed"]
                 if not row["checks"]["queue"]:

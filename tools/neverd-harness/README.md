@@ -3123,8 +3123,18 @@ In a tool-free DeepSeek chat it first tries a temporary projection of older
 long public answers. The two latest exchanges, user questions, edited or
 unfinished replies and native call batches are not candidates. Only a
 source-linked user/assistant pair can be shortened, with the gap marked.
-Harness tries the largest serialized savings first (oldest first on ties)
-and stops when the estimated savings cover the deficit. The remaining
+For an unmeasured request that still fits with the entire output and
+safety margin reserved, a soft trigger alone never removes unique reply
+text. This includes tables, code and mixed-language answers. The
+`context_public_preflight` event records the full estimate. Only exact
+repetitions of a complete block visible at the start are eligible for
+soft reduction; the excerpt includes the block length and repeat count.
+When an unmeasured request exceeds that reserve, a forced excerpt can
+retain bounded, verbatim sentences or rows from the same linked answer
+between marked gaps, using the checkpoint excerpt selector. It never
+looks up a different revision. Missing details may need the original.
+For a reduction Harness tries the largest serialized savings first (oldest
+first on ties) and stops when the estimated savings cover the deficit. The remaining
 answers stay complete and in order. Harness checks the resulting request
 with the full output reserve and context margin. If that fits below the
 threshold, no summary is requested.
@@ -5342,6 +5352,19 @@ counts and verdicts, not transcript text or private reasoning.
 unknown evidence and per-phase counts) and exact task correctness separately.
 Missing historical receipts do not establish either loss or success.
 
+For live scripted panels the organizer keeps the raw answer verdict
+(`answerCorrect`) separate from strict qualification. `delivered` counts
+visible responses; `verifiedDelivery` checks each step's answer and
+continuations against usage receipts and the protocol's terminal reasons.
+An intermediate completed continuation needs an explicit boundary retry
+receipt and a distinct replacement. A later step cannot close an earlier
+truncation. History mismatches and unresolved delivery block strict
+qualification, comparison and blind export for that track. Missing evidence
+is unknown, not a demonstrated mistake or a verified success. Supply one
+`historyChecks` entry per non-judge POST in order, and record `limited` and
+`providerStop` per answer POST. Derived fields from an adapter do not certify
+a row. Synthetic scoring fixtures are not evidence of live performance.
+
 Missing matched trials block comparisons. Counts of completed, planned
 and distinct tasks and per-task paired estimates are separate. The offline
 peer slots are **scoring fixtures**, not measurements of those products.
@@ -5492,9 +5515,26 @@ python3 -IB "$tests/ChatScore.py" --input morph.jsonl --report morph-scores.json
 python3 -IB "$tests/ChatLive.py" build-harness/bin/neverd-harness --calibration --samples morph.jsonl
 ```
 
+For live `ChatLive`, `ChatStudies`, `ChatDeepSeek`, `ChatDeepSeekPolicy`,
+`ChatAutomatic`, `ChatRetention` and `ChatPreview` runs, keep the companion
+`<samples>.attempts.jsonl` alongside the samples. Use fresh paths for both.
+Each trial records a durable `started` before setup, then `settled` only
+after its sample is saved. Settled means recorded, not passed. An unmatched
+start after a crash is unresolved; never assume the request was free or
+automatically resend it.
+
+On an exception the collector stops and writes an `interrupted-attempt-v1`
+marker, not a synthetic score or provider response. A known setup failure
+is `not_sent`. Otherwise the terminal state is `interrupted_unknown`.
+Only the temporary project's POST ledger can establish dispatch. If found,
+`observedPosts` and `completeReceipts` are lower bounds, not a bill.
+The journal contains no prompt, credential or exception text. Do not
+combine partial campaigns to create a passing result. Loopback self-tests
+do not require a journal or live configuration.
+
 For DeepSeek-family cold public text, a full request that is already within
-the original hard allowance **including** the safety margin may get a second
-soft check before excerpting an old reply. Only complete prose sentences in
+the original hard allowance **including** the safety margin gets a second
+soft check before excerpting an exactly repeated reply. Only complete prose sentences in
 eligible linked assistant replies receive a bounded adjustment. The cap is
 the smaller measured relative overestimate rounded down (20%, from the
 English and Chinese samples in `deepSeekCompressionMeasurements`). It is not

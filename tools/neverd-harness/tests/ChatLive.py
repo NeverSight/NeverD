@@ -22,6 +22,7 @@ import ChatCalibration as calibration  # noqa: E402
 import ChatCompaction as quality  # noqa: E402
 import ChatReplay as replay  # noqa: E402
 import ChatScore as score  # noqa: E402
+from ChatScore import verified_stops  # noqa: E402
 
 MARK = "ORCHID-1567"
 QUESTION = "What is the current park name? Reply only with the exact name."
@@ -146,6 +147,8 @@ def matches_scope(samples, target, build):
 def capabilities(samples=()):
     # Each supplied file is a campaign. Never pool missing cases from
     # different runs, models, routes or builds to qualify a capability.
+    if any(s.get("record") == score.INTERRUPTION for s in samples):
+        samples = ()
     for (service, protocol), (host, aliases) in ROUTES.items():
         for alias in aliases:
             model = dict(model=alias, url=host, protocol=protocol)
@@ -184,6 +187,79 @@ def capabilities(samples=()):
                 maxFollowups=MAX_FOLLOWUPS,
                 outputCaps={case: budget(case)[0] for case in CASES},
             )
+
+
+def interrupted_dispatch(book):
+    """Count only durable network receipts, never a prepared model_request."""
+    posted = complete = 0
+    for path in book.rglob("usage-receipts.jsonl"):
+        pending = set()
+        with path.open("rb") as ledger:
+            for line in ledger:
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    break  # A torn tail does not invalidate earlier POSTs.
+                if not isinstance(item, dict):
+                    break
+                number = item.get("post")
+                settled = item.get("settled")
+                if type(number) is int and number > 0:
+                    pending.add(number)
+                    posted += 1
+                elif type(settled) is int and settled in pending:
+                    pending.remove(settled)
+                    complete += item.get("complete") is True
+    if not posted:
+        return dict(dispatch="unknown")
+    return dict(dispatch="posted", observedPosts=posted, completeReceipts=complete)
+
+
+def durable_line(stream, item):
+    stream.write(json.dumps(item, allow_nan=False) + "\n")
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
+@contextmanager
+def attempt(output, name, seconds):
+    """Journal a single live trial. A crash leaves an unmatched start, never a retry."""
+    if output is None:
+        yield None
+        return
+
+    # The samples file is exclusive. A pre-existing companion is not this
+    # campaign's journal. Offsets link receipts to rows without their contents.
+    offset = output.tell()
+    ledger = Path(output.name + ".attempts.jsonl")
+    identity = dict(case=name, offset=offset)
+    with ledger.open("x" if not offset else "a", encoding="utf-8") as journal:
+        durable_line(journal, dict(identity, state="started"))
+        rows = []
+        try:
+            signal.alarm(seconds)
+            try:
+                yield rows.append
+                (sample,) = rows
+            finally:
+                signal.alarm(0)
+        except (Exception, KeyboardInterrupt) as exc:
+            # Do not log exception text, account details or raw dialogue.
+            # This marker is not a scoreable sample or a zero-cost POST.
+            evidence = getattr(exc, "dispatch_evidence", dict(dispatch="unknown"))
+            if evidence["dispatch"] == "posted":
+                durable_line(journal, dict(identity, state="dispatched", **evidence))
+            marker = dict(
+                identity, **evidence, record=score.INTERRUPTION, passed=False,
+                state="not_sent" if evidence["dispatch"] == "not_sent" else "interrupted_unknown",
+                status="timeout" if isinstance(exc, TimeoutError) else "interrupted",
+                cost=None,
+            )
+            durable_line(journal, marker)
+            durable_line(output, marker)
+            raise
+        durable_line(output, sample)
+        durable_line(journal, dict(identity, state="settled"))
 
 
 class TextChat(replay.Workspace):
@@ -288,6 +364,7 @@ def project(
         if effort_judge is not None:
             settings["reasoningEffort"] = model.get("reasoningEffort", "")
             settings["capabilities"] = model.get("capabilities", {})
+        ready = False
         try:
             # The title can enter workbench instructions. Exercise the
             # identical synthetic workspace in both transports.
@@ -343,7 +420,20 @@ def project(
                     )
                 )
             )
+            ready = True
             yield c
+        except (Exception, KeyboardInterrupt) as exc:
+            if not server:
+                # Snapshot the temporary project's own receipts before close.
+                # An empty log after handing out the project proves nothing.
+                if not ready:
+                    exc.dispatch_evidence = dict(dispatch="not_sent")
+                else:
+                    try:
+                        exc.dispatch_evidence = interrupted_dispatch(c.book)
+                    except OSError:
+                        pass  # Preserve the original failure and unknown status.
+            raise
         finally:
             c.close()
 
@@ -820,29 +910,6 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             posts=attempts,
             http=int(error[1]) if error else None,
         )
-
-
-def verified_stops(replies):
-    for i, post in enumerate(replies):
-        if "boundaryRetry" not in post:
-            if post.get("limited") is not (i < len(replies) - 1):
-                return False
-            continue
-        # The runtime can reject a completed continuation at the join.
-        # Require a real cut, that exact retry ordinal and a new final
-        # continuation, never a guessed retry or duplicate transmission.
-        if (
-            i == 0
-            or i != len(replies) - 2
-            or post["kind"] != "continuation"
-            or post.get("limited") is not False
-            or type(post["boundaryRetry"]) is not int
-            or post["boundaryRetry"] != i + 1
-            or replies[-1]["kind"] != "continuation"
-            or post["fingerprint"] == replies[-1]["fingerprint"]
-        ):
-            return False
-    return True
 
 
 def verified_turns(sample):
@@ -1536,6 +1603,8 @@ def main():
         if not args.samples:
             parser.error("--calibration needs --samples")
         rows = [json.loads(line) for line in args.samples.read_bytes().splitlines()]
+        if any(row.get("record") == score.INTERRUPTION for row in rows):
+            parser.error("interrupted campaign: no calibration")
         print(json.dumps(calibration.report(rows), indent=2))
         return 0
     if args.capabilities:
@@ -1560,7 +1629,11 @@ def main():
         return 0
     if not args.samples or not hasattr(signal, "alarm"):
         parser.error("live runs require --samples and a POSIX deadline")
-    if args.report and (args.report.exists() or args.report.resolve() == args.samples.resolve()):
+    if args.report and (
+        args.report.exists() or args.report.resolve() in (
+            args.samples.resolve(), Path(str(args.samples) + ".attempts.jsonl").resolve()
+        )
+    ):
         parser.error("use a fresh report path distinct from the samples")
     if args.usd_per_million and not all(math.isfinite(p) and p >= 0 for p in args.usd_per_million):
         parser.error("prices must be finite nonnegative USD rates")
@@ -1575,11 +1648,11 @@ def main():
         samples = []
         with args.samples.open("x", encoding="utf-8") as out:
             if args.workspace_recovery:
-                signal.alarm(300)
-                item = workspace_recovery(
-                    cli, version, model, args.live, prices=args.usd_per_million
-                )
-                print(json.dumps(item), file=out, flush=True)
+                with attempt(out, "workspace-recovery", 300) as save:
+                    item = workspace_recovery(
+                        cli, version, model, args.live, prices=args.usd_per_million
+                    )
+                    save(item)
                 print(
                     item["scope"],
                     "passed" if item["passed"] else "failed",
@@ -1588,11 +1661,10 @@ def main():
                 )
                 return 0 if item["passed"] else 1
             for name in CASES:
-                signal.alarm(150)
-                sample = trial(cli, version, model, args.live, name, prices=args.usd_per_million)
-                signal.alarm(0)
-                score.validate(sample)
-                print(json.dumps(sample), file=out, flush=True)
+                with attempt(out, name, 150) as save:
+                    sample = trial(cli, version, model, args.live, name, prices=args.usd_per_million)
+                    score.validate(sample)
+                    save(sample)
                 samples.append(sample)
                 print(
                     name,
