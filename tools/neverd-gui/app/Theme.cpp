@@ -277,7 +277,7 @@ bool Theme::eventFilter(QObject *watched, QEvent *event) {
 }
 
 QFont Theme::withWorkbenchMetrics(QFont font) {
-  return fonts::withDesktopMetrics(font);
+  return fonts::withDesktopMetrics(font, currentLanguage());
 }
 
 void Theme::startWithDefaultCodeFont() { codeFont_ = defaultCodeFont(); }
@@ -371,8 +371,10 @@ void Theme::apply() {
     application->setStyle(new WorkbenchStyle);
   loadFonts();
   QFont uiFont = fonts::readingFont();
-  uiFont.setFamilies(fonts::configureFallbacks(currentLanguage()));
-  application->setFont(withWorkbenchMetrics(uiFont));
+  const auto language = currentLanguage();
+  uiFont.setFamilies(fonts::configureFallbacks(language));
+  codeFont_ = fonts::withDesktopMetrics(codeFont_, language);
+  application->setFont(fonts::withDesktopMetrics(uiFont, language));
   QPalette palette;
   for (const auto &entry : PaletteRoles)
     palette.setColor(entry.role,

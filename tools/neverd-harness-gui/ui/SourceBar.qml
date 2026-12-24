@@ -106,7 +106,7 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         height: 1
-        color: Theme.softLine
+        color: Theme.sectionLine
     }
     RowLayout {
         visible: !bar.jumping

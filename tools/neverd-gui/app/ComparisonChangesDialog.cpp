@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "Theme.h"
 #include "WorkbenchStyle.h"
 
@@ -45,19 +46,6 @@ QLabel *label(QWidget *Parent, const char *Name) {
   Out->setWordWrap(true);
   Out->setTextInteractionFlags(Qt::TextSelectableByMouse);
   return Out;
-}
-QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *View = new QTableView(Parent);
-  View->setObjectName(Name);
-  View->setModel(Model);
-  View->setSelectionBehavior(QAbstractItemView::SelectRows);
-  View->setSelectionMode(QAbstractItemView::SingleSelection);
-  View->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  View->setAlternatingRowColors(true);
-  View->setWordWrap(false);
-  View->verticalHeader()->hide();
-  View->horizontalHeader()->setStretchLastSection(true);
-  return View;
 }
 } // namespace
 ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
@@ -102,33 +90,34 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
   auto *Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
   Changes = new ComparisonModel(Session, ComparisonModel::Kind::Changes, this);
-  ChangeTable = table(Split, Changes, "changesTable");
-  ChangeTable->setColumnWidth(0, 80);
-  ChangeTable->setColumnWidth(1, 150);
-  ChangeTable->setColumnWidth(2, 200);
-  ChangeTable->setColumnWidth(3, 230);
-  ChangeTable->setColumnWidth(4, 230);
+  auto *List = new ReportTable(Split, Changes, "changesTable", {3, 4});
+  List->setInitialWidth(0, 80);
+  List->setInitialWidth(1, 184);
+  List->setInitialWidth(2, 136);
+  List->setInitialWidth(5, 128);
+  ChangeTable = List;
   Details = new QTabWidget(Split);
   Details->setObjectName("changesDetails");
   Evidence = new QPlainTextEdit(Details);
   Evidence->setObjectName("changesEvidence");
   Evidence->setReadOnly(true);
   Evidence->setFont(Theme::instance().codeFont());
-  Details->addTab(Evidence, tr("Original evidence"));
+  Details->addTab(Evidence, icon("extensions_tasks"), tr("Original evidence"));
   auto *SlicePane = new QWidget(Details);
   auto *SliceLayout = new QVBoxLayout(SlicePane);
   SliceStatus = label(SlicePane, "changesSliceStatus");
   SliceStatus->setText(tr("Select a change, then trace its inputs or uses."));
   SliceLayout->addWidget(SliceStatus);
   Slice = new ComparisonModel(Session, ComparisonModel::Kind::FlowSlice, this);
-  SliceTable = table(SlicePane, Slice, "changesSlice");
+  SliceTable = new ReportTable(SlicePane, Slice, "changesSlice");
+  SliceTable->horizontalHeader()->setStretchLastSection(true);
   SliceTable->setColumnWidth(0, 70);
   SliceTable->setColumnWidth(1, 150);
   SliceTable->setColumnWidth(2, 160);
   SliceTable->setColumnWidth(3, 70);
   SliceTable->setColumnWidth(4, 270);
   SliceLayout->addWidget(SliceTable, 1);
-  Details->addTab(SlicePane, tr("Dependency slice"));
+  Details->addTab(SlicePane, icon("graph"), tr("Dependency slice"));
   Root->addWidget(Split, 1);
   auto *Actions = new QGridLayout;
   SliceSide = new QComboBox(this);
@@ -163,6 +152,7 @@ ComparisonChangesDialog::ComparisonChangesDialog(ComparisonSession &S,
          "Context is an observed dependency. Local operands and unique "
          "direct synthetic operands are compared; deeper expressions, "
          "security effects and fix presence remain unassessed."));
+  Scope->setProperty("statusLine", true);
   Root->addWidget(Scope);
   connect(Context, &QComboBox::currentIndexChanged, this,
           [this] { reload(false); });

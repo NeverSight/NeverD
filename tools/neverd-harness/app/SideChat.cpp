@@ -364,7 +364,7 @@ bool SideChat::startNext(const ModelProfile &profile, QString key, QString mcp,
   ResearchRunOptions options;
   options.Access = input->TextRecovery ? ToolAccess::ChatOnly : Access;
   options.UserPrompt = input->Text;
-  options.AdditionalInstructions = AdditionalInstructions;
+  options.Instructions = Instructions;
   options.UseMemory = UseMemory;
   options.GenerateMemory = GenerateMemory;
   options.ToolHome = ToolHome;

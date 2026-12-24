@@ -180,15 +180,16 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
       (mode == Assignment::Arm || !runtime->acceptsExpert()))
     return false;
   QString key, error;
+  const auto profile = chatModel(side);
   if (runtime->openConversation(*project, session, error)) {
     if (mode == Assignment::Arm) {
       if (runtime->armExpertCheck(*project, spec, error))
         return true;
-    } else if (Profile.validate(error) && readModelKey(key, error)) {
+    } else if (profile.validate(error) && readModelKey(key, error)) {
       if (mode == Assignment::Batch) {
-        if (runtime->startBatch(*project, Profile, key, spec, error, channel))
+        if (runtime->startBatch(*project, profile, key, spec, error, channel))
           return true;
-      } else if (runtime->startExpert(*project, Profile, key, resolveMcp(),
+      } else if (runtime->startExpert(*project, profile, key, resolveMcp(),
                                       resolveWorker(), spec,
                                       completedHistory(side), error))
         return true;
@@ -205,6 +206,8 @@ bool HarnessController::cancelExpert(bool side, const QString &name,
 }
 
 QVariantMap HarnessController::contextUsage() const {
+  // Summary and reasoning counts belong to the most recent turn, even
+  // after a different model has been chosen for the next one.
   if (const auto *runtime = Runtimes.value(activeSession());
       runtime && !runtime->runId().isEmpty())
     return runtime->contextUsage();
@@ -216,6 +219,7 @@ QVariantMap HarnessController::contextUsage() const {
   ContextUsage usage;
   const auto directory =
       ProjectStore::sessionDirectory(*project, activeSession().Id);
+  auto active = effectiveModel(activeSession());
   const auto totals = ResearchRuntime::savedPreviewTotals(directory);
   QVariantMap result;
   const auto session = SessionUsage::saved(directory);
@@ -225,12 +229,11 @@ QVariantMap HarnessController::contextUsage() const {
     result["previewTotals"] = totals;
   if (!ProjectStore::readJson(QDir(directory).filePath("router/context.json"),
                               saved, error, true) ||
-      saved["profile"] != Profile.identity() ||
+      saved["profile"] != active.identity() ||
       !usage.restore(saved["usage"].toObject()))
     return result;
-  auto active = Profile;
   if (project->Objects.isEmpty() && WorkbenchAttachment.isEmpty())
-    active.OutputTokens = Profile.chatOutputLimit();
+    active.OutputTokens = active.chatOutputLimit();
   result.insert(usage.toJson(active).toVariantMap());
   if (saved["plainCheckpoint"].toBool())
     result["checkpointPreview"] =
@@ -458,17 +461,25 @@ void HarnessController::requestModelList(int requestId,
   }
   auto *lookup = new ModelMetadataLookup(this);
   ListLookup = lookup;
+  const auto source =
+      key.isEmpty() && !clearKey ? profile->identity() : QString{};
   connect(lookup, &ModelMetadataLookup::listed, this,
-          [this, lookup, requestId](const QJsonArray &models,
-                                    const QString &error) {
+          [this, lookup, requestId, source](const QJsonArray &models,
+                                            const QString &error) {
             lookup->deleteLater();
             ListLookup = nullptr;
+            if (!models.isEmpty() && source == Profile.identity()) {
+              ListedFor = source;
+              ListedModels = models;
+            }
             emit modelListResolved(requestId, models, error);
           });
   lookup->start(*profile, secret, ModelMetadataLookup::Query::List);
 }
 
 void HarnessController::cancelModelList() {
+  ListedFor.clear();
+  ListedModels = {};
   if (!ListLookup)
     return;
   ListLookup->cancel();
@@ -776,7 +787,7 @@ bool HarnessController::manageCompaction(bool side, const QString &runId,
     emit operationError(error);
     return false;
   }
-  return runtime->prepareSummary(Profile, key);
+  return runtime->prepareSummary(chatModel(side), key);
 }
 
 bool HarnessController::compactSession(bool side) {
@@ -808,13 +819,14 @@ bool HarnessController::startCompaction(bool side,
     return false;
   }
   QString key, error;
-  if (!Profile.validate(error) || !readModelKey(key, error)) {
+  const auto profile = chatModel(side);
+  if (!profile.validate(error) || !readModelKey(key, error)) {
     emit operationError(error);
     return false;
   }
   foregroundStarted();
   if (chat) {
-    if (chat->compact(Profile, key, error, selection))
+    if (chat->compact(profile, key, error, selection))
       return true;
   } else {
     // No synthetic user turn or assistant placeholder: only context.json
@@ -837,7 +849,7 @@ bool HarnessController::startCompaction(bool side,
               QTimer::singleShot(
                   0, this, [this, session] { dispatchQueuedInput(session); });
             });
-    if (runtime->compact(*project, Profile, key, session.Id, false, error,
+    if (runtime->compact(*project, profile, key, session.Id, false, error,
                          selection)) {
       emit workspaceChanged();
       return true;
@@ -864,7 +876,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
     emit operationError(error);
     return false;
   }
-  if (!Profile.validate(error) || !readModelKey(key, error)) {
+  const auto profile = effectiveModel(session);
+  if (!profile.validate(error) || !readModelKey(key, error)) {
     emit operationError(error);
     return false;
   }
@@ -1018,7 +1031,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   options.SessionId = session.Id;
   options.OutputSchema = HeadlessOutputSchema;
   options.UseAnalysisRole = UseAnalysisRole;
-  options.AdditionalInstructions = AdditionalInstructions;
+  options.Instructions = resolvedPrompt(*project, session.Id);
   options.Access =
       input["textRecovery"].toBool() ? ToolAccess::ChatOnly : Access;
   options.EagerTools = EagerTools;
@@ -1051,7 +1064,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
                     {"round", goal.Rounds + 1}};
   }
   foregroundStarted();
-  if (!runtime->start(*project, Profile, key, resolveMcp(), prompt, objectId,
+  if (!runtime->start(*project, profile, key, resolveMcp(), prompt, objectId,
                       shared, error, options)) {
     updateAnswer(session, messageId, error, "failed", false);
     emit operationError(error);
@@ -1074,7 +1087,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
   if (AutomaticTitles && firstQuestion &&
       !conversation.contains("customTitle")) {
     requestConversationTitle(
-        *runtime, Profile, key, options.UserPrompt,
+        *runtime, profile, key, options.UserPrompt,
         [this, session](const QString &title) {
           // The active chat, its draft and the answer may
           // all have changed.

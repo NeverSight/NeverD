@@ -12,6 +12,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "DiagnosticText.h"
 #include "Theme.h"
 
 #include <QFontMetricsF>
@@ -76,7 +77,7 @@ void ComparisonGraph::showFunction(const QString &Function) {
         if (Serial != Generation)
           return;
         if (Reply["status"] != QJsonValue("ok")) {
-          Message = Reply["error"].toObject()["message"].toString();
+          Message = workerFailureText(Reply);
           emit statusChanged(Message);
           viewport()->update();
           return;
@@ -135,7 +136,7 @@ void ComparisonGraph::fetchView(QJsonObject Query, quint64 Serial) {
         if (Serial != ViewGeneration)
           return;
         if (Reply["status"] != QJsonValue("ok")) {
-          Message = Reply["error"].toObject()["message"].toString();
+          Message = workerFailureText(Reply);
           viewport()->update();
           return;
         }

@@ -306,6 +306,6 @@ FocusScope {
         x: split.half
         width: 1
         height: parent.height
-        color: Theme.tableRule
+        color: Theme.navigationLine
     }
 }

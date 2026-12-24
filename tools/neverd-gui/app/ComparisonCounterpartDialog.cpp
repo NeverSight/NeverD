@@ -15,6 +15,7 @@
 #include "ComparisonSession.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
+#include "ReportTable.h"
 #include "WorkbenchStyle.h"
 
 #include <QComboBox>
@@ -27,7 +28,6 @@
 #include <QLineEdit>
 #include <QLocale>
 #include <QPushButton>
-#include <QTableView>
 #include <QVBoxLayout>
 #include <utility>
 
@@ -90,16 +90,8 @@ ComparisonCounterpartDialog::ComparisonCounterpartDialog(
   Status = Label("counterpartStatus");
   Candidates =
       new ComparisonModel(Session, ComparisonModel::Kind::Candidates, this);
-  Table = new QTableView(this);
-  Table->setObjectName("counterpartFunctions");
+  Table = new ReportTable(this, Candidates, "counterpartFunctions");
   Table->setAccessibleName(tr("Counterpart functions"));
-  Table->setModel(Candidates);
-  Table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  Table->setSelectionMode(QAbstractItemView::SingleSelection);
-  Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  Table->setAlternatingRowColors(true);
-  Table->setWordWrap(false);
-  Table->verticalHeader()->hide();
   auto *Header = Table->horizontalHeader();
   Header->setResizeContentsPrecision(
       ::neverd::limits::gui::kComparisonPageSize);

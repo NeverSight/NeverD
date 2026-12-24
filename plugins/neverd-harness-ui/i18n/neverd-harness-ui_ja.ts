@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>編集済み</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>メッセージをコピー</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>メッセージを編集</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>下書きに使う</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>返信に引用</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>ツールの実行記録</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>このチャットで使用</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>このチャットのモデル ID</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>チャット履歴を消去しますか？</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>チャットを削除しますか？</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>このファイルのチャットを、固定したチャットと下書きも含めてすべて削除します。この操作は取り消せません。</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>「%1」とその下書きを削除します。この操作は取り消せません。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>キャンセル</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>履歴を消去</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>チャットを削除</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>チャットを削除…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>チャット履歴を消去…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>全体設定に従う · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>このチャットのモデルを設定…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>全体のモデル設定…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>新しいチャット</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>チャット履歴</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>前の一致</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>次の一致</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>チャット名を変更</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>編集をキャンセル</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>編集中 · 送信せずに保存</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>チャット内を検索</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>チャット名</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>一致なし</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>メッセージを編集</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter で保存 · Esc でキャンセル</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>新しいチャット %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>固定済み</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>最近のチャット</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>チャットの固定を解除</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>チャットを固定</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>チャットを Markdown でコピー</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>チャットを別ウィンドウで開く</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>チャットをワークベンチに戻す</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>推論の強度</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>オフ</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>非常に高い</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>最大</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推論: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>モデルの設定… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 トークン</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 トークン · 推定</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>モデルが変更されました。推論の強度を選び直してください。</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>スタンドアロンの NeverD Harness を利用できません。</translation>

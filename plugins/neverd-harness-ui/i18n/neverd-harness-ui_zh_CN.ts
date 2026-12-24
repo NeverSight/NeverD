@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>已编辑</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>复制消息</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>编辑消息</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>填入草稿</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>引用到回复</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>工具执行记录</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>应用到本会话</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>本会话的模型 ID</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>清空会话历史？</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>删除会话？</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>将删除当前文件的所有会话，包括置顶会话和草稿。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>将删除“%1”及其草稿。此操作无法撤销。</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>取消</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>清空历史</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>删除会话</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>删除会话…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>清空会话历史…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>跟随全局 · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>设置本会话的模型…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>全局模型设置…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>新建会话</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>会话历史</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>上一处匹配</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>下一处匹配</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>重命名会话</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>取消编辑</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>正在编辑 · 仅保存，不发送</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>在会话中查找</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>会话名称</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>没有匹配项</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>编辑消息</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter 保存 · Esc 取消</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>新建会话 %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>已置顶</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>最近会话</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>取消置顶会话</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>置顶会话</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>复制会话为 Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>保存</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>在独立窗口打开聊天</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>将聊天放回工作台</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>思考强度</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>低</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>中</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>高</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>极高</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>最高</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>推理：%1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>自动</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>模型设置 · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 tokens</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 tokens · 估算</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>模型已更改，请重新选择推理强度。</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>独立的 NeverD Harness 不可用。</translation>

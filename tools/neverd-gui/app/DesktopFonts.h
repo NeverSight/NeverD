@@ -19,7 +19,7 @@ namespace neverd::gui::fonts {
 
 void loadBundled(const QString &resourcePrefix);
 QFont readingFont();
-QFont withDesktopMetrics(QFont font);
+QFont withDesktopMetrics(QFont font, const QString &language);
 QStringList configureFallbacks(const QString &language);
 
 } // namespace neverd::gui::fonts

@@ -6,6 +6,7 @@
 
 #include "TypeLibrariesView.h"
 
+#include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "Icons.h"
 #include "KeepTranslated.h"
@@ -306,7 +307,8 @@ void TypeLibrariesView::listed(const QJsonObject &payload) {
 }
 
 void TypeLibrariesView::failed(const QString &message) {
-  showStatus(tr("The type libraries could not be listed: %1").arg(message));
+  showStatus(tr("The type libraries could not be listed: %1")
+                 .arg(workerDiagnostic(message)));
   updateButtons();
 }
 
@@ -415,8 +417,8 @@ void TypeLibrariesView::choose(const QStringList &added,
   session_.setTypeLibraries(
       added, removed, [this](const QJsonObject &payload) { listed(payload); },
       [this](const QString &, const QString &message) {
-        showStatus(
-            tr("The type libraries could not be changed: %1").arg(message));
+        showStatus(tr("The type libraries could not be changed: %1")
+                       .arg(workerDiagnostic(message)));
         updateButtons();
       });
 }

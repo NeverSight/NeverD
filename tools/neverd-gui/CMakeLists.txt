@@ -433,6 +433,10 @@ if(BUILD_TESTING)
 
   qt_add_executable(neverd-gui-x87-tests tests/X87CapabilitiesTests.cpp)
   target_link_libraries(neverd-gui-x87-tests PRIVATE neverd_gui_app Qt6::Test)
+  if(NEVERD_TRANSLATIONS)
+    qt_add_resources(neverd-gui-x87-tests "x87_test_translations" PREFIX /i18n
+      BASE "${CMAKE_CURRENT_BINARY_DIR}" FILES ${NEVERD_QM_FILES})
+  endif()
   set_target_properties(neverd-gui-x87-tests PROPERTIES WIN32_EXECUTABLE FALSE)
   if(NEVERD_WORKER_REAL_ENGINE_TESTS)
     target_compile_definitions(neverd-gui-x87-tests PRIVATE TEST_REAL_WORKER="$<TARGET_FILE:neverd-worker>")

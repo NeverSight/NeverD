@@ -1951,6 +1951,20 @@ private slots:
     }
   }
 
+  void jumpCommandsHaveTheirOwnSilhouettes() {
+    ActionRegistry actions;
+    const auto shape = [&](ActionId id) {
+      return actions.action(id)
+          ->icon()
+          .pixmap(16, 16)
+          .toImage()
+          .convertToFormat(QImage::Format_Alpha8);
+    };
+    QVERIFY(shape(ActionId::JumpFunction) != shape(ActionId::ViewFunctions));
+    QVERIFY(shape(ActionId::JumpByName) != shape(ActionId::ViewNames));
+    QVERIFY(shape(ActionId::JumpFunction) != shape(ActionId::JumpByName));
+  }
+
   void commandsShareIconsWithTheirDestinations() {
     ActionRegistry actions;
     const auto key = [&](ActionId id) {

@@ -70,7 +70,7 @@ set(NEVERD_HARNESS_SOURCES
   runtime/ChatContinuation.cpp runtime/ChatCompaction.cpp runtime/ChatRecovery.cpp
   runtime/AnswerSchema.cpp runtime/ChatDelivery.cpp runtime/EvidenceReview.cpp runtime/LiteralCheck.cpp runtime/BuiltinActions.cpp runtime/BuiltinTools.cpp runtime/WorkerSession.cpp runtime/WorkbenchLink.cpp runtime/ChangeReview.cpp runtime/ArmFunctionModes.cpp runtime/MemoryLearner.cpp project/ResearchPlan.cpp)
 set(NEVERD_HARNESS_CONTROLLERS app/ConversationTitle.cpp app/HarnessController.cpp app/HarnessModelController.cpp app/HarnessInputController.cpp app/HarnessEvidenceController.cpp app/WorkbenchHandoff.cpp app/HarnessContextController.cpp
-  app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
+  app/HarnessSessionModelController.cpp app/HarnessPromptController.cpp app/HarnessSideChatController.cpp app/HarnessGoalController.cpp app/SideChat.cpp app/HarnessReviewController.cpp app/HarnessArmModesController.cpp app/HarnessMemoryController.cpp app/HarnessWorkbenchController.cpp)
 # The settings preview and CLI must use the same offline model budgets.
 add_library(neverd-harness-model-defaults STATIC models/ModelDefaults.cpp)
 target_compile_features(neverd-harness-model-defaults PUBLIC cxx_std_20)
@@ -269,6 +269,10 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatBounded.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)
   set_tests_properties(NeverDHarness.ChatBounded PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  add_test(NAME NeverDHarness.SessionModels
+    COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/SessionModels.py"
+            "$<TARGET_FILE:neverd-harness>")
+  set_tests_properties(NeverDHarness.SessionModels PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)
   add_test(NAME NeverDHarness.ChatReopen
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatReopen.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

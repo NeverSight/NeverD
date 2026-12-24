@@ -18,7 +18,9 @@ The [desktop package](../tools/neverd-gui/PACKAGING.md) can omit Harness. Both g
 
 In standalone Harness, [Full access](../tools/neverd-harness/README.md#host-access) is the default. The model can fetch URLs and run commands as your OS account without per-call confirmation, including outside the project. Output can reach the model provider. The workbench chat, subtasks and MCP gateway do not inherit these tools.
 
-Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
+Each client restores its own chat. The runtime resolves [per-chat model and effort choices](../tools/neverd-harness/README.md#model-configuration-and-execution) at dispatch, including queued turns. Only a model ID and effort can be overridden, and only on the configured provider. Workbench history actions are scoped to the current file binding; clearing requires the exact set the user confirmed.
+
+[HarnessProcess](../tools/neverd-harness/client/HarnessProcess.cpp) assembles a large update before displaying any of it; the plugin receives only the public chat fields. The private desktop protocol is not MCP. The gateway and `neverd-mcp` share [version negotiation](../tools/common/transport/McpProtocol.h), not tools or permissions.
 
 **[Background experts](../tools/neverd-harness/README.md#expert-checks).** The standalone runtime owns the queue, named transcripts, usage and per-chat results. A foreground turn can finish while a worker continues. A user-authorized local checker evaluates a staged text file; rejection returns diagnostics to the same expert. Only the runtime can publish that candidate after a pass. Approval is single-use and not restored from a project. The desktop is a client, not a second runner. These assignments are not workbench edits or ToolHub grants.
 

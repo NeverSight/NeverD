@@ -32,6 +32,40 @@ ColumnLayout {
         }
         return text
     }
+    // Format only an intact table. Pages, historical errors and future
+    // formats stay selectable as the original snapshot. Row strings are
+    // never navigation destinations; only the verified record can open.
+    readonly property var references: {
+        if (record.representation !== "xrefs" || record.issue || record.offset > 0 || record.nextOffset >= 0)
+            return null
+        let result
+        try { result = JSON.parse(displayText) } catch (error) { return null }
+        if (!result || !Array.isArray(result.columns) || !Array.isArray(result.rows)
+                || result.columns.length !== 3
+                || (result.revision !== undefined && result.revision !== record.revision))
+            return null
+        const incoming = result.columns.includes("from")
+        const address = result.columns.indexOf(incoming ? "from" : "to")
+        const kind = result.columns.indexOf("kind")
+        const location = result.columns.indexOf("location")
+        if (address < 0 || kind < 0 || location < 0
+                || !result.rows.every(row => Array.isArray(row) && row.length === 3
+                                      && row.every(cell => typeof cell === "string")))
+            return null
+        const total = result.total ?? result.rows.length
+        if (!Number.isSafeInteger(total) || total < result.rows.length)
+            return null
+        return {incoming, address, kind, location, total, rows: result.rows}
+    }
+    property bool rawReferences: false
+    Keys.onPressed: event => {
+        if (event.key !== Qt.Key_X || event.modifiers !== Qt.NoModifier || event.isAutoRepeat
+                || query.activeFocus || rename.activeFocus || choosing || record.representation !== "xrefs"
+                || !openInWorkbench.visible || !openInWorkbench.enabled)
+            return
+        event.accepted = true
+        openInWorkbench.click()
+    }
     spacing: Theme.spaceSmall
 
     // A project chooser, a hint and a draft can be taller than the
@@ -64,7 +98,13 @@ ColumnLayout {
                         text: modelData.title
                         checked: view.record.representation === modelData.id
                         enabled: !view.backend.reviewBusy && !view.backend.evidenceBusy && !!objects.currentValue && query.text.trim().length > 0
-                        onClicked: view.backend.inspectObject(objects.currentValue, query.text, modelData.id)
+                        onClicked: {
+                            // Keep X local to this rail. The query can include the
+                            // letter x, and selecting a tab must not open a window.
+                            if (modelData.id === "xrefs")
+                                view.forceActiveFocus(Qt.MouseFocusReason)
+                            view.backend.inspectObject(objects.currentValue, query.text, modelData.id)
+                        }
                     }
                 }
             }
@@ -87,8 +127,12 @@ ColumnLayout {
                 }
                 ActionButton {
                     width: Math.min(implicitWidth, parent.width); wrapLabel: true
+                    id: openInWorkbench
                     objectName: "openEvidenceInGui"; visible: !!view.record.hasWorkbenchLocation; quiet: true; glyph: "float"; glyphColor: Theme.workbenchInk
-                    text: qsTr("Open in the NeverD workbench")
+                    text: view.record.representation === "xrefs" ? qsTr("Open references in NeverD")
+                                                               : qsTr("Open in the NeverD workbench")
+                    hint: view.record.representation === "xrefs" ? text + "  ·  X" : text
+                    enabled: !view.backend.evidenceBusy
                     onClicked: view.backend.openEvidenceInGui(view.record.id)
                 }
             }
@@ -149,10 +193,122 @@ ColumnLayout {
                     onClicked: view.backend.proposeRename(view.record.id, rename.text)
                 }
             }
+            ColumnLayout {
+                id: table
+                Layout.fillWidth: true; Layout.minimumWidth: 0
+                visible: !!view.references
+                spacing: Theme.spaceTiny
+                // Bound delegate count, even for a full evidence page.
+                readonly property int pageSize: 24
+                property int first: 0
+                readonly property var rows: view.references?.rows || []
+                onRowsChanged: first = 0
+                function turn(by) {
+                    first += by * pageSize
+                    page.revealItem(heading)
+                }
+                RowLayout {
+                    id: heading
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    spacing: Theme.spaceTiny
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "referenceHeading"
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        text: view.references?.incoming ? qsTr("Incoming references") : qsTr("Outgoing references")
+                        wrapMode: Text.Wrap; color: Theme.text; font.weight: Font.DemiBold
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                        text: table.rows.length < view.references?.total
+                              ? table.rows.length + " / " + view.references.total : table.rows.length
+                    }
+                    ActionButton {
+                        objectName: "toggleRawReferences"
+                        glyph: "code"; groupedTool: true
+                        hint: qsTr("Show raw data"); checked: view.rawReferences
+                        onClicked: view.rawReferences = !view.rawReferences
+                    }
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    objectName: "referenceEmpty"
+                    visible: !view.rawReferences && !table.rows.length
+                    Layout.fillWidth: true; wrapMode: Text.Wrap; color: Theme.secondary
+                    text: qsTr("No references found.")
+                }
+                Repeater {
+                    model: view.rawReferences ? [] : table.rows.slice(table.first, table.first + table.pageSize)
+                    ColumnLayout {
+                        id: entry
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true; Layout.minimumWidth: 0
+                        spacing: Theme.spaceTiny
+                        Rectangle {
+                            Layout.fillWidth: true; implicitHeight: 1
+                            Layout.bottomMargin: Theme.spaceTiny; color: Theme.tableRule
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            spacing: Theme.spaceSmall
+                            TextEdit {
+                                objectName: "referenceAddress" + entry.index
+                                Layout.fillWidth: true; Layout.minimumWidth: 0
+                                text: view.references ? entry.modelData[view.references.address] : ""
+                                readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText
+                                wrapMode: TextEdit.Wrap; color: Theme.activityInk
+                                font.family: "JetBrains Mono NL"; font.pointSize: Theme.codePointSize
+                                selectedTextColor: Theme.passageSelectionText; selectionColor: Theme.passageSelection
+                            }
+                            Label {
+                                Layout.maximumWidth: Math.max(1, table.width * 0.42)
+                                text: view.references ? entry.modelData[view.references.kind] : ""
+                                textFormat: Text.PlainText; wrapMode: Text.Wrap
+                                color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                            }
+                        }
+                        TextEdit {
+                            objectName: "referenceLocation" + entry.index
+                            Layout.fillWidth: true; Layout.minimumWidth: 0
+                            Layout.bottomMargin: Theme.spaceTiny
+                            text: view.references ? entry.modelData[view.references.location] : ""
+                            visible: text.length > 0
+                            readOnly: true; selectByMouse: true; textFormat: TextEdit.PlainText
+                            wrapMode: TextEdit.Wrap; color: Theme.text
+                            font: Theme.baseFont
+                            selectedTextColor: Theme.passageSelectionText; selectionColor: Theme.passageSelection
+                        }
+                    }
+                }
+                RowLayout {
+                    visible: !view.rawReferences && table.rows.length > table.pageSize
+                    Layout.alignment: Qt.AlignRight; spacing: Theme.spaceTiny
+                    ActionButton {
+                        objectName: "previousReferences"
+                        glyph: "back"; hint: qsTr("Previous page")
+                        enabled: table.first > 0
+                        onClicked: table.turn(-1)
+                    }
+                    Label {
+                        textFormat: Text.PlainText
+                        color: Theme.secondary; font.pointSize: Theme.smallPointSize
+                        text: (table.first + 1) + "–" + Math.min(table.first + table.pageSize, table.rows.length)
+                    }
+                    ActionButton {
+                        objectName: "nextReferences"
+                        glyph: "forward"; hint: qsTr("Next page")
+                        enabled: table.first + table.pageSize < table.rows.length
+                        onClicked: table.turn(1)
+                    }
+                }
+            }
             MarkdownView {
                 id: article; objectName: "evidenceText"
+                visible: !view.references || view.rawReferences
                 Layout.fillWidth: true; Layout.minimumWidth: 0
-                source: view.displayText
+                source: visible ? view.displayText : ""
                 markdown: false; font.family: "JetBrains Mono NL"
                 canReference: true; canAskSide: true
                 onReferenceRequested: text => view.backend.attachSelection(text, view.record.objectName + " · " + view.record.address)
@@ -224,6 +380,7 @@ ColumnLayout {
         const offset = record.offset || 0
         if (shownId !== (record.id || "")) {
             shownId = record.id || ""
+            rawReferences = false
             rename.text = ""
             page.scrollToStart()
         } else if (shownOffset !== offset) {

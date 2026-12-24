@@ -343,7 +343,7 @@ ActionButton {
                                 color: Theme.prose
                                 ContextMenu.menu: EditMenu { editor: detail }
                             }
-                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+                            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
                         }
                     }
                 }

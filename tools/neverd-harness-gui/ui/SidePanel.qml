@@ -32,6 +32,7 @@ Surface {
     signal contextRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
+    signal chatModelRequested()
     signal viewSelected(int index)
     signal viewDismissed(int index)
     function tabLabel(view, index) {
@@ -224,7 +225,7 @@ Surface {
                 currentPath: panel.backend.previewPath
                 onFileRequested: path => panel.backend.previewFile(path)
             }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 0
@@ -368,7 +369,7 @@ Surface {
                             ContextMeter { usage: taskRow.modelData.context || ({}) }
                         }
                     }
-                    Rectangle { implicitHeight: 1; color: Theme.softLine; Layout.fillWidth: true }
+                    Rectangle { implicitHeight: 1; color: Theme.sectionLine; Layout.fillWidth: true }
                     FileDetail {
                         caption: qsTr("Original file")
                         value: panel.backend.selectedObject.path || ""
@@ -418,6 +419,7 @@ Surface {
             backend: panel.backend
             onContextRequested: panel.contextRequested()
             onEffortRequested: panel.effortRequested()
+            onChatModelRequested: panel.chatModelRequested()
             onExportRequested: sideChatId => panel.exportRequested(sideChatId)
             onRenameRequested: (id, title, suggestion) => panel.renameRequested(id, title, suggestion)
         }

@@ -28,10 +28,11 @@ Popup {
     property string pendingAccess: ""
     property string saveError: ""
     property string originalAppearance: ""
+    property var initialPrompt: null
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
         || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
-        || instructions.text !== backend.additionalInstructions
+        || promptDraft.edited
         || useMemoryCheck.checked !== backend.useMemory
         || generateMemoryCheck.checked !== backend.generateMemory
         || (objectApprovalMode.currentIndex === 1) !== backend.autoAddAnalysisObjects
@@ -45,7 +46,7 @@ Popup {
     readonly property var descriptions: [
         qsTr("Manage the model, permissions and local paths."),
         qsTr("Choose a language, theme and font sizes."),
-        qsTr("NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request."),
+        promptDraft.description,
         qsTr("Choose what Harness remembers and shares across projects."),
         qsTr("Export, restore or permanently delete a conversation.")
     ]
@@ -63,6 +64,16 @@ Popup {
         return !query || (names[index] + " " + descriptions[index] + " " + keywords).toLowerCase().includes(query)
     }
     function setWorkbenchPath(path) { guiField.text = path }
+    function openPrompt(projectId, sessionId) {
+        if (visible) return
+        const target = {projectId: projectId}
+        // The original conversation's ID is empty, not absent.
+        if (sessionId !== undefined) target.sessionId = sessionId
+        const snapshot = backend.promptSettingsFor(target)
+        if (!snapshot?.projectId) return
+        initialPrompt = {scope: sessionId === undefined ? 1 : 2, snapshot: snapshot}
+        open()
+    }
     onAboutToShow: {
         pendingAccess = ""
         search.clear()
@@ -71,8 +82,12 @@ Popup {
         saveError = ""
         appearancePage.load()
         originalAppearance = JSON.stringify(appearancePage.values())
-        instructions.text = backend.additionalInstructions
-        instructions.cursorPosition = 0
+        promptDraft.load(initialPrompt?.snapshot)
+        if (initialPrompt) {
+            page = promptTab.number
+            promptDraft.choose(initialPrompt.scope)
+            initialPrompt = null
+        }
         sharingCheck.checked = backend.sharing
         useMemoryCheck.checked = backend.useMemory
         generateMemoryCheck.checked = backend.generateMemory
@@ -80,16 +95,23 @@ Popup {
         guiField.text = backend.guiPath
         content.scrollToStart()
     }
+    onOpened: if (page === promptTab.number) promptDraft.focusEditor()
     onPageChanged: content.scrollToStart()
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: settings.visible && !search.Window.activeFocusItem?.inputMethodComposing
+        enabled: settings.visible && !promptDraft.picking && !settings.appWindow.activeFocusItem?.inputMethodComposing
         onActivated: {
             search.forceActiveFocus(Qt.ShortcutFocusReason)
             search.selectAll()
         }
     }
     function save() {
+        if (promptDraft.invalidScope >= 0 || promptDraft.invalidTarget) {
+            search.clear()
+            page = promptTab.number
+            promptDraft.validate()
+            return
+        }
         if (pendingAccess && pendingAccess !== backend.toolAccess && !backend.updateToolAccess(pendingAccess))
             return
         const autoAdd = objectApprovalMode.currentIndex === 1
@@ -100,9 +122,7 @@ Popup {
         if ((useMemoryCheck.checked !== backend.useMemory || generateMemoryCheck.checked !== backend.generateMemory) &&
             !backend.updateMemorySettings(useMemoryCheck.checked, generateMemoryCheck.checked))
             return
-        if (instructions.text !== backend.additionalInstructions &&
-            !backend.updateAdditionalInstructions(instructions.text))
-            return
+        if (!promptDraft.save()) return
         saveError = appearance.save(appearancePage.values())
         if (!saveError) close()
     }
@@ -122,7 +142,7 @@ Popup {
     component Rule: Rectangle {
         implicitHeight: 1
         Layout.fillWidth: true
-        color: Theme.softLine
+        color: Theme.sectionLine
     }
     component SearchBox: QueryField {
         Layout.fillWidth: true
@@ -141,8 +161,10 @@ Popup {
         property string keywords: ""
         Layout.fillWidth: true
         text: settings.names[number]
-        implicitHeight: Theme.navigationHeight
-        font.weight: Font.Normal
+        implicitHeight: Theme.navigationHeight + Theme.spaceTiny
+        leftPadding: 10
+        rightPadding: 10
+        font.weight: checked ? Font.DemiBold : Font.Normal
         checked: settings.page === number
         visible: settings.matches(number, keywords)
         onClicked: settings.page = number
@@ -161,29 +183,10 @@ Popup {
             Caption { text: option.title; color: Theme.text; font.pointSize: Theme.basePointSize }
             Caption { visible: !!text; text: option.description }
         }
-        Switch {
+        SettingsSwitch {
             id: toggle
-            padding: 0
             Layout.alignment: Qt.AlignTop
             Accessible.name: option.title
-            indicator: Rectangle {
-                implicitWidth: 40; implicitHeight: 23
-                radius: height / 2
-                color: toggle.checked ? Theme.primary : Theme.button
-                border.width: 1
-                border.color: toggle.visualFocus ? Theme.focusBorder : toggle.checked ? Theme.primaryBorder : Theme.inputBorder
-                Rectangle {
-                    width: 17; height: 17
-                    x: 3 + toggle.visualPosition * (parent.width - width - 6)
-                    anchors.verticalCenter: parent.verticalCenter
-                    radius: width / 2
-                    color: toggle.checked ? Theme.primaryText : Theme.secondary
-                    Behavior on x {
-                        enabled: !toggle.down && Theme.motionAllowed
-                        NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
-                    }
-                }
-            }
         }
     }
 
@@ -192,7 +195,9 @@ Popup {
         Rectangle {
             color: Theme.navigationSurface
             Layout.fillHeight: true
-            Layout.preferredWidth: settings.narrow ? 214 : Theme.sidebarWidth
+            // Shrink gradually rather than dropping a full label's worth of
+            // space at the compact breakpoint. Leave most of the width to the form.
+            Layout.preferredWidth: Math.max(214, Math.min(Theme.sidebarWidth, Math.round(settings.width * 0.30)))
             Layout.minimumWidth: Layout.preferredWidth
             Layout.maximumWidth: Layout.preferredWidth
             ColumnLayout {
@@ -207,7 +212,8 @@ Popup {
                     ActionButton {
                         glyph: "back"
                         text: qsTr("Workspace settings")
-                        font.weight: Font.Normal
+                        font.weight: Font.Medium
+                        x: mirrored ? parent.width - width : 0
                         width: Math.min(implicitWidth, parent.width)
                         anchors.verticalCenter: parent.verticalCenter
                         onClicked: settings.close()
@@ -239,10 +245,14 @@ Popup {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     contentWidth: availableWidth
-                    clip: true
+                    // Fixed-height tabs elide instead of wrapping. Match the
+                    // search field until the list actually needs a scrollbar.
+                    readonly property bool overflowing: contentHeight > availableHeight
+                    leftPadding: mirrored && overflowing ? bar.width : 0
+                    rightPadding: !mirrored && overflowing ? bar.width : 0
                     ColumnLayout {
                         width: parent.width
-                        spacing: 1
+                        spacing: 2
                         Caption {
                             visible: generalTab.visible || appearanceTab.visible || promptTab.visible
                             text: qsTr("Application")
@@ -276,7 +286,8 @@ Popup {
                             number: 2
                             glyph: "quote"
                             glyphColor: Theme.chrome("RowIconList")
-                            keywords: instructionsLabel.text
+                            keywords: promptDraft.keywords
+                            onClicked: promptDraft.focusEditor()
                         }
                         Caption {
                             visible: memoryTab.visible || archiveTab.visible
@@ -311,7 +322,7 @@ Popup {
                 }
             }
         }
-        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.softLine }
+        Rectangle { Layout.fillHeight: true; Layout.preferredWidth: 1; color: Theme.navigationLine }
         ColumnLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
@@ -331,8 +342,11 @@ Popup {
                     WindowControl { kind: "close"; frame: settings.frame; appWindow: settings.appWindow; Layout.fillHeight: true }
                 }
             }
-            ScrollPane {
+            FormScrollView {
                 id: content
+                horizontalInset: 0
+                onContentHeightChanged: if (promptDraft.focused) Qt.callLater(promptDraft.reveal)
+                onAvailableHeightChanged: if (promptDraft.focused) Qt.callLater(promptDraft.reveal)
                 // The form already leaves a margin for the thumb. Keep its
                 // fields aligned with the fixed footer in both directions.
                 leftPadding: 0
@@ -341,21 +355,36 @@ Popup {
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
                 contentWidth: availableWidth
+                // Scroll a focused draft by whole sections at large text sizes.
+                // Keep the introduction when it fits, then the scope, then the editor.
+                contentHeight: {
+                    const natural = form.implicitHeight
+                    if (!promptDraft.visible) return natural
+                    if (natural <= availableHeight) return availableHeight
+                    const withScope = availableHeight + scope.y
+                    if (natural <= withScope) return withScope
+                    return Math.max(natural, availableHeight + intro.implicitHeight
+                                    + form.spacing + intro.Layout.bottomMargin + promptDraft.focusOffset)
+                }
                 clip: true
                 ColumnLayout {
+                    id: form
                     width: content.availableWidth - 2 * settings.formInset
+                    height: content.contentHeight
                     x: settings.formInset
                     spacing: Theme.spaceMedium
                     ColumnLayout {
+                        id: intro
                         Layout.fillWidth: true
                         Layout.topMargin: Theme.spaceSmall
-                        Layout.bottomMargin: Theme.spaceLarge
+                        Layout.bottomMargin: settings.page === promptTab.number ? Theme.spaceSmall : Theme.spaceLarge
                         spacing: Theme.spaceSmall
                         Heading {
                             text: settings.names[settings.page]
                             font.pointSize: Theme.basePointSize * 1.55
                         }
                         Caption {
+                            id: scope
                             text: settings.descriptions[settings.page]
                             font.pointSize: Theme.basePointSize
                         }
@@ -471,35 +500,13 @@ Popup {
                         visible: settings.page === 1
                         Layout.fillWidth: true
                     }
-                    ColumnLayout {
+                    PromptSettings {
+                        id: promptDraft
                         visible: settings.page === promptTab.number
+                        backend: settings.backend
+                        outer: content
                         Layout.fillWidth: true
-                        spacing: Theme.spaceSmall
-                        Heading {
-                            id: instructionsLabel
-                            text: qsTr("Additional instructions")
-                        }
-                        ScrollPane {
-                            wheelInput.outerWheel: content.wheelInput
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Math.max(8 * Theme.baseMetrics.height, content.availableHeight * 0.5)
-                            TextArea {
-                                id: instructions
-                                objectName: "additionalInstructions"
-                                Accessible.name: instructionsLabel.text
-                                ContextMenu.menu: EditMenu { editor: instructions }
-                                placeholderText: qsTr("Example: Start with the conclusion, then cite file names and addresses.")
-                                placeholderTextColor: Theme.quiet
-                                color: Theme.text
-                                font.pointSize: Theme.basePointSize
-                                textFormat: TextEdit.PlainText
-                                wrapMode: TextEdit.Wrap
-                                selectByMouse: true
-                                padding: 12
-                                background: InputSurface { focused: instructions.activeFocus; hovered: instructions.hovered }
-                            }
-                        }
-                        Caption { text: qsTr("The model receives this text. Do not include passwords or API keys.") }
+                        Layout.fillHeight: true
                     }
                     ColumnLayout {
                         visible: settings.page === memoryTab.number
@@ -591,7 +598,7 @@ Popup {
                             text: settings.archives.length ? qsTr("No matches") : qsTr("No archived conversations")
                         }
                     }
-                    Item { Layout.preferredHeight: Theme.spaceLarge }
+                    Item { Layout.preferredHeight: settings.page === promptTab.number ? Theme.spaceSmall : Theme.spaceLarge }
                 }
             }
             ColumnLayout {
@@ -607,33 +614,55 @@ Popup {
                     text: settings.saveError
                     color: Theme.error
                 }
-                RowLayout {
+                GridLayout {
+                    id: footer
                     Layout.fillWidth: true
-                    spacing: Theme.spaceSmall
+                    columnSpacing: Theme.spaceSmall
+                    rowSpacing: Theme.spaceSmall
+                    // Give a translated draft count its own row rather than
+                    // squeezing it between the two actions at large type.
+                    columns: unsaved.visible && width < unsaved.implicitWidth + buttons.implicitWidth + columnSpacing ? 1 : 2
                     ActionButton {
+                        id: restoreAppearance
                         objectName: "restoreWorkspaceDefaults"
-                        visible: settings.page === appearanceTab.number || settings.page === promptTab.number
+                        visible: settings.page === appearanceTab.number
                         Layout.maximumWidth: content.availableWidth * 0.35
                         text: qsTr("Restore defaults")
                         quiet: true
-                        onClicked: {
-                            if (settings.page === promptTab.number) instructions.clear()
-                            else appearancePage.restoreDefaults()
+                        onClicked: appearancePage.restoreDefaults()
+                    }
+                    Caption {
+                        id: unsaved
+                        Layout.minimumWidth: 0
+                        visible: settings.page === promptTab.number && promptDraft.editCount > Number(promptDraft.current.edited)
+                        text: qsTr("Unsaved prompts: %1").arg(promptDraft.editCount)
+                    }
+                    Item {
+                        visible: !restoreAppearance.visible && !unsaved.visible
+                        Layout.fillWidth: true
+                    }
+                    RowLayout {
+                        id: buttons
+                        Layout.alignment: Qt.AlignRight
+                        spacing: Theme.spaceSmall
+                        ActionButton {
+                            id: cancelButton
+                            objectName: "cancelWorkspaceSettings"
+                            compactFace: true
+                            text: qsTr("Cancel")
+                            onClicked: settings.close()
                         }
-                    }
-                    Item { Layout.fillWidth: true }
-                    ActionButton {
-                        objectName: "cancelWorkspaceSettings"
-                        compactFace: true
-                        text: qsTr("Cancel")
-                        onClicked: settings.close()
-                    }
-                    ActionButton {
-                        objectName: "saveWorkspaceSettings"
-                        compactFace: true
-                        text: qsTr("Save settings")
-                        primary: true
-                        onClicked: settings.save()
+                        ActionButton {
+                            objectName: "saveWorkspaceSettings"
+                            compactFace: true
+                            hint: qsTr("Save settings")
+                            text: footer.width >= cancelButton.implicitWidth + Theme.baseMetrics.advanceWidth(hint)
+                                  + 2 * Theme.compactPushPadding + buttons.spacing + footer.columnSpacing
+                                  ? hint : qsTranslate("ModelSettings", "Save")
+                            enabled: !promptDraft.composing
+                            primary: true
+                            onClicked: settings.save()
+                        }
                     }
                 }
             }

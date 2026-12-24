@@ -24,6 +24,9 @@ public:
   explicit X87CapabilitiesModel(QObject *Parent = nullptr);
   bool setReport(const QJsonObject &Report, QString &Error);
   void clear();
+  static QString incompatibleReport();
+  static QString reportText(const QString &Raw);
+  void retranslate();
   void setDimensions(const QJsonObject &Dimensions);
   QStringList values(const QString &Dimension) const;
   QJsonObject form(int Row) const;

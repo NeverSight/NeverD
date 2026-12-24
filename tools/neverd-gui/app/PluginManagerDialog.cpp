@@ -16,7 +16,7 @@
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "PluginServices.h"
-#include "Theme.h"
+#include "RecordDetails.h"
 #include "WorkbenchStyle.h"
 
 #include <QAbstractItemView>
@@ -24,19 +24,15 @@
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStyle>
-#include <QTextCharFormat>
-#include <QTextCursor>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -82,15 +78,6 @@ QString activationText(PluginJobs &Jobs, const QString &Id) {
   return PluginManagerDialog::tr("Inactive");
 }
 
-// Recolor just the secondary runs. A theme change should not clear a
-// selection or scroll a long manifest back to the top.
-void styleMetadata(QPlainTextEdit &Details,
-                   QList<QTextEdit::ExtraSelection> Spans) {
-  const auto Ink = Theme::instance().chrome("SecondaryText");
-  for (auto &Span : Spans)
-    Span.format.setForeground(Ink);
-  Details.setExtraSelections(Spans);
-}
 } // namespace
 
 PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
@@ -158,12 +145,9 @@ PluginManagerDialog::PluginManagerDialog(PluginServices &Services,
   for (int Column = 1; Column < Plugins->columnCount(); ++Column)
     Header->setSectionResizeMode(Column, QHeaderView::ResizeToContents);
   Empty = emptyStateLabel(*Plugins, {});
-  Details = new QPlainTextEdit(Splitter);
+  Details = new RecordDetails(Splitter);
   Details->setObjectName(QStringLiteral("pluginManagerDetails"));
   Details->setAccessibleName(tr("Selected plugin details"));
-  Details->setReadOnly(true);
-  connect(&Theme::instance(), &Theme::changed, this,
-          [this] { styleMetadata(*Details, Details->extraSelections()); });
   Details->setPlaceholderText(tr("Select a plugin to see its manifest, "
                                  "activation and diagnostics."));
   Splitter->setStretchFactor(0, 1);
@@ -298,11 +282,11 @@ void PluginManagerDialog::selectPlugin() {
   Uninstall->setToolTip(tr("Remove the saved registration. Plugin files and "
                            "task artifacts are kept."));
   Location->setEnabled(!Id.isEmpty());
-  Details->setExtraSelections({});
-  Details->clear();
   Details->setVisible(!Id.isEmpty());
-  if (Id.isEmpty())
+  if (Id.isEmpty()) {
+    Details->clearRecord();
     return;
+  }
   LastVisibleId = Id;
   for (const auto &Installation : Services.pluginInstallations()) {
     if (Installation.Id != Id)
@@ -327,17 +311,6 @@ void PluginManagerDialog::selectPlugin() {
     // Keep the details selectable as plain text. Group short fields so
     // diagnostics and the full manifest path do not fall below the fold.
     const auto Sep = QStringLiteral("  ·  ");
-    QTextCursor Cursor(Details->document());
-    QTextCharFormat Heading;
-    Heading.setFontWeight(QFont::DemiBold);
-    Heading.setProperty(QTextFormat::FontSizeAdjustment, 1);
-    Cursor.insertText(tr("Plugin: %1").arg(Installation.Name), Heading);
-    const int VersionStart = Cursor.position();
-    Cursor.insertText(
-        Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
-            tr("ID: %1").arg(leftToRight(Id)),
-        QTextCharFormat{});
-    const int VersionEnd = Cursor.position();
     QStringList Lines{
         tr("Enabled on startup: %1")
             .arg(Installation.Enabled ? tr("Yes") : tr("No")) +
@@ -351,8 +324,6 @@ void PluginManagerDialog::selectPlugin() {
     if (Installation.Bundled)
       Lines.last() += Sep + tr("Source: Bundled with NeverD");
     Lines.append(tr("Manifest: %1").arg(leftToRight(Installation.Path)));
-    Cursor.insertText(QLatin1Char('\n') + Lines.join(QLatin1Char('\n')));
-    const int MetadataStart = Cursor.position();
     QStringList Metadata;
     if (const auto Owner = Jobs.componentOwner(Id))
       if (const auto Snapshot = Jobs.host().snapshot(*Owner))
@@ -365,24 +336,17 @@ void PluginManagerDialog::selectPlugin() {
                           .arg(Descriptor->queries.isEmpty()
                                    ? QStringLiteral("—")
                                    : Descriptor->queries.join(", ")));
-    if (!Metadata.isEmpty())
-      Cursor.insertText(QStringLiteral("\n\n") +
-                        Metadata.join(QLatin1Char('\n')));
-
-    const auto Span = [&](int Start, int End) {
-      QTextEdit::ExtraSelection Selection;
-      Selection.cursor = Cursor;
-      Selection.cursor.setPosition(Start);
-      Selection.cursor.setPosition(End, QTextCursor::KeepAnchor);
-      return Selection;
-    };
-    QList<QTextEdit::ExtraSelection> Spans{Span(VersionStart, VersionEnd)};
-    if (!Metadata.isEmpty())
-      Spans.append(Span(MetadataStart, Cursor.position()));
-    styleMetadata(*Details, Spans);
-    Details->moveCursor(QTextCursor::Start);
-    break;
+    Details->setRecord(
+        tr("Plugin: %1").arg(Installation.Name),
+        Sep + tr("Version: %1").arg(leftToRight(Installation.Version)) + Sep +
+            tr("ID: %1").arg(leftToRight(Id)),
+        QLatin1Char('\n') + Lines.join(QLatin1Char('\n')),
+        Metadata.isEmpty()
+            ? QString()
+            : QStringLiteral("\n\n") + Metadata.join(QLatin1Char('\n')));
+    return;
   }
+  Details->clearRecord();
 }
 
 void PluginManagerDialog::changeEnabled(bool Enabled) {

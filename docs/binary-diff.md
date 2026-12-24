@@ -999,7 +999,9 @@ resolved import slots, and needs no SSA extraction. Select a function in the GUI
 and choose **Call paths…** to inspect functions, observed program entries/exports,
 one shortest witness per function, all traversed call sites, unresolved scope and
 known edges beyond the depth/function allowance. Site rows retain original bytes
-and navigate to the caller. An absence of callers never establishes an entry.
+and navigate to the caller. Changing the function filter returns to the site
+list and clears the old detail until a new site is selected. An absence of
+callers never establishes an entry.
 
 ```sh
 neverd diff --structural -a before.o -b after.o --impact-function 0x401000
@@ -1313,6 +1315,14 @@ explicit case identifier, author, assessment, reference and note. **Append
 assessment** adds an event; it never edits earlier statements. **Save comparison…**
 uses the comparison's existing Save/export flow. Appending in memory alone does
 not write a report to disk.
+
+To find an exact case, enter its identifier and press **Return** or choose
+**Refresh history**. Clear the field with its trailing button or erase the
+last character to restore the current history. This keeps **Latest assessments
+only**, the selected pair and the unfinished draft. **Selected record** shows
+the assessment in the language of the form. The note is plain text; for
+example, a literal %1 stays in the note. Changing the view does not change
+the values in the saved history.
 
 Assessments include investigating, relevant/unrelated change, candidate fix,
 patch present/absent/partial/reverted and inconclusive. These are manual statements,
