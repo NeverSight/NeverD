@@ -7601,6 +7601,11 @@ Try a small offscreen desktop at 175% and 200% as well as a large one:
 the native frame margins must be zero even when Quick Start cannot move
 to the center. `quickStartTextContrast` checks the version and shortcut
 letters on their actual backgrounds in all four themes.
+`quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
+a file, blank list space, the heading and Previous. Check that only a file
+offers file actions. The confirmation offers only Close in its title bar.
+Return and Escape retain the missing entry. Clearing the list leaves the file
+on disk and no menu on the empty list.
 The shared frame tests separately exercise native edge gestures.
 `exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
 a long action at the minimum size in both reading directions. For
@@ -7813,7 +7818,8 @@ window; report that missing native coverage separately from offscreen checks.
 Ctrl+E/P/L/S keys, filtering, Enter, cancellation and navigation history with
 the fixture worker. `shortcutsCanBeFoundByKeyAndScope` checks the shortcut
 browser's scoped Ctrl+E commands, both comment keys and unassigned actions
-using native and portable key spellings.
+using native and portable key spellings. It also filters until the scrollbar
+disappears, drags both dividers and clears the filter without resetting them.
 `shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
 priority note above the actions in a narrow window, and the count beside
 Close even with no matches, in both layout directions.

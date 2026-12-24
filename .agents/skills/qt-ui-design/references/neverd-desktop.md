@@ -662,10 +662,13 @@ its caption first. Use the same soft gold open folder (`open`,
 for the question mark and Missing text, not the whole row. Keep amber for
 project badges. High contrast selection keeps its reversed foreground.
 Keep the accessible name and tooltip. Reserve the slot when the file exists.
-Restore the caption on widening. Keep Clear history in the context menu,
-separate from Delete for one entry. Test both Escape and confirmation with
-one missing and one present file. Never remove either file. With no
-history, center the clock and both wrapped labels as a group, measuring the
+Restore the caption on widening. Right-click a file for its actions and
+Clear history. The heading, empty space and Previous offer only Clear
+history, never an action on a selection elsewhere. Test the actual event
+on each surface with a missing file selected and a present file in the
+list. Escape keeps the selection. Confirmation forgets paths and times,
+not files or recent jumps. With no entries, offer no menu. Center the
+clock and both wrapped labels as a group, measuring the
 actual translation. Compare a short Chinese hint to a long German one.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
@@ -1413,6 +1416,10 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   than shortening the command. Test a search by key alone and a narrow
   RTL column. In Shortcuts, clear a filter that left a match near the
   end: retain its identity and bring it back into view if necessary.
+  Measure shortcuts and scopes before filtering. Reserve the scrollbar's
+  space so a single result does not move the key column. Drag each divider,
+  then clear the filter. In Qt Widgets a stretched column disables its grip;
+  use `TableTextWidths` for action names until the first manual resize.
 - Bound the File menu by eliding **display** paths on the left, escaping
   mnemonics after elision and keeping the full path available on hover.
   The original path belongs in action data, never reconstructed from text.
@@ -1881,6 +1888,11 @@ replacement and deletion with Cancel as the default.
   Keep Qt's question, information, warning and error roles and the theme's
   own icons. Center the glyph on the first line, not the paragraph, even
   with large fonts. Do not resize artwork or add a glyph to plain text.
+- In Quick Start, compare the window controls on the main window and the
+  Clear history question. On macOS a window-modal question can become a
+  `Qt::Sheet`. Like a dialog it gets only Close unless it requests more.
+  Give the secondary answer the standard Yes role with the action's name.
+  Return and Escape both cancel when the question opens.
 - Leave a replace or delete question open while switching themes. Compare
   with a fresh dialog in the destination theme: check the entire sentence
   below the title bar, the bottom buttons inside the frame and the default
@@ -3112,6 +3124,11 @@ the workbench.
   an empty composer. Search by translated action, group, native key glyphs
   or portable key text. Page through results without moving the transcript.
   Enter must not run an action. Escape returns to the original selection.
+  Use one mark per group, not per binding. Keep a literal slash in
+  Ctrl+/; separate native alternatives into adjacent keycaps of the same
+  height, stacking before a chord breaks. A quiet hover fill should guide
+  the eye from action to keys without grabbing focus. Check reduced motion,
+  high contrast and a large font with a group icon on the viewport edge.
 - Align native key hints on the trailing edge of menus. Give action names
   the remaining space and expose clipped text on hover. On macOS distinguish
   Command from physical Control. Test the bindings, not only the key names.

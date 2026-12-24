@@ -54,7 +54,7 @@ protected:
     const bool Visible = Before.isValid() && Before.top() >= 0 &&
                          Before.bottom() < Event->oldSize().height();
     QTableView::resizeEvent(Event);
-    Text.fit(*this);
+    Text.fit(*horizontalHeader(), viewport()->width());
     const auto After = visualRect(currentIndex());
     if (Visible &&
         (After.top() < 0 || After.bottom() >= viewport()->height())) {

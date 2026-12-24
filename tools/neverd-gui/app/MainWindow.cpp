@@ -640,6 +640,22 @@ private:
   QStringList headers_;
 };
 
+/// Keep the reading columns still when filtering hides the scrollbar.
+class ShortcutList final : public QTreeWidget {
+public:
+  using QTreeWidget::QTreeWidget;
+
+protected:
+  void resizeEvent(QResizeEvent *event) override {
+    QTreeWidget::resizeEvent(event);
+    const int gutter = verticalScrollBar()->sizeHint().width();
+    text_.fit(*header(), maximumViewportSize().width() - gutter);
+  }
+
+private:
+  TableTextWidths text_{0};
+};
+
 /// Keep "Unassigned" in the model for search and accessibility, without
 /// repeating the same word down the shortcut column.
 class ShortcutDelegate final : public QStyledItemDelegate {
@@ -5582,8 +5598,9 @@ void MainWindow::showShortcuts() {
   filters->addWidget(assigned);
   filters->setAlignment(assigned, Qt::AlignTrailing);
   layout->addLayout(filters);
-  auto *tree = new QTreeWidget(dialog);
+  auto *tree = new ShortcutList(dialog);
   tree->setObjectName(QStringLiteral("shortcutsList"));
+  tree->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
   tree->setHeaderLabels({tr("Action"), tr("Shortcut"), tr("Scope")});
   tree->setRootIsDecorated(false);
   tree->setUniformRowHeights(true);
@@ -5642,14 +5659,14 @@ void MainWindow::showShortcuts() {
   add(tr("Delete types…"), {LocalTypesView::commandKey(TypesCommand::Delete)},
       tr("Local Types"), icon(QStringLiteral("local_types_delete")));
   tree->sortItems(0, Qt::AscendingOrder);
-  // Keep short keys and scopes apart as filtering changes the visible rows.
-  // Give the remaining space to the command name.
+  // Measure all bindings once. Keep both dividers draggable and respect
+  // manual widths even when a search leaves just one short key.
   auto *header = tree->header();
   header->setStretchLastSection(false);
-  header->setMinimumSectionSize(header->defaultSectionSize());
-  header->setSectionResizeMode(0, QHeaderView::Stretch);
-  header->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-  header->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+  header->resizeSections(QHeaderView::ResizeToContents);
+  for (int column : {1, 2})
+    tree->setColumnWidth(column, std::max(header->defaultSectionSize(),
+                                          tree->columnWidth(column)));
   layout->addWidget(tree, 1);
   auto *empty = emptyStateLabel(*tree, ChooserView::tr("No results"),
                                 icon(QStringLiteral("keyboard")));

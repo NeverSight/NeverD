@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.120"
+  version: "1.121"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Check regional glyphs, narrow columns, jump icons and history, and side chat at the actual desktop size."
+  changelog: "Distinguish history from file actions, keep shortcut columns still and check alternate keys, hover and clipping."
 ---
 # Qt UI Design
 
@@ -45,7 +45,8 @@ then try a different option and cancel the dialog. Check the sample, the
 field and the saved value separately. Repeat with the largest code size.
 Search for a documented English command in a translated workbench. Can
 you see why it matched? Clear a filter that isolated a late shortcut and
-check where the selection is. In Harness, compare two nearly identical
+check where the selection is. Do both dividers stay put when a filter
+hides the scrollbar? In Harness, compare two nearly identical
 long names by keyboard, then hold the key and filter down to no matches.
 Stretch Find in view, then narrow it. Does the input take the space
 without separating the three options? In Harness, open /copy on a reply
@@ -251,7 +252,10 @@ menu reuse the neutral row with a brighter title, not a blue-grey slab.
 Select part of a main or side draft, open the shortcut guide, filter by
 translated action and key, then press Enter and Esc. Nothing should run;
 return to the same selection. Check title and key columns in a mirrored
-popup as well as the underlying window.
+popup as well as the underlying window. Follow one row from its label to
+either key. The hint must not shift the keys or look like a button.
+Right-click a missing file, empty space and the heading in Quick Start.
+Only the file gets individual actions. Escape keeps the selection.
 
 Select real text with the pointer in both transcripts. Compare quoting it,
 asking in a side chat and copying it with finding the same words.

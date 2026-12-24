@@ -393,8 +393,8 @@ QPushButton *buttonNamed(QWidget *window, const QString &text) {
       return button;
   return nullptr;
 }
-/// Exercise a Quick Start menu action on the selected recent file.
-void withRecentMenu(QListWidget *list,
+/// Exercise the menu at the actual click target, including empty list space.
+void withRecentMenu(QWidget *target, const QPoint &point,
                     const std::function<void(QMenu *)> &use) {
   QTimer probe;
   QObject::connect(&probe, &QTimer::timeout, &probe, [&] {
@@ -406,8 +406,9 @@ void withRecentMenu(QListWidget *list,
     menu->close();
   });
   probe.start(10);
-  emit list->customContextMenuRequested(
-      list->visualItemRect(list->currentItem()).center());
+  QContextMenuEvent event(QContextMenuEvent::Mouse, point,
+                          target->mapToGlobal(point));
+  QApplication::sendEvent(target, &event);
 }
 
 /// Accepts every "Load a new file" dialog with its defaults while it lives,
@@ -4315,6 +4316,10 @@ private slots:
       QVERIFY(filter && tree);
       QVERIFY(!tree->header()->stretchLastSection());
       QVERIFY(tree->topLevelItemCount() > int(ActionId::Count));
+      QTRY_VERIFY(tree->verticalScrollBar()->isVisible());
+      const int titleWidth = tree->columnWidth(0);
+      const int capWidth = tree->columnWidth(1);
+      const int scopeWidth = tree->columnWidth(2);
       const auto entryKey =
           QKeySequence(Qt::CTRL | Qt::Key_E).toString(QKeySequence::NativeText);
       for (const auto &query : {entryKey, QStringLiteral("Ctrl+E")}) {
@@ -4341,6 +4346,29 @@ private slots:
         }
       }
       QCOMPARE(scoped, 1);
+      // A short chord and the disappearing scrollbar must not shift the keys.
+      QTRY_VERIFY(!tree->verticalScrollBar()->isVisible());
+      QCOMPARE(tree->columnWidth(0), titleWidth);
+      QCOMPARE(tree->columnWidth(1), capWidth);
+      QCOMPARE(tree->columnWidth(2), scopeWidth);
+      auto *header = tree->header();
+      auto *grip = header->viewport();
+      const auto drag = [&](int column, int delta) {
+        const QPoint from(header->sectionViewportPosition(column) +
+                              header->sectionSize(column) - 1,
+                          grip->height() / 2);
+        const QPoint to = from + QPoint(delta, 0);
+        QTest::mouseMove(grip, from);
+        QTest::mousePress(grip, Qt::LeftButton, Qt::NoModifier, from);
+        QTest::mouseMove(grip, to);
+        QTest::mouseRelease(grip, Qt::LeftButton, Qt::NoModifier, to);
+      };
+      drag(0, -36);
+      drag(1, 24);
+      filter->clear();
+      QTRY_VERIFY(tree->verticalScrollBar()->isVisible());
+      QCOMPARE(tree->columnWidth(0), titleWidth - 36);
+      QCOMPARE(tree->columnWidth(1), capWidth + 24);
       filter->setText(QStringLiteral("Exports"));
       bool foundUnassigned = false;
       for (int row = 0; row < tree->topLevelItemCount(); ++row) {
@@ -16016,7 +16044,8 @@ private slots:
     QVERIFY(QTest::qWaitForWindowExposed(&start));
     auto *list = start.findChild<QListWidget *>();
     QVERIFY(list && list->currentItem());
-    withRecentMenu(list, [](QMenu *menu) {
+    const auto center = list->visualItemRect(list->currentItem()).center();
+    withRecentMenu(list->viewport(), center, [](QMenu *menu) {
       for (auto *action : menu->actions()) {
         if (action->text() != QStringLiteral("&Remove from list"))
           continue;
@@ -16034,7 +16063,16 @@ private slots:
     QVERIFY(QFile::exists(path));
   }
 
+  void quickStartClearsOnlyHistoryAfterConfirmation_data() {
+    QTest::addColumn<QString>("surface");
+    QTest::newRow("file") << QStringLiteral("file");
+    QTest::newRow("blank space") << QStringLiteral("blank");
+    QTest::newRow("heading") << QStringLiteral("quickStartSection");
+    QTest::newRow("previous") << QStringLiteral("previous");
+  }
+
   void quickStartClearsOnlyHistoryAfterConfirmation() {
+    QFETCH(QString, surface);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const QString path = dir.filePath(QStringLiteral("notes.bin"));
@@ -16061,10 +16099,26 @@ private slots:
     list->setCurrentRow(1);
     QTRY_VERIFY(pick->isVisible());
 
+    QWidget *target = list->viewport();
+    if (surface == "quickStartSection")
+      target = start.findChild<QLabel *>("quickStartSection");
+    else if (surface == "previous")
+      target = previous;
+    QVERIFY(target);
+    const bool file = surface == "file";
+    QPoint point = target->rect().center();
+    if (file)
+      point = list->visualItemRect(list->currentItem()).center();
+    else if (surface == "blank")
+      QVERIFY(!list->itemAt(point));
+
     for (bool confirm : {false, true}) {
-      withRecentMenu(list, [pick](QMenu *menu) {
-        QCOMPARE(menu->actions().first()->icon().cacheKey(),
-                 pick->icon().cacheKey());
+      withRecentMenu(target, point, [file, pick](QMenu *menu) {
+        if (file)
+          QCOMPARE(menu->actions().first()->icon().cacheKey(),
+                   pick->icon().cacheKey());
+        else
+          QCOMPARE(menu->actions().size(), 1);
         for (auto *action : menu->actions()) {
           if (action->text() == QStringLiteral("Clear history")) {
             QCOMPARE(action->icon().cacheKey(),
@@ -16079,20 +16133,26 @@ private slots:
       auto *box =
           qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
       QVERIFY(box);
+      QVERIFY(QTest::qWaitForWindowExposed(box));
       QCOMPARE(box->defaultButton(), box->button(QMessageBox::Cancel));
+      // This is a child question, not another resizable Quick Start window.
+      auto *close = box->findChild<QAbstractButton *>("closeButton");
+      auto *minimize = box->findChild<QAbstractButton *>("minimizeButton");
+      auto *maximize = box->findChild<QAbstractButton *>("maximizeButton");
+      QVERIFY(close && close->isVisible());
+      QVERIFY(minimize && !minimize->isVisible());
+      QVERIFY(maximize && !maximize->isVisible());
       if (!confirm) {
-        QTest::keyClick(box, Qt::Key_Escape);
+        QTest::keyClick(box, file ? Qt::Key_Return : Qt::Key_Escape);
         QCOMPARE(list->currentRow(), 1);
         QCOMPARE(list->count(), files.size());
         QCOMPARE(store.value(settings::RecentFiles).toStringList(), files);
         QCOMPARE(store.value(settings::RecentOpened).toMap(), opened);
       } else {
-        QAbstractButton *clear = nullptr;
-        for (auto *button : box->buttons())
-          if (box->buttonRole(button) == QMessageBox::AcceptRole)
-            clear = button;
+        auto *clear = box->button(QMessageBox::Yes);
         QVERIFY(clear);
-        clear->click();
+        QCOMPARE(clear->text(), QStringLiteral("Clear history"));
+        QTest::mouseClick(clear, Qt::LeftButton);
       }
     }
     QCOMPARE(list->count(), 0);
@@ -16103,6 +16163,9 @@ private slots:
     QVERIFY(!store.contains(settings::RecentFiles));
     QVERIFY(!store.contains(settings::RecentOpened));
     QVERIFY(QFile::exists(path));
+    withRecentMenu(target, point, [](QMenu *) {
+      QFAIL("An empty history must not offer Clear history");
+    });
   }
 
   void quickStartOffersAChoiceForMissingFiles() {

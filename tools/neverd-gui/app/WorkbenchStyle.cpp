@@ -42,7 +42,6 @@
 #include <QStyleOption>
 #include <QStyledItemDelegate>
 #include <QTabBar>
-#include <QTableView>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
@@ -870,22 +869,21 @@ TableTextWidths::TableTextWidths(std::initializer_list<int> columns) {
     columns_.append(Column{index, 0});
 }
 
-void TableTextWidths::fit(QTableView &table) {
+void TableTextWidths::fit(QHeaderView &header, int viewportWidth) {
   if (columns_.isEmpty())
     return;
-  auto *header = table.horizontalHeader();
-  int space = table.viewport()->width() - header->length();
+  int space = viewportWidth - header.length();
   for (const auto &[index, fitted] : columns_) {
-    const auto width = table.columnWidth(index);
-    if (table.isColumnHidden(index) || (fitted && width != fitted))
+    const auto width = header.sectionSize(index);
+    if (header.isSectionHidden(index) || (fitted && width != fitted))
       return;
     space += width;
   }
   int left = static_cast<int>(columns_.size());
   for (auto &[index, fitted] : columns_) {
-    fitted = std::max({header->sectionSizeHint(index),
-                       header->defaultSectionSize(), space / left});
-    table.setColumnWidth(index, fitted);
+    fitted = std::max({header.sectionSizeHint(index),
+                       header.defaultSectionSize(), space / left});
+    header.resizeSection(index, fitted);
     space -= fitted;
     --left;
   }

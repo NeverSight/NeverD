@@ -266,9 +266,12 @@ includes missing entries. Select a file marked **Missing** to reveal
 **Choose file…** (an open folder when space is tight). Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or
-**Remove from list** forgets a path without deleting the file. Right-click
-an entry and choose **Clear history** to remove all recent paths and opening
-times after confirmation. Cancel is the default. No files are deleted.
+**Remove from list** forgets a single path. To clear the list, right-click
+a file, empty space in the list, the **Recent files** heading or **Previous**,
+then choose **Clear history**. Only a file row offers actions on that file.
+Confirm to forget recent paths and opening times. **Cancel** is the default:
+pressing Enter or Esc when the question opens keeps the list. Files on disk
+and the separate jump history are unaffected.
 When the list is empty, **New** is the default. A file dragged over the dialog shows that a
 drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
@@ -1426,7 +1429,9 @@ list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
-Choose **Assigned only** to hide them without clearing the filter. The
+Choose **Assigned only** to hide them without clearing the filter.
+Drag the column dividers to make room for a longer action or shortcut.
+Filtering and clearing the filter keep the widths you chose. The
 footer shows how many entries match out of the total beside **Close**.
 In a narrow window, the reminder about list commands moves above them.
 

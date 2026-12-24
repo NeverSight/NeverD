@@ -958,6 +958,8 @@ main or side chat, or click the keyboard icon next to settings in the sidebar.
 In an empty composer, **/help** and **/shortcuts** open the same guide.
 Search for an action, group or key combination. Both the displayed keys and
 text such as **Ctrl+Shift+P** work. Use **↑/↓** or **Page Up/Down** to scroll.
+Hover over a row to see which keys go with the action. Two keycaps on
+one row are alternatives: use either shortcut, not both in sequence.
 The guide is read-only: **Enter** never runs the matching command. **Esc**
 takes you back to the draft with its selection intact.
 

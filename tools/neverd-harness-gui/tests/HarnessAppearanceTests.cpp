@@ -4967,6 +4967,46 @@ private:
         search->setProperty("text", "commands");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        // A literal slash is part of the binding, not an alternative.
+        search->setProperty("text", "Ctrl+/");
+        QTRY_VERIFY(find("shortcut:Ctrl+/"));
+        QVERIFY(!visibleItem(find("shortcut:Ctrl+/"), "shortcutAlternate"));
+        search->setProperty("text", "Ctrl+L");
+        QTRY_VERIFY(find("shortcut:Ctrl+L"));
+        auto *row = find("shortcut:Ctrl+L");
+        auto *primary = visibleItem(row, "shortcutPrimary");
+        auto *other = visibleItem(row, "shortcutAlternate");
+        auto *track = visibleItem(row, "shortcutTrack");
+        QVERIFY(primary && other && track);
+        QCOMPARE(primary->property("text").toString(),
+                 workspace.shortcutText("Ctrl+L"));
+#ifdef Q_OS_MACOS
+        const auto alternate = workspace.shortcutText("Meta+G");
+#else
+        const auto alternate = workspace.shortcutText("Ctrl+G");
+#endif
+        QCOMPARE(other->property("text").toString(), alternate);
+        // A Label's boundingRect describes the glyphs, not the padded keycap.
+        const auto frame = [](QQuickItem *item) {
+          return item->mapRectToScene(QRectF(QPointF(), item->size()));
+        };
+        QTest::mouseMove(window, frame(search).center().toPoint());
+        QTRY_COMPARE(track->opacity(), 0.0);
+        QTRY_VERIFY(frame(row).contains(frame(primary)) &&
+                    frame(row).contains(frame(other)));
+        const auto firstCap = frame(primary);
+        const auto secondCap = frame(other);
+        QVERIFY(!firstCap.intersects(secondCap));
+        QCOMPARE(firstCap.height(), secondCap.height());
+        QTest::mouseMove(window, secondCap.center().toPoint());
+        QTRY_COMPARE(track->opacity(), 1.0);
+        QCOMPARE(frame(primary), firstCap);
+        QCOMPARE(frame(other), secondCap);
+        QVERIFY(search->hasActiveFocus());
+        QTest::mouseMove(window, frame(search).center().toPoint());
+        QTRY_COMPARE(track->opacity(), 0.0);
+        search->setProperty("text", alternate);
+        QTRY_VERIFY(find("shortcut:Ctrl+L"));
         search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         search->setProperty("text", "ctrl + shift + p");

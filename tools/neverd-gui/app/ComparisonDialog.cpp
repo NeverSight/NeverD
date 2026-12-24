@@ -204,7 +204,7 @@ public:
     verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
   }
 
-  void fitText() { Columns.fit(*this); }
+  void fitText() { Columns.fit(*horizontalHeader(), viewport()->width()); }
 
 protected:
   void resizeEvent(QResizeEvent *Event) override {

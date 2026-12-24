@@ -46,9 +46,9 @@ SheetDialog {
     readonly property string forwardKey: Qt.platform.os === "osx" ? "Meta+Shift+-"
         : Qt.platform.os === "windows" ? "Alt+Right" : "Ctrl+Shift+-"
     function binding(group, label, sequence, alternate = "") {
-        const keys = backend.shortcutText(sequence)
-        return {group, label, sequence, alternate,
-                keys: alternate ? keys + " / " + backend.shortcutText(alternate) : keys}
+        const keys = [backend.shortcutText(sequence)]
+        if (alternate) keys.push(backend.shortcutText(alternate))
+        return {group, label, sequence, alternate, keys}
     }
     readonly property string editor: qsTranslate("EditorWorkspace", "Code editor")
     readonly property string lines: qsTr("Line editing")
@@ -57,7 +57,7 @@ SheetDialog {
         if (group === lines) return "edit"
         if (group === "Git") return "git"
         if (group === files) return "folder"
-        if (group === composer) return "keyboard"
+        if (group === composer) return "edit"
         if (group === reading) return "outline"
         if (group === main) return "comment"
         return "options"
@@ -147,13 +147,33 @@ SheetDialog {
         // ⌘↵ also occurs inside ⇧⌘↵ and Ctrl+S is a prefix of Ctrl+Shift.
         const exact = bindings.filter(row => row.sequence.toLowerCase() === chord
             || row.alternate.toLowerCase() === chord
-            || row.keys.toLowerCase().split(" / ").includes(chord))
+            || row.keys.some(key => key.toLowerCase() === chord))
         if (exact.length) return exact
         return bindings.filter(row => row.label.toLowerCase().includes(needle)
             || row.group.toLowerCase().includes(needle)
             || row.sequence.toLowerCase().includes(chord)
             || row.alternate.toLowerCase().includes(chord)
-            || row.keys.toLowerCase().includes(chord))
+            || row.keys.some(key => key.toLowerCase().includes(chord)))
+    }
+    component Keycap: Label {
+        Layout.minimumWidth: Theme.navigationHeight
+        Layout.fillHeight: true
+        Layout.alignment: Qt.AlignRight
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        font.pointSize: Theme.smallPointSize
+        color: Theme.text
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
+        leftPadding: Theme.spaceSmall
+        rightPadding: Theme.spaceSmall
+        padding: 2
+        background: Rectangle {
+            radius: Theme.checkRadius
+            color: Theme.highContrast ? Theme.content : Theme.hover
+            border.width: Theme.highContrast ? 1 : 0
+            border.color: Theme.softLine
+        }
     }
     header: SheetBar {
         glyph: "keyboard"
@@ -211,14 +231,19 @@ SheetDialog {
                     Icon {
                         Layout.topMargin: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
                         Layout.bottomMargin: Theme.spaceTiny
+                        Layout.leftMargin: Theme.spaceSmall
                         name: guide.groupIcon(row.modelData.group)
-                        color: Theme.secondary
+                        layer.enabled: Theme.clipsGlyph(this, rows)
+                        color: Theme.highContrast ? Theme.text
+                             : name === "git" ? Theme.resultInk
+                             : name === "code" ? Theme.activityInk : Theme.workspaceInk(name)
                     }
                     Label {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         topPadding: row.index > 0 ? Theme.spaceMedium : Theme.spaceSmall
                         bottomPadding: Theme.spaceTiny
+                        Layout.rightMargin: Theme.spaceSmall
                         text: row.modelData.group
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -227,36 +252,66 @@ SheetDialog {
                         color: Theme.secondary
                     }
                 }
-                RowLayout {
+                Control {
+                    id: line
                     objectName: "shortcut:" + row.modelData.sequence
-                    width: parent.width
-                    height: Math.max(Theme.navigationHeight, implicitHeight + Theme.spaceTiny)
-                    spacing: Theme.spaceMedium
-                    Label {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        textFormat: Text.PlainText
-                        text: row.modelData.label
-                        color: Theme.text
-                        wrapMode: Text.Wrap
+                    width: row.width
+                    height: Math.max(Theme.navigationHeight, implicitContentHeight + 2 * verticalPadding)
+                    horizontalPadding: Theme.spaceSmall
+                    verticalPadding: 2
+                    hoverEnabled: true
+                    // A reading aid across the gap, not a clickable command.
+                    background: Rectangle {
+                        objectName: "shortcutTrack"
+                        color: Theme.highContrast ? "transparent" : Theme.hover
+                        radius: Theme.iconFaceRadius
+                        border.width: Theme.highContrast ? 1 : 0
+                        border.color: Theme.toolHoverBorder
+                        opacity: line.hovered && !rows.scrolling ? 1 : 0
+                        Behavior on opacity {
+                            enabled: Theme.motionAllowed && !rows.scrolling
+                            NumberAnimation { duration: 90; easing.type: Easing.OutCubic }
+                        }
                     }
-                    Label {
-                        textFormat: Text.PlainText
-                        text: row.modelData.keys
-                        font.pointSize: Theme.smallPointSize
-                        color: Theme.text
-                        Layout.minimumWidth: Theme.navigationHeight
-                        Layout.maximumWidth: row.width * 0.58
-                        wrapMode: Text.Wrap
-                        horizontalAlignment: Text.AlignHCenter
-                        leftPadding: Theme.spaceSmall
-                        rightPadding: Theme.spaceSmall
-                        padding: 2
-                        background: Rectangle {
-                            radius: Theme.checkRadius
-                            color: Theme.highContrast ? Theme.content : Theme.hover
-                            border.width: Theme.highContrast ? 1 : 0
-                            border.color: Theme.softLine
+                    contentItem: RowLayout {
+                        spacing: Theme.spaceMedium
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            textFormat: Text.PlainText
+                            text: row.modelData.label
+                            color: Theme.text
+                            wrapMode: Text.Wrap
+                        }
+                        // Keep each binding together. Stack alternatives before
+                        // wrapping a chord, e.g. a long localized Shift+Alt+Up.
+                        GridLayout {
+                            id: caps
+                            Layout.fillWidth: false
+                            Layout.fillHeight: false
+                            Layout.maximumWidth: line.availableWidth * 0.58
+                            columns: other.visible && first.implicitWidth + other.implicitWidth
+                                     + slash.implicitWidth + 2 * columnSpacing > Layout.maximumWidth ? 1 : 3
+                            columnSpacing: Theme.spaceTiny
+                            rowSpacing: Theme.spaceTiny
+                            Keycap {
+                                id: first
+                                objectName: "shortcutPrimary"
+                                text: row.modelData.keys[0]
+                            }
+                            Label {
+                                id: slash
+                                visible: other.visible && caps.columns > 1
+                                textFormat: Text.PlainText
+                                text: "/"
+                                color: Theme.secondary
+                            }
+                            Keycap {
+                                id: other
+                                objectName: "shortcutAlternate"
+                                text: row.modelData.keys[1] ?? ""
+                                visible: text.length > 0
+                            }
                         }
                     }
                 }
