@@ -918,5 +918,29 @@ TEST(SBFCallXQualification, SlotZeroIsAValidGuestTarget) {
   check(Code, 2, CallXProofKind::SelectedRoute, {}, {}, 0);
 }
 
+TEST(SBFCallXQualification, SeparateGuardSlicesRevisitTheSameJoinedState) {
+  // The unknown comparison has two equivalent inputs at the join.
+  // Each call needs a separate complete traversal through that join.
+  Text Code{encode(Opcode::CALL_REG, 5),
+            encode(Opcode::JGT64_IMM, 7, 0, 1, 3),
+            encode(Opcode::MOV64_REG, 8, 8),
+            encode(Opcode::MOV64_IMM, 1),
+            encode(Opcode::ST_DW_REG, 10, 1, -48),
+            encode(Opcode::CALL_REG, 3),
+            encode(Opcode::LD_DW_REG, 6, 10, -48),
+            encode(Opcode::JNE64_IMM, 6, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 2, 7, 7),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::LD_DW_REG, 2, 7, 7),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT)};
+  check(Code, 10, CallXProofKind::VectorGuard);
+  check(Code, 12, CallXProofKind::VectorGuard);
+  Code[2] = encode(Opcode::JA, 0, 0, 6);
+  check(Code, 10, CallXProofKind::Unresolved);
+  check(Code, 12, CallXProofKind::Unresolved);
+}
+
 } // namespace
 } // namespace neverd::sbf

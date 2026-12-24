@@ -240,8 +240,10 @@ private:
   Graph &G;
   llvm::DenseMap<size_t, Body> Bodies;
   std::vector<Path> Work;
-  llvm::BumpPtrAllocator Storage;
-  std::unordered_set<llvm::FoldingSetNodeIDRef, ProfileHash> Seen;
+  struct Profiles {
+    llvm::BumpPtrAllocator Storage;
+    std::unordered_set<llvm::FoldingSetNodeIDRef, ProfileHash> Keys;
+  };
   std::shared_ptr<const SymbolicAddressSpace> Heap;
   Plan A{};
   size_t Visits = 0;
@@ -262,14 +264,14 @@ private:
   bool select(const Path &S);
   bool resize(size_t Entry, Value Header, Slots &Evidence);
   bool run();
-  bool seen(Path &S);
+  bool seen(Path &S, Profiles &Visited);
   bool expand(const MedInstruction &I, const Path &S);
   void opaque(Path &S);
   void transfer(Path &S, const MedInstruction &I);
   void branch(Path &S, const MedInstruction &I);
 };
 
-bool Slice::seen(Path &S) {
+bool Slice::seen(Path &S, Profiles &Visited) {
   if (G.Pred[S.PC].size() < 2 && !G.entry(S.PC))
     return false;
   // The loop at the call site may count an arbitrary number of items.
@@ -313,11 +315,11 @@ bool Slice::seen(Path &S) {
   }
   Add(S.M.Registers);
   S.M.Scratch.Values.profile(ID);
-  const auto Ref = ID.Intern(Storage);
+  const auto Ref = ID.Intern(Visited.Storage);
   Bytes += Ref.getSize() * sizeof(unsigned) + sizeof(Ref);
   if (Bytes > kCallXContextRetainedByteBudget)
     Incomplete = true;
-  return !Seen.insert(Ref).second;
+  return !Visited.Keys.insert(Ref).second;
 }
 
 bool Slice::expand(const MedInstruction &I, const Path &S) {
@@ -773,6 +775,9 @@ bool Slice::select(const Path &S) {
 }
 
 bool Slice::run() {
+  // Interned keys belong to one traversal. Discard the keys before their
+  // backing slabs; do not recycle a reset slab across the LLVM ABI.
+  Profiles Visited;
   while (!Work.empty() && !Incomplete) {
     Path S = std::move(Work.back());
     Work.pop_back();
@@ -841,7 +846,7 @@ bool Slice::run() {
                 R[Reg].ValueKind != Kind::StackAddress)
               R[Reg] = {};
       }
-      if (seen(S) || Incomplete)
+      if (seen(S, Visited) || Incomplete)
         break;
       if (A.Mode == Focus::Collection) {
         Steps.emplace_back(S.PC, S.History);
@@ -970,8 +975,6 @@ bool Slice::check(CallXProof &Proof, Focus Mode, unsigned Depth,
   if (!A.build(G, Depth))
     return false;
   Work.clear();
-  Seen.clear();
-  Storage.Reset();
   LoopInputs.clear();
   Joins.clear();
   NullGuards.clear();
