@@ -27,6 +27,11 @@ inline constexpr unsigned kMaxResourceMessages = 1u << 16;
 inline constexpr unsigned kMaxDialogControls = 1u << 12;
 inline constexpr unsigned kMaxMenuItems = 1u << 14;
 inline constexpr unsigned kMaxMenuDepth = 16;
+/// The values of a PARAM.SFO and the entries of a PlayStation package a
+/// report reads, and the largest file decrypted out of a debug package.
+inline constexpr unsigned kMaxSFOValues = 4096;
+inline constexpr unsigned kMaxPackageEntries = 1u << 16;
+inline constexpr uint64_t kMaxPackageFileBytes = uint64_t(1) << 30;
 } // namespace neverd::object::limits
 
 #endif // NEVERD_OBJECT_LIMITS_H

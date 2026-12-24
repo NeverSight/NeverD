@@ -664,6 +664,19 @@ json::Object extractNative(const std::filesystem::path &Path,
     return publishExtracted(*Data, Request.getString("output").value_or(""),
                             Stop);
   }
+  if (isPlayStationPackage(Image)) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a package's entry by its name or its index");
+    std::vector<uint8_t> Copy;
+    Expected<StringRef> Data =
+        extractPlayStationPackageFile(Image, *Member, Copy);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(*Data, Request.getString("output").value_or(""),
+                            Stop);
+  }
   auto Archive = llvm::object::Archive::create((*File)->getMemBufferRef());
   if (!Archive)
     return failure("unsupported_input", toString(Archive.takeError()));

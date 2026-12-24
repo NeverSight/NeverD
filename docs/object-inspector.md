@@ -84,6 +84,19 @@ whose sectors interleave with others and a file recorded in more than one
 record are listed, and their extraction is refused by name. A directory
 reached again, a tree deeper than the path limit or a directory that
 cannot be read is a diagnostic, and the rest of the tree is listed.
+
+A PARAM.SFO lists its values as the Parameters table, each key with its
+text, number or bytes. A PlayStation 3, PSP or PS Vita package
+(`\x7FPKG`) gives its header fields and its metadata packets, its content
+type, flags and title id named; its entry table and files are encrypted.
+A debug package's key stream follows from its header, so its Entries table
+lists them and its files extract by name or index; a retail package's keys
+are the console's, which the inspector does not hold. A PlayStation 4
+package (`\x7FCNT`) gives its header, its Entries table, each entry named
+from its ENTRY_NAMES or by its id and said to be encrypted or stored in the
+clear, and the values of its PARAM.SFO; an entry stored in the clear
+extracts by name or index, and an encrypted one, the PFS image of the
+title's files among them, is refused.
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
@@ -194,6 +207,9 @@ enabled. The executable reports availability for its own build.
 | native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
 | native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
 | native | iso9660 / iso9660,raw-mode1,raw-mode2 | — | container | Yes | Yes | — | — | Files of the primary volume's tree |
+| native | param-sfo / psf | — | metadata | Yes | — | — | — | Typed values of a PlayStation title's PARAM.SFO |
+| native | ps-pkg / ps3,psp-vita | — | container | Yes | Yes | — | — | Header and metadata; a debug package's entries and files, whose key stream needs no key |
+| native | orbis-pkg / ps4 | — | container | Yes | Yes | — | — | Header, entries and PARAM.SFO; entries stored in the clear extracted |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |

@@ -159,6 +159,15 @@ llvm::Error inspectELF64LE(llvm::StringRef, Report &);
 llvm::Error inspectMachO(const llvm::object::MachOObjectFile &, Report &);
 llvm::Error inspectUniversal(const llvm::object::MachOUniversalBinary &,
                              const llvm::json::Object &Request, Report &);
+/// A PARAM.SFO, a PlayStation 3, PSP or PS Vita package ("\x7FPKG") or a
+/// PlayStation 4 package ("\x7FCNT"), by its magic; its report; and the
+/// bytes of one of a package's entries, in \p Copy when decrypted.
+bool isPlayStationPackage(llvm::StringRef File);
+llvm::Error inspectPlayStationPackage(llvm::StringRef File, Report &);
+llvm::Expected<llvm::StringRef>
+extractPlayStationPackageFile(llvm::StringRef File,
+                              const llvm::json::Value &Member,
+                              std::vector<uint8_t> &Copy);
 /// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
 llvm::Error inspectISO9660(llvm::StringRef File, Report &);
 llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);

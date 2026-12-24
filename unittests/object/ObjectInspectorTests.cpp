@@ -24,9 +24,11 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/SHA1.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -1245,6 +1247,236 @@ TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
                                                 {"member", "/media"},
                                                 {"output", path("dir.out")}})),
             "invalid_selection");
+}
+
+// Bytes of the PlayStation formats, little-endian for PARAM.SFO and
+// big-endian for packages.
+struct PSBytes {
+  std::string S;
+  PSBytes &le16(uint16_t V) {
+    S.push_back(char(V));
+    S.push_back(char(V >> 8));
+    return *this;
+  }
+  PSBytes &le32(uint32_t V) {
+    return le16(uint16_t(V)).le16(uint16_t(V >> 16));
+  }
+  PSBytes &be16(uint16_t V) {
+    S.push_back(char(V >> 8));
+    S.push_back(char(V));
+    return *this;
+  }
+  PSBytes &be32(uint32_t V) {
+    return be16(uint16_t(V >> 16)).be16(uint16_t(V));
+  }
+  PSBytes &be64(uint64_t V) {
+    return be32(uint32_t(V >> 32)).be32(uint32_t(V));
+  }
+  PSBytes &raw(StringRef T) {
+    S.append(T.begin(), T.end());
+    return *this;
+  }
+  PSBytes &padTo(size_t Size) {
+    S.resize(Size, '\0');
+    return *this;
+  }
+};
+
+// A PARAM.SFO of text, a number and bytes of the special form.
+std::string paramSFO() {
+  struct Value {
+    StringRef Key;
+    uint16_t Format;
+    std::string Data;
+    uint32_t Room;
+  };
+  const std::vector<Value> Values{
+      {"ACCOUNT_ID", 0x0004, std::string("\1\2\3\4\5\6\7\x8", 8), 8},
+      {"APP_VER", 0x0204, std::string("01.00\0", 6), 8},
+      {"ATTRIBUTE", 0x0404, std::string("\x20\0\0\0", 4), 4},
+      {"TITLE", 0x0204, std::string("Probe Title\0", 12), 128}};
+  PSBytes Index, Keys, Data;
+  for (const Value &V : Values) {
+    Index.le16(uint16_t(Keys.S.size())).le16(V.Format);
+    Index.le32(uint32_t(V.Data.size())).le32(V.Room);
+    Index.le32(uint32_t(Data.S.size()));
+    Keys.raw(V.Key).raw(StringRef("\0", 1));
+    Data.raw(V.Data).padTo(Data.S.size() + V.Room - V.Data.size());
+  }
+  Keys.padTo((Keys.S.size() + 3) & ~size_t(3));
+  const uint32_t KeyTable = 0x14 + uint32_t(Index.S.size());
+  PSBytes File;
+  File.raw(StringRef("\0PSF", 4)).le32(0x101).le32(KeyTable);
+  File.le32(KeyTable + uint32_t(Keys.S.size())).le32(uint32_t(Values.size()));
+  return File.S + Index.S + Keys.S + Data.S;
+}
+
+// A PlayStation 3 package of a directory and a file; a debug package's data
+// area is encrypted with the key stream its QA digest gives.
+std::string ps3Package(bool Debug) {
+  PSBytes Meta;
+  Meta.be32(1).be32(4).be32(3);
+  Meta.be32(2).be32(4).be32(5);
+  Meta.be32(3).be32(4).be32(0x0E);
+  Meta.be32(6).be32(12).raw(StringRef("NPXX00001\0\0\0", 12));
+  const uint64_t DataOffset = 0x100;
+  PSBytes Data;
+  Data.be32(0x40).be32(6).be64(0).be64(0).be32(4).be32(0);
+  Data.be32(0x50).be32(16).be64(0x80).be64(40).be32(3).be32(0);
+  Data.raw("USRDIR").padTo(0x50).raw("USRDIR/EBOOT.BIN").padTo(0x80);
+  for (unsigned K = 0; K < 40; ++K)
+    Data.S.push_back(char(0x30 + K));
+  PSBytes Header;
+  Header.raw(StringRef("\x7FPKG", 4)).be16(Debug ? 0x0000 : 0x8000).be16(1);
+  Header.be32(0xC0).be32(4).be32(uint32_t(Meta.S.size())).be32(2);
+  Header.be64(DataOffset + Data.S.size()).be64(DataOffset);
+  Header.be64(Data.S.size());
+  Header.raw("UP0001-NPXX00001_00-0000000000000001").padTo(0x60);
+  for (unsigned K = 0; K < 16; ++K)
+    Header.S.push_back(char(0xA0 + K));
+  Header.padTo(0xC0).raw(Meta.S).padTo(DataOffset);
+  if (Debug)
+    for (size_t Block = 0; Block * 16 < Data.S.size(); ++Block) {
+      std::array<uint8_t, 64> Input{};
+      std::copy_n(Header.S.data() + 0x60, 8, Input.data());
+      std::copy_n(Header.S.data() + 0x60, 8, Input.data() + 8);
+      std::copy_n(Header.S.data() + 0x68, 8, Input.data() + 16);
+      std::copy_n(Header.S.data() + 0x68, 8, Input.data() + 24);
+      support::endian::write64be(Input.data() + 56, Block);
+      const auto Stream = SHA1::hash(Input);
+      for (size_t B = 0; B < 16 && Block * 16 + B < Data.S.size(); ++B)
+        Data.S[Block * 16 + B] ^= char(Stream[B]);
+    }
+  return Header.S + Data.S;
+}
+
+// A PlayStation 4 package whose ENTRY_NAMES, PARAM.SFO and digests are
+// stored in the clear, and whose icon is encrypted.
+std::string ps4Package() {
+  const std::string SFO = paramSFO();
+  const std::string Names("\0param.sfo\0icon0.png\0", 21);
+  PSBytes Table;
+  Table.be32(0x200).be32(0).be32(0).be32(0).be32(0x600).be32(21).be64(0);
+  Table.be32(0x1000).be32(1).be32(0).be32(0).be32(0x700);
+  Table.be32(uint32_t(SFO.size())).be64(0);
+  Table.be32(0x1200).be32(11).be32(0x80000000u).be32(0x3000).be32(0x900);
+  Table.be32(16).be64(0);
+  Table.be32(0x1).be32(0).be32(0).be32(0).be32(0x920).be32(32).be64(0);
+  PSBytes File;
+  File.raw(StringRef("\x7F"
+                     "CNT",
+                     4))
+      .be32(0x80000000u)
+      .be32(0)
+      .be32(0);
+  File.be32(4).be16(0).be16(4).be32(0x500).be32(0);
+  File.padTo(0x40).raw("EP0001-CUSA00001_00-0000000000000001").padTo(0x70);
+  File.be32(0xF).be32(0x1A).padTo(0x500).raw(Table.S).padTo(0x600);
+  File.raw(Names).padTo(0x700).raw(SFO).padTo(0x900);
+  for (unsigned K = 0; K < 48; ++K)
+    File.S.push_back(char(0x60 + K));
+  return File.S;
+}
+
+TEST_F(ObjectInspector, PlayStationParametersAndPackagesGiveTheirFields) {
+  write("PARAM.SFO", paramSFO());
+  write("debug.pkg", ps3Package(true));
+  write("retail.pkg", ps3Package(false));
+  write("title.pkg", ps4Package());
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table,
+                        std::vector<std::string> *Codes = nullptr,
+                        json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    if (Codes)
+      if (const auto *Found = Report.getArray("diagnostics"))
+        for (const auto &D : *Found)
+          Codes->push_back(
+              D.getAsObject()->getString("code").value_or("").str());
+    return Out;
+  };
+  const std::vector<Row> Params{
+      {"ACCOUNT_ID", "0102030405060708", "bytes, 8 of 8 bytes"},
+      {"APP_VER", "01.00", "UTF-8 text, 6 of 8 bytes"},
+      {"ATTRIBUTE", "32", "32-bit number, 4 of 4 bytes"},
+      {"TITLE", "Probe Title", "UTF-8 text, 12 of 128 bytes"}};
+  json::Object Summary;
+  EXPECT_EQ(Rows("PARAM.SFO", "params", nullptr, &Summary), Params);
+  EXPECT_EQ(Summary.getString("format"), "param-sfo");
+  // A PlayStation 3 package's metadata, and a debug package's entries.
+  const std::vector<Row> Metadata{
+      {"DRM type", "0x3", "Metadata packet 0x1"},
+      {"content type", "0x5", "game"},
+      {"package flags", "0xe", "EBOOT, license required, HDD or memory card"},
+      {"title id", "NPXX00001", "Metadata packet 0x6"}};
+  EXPECT_EQ(Rows("debug.pkg", "metadata", nullptr, &Summary), Metadata);
+  EXPECT_EQ(Summary.getString("format"), "ps-pkg");
+  EXPECT_EQ(Summary.getString("build"), "debug");
+  EXPECT_EQ(Summary.getString("content_id"),
+            "UP0001-NPXX00001_00-0000000000000001");
+  EXPECT_EQ(Rows("debug.pkg", "entries"),
+            (std::vector<Row>{{"USRDIR", "", "directory, type 0x4"},
+                              {"USRDIR/EBOOT.BIN", "0x28", "file, type 0x3"}}));
+  std::string Eboot;
+  for (unsigned K = 0; K < 40; ++K)
+    Eboot.push_back(char(0x30 + K));
+  unsigned Out = 0;
+  for (json::Value Member : {json::Value("USRDIR/EBOOT.BIN"), json::Value(1)}) {
+    const std::string Output = path(("eboot.out" + Twine(Out++)).str());
+    const auto Done = query("debug.pkg", json::Object{{"action", "extract"},
+                                                      {"member", Member},
+                                                      {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(), Eboot);
+  }
+  std::vector<std::string> Codes;
+  EXPECT_EQ(Rows("retail.pkg", "metadata"), Metadata);
+  EXPECT_TRUE(Rows("retail.pkg", "entries", &Codes).empty());
+  EXPECT_EQ(Codes, (std::vector<std::string>{"pkg.entries_encrypted"}));
+  EXPECT_EQ(code(query("retail.pkg", json::Object{{"action", "extract"},
+                                                  {"member", 1},
+                                                  {"output", path("r.out")}})),
+            "invalid_selection");
+  // A PlayStation 4 package's entries and the PARAM.SFO it holds.
+  EXPECT_EQ(
+      Rows("title.pkg", "entries", nullptr, &Summary),
+      (std::vector<Row>{
+          {"ENTRY_NAMES", "0x15", "Entry 0x200, stored in the clear"},
+          {"param.sfo", "0x" + utohexstr(paramSFO().size(), /*LowerCase=*/true),
+           "Entry 0x1000, stored in the clear"},
+          {"icon0.png", "0x10", "Entry 0x1200, encrypted with key 3"},
+          {"DIGESTS", "0x20", "Entry 0x1, stored in the clear"}}));
+  EXPECT_EQ(Summary.getString("format"), "orbis-pkg");
+  EXPECT_EQ(Summary.getString("content_id"),
+            "EP0001-CUSA00001_00-0000000000000001");
+  EXPECT_EQ(Rows("title.pkg", "params"), Params);
+  const auto Done =
+      query("title.pkg", json::Object{{"action", "extract"},
+                                      {"member", "PARAM.SFO"},
+                                      {"output", path("param.out")}});
+  ASSERT_EQ(Done.getString("status"), "ok");
+  auto Written = MemoryBuffer::getFile(path("param.out"));
+  ASSERT_TRUE(Written);
+  EXPECT_EQ((*Written)->getBuffer(), paramSFO());
+  EXPECT_EQ(code(query("title.pkg", json::Object{{"action", "extract"},
+                                                 {"member", "icon0.png"},
+                                                 {"output", path("i.out")}})),
+            "invalid_selection");
+  EXPECT_FALSE(sys::fs::exists(path("i.out")));
 }
 
 } // namespace

@@ -3218,16 +3218,29 @@
       "owner": "object",
       "targets": [
         "Local artifacts and profiles listed in the Object Inspector release matrix",
-        "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables"
+        "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables",
+        "PlayStation metadata and packages: a PARAM.SFO's typed values; a PlayStation 3, PSP or PS Vita package's header and metadata, and a debug package's entries and files, decrypted with the key stream its header gives; a PlayStation 4 package's header, entries and PARAM.SFO, and its entries stored in the clear extracted"
       ],
       "docs": [
         "docs/object-inspector.md"
       ],
       "limitations": [
         "Each profile lists inspection, extraction, preview and write support separately. Raw inputs require an explicit map.",
-        "A plan binds to the input hash and selected profile. Exports require a new destination and leave the original unchanged."
+        "A plan binds to the input hash and selected profile. Exports require a new destination and leave the original unchanged.",
+        "A retail PlayStation 3 package's entries and files, and a PlayStation 4 package's encrypted entries and PFS image, are encrypted under the console's keys, which the inspector does not hold: it says so and decrypts nothing."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.PlayStationParametersAndPackagesGiveTheirFields",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDObjectInspectorTests",
@@ -3266,6 +3279,17 @@
           "target": "NeverDObjectInspectorTests",
           "source": "unittests/object/ObjectInspectorTests.cpp",
           "filter": "ObjectInspector.APEsResourcesGiveTheirText",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.APEsDialogsAndMenusReadInEitherForm",
           "platforms": [
             "darwin",
             "linux",

@@ -936,6 +936,14 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
       return failure("malformed", toString(std::move(Issue)));
     return Out.finish();
   }
+  if (isPlayStationPackage(File)) {
+    if (Request.get("member"))
+      return failure("invalid_selection",
+                     "Extract a package's entry to inspect it on its own");
+    if (auto Issue = inspectPlayStationPackage(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   if (esp::isAppImage(arrayRefFromStringRef(File)))
     return failure("unsupported_input",
                    "An ESP app image: neverd decompile loads its segments; "

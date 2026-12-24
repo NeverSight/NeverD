@@ -92,6 +92,17 @@ NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "container",
 NEVERD_OBJECT_PROFILE("native", "iso9660", "iso9660,raw-mode1,raw-mode2", "",
                       "container", true, true, false, false,
                       "Files of the primary volume's tree")
+NEVERD_OBJECT_PROFILE("native", "param-sfo", "psf", "", "metadata", true,
+                      false, false, false,
+                      "Typed values of a PlayStation title's PARAM.SFO")
+NEVERD_OBJECT_PROFILE("native", "ps-pkg", "ps3,psp-vita", "", "container",
+                      true, true, false, false,
+                      "Header and metadata; a debug package's entries and "
+                      "files, whose key stream needs no key")
+NEVERD_OBJECT_PROFILE("native", "orbis-pkg", "ps4", "", "container", true,
+                      true, false, false,
+                      "Header, entries and PARAM.SFO; entries stored in the "
+                      "clear extracted")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")
