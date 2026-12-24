@@ -474,9 +474,12 @@ void HarnessLoop::configureReadTrial() {
         LocalRead->trackDiscourse();
         if (policy["readSemantic"] == true) {
           Reader = ReadReader::Corroborate;
-          if (policy["readCandidate"] == true)
-            Reader = policy["readLocator"] == true ? ReadReader::Locate
-                                                   : ReadReader::Quote;
+          if (policy["readCandidate"] == true) {
+            Reader = ReadReader::Quote;
+            if (policy["readLocator"] == true)
+              Reader = policy["readChoice"] == true ? ReadReader::Choose
+                                                    : ReadReader::Locate;
+          }
         }
       }
     }
@@ -492,8 +495,8 @@ bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
       qEnvironmentVariableIntValue("NEVERD_HARNESS_LOCAL_EFFORT_ONLY") ||
       Prompt.size() + turn.Text.size() > model_limits::kEffortJudgeCharacters)
     return false;
-  // Candidate extraction is deliberately blind to local nominations.
-  // Only the earlier corroboration study requires one before the POST.
+  // Build any required proof before reserving a request. Only the choice
+  // study exposes eligible addresses; no reader sees the local verdict.
   auto parts = ReadCheck::statements(turn.Text);
   ReadCheck::Witness witness;
   if (Reader != ReadReader::Corroborate)
@@ -504,8 +507,19 @@ bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
       return false;
   }
 
+  ReadCheck::Choices menu;
+  if (Reader == ReadReader::Choose) {
+    menu = LocalRead->choices(witness.Clauses);
+    if (!audit({{"kind", "read_choice_set"},
+                {"count", menu.Entries.size()},
+                {"reason", menu.Reason}}))
+      return true;
+    if (menu.Entries.isEmpty())
+      return false;
+  }
+
   // Stateless reading, using the same authorized route. No answer key,
-  // tool definitions, raw file contents, conversation or local nomination.
+  // tool definitions, raw file contents or conversation.
   auto reader = Profile;
   reader.useReviewEffort();
   reader.OutputTokens = std::min(reader.chatOutputLimit(),
@@ -514,7 +528,7 @@ bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
       std::min(reader.TimeoutSeconds, model_limits::kEffortJudgeSeconds);
   QString instruction;
   QJsonObject data{{"question", Prompt}};
-  if (Reader == ReadReader::Locate) {
+  if (Reader == ReadReader::Locate || Reader == ReadReader::Choose) {
     // Stable, one-based references into the entire original draft. The
     // model cannot propose a replacement value or choose the file row.
     QJsonArray fragments;
@@ -529,6 +543,24 @@ bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
     if (!source.isEmpty()) {
       data["sourceField"] = source;
       data["targetField"] = target;
+    }
+    if (Reader == ReadReader::Choose) {
+      QJsonArray choices;
+      for (const auto &entry : std::as_const(menu.Entries)) {
+        QJsonArray refs{entry.Id};
+        if (!source.isEmpty())
+          refs.append(entry.Source);
+        refs.append(entry.Target);
+        choices.append(refs);
+      }
+      data["choices"] = choices;
+      instruction += QStringLiteral(
+          "Choices are [choiceID,fragment] or [choiceID,sourceFragment,"
+          "targetFragment] for a field relation. Return only the listed "
+          "choiceID endorsed as the final answer. Even for a single choice, "
+          "reply ? if not endorsed, conditional, quoted, an example or "
+          "intermediate work.");
+    } else if (!source.isEmpty()) {
       instruction += QStringLiteral(
           "Return only [sourceID,targetID] as two JSON integers. Locate the "
           "sourceField key then the targetField value by role, not mention "
@@ -573,7 +605,8 @@ bool HarnessLoop::startReadJudge(ModelTurn &turn, const char *initialForm) {
               {"initialForm", initialForm},
               {"estimatedInput", RequestEstimate}}))
     return true;
-  ReadingDraft.emplace(ReadJudgment{std::move(turn), std::move(witness)});
+  ReadingDraft.emplace(
+      ReadJudgment{std::move(turn), std::move(witness), std::move(menu)});
   RequestSent = true;
   ++Budget->Steps;
   Client.startRequest(reader, Key, body);
@@ -599,7 +632,13 @@ bool HarnessLoop::finishReadJudge(ModelTurn &turn,
   comparison = {Verdict::Unknown, "invalid", proof.Clauses.size()};
   if (valid) {
     const auto label = turn.Text.trimmed();
-    if (Reader == ReadReader::Locate)
+    if (Reader == ReadReader::Choose) {
+      const auto &menu = ReadingDraft->Menu;
+      comparison.Form = label == "?" ? "declined" : "malformed";
+      if (std::any_of(menu.Entries.cbegin(), menu.Entries.cend(),
+                      [&](const auto &entry) { return entry.Id == label; }))
+        comparison = {menu.Status, "verified", proof.Clauses.size()};
+    } else if (Reader == ReadReader::Locate)
       comparison = LocalRead->verifyLocation(std::move(proof.Clauses), label);
     else if (Reader == ReadReader::Quote)
       comparison = LocalRead->verifyCandidate(std::move(proof.Clauses), label);

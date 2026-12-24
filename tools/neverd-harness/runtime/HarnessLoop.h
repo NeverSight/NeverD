@@ -354,11 +354,12 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
-  enum class ReadReader { Off, Corroborate, Quote, Locate };
+  enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;
   struct ReadJudgment {
     ModelTurn Draft;
     ReadCheck::Witness Witness;
+    ReadCheck::Choices Menu;
   };
   std::optional<ReadJudgment> ReadingDraft;
   QStringList ReadSources;
