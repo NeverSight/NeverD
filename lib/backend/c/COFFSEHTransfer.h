@@ -19,10 +19,17 @@
 #include "neverd/backend/llvm/X86/X86RegistrationSEHJump.h"
 #include "neverd/loader/BinaryImage.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <string>
 
 namespace neverd::c_stub {
@@ -129,71 +136,124 @@ __attribute__((noinline)) static uint32_t __neverd_seh_load32(volatile uint32_t 
 #endif
 )c";
 
+/// \p Variable of a try, which its `__finally` uses.  Clang gives a `__finally`
+/// nested in another the frame of the function, and looks there even for what
+/// the outer one declares.  The function's own try statement therefore declares
+/// what the nested ones use, and \p Number tells those apart; zero names the
+/// variable that a try's own statement declares.
+inline std::string finallyVariable(llvm::StringRef Variable, unsigned Number) {
+  return Number ? (Variable + "_" + llvm::Twine(Number)).str() : Variable.str();
+}
+
+/// The ways one `__finally` clause leaves for its parent.
+struct SEHTransfer {
+  /// How many places its jumps go to, each known by a number from 1 on.
+  size_t Exits = 1;
+  /// See finallyVariable.
+  unsigned Number = 0;
+
+  /// The most ways the number that tells them apart holds.
+  static constexpr size_t MaxExits = std::numeric_limits<uint8_t>::max();
+
+  std::string state() const {
+    return finallyVariable("__neverd_seh_state", Number);
+  }
+  std::string resume() const {
+    return finallyVariable("__neverd_seh_resume", Number);
+  }
+};
+
+/// The declaration of the place \p Transfer keeps the parent's context in.
+inline std::string sehTransferState(Arch Target, const SEHTransfer &Transfer) {
+  // The Win32 CRT saves sixteen words including the registration chain.
+  if (Target == Arch::X86)
+    return "int " + Transfer.state() + "[16];\n";
+  // Windows SDK winnt.h: CONTEXT on x64, ARM64 and ARM32.
+  const unsigned Size = Target == Arch::AArch64 ? 912
+                        : Target == Arch::ARM   ? 416
+                                                : 1232;
+  return "__declspec(align(16)) unsigned char " + Transfer.state() + "[" +
+         std::to_string(Size) + "];\n";
+}
+
+/// Whether \p Transfer keeps the number of the way it leaves by. The Win32
+/// CRT's own result tells one way from the first run.
+inline bool sehTransferCounts(Arch Target, const SEHTransfer &Transfer) {
+  return Target != Arch::X86 || Transfer.Exits != 1;
+}
+
+/// The statements of a clause that put its parent back before the try, from
+/// where it leaves by way \p Way.
+inline std::string
+sehTransferStatements(Arch Target, const SEHTransfer &Transfer, size_t Way) {
+  assert(Way && Way <= Transfer.Exits && "no such way out");
+  std::string Text;
+  if (sehTransferCounts(Target, Transfer))
+    Text = Transfer.resume() + " = " + std::to_string(Way) + ";\n";
+  return Text + "__neverd_seh_restore(" + Transfer.state() +
+         (Target == Arch::X86 ? ", 1);\n" : ", (void *)0);\n");
+}
+
 /// State belongs to the active invocation of this try. A recursive entry or
 /// another cleanup nested inside it needs its own saved context. Keep restore
 /// opaque to Clang: marking it noreturn can remove the enclosing filter that
-/// the Windows dispatcher must find before it invokes this cleanup.
+/// the Windows dispatcher must find before it invokes this cleanup. \p Exits
+/// holds the statement that leaves by each way.
 inline void beginSEHTransfer(llvm::raw_ostream &OS, Arch Target,
-                             llvm::StringRef Label, int Indent) {
-  writeCIndentedSnippet(OS, ClangWinEH, Indent);
-  writeCIndentedSnippet(OS, "{\n", Indent);
-  if (Target == Arch::X86) {
-    // The Win32 CRT saves sixteen words including the registration chain.
-    // A count of zero captures the current level without an unwind callback.
-    writeCIndentedSnippet(
-        OS,
-        "extern __attribute__((returns_twice)) int __cdecl "
-        "__neverd_seh_save(int *, int, ...) __asm__(\"__setjmp3\");\n"
-        "extern void __cdecl __neverd_seh_restore(void *, int) "
-        "__asm__(\"_longjmp\");\n"
-        "int __neverd_seh_state[16];\n"
-        "if (__neverd_seh_save(__neverd_seh_state, 0)) ",
-        Indent + 1);
+                             const SEHTransfer &Transfer,
+                             llvm::ArrayRef<std::string> Exits, int Indent) {
+  assert(!Exits.empty() && Exits.size() == Transfer.Exits &&
+         Exits.size() <= SEHTransfer::MaxExits && "one statement for each way");
+  const std::string State = Transfer.state(), Resume = Transfer.resume();
+  const bool Numbered = Exits.size() != 1;
+  std::string Text =
+      Target == Arch::X86
+          ? "extern __attribute__((returns_twice)) int __cdecl "
+            "__neverd_seh_save(int *, int, ...) __asm__(\"__setjmp3\");\n"
+            "extern void __cdecl __neverd_seh_restore(void *, int) "
+            "__asm__(\"_longjmp\");\n"
+          : "extern __attribute__((returns_twice)) void "
+            "__neverd_seh_save(void *) "
+            "__asm__(\"RtlCaptureContext\");\n"
+            "extern void __neverd_seh_restore(void *, void *) "
+            "__asm__(\"RtlRestoreContext\");\n";
+  if (!Transfer.Number)
+    Text += sehTransferState(Target, Transfer);
+  if (sehTransferCounts(Target, Transfer))
+    Text +=
+        (Transfer.Number ? "" : "volatile unsigned char ") + Resume + " = 0;\n";
+  // A count of zero captures the current level without an unwind callback.
+  const std::string Save =
+      "__neverd_seh_save(" + State + (Target == Arch::X86 ? ", 0)" : ")");
+  if (Numbered) {
+    Text += Save + ";\n";
+    for (const auto &[Way, Exit] : llvm::enumerate(Exits))
+      Text += "if (" + Resume + " == " + std::to_string(Way + 1) + ") " + Exit +
+              "\n";
+  } else if (Target == Arch::X86) {
+    Text += "if (" + Save + ") " + Exits.front() + "\n";
   } else {
-    // The table-driven ABIs have no registration chain. Restore the saved
-    // context directly. A second unwind here could run the outer finally twice.
-    // Windows CONTEXT includes floating point and debug state.
-    const unsigned Size = Target == Arch::ARM       ? 416
-                          : Target == Arch::AArch64 ? 912
-                                                    : 1232;
-    writeCIndentedSnippet(
-        OS,
-        "extern __attribute__((returns_twice)) void "
-        "__neverd_seh_save(void *) __asm__(\"RtlCaptureContext\");\n"
-        "extern void __neverd_seh_restore(void *, void *) "
-        "__asm__(\"RtlRestoreContext\");\n"
-        "__declspec(align(16)) unsigned char __neverd_seh_state[" +
-            std::to_string(Size) +
-            "];\n"
-            "volatile unsigned char __neverd_seh_resume = 0;\n"
-            "__neverd_seh_save(__neverd_seh_state);\n",
-        Indent + 1);
     // Thumb's CBZ has a short forward range. Testing the exact resume
     // value keeps Clang from selecting an out-of-range CBZ across a large
     // group of outlined cleanups.
-    writeCIndentedSnippet(OS,
-                          Target == Arch::ARM ? "if (__neverd_seh_resume == 1) "
-                                              : "if (__neverd_seh_resume) ",
-                          Indent + 1);
+    Text += Save + ";\nif (" + Resume +
+            (Target == Arch::ARM ? " == 1) " : ") ") + Exits.front() + "\n";
   }
-  if (Label.empty())
-    OS << "return;\n";
-  else
-    OS << "goto " << Label << ";\n";
+  writeCIndentedSnippet(OS, ClangWinEH, Indent);
+  writeCIndentedSnippet(OS, "{\n", Indent);
+  writeCIndentedSnippet(OS, Text, Indent + 1);
   writeCIndentedSnippet(OS, "#endif\n", Indent);
 }
 
+/// Leaves the clause for \p Label in its parent, or by a return where that is
+/// empty: way \p Way of \p Transfer.
 inline void resumeSEHParent(llvm::raw_ostream &OS, Arch Target,
+                            const SEHTransfer &Transfer, size_t Way,
                             llvm::StringRef Label, int Indent,
                             llvm::StringRef Note = {}) {
   OS << ClangWinEH;
-  writeCIndentedSnippet(
-      OS,
-      Target == Arch::X86
-          ? "__neverd_seh_restore(__neverd_seh_state, 1);\n"
-          : "__neverd_seh_resume = 1;\n"
-            "__neverd_seh_restore(__neverd_seh_state, (void *)0);\n",
-      Indent);
+  writeCIndentedSnippet(OS, sehTransferStatements(Target, Transfer, Way),
+                        Indent);
   writeCIndentedSnippet(OS, Label.empty() ? "#else\nreturn" : "#else\ngoto ",
                         Indent);
   OS << Label << ";";

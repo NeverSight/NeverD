@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../MIPS/LLVMRecordABI.h"
+#include "../eh/SEHHandlerResume.h"
 
 #include "neverd/ArchSupport.h"
 #include "neverd/Common.h"
@@ -32,6 +33,7 @@
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/PEImportShadow.h"
 #include "neverd/backend/llvm/SafetyCallsiteMetadata.h"
+#include "neverd/backend/llvm/WindowsEHMetadata.h"
 #include "neverd/backend/llvm/X86/X86X87ImportCall.h"
 #include "neverd/debug/DebugContext.h"
 #include "neverd/ir/SourceCallABI.h"
@@ -40,6 +42,7 @@
 #include "neverd/ir/low/X86/X87ImportCall.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
@@ -639,6 +642,23 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return;
   }
 
+  // The function whose scope this handler ends goes on where its local unwind
+  // says, which the C that calls the handler learns from its result.
+  if (CurFunc->hasFnAttribute(windows_eh_md::HandlerResumesParent)) {
+    const auto Block =
+        llvm::find_if(CurMedFunc->Blocks, [&](const MedBlock &Candidate) {
+          return Candidate.Id == BlockId;
+        });
+    if (const auto Resume = med_llvm_eh::sehHandlerResume(
+            *Img, *CurMedFunc, *Block, static_cast<size_t>(OpIdx))) {
+      auto *Return = med_llvm_eh::returnHandlerResume(Builder, *Resume);
+      if (SourceMap && Op.OriginSeq >= 0)
+        SourceMap->Observations.push_back(
+            {CurMedFunc->Entry, {Op.Addr, Op.OriginSeq}, Return});
+      return;
+    }
+  }
+
   const MedCallInfo *CI =
       CurMedFunc ? CurMedFunc->findCall(BlockId, OpIdx) : nullptr;
   if (Op.IntegerCallSignature &&
@@ -784,7 +804,7 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         (Arg.Provenance != ConstantAddressProvenance::Address &&
          Arg.Provenance != ConstantAddressProvenance::CodeAddress))
       return nullptr;
-    if (!isLowSEHLocalUnwindImport(*Img, CallAddr))
+    if (!isLowSEHLocalUnwindCallee(*Img, CallAddr))
       return nullptr;
     const va_t Target = Arg.ConstVal;
     const auto *Owner = Img->ExceptionMetadata.findFunction(Target);
@@ -816,13 +836,39 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
     return Builder.CreatePtrToInt(Interior, sizeToType(Arg.Size), "unwind.ip");
   };
 
+  // longjmp unwinds to the frame setjmp keeps, which is the one the emitted
+  // function runs in, not the original's.
+  auto EstablisherFrame = [&](const MedVar &Arg) -> llvm::Value * {
+    if (!Img || !CurMedFunc ||
+        !passesEstablisherFrame(*Img, *CurMedFunc, Op, Arg))
+      return nullptr;
+    auto *Frame =
+        TargetArch == Arch::X64
+            ? Builder.CreateIntrinsic(
+                  llvm::Intrinsic::frameaddress,
+                  {llvm::PointerType::getUnqual(*Ctx)},
+                  {llvm::ConstantInt::get(llvm::Type::getInt32Ty(*Ctx), 0)})
+            : Builder.CreateIntrinsic(llvm::Intrinsic::sponentry,
+                                      {llvm::PointerType::getUnqual(*Ctx)}, {});
+    return Builder.CreatePtrToInt(Frame, sizeToType(Arg.Size), "establisher");
+  };
+
   std::vector<llvm::Value *> Args;
+  // The arguments that name code or a frame of the emitted unit already.
+  std::set<size_t> NamedArgs;
   if (CI) {
     for (auto &Arg : CI->Args) {
-      llvm::Value *Value = Args.size() == 1 ? SourceUnwindIP(Arg) : nullptr;
+      llvm::Value *Value = nullptr;
+      if (Args.size() == kSetjmpFrameArgument) {
+        Value = SourceUnwindIP(Arg);
+        if (!Value)
+          Value = EstablisherFrame(Arg);
+      }
       if (!Value)
         Value =
             tryResolveCodeAddressValue(Arg, /*RequireCodeRole=*/false, Builder);
+      if (Value)
+        NamedArgs.insert(Args.size());
       Args.push_back(Value ? Value : getVar(Arg, Builder));
     }
   }
@@ -2285,6 +2331,21 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         auto *Pointer = tryResolvePointerArg(CI->Args[ArgumentIndices[AI]],
                                              /*FailClosed=*/true, Builder);
         AV = Pointer ? Pointer : Builder.CreateIntToPtr(AV, PtrTy);
+      } else if (const int SourceIndex = ArgumentIndices[AI];
+                 CalleeTy->isVarArg() && CI && SourceIndex >= 0 &&
+                 static_cast<size_t>(SourceIndex) < CI->Args.size() &&
+                 !NamedArgs.count(static_cast<size_t>(SourceIndex)) &&
+                 AV->getType()->isIntegerTy(
+                     getTargetRegInfo(TargetArch).PointerSize * 8) &&
+                 summarizeConstantProvenance(CI->Args[SourceIndex])
+                     .hasExplicitProvenance()) {
+        // An address of data the code forms for an ellipsis names the rebuilt
+        // data, as one it forms for an integer parameter does above. Only the
+        // code that forms it tells it from a number here: no parameter type
+        // does.
+        if (auto *Pointer = tryResolvePointerArg(CI->Args[SourceIndex],
+                                                 /*FailClosed=*/false, Builder))
+          AV = Builder.CreatePtrToInt(Pointer, AV->getType());
       } else if (CalleeTy->isVarArg() &&
                  ExactInput(ArgumentIndices[AI], Op.ExactFloatInputs) &&
                  AV->getType()->isIntegerTy(64)) {
@@ -2589,6 +2650,13 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       else if (const Import *Imp = Img ? Img->findImportAt(Slot) : nullptr;
                Imp && Imp->IATAddr == Img->hybridImportSlot(Slot))
         Routine = Imp->Name;
+      // Whole-module lifting can replace an immutable import load with
+      // its external symbol. The slot, not the spelling of that symbol,
+      // identifies the routine's contract in the original image.
+      if (KnownTarget && KnownTarget->isDeclaration() && !Routine.empty() &&
+          llvm_name::fromObjectSymbol(Routine, TargetFormat) ==
+              KnownTarget->getName())
+        setLLVMImportSlot(*Emitted, *KnownTarget, Slot);
     }
     if (Routine.empty() && KnownTarget) {
       if (Callee && Callee->isDeclaration())

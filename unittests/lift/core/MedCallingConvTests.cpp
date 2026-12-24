@@ -2591,6 +2591,112 @@ TEST(MedABIPass, PairAlignedWideStackStoreKeepsItsLanes) {
     }
 }
 
+TEST(MedABIPass, DirectStackWordsUseTheirLastWriterPerByte) {
+  enum class Tail { None, Whole, SecondHalf };
+  const auto Check = [](Arch A, Tail Write) {
+    SCOPED_TRACE(static_cast<unsigned>(A));
+    SCOPED_TRACE(static_cast<unsigned>(Write));
+    const auto &TRI = getTargetRegInfo(A);
+    const auto Format = A == Arch::X64       ? BinaryFormat::COFF
+                        : A == Arch::AArch64 ? BinaryFormat::MachO
+                                             : BinaryFormat::ELF;
+    const auto Layout = TRI.integerArgumentLayout(Format);
+    ASSERT_EQ(Layout.SlotBytes, 8u);
+    const int Count = static_cast<int>(Layout.Registers.size());
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.Blocks.resize(1);
+    auto &B = F.Blocks[0];
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const MedVar SP = reg(200, 1, TRI.PointerSize, TRI.StackPointer, A);
+    B.Ops.push_back(unary(NdOp::COPY, SP, SP));
+    int NextId = 201;
+    const auto Store = [&](unsigned Offset, uint64_t Value, uint16_t Bytes) {
+      const MedVar Address = temp(NextId++, 1, TRI.PointerSize, A);
+      B.Ops.push_back(binary(
+          NdOp::INT_ADD, Address, SP,
+          MedVar::makeConst(Layout.CallStackBase + Offset, TRI.PointerSize)));
+      B.Ops.push_back(
+          binary(NdOp::STORE, {}, Address, MedVar::makeConst(Value, Bytes)));
+    };
+    Store(0, 0x11, 4);
+    Store(4, 0x22, 4);
+    constexpr uint64_t Word = 0x123456789abcdef0ULL;
+    if (Write != Tail::None)
+      Store(0, Word, 8);
+    if (Write == Tail::SecondHalf)
+      Store(4, 0x33, 4);
+    for (int I = 0; I < Count; ++I)
+      B.Ops.push_back(unary(NdOp::COPY,
+                            reg(100 + I, 1, 8, Layout.Registers[I], A),
+                            MedVar::makeConst(47 + I, 8)));
+    B.Ops.push_back(
+        unary(NdOp::CALL, {}, MedVar::makeConst(0x2000, TRI.PointerSize)));
+    BinaryImage Image;
+    Image.Arch = A;
+    Image.Bits = TRI.PointerSize == 8 ? Bitness::Bits64 : Bitness::Bits32;
+    Image.Format = Format;
+    std::map<va_t, int> RegArity{{0x2000, Count}},
+        TotalArity{{0x2000, Count + 1}};
+    recoverCallAbi(F, A, {{0x2000, "takes_word"}}, &Image, &RegArity,
+                   &TotalArity);
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos[0].Args;
+    ASSERT_EQ(Args.size(), size_t(Count + 1));
+    const auto &Last = Args.back();
+    ASSERT_EQ(Last.Size, 8u);
+    if (Write == Tail::Whole) {
+      ASSERT_TRUE(Last.isConst());
+      EXPECT_EQ(Last.ConstVal, Word);
+      return;
+    }
+    const auto Def = [&](const MedVar &V) -> const MedOp * {
+      for (const auto &Op : B.Ops)
+        if (V.Kind == MedVar::Temp && Op.Output.Kind == MedVar::Temp &&
+            Op.Output.Id == V.Id)
+          return &Op;
+      return nullptr;
+    };
+    const auto *Pack = Def(Last);
+    ASSERT_NE(Pack, nullptr);
+    ASSERT_EQ(Pack->Opcode, NdOp::INT_OR);
+    unsigned Shifted = 0;
+    for (unsigned I : {0u, 1u}) {
+      const auto *Half = Def(Pack->Inputs[I]);
+      ASSERT_NE(Half, nullptr);
+      const bool High = Half->Opcode == NdOp::INT_LEFT;
+      if (High) {
+        ++Shifted;
+        ASSERT_EQ(Half->Inputs[1].ConstVal, 32u);
+        Half = Def(Half->Inputs[0]);
+        ASSERT_NE(Half, nullptr);
+      }
+      ASSERT_EQ(Half->Opcode, NdOp::INT_ZEXT);
+      const auto &Value = Half->Inputs[0];
+      ASSERT_EQ(Value.Size, 4u);
+      const bool Second = High == archLittleEndian(A);
+      if (Write == Tail::SecondHalf && !Second) {
+        const auto *Slice = Def(Value);
+        ASSERT_NE(Slice, nullptr);
+        ASSERT_EQ(Slice->Opcode, NdOp::SUBBYTES);
+        EXPECT_EQ(Slice->Inputs[0].ConstVal, Word);
+        EXPECT_EQ(Slice->Inputs[1].ConstVal, High ? 4u : 0u);
+      } else {
+        ASSERT_TRUE(Value.isConst());
+        EXPECT_EQ(Value.ConstVal, !Second               ? 0x11u
+                                  : Write == Tail::None ? 0x22u
+                                                        : 0x33u);
+      }
+    }
+    EXPECT_EQ(Shifted, 1u);
+  };
+  for (Arch A : {Arch::AArch64, Arch::X64, Arch::MIPS64, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL})
+    for (Tail Write : {Tail::None, Tail::Whole, Tail::SecondHalf})
+      Check(A, Write);
+}
+
 TEST(MedABIPass, PairAlignedWideStackLanesIgnoreOlderPackedStores) {
   for (Arch A : {Arch::ARM, Arch::MIPS32, Arch::MIPS32EL})
     for (bool Complete : {false, true})

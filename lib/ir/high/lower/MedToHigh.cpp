@@ -19,6 +19,7 @@
 #include "neverd/ir/high/MedToHigh.h"
 
 #include "../../../loader/Swift/SwiftErrorSourceProjection.h"
+#include "../../med/MedMemoryGuard.h"
 #include "../pass/HighDCEDetail.h"
 #include "../pass/HighSemanticSimplifier.h"
 #include "../structure/X86/WindowsStartupExit.h"
@@ -44,6 +45,7 @@
 #include "neverd/ir/med/MedGoSourceFlow.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/I386PicAddress.h"
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
@@ -68,6 +70,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 #define DEBUG_TYPE "neverd-med-to-high"
 
@@ -785,8 +788,8 @@ ExprPtr MedToHighConverter::medvarToExpr(const MedVar &V) {
 void MedToHighConverter::indexMedDefinitions() {
   if (!CurMed || EntryOffsetDefsFor == CurMed)
     return;
-  EntryStackOffsets =
-      std::make_shared<detail::HighEntryStackOffsets>(*CurMed, TargetArch);
+  EntryStackOffsets = std::make_shared<detail::HighEntryStackOffsets>(
+      *CurMed, TargetArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   EntryOffsetDefsFor = CurMed;
 }
 
@@ -843,6 +846,21 @@ ExprPtr MedToHighConverter::memoryAddressExpr(const MedVar &V,
                                               bool InlineDefinition) {
   if (auto Address = darwinVariadicStackAddress({&V}))
     return Address;
+  // Project only the memory address, not the value of the 64-bit GPR.
+  // The latter can have other users that observe the sign extension.
+  if (CurMed && hasMIPS32BitAddressIn64BitGPR(TargetArch) && !V.isConst()) {
+    indexMedDefinitions();
+    if (auto At = EntryStackOffsets->wordStackOffset(V);
+        At && *At < 0 && *At >= -CurMed->FrameSize) {
+      MedVar SP;
+      SP.Kind = MedVar::Reg;
+      SP.TheArch = TargetArch;
+      SP.RegOff = getTargetRegInfo(TargetArch).StackPointer;
+      SP.Size = V.Size;
+      return HighExpr::makeBinop(NdOp::INT_SUB, HighExpr::makeVar(SP),
+                                 HighExpr::makeConst(-*At, V.Size));
+    }
+  }
   if (CurMed && TargetArch == Arch::X86 && Image &&
       (!Image->isELF() || !Image->IsRelocatable))
     if (auto Address = foldI386PicAddress(*CurMed, V, [&](const MedVar &Value) {
@@ -1005,8 +1023,8 @@ ExprPtr MedToHighConverter::forceInlineExpr(const ExprPtr &E) {
   return Result;
 }
 
-bool MedToHighConverter::memoryReadReachesCallTarget(
-    const MedVar &Value) const {
+bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
+                                                     bool ImportedSlot) {
   const MedBlock *Block = CallTargetUse.Block;
   if (!Block || CallTargetUse.CallIdx > Block->Ops.size())
     return false;
@@ -1044,8 +1062,7 @@ bool MedToHighConverter::memoryReadReachesCallTarget(
   if (!ReadBlock)
     return false;
   const MedOp &Read = ReadBlock->Ops[ReadIdx];
-  if (Read.SourceObservedLoad ||
-      Read.MemoryOrdering != NdMemoryOrdering::None ||
+  if (Read.SourceObserved || Read.MemoryOrdering != NdMemoryOrdering::None ||
       Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const uint64_t StackPointer = getTargetRegInfo(TargetArch).StackPointer;
@@ -1086,13 +1103,30 @@ bool MedToHighConverter::memoryReadReachesCallTarget(
       // A store, call or atomic can change the memory the read observed.
       switch (Op.Opcode) {
       case NdOp::STORE:
-        if (Op.NumInputs >= 1 &&
-            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            Read.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
-            frameAddress(*Use.Block, I, Op.Inputs[0]) != ReadsFrame)
+        if (Op.NumInputs != 2 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        if (frameAddress(*Use.Block, I, Op.Inputs[0]) != ReadsFrame)
           continue;
+        // A named image slot cannot alias a private spill, including one
+        // addressed via a frame pointer defined in a predecessor. Do not
+        // infer the same disjointness for an arbitrary loaded pointer.
+        if (ImportedSlot && !ReadsFrame && CurMed && CurMed->FrameSize > 0) {
+          indexMedDefinitions();
+          const auto &Address = Op.Inputs[0];
+          const auto Width = Op.Inputs[1].Size;
+          if (EntryStackOffsets->inPrivateFrame(Address, Width,
+                                                CurMed->FrameSize))
+            continue;
+          if (const auto At = EntryStackOffsets->wordStackOffset(Address);
+              At && Width && *At >= -CurMed->FrameSize &&
+              *At <= -int64_t(Width))
+            continue;
+        }
         return false;
       case NdOp::INTRINSIC:
+        if (ImportedSlot && isMemoryPreservingGuard(Op, TargetArch))
+          continue;
         if (Op.NumInputs >= 1 && Op.Inputs[0].isConst() &&
             writesOnlySupportState(
                 static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
@@ -2014,62 +2048,54 @@ HighFunc MedToHighConverter::convert(const MedFunc &Med, Arch TheArch) {
       EH->Registration)
     return convertOnce(Med, TheArch);
   // Reverse postorder can scatter a guarded range so that no __try holds it,
-  // which address order may keep whole.  The layout that leaves fewer guarded
-  // ranges unstructured is kept; on a tie reverse postorder stays.  How many
-  // gotos either prints never enters the choice.  The observers see only the
-  // conversion that is kept.
+  // which address order may keep whole, and folding the branches of either
+  // can leave a range in parts of two arms.  The first layout that leaves the
+  // fewest guarded ranges unstructured, and among those has the fewest tries
+  // that jumps enter late, is kept.  How many gotos any prints never enters
+  // the choice.  The observers see only the conversion that is kept.
+  const auto Restore =
+      llvm::make_scope_exit([&] { Layout = SEHLayout::ReversePostorder; });
+  const auto Unobserved = [&](SEHLayout As) {
+    auto Expression = std::exchange(ExpressionObserver, {});
+    auto Clone = std::exchange(ExpressionCloneObserver, {});
+    auto Statement = std::exchange(StatementObserver, {});
+    Layout = As;
+    HighFunc Func = convertOnce(Med, TheArch);
+    ExpressionObserver = std::move(Expression);
+    ExpressionCloneObserver = std::move(Clone);
+    StatementObserver = std::move(Statement);
+    return Func;
+  };
   const bool Observed =
       ExpressionObserver || ExpressionCloneObserver || StatementObserver;
-  if (Observed && ObservationReset) {
-    // Reverse postorder is kept unless it leaves a guarded range
-    // unstructured, so the observers watch it, and are told to forget it
-    // only when address order does better.
-    SEHAddressOrder = false;
-    HighFunc Func = convertOnce(Med, TheArch);
-    if (Func.UnstructuredExceptionRegions) {
-      auto Expression = std::move(ExpressionObserver);
-      auto Clone = std::move(ExpressionCloneObserver);
-      auto Statement = std::move(StatementObserver);
-      ExpressionObserver = {};
-      ExpressionCloneObserver = {};
-      StatementObserver = {};
-      SEHAddressOrder = true;
-      const HighFunc Ordered = convertOnce(Med, TheArch);
-      ExpressionObserver = std::move(Expression);
-      ExpressionCloneObserver = std::move(Clone);
-      StatementObserver = std::move(Statement);
-      if (Ordered.UnstructuredExceptionRegions <
-          Func.UnstructuredExceptionRegions) {
-        ObservationReset();
-        Func = convertOnce(Med, TheArch);
-      }
+  // Reverse postorder is usually kept, so observers that can be told to
+  // forget what they saw watch it, and another conversion only when it does
+  // better.
+  const bool Watched = Observed && ObservationReset;
+  Layout = SEHLayout::ReversePostorder;
+  HighFunc Func = Watched ? convertOnce(Med, TheArch)
+                          : Unobserved(SEHLayout::ReversePostorder);
+  SEHLayout Kept = SEHLayout::ReversePostorder;
+  const auto Misses = [&](const HighFunc &Converted) {
+    return std::pair(Converted.UnstructuredExceptionRegions, LateTryEntries);
+  };
+  auto Least = Misses(Func);
+  for (SEHLayout Next : {SEHLayout::AddressOrder, SEHLayout::RegionsFirst}) {
+    if (!Least.first && !Least.second)
+      break;
+    HighFunc Other = Unobserved(Next);
+    if (const auto Missed = Misses(Other); Missed < Least) {
+      Func = std::move(Other);
+      Least = Missed;
+      Kept = Next;
     }
-    SEHAddressOrder = false;
-    return Func;
   }
-  auto SavedExpression = std::move(ExpressionObserver);
-  auto SavedClone = std::move(ExpressionCloneObserver);
-  auto SavedStatement = std::move(StatementObserver);
-  ExpressionObserver = {};
-  ExpressionCloneObserver = {};
-  StatementObserver = {};
-  SEHAddressOrder = false;
-  HighFunc Func = convertOnce(Med, TheArch);
-  if (Func.UnstructuredExceptionRegions) {
-    SEHAddressOrder = true;
-    HighFunc Ordered = convertOnce(Med, TheArch);
-    if (Ordered.UnstructuredExceptionRegions <
-        Func.UnstructuredExceptionRegions)
-      Func = std::move(Ordered);
-    else
-      SEHAddressOrder = false;
-  }
-  ExpressionObserver = std::move(SavedExpression);
-  ExpressionCloneObserver = std::move(SavedClone);
-  StatementObserver = std::move(SavedStatement);
-  if (Observed)
+  if (Observed && !(Watched && Kept == SEHLayout::ReversePostorder)) {
+    if (Watched)
+      ObservationReset();
+    Layout = Kept;
     Func = convertOnce(Med, TheArch);
-  SEHAddressOrder = false;
+  }
   return Func;
 }
 
@@ -2150,6 +2176,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   Func.ImageBytes = Med.ImageBytes;
   Func.FrameSize = Med.FrameSize;
   Func.FrameHeadroom = Med.FrameHeadroom;
+  Func.PrivateFrameBias = privateFrameBias(
+      Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
   // The incoming stack argument homes seeded below, written in place or read
   // in place by a variadic function's va_arg walk.
   std::vector<std::pair<int, int64_t>> IncomingStackHomes =
@@ -2281,8 +2309,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // CFG. Publish those edges before control-flow cleanup can discard or move
   // their target statements; the funclet bodies are attached module-wide.
   const bool EarlyExceptionRegions =
-      SEHSharedFallthrough || SplitNestedFinally ||
-      !Func.CxxContinuationTargets.empty() ||
+      Layout == SEHLayout::RegionsFirst || SEHSharedFallthrough ||
+      SplitNestedFinally || !Func.CxxContinuationTargets.empty() ||
       (Med.ExceptionMetadata && Med.ExceptionMetadata->Registration &&
        Med.ExceptionMetadata->Registration->hasCxxCallbackStack());
   const auto &ReturnTRI = getTargetRegInfo(TargetArch);

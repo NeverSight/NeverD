@@ -39,6 +39,8 @@
 #include <algorithm>
 #include <initializer_list>
 #include <limits>
+#include <map>
+#include <optional>
 
 namespace neverd::seh_local_unwind {
 
@@ -582,10 +584,76 @@ const Import *aarch64VeneerImport(const BinaryImage &Image, va_t Address) {
   if (!Slot || (Reg != 16 && Reg != 17) ||
       ((*W)[2] & 0xfffffc1fu) != 0xd61f0000u || (((*W)[2] >> 5) & 0x1f) != Reg)
     return nullptr;
-  for (const Import &Imported : Image.Imports)
-    if (Imported.IATAddr == Image.hybridImportSlot(*Slot))
-      return &Imported;
-  return nullptr;
+  return importInSlot(Image, *Slot);
+}
+
+llvm::StringRef aarch64OwnUnwindRoutine(const BinaryImage &Image,
+                                        va_t Address) {
+  if (Image.Arch != Arch::AArch64)
+    return {};
+  // The frame record, RtlUnwind's address when it comes from an import slot,
+  // the two zero arguments, and the call: ten instructions at most.
+  constexpr size_t MaxInstructions = 10;
+  constexpr llvm::StringLiteral Unwinder("RtlUnwind");
+  const auto IsScratch = [](uint32_t Reg) { return Reg >= 8 && Reg <= 17; };
+  // What an address computation left in a scratch register.
+  std::map<uint32_t, va_t> Known;
+  std::optional<uint32_t> Loaded;
+  bool NoRecord = false, NoValue = false;
+  for (size_t I = 0; I < MaxInstructions; ++I) {
+    const va_t At = Address + I * InsnBytes;
+    const auto Word = codeWords(Image, At, 1);
+    if (!Word)
+      return {};
+    const uint32_t W = Word->front();
+    const uint32_t Written = W & 0x1f, Base = (W >> 5) & 0x1f;
+    switch (W) {
+    case 0xd503237f: // pacibsp
+    case 0xa9bf7bfd: // stp x29, x30, [sp, #-16]!
+    case 0x910003fd: // mov x29, sp
+      continue;
+    case 0xd2800002: // mov x2, #0
+      NoRecord = true;
+      continue;
+    case 0xd2800003: // mov x3, #0
+      NoValue = true;
+      continue;
+    default:
+      break;
+    }
+    if (const std::optional<va_t> Target = directBL(W, At))
+      return NoRecord && NoValue &&
+                     entersSystemUnwinder(Image, *Target, Unwinder)
+                 ? llvm::StringRef(kRoutine)
+                 : llvm::StringRef();
+    if ((W & 0xfffffc1fu) == 0xd63f0000u) // blr xN
+      return NoRecord && NoValue && Loaded == Base ? llvm::StringRef(kRoutine)
+                                                   : llvm::StringRef();
+    if (!IsScratch(Written))
+      return {};
+    if (const auto Page = adrpPage(W, At)) {
+      Known[Written] = Page->first;
+      continue;
+    }
+    const auto From = Known.find(Base);
+    if (From == Known.end())
+      return {};
+    if ((W & 0xffc00000u) == 0x91000000u) { // add xD, xN, #imm
+      Known[Written] = From->second + ((W >> 10) & 0xfff);
+      continue;
+    }
+    // ldr xT, [xN, #imm], or the ldar xT, [xN] of a guarded import slot
+    va_t Slot = From->second;
+    if ((W & 0xffc00000u) == 0xf9400000u)
+      Slot += ((W >> 10) & 0xfff) * 8;
+    else if ((W & 0xfffffc00u) != 0xc8dffc00u)
+      return {};
+    if (!isSystemUnwinder(importInSlot(Image, Slot), Unwinder))
+      return {};
+    Known.erase(Written);
+    Loaded = Written;
+  }
+  return {};
 }
 
 } // namespace neverd::seh_local_unwind

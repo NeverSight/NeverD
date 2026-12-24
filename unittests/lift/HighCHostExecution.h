@@ -124,7 +124,12 @@ protected:
              Flag.contains("i686") || Flag == "-m32";
     });
     if (X86Kernel && LinuxX64Entry.empty())
-      if (const auto Reason = neverd::test::cannotRunX86C(C))
+      // The fixture may explicitly build both programs for x86-64 on
+      // Apple Silicon. Probe that execution path rather than assuming
+      // the test executable's own architecture is the only one available.
+      if (const auto Reason = neverd::test::cannotRunX86C(C);
+          Reason && !(llvm::is_contained(HostFlags, "x86_64") &&
+                      hostRunsProgramsWith(HostFlags)))
         GTEST_SKIP() << *Reason;
     ASSERT_EQ(C.find("unknown"), std::string::npos) << C;
 

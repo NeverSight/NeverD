@@ -234,6 +234,37 @@ TEST(MedDominatedSelects, LoopReloadRequiresTheSameNonzeroWordOnEveryEdge) {
     }
 }
 
+TEST(MedDominatedSelects, SkippedStackUpdatesDoNotReachTheNextLoad) {
+  for (bool Join : {false, true})
+    for (bool SameFlag : {false, true}) {
+      SCOPED_TRACE(Join);
+      SCOPED_TRACE(SameFlag);
+      Shape F(NdOp::INT_EQUAL, Join);
+      MedVar SP = entry(6);
+      SP.RegOff = armreg::SP;
+      SP.Size = 4;
+      SP.TheArch = Arch::ARM;
+      MedVar Restored = value(16, 4), Next = SP;
+      ++Next.SSAVer;
+      auto &First = F.Func.Blocks[0].Ops;
+      First.pop_back();
+      First.push_back(
+          operation(NdOp::INT_ADD, Restored, {SP, MedVar::makeConst(16, 4)}));
+      const MedVar Flag = SameFlag ? F.Z : value(17, 1);
+      First.push_back(operation(NdOp::SELECT, Next, {Flag, Restored, SP}));
+      First.push_back(branch(0x1040, F.Z));
+      auto &Ops = F.Func.Blocks[2].Ops;
+      Ops = {operation(NdOp::LOAD, value(18, 4), {Next})};
+      // An observer on the other edge still needs the real restored SP.
+      auto &Other = F.Func.Blocks[4].Ops;
+      Other.insert(Other.begin(), operation(NdOp::STORE, {}, {Next, F.X}));
+      const bool Skipped = SameFlag && !Join;
+      EXPECT_EQ(foldDominatedSelects(F.Func), Skipped);
+      EXPECT_EQ(Ops.front().Inputs[0], Skipped ? SP : Next);
+      EXPECT_EQ(Other.front().Inputs[0], Next);
+      EXPECT_EQ(First[2].Opcode, NdOp::SELECT);
+    }
+}
 TEST(MedDominatedSelects, PredicatedShiftDoesNotReadIPOnTheSkippedEdge) {
   for (bool Observed : {false, true}) {
     MedFunc F;

@@ -598,7 +598,8 @@ TEST(MedTempIdentity, SeparatesReusedLowTempSlotsByWidth) {
   EXPECT_NE(MedWideDef->Output.SSAVer, MedWideUpdate->Output.SSAVer);
 }
 
-BinaryImage makeFixedSEHFrameImage() {
+/// \p Raises guards an instruction that can raise instead of a `nop`.
+BinaryImage makeFixedSEHFrameImage(bool Raises = false) {
   constexpr va_t Entry = 0x140001000;
   BinaryImage Img;
   Img.Arch = Arch::X64;
@@ -617,6 +618,8 @@ BinaryImage makeFixedSEHFrameImage() {
                               0,    0xc7, 0x44, 0x24, 0x24, 1, 0,
                               0,    0,    0x90, 0xeb, 0x1d};
   std::copy(std::begin(Prologue), std::end(Prologue), Text.Data.begin());
+  if (Raises)
+    Text.Data[0x10] = 0xf4; // hlt
   // Handler: eax=[rsp+36]; eax+=20; [rsp+36]=eax; jmp join.
   const uint8_t Handler[] = {0x8b, 0x44, 0x24, 0x24, 0x83, 0xc0, 20,
                              0x89, 0x44, 0x24, 0x24, 0xeb, 3};
@@ -664,6 +667,22 @@ LowFunc decodeFixedSEHFrame(const BinaryImage &Img) {
   Decoder Dec;
   EXPECT_TRUE(Dec.init(Arch::X64));
   return CFGBuilder().build(Img, Dec, Img.Entry, "fixed_seh_frame");
+}
+
+/// \p Func with its guarded range left at its native place, as where no
+/// `__try` can hold one: the runtime's entry copies then jump to \p Handler.
+HighFunc withNativeSEHRange(HighFunc Func, va_t Handler) {
+  for (HighStmt &Stmt : Func.Body) {
+    if (Stmt.Kind != StmtKind::SEHTry)
+      continue;
+    HighStmt Jump;
+    Jump.Kind = StmtKind::Goto;
+    Jump.GotoTarget = Handler;
+    Stmt.EHClauseBodies.at(0).push_back(std::move(Jump));
+    Stmt.EHIsReducible = false;
+    ++Func.UnstructuredExceptionRegions;
+  }
+  return Func;
 }
 
 // Resolve only copies, constant SP arithmetic and equal-input PHIs. This
@@ -1112,7 +1131,7 @@ TEST(StackClashProbeLoop, TheExitReadsTheRegisterTheLoopLeavesRSPEqualTo) {
 TEST(MedSEHEstablisherFrame, SourceIndependentEntriesKeepUnknownStackValues) {
   for (bool SharedHandler : {false, true}) {
     SCOPED_TRACE(SharedHandler);
-    auto Img = makeFixedSEHFrameImage();
+    auto Img = makeFixedSEHFrameImage(/*Raises=*/true);
     if (SharedHandler)
       // The ordinary branch also reaches the exception handler.
       Img.Segments.front().Data[0x12] = 0x0d;
@@ -1157,17 +1176,24 @@ TEST(MedSEHEstablisherFrame, SourceIndependentEntriesKeepUnknownStackValues) {
     EXPECT_NE(Source.find("no recovered semantics"), std::string::npos)
         << Source;
     EXPECT_EQ(Source.find("unknown value"), std::string::npos) << Source;
+    EXPECT_NE(Source.find("} __except (EXCEPTION_EXECUTE_HANDLER) {"),
+              std::string::npos)
+        << Source;
     if (SharedHandler) {
       // The handler's entry copies stay on the runtime's entry into it.
+      const auto Native = withNativeSEHRange(High, Img.Entry + 0x20);
+      std::string Kept;
+      llvm::raw_string_ostream KeptStream(Kept);
+      EXPECT_TRUE(HighCEmitter().emit({Native}, KeptStream, Options));
       const std::string Handler = llvm::utohexstr(Img.Entry + 0x20);
       const size_t EntryAt =
-          Source.find("Native exception entry to the handler @ 0x" + Handler);
-      ASSERT_NE(EntryAt, std::string::npos) << Source;
-      EXPECT_NE(Source.find("goto L_" + Handler + ";", EntryAt),
+          Kept.find("Native exception entry to the handler @ 0x" + Handler);
+      ASSERT_NE(EntryAt, std::string::npos) << Kept;
+      EXPECT_NE(Kept.find("goto L_" + Handler + ";", EntryAt),
                 std::string::npos)
-          << Source;
+          << Kept;
       // Any other clause code would leave its native position: refuse it.
-      auto Moved = High;
+      auto Moved = Native;
       for (auto &Stmt : Moved.Body)
         if (Stmt.Kind == StmtKind::SEHTry)
           for (auto &Body : Stmt.EHClauseBodies)
@@ -1220,7 +1246,7 @@ TEST(MedSEHEstablisherFrame, EachDefinitionNumbersItsOwnNativeEntryLabels) {
   // A shared handler's runtime entry is printed under labels numbered for
   // its native exception region: every definition numbers its own, so the
   // unit reads the same on one thread and on four.
-  auto Img = makeFixedSEHFrameImage();
+  auto Img = makeFixedSEHFrameImage(/*Raises=*/true);
   // The ordinary branch also reaches the exception handler.
   Img.Segments.front().Data[0x12] = 0x0d;
   auto Low = decodeFixedSEHFrame(Img);
@@ -1228,8 +1254,10 @@ TEST(MedSEHEstablisherFrame, EachDefinitionNumbersItsOwnNativeEntryLabels) {
   Low.OrdinaryModuleAnalysisRoots.insert(Img.Entry + 0x10);
   LowToMedConverter Converter;
   Converter.setSEHSourceProjectionEnabled(true);
-  const auto High = MedToHighConverter().convert(
-      Converter.convert(Low, Arch::X64, BinaryFormat::COFF), Arch::X64);
+  const auto High = withNativeSEHRange(
+      MedToHighConverter().convert(
+          Converter.convert(Low, Arch::X64, BinaryFormat::COFF), Arch::X64),
+      Img.Entry + 0x20);
   std::vector<HighFunc> Unit;
   for (size_t I = 0; I != limits::kMinParallelCFunctionDefinitions + 8; ++I) {
     Unit.push_back(High);

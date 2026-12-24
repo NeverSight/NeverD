@@ -18,6 +18,7 @@
 #include "neverd/backend/codegen/PatchStorage.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -29,7 +30,6 @@
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cstring>
@@ -625,7 +625,7 @@ static CompiledImage compileImageForPatchImpl(
     return Value;
   };
   Codegen CG1;
-  auto Pass1Mod = llvm::CloneModule(Mod);
+  auto Pass1Mod = cloneModule(Mod);
   auto Res1 = CG1.compileForRewrite(*Pass1Mod, TargetArch, Pass1, Fmt,
                                     TargetTriple, InputKind, MIPSProfile);
   if (!Res1.ImageValid) {
@@ -921,7 +921,7 @@ static CompiledImage compileImageForPatchImpl(
       return Value;
     };
     Codegen CGn;
-    auto IterMod = llvm::CloneModule(Mod);
+    auto IterMod = cloneModule(Mod);
     auto ResN = CGn.compileForRewrite(*IterMod, TargetArch, PassN, Fmt,
                                       TargetTriple, InputKind, MIPSProfile);
     NameSpecifiers(IterationFixups);

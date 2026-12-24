@@ -199,20 +199,22 @@ bool x86UsesGnuIntrinsicHeader(Intrinsic Id);
 /// malformed architectural operands fail closed.  A forward REP MOVS or STOS
 /// of flat memory prints as memcpy or memset where those write exactly its
 /// bytes; MOVS needs \p Disjoint to prove its source and destination apart.
+/// A division that cannot complete calls \p DivideError with its divisor, or
+/// traps where that is empty.
 /// Shared memory requirements, then architecture-specific memory effects.
 std::string renderMemoryIntrinsicStatement(
     Arch TheArch, const HighExpr &Call, const HighExpr *PrimaryDst,
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive = {},
     SameWidthUnsignedFn SameWidthUnsigned = {}, bool MsvcIntrinsics = false,
-    DisjointMemoryFn Disjoint = {});
+    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {});
 
 std::string renderX86SegmentedIntrinsicStatement(
     Arch TheArch, const HighExpr &Call, const HighExpr *PrimaryDst,
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive = {},
     SameWidthUnsignedFn SameWidthUnsigned = {}, bool MsvcIntrinsics = false,
-    DisjointMemoryFn Disjoint = {});
+    DisjointMemoryFn Disjoint = {}, llvm::StringRef DivideError = {});
 
 /// Windows `int 0x29` / `__fastfail`.  True when \p E is that intrinsic.
 bool isX86FastFailCall(const HighExpr &E);

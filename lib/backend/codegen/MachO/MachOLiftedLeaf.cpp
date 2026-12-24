@@ -31,6 +31,7 @@
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/CloneModule.h"
 #include "neverd/support/DwarfEH.h"
 #include "neverd/support/ISAEncoding.h"
 #include "neverd/support/TargetCodegenInfo.h"
@@ -54,7 +55,6 @@
 #include "llvm/Transforms/Scalar/InstSimplifyPass.h"
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Scalar/SimplifyCFG.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 
 #include <climits>
@@ -1831,7 +1831,7 @@ MachOPatcher::installLiftedLeaves(llvm::Module &Module,
   // Only this private emission can consume the analysis marker. Its bytes go
   // directly to the transactional installer, which rechecks each relocated
   // machine body, its original identity and its actual unwind recipe.
-  auto Candidate = llvm::CloneModule(Module);
+  auto Candidate = cloneModule(Module);
   // Data mirrors describe original storage. Their LLVM array extent can
   // cover the page padding beyond the symbol. Bind only the address used in
   // relocations. Each emitted load/store and displacement is checked below.
@@ -1944,7 +1944,7 @@ MachOPatcher::installLiftedLeaves(llvm::Module &Module,
     const bool MayRetry = llvm::any_of(Addresses, [](const auto &Site) {
       return Site.Form == MachOAddressForm::Single;
     });
-    auto Copy = MayRetry ? llvm::CloneModule(*Candidate) : nullptr;
+    auto Copy = MayRetry ? cloneModule(*Candidate) : nullptr;
     auto Object =
         Codegen().compile(Copy ? *Copy : *Candidate, Image.Arch, Image.Format,
                           *Triple, ObjectConsumer::FinalImageInstaller);

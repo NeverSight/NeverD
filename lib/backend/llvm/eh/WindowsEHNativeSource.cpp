@@ -91,8 +91,15 @@ bool cookieCheckPassesEveryScope(const ExceptionFunction &EH, Arch TargetArch) {
   });
 }
 
+/// \p Printed is for C text, which places a scope by the blocks it guards: a
+/// row may guard any part of the function's code, such as one a profile moved
+/// away from the rest, and resume in any.  Native output writes the table of
+/// the primary range alone.
 WindowsEHNativeSourceReason validateSEH(const ExceptionFunction &EH,
-                                        Arch TargetArch) {
+                                        Arch TargetArch, bool Printed) {
+  auto Owns = [&](va_t Address) {
+    return Printed ? EH.ownsCode(Address) : EH.CodeRange.contains(Address);
+  };
   if (!EH.SEH)
     return WindowsEHNativeSourceReason::MissingSEHTable;
   if (EH.SEH->Scopes.empty())
@@ -104,7 +111,8 @@ WindowsEHNativeSourceReason validateSEH(const ExceptionFunction &EH,
   SemanticRanges.reserve(EH.SEH->Scopes.size());
   for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
     const std::optional<ExceptionAddressRange> SemanticRange =
-        getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
+        Printed ? getSemanticSEHGuardedRange(Scope, TargetArch, EH)
+                : getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
     if (Scope.ParseStatus != ExceptionParseStatus::Complete || !SemanticRange)
       return WindowsEHNativeSourceReason::InvalidSEHScope;
 
@@ -112,25 +120,22 @@ WindowsEHNativeSourceReason validateSEH(const ExceptionFunction &EH,
     case SEHScopeKind::Finally:
       if (Scope.NormalizedFilterVA != 0 || Scope.FilterOrFinallyVA == 0 ||
           Scope.HandlerVA != Scope.FilterOrFinallyVA ||
-          Scope.ContinuationVA != 0 ||
-          EH.CodeRange.contains(Scope.FilterOrFinallyVA))
+          Scope.ContinuationVA != 0 || Owns(Scope.FilterOrFinallyVA))
         return WindowsEHNativeSourceReason::InvalidSEHScope;
       break;
     case SEHScopeKind::CatchAll:
       if (Scope.FilterOrFinallyVA != 0 || Scope.HandlerVA == 0 ||
-          Scope.ContinuationVA != Scope.HandlerVA ||
-          !EH.CodeRange.contains(Scope.HandlerVA) ||
+          Scope.ContinuationVA != Scope.HandlerVA || !Owns(Scope.HandlerVA) ||
           SemanticRange->contains(Scope.HandlerVA) ||
           (Scope.NormalizedFilterVA != 0 &&
-           (EH.CodeRange.contains(Scope.NormalizedFilterVA) ||
+           (Owns(Scope.NormalizedFilterVA) ||
             SemanticRange->contains(Scope.NormalizedFilterVA))))
         return WindowsEHNativeSourceReason::InvalidSEHScope;
       break;
     case SEHScopeKind::Filter:
       if (Scope.NormalizedFilterVA != 0 || Scope.FilterOrFinallyVA == 0 ||
           Scope.HandlerVA == 0 || Scope.ContinuationVA != Scope.HandlerVA ||
-          EH.CodeRange.contains(Scope.FilterOrFinallyVA) ||
-          !EH.CodeRange.contains(Scope.HandlerVA) ||
+          Owns(Scope.FilterOrFinallyVA) || !Owns(Scope.HandlerVA) ||
           SemanticRange->contains(Scope.HandlerVA))
         return WindowsEHNativeSourceReason::InvalidSEHScope;
       break;
@@ -808,7 +813,10 @@ classifyWindowsEHNativeSource(const ExceptionFunction &EH, Arch TargetArch,
                   Capability);
 
   WindowsEHNativeSourceReason Reason =
-      Model == WindowsEHNativeSourceModel::SEH ? validateSEH(EH, TargetArch)
+      Model == WindowsEHNativeSourceModel::SEH
+          ? validateSEH(EH, TargetArch,
+                        Capability ==
+                            WindowsEHNativeCapability::SourceIRLowering)
       : Model == WindowsEHNativeSourceModel::CxxFH3 ? validateCxxFH3(EH)
                                                     : validateCxxFH4(EH);
   // Output patch stays fail-closed for every unwind action and for an

@@ -14,7 +14,9 @@
 // that jumps there (`jmp [__imp_free]`); a WDK routine's prototype fixes each
 // of its operands.  A call returns one register value at most: a larger
 // record travels through caller-owned memory.  A call through a pointer to a
-// fixed C prototype of scalars passes and returns them as it declares.
+// fixed C prototype of scalars passes and returns them as it declares.  RAX,
+// R10 and R11 reach an ordinary function undefined: a `push rax` that makes
+// room for a local passes nothing on.
 //
 //===----------------------------------------------------------------------===//
 
@@ -91,6 +93,7 @@ const CallArgumentConvention Win64CallArguments = {
     .DispatcherTargetRegister = x86reg::RAX,
     .VariadicFromSummary = true,
     .StackArgumentSummary = true,
+    .UndefinedIncomingScratchRegisters = true,
     .PositionalArgumentSlots = true,
     // __vectorcall passes vector arguments in XMM0 through XMM5; XMM6 and up
     // are callee-saved in every Win64 convention.

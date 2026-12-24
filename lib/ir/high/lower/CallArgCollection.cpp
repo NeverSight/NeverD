@@ -129,14 +129,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
 
     // The incoming value of a scratch register that carries no argument is
     // undefined: storing it, as an alignment `push rax` does, passes nothing.
-    if (Scan.Convention && Scan.Convention->UndefinedIncomingScratchRegisters &&
-        Stored.Kind == MedVar::Reg && Stored.SSAVer == 0 &&
-        Stored.RegOff != Scan.SpRegOff && !preserved(Stored) &&
-        gprFamilyOf(Scan.TheArch, Stored.RegOff) &&
-        llvm::none_of(Layout.Registers, [&](uint64_t Reg) {
-          return gprFamilyOf(Scan.TheArch, Reg) ==
-                 gprFamilyOf(Scan.TheArch, Stored.RegOff);
-        }))
+    if (Scan.Function && holdsUndefinedIncomingScratch(
+                             *Scan.Function, Scan.TheArch, Format, Stored))
       return;
     // Nor does an indirect call take a prologue's save of a register's
     // incoming value (`push {r4, r6, r7, lr}` above the outgoing area).
@@ -1863,8 +1857,17 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         FromABI.reserve(Recovered);
         const auto FloatingSignature =
             recoveredFloatingCallArguments(Call, *CI, TargetArch, Format);
+        // n32 passes a sign-extended pointer in a full-width GPR. Convert
+        // proven pointer operands using the same frame coordinates as
+        // loads and stores. Do not project arbitrary 64-bit arguments.
+        const unsigned BytePointers =
+            hasMIPS32BitAddressIn64BitGPR(TargetArch) && KnownImport &&
+                    !Call.SourceCallHint
+                ? importBytePointerCount(*Image, CI->TargetAddr, Recovered)
+                : 0;
         for (size_t K = 0; K < Recovered; ++K) {
-          ExprPtr Arg = medvarToExpr(CI->Args[K]);
+          ExprPtr Arg = K < BytePointers ? memoryAddressExpr(CI->Args[K], false)
+                                         : medvarToExpr(CI->Args[K]);
           // The callee reads only the low lane's scalar.
           const uint16_t Read =
               K < CI->ArgReadBytes.size() ? CI->ArgReadBytes[K] : 0;
@@ -2048,14 +2051,30 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // carries none.
   const bool ExactRegisters =
       SummarizedCallee && Ops[CallIdx].CalleeVectorArgs > 0;
+  // A fixed positional summary can observe a stack word beyond a hole.
+  // Keep a missing position unknown, not the end of the list. Only a
+  // recovered operand beyond it extends End. The writer can discard an
+  // unknown only after checking that the callee does not read it.
+  const int StackEnd = SummarizedCallee && !ExactRegisters && Convention &&
+                               Convention->StackArgumentSummary &&
+                               !Convention->StackArgumentsFollowUsedRegisters &&
+                               Ops[CallIdx].Opcode == NdOp::CALL &&
+                               !Scan.HeaderVariadic && !VariadicCallee &&
+                               Ops[CallIdx].CalleeVariadicFrom < 0
+                           ? Ops[CallIdx].CalleeStackArgs
+                           : 0;
   size_t End = 0;
   for (int K = 0; K < MaxArgs; ++K) {
     if (ExactRegisters && K >= ReadSlots &&
         K < static_cast<int>(ParamRegs.size()))
       continue;
-    if (K >= ReadSlots && (!Found[K] || Found[K]->Kind == ExprKind::Undef ||
-                           static_cast<size_t>(K) >= TargetLimit))
+    if (K >= ReadSlots && static_cast<size_t>(K) >= TargetLimit)
       break;
+    if (K >= ReadSlots && (!Found[K] || Found[K]->Kind == ExprKind::Undef)) {
+      if (K >= static_cast<int>(ParamRegs.size()) && K < StackEnd)
+        continue;
+      break;
+    }
     End = static_cast<size_t>(K) + 1;
   }
   for (size_t K = 0; K < End; ++K) {

@@ -2461,10 +2461,12 @@ target_compile_definitions(NeverDCOFFExceptionIRTests PRIVATE
 # bodies the C routes print from them.
 add_neverd_unittest(NeverDSEHTerminationHandlerTests
   eh/SEHTerminationHandlerTests.cpp
+  eh/SEHExitRoutingTests.cpp
   eh/ARMSEHFinallyBodyTests.cpp
   eh/ARM64SEHLocalUnwindTests.cpp
   eh/ARMSEHLocalUnwindTests.cpp
   eh/SEHDefinitionOrderTests.cpp
+  eh/SEHFaultCareTests.cpp
   eh/ExceptionPadValueTests.cpp
   eh/SEHRangeExitTests.cpp
   eh/SEHSharedTryLayoutTests.cpp
@@ -2475,7 +2477,8 @@ add_neverd_unittest(NeverDSEHTerminationHandlerTests
 )
 target_include_directories(NeverDSEHTerminationHandlerTests PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
-
+  ${CMAKE_SOURCE_DIR}/lib/backend/c
+  ${CMAKE_SOURCE_DIR}/lib/backend/llvm/eh
   ${CMAKE_SOURCE_DIR}/lib/ir/high/structure)
 target_compile_definitions(NeverDSEHTerminationHandlerTests PRIVATE
   NEVERD_BINARY_CORPUS_ROOT="${NEVERD_BINARY_CORPUS_ROOT}")
@@ -2533,6 +2536,22 @@ target_compile_definitions(NeverDMsvcSourceEHTests PRIVATE
   NEVERD_BINARY="$<TARGET_FILE:neverd>"
   NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
 add_dependencies(NeverDMsvcSourceEHTests neverd)
+
+# Exports whole x64 Windows programs with table SEH, builds them again from the
+# C alone and runs both under Wine; skips where clang, lld-link or Wine is
+# missing.
+add_neverd_unittest(NeverDSEHSourceRunTests
+  eh/SEHSourceRunTests.cpp
+
+  LINK_COMPONENTS Support
+  LINK_LIBS LLVMObject
+  TIMEOUT 1800
+)
+target_compile_definitions(NeverDSEHSourceRunTests PRIVATE
+  NEVERD_BINARY="$<TARGET_FILE:neverd>"
+  NEVERD_SEH_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/eh/fixtures"
+  NEVERD_TEST_CLANG="${NEVERD_TEST_CLANG_EXECUTABLE}")
+add_dependencies(NeverDSEHSourceRunTests neverd)
 
 # Pins the format-neutral distinction between an explicitly returned semantic
 # value producer and an incidental call result left in the native return
@@ -3108,6 +3127,10 @@ add_neverd_unittest(NeverDMedStackAlignmentTests
 )
 add_neverd_unittest(NeverDMedPrologueSavesTests
   core/MedPrologueSavesTests.cpp
+  LINK_COMPONENTS IRMed
+)
+add_neverd_unittest(NeverDMedProbingLoadsTests
+  core/MedProbingLoadsTests.cpp
   LINK_COMPONENTS IRMed
 )
 add_neverd_unittest(NeverDAArch64ReturnProtectionTests

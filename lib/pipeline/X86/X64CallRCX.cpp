@@ -12,6 +12,7 @@
 #include "X64CallRCX.h"
 
 #include "neverd/ir/intrinsics/X86/X64CallRCX.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/ir/med/X86/X64CallRCXProfile.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -212,6 +213,10 @@ void captureX64CallRCX(MedFunc &F, const BinaryImage &Image,
             C.VarArgFixedCount != -1 || C.Args.size() > 4 ||
             C.FloatingRegisterArgCount > 0 || !C.StackArgumentOffsets.empty() ||
             Emitted.count(C.TargetAddr))
+          return false;
+        // The local unwind routine resumes the target it is given, so what
+        // follows its call reads no RCX it left.
+        if (isLowSEHLocalUnwindCallee(Image, C.TargetAddr))
           return false;
         const auto *Segment = Image.getSegmentFor(C.TargetAddr);
         if (!Segment || !Segment->isExecutable())

@@ -156,6 +156,8 @@ llvm::Constant *MedLLVMEmitter::resolveSymbolStringLiteral(va_t Addr) {
     if (!Literal && Sym.Addr == Addr && !Sym.IsFunc)
       Literal = symbolStringLiteralAt(*Img, Addr, Sym.Name);
   if (!Literal)
+    Literal = paddedWideLiteralAt(*Img, Addr);
+  if (!Literal)
     return nullptr;
   const uint8_t *Bytes = Img->readVA(Addr, Literal->Size);
   if (!Bytes)

@@ -69,6 +69,7 @@ private:
 };
 
 struct BinaryImage;
+struct HighFunc;
 struct Win64ArgumentTransfer;
 struct CSourceMap;
 struct CSourceName;
@@ -119,6 +120,12 @@ struct CEmitterOptions {
   /// body using PrecallMemory and the definition linked by its image symbol
   /// when the view also includes that function's EH funclets.
   va_t PrecallEntry = InvalidVA;
+  /// Functions of the image that the unit calls and does not define, in the
+  /// form a unit that defines them prints: a call passes what the callee's
+  /// parameters take. A view of one function names the filters of its
+  /// `__except` clauses here, which the whole image's unit defines beside it
+  /// (HighC).
+  std::vector<const HighFunc *> KnownCallees;
   bool EmitIncludes = true;
   /// The unit is a whole program, which a C compiler takes as one: its main
   /// holds to the result and parameters C gives main.  A single function's

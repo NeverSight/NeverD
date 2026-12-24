@@ -245,7 +245,8 @@ TEST(CSymbolNames, KnownArgumentsFillOneRegisterEach) {
                           HighExpr::makeConst(5, 4),
                           HighExpr::makeConst(6, 4)})})},
       BinaryFormat::COFF, Arch::ARM);
-  EXPECT_NE(Source.find("extern int __intrinsic_setjmpex(int32_t, int32_t);"),
+  EXPECT_NE(Source.find("extern __attribute__((returns_twice)) int "
+                        "__intrinsic_setjmpex(int32_t, int32_t);"),
             NotFound)
       << Source;
   EXPECT_NE(Source.find("__intrinsic_setjmpex(1, 2);"), NotFound) << Source;

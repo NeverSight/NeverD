@@ -45,14 +45,11 @@ inline int nextDefinitionVersion(const MedFunc &Func) {
 /// then `u = concat(t, v)`, and `R = u` within the next few operations.
 bool keepsUpperBytesOfWrite(const std::vector<MedOp> &Ops, size_t At);
 
-/// The block straight-line code goes on in after the call \p Block.Ops[\p At]
-/// when the call ends its block because it unwinds into a landing pad
-/// (CFGBuilder::unwindsIntoCurrentLandingPadBefore), as an LLVM invoke ends
-/// one: only operations of the call's own instruction follow it, and the one
-/// block it goes on to has no other way in. Null otherwise. The call's results
-/// are read there as they would be in the call's own block.
+/// The unique fallthrough without any other way in after a call. For an
+/// invoke, the call's own instruction may emit trailing operations. With
+/// \p AllowTerminalCall, also accept an ordinary call ending the block.
 MedBlock *straightLineContinuation(MedFunc &Func, const MedBlock &Block,
-                                   size_t At);
+                                   size_t At, bool AllowTerminalCall = false);
 
 } // namespace neverd::lowtomed_detail
 

@@ -4,6 +4,7 @@
 
 #include "TranslationCacheIdentity.h"
 
+#include "neverd/support/CloneModule.h"
 #include "neverd/translate/Limits.h"
 #include "neverd/translate/RuntimeABI.h"
 #include "neverd/translate/RuntimeHelpers.h"
@@ -35,7 +36,6 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/Transforms/InstCombine/InstCombine.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cmath>
@@ -824,7 +824,7 @@ compileTranslationObjectWithTargetV1(const llvm::Module &Module,
 
   // Every transform and every backend preparation step owns this clone.  The
   // const input remains byte-for-byte unchanged on all exits below.
-  std::unique_ptr<llvm::Module> Working = llvm::CloneModule(Module);
+  std::unique_ptr<llvm::Module> Working = cloneModule(Module);
   TranslationSemanticReportV1 SemanticReport;
   bool LLVMPipelineRan = false;
   switch (Options.Optimization) {

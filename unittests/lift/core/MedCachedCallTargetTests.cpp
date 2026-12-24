@@ -26,6 +26,8 @@
 
 #include "llvm/Support/raw_ostream.h"
 
+#include <tuple>
+
 namespace {
 using namespace neverd;
 
@@ -456,6 +458,276 @@ TEST(MedBoundCallStackArguments, CallsPassTheValueTheirBlockStoredLast) {
   }
 }
 
+TEST(MedBoundCallStackArguments, AStoreMayWidenTheWholeStackAddress) {
+  // Effective addresses can use a wide memory operand, while the
+  // contract reads its stack arguments using the native address width.
+  auto Bound = std::make_shared<FixedIntegerCallArguments>();
+  Bound->Parameters.push_back({SourceABICarrierKind::Stack, 0, 0, 4});
+  const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 4); };
+  enum Case {
+    AtSP,
+    Displaced,
+    Overlap,
+    Narrow,
+    LowView,
+    OtherReg,
+    Signed,
+    Unknown
+  };
+  for (Case Kind :
+       {AtSP, Displaced, Overlap, Narrow, LowView, OtherReg, Signed, Unknown}) {
+    SCOPED_TRACE(Kind);
+    MedFunc F;
+    auto &Ops = F.Blocks.emplace_back().Ops;
+    const uint16_t Width = Kind == LowView ? 8 : 4;
+    auto SP = reg(1, Kind == OtherReg ? x86reg::RAX : x86reg::RSP, Width);
+    SP.TheArch = Kind == Narrow || Kind == LowView ? Arch::X64
+                 : Kind == Unknown                 ? Arch::Unknown
+                                                   : Arch::X86;
+    const auto Slot = value(2, Width);
+    const auto Wide = value(3);
+    const auto Loaded = value(4, 4);
+    const auto Offset = MedVar::makeConst(Kind == AtSP ? 0 : 8, Width);
+    Ops.push_back(op(NdOp::INT_ADD, Slot, {SP, Offset}));
+    // On a 64-bit target the low view has the same SSA key as Slot,
+    // but it lost half the address before the widening.
+    Ops.push_back(op(Kind == Signed ? NdOp::INT_SEXT : NdOp::INT_ZEXT, Wide,
+                     {Kind == AtSP ? SP : value(2, 4)}));
+    Ops.push_back(op(NdOp::STORE, {}, {Wide, Word(7)}));
+    if (Kind == Overlap) {
+      Ops.push_back(op(NdOp::INT_ADD, value(5, 4), {SP, Word(11)}));
+      Ops.push_back(op(NdOp::STORE, {}, {value(5, 4), Word(0)}));
+    }
+    Ops.push_back(op(NdOp::LOAD, Loaded, {Slot}));
+    Ops.push_back(op(NdOp::CALL, {}, {Word(0x1000), Loaded}));
+    Ops.back().IntegerCallSignature = Bound;
+    const bool Forward = Kind == AtSP || Kind == Displaced;
+    EXPECT_EQ(forwardBoundCallStackArguments(F), Forward);
+    EXPECT_EQ(Ops.back().Inputs[1], Forward ? Word(7) : Loaded);
+  }
+}
+
+TEST(MedBoundCallStackArguments, AnAdjustedSPCanArriveInATemporary) {
+  // The pop following a get-PC call can leave the adjusted SP in an SSA
+  // temporary which a successor uses for both stores and bound loads.
+  auto Bound = std::make_shared<FixedIntegerCallArguments>();
+  Bound->Parameters.push_back({SourceABICarrierKind::Stack, 0, 0, 4});
+  Bound->Parameters.push_back({SourceABICarrierKind::Stack, 0, 4, 4});
+  const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 4); };
+  const auto Temp = [](int Id, uint16_t Size = 4) {
+    auto V = value(Id, Size);
+    V.TheArch = Arch::X86;
+    return V;
+  };
+  enum Case { Popped, OtherBase, OtherVersion, Ambiguous, NarrowView, NoSSA };
+  for (Case Kind :
+       {Popped, OtherBase, OtherVersion, Ambiguous, NarrowView, NoSSA}) {
+    SCOPED_TRACE(Kind);
+    MedFunc F;
+    F.SkippedSSA = Kind == NoSSA;
+    F.Blocks.resize(2);
+    auto &Entry = F.Blocks.front();
+    auto &Next = F.Blocks.back();
+    Entry.Id = 0;
+    Next.Id = 1;
+    Entry.Succs = {1};
+    Next.Preds = {0};
+    auto SP = reg(1, Kind == OtherBase ? x86reg::RAX : x86reg::RSP, 4);
+    SP.TheArch = Arch::X86;
+    auto Pop = Temp(2);
+    Pop.SSAVer = 1;
+    auto Def = Pop;
+    if (Kind == NarrowView)
+      Def.Size = SP.Size = 8;
+    Entry.Ops.push_back(op(NdOp::INT_ADD, Def, {SP, Word(4)}));
+    if (Kind == Ambiguous)
+      Entry.Ops.push_back(op(NdOp::COPY, Def, {Word(0)}));
+    auto Read = Pop;
+    if (Kind == OtherVersion)
+      ++Read.SSAVer;
+    Next.Ops = {op(NdOp::INT_ZEXT, Temp(3, 8), {Pop}),
+                op(NdOp::STORE, {}, {Temp(3, 8), Word(7)}),
+                op(NdOp::INT_ADD, Temp(4), {Pop, Word(4)}),
+                op(NdOp::INT_ZEXT, Temp(5, 8), {Temp(4)}),
+                op(NdOp::STORE, {}, {Temp(5, 8), Word(9)}),
+                op(NdOp::INT_ADD, Temp(6), {Read, Word(0)}),
+                op(NdOp::LOAD, Temp(7), {Temp(6)}),
+                op(NdOp::INT_ADD, Temp(8), {Read, Word(4)}),
+                op(NdOp::LOAD, Temp(9), {Temp(8)}),
+                op(NdOp::CALL, {}, {Word(0x2000), Temp(7), Temp(9)})};
+    Next.Ops.back().IntegerCallSignature = Bound;
+    EXPECT_EQ(forwardBoundCallStackArguments(F), Kind == Popped);
+    const auto &Operands = Next.Ops.back().Inputs;
+    EXPECT_EQ(Operands[1], Kind == Popped ? Word(7) : Temp(7));
+    EXPECT_EQ(Operands[2], Kind == Popped ? Word(9) : Temp(9));
+  }
+}
+
+TEST(MedBoundCallStackArguments, ASpilledCountSurvivesOnlyDisjointWrites) {
+  // Spill the first copy's byte count and reload it for a second copy.
+  // Only the source argument can be simplified, not the physical load.
+  enum Case {
+    Separate,
+    Touching,
+    Overlap,
+    PartialStore,
+    UnknownTarget,
+    DynamicCount,
+    Unbound,
+    Inconsistent,
+    NarrowDestination,
+    NarrowLength,
+    UnknownBase,
+    UserPrototype,
+    NoSSA,
+    Handler,
+    DifferentWidth,
+    BelowCallSP
+  };
+  for (const auto Format :
+       {BinaryFormat::ELF, BinaryFormat::MachO, BinaryFormat::COFF})
+    for (Case Kind : {Separate, Touching, Overlap, PartialStore, UnknownTarget,
+                      DynamicCount, Unbound, Inconsistent, NarrowDestination,
+                      NarrowLength, UnknownBase, UserPrototype, NoSSA, Handler,
+                      DifferentWidth, BelowCallSP}) {
+      SCOPED_TRACE(static_cast<int>(Format));
+      SCOPED_TRACE(Kind);
+      BinaryImage Image;
+      Image.Arch = Arch::AArch64;
+      Image.Format = Format;
+      Image.Bits = Bitness::Bits64;
+      Image.Imports.push_back({"", "memcpy", 0, 0x2000});
+      const auto &TRI = getTargetRegInfo(Image.Arch);
+      const auto Temp = [](int Id) {
+        auto V = value(Id);
+        V.TheArch = Arch::AArch64;
+        V.SSAVer = 1;
+        return V;
+      };
+      const auto Word = [](uint64_t V) { return MedVar::makeConst(V, 8); };
+      MedFunc F;
+      F.Entry = 0x1000;
+      F.SkippedSSA = Kind == NoSSA;
+      F.FrameSize = 64;
+      auto &B = F.Blocks.emplace_back();
+      B.Id = 0;
+      B.StartAddr = F.Entry;
+      auto SP = reg(1, TRI.StackPointer);
+      SP.TheArch = Image.Arch;
+      auto Base = SP;
+      Base.SSAVer = 1;
+      const auto Saved = Temp(2), Destination = Temp(3), Read = Temp(4);
+      const auto Count = Temp(5);
+      auto Arg = Temp(6);
+      Arg.Kind = MedVar::Param;
+      Arg.SSAVer = 0;
+      Arg.RegOff = kNoParamReg;
+      F.Params = {Arg};
+      const auto First = Word(Kind == UnknownTarget ? 0x3000 : 0x2000);
+      const auto V = Kind == DynamicCount ? Arg : Word(8);
+      const auto At = Kind == Overlap ? 9 : Kind == Touching ? 8 : 32;
+      B.Ops = {op(NdOp::COPY, SP, {SP}),
+               op(NdOp::INT_SUB, Base, {SP, Word(48)}),
+               op(Kind == BelowCallSP ? NdOp::INT_SUB : NdOp::INT_ADD, Saved,
+                  {Base, Word(Kind == BelowCallSP ? 8 : 16)}),
+               op(NdOp::INT_ADD, Destination, {Base, Word(At)}),
+               op(NdOp::STORE, {},
+                  {Saved,
+                   Kind == DifferentWidth ? MedVar::makeConst(8, 4) : Word(8)}),
+               op(NdOp::CALL, {}, {First}),
+               op(NdOp::LOAD, Read, {Saved}),
+               op(NdOp::COPY, Count, {Read}),
+               op(NdOp::CALL, {}, {Word(0x2000)}),
+               op(NdOp::RETURN, {}, {})};
+      if (Kind == PartialStore)
+        B.Ops.insert(B.Ops.begin() + 6,
+                     op(NdOp::STORE, {}, {Saved, MedVar::makeConst(0, 1)}));
+      if (Kind == Handler)
+        B.ExceptionalSuccs.emplace_back(1, 0x3000);
+      auto Bound = std::make_shared<FixedIntegerCallArguments>();
+      for (unsigned I = 0; I < 3; ++I)
+        Bound->Parameters.push_back(
+            {SourceABICarrierKind::IntegerRegister, TRI.IntParamRegs[I], 0, 8});
+      for (const int I : {5, static_cast<int>(B.Ops.size()) - 2}) {
+        auto &C = F.CallInfos.emplace_back();
+        C.BlockId = B.Id;
+        C.OpIdx = I;
+        C.TargetAddr = B.Ops[I].Inputs[0].ConstVal;
+        C.ArgumentsFromPrototype = true;
+        C.IntegerRegisterArgCount = 3;
+        C.Args = {Kind == UnknownBase ? Arg : Destination, Arg,
+                  I == 5 ? V : Count};
+        if (Kind == Unbound && I != 5)
+          continue;
+        B.Ops[I].IntegerCallSignature = Bound;
+        // A wider carrier is not proof that the called routine observes
+        // the whole address or count.
+        if (I == 5 && (Kind == NarrowDestination || Kind == NarrowLength)) {
+          auto Partial = std::make_shared<FixedIntegerCallArguments>(*Bound);
+          Partial->Parameters[Kind == NarrowDestination ? 0 : 2].Bytes = 4;
+          B.Ops[I].IntegerCallSignature = Partial;
+        }
+        for (auto &A : C.Args)
+          B.Ops[I].addInput(A);
+        if (Kind == Inconsistent && I != 5)
+          B.Ops[I].Inputs[3] = Arg;
+      }
+      std::set<va_t> Overrides;
+      if (Kind == UserPrototype)
+        Overrides.insert(0x2000);
+      recoverSpilledTransferCounts(F, Image, Overrides);
+      EXPECT_EQ(F.CallInfos.back().Args.back(),
+                Kind == Separate || Kind == Touching ? Word(8) : Count);
+      const auto &Last = B.Ops[B.Ops.size() - 2];
+      if (Kind != Unbound)
+        EXPECT_EQ(Last.Inputs[3],
+                  Kind == Inconsistent ? Arg : F.CallInfos.back().Args.back());
+      EXPECT_EQ(B.Ops[B.Ops.size() - 4].Opcode, NdOp::LOAD);
+      EXPECT_FALSE(B.Ops[B.Ops.size() - 4].Dead);
+    }
+}
+
+TEST(MedBoundCallStackArguments, ConsecutivePushesHaveDifferentSPVersions) {
+  for (const unsigned Bytes : {4u, 8u}) {
+    auto Bound = std::make_shared<FixedIntegerCallArguments>();
+    const auto Word = [&](uint64_t V) { return MedVar::makeConst(V, Bytes); };
+    const auto SP = [&](unsigned I) {
+      auto R = reg(1, x86reg::RSP, Bytes);
+      R.SSAVer = I;
+      return R;
+    };
+    for (int I = 0; I < 3; ++I)
+      Bound->Parameters.push_back({SourceABICarrierKind::Stack, 0,
+                                   static_cast<int64_t>(I * Bytes),
+                                   static_cast<uint16_t>(Bytes)});
+    for (const unsigned Step : {Bytes, Bytes / 2}) {
+      MedFunc F;
+      auto &Ops = F.Blocks.emplace_back().Ops;
+      Ops = {op(NdOp::STORE, {}, {SP(1), Word(7)}),
+             op(NdOp::INT_SUB, SP(2), {SP(1), Word(Bytes)}),
+             op(NdOp::STORE, {}, {SP(2), Word(5)}),
+             op(NdOp::INT_SUB, SP(3), {SP(2), Word(Step)}),
+             op(NdOp::STORE, {}, {SP(3), Word(3)}),
+             op(NdOp::LOAD, value(2, Bytes), {SP(3)}),
+             op(NdOp::INT_ADD, value(3, Bytes), {SP(3), Word(Bytes)}),
+             op(NdOp::LOAD, value(4, Bytes), {value(3, Bytes)}),
+             op(NdOp::INT_ADD, value(5, Bytes), {SP(3), Word(2 * Bytes)}),
+             op(NdOp::LOAD, value(6, Bytes), {value(5, Bytes)}),
+             op(NdOp::INDIR_CALL, {},
+                {value(7, Bytes), value(2, Bytes), value(4, Bytes),
+                 value(6, Bytes)})};
+      Ops.back().IntegerCallSignature = Bound;
+      ASSERT_TRUE(forwardBoundCallStackArguments(F));
+      const auto &Operands = Ops.back().Inputs;
+      EXPECT_EQ(Operands[1], Word(3));
+      // A half-step overlaps two carriers. Neither later read can be
+      // replaced by one word, even though the argument count is fixed.
+      EXPECT_EQ(Operands[2], Step == Bytes ? Word(5) : value(4, Bytes));
+      EXPECT_EQ(Operands[3], Step == Bytes ? Word(7) : value(6, Bytes));
+    }
+  }
+}
+
 TEST(MedCachedCallTarget, RetainsTheOriginalMutableImportObservation) {
   auto B = cached();
   // Updating the IAT does not change the already captured callable. This
@@ -611,9 +883,11 @@ TEST(MedCachedCallTarget,
 }
 
 TEST(MedCachedCallTarget, HighIRNamesOnlyImportsWhoseReadStillReachesTheCall) {
-  enum class Transport { Direct, Copy, Spill };
-  for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64})
-    for (Transport Via : {Transport::Direct, Transport::Copy, Transport::Spill})
+  enum class Transport { Direct, Copy, Spill, PredecessorFrame, CheckedStore };
+  for (Arch Architecture : {Arch::X86, Arch::X64, Arch::ARM, Arch::AArch64,
+                            Arch::MIPS32EL, Arch::MIPS64})
+    for (Transport Via : {Transport::Direct, Transport::Copy, Transport::Spill,
+                          Transport::PredecessorFrame, Transport::CheckedStore})
       for (bool SlotChanges : {false, true}) {
         SCOPED_TRACE(static_cast<int>(Architecture));
         SCOPED_TRACE(static_cast<int>(Via));
@@ -642,6 +916,39 @@ TEST(MedCachedCallTarget, HighIRNamesOnlyImportsWhoseReadStillReachesTheCall) {
                      MedVar::makeConst(kObservationSlotOffset, PointerBytes)}),
                  op(NdOp::LOAD, Observed, {Address})};
         const auto ObservationIndex = B.Ops.size() - 1;
+        MedBlock Entry;
+        if (Via == Transport::PredecessorFrame ||
+            Via == Transport::CheckedStore) {
+          // The address is a private spill, even when the frame pointer was
+          // set before this block. Checking alignment is not a memory write.
+          const auto Frame = Temp();
+          auto Adjust = op(
+              NdOp::INT_SUB, Frame,
+              {SP, MedVar::makeConst(kObservationSpillOffset, PointerBytes)});
+          if (Via == Transport::PredecessorFrame) {
+            Entry.Id = 0;
+            Entry.StartAddr = kObservationEntry - 1;
+            Entry.Succs = {1};
+            Adjust.Addr = Entry.StartAddr;
+            Entry.Ops.push_back(Adjust);
+            B.Id = 1;
+            B.Preds = {0};
+          } else {
+            B.Ops.push_back(Adjust);
+            auto Checked = Frame;
+            if (PointerBytes < 8) {
+              Checked = Temp();
+              Checked.Size = 8;
+              B.Ops.push_back(op(NdOp::INT_ZEXT, Checked, {Frame}));
+            }
+            B.Ops.push_back(
+                op(NdOp::INTRINSIC, {},
+                   {MedVar::makeConst(uint64_t(Intrinsic::RequireAligned), 2),
+                    Checked, MedVar::makeConst(PointerBytes, 8)}));
+          }
+          B.Ops.push_back(
+              op(NdOp::STORE, {}, {Frame, MedVar::makeConst(8, PointerBytes)}));
+        }
         if (SlotChanges)
           B.Ops.push_back(op(NdOp::STORE, {},
                              {Address, MedVar::makeConst(kReplacementCallable,
@@ -677,6 +984,10 @@ TEST(MedCachedCallTarget, HighIRNamesOnlyImportsWhoseReadStillReachesTheCall) {
         F.Name = kObservationFunction;
         F.FrameSize = kObservationFrameBytes;
         F.Blocks = {B};
+        if (!Entry.Ops.empty()) {
+          F.Entry = Entry.StartAddr;
+          F.Blocks.insert(F.Blocks.begin(), std::move(Entry));
+        }
         const auto Slot = kObservationSlotBase + kObservationSlotOffset;
         const std::map<va_t, std::string> Names{{Slot, kObservedImport}};
         MedToHighConverter Converter;
@@ -826,6 +1137,66 @@ TEST(MedCachedCallTarget, MachineSummaryAdapterKeepsTheOriginalCallOperand) {
     Clobber.addInput(NdVar::cst(0, 4));
     B.Ops.insert(B.Ops.begin() + 3, Clobber);
     EXPECT_TRUE(resolveLowBlockCallTargets(B, Arch::X64).empty());
+  }
+}
+
+TEST(MedCachedCallTarget, ASlotPrototypeTypesTheCaptureEvenWithoutAnSDK) {
+  // A captured value may no longer equal the slot. Typing the call must
+  // neither read the slot again nor turn the call into a direct one.
+  for (auto [Module, Name, Count, Known] :
+       {std::tuple{"ntdll.dll", "RtlMoveMemory", 3u, true},
+        {"ntoskrnl.exe", "RtlZeroMemory", 2u, true},
+        {"other.dll", "RtlMoveMemory", 3u, false},
+        {"ntdll.dll", "RtlMoveMemory", 2u, false},
+        {"ntdll.dll", "RtlCopyMemory", 3u, false}}) {
+    SCOPED_TRACE(Module);
+    SCOPED_TRACE(Name);
+    SCOPED_TRACE(Count);
+    BinaryImage Image;
+    Image.Arch = Arch::ARM;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Import Imported;
+    Imported.Module = Module;
+    Imported.Name = Name;
+    Imported.IATAddr = 0x3000;
+    Image.Imports.push_back(Imported);
+    const auto Word = NdType::makeInt(4, false);
+    HighFunc F;
+    F.Entry = 0x1000;
+    F.Name = "captured";
+    F.ReturnType = NdType::makeVoid();
+    F.Params = {{"target", Word}, {"address", Word}};
+    auto Parameter = [&](int Index) {
+      auto P = value(Index, 4);
+      P.Kind = MedVar::Param;
+      P.TheArch = Image.Arch;
+      return HighExpr::makeVar(P, Word);
+    };
+    std::vector<ExprPtr> Args(Count - 1, Parameter(1));
+    Args.push_back(HighExpr::makeConst(4, 4));
+    HighStmt S;
+    S.Kind = StmtKind::Call;
+    S.CallExpr =
+        HighExpr::makeCall("indirect", Imported.IATAddr, std::move(Args));
+    S.CallExpr->IsIndirectCall = true;
+    S.CallExpr->IndirectTarget = Parameter(0);
+    S.CallExpr->Type = NdType::makeVoid();
+    F.Body.push_back(S);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Output(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, Output, Options));
+    EXPECT_EQ(Source.find(Name), std::string::npos) << Source;
+    EXPECT_EQ(Source.find("void (*)(void *") != std::string::npos, Known)
+        << Source;
+    if (Known)
+      source_call_execution_test::checkSyntax(
+          Source,
+          {"--target=thumbv7-pc-windows-msvc", "-ffreestanding", "-std=c2x"});
   }
 }
 

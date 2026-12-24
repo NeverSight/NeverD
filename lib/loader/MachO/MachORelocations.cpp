@@ -645,7 +645,12 @@ llvm::Error applyObjectRelocations(const llvm::object::MachOObjectFile &Obj,
       if (SegOff >= ApplySeg->Data.size())
         return relocationError("relocation field is out of bounds", SecAddr,
                                RAddr);
-      va_t S = SymVal;
+      // The object loader keeps the original section addresses. Local
+      // UNSIGNED fields already include their section address; the section
+      // ordinal supplies ownership, not a second base to add. External
+      // fields instead carry just an addend relative to the symbol.
+      const va_t S =
+          !Info.IsExternal && isUnsignedType(Img.Arch, RType) ? 0 : SymVal;
       va_t P = SecAddr + RAddr;
       auto RecordRelDataPtr = [&]() {
         const Segment *PSeg = Img.getSegmentFor(P);
@@ -668,24 +673,20 @@ llvm::Error applyObjectRelocations(const llvm::object::MachOObjectFile &Obj,
             diagnoseRelocation("unresolved x86-64 target", SecAddr, RAddr);
             continue;
           }
+          // A local displacement already reaches the target from the
+          // next instruction in this layout, even across sections.
+          if (!Info.IsExternal)
+            continue;
           int32_t Existing = 0;
           std::memcpy(&Existing, ApplySeg->Data.data() + SegOff, 4);
-          std::optional<int64_t> Displacement;
-          if (Info.IsExternal) {
-            auto Target = addSigned(S, Existing);
-            if (!Target || P > InvalidVA - 4 - *Tail)
-              return relocationError("x86-64 relocation overflows", SecAddr,
-                                     RAddr);
-            Displacement = signedDifference(*Target, P + 4 + *Tail);
-          } else {
-            auto SectionDelta = signedDifference(S, SecAddr);
-            if (SectionDelta) {
-              int64_t Sum = 0;
-              if (!llvm::AddOverflow(*SectionDelta,
-                                     static_cast<int64_t>(Existing), Sum))
-                Displacement = Sum;
-            }
-          }
+          // SIGNED_1/2/4 encode the negative tail length in the field.
+          // Undo that bias before measuring from the end of the instruction.
+          const auto Target =
+              addSigned(S, int64_t(Existing) + static_cast<int64_t>(*Tail));
+          if (!Target || P > InvalidVA - 4 - *Tail)
+            return relocationError("x86-64 relocation overflows", SecAddr,
+                                   RAddr);
+          const auto Displacement = signedDifference(*Target, P + 4 + *Tail);
           if (!Displacement ||
               *Displacement < std::numeric_limits<int32_t>::min() ||
               *Displacement > std::numeric_limits<int32_t>::max())
@@ -693,7 +694,7 @@ llvm::Error applyObjectRelocations(const llvm::object::MachOObjectFile &Obj,
                                    SecAddr, RAddr);
           const int32_t Val = static_cast<int32_t>(*Displacement);
           std::memcpy(ApplySeg->Data.data() + SegOff, &Val, 4);
-          if (Info.IsExternal && RType == X86_64_RELOC_SIGNED)
+          if (RType == X86_64_RELOC_SIGNED)
             RecordRelDataPtr();
         } else if (RType == X86_64_RELOC_UNSIGNED) {
           if (Info.IsScattered || Info.IsPCRel || Info.Length > 3)

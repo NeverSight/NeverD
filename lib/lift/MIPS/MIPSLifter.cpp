@@ -939,13 +939,20 @@ LowDelaySlot MIPSLifter::liftControl(const cs_insn &Head, const cs_insn *Slot,
                            (uint64_t(Word & 0x03ffffff) << Shift)),
                    S.Width);
   } else {
-    Conditional = !isZeroEqualityBranch(Word);
+    // BAL is BGEZAL zero. Its likely form also always executes the slot.
+    // A synthetic bypass edge would join the incoming return registers
+    // with the call results, even though the call is unconditional.
+    const bool AlwaysLink =
+        Opcode == mips::major::REGIMM && !RS && (RT == 17 || RT == 19);
+    Conditional = !isZeroEqualityBranch(Word) && !AlwaysLink;
     Destination = NdVar::cst(
         Address(Next + uint64_t(int64_t(int16_t(Word)) *
                                 (isMIPSCompressedMode(Mode) ? 2 : 4))),
         S.Width);
     if (!Conditional) {
       // The delay slot, when present, always executes before the transfer.
+      if (AlwaysLink)
+        Link = 31;
     } else if ((Word >> 16) == 0x041c) {
       const auto Control = S.makeTemp(4);
       S.emitIntrinsic(Intrinsic::MIPSReadDSPControl, Control);

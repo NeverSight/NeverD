@@ -315,6 +315,90 @@ size_t occurrences(const std::string &Text, const std::string &Needle) {
   return Count;
 }
 
+/// An image whose code at Entry is \p Words, beside `RtlUnwind`: imported in
+/// the slot eight bytes into ImportSlot's page, and exported by the image
+/// itself at Entry + 0x40.
+BinaryImage ownRoutineImage(std::vector<uint32_t> Words) {
+  BinaryImage Img;
+  Img.Arch = Arch::AArch64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Words.resize(0x44 / 4, Nop);
+  Words.back() = Ret;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = Words.size() * 4;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.resize(Text.Size);
+  std::memcpy(Text.Data.data(), Words.data(), Text.Size);
+  Img.Segments.push_back(std::move(Text));
+  Import Unwinder;
+  Unwinder.Name = "RtlUnwind";
+  Unwinder.Module = "KERNEL32.dll";
+  Unwinder.IATAddr = ImportSlot + 8;
+  Img.Imports.push_back(Unwinder);
+  Export Own;
+  Own.Name = "RtlUnwind";
+  Own.Addr = Entry + 0x40;
+  Img.Exports.push_back(Own);
+  return Img;
+}
+
+TEST(ARM64SEHLocalUnwind, TheImagesOwnRoutineIsKnownByItsCode) {
+  // The static runtime of each compiler version, and a direct call.
+  const std::vector<std::vector<uint32_t>> Routines{
+      {
+          0xd503237f, // pacibsp
+          0xa9bf7bfd, // stp x29, x30, [sp, #-0x10]!
+          0x910003fd, // mov x29, sp
+          0xb0000008, // adrp x8, ImportSlot
+          0xf9400508, // ldr x8, [x8, #8]
+          0xd2800003, // mov x3, #0
+          0xd2800002, // mov x2, #0
+          0xd63f0100, // blr x8
+      },
+      {
+          0xa9bf7bfd, // stp x29, x30, [sp, #-0x10]!
+          0x910003fd, // mov x29, sp
+          0xb0000008, // adrp x8, ImportSlot
+          0x91002108, // add x8, x8, #8
+          0xc8dffd09, // ldar x9, [x8]
+          0xd2800003, // mov x3, #0
+          0xd2800002, // mov x2, #0
+          0xd63f0120, // blr x9
+      },
+      {
+          0xa9bf7bfd, // stp x29, x30, [sp, #-0x10]!
+          0x910003fd, // mov x29, sp
+          0xd2800003, // mov x3, #0
+          0xd2800002, // mov x2, #0
+          0x9400000c, // bl RtlUnwind
+      }};
+  const auto Enters = [](std::vector<uint32_t> Words) {
+    return isLowSEHLocalUnwindCallee(ownRoutineImage(std::move(Words)), Entry);
+  };
+  for (const std::vector<uint32_t> &Words : Routines) {
+    EXPECT_TRUE(Enters(Words));
+    // Whatever else an instruction does is not the routine, nor is a call
+    // without the frame, the record or the value it passes.
+    for (size_t I = 0; I < Words.size(); ++I) {
+      SCOPED_TRACE(I);
+      std::vector<uint32_t> Changed = Words;
+      Changed[I] = 0xaa0103e0; // mov x0, x1
+      EXPECT_FALSE(Enters(Changed));
+    }
+  }
+  // Another slot, and another callee.
+  std::vector<uint32_t> Changed = Routines[0];
+  Changed[4] = 0xf9400108; // ldr x8, [x8]
+  EXPECT_FALSE(Enters(Changed));
+  Changed = Routines[2];
+  Changed[4] = 0x9400000b; // bl RtlUnwind - 4
+  EXPECT_FALSE(Enters(Changed));
+}
+
 TEST(ARM64SEHLocalUnwind, TheVeneerAndTheSavedEntryStackPointerCertify) {
   // Nothing records the veneer as the import's stub: its code names the
   // import slot.  x0 reloads the slot the prologue fills with the entry

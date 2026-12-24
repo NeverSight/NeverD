@@ -2958,7 +2958,7 @@ struct ObjectBindings {
               Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
               Op.Inputs[0].isConst() &&
               Addresses.contains(Op.Inputs[0].ConstVal))
-            Op.SourceObservedLoad = true;
+            Op.SourceObserved = true;
   }
 };
 } // namespace
@@ -6039,7 +6039,7 @@ void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
     Demand.settle(Func, Count);
     for (auto *Read : Readbacks)
       if (!Demand.bytesRead(Read->Output))
-        Read->SourceObservedLoad = true;
+        Read->SourceObserved = true;
   }
 
   // A volatile bit test may be checked again by BUG_ON or WARN_ON.
@@ -6074,8 +6074,8 @@ void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
             Retry->Compared->Size == Start->Load->Output.Size &&
             *Retry->Compared == Start->Load->Output &&
             *Retry->Pointer == *Start->Pointer) {
-          Start->Load->SourceObservedLoad = true;
-          Retry->Load->SourceObservedLoad = true;
+          Start->Load->SourceObserved = true;
+          Retry->Load->SourceObserved = true;
         }
       }
       continue;
@@ -6098,7 +6098,7 @@ void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
             Second->Pointer->Size == Second->Compared->Size &&
             *Second->Compared == *Second->Pointer &&
             Second->Load->Output.Size == getTargetRegInfo(TheArch).PointerSize)
-          Second->Load->SourceObservedLoad = true;
+          Second->Load->SourceObserved = true;
         continue;
       }
       auto *P = block(B->Preds.front());
@@ -6112,8 +6112,8 @@ void preserveX86LinuxObservations(MedFunc &Func, Arch TheArch) {
           First->Displacement != Second->Displacement ||
           *First->Pointer != *Second->Pointer)
         continue;
-      First->Load->SourceObservedLoad = true;
-      Second->Load->SourceObservedLoad = true;
+      First->Load->SourceObserved = true;
+      Second->Load->SourceObserved = true;
     }
     if (Kind == unsigned(Intrinsic::X86LinuxWarn) && Exit.Preds.size() == 1) {
       auto *B = block(Exit.Preds.front());

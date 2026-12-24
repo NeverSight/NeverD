@@ -448,10 +448,10 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // register is merely unrelated loop-carried scratch (the low half is
       // consumed immediately while only the scratch high half reaches a loop
       // PHI).
-      // A call that unwinds into a landing pad ends its block, and its
-      // straight-line code goes on in the block after it.
-      MedBlock *const Continuation =
-          lowtomed_detail::straightLineContinuation(Func, Blk, OI);
+      // Direct calls can end a block even without a landing pad. Check
+      // physical reads in their unique continuation just as for an invoke.
+      MedBlock *const Continuation = lowtomed_detail::straightLineContinuation(
+          Func, Blk, OI, Op.Opcode == NdOp::CALL);
       std::vector<const MedOp *> Region;
       for (size_t J = OI + 1; J < Blk.Ops.size(); ++J)
         Region.push_back(&Blk.Ops[J]);
@@ -510,7 +510,10 @@ void modelCallWideIntReturn(MedFunc &Func, Arch TheArch,
       // dead-PHI pair would be misread as a wide return and split a plain `int`
       // result into R0:R1, dropping it.  (-O0 genuine i64 spills both halves =>
       // ReadLo && ReadHi => StraightLine; -O2 carried i64 reads neither here.)
-      const int ExitId = Continuation ? Continuation->Id : Blk.Id;
+      // An extra ordinary edge must not extend the loop-PHI heuristic.
+      const int ExitId = Continuation && !Blk.ExceptionalSuccs.empty()
+                             ? Continuation->Id
+                             : Blk.Id;
       bool LoopCarried = !ReadLo && !ReadHi && !RedefLo && !RedefHi &&
                          succHasRegPhi(ExitId, LoReg) &&
                          succHasRegPhi(ExitId, HiReg);

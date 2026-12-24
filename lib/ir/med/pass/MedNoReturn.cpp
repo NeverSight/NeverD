@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/IntrinsicTermination.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/InternalNoReturn.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 
@@ -134,6 +135,12 @@ bool provesNoReturn(const MedFunc &Func, Arch TheArch,
         if (Op.Opcode == NdOp::INTRINSIC &&
             terminalMayResumeCaller(
                 static_cast<Intrinsic>(Op.Inputs[0].ConstVal)))
+          return false;
+        // A local unwind goes on in a frame that is still active, which is
+        // the caller's where a termination handler makes it.
+        if (Image && Op.Opcode == NdOp::CALL && Op.NumInputs &&
+            Op.Inputs[0].isConst() &&
+            isLowSEHLocalUnwindCallee(*Image, Op.Inputs[0].ConstVal))
           return false;
         SawProvenTerminator = true;
         PathTerminates = true;

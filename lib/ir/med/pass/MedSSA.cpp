@@ -21,6 +21,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/SEHFrameProof.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
 #include "neverd/ir/med/MedCallLeftovers.h"
@@ -50,6 +51,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -224,7 +226,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     MedVar IncomingSP;
     uint64_t Bytes;
   };
-  std::map<int, SharedFrame> SharedCxxStackFrames;
+  std::map<int, SharedFrame> SharedStackFrames;
   std::vector<bool> IsRoot(N, false);
   auto AddRoot = [&](int Root) {
     if (Root < 0 || Root >= N || IsRoot[Root])
@@ -867,7 +869,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               if (V != VarOfId.end() && V->second.Kind == MedVar::Reg &&
                   V->second.RegOff == TRI.FramePointer &&
                   V->second.Size == TRI.PointerSize) {
-                SharedCxxStackFrames.emplace(
+                SharedStackFrames.emplace(
                     B, SharedFrame{V->second, SP->second, Plan->FPBelowSP});
                 break;
               }
@@ -888,9 +890,10 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             Low, Func, Func.Blocks[B].StartAddr, TRI, !IsRoot[B],
             /*LocalUnwindDigest=*/{}, /*CxxContinuation=*/true, &Protected,
             &Calls,
-            SEHFrameUse == LowSEHFrameUse::AnalysisIdentity
-                ? SEHFrameUse
-                : LowSEHFrameUse::InvocationIdentity);
+            // The runtime resumes on the frame of the invocation, in C too.
+            SEHFrameUse == LowSEHFrameUse::SourceProjection
+                ? LowSEHFrameUse::SourceIdentity
+                : SEHFrameUse);
         if (!IsRoot[B]) {
           // A catch can resume at a block that ordinary jumps reach too.
           // Both paths have the same certified SP. Reconstruct it at the
@@ -901,7 +904,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
               const auto V = VarOfId.find(Id);
               if (V == VarOfId.end() || !IsFullStackPointer(V->second))
                 continue;
-              SharedCxxStackFrames.emplace(
+              SharedStackFrames.emplace(
                   B, SharedFrame{V->second, V->second, *FrameBytes});
               break;
             }
@@ -966,6 +969,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         if (!IsSEHHandler && !IsLocalUnwindTarget)
           continue;
         bool NeedsFrame = IsLocalUnwindTarget;
+        const MedVar *LiveSP = nullptr;
         for (int Id : LiveIn[B]) {
           auto V = VarOfId.find(Id);
           if (V == VarOfId.end() || V->second.Kind != MedVar::Reg ||
@@ -976,6 +980,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
                 "Windows SEH establisher frame: handler is not an isolated "
                 "full-width SP root");
           NeedsFrame = true;
+          LiveSP = &V->second;
         }
         if (!NeedsFrame)
           continue;
@@ -996,8 +1001,13 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
             &UnresolvedEntries);
         Func.HasUnresolvedSEHFrame |= UnresolvedEntries;
         if (!IsRoot[B]) {
+          // The runtime enters without a predecessor's PHI copies, so the
+          // block computes the SP that both ways in bring.
           if (UnresolvedEntries)
             SharedSourceSPRoots.insert(B);
+          else if (FrameBytes && LiveSP)
+            SharedStackFrames.emplace(
+                B, SharedFrame{*LiveSP, *LiveSP, *FrameBytes});
           continue;
         }
         if (FrameBytes)
@@ -1246,7 +1256,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
     PhiLiveIn = std::move(LiveIn);
   }
 
-  for (const auto &[BlockId, Frame] : SharedCxxStackFrames) {
+  for (const auto &[BlockId, Frame] : SharedStackFrames) {
     const auto &[Output, IncomingSP, FrameBytes] = Frame;
     MedBlock &Block = Func.Blocks[BlockId];
     MedOp Restore;
@@ -1538,7 +1548,7 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
           CxxCallVersions[{F.B, Op.Addr}][Id] = GetVersion(Id);
       const bool RuntimeCoordinate =
           hasValidRegistrationRootShape(Op) ||
-          (OpIndex == 0 && SharedCxxStackFrames.count(F.B));
+          (OpIndex == 0 && SharedStackFrames.count(F.B));
       for (uint8_t I = 0; I < Op.NumInputs; ++I) {
         // A runtime coordinate defines a new frame value independently of an
         // incoming machine register, including at a resumed parent block.
@@ -2057,7 +2067,34 @@ void LowToMedConverter::buildSsa(MedFunc &Func, const LowFunc &Low) {
         It->second = Trace(V);
       return It->second;
     };
-    for (const auto &[Funclet, Parts] : SEHFuncletProtected) {
+    // Whether \p Part can raise.  An access that stays in the frame does not.
+    const auto MayRaise = [&](const ProtectedPart &Part) {
+      return llvm::any_of(Func.Blocks[Part.Block].Ops, [&](const MedOp &Op) {
+        if (!Part.Range.contains(Op.Addr) || Op.Dead ||
+            !opcodeMayRaise(Op.Opcode))
+          return false;
+        const uint16_t Bytes = Op.Opcode == NdOp::LOAD    ? Op.Output.Size
+                               : Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
+                                                          : 0;
+        if (!Bytes || !SEHFuncletFrame)
+          return true;
+        const auto At = Resolve(Op.Inputs[0]);
+        return !At ||
+               At->ValueKind !=
+                   SEHFuncletRegisterValue::Kind::EntryStackOffset ||
+               At->Offset < *SEHFuncletFrame || At->Offset > -int64_t(Bytes);
+      });
+    };
+    for (const auto &[Funclet, Protected] : SEHFuncletProtected) {
+      // The callback sees the registers of a fault, so a part that raises
+      // nothing gives it none: clang-cl's ARM64 ranges end one instruction
+      // past a call, which can be the epilogue another path joins.  Where none
+      // raises the callback never runs, and the source still says what it does
+      // with the values its range has.
+      std::vector<ProtectedPart> Parts;
+      llvm::copy_if(Protected, std::back_inserter(Parts), MayRaise);
+      if (Parts.empty())
+        Parts = Protected;
       // A PHI in a protected block is not among its operations, but it is
       // renamed before the block's entry versions are recorded, so blocks
       // that join different values record different versions.

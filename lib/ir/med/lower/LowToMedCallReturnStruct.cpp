@@ -131,9 +131,11 @@ using lowtomed_detail::straightLineContinuation;
 
 MedBlock *lowtomed_detail::straightLineContinuation(MedFunc &Func,
                                                     const MedBlock &Block,
-                                                    size_t At) {
-  if (At >= Block.Ops.size() || Block.ExceptionalSuccs.empty() ||
-      Block.Succs.size() != 1)
+                                                    size_t At,
+                                                    bool AllowTerminalCall) {
+  if (At >= Block.Ops.size() || Block.Succs.size() != 1 ||
+      (Block.ExceptionalSuccs.empty() &&
+       (!AllowTerminalCall || At + 1 != Block.Ops.size())))
     return nullptr;
   const va_t Call = Block.Ops[At].Addr;
   for (size_t I = At + 1; I < Block.Ops.size(); ++I)
@@ -150,7 +152,8 @@ MedBlock *lowtomed_detail::straightLineContinuation(MedFunc &Func,
         After = &Candidate;
         break;
       }
-  if (!After || After->Preds.size() != 1 || After->Preds.front() != Block.Id ||
+  if (!After || After == &Block || After == &Func.Blocks.front() ||
+      After->Preds.size() != 1 || After->Preds.front() != Block.Id ||
       !After->Phis.empty() || !After->ExceptionalPreds.empty())
     return nullptr;
   return After;

@@ -2404,10 +2404,14 @@ TEST(X86SystemStateSource, SmapPreservesMemoryAccessOrderAcrossBothControls) {
         const auto Before = IR.find("load i32");
         const auto Open = IR.find("call void @llvm.x86.stac()");
         const auto During = IR.find("load i32", Before + 1);
-        const auto Store = IR.find("store i32");
+        // The store writes back the word the first load read.  In a Windows
+        // image that probes the page, and stays a write no compiler removes.
+        const auto Store = IR.find(
+            Format == BinaryFormat::COFF ? "store volatile i32" : "store i32");
         const auto Close = IR.find("call void @llvm.x86.clac()");
         const auto After = IR.find("load i32", During + 1);
         ASSERT_NE(After, std::string::npos) << IR;
+        ASSERT_NE(Store, std::string::npos) << IR;
         EXPECT_LT(Before, Open) << IR;
         EXPECT_LT(Open, During) << IR;
         EXPECT_LT(During, Store) << IR;
@@ -8825,7 +8829,7 @@ TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
           unsigned Observed = 0;
           for (const auto &Block : F.Blocks)
             for (const auto &Op : Block.Ops)
-              if (!Op.Dead && Op.SourceObservedLoad) {
+              if (!Op.Dead && Op.SourceObserved) {
                 EXPECT_EQ(Op.Opcode, NdOp::LOAD);
                 EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);
                 ++Observed;
@@ -8869,7 +8873,7 @@ TEST(X86LinuxKernelSource, PublishedSelfLinkIsReadBackBeforeWarning) {
           unsigned Observed = 0;
           for (const auto &B : F.Blocks)
             for (const auto &Op : B.Ops)
-              if (!Op.Dead && Op.SourceObservedLoad)
+              if (!Op.Dead && Op.SourceObserved)
                 ++Observed;
           EXPECT_EQ(Observed, Same ? 1u : 0u) << Text.str();
           EXPECT_EQ(Text.count("661: ud2"), 1u) << Text.str();
@@ -8907,7 +8911,7 @@ TEST(X86LinuxKernelSource, PausedReaderComparesItsOwnSequenceWord) {
         unsigned Observed = 0;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.SourceObservedLoad)
+            if (!Op.Dead && Op.SourceObserved)
               ++Observed;
         EXPECT_EQ(Observed, P == Path::Retry ? 2u : 0u) << Text.str();
       });
@@ -8935,7 +8939,7 @@ TEST(X86LinuxKernelSource, RecomputedFieldGuardRequiresTheSameDisplacement) {
         unsigned Observed = 0;
         for (const auto &Block : F.Blocks)
           for (const auto &Op : Block.Ops)
-            Observed += !Op.Dead && Op.SourceObservedLoad;
+            Observed += !Op.Dead && Op.SourceObserved;
         EXPECT_EQ(Observed, Same ? 2u : 0u) << Text.str();
         if (Same)
           EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
@@ -10644,7 +10648,7 @@ TEST(X86LinuxKernelSource, LockArgumentKeepsSequenceWordRecheck) {
       unsigned Observed = 0;
       for (const auto &B : F.Blocks)
         for (const auto &Op : B.Ops)
-          if (!Op.Dead && Op.SourceObservedLoad)
+          if (!Op.Dead && Op.SourceObserved)
             ++Observed;
       EXPECT_EQ(Observed, 2u) << Text.str();
       EXPECT_EQ(Text.count("const volatile "), 2u) << Text.str();
@@ -15765,7 +15769,7 @@ TEST(X86LinuxKernelSource, PreserveDiscardedReadbackBeforeUnlock) {
         unsigned Observed = 0;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.SourceObservedLoad) {
+            if (!Op.Dead && Op.SourceObserved) {
               EXPECT_EQ(Op.Opcode, NdOp::LOAD);
               EXPECT_EQ(Op.Output.Size, 1);
               EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);

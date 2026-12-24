@@ -15,9 +15,13 @@
 #include "../../lib/loader/ELF/ELFIntegerProfile.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/IntegerRegisters.h"
 #include "neverd/loader/BinaryImageModel.h"
 #include "neverd/loader/ELF/ELFLoader.h"
@@ -25,6 +29,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/MemoryBufferRef.h"
@@ -138,8 +143,152 @@ TEST_P(SPARCTarget, LinkedELFToCAndVerifiedLLVM) {
   }
 }
 
+TEST_P(SPARCTarget, WindowCopiesAndSparseInputsKeepTheActualArgumentPositions) {
+  const Arch A = GetParam();
+  const uint32_t Save = A == Arch::SPARC64 ? 0x9de3bf50 : 0x9de3bfa0;
+  constexpr uint32_t Ret = 0x81c7e008, Restore = 0x81e80000;
+  auto Check = [&](llvm::ArrayRef<uint32_t> Code, unsigned Count) {
+    SCOPED_TRACE(Count);
+    LinkedImage File(A, Code);
+    auto Img = ELFLoader().loadBuffer(File.buffer());
+    ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      PipelineOptions Options;
+      Options.OnlyFunctionEntries = {Img->Entry};
+      Options.LiftMode = LLVM;
+      Options.EmitDumpOutput = false;
+      llvm::LLVMContext Ctx;
+      auto R = Pipeline().run(*Img, Ctx, Options);
+      ASSERT_TRUE(R.Success) << R.Error;
+      ASSERT_EQ(R.MedFuncs.size(), 1u);
+      const auto &Params = R.MedFuncs.front().Params;
+      ASSERT_EQ(Params.size(), Count);
+      if (Count > 6)
+        EXPECT_EQ(Params.back().RegOff, kNoParamReg);
+      else if (Count)
+        EXPECT_EQ(Params.back().RegOff, integerreg::gpr(8 + Count - 1));
+      CEmitterOptions Emit;
+      Emit.TheArch = A;
+      Emit.Format = BinaryFormat::ELF;
+      Emit.Image = &*Img;
+      std::string Text;
+      llvm::raw_string_ostream Out(Text);
+      if (LLVM) {
+        ASSERT_TRUE(R.LlvmModule);
+        ASSERT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+        ASSERT_TRUE(LLVMCEmitter().emit(*R.LlvmModule, Out, Emit));
+      } else {
+        ASSERT_EQ(R.HighFuncs.size(), 1u);
+        ASSERT_TRUE(HighCEmitter().emit(R.HighFuncs, Out, Emit));
+      }
+      if (Count)
+        EXPECT_NE(Text.find("arg" + std::to_string(Count - 1)),
+                  std::string::npos)
+            << Text;
+      EXPECT_EQ(Text.find("arg" + std::to_string(Count)), std::string::npos)
+          << Text;
+    }
+  };
+  // Overwrite both result words; add %i0 and %i1; read %i2 as well.
+  Check({Save, 0xb0102011, 0xb210202b, Ret, Restore}, 0);
+  Check({Save, 0xb0060019, Ret, Restore}, 2);
+  Check({Save, 0xa2060019, 0xb004401a, Ret, Restore}, 3);
+  // mov %i5, %i0; and a value supplied by RESTORE in the delay slot.
+  Check({Save, 0xb010001d, Ret, Restore}, 6);
+  Check({Save, Ret, 0x91ef4000}, 6);
+  // Read just the ninth word: ld [%sp+100] / ldx [%sp+2047+192].
+  Check(
+      {A == Arch::SPARC64 ? 0xd05ba8bfu : 0xd003a064u, 0x81c3e008, 0x01000000},
+      9);
+}
+
 INSTANTIATE_TEST_SUITE_P(Targets, SPARCTarget,
                          ::testing::Values(Arch::SPARC32, Arch::SPARC64));
+
+TEST(SPARCFrame, BiasAlignsTheStackTopNotTheRegister) {
+  constexpr Arch A = Arch::SPARC64;
+  constexpr auto Format = BinaryFormat::ELF;
+  EXPECT_EQ(syntheticEntryStackResidue(Arch::SPARC32, Format), 0u);
+  EXPECT_EQ(syntheticEntryStackResidue(A, Format), 1u);
+  EXPECT_EQ(syntheticEntryStackResidue(A, Format, StackEntryKind::ProcessEntry),
+            1u);
+  EXPECT_EQ(getTargetRegInfo(A).integerArgumentLayout(Format).EntryStackBase,
+            2047 + 176);
+
+  // add %sp,-144,%sp; st %o0,[%sp+D]; add %sp,D+I,%o1;
+  // or %o1,3,%o1; ldub [%o1],%o0; retl; add %sp,144,%sp.
+  // The low byte of 0xaabbcc01 is at +3, not the first byte (0xaa).
+  // The address can already have bit 1 set. The raw access instead lies
+  // below the ABI's private area and must keep register-relative backing.
+  for (bool Raw : {false, true})
+    for (uint32_t Interior : {0u, 2u}) {
+      SCOPED_TRACE(Raw);
+      SCOPED_TRACE(Interior);
+      const uint32_t D = Raw ? 15 : 2047 + 128;
+      const uint32_t Code[] = {
+          0x9c03bf70, 0xd023a000 | D, 0x9203a000 | (D + Interior),
+          0x92126003, 0xd00a4000,     0x81c3e008,
+          0x9c03a090};
+      LinkedImage File(A, Code);
+      auto Img = ELFLoader().loadBuffer(File.buffer());
+      ASSERT_TRUE(bool(Img)) << llvm::toString(Img.takeError());
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        PipelineOptions Options;
+        Options.OnlyFunctionEntries = {Img->Entry};
+        Options.LiftMode = LLVM;
+        Options.EmitDumpOutput = false;
+        llvm::LLVMContext Ctx;
+        auto R = Pipeline().run(*Img, Ctx, Options);
+        ASSERT_TRUE(R.Success) << R.Error;
+        ASSERT_EQ(R.MedFuncs.size(), 1u);
+        const auto &M = R.MedFuncs.front();
+        EXPECT_EQ(M.FrameSize, 144);
+        EXPECT_EQ(privateFrameBias(M, A, Format), Raw ? 0 : 2047);
+        unsigned Reads = 0;
+        for (const auto &B : M.Blocks)
+          for (const auto &Op : B.Ops)
+            if (Op.Opcode == NdOp::LOAD && Op.Output.Size == 1 && !Op.Dead) {
+              ++Reads;
+              EXPECT_EQ(
+                  entryStackOffset(M, Op.Inputs[0], A, Format, M.EntryKind),
+                  int64_t(D) - 144 + 3);
+            }
+        EXPECT_EQ(Reads, 1u);
+        CEmitterOptions Emit;
+        Emit.Image = &*Img;
+        Emit.TheArch = A;
+        Emit.Format = Format;
+        std::string Text;
+        llvm::raw_string_ostream Out(Text);
+        if (LLVM) {
+          ASSERT_TRUE(R.LlvmModule);
+          ASSERT_FALSE(llvm::verifyModule(*R.LlvmModule, &llvm::errs()));
+          unsigned Frames = 0;
+          for (const auto &F : *R.LlvmModule)
+            for (const auto &B : F)
+              for (const auto &I : B)
+                if (const auto *Alloc = llvm::dyn_cast<llvm::AllocaInst>(&I);
+                    Alloc && Alloc->getAllocatedType()->isArrayTy()) {
+                  ++Frames;
+                  EXPECT_EQ(Alloc->getAlign().value(), 16u);
+                  EXPECT_EQ(Alloc->getAllocatedType()->getArrayNumElements(),
+                            Raw ? 145u : 144u);
+                }
+          EXPECT_EQ(Frames, 1u);
+          ASSERT_TRUE(LLVMCEmitter().emit(*R.LlvmModule, Out, Emit));
+        } else {
+          ASSERT_EQ(R.HighFuncs.size(), 1u);
+          EXPECT_EQ(R.HighFuncs.front().PrivateFrameBias, Raw ? 0 : 2047);
+          ASSERT_TRUE(HighCEmitter().emit(R.HighFuncs, Out, Emit));
+        }
+        EXPECT_NE(Text.find("return "), std::string::npos) << Text;
+        EXPECT_EQ(Text.find("gap0[2175]"), std::string::npos) << Text;
+        EXPECT_EQ(Text.find("frame0[2192]"), std::string::npos) << Text;
+      }
+    }
+}
 
 // A little-endian SPARC file, or one that asks for a processor extension
 // the lifter does not know, is refused by name.

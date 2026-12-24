@@ -37,6 +37,7 @@
 #include "neverd/pass/ir/simplify/WordIdentityPass.h"
 #include "neverd/pipeline/Limits.h"
 #include "neverd/pipeline/Pipeline.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/Analysis/CGSCCPassManager.h"
 #include "llvm/Analysis/LoopAnalysisManager.h"
@@ -58,7 +59,6 @@
 #include "llvm/Transforms/Scalar/EarlyCSE.h"
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Scalar/SimplifyCFG.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Mem2Reg.h"
 
 #include <limits>
@@ -432,7 +432,7 @@ public:
     // per-value handles before running any passes.
     llvm::ValueToValueMapTy Values;
     Values.reserve(Instructions);
-    auto Candidate = llvm::CloneModule(Mod, Values);
+    auto Candidate = cloneModule(Mod, Values);
     if (Sources) {
       CandidateSources = *Sources;
       CandidateSources->remap([&](llvm::Value *V) { return Values.lookup(V); });

@@ -29,20 +29,6 @@ StackFrameModel::StackFrameModel(const BinaryImage &Image, va_t Function)
       StackPointer{VnodeSpace::REG, TRI->StackPointer, TRI->PointerSize},
       Width(TRI->PointerSize), Img(&Image), Caller(Function) {}
 
-namespace {
-
-int64_t shiftBound(int64_t Bound, int64_t Delta) {
-  if (Bound == kNoLowerBound || Bound == kNoUpperBound)
-    return Bound;
-  return Bound + Delta;
-}
-
-StackOffsetRange shiftRange(StackOffsetRange R, int64_t Delta) {
-  return {R.Base, shiftBound(R.Lo, Delta), shiftBound(R.Hi, Delta)};
-}
-
-} // namespace
-
 void transferStackOffsets(const StackFrameModel &M, const LowOp &Op,
                           StackOffsetState &S) {
   auto Forget = [&S](const NdVar &Out) {
@@ -116,13 +102,19 @@ void transferStackOffsets(const StackFrameModel &M, const LowOp &Op,
       if (Op.Opcode == NdOp::INT_SUB && I != 0)
         break;
       const NdVar &C = Op.Inputs[1 - I];
-      if (!C.isConst() || C.Size != M.Width)
+      // A narrow nonnegative immediate has the same value under either
+      // extension (e.g. AArch64 add x0, sp, #imm). Never extend a register
+      // view or guess an ambiguous literal's sign. A relocated address
+      // does not establish a displacement at any width.
+      if (!C.isConst() || isAddressProvenance(C.Provenance) ||
+          (C.Size != M.Width &&
+           !(C.Size == 4 && M.Width == 8 && C.Offset <= INT32_MAX)))
         continue;
       const auto Base = Known(Op.Inputs[I]);
       const int64_t Delta = llvm::SignExtend64(C.Offset, M.Width * 8);
       if (Base && Delta > -limits::kMaxFrameSize &&
           Delta < limits::kMaxFrameSize)
-        Value = shiftRange(*Base, Op.Opcode == NdOp::INT_ADD ? Delta : -Delta);
+        Value = Base->shifted(Op.Opcode == NdOp::INT_ADD ? Delta : -Delta);
     }
   }
   // Any other full-width stack pointer is a base of its own.
@@ -198,12 +190,8 @@ void solveStackOffsets(const StackFrameModel &M, const LowFunc &Func,
         auto It = Out.find(K);
         if (It == Out.end() || It->second.Base != Old.Base)
           continue;
-        StackOffsetRange R{Old.Base, std::min(Old.Lo, It->second.Lo),
-                           std::max(Old.Hi, It->second.Hi)};
-        if (Widen && R.Lo != Old.Lo)
-          R.Lo = kNoLowerBound;
-        if (Widen && R.Hi != Old.Hi)
-          R.Hi = kNoUpperBound;
+        StackOffsetRange R = Old;
+        R.include(It->second, Widen);
         Met.emplace(K, R);
       }
       if (Met != *In[S]) {

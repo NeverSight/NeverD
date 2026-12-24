@@ -15,6 +15,7 @@
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/lift/AArch64/AArch64Regs.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -1818,6 +1819,106 @@ TEST(SourceUnknownSpills, ASpillOfAKnownValueIsUnchanged) {
   Store.Inputs[1] = MedVar::makeConst(0x1234, 8);
   markSourceStackAccesses(Func, Arch::ARM, BinaryFormat::ELF);
   EXPECT_FALSE(Store.PrologueSave);
+}
+
+TEST(SourceUnknownSpills, InputReadBeforeInitializingAPrivateWord) {
+  enum Case {
+    Plain,
+    NoHandler,
+    Handler,
+    Incomplete,
+    NotAnArgument,
+    Narrow,
+    FrameInput,
+    Ordered,
+    Segment,
+    Partial,
+    EarlyCall,
+    ReadsSpill,
+    Home
+  };
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (auto C :
+         {Plain, NoHandler, Handler, Incomplete, NotAnArgument, Narrow,
+          FrameInput, Ordered, Segment, Partial, EarlyCall, ReadsSpill, Home}) {
+      if (A == Arch::X86 && C == Home)
+        continue;
+      SCOPED_TRACE(testing::Message() << getArchName(A) << ':' << C);
+      const auto Size = getTargetRegInfo(A).PointerSize;
+      const auto Word = [&](MedVar V) {
+        V.TheArch = A;
+        V.Size = Size;
+        return V;
+      };
+      const auto SP = Word(sp(0)), Slot = Word(sp(1));
+      const auto Scratch = Word(reg(4, x86reg::RAX, 0));
+      auto Input = Word(rcx(0));
+      if (A == Arch::X86) {
+        Input.Kind = MedVar::Param;
+        Input.Id = 0;
+        Input.RegOff = kNoParamReg;
+      }
+      MedFunc F;
+      F.Entry = 0x1000;
+      F.FrameSize = 48;
+      if (C != NotAnArgument)
+        F.Params = {Input};
+      if (C == Narrow)
+        F.Params[0].Size = Size / 2;
+      if (C == NoHandler || C == Handler || C == Incomplete) {
+        ExceptionFunction EH;
+        EH.Personality = C == Handler ? ExceptionPersonality::CSpecificHandler
+                                      : ExceptionPersonality::None;
+        EH.ParseStatus = C == Incomplete ? ExceptionParseStatus::Partial
+                                         : ExceptionParseStatus::Complete;
+        F.ExceptionMetadata = EH;
+      }
+      auto &B = F.Blocks.emplace_back();
+      B.Id = 0;
+      B.StartAddr = F.Entry;
+      B.Ops = {op(NdOp::COPY, SP, {SP}), op(NdOp::COPY, Scratch, {Scratch})};
+      if (A == Arch::X64)
+        B.Ops.push_back(op(NdOp::COPY, Input, {Input}));
+      B.Ops.push_back(op(C == Home ? NdOp::INT_ADD : NdOp::INT_SUB, Slot,
+                         {SP, MedVar::makeConst(Size, Size)}));
+      const auto Spill = B.Ops.size();
+      B.Ops.push_back(op(NdOp::STORE, none(), {Slot, Scratch}));
+      const auto Addr = Word(temp(10));
+      B.Ops.push_back(
+          op(NdOp::INT_ADD, Addr,
+             {C == FrameInput ? Slot : Input,
+              MedVar::makeConst(C == FrameInput ? 0 : Size, Size)}));
+      if (A == Arch::X86)
+        B.Ops.push_back(op(NdOp::INT_ZEXT, temp(11), {Addr}));
+      const auto Load = B.Ops.size();
+      auto Value = Word(temp(12));
+      if (C == Partial)
+        Value.Size /= 2;
+      auto Read = op(NdOp::LOAD, Value, {A == Arch::X86 ? temp(11) : Addr});
+      if (C == Ordered)
+        Read.MemoryOrdering = NdMemoryOrdering::Acquire;
+      if (C == Segment)
+        Read.MemoryAddressSpace = NdMemoryAddressSpace::X86GS;
+      B.Ops.push_back(Read);
+      auto Call =
+          op(NdOp::CALL, none(), {MedVar::makeConst(0x2000, Size), Slot});
+      if (C == EarlyCall)
+        B.Ops.push_back(Call);
+      if (C == ReadsSpill)
+        B.Ops.push_back(op(NdOp::LOAD, Word(temp(14)), {Slot}));
+      B.Ops.push_back(op(NdOp::STORE, none(), {Slot, Value}));
+      B.Ops.push_back(Call);
+      B.Ops.push_back(op(NdOp::LOAD, Word(temp(13)), {Slot}));
+      B.Ops.push_back(
+          op(NdOp::RETURN, none(), {Word(temp(C == ReadsSpill ? 14 : 13))}));
+      std::set<const MedOp *> Overwritten;
+      markSourceStackAccesses(F, A, BinaryFormat::COFF, StackEntryKind::Call,
+                              nullptr, &Overwritten);
+      EXPECT_EQ(B.Ops[Spill].PrologueSave, C == Plain || C == NoHandler);
+      EXPECT_EQ(B.Ops[Load].Opcode, NdOp::LOAD);
+      EXPECT_FALSE(B.Ops[Load].Dead);
+      EXPECT_FALSE(Overwritten.count(&B.Ops[Spill]));
+    }
 }
 
 TEST_P(MedPrologueSaves, RestoredRegisterViewsAreNotValueObservers) {
@@ -6138,6 +6239,261 @@ TEST(SourceCallReturnReads, NarrowTargetsReturnTheSecondIntegerRegister) {
   EXPECT_FALSE(validateObservedCallReturnReads(Func, Image, Error));
 }
 
+TEST(SourceFrameBorrows, OnlyImmutableWideFormatsBoundOutgoingWords) {
+  enum class Shape {
+    Plain,
+    Percent,
+    Width,
+    Precision,
+    StarPair,
+    Prototype,
+    Overlap,
+    Partial,
+    Float,
+    Mutated,
+    Other,
+    Scalar,
+    Writeable,
+    Truncated,
+    Fixed,
+    Word,
+    Relocated
+  };
+  for (auto S : {Shape::Plain, Shape::Percent, Shape::Width, Shape::Partial,
+                 Shape::Float, Shape::Mutated, Shape::Other, Shape::Scalar,
+                 Shape::Writeable, Shape::Truncated, Shape::Fixed, Shape::Word,
+                 Shape::Relocated, Shape::Precision, Shape::StarPair,
+                 Shape::Prototype, Shape::Overlap}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Bits = Bitness::Bits64;
+    Image.Format = BinaryFormat::COFF;
+    auto &Text = Image.Segments.emplace_back();
+    Text.VA = 0x5000;
+    Text.Flags = SegmentFlags::Readable;
+    if (S == Shape::Writeable)
+      Text.Flags = Text.Flags | SegmentFlags::Writable;
+    const std::string Format = S == Shape::Percent     ? "%% %u"
+                               : S == Shape::Width     ? "%*u"
+                               : S == Shape::Precision ? "%.*s"
+                               : S == Shape::StarPair  ? "%*.*s"
+                               : S == Shape::Partial   ? "%d%"
+                               : S == Shape::Float     ? "%g"
+                                                       : "%u";
+    for (char C : Format) {
+      Text.Data.push_back(C);
+      Text.Data.push_back(0);
+    }
+    if (S != Shape::Truncated)
+      Text.Data.insert(Text.Data.end(), {0, 0});
+    Text.Size = Text.FileSz = Text.Data.size();
+    auto &Sec = Image.Sections.emplace_back();
+    Sec.VA = Text.VA;
+    Sec.Flags = Text.Flags;
+    Sec.Size = Sec.FileSz = Text.Size;
+    if (S == Shape::Mutated)
+      Image.BytePatchRanges.emplace_back(Text.VA + 1, 1);
+    if (S == Shape::Relocated)
+      Image.DataPtrRelocSlots.insert(Text.VA - 1);
+    if (S == Shape::Overlap)
+      Image.Sections.push_back(Sec);
+    Image.Imports.push_back({S == Shape::Other ? "other.dll" : "ntoskrnl.exe",
+                             "_snwprintf", 0, 0x6200});
+    std::vector<MedFunc> Funcs(1);
+    auto &F = Funcs.front();
+    F.Entry = 0x1000;
+    auto &Block = F.Blocks.emplace_back();
+    Block.Id = 0;
+    Block.StartAddr = F.Entry;
+    auto &Call = F.CallInfos.emplace_back();
+    const auto Word = [](uint64_t N) { return MedVar::makeConst(N, 8); };
+    const auto Address = MedVar::makeConst(
+        Text.VA, 8,
+        S == Shape::Scalar ? ConstantAddressProvenance::Scalar
+                           : ConstantAddressProvenance::Address);
+    Call.BlockId = 0;
+    Call.OpIdx = 0;
+    Call.TargetAddr = 0x6200;
+    Call.IntegerRegisterArgCount = 4;
+    Call.VarArgFixedCount = S == Shape::Fixed ? -1 : 3;
+    Call.ArgumentsFromPrototype = S == Shape::Prototype;
+    Call.Args = {temp(1),
+                 Word(32),
+                 Address,
+                 Word(42),
+                 Word(S == Shape::Word || S == Shape::Width ? 19 : 0),
+                 Word(0)};
+    Call.ArgReadBytes.assign(6, 8);
+    Call.StackArgumentSlotBytes = 8;
+    Call.StackArgumentOffsets = {32, 40};
+    Block.Ops.push_back(op(NdOp::CALL, none(), {Word(Call.TargetAddr)}));
+    med_calling_conv_detail::boundSourcePrintCalls(Image, Funcs);
+    const size_t Expected = S == Shape::Plain || S == Shape::Percent     ? 4
+                            : S == Shape::Width || S == Shape::Precision ? 5
+                                                                         : 6;
+    EXPECT_EQ(Call.Args.size(), Expected);
+    EXPECT_EQ(Call.ArgReadBytes.size(), Expected);
+    EXPECT_EQ(Call.StackArgumentOffsets.size(), Expected - 4);
+    EXPECT_EQ(Call.IntegerRegisterArgCount, 4);
+    if (S == Shape::Width || S == Shape::Word)
+      EXPECT_EQ(Call.Args.at(4), Word(19));
+  }
+}
+
+TEST(SourceFrameBorrows, OnlyUnreadPrivateArgumentWordsDisappear) {
+  enum class Use {
+    Bound,
+    Input,
+    SavedInput,
+    SavedOther,
+    PartialStore,
+    OverwrittenByCall,
+    BelowCallSP,
+    DifferentBlock,
+    Unbound,
+    Alias,
+    Reload,
+    UserPrototype,
+    UnknownCall,
+    Handler,
+    Aligned,
+    Overlaid
+  };
+  for (Use Case : {Use::Bound, Use::Input, Use::SavedInput, Use::SavedOther,
+                   Use::PartialStore, Use::OverwrittenByCall, Use::BelowCallSP,
+                   Use::DifferentBlock, Use::Unbound, Use::Alias, Use::Reload,
+                   Use::UserPrototype, Use::UnknownCall, Use::Handler,
+                   Use::Aligned, Use::Overlaid}) {
+    SCOPED_TRACE(static_cast<int>(Case));
+    BinaryImage Image;
+    Image.Arch = Arch::X86;
+    Image.Bits = Bitness::Bits32;
+    Image.Format = BinaryFormat::COFF;
+    Image.Imports.push_back({"ntdll.dll", "RtlZeroMemory", 0, 0x2000});
+    MedFunc F;
+    F.Entry = 0x1000;
+    F.FrameSize = 16;
+    F.Blocks.reserve(2);
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = F.Entry;
+    const auto Narrow = [](MedVar V) {
+      V.TheArch = Arch::X86;
+      V.Size = 4;
+      return V;
+    };
+    const auto Word = [](unsigned I) { return MedVar::makeConst(I, 4); };
+    const auto Base = Narrow(sp(1));
+    const auto SizeSlot = Narrow(temp(10));
+    const auto Local = Narrow(temp(11));
+    const auto Length = Word(Case == Use::OverwrittenByCall ? 5 : 2);
+    B.Ops = {
+        op(NdOp::COPY, Narrow(sp(0)), {Narrow(sp(0))}),
+        op(NdOp::INT_SUB, Base, {Narrow(sp(0)), Word(16)}),
+        op(NdOp::INT_ADD, SizeSlot, {Base, Word(4)}),
+        op(NdOp::INT_ADD, Local, {Base, Word(Case == Use::Alias ? 3 : 8)}),
+        op(NdOp::STORE, none(), {Local, Word(0)}),
+        op(NdOp::STORE, none(), {SizeSlot, Length}),
+        op(NdOp::STORE, none(), {Base, Local}),
+        op(NdOp::CALL, none(), {Word(0x2000), Local, Length}),
+        op(NdOp::LOAD, Narrow(temp(12)), {Case == Use::Reload ? Base : Local}),
+        op(NdOp::RETURN, none(), {Narrow(temp(12))})};
+    auto &C = F.CallInfos.emplace_back();
+    C.BlockId = B.Id;
+    C.OpIdx = 7;
+    C.Args = {Local, Length};
+    C.TargetAddr = 0x2000;
+    C.ArgumentsFromPrototype = true;
+    C.StackArgumentSlotBytes = 4;
+    C.StackArgumentOffsets = {0, 4};
+    const bool Saved = Case == Use::SavedInput || Case == Use::SavedOther ||
+                       Case == Use::PartialStore ||
+                       Case == Use::OverwrittenByCall ||
+                       Case == Use::BelowCallSP || Case == Use::DifferentBlock;
+    if (Case == Use::Input || Case == Use::Unbound || Saved) {
+      auto Input = Narrow(temp(0));
+      Input.Kind = MedVar::Param;
+      Input.SSAVer = 0;
+      Input.RegOff = kNoParamReg;
+      if (Case != Use::Unbound && Case != Use::SavedOther)
+        F.Params = {Input};
+      if (Saved) {
+        // A later load through the spilled argument, not a load of
+        // the call setup. A single modified byte invalidates the proof.
+        const auto Slot = Narrow(temp(13));
+        const auto Pointer = Narrow(temp(14));
+        const auto Address = Narrow(temp(15));
+        const bool Below = Case == Use::BelowCallSP;
+        if (Below)
+          F.FrameSize = 20;
+        B.Ops.insert(B.Ops.begin() + 4,
+                     {op(Below ? NdOp::INT_SUB : NdOp::INT_ADD, Slot,
+                         {Base, Word(Below ? 4 : 12)}),
+                      op(NdOp::STORE, none(), {Slot, Input})});
+        C.OpIdx += 2;
+        if (Case == Use::PartialStore) {
+          const auto Last = Narrow(temp(16));
+          B.Ops.insert(
+              B.Ops.begin() + 6,
+              {op(NdOp::INT_ADD, Last, {Slot, Word(3)}),
+               op(NdOp::STORE, none(), {Last, MedVar::makeConst(0, 1)})});
+          C.OpIdx += 2;
+        }
+        if (Case == Use::DifferentBlock) {
+          B.Succs = {1};
+          auto &Next = F.Blocks.emplace_back();
+          Next.Id = 1;
+          Next.Preds = {0};
+          Next.Ops.push_back(B.Ops.back());
+          B.Ops.pop_back();
+        }
+        auto &Ops = F.Blocks.back().Ops;
+        Ops.insert(Ops.end() - 1,
+                   {op(NdOp::LOAD, Pointer, {Slot}),
+                    op(NdOp::INT_ADD, Address, {Pointer, Word(4)}),
+                    op(NdOp::LOAD, Narrow(temp(17)), {Address})});
+      } else {
+        B.Ops.insert(B.Ops.begin() + 4,
+                     op(NdOp::LOAD, Narrow(temp(15)), {Input}));
+        B.Ops[5].Inputs[1] = Narrow(temp(15));
+        ++C.OpIdx;
+      }
+    }
+    const bool Realigned = Case == Use::Aligned || Case == Use::Overlaid;
+    if (Realigned) {
+      F.FrameSize = 24;
+      B.Ops[1].Inputs[0] = Narrow(sp(2));
+      B.Ops.insert(B.Ops.begin() + 1, op(NdOp::INT_AND, Narrow(sp(2)),
+                                         {Narrow(sp(0)), Word(0xfffffff8)}));
+      ++C.OpIdx;
+      if (Case == Use::Overlaid) {
+        // An independent entry-relative read aliases a different argument
+        // depending on whether the mask lowered ESP by zero or four bytes.
+        B.Ops.insert(B.Ops.end() - 1, op(NdOp::INT_SUB, Narrow(temp(13)),
+                                         {Narrow(sp(0)), Word(16)}));
+        B.Ops.insert(B.Ops.end() - 1,
+                     op(NdOp::LOAD, Narrow(temp(14)), {Narrow(temp(13))}));
+      }
+    }
+    if (Case == Use::UnknownCall)
+      B.Ops.insert(B.Ops.end() - 1, op(NdOp::CALL, none(), {Word(0x3000)}));
+    if (Case == Use::Handler)
+      B.ExceptionalSuccs.emplace_back(1, 0x3000);
+    std::set<va_t> Overrides;
+    if (Case == Use::UserPrototype)
+      Overrides.insert(C.TargetAddr);
+    markUnreadStackArgumentStores(F, Image, Overrides);
+    const bool Hidden = Case == Use::Bound || Case == Use::Aligned ||
+                        Case == Use::Input || Case == Use::SavedInput;
+    if (Saved)
+      EXPECT_FALSE(B.Ops[5].PrologueSave);
+    EXPECT_FALSE(B.Ops[C.OpIdx - 3].PrologueSave);
+    EXPECT_EQ(B.Ops[C.OpIdx - 2].PrologueSave, Hidden);
+    EXPECT_EQ(B.Ops[C.OpIdx - 1].PrologueSave, Hidden);
+  }
+}
+
 TEST(SourceFrameBorrows, ReadExtentsAndEscapesBoundPrivateStoreRemoval) {
   for (unsigned Case = 0; Case != 52; ++Case) {
     SCOPED_TRACE(Case);
@@ -6898,6 +7254,387 @@ TEST(SourceFrameBorrows, PrivateLeafSpillsRetainEveryReloadedPointerUse) {
     EXPECT_EQ(Callee.Blocks[0].Ops.size(), Before.size());
     EXPECT_EQ(Callee.Blocks[0].Ops[3].PrologueSave, Before[3].PrologueSave);
   }
+}
+
+/// `push reg` of a register that carries nothing into the function, and what
+/// follows it. The slot is the word below the entry stack pointer.
+class ScratchPush {
+public:
+  explicit ScratchPush(uint64_t Register = x86reg::RAX,
+                       BinaryFormat Format = BinaryFormat::COFF)
+      : Pushed(reg(kScratch, Register, 0)), Format(Format) {
+    Func.Entry = 0x1000;
+    Func.CC = Format == BinaryFormat::COFF ? CallingConv::Win64
+                                           : CallingConv::SysV_AMD64;
+    Func.FrameSize = 8;
+    block();
+    add(op(NdOp::COPY, sp(0), {sp(0)}));
+    add(op(NdOp::COPY, Pushed, {Pushed}));
+    add(op(NdOp::INT_SUB, Slot, {sp(0), number(8)}));
+    add(op(NdOp::STORE, none(), {Slot, Pushed}));
+  }
+
+  static MedVar number(uint64_t Value) { return MedVar::makeConst(Value, 8); }
+
+  /// Goes on in a new block, which no other block leads to yet.
+  int block() {
+    MedBlock Block;
+    Block.Id = int(Func.Blocks.size());
+    Block.StartAddr = Func.Entry + 0x10 * Block.Id;
+    Func.Blocks.push_back(std::move(Block));
+    return Func.Blocks.back().Id;
+  }
+  void go(int From, int To) {
+    Func.Blocks[From].Succs.push_back(To);
+    Func.Blocks[To].Preds.push_back(From);
+  }
+  void raise(int From, int To) {
+    ExceptionalEdge Edge;
+    Edge.BlockId = To;
+    Edge.Kind = ExceptionalEdgeKind::SEHHandler;
+    Func.Blocks[From].ExceptionalSuccs.push_back(Edge);
+    Edge.BlockId = From;
+    Func.Blocks[To].ExceptionalPreds.push_back(Edge);
+  }
+
+  void add(MedOp Op) { Func.Blocks.back().Ops.push_back(std::move(Op)); }
+  /// A load of \p Size bytes at \p Offset of the slot.
+  MedVar load(uint16_t Size = 8, uint64_t Offset = 0) {
+    MedVar Value = temp(Next++);
+    Value.Size = Size;
+    add(op(NdOp::LOAD, Value, {at(Offset)}));
+    return Value;
+  }
+  void store(uint16_t Size = 8, uint64_t Offset = 0) {
+    add(op(NdOp::STORE, none(), {at(Offset), MedVar::makeConst(1, Size)}));
+  }
+  void call(std::initializer_list<MedVar> Args) {
+    MedCallInfo Call;
+    Call.BlockId = Func.Blocks.back().Id;
+    Call.OpIdx = int(Func.Blocks.back().Ops.size());
+    Call.TargetAddr = 0x3000;
+    Call.Args = Args;
+    add(op(NdOp::CALL, none(), {number(0x3000)}));
+    Func.CallInfos.push_back(Call);
+  }
+  void ret(MedVar Value = MedVar::makeConst(0, 8)) {
+    add(op(NdOp::RETURN, none(), {Value}));
+  }
+
+  /// Stores what \p Register held at the entry, \p Below the slot.
+  void save(uint64_t Register, uint64_t Below, uint16_t Size = 8) {
+    MedVar Value = reg(Next++, Register, 0);
+    Value.Size = Size;
+    // The seeds of the registers read come first.
+    auto &Entry = Func.Blocks[0].Ops;
+    Entry.insert(Entry.begin() + 1, op(NdOp::COPY, Value, {Value}));
+    ++Push;
+    const MedVar Address = temp(Next++);
+    add(op(NdOp::INT_SUB, Address, {Slot, number(Below)}));
+    add(op(NdOp::STORE, none(), {Address, Value}));
+    Func.FrameSize = std::max<uint64_t>(Func.FrameSize, 8 + Below);
+  }
+
+  bool leftOut() {
+    markUndefinedScratchStores(Func, Arch::X64, Format);
+    return Func.Blocks[0].Ops[Push].PrologueSave;
+  }
+  /// The registers it keeps for the code it interrupted, in store order.
+  std::vector<uint64_t> interrupted() const {
+    std::vector<uint64_t> Registers;
+    for (const MedVar &V : interruptedRegisters(Func, Arch::X64, Format))
+      Registers.push_back(V.RegOff);
+    return Registers;
+  }
+
+  MedFunc Func;
+  const MedVar Slot = sp(1);
+
+private:
+  MedVar at(uint64_t Offset) {
+    if (!Offset)
+      return Slot;
+    const MedVar Address = temp(Next++);
+    add(op(NdOp::INT_ADD, Address, {Slot, number(Offset)}));
+    return Address;
+  }
+
+  enum : int { kScratch = 9 };
+  const MedVar Pushed;
+  const BinaryFormat Format;
+  int Next = 40;
+  size_t Push = 3;
+};
+
+TEST(UndefinedScratchStores, OnlyARegisterThatCarriesNothingLeavesNoValue) {
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF})
+    for (uint64_t Register : {x86reg::RAX, x86reg::R10, x86reg::R11}) {
+      SCOPED_TRACE(Register);
+      ScratchPush P(Register, Format);
+      P.ret();
+      EXPECT_TRUE(P.leftOut());
+    }
+  // RCX is an argument, and RBX the caller's.
+  for (uint64_t Register : {x86reg::RCX, x86reg::RBX}) {
+    ScratchPush P(Register);
+    P.ret();
+    EXPECT_FALSE(P.leftOut());
+  }
+  ScratchPush Variadic;
+  Variadic.Func.IsVariadic = true;
+  Variadic.ret();
+  EXPECT_FALSE(Variadic.leftOut());
+}
+
+TEST(UndefinedScratchStores, AByteReadBackKeepsTheStore) {
+  ScratchPush Read;
+  Read.ret(Read.load());
+  EXPECT_FALSE(Read.leftOut());
+  // `pop rcx` frees the slot, and nothing looks at the register after it.
+  ScratchPush Popped;
+  Popped.load();
+  Popped.ret();
+  EXPECT_TRUE(Popped.leftOut());
+  ScratchPush Reused;
+  Reused.store();
+  Reused.ret(Reused.load());
+  EXPECT_TRUE(Reused.leftOut());
+  ScratchPush Half;
+  Half.store(4);
+  Half.ret(Half.load());
+  EXPECT_FALSE(Half.leftOut());
+  ScratchPush Halves;
+  Halves.store(4);
+  Halves.store(4, 4);
+  Halves.ret(Halves.load());
+  EXPECT_TRUE(Halves.leftOut());
+}
+
+TEST(UndefinedScratchStores, EveryWayToTheReadCounts) {
+  // One arm fills the slot, the other leads to the read as it is.
+  for (bool Both : {false, true}) {
+    ScratchPush P;
+    P.add(op(NdOp::COND_BR, none(), {ScratchPush::number(0x1020), rcx(0)}));
+    const int First = P.block();
+    P.store();
+    const int Second = P.block();
+    if (Both)
+      P.store();
+    const int Join = P.block();
+    P.ret(P.load());
+    P.go(0, First);
+    P.go(0, Second);
+    P.go(First, Join);
+    P.go(Second, Join);
+    EXPECT_EQ(P.leftOut(), Both);
+  }
+}
+
+TEST(UndefinedScratchStores, AnExceptionReachesTheSlotFromAnyOperation) {
+  // The body fills the slot, but an operation before that may raise.
+  for (bool HandlerFills : {false, true}) {
+    ScratchPush P;
+    const int Body = P.block();
+    P.store();
+    P.ret();
+    const int Handler = P.block();
+    if (HandlerFills)
+      P.store();
+    P.ret(P.load());
+    P.go(0, Body);
+    P.raise(Body, Handler);
+    EXPECT_EQ(P.leftOut(), HandlerFills);
+  }
+}
+
+TEST(UndefinedScratchStores, ARoutineFillsTheLocalItIsHanded) {
+  // `int x; get(&x); return x;` with the local in the pushed slot. RAX held
+  // nothing, but R10 may hold a nested function's frame.
+  for (uint64_t Register : {x86reg::RAX, x86reg::R10}) {
+    ScratchPush P(Register);
+    P.call({rcx(0)});
+    P.call({P.Slot});
+    P.ret(P.load());
+    EXPECT_EQ(P.leftOut(), Register == x86reg::RAX);
+  }
+  // Read before the routine has it, the slot holds what was pushed.
+  ScratchPush Early;
+  const MedVar Value = Early.load();
+  Early.call({Early.Slot});
+  Early.ret(Value);
+  EXPECT_FALSE(Early.leftOut());
+  ScratchPush Elsewhere;
+  Elsewhere.call({rcx(0)});
+  Elsewhere.ret(Elsewhere.load());
+  EXPECT_FALSE(Elsewhere.leftOut());
+}
+
+TEST(UndefinedScratchStores, AnUnknownJumpMayReadTheSlot) {
+  for (bool Known : {false, true}) {
+    ScratchPush P;
+    P.add(op(NdOp::INDIR_BR, none(), {rcx(0)}));
+    const int Quiet = P.block();
+    P.ret();
+    const int Reads = P.block();
+    P.store();
+    P.ret(P.load());
+    if (Known) {
+      P.go(0, Quiet);
+      P.go(0, Reads);
+    }
+    EXPECT_EQ(P.leftOut(), Known);
+  }
+}
+
+TEST(UndefinedScratchStores, ADispatcherSetsTheRegistersOfOtherBlocks) {
+  // The same push in the block an exception enters stores what the
+  // dispatcher left in RAX.
+  ScratchPush P;
+  P.ret();
+  const int Handler = P.block();
+  P.add(op(NdOp::STORE, none(), {P.Slot, reg(9, x86reg::RAX, 0)}));
+  P.ret();
+  P.raise(0, Handler);
+  EXPECT_TRUE(P.leftOut());
+  EXPECT_FALSE(P.Func.Blocks[Handler].Ops[0].PrologueSave);
+}
+
+TEST(UndefinedScratchStores, ARoutineThatIsNotCalledKeepsWhatItInterrupted) {
+  // The entry of an interrupt saves RAX, R10 and R11 as the code it
+  // interrupted left them.
+  for (BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+    SCOPED_TRACE(Format == BinaryFormat::COFF ? "Win64" : "System V");
+    ScratchPush P(x86reg::RAX, Format);
+    P.save(x86reg::R10, 8);
+    // Not in the entry block: the entry may dispatch on the interrupt first.
+    P.go(0, P.block());
+    P.save(x86reg::R11, 16);
+    P.ret();
+    EXPECT_FALSE(P.leftOut());
+    for (const MedBlock &Block : P.Func.Blocks)
+      for (const MedOp &Op : Block.Ops)
+        EXPECT_FALSE(Op.PrologueSave);
+    EXPECT_EQ(P.interrupted(),
+              (std::vector<uint64_t>{x86reg::RAX, x86reg::R10, x86reg::R11}));
+    // R10 alone is a nested function's static chain, and a function that was
+    // called finds nothing in the others.
+    for (uint64_t Only : {x86reg::R10, x86reg::R11}) {
+      ScratchPush Called(x86reg::RAX, Format);
+      Called.save(Only, 8);
+      Called.ret();
+      EXPECT_TRUE(Called.leftOut());
+      EXPECT_TRUE(Called.interrupted().empty());
+    }
+  }
+}
+
+TEST(UndefinedScratchStores, WhatAnInterruptedRoutineKeepsIsReadWhole) {
+  ScratchPush P;
+  P.save(x86reg::R10, 8);
+  P.save(x86reg::R11, 16);
+  P.save(x86reg::XMM4, 32, 16);
+  // An argument register has its parameter, and any function can read its
+  // caller's frame pointer back. A part of a register is not read alone.
+  P.save(x86reg::RCX, 40);
+  P.Func.Params = {reg(1, x86reg::RCX, 0)};
+  P.save(x86reg::RBP, 48);
+  P.save(x86reg::RDX, 56, 4);
+  P.save(x86reg::XMM5, 64, 8);
+  P.ret();
+  EXPECT_EQ(P.interrupted(),
+            (std::vector<uint64_t>{x86reg::RAX, x86reg::R10, x86reg::R11,
+                                   x86reg::XMM4}));
+  // A register an earlier write defines holds that.
+  ScratchPush Written;
+  Written.save(x86reg::R10, 8);
+  Written.add(op(NdOp::COPY, reg(77, x86reg::R11, 0), {Written.number(1)}));
+  Written.add(op(NdOp::STORE, none(), {Written.Slot, reg(77, x86reg::R11, 0)}));
+  Written.ret();
+  EXPECT_TRUE(Written.interrupted().empty());
+}
+
+/// `push rbx` as pushedRbx has it, with \p Call between save and restore. The
+/// call receives the address of the saved word.
+MedFunc handsOutTheSave(MedOp Call, va_t Target) {
+  MedFunc Func = pushedRbx(CallingConv::Win64);
+  Func.FrameSize = 40;
+  auto &Ops = Func.Blocks.front().Ops;
+  Ops[8].Output = sp(4);
+  Ops[8].Inputs[0] = sp(3);
+  Ops[6].Inputs[0] = sp(3);
+  Ops.insert(Ops.begin() + 5,
+             {op(NdOp::INT_SUB, sp(2), {sp(1), MedVar::makeConst(32, 8)}), Call,
+              op(NdOp::INT_ADD, sp(3), {sp(2), MedVar::makeConst(32, 8)})});
+  if (Call.Opcode == NdOp::CALL) {
+    MedCallInfo Info;
+    Info.BlockId = 0;
+    Info.OpIdx = 6;
+    Info.TargetAddr = Target;
+    Info.Args = {sp(1)};
+    Func.CallInfos.push_back(Info);
+  }
+  return Func;
+}
+
+TEST_P(MedPrologueSaves, OwnHandlersTakeTheFrameAndNotTheSave) {
+  constexpr va_t Handler = 0x3000;
+  for (va_t Target : {Handler, Handler + 0x100}) {
+    SCOPED_TRACE(Target);
+    MedFunc Func = handsOutTheSave(
+        op(NdOp::CALL, none(), {MedVar::makeConst(Target, 8)}), Target);
+    SEHScopeRecord Scope;
+    Scope.Kind = SEHScopeKind::Finally;
+    Scope.FilterOrFinallyVA = Handler;
+    Func.ExceptionMetadata.emplace().SEH.emplace().Scopes = {Scope};
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(save(Func).PrologueSave, Target == Handler);
+  }
+}
+
+TEST_P(MedPrologueSaves, AnAlignmentCheckReadsNothingOfTheSave) {
+  for (Intrinsic Check : {Intrinsic::RequireAligned, Intrinsic::Fxrstor}) {
+    SCOPED_TRACE(int(Check));
+    MedFunc Func = handsOutTheSave(op(NdOp::INTRINSIC, none(),
+                                      {MedVar::makeConst(uint64_t(Check), 4),
+                                       sp(1), MedVar::makeConst(16, 8)}),
+                                   0);
+    markStackAccesses(Func, Arch::X64, BinaryFormat::COFF);
+    EXPECT_EQ(save(Func).PrologueSave, Check == Intrinsic::RequireAligned);
+  }
+}
+
+/// `mov [rsp + Home], rcx` at the entry of a function that never reads its
+/// first argument, then a call that receives \p Passed.
+MedFunc homesFirstArgument(uint64_t Home, CallingConv Convention,
+                           MedVar Passed = MedVar::makeConst(0, 8)) {
+  MedFunc Func = homeSlotRbx(Convention);
+  auto &Ops = Func.Blocks[0].Ops;
+  Ops.resize(5);
+  Ops[3].Inputs[1] = MedVar::makeConst(Home, 8);
+  Ops[4].Inputs[1] = rcx(0);
+  Ops.push_back(op(NdOp::CALL, none(), {MedVar::makeConst(0x3000, 8), Passed}));
+  Ops.push_back(op(NdOp::RETURN, none(), {MedVar::makeConst(0, 8)}));
+  return Func;
+}
+
+TEST_P(MedPrologueSaves, AnUnreadArgumentInItsHomeSlotIsNoStore) {
+  const auto LeftOut = [&](MedFunc Func) {
+    markStackAccesses(Func, Arch::X64,
+                      Func.CC == CallingConv::Win64 ? BinaryFormat::COFF
+                                                    : BinaryFormat::ELF);
+    return save(Func).PrologueSave;
+  };
+  const MedFunc Unread = homesFirstArgument(8, CallingConv::Win64);
+  EXPECT_TRUE(LeftOut(Unread));
+  // The home slot of another argument is storage the body uses.
+  EXPECT_FALSE(LeftOut(homesFirstArgument(16, CallingConv::Win64)));
+  // A parameter has a value to store, and a va_list walks to the slot.
+  MedFunc Declared = Unread;
+  Declared.Params = {rcx(0)};
+  EXPECT_FALSE(LeftOut(Declared));
+  EXPECT_FALSE(LeftOut(homesFirstArgument(8, CallingConv::Win64, temp(11))));
+  // System V hands a callee no home slots.
+  EXPECT_FALSE(LeftOut(homesFirstArgument(8, CallingConv::SysV_AMD64)));
 }
 
 } // namespace

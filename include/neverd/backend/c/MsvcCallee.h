@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -153,6 +154,11 @@ inline TypeRef msvcSyntheticThis(llvm::StringRef Identifier,
     return NdType::makePtr(NdType::makeInt(1));
   return NdType::makePtr(NdType::makeNamedRecord(Class.str(), 8));
 }
+
+/// The arguments a call of the MSVC member function \p Symbol passes,
+/// `this` first, as its decorated name states them: ??0Derived@@QEAA@H@Z
+/// states Derived::Derived(int). None for a name that does not decode so.
+std::optional<unsigned> msvcMemberArgCount(llvm::StringRef Symbol);
 
 template <typename IsUnknown, typename KeepExtra>
 size_t msvcPrintedArgLimit(const MsvcCallee &Row, size_t Have,

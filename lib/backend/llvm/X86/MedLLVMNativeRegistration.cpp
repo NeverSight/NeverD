@@ -554,12 +554,11 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
       EH.Personality == ExceptionPersonality::ExceptHandler4
           ? "_except_handler4"
           : "_except_handler3";
-  if (!med_llvm_eh::canMaterializeExternalFunctionDeclaration(
-          *Mod, PersonalityName, PersonalityTy))
+  if (!canDeclareRuntimeRoutine(PersonalityName, PersonalityTy))
     return false;
   llvm::Function *Previous = Mod->getFunction(PersonalityName);
   auto *Personality = llvm::cast<llvm::Function>(
-      Mod->getOrInsertFunction(PersonalityName, PersonalityTy).getCallee());
+      declareRuntimeRoutine(PersonalityName, PersonalityTy).getCallee());
   Parent.setPersonalityFn(Personality);
   struct SourceOriginal {
     llvm::Instruction *Instruction;
@@ -660,7 +659,7 @@ bool MedLLVMEmitter::emitNativeX86RegistrationSEH(
     if (!PreviousSideEffect && SideEffect->use_empty())
       SideEffect->eraseFromParent();
     Parent.setPersonalityFn(nullptr);
-    if (!Previous)
+    if (!Previous && Personality->use_empty())
       Personality->eraseFromParent();
     return false;
   }

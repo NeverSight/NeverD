@@ -32,6 +32,17 @@ Each entry happened. The fix is the habit after the colon.
   builds (/Od) refuse. Read every count from the script that ran, and say
   which builds were left out and why.
 
+- "The mutants all die" was reported from a run in which the unmutated program
+  already failed one test: run the base first, and count a mutant only by a
+  test the base passes.
+- Changed text was called "the same flow in another form" by eye. The old form,
+  an empty arm behind `neverd_eh_invoke` and then a `goto` to the landing pad,
+  sent every returned call to its landing pad: judge changed control flow by
+  running it or by its machine code.
+- An optimized original served as the reference for values kept over a fault. The
+  compiler had lost them itself: run a doubtful program at `/Od` and with MSVC
+  before blaming the export.
+
 ## Scope of a fix
 
 - A blanket "any cross-function code address" rule broke 24 C++ catch

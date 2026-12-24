@@ -15,6 +15,7 @@
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/LanguageEHMetadata.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
+#include "neverd/backend/llvm/WindowsEHMetadata.h"
 
 #define DEBUG_TYPE "neverd-med-llvm-return"
 #include "neverd/ir/TargetRegInfo.h"
@@ -168,6 +169,11 @@ void MedLLVMEmitter::emitReturnOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
                           {}, {Result});
     }
   });
+  // A handler that ends the ordinary way resumes its parent nowhere.
+  if (CurFunc->hasFnAttribute(windows_eh_md::HandlerResumesParent)) {
+    Builder.CreateRet(llvm::ConstantInt::get(RetTy, 0));
+    return;
+  }
   if (RetTy->isVoidTy()) {
     llvm::ReturnInst *Return = Builder.CreateRetVoid();
     markCxxContinuationReturn(Op, BlockId, *Return);

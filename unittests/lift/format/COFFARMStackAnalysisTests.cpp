@@ -518,6 +518,12 @@ TEST_F(COFFARMPipeline, LLVMStackStorageMergesHeadroomAndPreservesX64Residue) {
   EXPECT_NE(VariadicIR.find("alloca [128 x i8]"), std::string::npos)
       << VariadicIR;
 
+  MedFunc Fixed = MakeVoidFunc("fixed_headroom");
+  Fixed.FrameHeadroom = 24;
+  std::string FixedIR = EmitIR(Fixed, Arch::AArch64);
+  EXPECT_NE(FixedIR.find("alloca [32 x i8]"), std::string::npos) << FixedIR;
+  EXPECT_EQ(FixedIR.find("alloca [96 x i8]"), std::string::npos) << FixedIR;
+
   MedFunc NativeVariadic = MakeVoidFunc("native_variadic_overflow");
   NativeVariadic.FrameSize = 16;
   NativeVariadic.FrameHeadroom = 64;

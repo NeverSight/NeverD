@@ -894,7 +894,8 @@ renderSegmentedMaskedMemory(const HighExpr &Call, const HighExpr *PrimaryDst,
 std::string
 renderDivPrecondition(Arch TheArch, const HighExpr &Call,
                       std::function<std::string(const HighExpr &)> ExprFn,
-                      SameWidthUnsignedFn SameWidthUnsigned) {
+                      SameWidthUnsignedFn SameWidthUnsigned,
+                      llvm::StringRef DivideError) {
   const HighExpr *Dividend =
       Call.Operands.size() > 0 ? Call.Operands[0].get() : nullptr;
   const HighExpr *Divisor =
@@ -953,13 +954,18 @@ renderDivPrecondition(Arch TheArch, const HighExpr &Call,
              return llvm::isAlnum(C) || C == '_';
            });
   };
+  const auto Raise = [&](llvm::StringRef DivisorText) {
+    return DivideError.empty()
+               ? std::string("__builtin_trap();\n")
+               : (DivideError + "(" + DivisorText + ");\n").str();
+  };
   // An unsigned double-width quotient fits exactly when high < divisor.
   // Zero also fails this comparison. Two local reads have no evaluations
   // to sequence; forwarded calls or memory reads take the ordered path.
   if (Kind->ConstVal == static_cast<uint64_t>(X86DivKind::Unsigned) &&
       Plain(*Dividend, DividendText) && Plain(*Divisor, DivisorText))
     return "if (((" + Wide + ") >> " + std::to_string(HalfBits) +
-           ") >= " + Narrow + ") __builtin_trap();\n";
+           ") >= " + Narrow + ") " + Raise(DivisorText);
   std::string Result = "do {\n";
   Result += "    " + FullTy + " neverd_dividend = " + Wide + ";\n";
   Result += "    " + HalfTy + " neverd_divisor = " + Narrow + ";\n";
@@ -971,7 +977,8 @@ renderDivPrecondition(Arch TheArch, const HighExpr &Call,
               ")(neverd_dividend >> " + std::to_string(HalfBits) + ");\n";
     Result += "    if (neverd_divisor == 0 || "
               "neverd_dividend_high >= neverd_divisor)\n"
-              "        __builtin_trap();\n";
+              "        " +
+              Raise("neverd_divisor");
   } else {
     Result += "    " + FullTy +
               " neverd_dividend_magnitude = "
@@ -993,7 +1000,8 @@ renderDivPrecondition(Arch TheArch, const HighExpr &Call,
     Result += "    if (neverd_divisor == 0 || "
               "neverd_dividend_magnitude >= "
               "neverd_divisor_magnitude * neverd_quotient_limit)\n"
-              "        __builtin_trap();\n";
+              "        " +
+              Raise("neverd_divisor");
   }
   Result += "} while (0);\n";
   return Result;
@@ -2272,7 +2280,7 @@ std::string renderX86SegmentedIntrinsicStatement(
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
-    DisjointMemoryFn Disjoint) {
+    DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
   if (Call.Kind != ExprKind::Call ||
       (TheArch != Arch::X86 && TheArch != Arch::X64))
     return {};
@@ -2288,7 +2296,7 @@ std::string renderX86SegmentedIntrinsicStatement(
   }
   if (Call.IntrinsicId == Intrinsic::X86RequireDivPrecondition)
     return renderDivPrecondition(TheArch, Call, std::move(ExprFn),
-                                 std::move(SameWidthUnsigned));
+                                 std::move(SameWidthUnsigned), DivideError);
   if (auto Rendered =
           renderMemoryIntrinsic(TheArch, Call, ExprFn, MsvcIntrinsics);
       !Rendered.empty())

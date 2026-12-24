@@ -63,6 +63,21 @@ inline constexpr Scalar Scalars[] = {
     {"double", "_DOUBLE", "f64", 8, false},
 };
 
+/// Whether C that reads or writes \p Bytes through a plain pointer assumes the
+/// address aligned: compilers move a 16-byte object with aligned vector
+/// instructions, also a volatile one.
+inline constexpr bool assumesAlignment(uint64_t Bytes) { return Bytes >= 16; }
+
+/// The object of \p Type at \p Address, a pointer operand's text, as one
+/// access with \p Qualifiers that claims no alignment.
+inline std::string packedObject(llvm::StringRef Type,
+                                llvm::StringRef Qualifiers,
+                                llvm::StringRef Address) {
+  return ("((" + Qualifiers + " struct __attribute__((packed, may_alias)) { " +
+          Type + " value; } *)" + Address + ")->value")
+      .str();
+}
+
 /// The type an access to \p Type names in \p Spelling, or empty if such an
 /// access is a byte copy instead.
 inline std::string alias(llvm::StringRef Type, ScalarPointerSpelling Spelling) {
@@ -71,8 +86,7 @@ inline std::string alias(llvm::StringRef Type, ScalarPointerSpelling Spelling) {
       continue;
     if (Spelling == ScalarPointerSpelling::AliasTypes)
       return S.Alias;
-    // Compilers move a 16-byte scalar with aligned vector instructions.
-    return S.Bytes < 16 ? S.Type : std::string();
+    return assumesAlignment(S.Bytes) ? std::string() : S.Type;
   }
   return {};
 }

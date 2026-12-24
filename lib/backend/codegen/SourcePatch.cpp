@@ -22,6 +22,7 @@
 #include "neverd/loader/FunctionDiscovery.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/loader/MachO/MachOARM32Mode.h"
+#include "neverd/support/CloneModule.h"
 #include "neverd/support/TargetCodegenInfo.h"
 
 #include "llvm/ADT/ScopeExit.h"
@@ -33,7 +34,6 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <map>
@@ -550,7 +550,7 @@ llvm::Expected<PatchResult> installSourcePatch(
     Codegen Generator;
     // The MC object writer owns signing recipes, symbols and native unwind
     // relocations. Retain them until the object installer knows final VAs.
-    auto Copy = llvm::CloneModule(Module);
+    auto Copy = cloneModule(Module);
     auto Object = Generator.compile(*Copy, Image.Arch, Image.Format,
                                     Module.getTargetTriple().str());
     if (!Object.Success || Object.ObjectData.empty())

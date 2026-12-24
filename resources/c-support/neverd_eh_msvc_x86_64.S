@@ -68,6 +68,19 @@ neverd_eh_msvc_caught:
 	jmp	neverd_eh_msvc_leave
 	.seh_endproc
 
+// intptr_t neverd_eh_msvc_setjmp(void *buffer, void *frame,
+//                                neverd_eh_msvc_jump *jump, void *routine);
+//
+// Goes to routine(buffer, frame) with the caller's return address and stack,
+// which the routine keeps in the buffer, and notes the address in *jump.
+	.globl	neverd_eh_msvc_setjmp
+	.def	neverd_eh_msvc_setjmp; .scl 2; .type 32; .endef
+	.p2align 4
+neverd_eh_msvc_setjmp:
+	mov	rax, qword ptr [rsp]
+	mov	qword ptr [r8], rax
+	jmp	r9
+
 	.section .rdata,"dr"
 	.p2align 2
 	.globl	neverd_eh_msvc_funcinfo

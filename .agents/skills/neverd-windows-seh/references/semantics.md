@@ -46,6 +46,15 @@ architecture.
   void *EstablisherFrame)`; a filter is `LONG filter(EXCEPTION_POINTERS *,
   void *EstablisherFrame)`. On x64 the frame arrives in RDX and the funclet
   reads the parent's locals through it (`mov rax, [rdx+40h]`).
+- The frame is the one RtlVirtualUnwind names. An x64 function with a frame
+  register has that register less its scaled offset from the end of its
+  prologue on, so `_alloca` (`call __chkstk; sub rsp, rax`) moves RSP and not
+  the frame; without a frame register the frame is RSP. On ARM it is the entry
+  SP. On ARM64 `__C_specific_handler` calls a callback with X19-X28 of the
+  frame it unwinds and that frame's X29 in X1: its helpers load `[x3, #0x50]`
+  of the dispatcher context and `blr x2`. A callback of a scope inside another
+  handler therefore takes the outer handler's X29, which MSVC sets from the X1
+  the outer handler took (`mov x29, x1`).
 - So the parent's frame layout is part of the handler's contract. A rewritten
   parent that passes its own `llvm.localaddress()` breaks handlers that read
   the original layout; the gate refuses those
@@ -55,6 +64,11 @@ architecture.
   from the unwind codes. The runtime calls a filter itself, with the
   rewritten parent's frame, so a filter runs behind an adapter that recovers
   the emulated frame from it (`llvm.eh.recoverfp`, `llvm.localrecover`).
+  Printed C passes a callback that reads its frame that emulated frame, or,
+  in a function that is itself a callback, the frame argument it took. Where
+  such a callback has neither, LLVM C lowers no scope of the function and
+  HighC prints `#error` at a filter's clause: `llvm.localaddress()` goes only
+  to a callback that ignores it.
 - The emulated frame is good for bytes, not as a frame identity: RtlUnwind,
   `_local_unwind` and longjmp compare an EstablisherFrame with real frames.
   A stack address the lifted parent saved in its frame is an emulated one

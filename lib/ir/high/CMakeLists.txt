@@ -55,6 +55,7 @@ add_neverd_component_library(NeverDIRHigh
   structure/ARM/ARMSEHFinallyBodies.cpp
   structure/X86/X64SEHFinallyBodies.cpp
   structure/HighEHStructurer.cpp
+  structure/SEHRegionLayout.cpp
   structure/ItaniumHandlers.cpp
   structure/X86/X86RegistrationDisplay.cpp
   structure/X86/X86RegistrationRegions.cpp

@@ -66,6 +66,14 @@ struct X64UnwindMachineFrame {
 std::optional<X64UnwindMachineFrame>
 x64UnwindMachineFrameAt(const ExceptionFunction &EH, va_t PC);
 
+/// Whether the processor enters the function of \p EH below a machine frame
+/// with an error code: an exception such as a page fault, whose record begins
+/// with UWOP_PUSH_MACHFRAME 1 and nothing else before the first instruction.
+/// The processor aligned the stack before it pushed the frame's six words, so
+/// the stack pointer at the entry is 16-byte aligned and addresses the error
+/// code, not a return address.
+bool x64EntersBelowAnErrorCode(const ExceptionFunction &EH);
+
 } // namespace neverd
 
 #endif // NEVERD_LOADER_COFF_X64UNWINDFRAME_H

@@ -770,7 +770,19 @@ void CFGBuilder::extractJumpTables(LowFunc &Func) {
       // holds each label as its offset from the table: compare the slot.
       if (const auto Read = OwnLabelTableReads.find(Addr);
           Rec.ValueDispatch && Read != OwnLabelTableReads.end()) {
-        JT.SelectorUseRefs.push_back(Read->second.Slot);
+        JT.SelectorUseRefs.push_back(Read->second.Compared);
+        if (const auto &Labels = Read->second.IndexLabels; !Labels.empty()) {
+          // A table of RVAs dispatches on its index, one case a slot.
+          const std::set<va_t> Admitted(JT.Targets.begin(), JT.Targets.end());
+          JT.Targets.clear();
+          for (size_t Index = 0; Index < Labels.size(); ++Index)
+            if (Admitted.count(Labels[Index])) {
+              JT.Targets.push_back(Labels[Index]);
+              JT.CaseLabels.push_back(static_cast<int64_t>(Index));
+            }
+          Func.ValueDispatches.push_back(std::move(JT));
+          continue;
+        }
         if (OwnTableBaseCodeRefs.count(Read->second.Base))
           JT.SlotTableInCode = Read->second.Base;
         for (va_t Target : JT.Targets)

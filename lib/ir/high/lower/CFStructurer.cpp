@@ -130,8 +130,7 @@ void MedToHighConverter::insertItaniumPadCopies(HighFunc &Func,
     ItaniumPadRows.clear();
     for (const ItaniumCallSite &Site :
          CurMed->ExceptionMetadata->Itanium->CallSites)
-      if (Site.LandingPadVA &&
-          Site.GuardedRange.Begin < Site.GuardedRange.End)
+      if (Site.LandingPadVA && Site.GuardedRange.Begin < Site.GuardedRange.End)
         ItaniumPadRows.emplace_back(Site.GuardedRange.Begin,
                                     Site.GuardedRange.End, Site.LandingPadVA);
     std::sort(ItaniumPadRows.begin(), ItaniumPadRows.end());
@@ -717,7 +716,7 @@ void MedToHighConverter::structureControlFlow(HighFunc &Func,
   for (const auto &[Root, Tree] : TreeAt)
     Dispatched.insert(Root);
   const std::vector<int> Order =
-      highBlockLayout(Med, Dispatched, !SEHAddressOrder);
+      highBlockLayout(Med, Dispatched, Layout == SEHLayout::ReversePostorder);
   // The block emitted after each position: a fall-through edge to any other
   // block needs an explicit jump.
   std::vector<int> NextEmitted(Order.size(), -1);

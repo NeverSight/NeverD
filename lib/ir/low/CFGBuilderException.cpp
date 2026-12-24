@@ -646,4 +646,33 @@ void CFGBuilder::linkExceptionalSuccessors(LowFunc &Func) {
   }
 }
 
+void CFGBuilder::dropUnenteredSEHHandlers(LowFunc &Func) {
+  if (!Func.ExceptionMetadata || !Func.ExceptionMetadata->SEH ||
+      Func.ExceptionMetadata->ParseStatus != ExceptionParseStatus::Complete)
+    return;
+  // Only the unwinder enters a handler that no branch leads to, and only from
+  // the code its rows guard. A dropped handler can hold the guarded code of
+  // another one, so ask again.
+  for (;;) {
+    std::vector<va_t> Unentered;
+    for (const SEHScopeRecord &Scope : Func.ExceptionMetadata->SEH->Scopes) {
+      const va_t Handler = Scope.HandlerVA;
+      if (Scope.Kind == SEHScopeKind::Finally || Handler == Func.Entry ||
+          !PersistentCFGRoots.count(Handler) || OrdinaryCFGRoots.count(Handler))
+        continue;
+      const LowBlock *Block = Func.blockFor(Handler);
+      if (Block && Block->StartAddr == Handler &&
+          Block->ExceptionalPreds.empty())
+        Unentered.push_back(Handler);
+    }
+    if (Unentered.empty())
+      return;
+    for (va_t Handler : Unentered) {
+      PersistentCFGRoots.erase(Handler);
+      DurableCFGRoots.erase(Handler);
+    }
+    rebuildBlocks(Func);
+  }
+}
+
 } // namespace neverd

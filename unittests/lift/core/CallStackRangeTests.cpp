@@ -14,6 +14,7 @@
 
 #include "neverd/Limits.h"
 #include "neverd/decode/Decoder.h"
+#include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/lift/X86/X86Regs.h"
@@ -124,6 +125,36 @@ TEST(CallStackRange, IndexedLocalLoadsDoNotReadTheSpilledHomeArgument) {
   const auto Solved =
       solveCallRegisterEffects({{Function.Entry, Effect}}, 0xF07, 0x306);
   EXPECT_EQ(Solved.EntryReads.at(Function.Entry)[x86reg::RCX / 8], 0u);
+}
+
+TEST(CallStackRange, AlignmentCheckDoesNotEscapeTheIncomingVectorSlot) {
+  BinaryImage Image = image();
+  Image.Format = BinaryFormat::ELF;
+  LowFunc Function;
+  Function.Entry = 0x1000;
+  auto &Block = Function.Blocks.emplace_back();
+  Block.Id = 0;
+  Block.StartAddr = Function.Entry;
+  Block.EndAddr = Function.Entry + 1;
+  // movapd 24(%rsp), %xmm2 checks the address, then reads stack words
+  // three and four. Neither the check nor the load lets the address escape.
+  append(Block, NdOp::INT_ADD, Address, {SP, NdVar::cst(24, 8)});
+  append(Block, NdOp::INTRINSIC, {},
+         {NdVar::cst(uint64_t(Intrinsic::RequireAligned), 2), Address,
+          NdVar::cst(16, 8)});
+  append(Block, NdOp::RETURN, {}, {});
+  const auto Guard = localRegisterEffect(Image, Function);
+  EXPECT_FALSE(Guard.UnknownStackReads);
+  EXPECT_EQ(Guard.StackArgs, 0);
+  Block.Ops.pop_back();
+  append(Block, NdOp::LOAD, NdVar::tmp(8, 16), {Address});
+  append(Block, NdOp::RETURN, {}, {});
+  const auto Load = localRegisterEffect(Image, Function);
+  EXPECT_FALSE(Load.UnknownStackReads);
+  EXPECT_EQ(Load.StackArgs, 10);
+  // A malformed guard cannot authorize this inference.
+  Block.Ops[1].Inputs[2] = NdVar::cst(3, 8);
+  EXPECT_TRUE(localRegisterEffect(Image, Function).UnknownStackReads);
 }
 
 TEST(CallStackRange, NarrowHomeSpillsDoNotInventIncomingArguments) {

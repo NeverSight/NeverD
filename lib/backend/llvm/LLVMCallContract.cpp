@@ -30,6 +30,7 @@ namespace neverd {
 namespace {
 constexpr auto ArgumentBanks = LLVMArgumentBanksAttribute;
 constexpr llvm::StringLiteral FirstUnsetInteger("neverd.first-unset-integer");
+constexpr llvm::StringLiteral ImportSlot("neverd.import-slot");
 } // namespace
 
 std::optional<std::pair<unsigned, unsigned>>
@@ -127,6 +128,34 @@ std::optional<unsigned> getLLVMFirstUnsetInteger(const llvm::CallBase &Call) {
   if (!Position)
     return std::nullopt;
   return Position->getZExtValue();
+}
+
+void setLLVMImportSlot(llvm::CallBase &Call, const llvm::GlobalValue &Symbol,
+                       uint64_t Slot) {
+  llvm::IRBuilder<> Builder(Call.getContext());
+  // A metadata reference to Symbol would follow replaceAllUsesWith, even
+  // when it redirects the call to an entirely different external routine.
+  auto *Name = llvm::MDString::get(Call.getContext(), Symbol.getName());
+  auto *Address = llvm::ConstantAsMetadata::get(Builder.getInt64(Slot));
+  Call.setMetadata(ImportSlot,
+                   llvm::MDNode::get(Call.getContext(), {Name, Address}));
+}
+
+std::optional<uint64_t> getLLVMImportSlot(const llvm::CallBase &Call) {
+  const auto *Binding = Call.getMetadata(ImportSlot);
+  if (!Binding || Binding->getNumOperands() != 2)
+    return std::nullopt;
+  const auto *Name =
+      llvm::dyn_cast_or_null<llvm::MDString>(Binding->getOperand(0).get());
+  const auto *Symbol = llvm::dyn_cast<llvm::GlobalValue>(
+      Call.getCalledOperand()->stripPointerCasts());
+  const auto *Slot = llvm::mdconst::dyn_extract_or_null<llvm::ConstantInt>(
+      Binding->getOperand(1));
+  if (!Name || !Symbol || !Symbol->isDeclaration() || !Symbol->hasName() ||
+      Symbol->getName() != Name->getString() || !Slot ||
+      !Slot->getType()->isIntegerTy(64))
+    return std::nullopt;
+  return Slot->getZExtValue();
 }
 
 std::optional<IntegerCallArguments>

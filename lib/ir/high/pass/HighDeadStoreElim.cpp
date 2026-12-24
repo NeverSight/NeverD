@@ -29,6 +29,7 @@
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/intrinsics/IntrinsicValueEffects.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 
 #include "llvm/Support/MathExtras.h"
 
@@ -1780,6 +1781,17 @@ void elimUndefinedEntryScratchStores(HighFunc &Func, Arch Architecture,
   });
   if (Candidates.empty() || !Budget)
     return;
+  // What a function was entered with is a value where it was not called.
+  if (AnyUndefined &&
+      keepsInterruptedRegisters(Architecture, [&](uint64_t Register) {
+        return llvm::any_of(Candidates, [&](const Candidate &C) {
+          return C.Undefined && C.Statement->StoreVal->Var.RegOff == Register;
+        });
+      })) {
+    for (Candidate &C : Candidates)
+      C.Undefined = false;
+    AnyUndefined = false;
+  }
   // A read of those bytes must still fail where it uses the value, rather
   // than read a slot nothing wrote: keep each store the function reads back.
   std::set<int64_t> ReadBytes;
@@ -1908,28 +1920,7 @@ void elimConsecutiveDeadStores(std::vector<HighStmt> &Stmts) {
     if (NextUsesCurr)
       continue;
 
-    bool HasEffect = false;
-    std::vector<const HighExpr *> Pending{CurrStmt.Val.get()};
-    HighExprSet EffectSeen;
-    while (!Pending.empty()) {
-      const auto *Expression = Pending.back();
-      Pending.pop_back();
-      if (!Expression || !EffectSeen.insert(Expression).second)
-        continue;
-      HasEffect |= Expression->Kind == ExprKind::Call ||
-                   Expression->Kind == ExprKind::Store;
-      for (const auto &Operand : Expression->Operands)
-        Pending.push_back(Operand.get());
-    }
-    if (CurrStmt.Val->Kind == ExprKind::Call) {
-      CurrStmt.Kind = StmtKind::Call;
-      CurrStmt.CallExpr = CurrStmt.Val;
-      CurrStmt.Dst = nullptr;
-      CurrStmt.Val = nullptr;
-    } else if (HasEffect) {
-      CurrStmt.Kind = StmtKind::ExprStmt;
-      CurrStmt.Dst = nullptr;
-    } else {
+    if (!keepOnlyEffects(CurrStmt)) {
       Stmts.erase(Stmts.begin() + static_cast<long>(I));
       --I;
     }
