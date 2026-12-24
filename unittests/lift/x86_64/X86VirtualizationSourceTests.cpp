@@ -6311,6 +6311,39 @@ TEST(X86LinuxKernelSource, I386LoopForwardsTheInnerJumpRegister) {
   }
 }
 
+TEST(X86LinuxKernelSource, TraceCallbackHandsOffTheFlagsWithoutPushingAPC) {
+  // Callback, TEST, then the independently selected conditional epilogue.
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x9c, 0xe8, 18,   0,    0, 0,    0x48, 0x85, 0xc0,
+                  0x75, 6,    0x9d, 0xe9, 6, 0,    0,    0,    0x9d,
+                  0xe9, 0,    0,    0,    0, 0xc3, 0xc3});
+  I.Symbols.front().Name = "ftrace_regs_caller";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = 23;
+  I.Entry = Entry + 1;
+  I.addSymbol("ftrace_regs_call", I.Entry, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("ftrace_regs_caller_jmp", Entry + 9, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("ftrace_regs_caller_end", Entry + 12, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("__x86_return_thunk", Entry + 23, 1, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("ftrace_stub", Entry + 24, 1, true).Origin = NameOrigin::Stated;
+  checkKernelProjection(
+      I,
+      [](const MedFunc &, llvm::StringRef C) {
+        EXPECT_TRUE(C.contains("callq ftrace_stub")) << C.str();
+        EXPECT_TRUE(
+            C.contains("testq %rax, %rax\\n\\tjmp ftrace_regs_caller_jmp"))
+            << C.str();
+        EXPECT_FALSE(C.contains("callq ftrace_regs_caller_jmp")) << C.str();
+      },
+      Entry + 9);
+  I.Segments.front().Data[7] = 0x89; // a MOV does not establish ZF
+  EXPECT_TRUE(x86LinuxNativeFrame(I, I.Entry, "ftrace_regs_call").empty());
+}
+
 TEST(X86LinuxKernelSource, TraceExitConsumesFlagsBeforeEitherPop) {
   // Both arms pop flags and reach the return thunk. The branch can
   // only be spelled as a local jump to the second arm, not a C test

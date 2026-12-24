@@ -208,9 +208,16 @@ std::string controlPage(const BinaryImage &Image, const Symbol &Entry) {
 // global inner labels. Keep a single patchable call and a single restore
 // per path; never turn a fallthrough into a C call pushing another PC.
 std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
-  const bool Flags = Entry.Name == "ftrace_regs_caller_jmp";
+  // The save area spans several separately selectable ELF labels.
+  // Relocate fallthrough as JMP, including TEST -> JNE: a CALL would
+  // displace the flags slot even if its callee had no C prologue.
+  const llvm::StringRef Name = Entry.Name;
+  const bool Regs = Name.starts_with("ftrace_regs_");
+  const bool Flags = Name == "ftrace_regs_caller_jmp";
+  const bool Setup = Name == (Regs ? "ftrace_regs_caller" : "ftrace_caller");
+  const bool Ops = Name.ends_with("_caller_op_ptr");
   const auto *Owner =
-      Image.findSymbol(Flags ? "ftrace_regs_caller" : "ftrace_caller");
+      Image.findSymbol(Regs ? "ftrace_regs_caller" : "ftrace_caller");
   if (!Owner || !Owner->IsFunc || Owner->Origin != NameOrigin::Stated ||
       Owner->IsBoundaryGuess || Entry.Addr < Owner->Addr ||
       Entry.Addr - Owner->Addr >= Owner->Size ||
@@ -219,16 +226,17 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
     return {};
   const auto End = Owner->Addr + Owner->Size;
   const auto *Exit =
-      Image.findSymbol(Flags ? "ftrace_regs_caller_end" : "ftrace_caller_end");
+      Image.findSymbol(Regs ? "ftrace_regs_caller_end" : "ftrace_caller_end");
   if (!Exit || Exit->Addr <= Entry.Addr || Exit->Addr >= End ||
       Exit->Origin != NameOrigin::Stated || Exit->IsBoundaryGuess)
     return {};
-  const bool Setup = Entry.Name == "ftrace_caller";
-  const bool Ops = Entry.Name == "ftrace_caller_op_ptr";
   const Symbol *Fallthrough = nullptr;
-  if (Setup || Ops) {
-    Fallthrough =
-        Image.findSymbol(Setup ? "ftrace_caller_op_ptr" : "ftrace_call");
+  if (Setup || Ops || (Regs && !Flags)) {
+    const auto Next =
+        Setup ? (Regs ? "ftrace_regs_caller_op_ptr" : "ftrace_caller_op_ptr")
+        : Ops ? (Regs ? "ftrace_regs_call" : "ftrace_call")
+              : "ftrace_regs_caller_jmp";
+    Fallthrough = Image.findSymbol(Next);
     if (!Fallthrough || Fallthrough->Origin != NameOrigin::Stated ||
         Fallthrough->IsBoundaryGuess || Fallthrough->Addr <= Entry.Addr ||
         Fallthrough->Addr >= Exit->Addr)
@@ -245,6 +253,11 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
   bool LoadedOps = false;
   unsigned Prev = X86_INS_INVALID;
   std::string Text;
+  const auto First = Flags    ? X86_INS_JNE
+                     : Ops    ? X86_INS_MOV
+                     : !Setup ? X86_INS_CALL
+                     : Regs   ? X86_INS_PUSHFQ
+                              : X86_INS_SUB;
   while (Left) {
     const auto PC = Next;
     const auto *I = D.read(Cursor, Left, Next);
@@ -255,10 +268,7 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
       Text += "\n\t";
     if (PC == Alternate)
       Text += "1: ";
-    if (PC == Entry.Addr && I->id != (Flags   ? X86_INS_JNE
-                                      : Setup ? X86_INS_SUB
-                                      : Ops   ? X86_INS_MOV
-                                              : X86_INS_CALL))
+    if (PC == Entry.Addr && I->id != First)
       return {};
     switch (I->id) {
     case X86_INS_JNE:
@@ -294,6 +304,8 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
     case X86_INS_LEA:
     case X86_INS_ADD:
     case X86_INS_SUB:
+    case X86_INS_TEST:
+    case X86_INS_PUSHFQ:
     case X86_INS_POPFQ: {
       // Apart from the one relocatable global, all memory operands must
       // be relative to the inherited stack. No numeric image addresses.
@@ -331,7 +343,7 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
     Prev = I->id;
   }
   if (Fallthrough) {
-    if (Ops != LoadedOps)
+    if (Ops != LoadedOps || (Regs && !Setup && !Ops && Prev != X86_INS_TEST))
       return {};
     Text += "\n\tjmp " + Fallthrough->Name;
   } else if (Returns != (Flags ? 2u : 1u))
@@ -349,7 +361,9 @@ std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
   const bool Trace =
       Image.Arch == Arch::X64 &&
       (Name == "ftrace_caller" || Name == "ftrace_caller_op_ptr" ||
-       Name == "ftrace_call" || Name == "ftrace_regs_caller_jmp");
+       Name == "ftrace_call" || Name == "ftrace_regs_caller" ||
+       Name == "ftrace_regs_caller_op_ptr" || Name == "ftrace_regs_call" ||
+       Name == "ftrace_regs_caller_jmp");
   if ((!Restore && !StackJump && !Trace) || !Image.isELF() ||
       Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
     return {};
