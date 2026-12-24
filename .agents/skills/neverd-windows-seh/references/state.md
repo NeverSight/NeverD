@@ -113,6 +113,11 @@ clang's syntax check of each):
 - A handler nested in an ARM64 handler takes the frame its parent took: X1, or
   the X19 a `/GS` parent's handlers inherit. LLVM C passed 15 of them in the
   corpus the compiler's frame and lowered no scope of the 15 `/GS` ones.
+- HighC's view of one function (`--func`, a session) prints no filter beside
+  it and called each with the exception pointers alone, dropping the stores
+  only the filter reads. The view now knows its filters' form
+  (`CEmitterOptions::KnownCallees`) and passes the frame as the whole image's
+  export does.
 - A block of a range that the optimizer laid out behind the range's end marker
   printed behind the `__try` in LLVM C. Four kernel functions raised
   `ExRaiseDatatypeMisalignment` outside the `__try` that catches it, three of
@@ -131,9 +136,6 @@ Open:
   is not stable from prologue through protected scope"), one built by MSVC the
   check of the return slot of its probe call. The kernel's probe is
   authenticated, so its functions of this kind come back.
-- HighC's view of one function (`--func`, a session) leaves the function's
-  filters out of the unit and calls each with the exception pointers alone, also
-  where the export of the whole image passes the frame.
 - 32-bit x86 programs do not come back as the original in either view. HighC names
   filters it does not print and loses an `__except` arm's assignments, both views
   shift the arguments of a cdecl `printf`, a frame with a constant filter is not

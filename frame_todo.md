@@ -193,6 +193,7 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 - 回调自己不读帧、只把帧留给被调用者时，LLVMC 当它不读帧。
 - ARM64 上嵌套在处理器里的处理器，拿到的是外层处理器收到的那个帧（X1；带 GS 时是外层继承的 X19）。LLVMC 以前给语料里 15 个这样的处理器传宿主帧，另有 15 个带 GS 的函数没有 `__try`。
 - 回调要读帧而帧证明不出来时，LLVMC 现在整个函数不恢复 `__try`（带说明），HighC 在过滤器的子句前打印 `#error`，都不再传别的帧。
+- HighC 的单函数视图（`--func`、会话）不打印过滤器，以前调用它时只传异常指针，过滤器读的局部量的赋值也会被当成死代码删掉（交接基线同样）。现在视图知道过滤器的形状，和整份导出一样传帧。
 - LLVMC 把受保护范围里被优化器排到结束标记之后的块印到了 `__try` 外面。内核 4 个函数的 `ExRaiseDatatypeMisalignment()` 因此不在捕获它的 `__try` 里，其中 3 个能通过编译。这一处是本分支早先的修改引入的，交接基线没有。
 
 ### 回编导出 C 时要注意
@@ -211,6 +212,5 @@ HighC 和 LLVMC 同步修改，每处规则只有一个归属层。规则写在 
 5. **已知的错误翻译，交接基线上也有。** 被 Clang 外提的 `__finally` 以 `rbp` 调用时，LLVMC 会留下一条未知值的保存，函数一进入就中止。HighC 对映像基址加变址的访问仍印原映像的 RVA。只转发参数的跳板会丢掉调用方传来的其余参数。处理器用局部展开把父函数恢复到某处时，结果寄存器应当是 0：LLVMC 已处理，HighC 仍印正常路径留下的值；保存寄存器在恢复点有多个定义时，两种 C 都可能取错（语料里没有调用者读取这些值）。x64 带错误码的异常入口按普通调用排栈，内核里 19 个这样的入口（如 `KiPageFault`）的 `movaps` 对齐检查因此必然失败，LLVMC 在那里截断函数。
 6. **复查保守回退。** 不要将仍有完整栈对象一概视为失败。优先看有无回链、取址、重叠、真实间隙、动态长度、处理器、分析员编辑或不能证明的调用。PowerPC 的非叶样本仍保留栈回链和链接区，不能把叶函数的私有回链证明搬过调用点。SPARC V9 的手写窗口切换还缺原生运行对照，不能把签名、汇编和编译通过等同于异常陷阱处理正确。
 7. **用户态里带 `_alloca` 的 SEH 函数。** 两种 C 都整个不导出，交接基线同样。Clang 编译的停在函数内的帧证明（保护范围之前栈指针移动），MSVC 编译的停在探针调用返回槽的检查。内核的 `__chkstk` 能被认证，所以内核里这类函数可以导出。
-8. **HighC 的单函数视图。** `--func` 和会话里的单函数视图不把过滤器放进单元，调用它时只传异常指针；整份导出会传帧。
-9. **交接基线上就失败的两条测试。** `NeverDX86VirtualizationSourceTests` 里的 `X86LinuxKernelSource.LoopPushesAfterEpilogueFitInFrame` 和 `X86LinuxKernelSource.I386SelectedLoggerKeepsStackCursorAndWideTail`。
-10. **评审后再决定是否合入。** 在当时的目标分支上复跑上述检查。本次未发起 PR，也未合并。
+8. **交接基线上就失败的两条测试。** `NeverDX86VirtualizationSourceTests` 里的 `X86LinuxKernelSource.LoopPushesAfterEpilogueFitInFrame` 和 `X86LinuxKernelSource.I386SelectedLoggerKeepsStackCursorAndWideTail`。
+9. **评审后再决定是否合入。** 在当时的目标分支上复跑上述检查。本次未发起 PR，也未合并。
