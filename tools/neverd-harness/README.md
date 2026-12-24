@@ -8275,6 +8275,91 @@ paired losses and no verified binding correction, the trial failed the
 promotion criteria. Neither the differences between groups nor the counts
 on different panels establish a causal effect.
 
+### Citing a file record during answer generation
+
+`--citation-read-study` is a **billable opt-in** experiment against the
+previous serial-read-only policy. It adds `readCitation` on top of
+[answer binding](#binding-natural-answers-to-directed-evidence), not a
+new agent, tool or authorization. Normal Auto, manual effort, the GUI,
+the workbench plugin and saved profiles are unchanged.
+
+**When.** Only after ordered, successful read receipts have established
+an explicit single-key lookup and its unique terminal record can a
+Responses request invite a reference. The model gets the same files,
+reader tool, effort and output allowance. No answer, selected row,
+other agent's interpretation or copy of the graph is supplied. The
+optional instruction is omitted for inherited keys, incomplete or
+estimated usage, a token limit, or insufficient context headroom.
+
+**One answer, two channels.** The model can give an ordinary answer.
+It may append one private line in that same response:
+`[[cite:row|sourceField|key|targetField|answer]]`. The number counts
+CSV records including the header as record 1, not visual lines.
+The fields and key must be exact and the last item is the claimed
+result, not an instruction. This is a reference, not a request for
+private reasoning. The user need not supply or read the notation.
+
+The runtime buffers the stream and removes the reference before
+recording response output, displaying text or saving history. A partial,
+duplicated or misplaced trailer is not a shorter successful answer.
+A plain reply without a trailer retains the earlier verifier. A
+well-formed but unsupported citation leaves the public answer intact
+and cannot authorize a second interpretation, recheck or strict credit.
+
+**Proof.** Check the reference against the actual row, column roles,
+query and known values, then check the *entire* public answer. A final
+answer label can point back to the requested row after other verified
+claims. For example, with `id,next` rows `A,B`, `B,C`, `C,D`, `D,A`,
+asking for the next value for A selects record 2. “B's next is C.
+Answer: B.” with `[[cite:2|id|A|next|B]]` is consistent, but is still
+not an exact public answer if the user requested just B. “Answer: D.”
+with the corresponding claim D conflicts with record 2 and has a
+separate reverse witness D → A. A bare C has no such witness. The
+model's own reference cannot replace it. Unrecognized sentences,
+negation, changed direction, a different public value and unproved
+support cannot establish a contradiction.
+
+Only a proven conflict permits the existing single tool-free recheck at
+the same effort, without the draft, reference or expected value. The
+correction must pass the original exact check. Audit categories are
+`cited_claim`, `invalid_citation` and `unproved_citation`. Exact visible
+grading, read order, receipts, forwarding, metering and prior promotion
+criteria still apply. Promotion additionally needs a strict cited
+correction on a pair missed by serial reads.
+
+With the configured Morph Responses profile and a new output path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --citation-read-study --paired-rounds 4 \
+  --samples citation-read.jsonl
+```
+
+**Offline calibration.** All ten previously unresolved multi-clause
+lookups had recorded clause counts but no retained text. On the four
+old inputs we simulated drafts at those lengths; these are not replays
+of the lost answers. Tests covered verified support, incorrect references,
+contradictions, repeated errors, split streams and subsequent turns. A
+counterexample during development caught a self-citation incorrectly
+standing in for an independent reverse edge. The final build abstains.
+
+On scripted correct replies, both arms made the same number of calls:
+86 main + 2 routing assessments per arm for the previous file panel,
+94 + 7 for the new full panel. Against the original serial program,
+only eight terminal instructions changed per panel, adding 760 estimated
+input tokens in total per panel. These are estimates, not billed usage.
+
+**Interpreting an interrupted study.** Report the results
+for each build separately. A visible answer can be correct even
+when the provider envelope contains a private marker. This
+occurred on the tenth live turn of the original build. It stopped
+the run, retained the visible outcome and measured cost, and earned
+no strict credit. The regression test injects a marker in an auxiliary
+field. The corrected runtime saves only the public message even in
+this case. Do not replay billed turns, mix builds in a promotion
+comparison or assume a missing receipt costs zero. The experiment
+remains off by default.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

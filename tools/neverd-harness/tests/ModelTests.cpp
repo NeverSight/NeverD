@@ -272,6 +272,34 @@ private slots:
     QCOMPARE(read->conclusion("C", true).Status, V::Unknown);
   }
 
+  void citationBindsThePublicAnswerToTheSelectedRecord() {
+    using V = ReadCheck::Verdict;
+    auto read = ReadCheck::parseRelation(
+        u"Use read_project_file on chart. Give only next where id = \"A\".",
+        {});
+    QVERIFY(read);
+    read->trackDiscourse(true);
+    QVERIFY(!read->canCite());
+    QVERIFY(read->observe("seen", "chart", "next,id\nC,B\nB,A\nD,C\nA,D"));
+    QVERIFY(read->canCite());
+    const auto cite = [&](const QString &answer, const QString &reference) {
+      return read->citedConclusion(answer, reference).Status;
+    };
+    QCOMPARE(cite("B", "3|id|A|next|B"), V::Match);
+    QCOMPARE(cite("D", "3|id|A|next|D"), V::Conflict);
+    QCOMPARE(cite("C", "3|id|A|next|C"), V::Unknown);
+    QCOMPARE(cite("D.", "3|id|A|next|D"), V::Unknown);
+    QCOMPARE(cite("B's next is C. Answer: B.", "3|id|A|next|B"), V::Match);
+    QCOMPARE(cite("D. Answer: D.", "3|id|A|next|D"), V::Conflict);
+    for (const auto &wrong : {"2|id|A|next|D", "3|next|A|id|D", "3|id|B|next|D",
+                              "3|id|A|next|B", "3|id|A|next|D|B"})
+      QCOMPARE(cite("D", wrong), V::Unknown);
+    for (const auto &draft : {"A → C", "B. Answer: C.", "B's next is C.",
+                              "B's next is D. Answer: C.", "Not C.", "C?",
+                              "C. Or B.", "C. C.", "B's next is C. C."})
+      QCOMPARE(cite(draft, "3|id|A|next|C"), V::Unknown);
+  }
+
   void modelListWorksBeforeChoosingOrSavingAModel() {
     QTemporaryDir home;
     HarnessController controller(home.path());

@@ -91,6 +91,11 @@ public:
   Verdict check(const QString &answer) const;
   /// Compare an unambiguous conclusion, without rewriting the reply.
   Comparison conclusion(const QString &answer, bool bind = false) const;
+  /// Only an explicit single-key lookup can identify a receipt without
+  /// trusting a reference supplied by the model.
+  bool canCite() const { return ExplicitKey && graph(); }
+  Comparison citedConclusion(const QString &answer,
+                             const QString &citation) const;
   static QString previousValue(const QString &answer);
 
 private:
@@ -121,7 +126,7 @@ private:
   bool Discourse = false;
   bool GraphTrial = false;
   bool ExplicitKey = false;
-  Comparison bindAnswer(const QString &text) const;
+  Comparison bindAnswer(const QString &text, const QString &cited = {}) const;
   EvidenceGraph Graph;
   bool bindGraphRows(QStringList &parts) const;
   QList<int> Values;

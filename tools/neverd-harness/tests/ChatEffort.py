@@ -21,6 +21,7 @@ from ChatEffortTasks import (  # noqa: E402
     CANDIDATE_READ_TASKS,
     CERTIFIED_TASKS,
     CHOICE_READ_TASKS,
+    CITATION_READ_TASKS,
     CONCLUSION_READ_TASKS,
     CROSS_TASKS,
     DISCOURSE_READ_TASKS,
@@ -649,6 +650,18 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         live.check(len(prior) == graph["sources"] and all(v["tool"] == "read_project_file" for v in prior))
         live.check(any(v["kind"] == "model_request" for v in events[where+1:]))
         evidence["readGraph"] = dimensions
+    offers = [v for v in events if v["kind"] == "model_request"
+              and v["effort"].get("readCitation")]
+    if offers:
+        live.check(len(offers) == 1 and graphs and c.effort_budget.get("readCitation") is True)
+        offer = offers[0]
+        live.check(offer["effort"].get("localRead") and offer["effort"].get("serialRead"))
+        live.check(events.index(graphs[0]) < events.index(offer))
+        live.check("[[cite:" in offer["request"]["instructions"])
+        live.check("[[cite:" not in row["text"])
+        live.check(all("[[cite:" not in json.dumps(v.get("output")) for v in events
+                       if v["kind"] == "model_response"))
+        evidence["citationOffered"] = True
     menus = [v for v in events if v["kind"] == "read_choice_set"]
     if menus:
         live.check(len(menus) == 1 and checks and checks[0]["clauses"] > 1)
@@ -709,6 +722,11 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
                     live.check(checks[0]["clauses"] == 1 and verdict == "conflict")
                 known.add(form)
             unclear = {"unresolved", "incomplete_list", "ambiguous", "outside_domain", "unparsed"}
+            if form in ("cited_claim", "invalid_citation", "unproved_citation"):
+                live.check(offers and not semantic and not menus)
+                live.check((form == "cited_claim") == (verdict != "unknown"))
+                known.add("cited_claim")
+                unclear.update(("invalid_citation", "unproved_citation"))
             discourse = c.effort_budget.get("readDiscourse") is True
             live.check(("clauses" in checks[0]) == discourse)
             if discourse:
@@ -734,6 +752,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             live.check(len(steps) > 1 and steps[-2].get("localRead"))
             live.check(not bodies[-1].get("tools") and not evidence["toolSteps"][-1])
             live.check(bodies[-1]["input"] == bodies[-2]["input"])
+            live.check("[[cite:" not in bodies[-1]["instructions"])
             live.check(steps[-1]["level"] == steps[-2]["level"])
             evidence["recheckVerdict"] = checks[1]["status"]
             evidence["recheckTokens"] = posts[-1]["input"] + posts[-1]["output"]
@@ -766,6 +785,7 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     strict = (
         answer and evidence["verified"] and evidence.get("review", "matched") == "matched"
         and evidence.get("recheckVerdict", "match") == "match"
+        and evidence.get("localForm") not in ("invalid_citation", "unproved_citation")
     )
     # Export no provider bodies, tool text, paths, call IDs or project data.
     return dict(
@@ -1015,7 +1035,7 @@ def serial_read_policy(model, route):
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False, binding=False):
+                       choice=False, graph=False, binding=False, citation=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -1029,6 +1049,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    binding = binding or citation
     graph = graph or binding
     choice = choice or graph
     locator = locator or choice
@@ -1063,6 +1084,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if binding:
         policy["readBinding"] = True
         prior = GRAPH_READ_TASKS
+    if citation:
+        policy["readCitation"] = True
+        prior = BINDING_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1087,6 +1111,22 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
                 baseline = rows
                 continue
             live.check(len(controls) == len(server.requests))
+            if citation:
+                # No new tool, hidden request or hint about the expected
+                # answer. Only the terminal instructions may change.
+                changed = 0
+                for before, after in zip(controls, server.requests):
+                    if before == after:
+                        continue
+                    instructions = after["instructions"]
+                    live.check(instructions.startswith(before["instructions"] + "\n"))
+                    live.check("[[cite:" in instructions and
+                               after["input"][-1]["type"] == "function_call_output")
+                    live.check(dict(before, instructions=instructions) == after)
+                    changed += 1
+                live.check(changed == sum(bool(r.get("citationOffered")) for r in rows))
+                observed += changed
+                continue
             if local or relations or conclusions:
                 live.check(controls == server.requests)
                 observed += sum(bool(r["steps"][0].get("serialRead")) for r in rows)
@@ -1112,12 +1152,13 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False, binding=False):
+                       choice=False, graph=False, binding=False, citation=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    binding = binding or citation
     graph = graph or binding
     choice = choice or graph
     locator = locator or choice
@@ -1132,6 +1173,8 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                 tasks = CHOICE_READ_TASKS if choice else LOCATOR_READ_TASKS
                 if graph:
                     tasks = BINDING_READ_TASKS if binding else GRAPH_READ_TASKS
+                    if citation:
+                        tasks = CITATION_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1147,7 +1190,7 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
     )
     files = [r for r in matched if r["workspace"]]
     bound = {(r["repeat"], r["case"]) for r in files
-             if binding and r.get("localForm") in ("inverse_slot", "field_claim")}
+             if binding and r.get("localForm") in ("inverse_slot", "field_claim", "cited_claim")}
     for mode, group in report.items():
         arm = [r for r in rows if r["mode"] == mode]
         group["allAttempts"] = dict(
@@ -1189,6 +1232,12 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     r["choiceReason"] for r in graphed if "choiceReason" in r
                 )
                 section["graphRechecks"] = sum("recheckVerdict" in r for r in graphed)
+                if citation:
+                    section["citations"] = Counter(
+                        r.get("localForm") if r.get("localForm") in (
+                            "cited_claim", "invalid_citation", "unproved_citation"
+                        ) else "omitted" for r in graphed if r.get("citationOffered")
+                    )
                 if binding:
                     resolved = [r for r in graphed if (r["repeat"], r["case"]) in bound]
                     section["bindings"] = Counter(r["localForm"] for r in resolved)
@@ -1252,7 +1301,8 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         # A gain elsewhere is not a demonstrated correction by this binder.
         repaired = {(r["repeat"], r["case"]) for r in files
                     if (r["repeat"], r["case"]) in bound and r["mode"] == "auto"
-                    and r.get("recheckVerdict") == "match" and r["correct"] is True}
+                    and r.get("recheckVerdict") == "match" and r["correct"] is True
+                    and (not citation or r.get("localForm") == "cited_claim")}
         if not any(r["mode"] == "baseline" and not r["answerCorrect"]
                    and (r["repeat"], r["case"]) in repaired for r in files):
             report["auto"]["minimumChecksPassed"] = False
@@ -1498,7 +1548,7 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
 
 
 def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False,
-                     choice_study=False, graph_study=False, binding_study=False):
+                     choice_study=False, graph_study=False, binding_study=False, citation_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1526,7 +1576,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
               mode="auto", enabled=True, missing=False, candidate=False, locator=False,
-              choice=False, refs=None, graph=False, binding=False):
+              choice=False, refs=None, graph=False, binding=False, citation=False, public=None):
         server.requests, server.times = [], []
         server.plan = [
             mock_call(f"read{i}", "read_project_file", path=path)
@@ -1543,7 +1593,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
                        policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
                                    readLocator=locator, readChoice=choice, readGraph=graph,
-                                   readBinding=binding),
+                                   readBinding=binding, readCitation=citation),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1578,8 +1628,11 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
                 live.check(turn.answer not in json.dumps(data, ensure_ascii=False))
         if missing:
             live.check(row["input"] is row["output"] is row["correct"] is None)
-        if correction is None:
-            live.check(row["answerDigest"] == live.answer_digest(draft))
+        if public == "":
+            live.check(not row["correct"] and not row["answerCorrect"])
+            live.check(row["localForm"] == "invalid_citation")
+        elif correction is None:
+            live.check(row["answerDigest"] == live.answer_digest(draft if public is None else public))
         else:
             live.check(not wire[-1].get("tools") and wire[len(turn.reads)]["input"] == wire[-1]["input"])
             live.check(row["correct"] == (correction == turn.answer))
@@ -1622,6 +1675,83 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if citation_study:
+        def cite(text, status="unknown", *, reference="2|港口|海湾|下一站|沙洲", correction=None):
+            draft = text + "\n[[cite:" + reference + "]]"
+            row = probe(overlap, draft, status=status, correction=correction, candidate=True,
+                        locator=True, choice=True, graph=True, binding=True, citation=True, public=text)
+            live.check(row.get("citationOffered") and "readJudge" not in row)
+            live.check((row["localForm"] == "cited_claim") == (status != "unknown"))
+            return row
+
+        # A private value cannot replace the public one. Agreeing but
+        # verbose text is still not the exact value explicitly requested.
+        right = "2|港口|海湾|下一站|蓝山"
+        live.check(cite("蓝山", "match", reference=right)["correct"])
+        live.check(not cite("蓝山。答案：蓝山。", "match", reference=right)["correct"])
+        for text in ("沙洲", "沙洲。答案：沙洲。", "蓝山的下一站是沙洲。答案：沙洲。"):
+            cite(text, "conflict", correction="蓝山")
+        cite("沙洲", "conflict", correction="沙洲")
+        for text in ("蓝山", "沙洲。答案：蓝山。", "可能是沙洲。", "海湾 → 沙洲",
+                     "海湾的下一站不是沙洲。", "沙洲。还有其他可能。", "蓝山的下一站是海湾。答案：沙洲。"):
+            cite(text)
+        for bad in ("3|港口|海湾|下一站|沙洲", "2|下一站|海湾|港口|沙洲",
+                    "2|港口|蓝山|下一站|沙洲", "2|港口|海湾|下一站|蓝山"):
+            cite("沙洲", reference=bad)
+        live.check(not cite("蓝山", reference="3|港口|海湾|下一站|蓝山")["correct"])
+        plain = probe(overlap, "蓝山", status="match", candidate=True, locator=True,
+                      choice=True, graph=True, binding=True, citation=True)
+        live.check(plain["localForm"] == "literal" and plain["citationOffered"])
+        for bad in ("蓝山\n[[cite:2|港口", "蓝山 [[cite:" + right + "]]",
+                    "蓝山\n[[cite:" + right + "]]\n[[cite:" + right + "]]",
+                    "蓝山\n[[cite:" + right + "]]\n沙洲"):
+            probe(overlap, bad, candidate=True, locator=True, choice=True,
+                  graph=True, binding=True, citation=True, public="")
+
+        # A provider may attach private fields even if its output_text
+        # is plain. They must not ride along in the audit or next prompt.
+        item = replay.response_item("Ochre")
+        item["metadata"] = {"note": "[[cite:private-provider-note]]"}
+        server.requests, server.times, server.plan = [], [], [
+            mock_call("named", "read_project_file", path="samples.csv"),
+            dict(status="completed", output=[item],
+                 usage=dict(input_tokens=112, output_tokens=30)),
+        ]
+        public, = trial(
+            cli, model, Task("public-only", (lookup,)), "auto", server,
+            policy=dict(policy, readCandidate=True, readLocator=True, readChoice=True,
+                        readGraph=True, readBinding=True, readCitation=True),
+        )
+        live.check(public["correct"] and public["localForm"] == "literal")
+
+        # Split a private trailer across SSE deltas. The next turn gets
+        # only the public answer and cannot inherit the citation offer.
+        follow = Turn("Use read_project_file on bins.csv. Give only bin where "
+                      "color equals the previous answer.", "S4",
+                      (("bins.csv", "color,bin\nOchre,S4\nTeal,S5"),))
+        tag = "[[cite:2|tag|P5|dye|Ochre]]"
+        body = "Ochre\n" + tag
+        reply = replay.protocol_reply("responses", body)
+        delta = replay.packet(type="response.output_text.delta", delta=body)
+        live.check(reply.startswith(delta))
+        server.requests, server.times, server.plan = [], [], [
+            mock_call("a", "read_project_file", path="samples.csv"),
+            b"".join(replay.packet(type="response.output_text.delta", delta=part)
+                     for part in (body[:8], body[8:13], body[13:])) + reply[len(delta):],
+            mock_call("b", "read_project_file", path="bins.csv"),
+            replay.protocol_reply("responses", "S4"),
+        ]
+        first, second = trial(
+            cli, model, Task("private-note", (lookup, follow)), "auto", server,
+            policy=dict(policy, readCandidate=True, readLocator=True, readChoice=True,
+                        readGraph=True, readBinding=True, readCitation=True),
+        )
+        live.check(first["correct"] and first["localForm"] == "cited_claim")
+        live.check(second["correct"] and not second.get("citationOffered"))
+        live.check(len(server.requests) == 4 and tag not in json.dumps(server.requests[2:]))
+        live.check(replay.response_item("Ochre") in server.requests[2]["input"])
+
 
     if binding_study:
         def bind(turn, draft, status="unknown", **kwargs):
@@ -2170,7 +2300,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
                     conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                    choice=False, graph=False, binding=False):
+                    choice=False, graph=False, binding=False, citation=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -2189,6 +2319,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                binding = binding or citation
                 graph = graph or binding
                 choice = choice or graph
                 locator = locator or choice
@@ -2207,11 +2338,11 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                 if semantic:
                     check_read_judge(cli, model, server, route, candidate_study=candidate,
                                      locator_study=locator, choice_study=choice, graph_study=graph,
-                                     binding_study=binding)
+                                     binding_study=binding, citation_study=citation)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
-                    locator=locator, choice=choice, graph=graph, binding=binding,
+                    locator=locator, choice=choice, graph=graph, binding=binding, citation=citation,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3501,7 +3632,7 @@ def self_test(cli):
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
             check_read_judge(cli, model, server, policy["route"], candidate_study=True,
                              locator_study=True, choice_study=True, graph_study=True,
-                             binding_study=True)
+                             binding_study=True, citation_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3865,6 +3996,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--citation-read-study", action="store_true",
+        help="billable serial reads vs private generation-time citations checked against read receipts",
+    )
+    comparison.add_argument(
         "--binding-read-study", action="store_true",
         help="billable serial reads vs binding natural answers to directed read evidence",
     )
@@ -3995,7 +4130,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_graph = args.graph_read_study or args.binding_read_study
+    use_binding = args.binding_read_study or args.citation_read_study
+    use_graph = args.graph_read_study or use_binding
     use_choice = args.choice_read_study or use_graph
     use_locator = args.locator_read_study or use_choice
     use_candidate = args.candidate_read_study or use_locator
@@ -4093,7 +4229,7 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=use_graph, binding=args.binding_read_study,
+            graph=use_graph, binding=use_binding, citation=args.citation_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -4120,9 +4256,12 @@ def main():
             if use_graph:
                 policy["readGraph"] = True
                 tasks = GRAPH_READ_TASKS
-            if args.binding_read_study:
+            if use_binding:
                 policy["readBinding"] = True
                 tasks = BINDING_READ_TASKS
+            if args.citation_read_study:
+                policy["readCitation"] = True
+                tasks = CITATION_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -4243,7 +4382,7 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=use_graph, binding=args.binding_read_study,
+            graph=use_graph, binding=use_binding, citation=args.citation_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

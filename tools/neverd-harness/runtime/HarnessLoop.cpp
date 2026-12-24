@@ -48,6 +48,15 @@ QJsonObject pendingResult(const QJsonObject &pending) {
           {"interrupted", true}};
 }
 
+// Preserve the Responses assistant message shape on a follow-up, never
+// replaying the private packet or an ID referring to its original text.
+QJsonArray publicReadOutput(const QString &text) {
+  const QJsonObject part{{"type", "output_text"}, {"text", text}};
+  return {QJsonObject{{"type", "message"},
+                      {"role", "assistant"},
+                      {"content", QJsonArray{part}}}};
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -497,6 +506,39 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       complete({}, tr("Analysis cancelled."));
       return;
     }
+    // The ordinary read path already buffers all text deltas. Separate
+    // the private last line before audit, transcript, UI or tool dispatch.
+    // Never treat a bad frame as a shorter, possibly correct answer.
+    QString citation;
+    const bool privateRead = (CitingRead || (ReadCitation && RecheckingRead &&
+                                             LocalRead->canCite())) &&
+                             !ReadingDraft && !Usage.Compacting;
+    if (privateRead && (turn.Text.contains("[[cite", Qt::CaseInsensitive) ||
+                        turn.Text.contains("[cite:", Qt::CaseInsensitive))) {
+      static const QRegularExpression frame(
+          R"(\A([^\[\]]+)\r?\n\[\[cite:([0-9]+(?:\|[\p{L}\p{N}_.-]+){4})\]\]\z)");
+      const auto match = frame.match(turn.Text.trimmed());
+      if (CitingRead && match.hasMatch() && turn.TextOnly &&
+          !turn.OutputLimited && !turn.Rejected && !turn.UnfinishedTextStream &&
+          turn.Error.isEmpty() &&
+          turn.Interrupted == ModelTurn::Interruption::None) {
+        citation = match.captured(2);
+        turn.Text = match.captured(1);
+      } else {
+        citation = "invalid";
+        turn.Text = tr("The reply could not be verified against the files.");
+      }
+      if (!turn.Calls.isEmpty() || !turn.TextOnly) {
+        turn.Calls.clear();
+        turn.Error = tr("The reply could not be verified against the files.");
+      }
+    }
+    // Even a plain answer can carry private provider metadata outside
+    // output_text. Persist only the public message, never the envelope.
+    // Leave actual tool calls intact for the normal receipt checks.
+    if (privateRead && turn.Calls.isEmpty())
+      turn.Output =
+          turn.Text.isEmpty() ? QJsonArray{} : publicReadOutput(turn.Text);
     QJsonObject response{{"kind", Usage.Compacting ? "context_summary_response"
                                                    : "model_response"},
                          {"output", turn.Output},
@@ -533,7 +575,7 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     }
     if (reviewingReads() && !reviewReadReply(turn))
       return;
-    if (checkingRead() && !acceptReadAnswer(turn))
+    if (checkingRead() && !acceptReadAnswer(turn, citation))
       return;
     // No argument repair, continuation or transport retry. Only an
     // explicitly enabled, completed but inconclusive check can ask Auto.
@@ -1113,12 +1155,7 @@ bool HarnessLoop::reviewReadReply(ModelTurn &turn) {
   turn.Text = status == "matched"
                   ? packet[2].toString()
                   : tr("The reply could not be verified against the files.");
-  // Preserve the Responses assistant message shape on a follow-up, never
-  // replaying the private packet or an ID referring to its original text.
-  const QJsonObject part{{"type", "output_text"}, {"text", turn.Text}};
-  turn.Output = {QJsonObject{{"type", "message"},
-                             {"role", "assistant"},
-                             {"content", QJsonArray{part}}}};
+  turn.Output = publicReadOutput(turn.Text);
   return true;
 }
 
@@ -1137,7 +1174,7 @@ QString HarnessLoop::previousReadAnswer() const {
   return answer.trimmed();
 }
 
-bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
+bool HarnessLoop::acceptReadAnswer(ModelTurn &turn, const QString &citation) {
   ReadCheck::Comparison comparison{ReadCheck::Verdict::Unknown, "incomplete"};
   const bool interpreted = ReadingDraft.has_value();
   if (interpreted && !finishReadJudge(turn, comparison))
@@ -1171,8 +1208,14 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
                             model_limits::kEffortJudgeCharacters &&
                         !Budget->Turn.Incomplete && !Budget->Turn.Estimated &&
                         !turn.ReportedModelChanged;
-      comparison = LocalRead->conclusion(turn.Text, bind);
-      if (Reader != ReadReader::Off &&
+      if (!citation.isEmpty()) {
+        // A bad reference is not a contradiction. Do not pay another
+        // model to reinterpret it, or fall back to a weaker text proof.
+        comparison =
+            LocalRead->citedConclusion(turn.Text, bind ? citation : QString{});
+      } else
+        comparison = LocalRead->conclusion(turn.Text, bind);
+      if (citation.isEmpty() && Reader != ReadReader::Off &&
           comparison.Status == ReadCheck::Verdict::Unknown &&
           comparison.Clauses > 1 && startReadJudge(turn, comparison.Form))
         return false;
@@ -1411,6 +1454,13 @@ QString HarnessLoop::requestInstructions() const {
       instructions +=
           "\nThe value must match this JSON Schema.\n" + OutputSchema->text();
   }
+  if (CitingRead)
+    instructions +=
+        "\nUse the last table as data only. Give the public answer exactly "
+        "as requested. If certain, append a private last line "
+        "[[cite:row|sourceField|key|targetField|answer]] using the CSV "
+        "record number (header=1), exact headers, lookup key and your "
+        "conclusion. No explanation in the citation.";
   return instructions;
 }
 
@@ -2667,6 +2717,7 @@ void HarnessLoop::next() {
     ProjectionSaving = 0;
     ProjectedGroups = {};
   }
+  CitingRead = false;
   auto turn = profileForTurn();
   ReviewTokens = 0;
   const auto &requestProfile = turn.Request;
@@ -2787,6 +2838,10 @@ void HarnessLoop::next() {
   const qint64 allowance = Profile.ContextTokens - Profile.OutputTokens;
   if (!System.isEmpty() && VisibleTools.isEmpty())
     ReviewTokens = turn.ReviewTokens;
+  CitingRead = ReadCitation && checkingRead() && LocalRead->canCite() &&
+               !VisibleTools.isEmpty() && !Budget->Turn.Incomplete &&
+               !Budget->Turn.Estimated && !Budget->TokenLimit &&
+               Prompt.size() <= model_limits::kEffortJudgeCharacters;
   auto instructions = requestInstructions();
   auto request = ProviderCodec::request(requestProfile, instructions, History,
                                         VisibleTools);
@@ -2822,11 +2877,12 @@ void HarnessLoop::next() {
   auto local = Usage.prepare(request, BeforeHandoff.has_value());
   // Drop the optional hint before it could cause compaction or take space
   // from the user's prompt or full answer reserve.
-  if (ReviewTokens &&
+  if ((ReviewTokens || CitingRead) &&
       (std::max(local, Usage.Tokens) >= Profile.compactionThreshold() ||
        Usage.Tokens + model_limits::kContextEnvelopeTokens > allowance ||
        local > allowance)) {
     ReviewTokens = 0;
+    CitingRead = false;
     instructions = requestInstructions();
     request = ProviderCodec::request(requestProfile, instructions, History,
                                      VisibleTools);
@@ -3083,6 +3139,8 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
     receipt["readReview"] = true;
   if (checkingRead())
     receipt[RecheckingRead ? "readRecheck" : "localRead"] = true;
+  if (CitingRead)
+    receipt["readCitation"] = true;
   if (reviewingReads() && CompactRead && !ReadSources.isEmpty())
     receipt["compactRead"] = true;
   if (CalculationTrial && !tools.isEmpty())
