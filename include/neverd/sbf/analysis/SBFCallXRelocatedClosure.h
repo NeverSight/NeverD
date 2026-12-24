@@ -25,7 +25,9 @@
 /// unresolved call, or a never-returning syscall, before any return, CALLX or
 /// other call. Panic payloads in programs whose panic handler never formats
 /// them are withheld that way. Reachability then follows control flow, direct
-/// calls and released addresses from the loader entry.
+/// calls and released addresses from the loader entry. With MedIR available,
+/// a bounded replay can additionally exclude a guarded CALLX if all its
+/// incoming paths contradict a scalar predicate.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -49,6 +51,15 @@ struct CallXRelocatedClosure {
   bool Closed = false;
   /// CALLX slots that no loader-rooted path reaches under the premise.
   std::vector<size_t> UnreachableSlots;
+  /// The direct paths contradict a guard, but the closure also admits
+  /// indirect entry into one or more of them. These sites remain reachable.
+  /// An independent upper bound must exclude *all* listed indirect entries
+  /// before the guard can be used as an exclusion.
+  struct PendingGuard {
+    size_t Slot;
+    std::vector<size_t> IndirectEntries;
+  };
+  std::vector<PendingGuard> PendingGuards;
   /// Code slots that a reachable CALLX may enter.
   std::vector<size_t> ReleasedSlots;
   /// Call targets that never return and reach no CALLX, CPI or unresolved
