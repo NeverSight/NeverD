@@ -3215,7 +3215,8 @@
       "status": "experimental",
       "owner": "object",
       "targets": [
-        "Local artifacts and profiles listed in the Object Inspector release matrix"
+        "Local artifacts and profiles listed in the Object Inspector release matrix",
+        "PE resources: the resource tree and the text of version information, string tables, message tables and manifests"
       ],
       "docs": [
         "docs/object-inspector.md"
@@ -3252,6 +3253,17 @@
           "target": "NeverDObjectInspectorTests",
           "source": "unittests/object/ObjectInspectorTests.cpp",
           "filter": "ObjectInspector.CancelledPlanLeavesDestinationAbsent",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.APEsResourcesGiveTheirText",
           "platforms": [
             "darwin",
             "linux",

@@ -11,10 +11,12 @@
 
 #include "../../object/ObjectInspectorInternal.h"
 #include "PEHybrid.h"
+#include "PEResources.h"
 
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/COFFLoaderUtils.h"
 #include "neverd/loader/COFF/PEProgramExports.h"
+#include "neverd/object/Limits.h"
 #include "neverd/object/PELayout.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -392,6 +394,143 @@ Error peHybrid(const COFFObjectFile &Obj, Report &Out,
   return Error::success();
 }
 
+/// Text for a field's value: at most a field's bytes, cut at a character.
+std::string fieldText(StringRef Text) {
+  if (Text.size() <= object::limits::kMaxFieldBytes)
+    return Text.str();
+  size_t End = object::limits::kMaxFieldBytes;
+  while (End && (static_cast<unsigned char>(Text[End]) & 0xC0) == 0x80)
+    --End;
+  return Text.take_front(End).str();
+}
+
+std::string resourceType(const coff_loader::ResourceKey &Type) {
+  if (Type.Id)
+    if (const StringRef Name = coff_loader::resourceTypeName(*Type.Id);
+        !Name.empty())
+      return Name.str();
+  return Type.text();
+}
+
+std::string version(uint32_t MS, uint32_t LS) {
+  return std::to_string(MS >> 16) + "." + std::to_string(MS & 0xFFFF) + "." +
+         std::to_string(LS >> 16) + "." + std::to_string(LS & 0xFFFF);
+}
+
+/// The resources of a PE image, as its resource tree lists them, and the
+/// text of its version information, string tables, message tables and
+/// manifests.
+Error peResources(const COFFObjectFile &Obj, Report &Out,
+                  ArrayRef<Mapping> Sections) {
+  auto Leaves =
+      coff_loader::readResources(Obj, object::limits::kMaxResourceEntries);
+  if (!Leaves) {
+    Out.diagnostic("pe.resources_invalid", toString(Leaves.takeError()));
+    return Error::success();
+  }
+  const uint64_t Base = Obj.getImageBase();
+  uint64_t Index = 0;
+  for (const coff_loader::ResourceLeaf &Leaf : *Leaves) {
+    if (Out.stopped())
+      return Error::success();
+    const uint64_t Current = Index++;
+    const std::string Path = resourceType(Leaf.Type) + "/" + Leaf.Name.text() +
+                             "/" + Leaf.Language.text();
+    if (Out.wants("resources")) {
+      Field Row{"pe.resource." + std::to_string(Current), Path, hex(Leaf.Size),
+                "Resource data of type, name and language " + Path +
+                    ", code page " + std::to_string(Leaf.CodePage)};
+      peAddress(Out, Row, Sections, Base, Leaf.DataRVA, Leaf.Size);
+      Out.add(std::move(Row));
+      continue;
+    }
+    const std::optional<uint32_t> Type = Leaf.Type.Id;
+    const bool Wanted = (Type == 16u && Out.wants("version")) ||
+                        (Type == 6u && Out.wants("strings")) ||
+                        (Type == 11u && Out.wants("messages")) ||
+                        (Type == 24u && Out.wants("manifests"));
+    if (!Wanted)
+      continue;
+    ArrayRef<uint8_t> Bytes;
+    if (Error Failure = Obj.getRvaAndSizeAsBytes(Leaf.DataRVA, Leaf.Size, Bytes,
+                                                 "resource data")) {
+      Out.diagnostic("pe.resource_unmapped",
+                     Path + ": " + toString(std::move(Failure)));
+      continue;
+    }
+    const std::string Key = std::to_string(Current);
+    const std::string Language = Leaf.Language.text();
+    if (*Type == 16u) {
+      auto Info = coff_loader::decodeVersionInfo(Bytes);
+      if (!Info) {
+        Out.diagnostic("pe.version_invalid",
+                       Path + ": " + toString(Info.takeError()));
+        continue;
+      }
+      if (const auto &F = Info->Fixed) {
+        Out.add({"pe.version." + Key + ".FileVersion", "FileVersion",
+                 version(F->FileVersionMS, F->FileVersionLS),
+                 "Fixed file version"});
+        Out.add({"pe.version." + Key + ".ProductVersion", "ProductVersion",
+                 version(F->ProductVersionMS, F->ProductVersionLS),
+                 "Fixed product version"});
+        Out.add({"pe.version." + Key + ".FileFlags", "FileFlags",
+                 hex(F->FileFlags & F->FileFlagsMask), "Fixed file flags"});
+        Out.add({"pe.version." + Key + ".FileOS", "FileOS", hex(F->FileOS),
+                 "Operating system the file is for"});
+        Out.add({"pe.version." + Key + ".FileType", "FileType",
+                 hex(F->FileType), "Kind of file"});
+      }
+      uint64_t Entry = 0;
+      for (const coff_loader::VersionString &S : Info->Strings)
+        Out.add({"pe.version." + Key + ".string." + std::to_string(Entry++),
+                 S.Key, fieldText(S.Value),
+                 "Version string of table " + S.Table});
+      for (const auto &[Lang, CodePage] : Info->Translations)
+        Out.add({"pe.version." + Key + ".translation." + hex(Lang) + "." +
+                     hex(CodePage),
+                 "Translation", hex(Lang) + " " + hex(CodePage),
+                 "Language and code page the version information names"});
+    } else if (*Type == 6u) {
+      if (!Leaf.Name.Id) {
+        Out.diagnostic("pe.string_table_invalid",
+                       Path + ": a string table block is named, not numbered");
+        continue;
+      }
+      auto Strings = coff_loader::decodeStringTable(*Leaf.Name.Id, Bytes);
+      if (!Strings) {
+        Out.diagnostic("pe.string_table_invalid",
+                       Path + ": " + toString(Strings.takeError()));
+        continue;
+      }
+      for (const auto &[Id, Text] : *Strings)
+        Out.add({"pe.string." + Language + "." + std::to_string(Id),
+                 std::to_string(Id), fieldText(Text),
+                 "String table entry, language " + Language});
+    } else if (*Type == 11u) {
+      auto Messages = coff_loader::decodeMessageTable(
+          Bytes, object::limits::kMaxResourceMessages);
+      if (!Messages) {
+        Out.diagnostic("pe.message_table_invalid",
+                       Path + ": " + toString(Messages.takeError()));
+        continue;
+      }
+      for (const auto &[Id, Text] : *Messages)
+        Out.add({"pe.message." + Language + "." + hex(Id), hex(Id),
+                 fieldText(Text), "Message table entry, language " + Language});
+    } else {
+      Field Row{
+          "pe.manifest." + Key, Path,
+          fieldText(StringRef(reinterpret_cast<const char *>(Bytes.data()),
+                              Bytes.size())),
+          "Manifest, " + std::to_string(Bytes.size()) + " bytes"};
+      peAddress(Out, Row, Sections, Base, Leaf.DataRVA, Leaf.Size);
+      Out.add(std::move(Row));
+    }
+  }
+  return Error::success();
+}
+
 } // namespace
 
 Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
@@ -434,11 +573,26 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
                        Obj.getMachine() == COFF::IMAGE_FILE_MACHINE_ARM64X);
   if (Hybrid)
     Out.tables({{"hybrid", "Hybrid Code"}});
+  const data_directory *ResourceTable =
+      PE ? Obj.getDataDirectory(COFF::RESOURCE_TABLE) : nullptr;
+  const bool Resources = ResourceTable &&
+                         ResourceTable->RelativeVirtualAddress &&
+                         ResourceTable->Size;
+  if (Resources)
+    Out.tables({{"resources", "Resources"},
+                {"version", "Version Information"},
+                {"strings", "String Tables"},
+                {"messages", "Message Tables"},
+                {"manifests", "Manifests"}});
+  const bool WantsResources =
+      Resources &&
+      (Out.wants("resources") || Out.wants("version") || Out.wants("strings") ||
+       Out.wants("messages") || Out.wants("manifests"));
 
   std::vector<Mapping> Sections;
-  if (PE &&
-      (Out.wants("headers") || Out.wants("directories") ||
-       Out.wants("imports") || Out.wants("exports") || Out.wants("hybrid"))) {
+  if (PE && (Out.wants("headers") || Out.wants("directories") ||
+             Out.wants("imports") || Out.wants("exports") ||
+             Out.wants("hybrid") || WantsResources)) {
     for (const auto &Sec : Obj.sections()) {
       if (Out.stopped())
         return Error::success();
@@ -472,6 +626,8 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
     return peExports(Obj, Out, Sections);
   } else if (Hybrid && Out.wants("hybrid")) {
     return peHybrid(Obj, Out, Sections);
+  } else if (WantsResources) {
+    return peResources(Obj, Out, Sections);
   } else if (Out.wants("sections") || Out.wants("relocations") ||
              Out.wants("overlay")) {
     uint64_t OverlayStart = 0;

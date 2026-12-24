@@ -55,6 +55,13 @@ span multiple pages. They stay in place while the next page loads.
 
 An ELF zero-fill range has only a virtual location. A PE certificate entry
 has separate file ranges for its directory encoding and certificate bytes.
+A PE image with resources lists them as the Resources table, a row for each
+type, name and language of its resource tree with the resource's data
+range, and gives their text as the Version Information table (the fixed
+file and product versions, each version string and translation), the
+String Tables table (each string by its id), the Message Tables table (each
+message by its id) and the Manifests table. A Mach-O file set lists its
+images as the File Set Images table; each loads on its own.
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.

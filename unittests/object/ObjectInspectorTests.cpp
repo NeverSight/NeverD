@@ -22,9 +22,15 @@
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/Program.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 using namespace llvm;
 
@@ -90,6 +96,143 @@ TEST_F(ObjectInspector, CertificateAndRvaHaveDifferentAddressSpaces) {
             "0x202");
   EXPECT_EQ((*Other.getArray("target"))[2].getAsObject()->getString("start"),
             "0x140001002");
+}
+
+// A PE image's resources, as llvm-rc compiles them and lld-link links them:
+// the resource tree, and the text of its version information, string
+// tables, message table and manifest.
+TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
+  std::string Clang;
+#ifdef NEVERD_TEST_CLANG
+  Clang = NEVERD_TEST_CLANG;
+#endif
+  if (Clang.empty())
+    GTEST_SKIP() << "the test toolchain is unavailable";
+  // A tool beside the Clang the build names, or beside the file that name
+  // links to, or on the path.
+  const auto Tool = [&](StringRef Name) -> std::string {
+    SmallString<128> Real;
+    for (StringRef Clangs :
+         {StringRef(Clang),
+          sys::fs::real_path(Clang, Real) ? StringRef() : StringRef(Real)}) {
+      if (Clangs.empty())
+        continue;
+      SmallString<128> P(sys::path::parent_path(Clangs));
+      sys::path::append(P, Name);
+      if (sys::fs::can_execute(P))
+        return std::string(P);
+    }
+    if (auto Found = sys::findProgramByName(Name))
+      return *Found;
+    return {};
+  };
+  const std::string RC = Tool("llvm-rc"), Linker = Tool("lld-link");
+  if (RC.empty() || Linker.empty())
+    GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
+  write("probe.rc", "1 VERSIONINFO\n"
+                    "FILEVERSION 1,2,3,4\n"
+                    "PRODUCTVERSION 5,6,7,8\n"
+                    "BEGIN\n"
+                    "  BLOCK \"StringFileInfo\"\n"
+                    "  BEGIN\n"
+                    "    BLOCK \"040904B0\"\n"
+                    "    BEGIN\n"
+                    "      VALUE \"CompanyName\", \"Example Works\"\n"
+                    "    END\n"
+                    "  END\n"
+                    "  BLOCK \"VarFileInfo\"\n"
+                    "  BEGIN\n"
+                    "    VALUE \"Translation\", 0x409, 1200\n"
+                    "  END\n"
+                    "END\n"
+                    "STRINGTABLE\n"
+                    "BEGIN\n"
+                    "  101 \"First string\"\n"
+                    "  300 \"Far string\"\n"
+                    "END\n"
+                    "1 24 \"probe.manifest\"\n"
+                    "2 11 \"messages.bin\"\n");
+  write("probe.manifest", "<assembly manifestVersion=\"1.0\"/>");
+  // MESSAGE_RESOURCE_DATA: one block of ids 0x1000 and 0x1001, the first
+  // UTF-16, the second ANSI.
+  std::string Messages;
+  const auto Put32 = [&](uint32_t V) {
+    for (int K = 0; K < 4; ++K)
+      Messages.push_back(char(V >> (8 * K)));
+  };
+  const auto Put16 = [&](uint16_t V) {
+    Messages.push_back(char(V));
+    Messages.push_back(char(V >> 8));
+  };
+  Put32(1);
+  Put32(0x1000);
+  Put32(0x1001);
+  Put32(16);
+  const std::string One = "Message one";
+  Put16(uint16_t(4 + (One.size() + 1) * 2));
+  Put16(1);
+  for (char C : One)
+    Put16(uint8_t(C));
+  Put16(0);
+  Put16(8);
+  Put16(0);
+  Messages += "Two";
+  Messages.push_back('\0');
+  write("messages.bin", Messages);
+  const auto Run = [&](const std::string &Program, ArrayRef<std::string> Args) {
+    SmallVector<StringRef, 8> Argv{Program};
+    for (const std::string &A : Args)
+      Argv.push_back(A);
+    return sys::ExecuteAndWait(Program, Argv, std::nullopt, {}, 60) == 0;
+  };
+  ASSERT_TRUE(
+      Run(RC, {"-no-preprocess", "-fo", path("probe.res"), path("probe.rc")}));
+  ASSERT_TRUE(Run(Linker, {"-dll", "-noentry", "-machine:x64",
+                           "-out:" + path("probe.dll"), path("probe.res")}));
+
+  const auto Names = [&](StringRef Table) {
+    std::vector<std::pair<std::string, std::string>> Out;
+    const auto Report = query("probe.dll", json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Table.str();
+    if (const auto *Rows = Report.getArray("rows"))
+      for (const auto &R : *Rows)
+        Out.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                       R.getAsObject()->getString("value").value_or("").str()});
+    return Out;
+  };
+  const auto Resources = Names("resources");
+  ASSERT_EQ(Resources.size(), 5u);
+  std::vector<std::string> Paths;
+  for (const auto &[Name, Size] : Resources)
+    Paths.push_back(Name);
+  for (const char *Expected :
+       {"VERSION/1/1033", "STRING/7/1033", "STRING/19/1033", "MANIFEST/1/1033",
+        "MESSAGETABLE/2/1033"})
+    EXPECT_NE(std::find(Paths.begin(), Paths.end(), Expected), Paths.end())
+        << Expected;
+  const auto Version = Names("version");
+  EXPECT_NE(
+      std::find(Version.begin(), Version.end(),
+                std::pair<std::string, std::string>("FileVersion", "1.2.3.4")),
+      Version.end());
+  EXPECT_NE(std::find(Version.begin(), Version.end(),
+                      std::pair<std::string, std::string>("CompanyName",
+                                                          "Example Works")),
+            Version.end());
+  const auto Strings = Names("strings");
+  ASSERT_EQ(Strings.size(), 2u);
+  EXPECT_EQ(Strings[0],
+            (std::pair<std::string, std::string>("101", "First string")));
+  EXPECT_EQ(Strings[1],
+            (std::pair<std::string, std::string>("300", "Far string")));
+  const auto Text = Names("messages");
+  ASSERT_EQ(Text.size(), 2u);
+  EXPECT_EQ(Text[0],
+            (std::pair<std::string, std::string>("0x1000", "Message one")));
+  EXPECT_EQ(Text[1], (std::pair<std::string, std::string>("0x1001", "Two")));
+  const auto Manifests = Names("manifests");
+  ASSERT_EQ(Manifests.size(), 1u);
+  EXPECT_EQ(Manifests[0].second, "<assembly manifestVersion=\"1.0\"/>");
 }
 
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {
