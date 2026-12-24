@@ -1085,8 +1085,12 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
   const int OperandPrec =
       Bitwise ? getOpPrecedence(NdOp::INT_LESS)
               : std::max(MyPrec, getOpPrecedence(NdOp::BOOL_AND));
-  std::string LHS = floatOperandStr(*E.Operands[0], OperandPrec);
-  std::string RHS = floatOperandStr(*E.Operands[1], OperandPrec);
+  auto Operand = [&](const HighExpr &Value) {
+    return Bitwise ? argumentOperand(E, Value, OperandPrec)
+                   : floatOperandStr(Value, OperandPrec);
+  };
+  std::string LHS = Operand(*E.Operands[0]);
+  std::string RHS = Operand(*E.Operands[1]);
   if (E.Op == NdOp::INT_EQUAL || E.Op == NdOp::INT_NOTEQUAL) {
     const HighExpr *A = unwrapIntegerView(E.Operands[0].get());
     const HighExpr *B = unwrapIntegerView(E.Operands[1].get());

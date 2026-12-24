@@ -3285,6 +3285,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   RawMemoryUpdateInputs.clear();
   RawMemoryExpressionLoads.clear();
   PrintfLoadTypes.clear();
+  ArgumentFlow = {};
   ScopedScalarNames.clear();
   Dominators.recalculate(Fn);
   UnconditionalCycleBlocks.clear();
@@ -3500,6 +3501,18 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   }
 
   discoverSyntheticFrame(Fn);
+
+  // The block and inlining plans can already cache the C text of a
+  // producer. Settle its argument domain before the first such read.
+  if (Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes) {
+    llvm::SmallVector<const llvm::CallBase *, 8> Calls;
+    for (const auto &Block : Fn)
+      for (const auto &I : Block)
+        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+            Call && !Call->isInlineAsm())
+          Calls.push_back(Call);
+    collectArgumentDomains(Calls);
+  }
 
   scanReferencedBlocks(Fn);
   analyzeIntrinsicStructs(Analysis, Fn);
@@ -10197,7 +10210,9 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
         }
         OS << allocaAlignment(*AI);
         auto *AllocTy = AI->getAllocatedType();
-        if (auto *ArrTy = llvm::dyn_cast<llvm::ArrayType>(AllocTy)) {
+        if (auto Type = argumentEnum(AI)) {
+          OS << declarationToC(Type, AllocName) << ";\n";
+        } else if (auto *ArrTy = llvm::dyn_cast<llvm::ArrayType>(AllocTy)) {
           OS << typeToCLLVM(ArrTy->getElementType()) << " " << AllocName << "["
              << ArrTy->getNumElements() << "];\n";
         } else {

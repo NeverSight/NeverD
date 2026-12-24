@@ -171,6 +171,41 @@ constexpr Symbol Allocations[] = {
 constexpr Symbol Frees[] = {{0x4000, "MEM_DECOMMIT"}, {0x8000, "MEM_RELEASE"}};
 } // namespace
 
+unsigned ArgumentDomain::width() const {
+  return Enum ? Enum->Size : Role == WindowsArgument::PoolFlags ? 8 : 4;
+}
+
+bool ArgumentDomain::isMask() const {
+  using enum WindowsArgument;
+  return Role == PoolFlags || Role == Allocation || Role == Protection ||
+         Role == Pool || Role == QuotaPool;
+}
+
+ArgumentDomain ArgumentDomain::parameter(WindowsArgument Role,
+                                         const TypeRef &Type) {
+  using enum WindowsArgument;
+  if (Role == Tag)
+    return {};
+  if (Type && Type->IsEnum) {
+    // An unrelated named enumeration on a matching import is a choice,
+    // never a licence to combine that import's bits.
+    if ((Role != Pool && Role != QuotaPool) || Type->Size != 4 ||
+        (Type->SourceName != "_POOL_TYPE" && Type->SourceName != "POOL_TYPE"))
+      Role = Raw;
+    return {Role, Type};
+  }
+  ArgumentDomain D{Role, nullptr};
+  if (Type && (Type->Kind != NdTypeKind::Int || Type->Size != D.width()))
+    return {};
+  return D;
+}
+
+void WindowsConstants::omitDefinitionsFrom(const WindowsConstants &Outer) {
+  std::erase_if(Definitions, [&](const auto &Entry) {
+    return Outer.Definitions.contains(Entry.first);
+  });
+}
+
 std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
                                        unsigned Bytes,
                                        const TypeRef &Parameter) {
@@ -181,22 +216,31 @@ std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
   if (Parameter && (Parameter->Size != Width ||
                     (Parameter->Kind != NdTypeKind::Int && !Parameter->IsEnum)))
     return {};
-  const bool Typed = Parameter && Parameter->IsEnum;
-  if (Typed) {
-    // A specific recovered declaration takes precedence over a name match.
-    if (auto Name = enumeratorName(*Parameter, Bits))
-      return *Name;
-    if ((Role != Pool && Role != QuotaPool) ||
-        (Parameter->SourceName != "_POOL_TYPE" &&
-         Parameter->SourceName != "POOL_TYPE"))
-      return {};
-  }
-  if (Role == Tag) {
+  if (Role == Tag && !(Parameter && Parameter->IsEnum)) {
     auto Text = windowsTagLiteral(Bits);
     UsesTags |= !Text.empty();
     return Text;
   }
+  if (Role == Tag)
+    return enumeratorName(*Parameter, Bits).value_or("");
+  return constant(ArgumentDomain::parameter(Role, Parameter), Bits, Bytes);
+}
 
+std::string WindowsConstants::constant(ArgumentDomain Domain, uint64_t Bits,
+                                       unsigned Bytes, ConstantUse Use) {
+  using enum WindowsArgument;
+  const auto Role = Domain.Role;
+  const auto &Parameter = Domain.Enum;
+  const unsigned Width = Domain.width();
+  const bool Operand =
+      Use == ConstantUse::BitOperand || Use == ConstantUse::AndOperand;
+  if (!Domain || Bytes < Width || (Operand && !Domain.isMask()))
+    return {};
+  if (Parameter && !Operand)
+    if (auto Name = enumeratorName(*Parameter, Bits))
+      return *Name;
+  if (Role == Raw)
+    return {};
   llvm::ArrayRef<Symbol> Choices, Flags;
   uint64_t Base = 0;
   switch (Role) {
@@ -231,6 +275,24 @@ std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
   default:
     return {};
   }
+  // AND often clears a small set of flags. Spell the complement only
+  // when every cleared bit is named and ~ has the operation's width.
+  bool Inverted = false;
+  if (Use == ConstantUse::AndOperand && Bytes == Width) {
+    const uint64_t Clear = Bits ^ (Width == 8 ? UINT64_MAX : UINT32_MAX);
+    if (Clear && Clear < Bits) {
+      uint64_t Unknown = Clear;
+      for (auto Flag : Flags)
+        Unknown &= ~Flag.Value;
+      if (Unknown)
+        return {};
+      Bits = Clear;
+      Base = 0;
+      Inverted = true;
+    }
+  }
+  if (Width == 4 && Bits > UINT32_MAX)
+    return {};
   const auto Literal = [&](uint64_t Number) {
     return "0x" + llvm::utohexstr(Number) + (Width == 8 ? "ULL" : "U");
   };
@@ -241,8 +303,13 @@ std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
       Text += " | ";
     Text += S.Name;
   };
-  if (!Choices.empty()) {
-    if (Typed) {
+  // A modifier by itself is not a complete choice: in x | 0x100,
+  // 0x100 may be PAGE_GUARD or POOL_COLD_ALLOCATION, not NonPagedPool.
+  const bool ModifierOnly =
+      !Base &&
+      (Operand || (Use == ConstantUse::Assignment && Role == Protection));
+  if (!Choices.empty() && !ModifierOnly) {
+    if (Parameter) {
       if (auto Name = enumeratorName(*Parameter, Base))
         Text = *Name;
     } else {
@@ -263,7 +330,9 @@ std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
     }
   if (!Text.empty() && Bits)
     Text += " | " + Literal(Bits);
-  return Text;
+  if (Operand && Text.find(" | ") != std::string::npos)
+    Text = "(" + Text + ")";
+  return Inverted ? "~" + Text : Text;
 }
 
 void WindowsConstants::writeBegin(llvm::raw_ostream &OS) const {

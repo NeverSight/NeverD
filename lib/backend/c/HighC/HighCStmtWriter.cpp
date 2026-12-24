@@ -1358,8 +1358,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
                (ValueText.front() == '&' || isStringLiteralText(ValueText)))
         OS << "(" << typeToC(DeclaredType) << ")(uintptr_t)(" << ValueText
            << ")";
-      else if (auto Enum = enumConstDisplay(varName(Stmt.Dst->Var), *Stmt.Val))
-        OS << *Enum;
+      else if (auto Constant = localArgumentConstant(DestName, *Stmt.Val))
+        OS << *Constant;
       else if (LoadDestination.IntegerView)
         OS << ValueText;
       else if (std::optional<std::string> Converted =

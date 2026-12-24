@@ -2257,10 +2257,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const bool NeedsIntegerPointerOperand = Inst.getType()->isIntegerTy();
     auto LHS =
         logicalShiftLhs(Inst, NeedsIntegerPointerOperand
-                                  ? integerPointerOperandStr(Inst.getOperand(0))
+                                  ? argumentOperand(Inst, Inst.getOperand(0))
                                   : valueStr(Inst.getOperand(0)));
     auto RHS = NeedsIntegerPointerOperand
-                   ? integerPointerOperandStr(Inst.getOperand(1))
+                   ? argumentOperand(Inst, Inst.getOperand(1))
                    : valueStr(Inst.getOperand(1));
     emitIndent(Indent);
     OS << Name << " = " << binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType())
@@ -7876,13 +7876,7 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const auto Printf = RecordCall || SourceImport
                           ? c_detail::WindowsPrintfCall{Printed}
                           : printfArguments(Call, CalleeName, Printed);
-  const auto Roles =
-      Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes &&
-              (!DirectCallee || DirectCallee->isDeclaration()) &&
-              (!Function || !isUserFunctionDeclaration(*Function)) &&
-              Printed == Call.arg_size()
-          ? c_detail::windowsArguments(CalleeName, Printed)
-          : llvm::ArrayRef<c_detail::WindowsArgument>();
+  const auto Roles = windowsCallRoles(Call, CalleeName, Function, Printed);
   // A Go string passes its address and then its length, and has no
   // terminator: the text it holds reads beside its address, before the
   // comma, as many bytes as the length the call passes after it says.
@@ -8444,6 +8438,187 @@ std::optional<std::string> LLVMCWriter::enumeratorDisplay(const TypeRef &Ty,
   return Name;
 }
 
+llvm::ArrayRef<c_detail::WindowsArgument>
+LLVMCWriter::windowsCallRoles(const llvm::CallBase &Call, llvm::StringRef Name,
+                              const FunctionSym *Function,
+                              unsigned Printed) const {
+  const auto *Direct = Call.getCalledFunction();
+  if (Opts.Format != BinaryFormat::COFF || Opts.PreserveLLVMFunctionTypes ||
+      (Direct && !Direct->isDeclaration()) ||
+      (Function && isUserFunctionDeclaration(*Function)) ||
+      Printed != Call.arg_size())
+    return {};
+  return c_detail::windowsArguments(Name, Printed);
+}
+
+namespace {
+bool argumentMaskOperation(const llvm::Value *V) {
+  const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(V);
+  return Op && (Op->getOpcode() == llvm::Instruction::And ||
+                Op->getOpcode() == llvm::Instruction::Or ||
+                Op->getOpcode() == llvm::Instruction::Xor);
+}
+
+bool argumentWord(const llvm::Value *V) {
+  return V->getType()->isIntegerTy(32) || V->getType()->isIntegerTy(64);
+}
+
+// A result passed to an API does not make an arithmetic input a flag.
+// Admit a producer only if its inputs carry the same meaning.
+bool argumentCarrier(const llvm::Value *V) {
+  return argumentWord(V) &&
+         (argumentMaskOperation(V) ||
+          llvm::isa<llvm::PHINode, llvm::SelectInst, llvm::FreezeInst,
+                    llvm::ZExtInst, llvm::TruncInst, llvm::LoadInst>(V));
+}
+} // namespace
+
+void LLVMCWriter::collectArgumentDomains(
+    llvm::ArrayRef<const llvm::CallBase *> Calls) {
+  using c_detail::ArgumentDomain;
+  using c_detail::WindowsArgument;
+  llvm::SmallVector<std::pair<const llvm::Value *, ArgumentDomain>, 8> Uses;
+  bool HasDomain = false;
+  for (const auto *Call : Calls) {
+    if (llvm::none_of(Call->args(), [](const llvm::Use &U) {
+          return argumentCarrier(U.get());
+        }))
+      continue;
+    const auto Name = printedCalleeName(*Call);
+    const auto *Import = sourceImportCallee(*Call);
+    const auto Debug = Import ? std::nullopt : debugCallee(*Call);
+    const auto *Function = Import ? Import : Debug ? &*Debug : nullptr;
+    const unsigned Printed = printedCallArgLimit(*Call, Name);
+    const auto Roles = windowsCallRoles(*Call, Name, Function, Printed);
+    const bool Eligible = !Name.empty() && !userDeclaresRoutine(Name) &&
+                          !Call->getMetadata("neverd.source.analyst-call") &&
+                          (!Function || !isUserFunctionDeclaration(*Function));
+    const auto Layout =
+        Function && libc::hasRecordCallParameters(*Function, libcVariant())
+            ? recordCallArguments(*Call, *Function)
+            : std::nullopt;
+    for (unsigned I = 0; I < Call->arg_size(); ++I) {
+      const auto *V = Call->getArgOperand(I);
+      if (!argumentCarrier(V))
+        continue;
+      ArgumentDomain Domain;
+      if (Eligible && I < Printed &&
+          !Call->getAttributes()
+               .getParamAttr(I, LLVMSourceArgumentType)
+               .isValid() &&
+          (!Layout || libc::recordCallScalarParameter(*Function, *Layout, I,
+                                                      libcVariant()) == I)) {
+        const auto Type =
+            Function ? debugCallArgType(*Function, I, Opts) : nullptr;
+        if (Type && Type->IsEnum && Dbg)
+          Dbg->completeType(Type);
+        Domain = ArgumentDomain::parameter(
+            Roles.empty() ? WindowsArgument::Raw : Roles[I], Type);
+      }
+      Uses.emplace_back(V, Domain);
+      HasDomain |= bool(Domain);
+    }
+  }
+  if (!HasDomain)
+    return;
+
+  auto Require = [&](const llvm::Value *V, ArgumentDomain Domain) {
+    if (!argumentCarrier(V))
+      return;
+    if (llvmAccessSize(V->getType()) < Domain.width() ||
+        (argumentMaskOperation(V) && !Domain.isMask()))
+      Domain = {};
+    ArgumentFlow.require(V, Domain);
+  };
+  for (const auto &[V, Domain] : Uses)
+    Require(V, Domain);
+  ArgumentFlow.propagate([&](const llvm::Value *V, ArgumentDomain Domain) {
+    // Never identify arbitrary addresses by the value read there. Only
+    // a private integer home with direct, simple accesses is a copy.
+    if (const auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(V)) {
+      const auto *Ty = Slot->getAllocatedType();
+      if (Slot->isArrayAllocation() || statedVariableType(Slot))
+        ArgumentFlow.require(Slot, {});
+      for (const auto *U : Slot->users()) {
+        if (const auto *L = llvm::dyn_cast<llvm::LoadInst>(U);
+            L && L->isSimple() && L->getType() == Ty)
+          continue;
+        const auto *S = llvm::dyn_cast<llvm::StoreInst>(U);
+        if (!S || !S->isSimple() || S->getPointerOperand() != Slot ||
+            S->getValueOperand()->getType() != Ty) {
+          ArgumentFlow.require(Slot, {});
+          continue;
+        }
+        Require(S->getValueOperand(), Domain);
+      }
+      return;
+    }
+    if (Domain) {
+      if (statedVariableType(V))
+        ArgumentFlow.require(V, {});
+      for (const auto *User : V->users()) {
+        if (argumentCarrier(User))
+          continue;
+        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User);
+            Call && !Call->isInlineAsm())
+          continue; // Each argument position contributed a constraint above.
+        if (const auto *Store = llvm::dyn_cast<llvm::StoreInst>(User);
+            Store && Store->isSimple() &&
+            llvm::isa<llvm::AllocaInst>(Store->getPointerOperand()))
+          continue;
+        ArgumentFlow.require(V, {});
+        break;
+      }
+    }
+    if (const auto *L = llvm::dyn_cast<llvm::LoadInst>(V)) {
+      const auto *Slot =
+          llvm::dyn_cast<llvm::AllocaInst>(L->getPointerOperand());
+      if (Slot && Slot->getAllocatedType() == L->getType() && L->isSimple())
+        ArgumentFlow.require(Slot, Domain);
+    } else if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(V)) {
+      Require(Select->getTrueValue(), Domain);
+      Require(Select->getFalseValue(), Domain);
+    } else {
+      for (const auto &Op : llvm::cast<llvm::Instruction>(V)->operands())
+        Require(Op.get(), Domain);
+    }
+  });
+}
+
+TypeRef LLVMCWriter::argumentEnum(const llvm::Value *V) const {
+  if (!llvm::isa<llvm::PHINode, llvm::SelectInst, llvm::AllocaInst>(V))
+    return {};
+  const auto Domain = ArgumentFlow.lookup(V);
+  const auto *Slot = llvm::dyn_cast<llvm::AllocaInst>(V);
+  if (Domain.Enum && (!Slot || !recordPointerAllocaType(Slot)) &&
+      Domain.Enum->Size ==
+          llvmAccessSize(Slot ? Slot->getAllocatedType() : V->getType()))
+    return Domain.Enum;
+  return {};
+}
+
+std::string LLVMCWriter::argumentOperand(const llvm::Instruction &Owner,
+                                         const llvm::Value *V) {
+  if (const auto *C = llvm::dyn_cast<llvm::ConstantInt>(V);
+      C && argumentWord(C)) {
+    if (auto Domain = ArgumentFlow.lookup(&Owner)) {
+      const auto Use = Owner.getOpcode() == llvm::Instruction::And
+                           ? c_detail::ConstantUse::AndOperand
+                       : argumentMaskOperation(&Owner)
+                           ? c_detail::ConstantUse::BitOperand
+                           : c_detail::ConstantUse::Assignment;
+      if (Domain.Enum && Use == c_detail::ConstantUse::Assignment)
+        if (auto Name = enumeratorDisplay(Domain.Enum, C->getZExtValue()))
+          return *Name;
+      if (auto Text = WindowsConstants.constant(Domain, C->getZExtValue(),
+                                                C->getBitWidth() / 8, Use);
+          !Text.empty())
+        return Text;
+    }
+  }
+  return integerPointerOperandStr(V);
+}
+
 TypeRef LLVMCWriter::enumTypeUsedAsCallArg(const llvm::AllocaInst *Slot) const {
   if (!Slot || !Dbg)
     return {};
@@ -8600,6 +8775,11 @@ std::string LLVMCWriter::enumStoredText(const llvm::AllocaInst *Slot,
                               : valueStr(Stored);
   if (!Slot)
     return RHS;
+  if (Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes) {
+    if (llvm::isa<llvm::ConstantInt>(Stored) && ArgumentFlow.lookup(Slot))
+      return argumentOperand(*Slot, Stored);
+    return RHS;
+  }
   const auto *CI =
       llvm::dyn_cast_or_null<llvm::ConstantInt>(peelIntegerView(Stored));
   if (!CI)
@@ -8821,7 +9001,7 @@ std::string LLVMCWriter::mergeOperandStr(const llvm::Instruction &Merge,
         }
     }
   }
-  return integerPointerOperandStr(Operand);
+  return argumentOperand(Merge, Operand);
 }
 
 std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,

@@ -16,6 +16,8 @@
 #include "neverd/ir/NdTypes.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -47,11 +49,61 @@ enum class WindowsArgument {
 llvm::ArrayRef<WindowsArgument> windowsArguments(llvm::StringRef Name,
                                                  size_t Count);
 
+/// A use constrains the meaning of a scalar, not its ABI type. Raw with no
+/// enum is a conflicting or untyped use, never an invitation to guess.
+struct ArgumentDomain {
+  WindowsArgument Role = WindowsArgument::Raw;
+  TypeRef Enum;
+
+  static ArgumentDomain parameter(WindowsArgument Role, const TypeRef &Type);
+  explicit operator bool() const {
+    return Enum || Role != WindowsArgument::Raw;
+  }
+  bool operator==(const ArgumentDomain &) const = default;
+  bool isMask() const;
+  unsigned width() const;
+};
+
+/// Follow only the producer edges supplied by the IR owner. A node can
+/// acquire one meaning, then lose it permanently on a conflicting use.
+/// Re-queue that loss so copies and cycles never depend on visit order.
+/// Literals are deliberately not nodes: a shared constant has many uses.
+template <class Value> class ArgumentFlow {
+public:
+  void require(const Value *V, ArgumentDomain Domain) {
+    auto [It, Added] = Domains.try_emplace(V, Domain);
+    if (!Added) {
+      if (!It->second || It->second == Domain)
+        return;
+      It->second = {};
+    }
+    Pending.push_back(V);
+  }
+
+  template <class Visit> void propagate(Visit Inputs) {
+    while (!Pending.empty()) {
+      const Value *V = Pending.pop_back_val();
+      Inputs(V, Domains.lookup(V));
+    }
+  }
+
+  ArgumentDomain lookup(const Value *V) const { return Domains.lookup(V); }
+
+private:
+  llvm::DenseMap<const Value *, ArgumentDomain> Domains;
+  llvm::SmallVector<const Value *, 8> Pending;
+};
+
+enum class ConstantUse { Value, Assignment, BitOperand, AndOperand };
+
 /// Collect just the constants this C unit needs without importing the WDK.
 class WindowsConstants {
 public:
   std::string argument(WindowsArgument Role, uint64_t Bits, unsigned Bytes,
                        const TypeRef &Parameter);
+  std::string constant(ArgumentDomain Domain, uint64_t Bits, unsigned Bytes,
+                       ConstantUse Use = ConstantUse::Value);
+  void omitDefinitionsFrom(const WindowsConstants &Outer);
   void writeBegin(llvm::raw_ostream &OS) const;
   void writeEnd(llvm::raw_ostream &OS) const;
 

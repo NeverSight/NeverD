@@ -2598,15 +2598,22 @@ void HighCWriter::collectWindowsArguments(const HighExpr &Call) {
     return;
   for (unsigned I = 0; I < Roles.size(); ++I) {
     const auto &Arg = Call.Operands[I];
-    if (Roles[I] == c_detail::WindowsArgument::Raw || !Arg ||
-        Arg->Kind != ExprKind::Const || !isPlainInteger(Arg->Type) ||
-        (Arg->ConstProvenance != ConstantAddressProvenance::Unknown &&
-         Arg->ConstProvenance != ConstantAddressProvenance::Scalar))
+    if (Roles[I] == c_detail::WindowsArgument::Raw || !Arg)
       continue;
     const TypeRef Parameter =
         Callee ? expectedDebugCallArgType(*Callee, I, &Call) : nullptr;
     if (Parameter && Parameter->IsEnum && Dbg)
       Dbg->completeType(Parameter);
+    if (Arg->Kind != ExprKind::Const) {
+      if (auto Domain =
+              c_detail::ArgumentDomain::parameter(Roles[I], Parameter))
+        WindowsArgumentDomains.try_emplace(std::make_pair(&Call, I), Domain);
+      continue;
+    }
+    if (!isPlainInteger(Arg->Type) ||
+        (Arg->ConstProvenance != ConstantAddressProvenance::Unknown &&
+         Arg->ConstProvenance != ConstantAddressProvenance::Scalar))
+      continue;
     auto Text = WindowsConstants.argument(Roles[I], Arg->ConstVal,
                                           Arg->Type->Size, Parameter);
     if (!Text.empty())
@@ -10851,6 +10858,8 @@ std::string HighCWriter::printedForwardedVar(const std::string &Name,
     }
     if (PrintedFrom)
       *PrintedFrom = Fwd->second;
+    if (auto Text = localArgumentConstant(Name, *Fwd->second))
+      return "(" + *Text + ")";
     return exprStr(*Fwd->second, ParentPrec);
   }
   if (auto Fwd = CtorThisForward.find(Name);

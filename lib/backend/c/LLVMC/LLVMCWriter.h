@@ -807,6 +807,14 @@ public:
                                               llvm::StringRef Name,
                                               unsigned Printed) const;
   void collectPrintfLoadTypes(const llvm::CallBase &Call);
+  llvm::ArrayRef<c_detail::WindowsArgument>
+  windowsCallRoles(const llvm::CallBase &Call, llvm::StringRef Name,
+                   const FunctionSym *Function, unsigned Printed) const;
+  void collectArgumentDomains(llvm::ArrayRef<const llvm::CallBase *> Calls);
+  c_detail::ArgumentFlow<llvm::Value> ArgumentFlow;
+  TypeRef argumentEnum(const llvm::Value *V) const;
+  std::string argumentOperand(const llvm::Instruction &Owner,
+                              const llvm::Value *V);
   /// A view of a single-consumer raw read. Does not retype the pointer or IR.
   llvm::DenseMap<const llvm::Value *, TypeRef> PrintfLoadTypes;
   /// Whether the declaration written for \p Call's callee, or the type a

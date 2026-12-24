@@ -833,7 +833,13 @@ public:
   void collectWindowsArguments(const HighExpr &Call);
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>, std::string>
       WindowsArgumentTexts;
+  llvm::DenseMap<std::pair<const HighExpr *, unsigned>,
+                 c_detail::ArgumentDomain>
+      WindowsArgumentDomains;
   c_detail::WindowsConstants WindowsConstants;
+  c_detail::WindowsConstants LocalConstants;
+  llvm::DenseMap<std::pair<const HighExpr *, const HighExpr *>, std::string>
+      LocalArgumentTexts;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;
@@ -1631,7 +1637,9 @@ public:
   /// Spells each forwarded field again once the declarations are settled.
   void respellFieldForwards();
   void collectFieldLoadForward(const HighFunc &Func);
-  void collectEnumConstForward(const HighFunc &Func);
+  void collectArgumentDomains(const HighFunc &Func,
+                              llvm::ArrayRef<const HighExpr *> Calls,
+                              const HighExprSet &Expressions);
   void collectTypedPointerArgDests(const HighFunc &Func);
   void noteDebugExtern(const std::string &Name, const FunctionSym &FS,
                        const HighExpr &Call);
@@ -1640,8 +1648,10 @@ public:
   TypeRef enumTypeOfExpr(const HighExpr &E) const;
   TypeRef enumTypeForCallArg(const HighExpr &Call, size_t Index,
                              std::optional<uint64_t> Val = std::nullopt) const;
-  std::optional<std::string> enumConstDisplay(const std::string &DestName,
-                                              const HighExpr &Val) const;
+  const std::string *localArgumentConstant(const std::string &Name,
+                                           const HighExpr &Value) const;
+  std::string argumentOperand(const HighExpr &Owner, const HighExpr &Value,
+                              int Precedence);
   bool isForwardableValueExpr(const HighExpr &E) const;
   bool isImageObjectLoad(const HighExpr &E) const;
   bool isTypedMemberLoad(const HighExpr &E) const;
@@ -2156,7 +2166,11 @@ public:
   /// Original load expressions whose field spelling is forwarded at each use.
   std::map<std::string, const HighExpr *> FieldForwardSources;
   std::map<std::string, TypeRef> FieldForwardTypes;
-  std::map<std::string, TypeRef> EnumDestTypes;
+  struct ArgumentLocal {
+    TypeRef View;
+    const HighExpr *Destination;
+  };
+  std::map<std::string, ArgumentLocal> ArgumentLocals;
   /// Temps used as a named-class pointer arg (`CStringT_dtor(v26)`).
   std::map<std::string, TypeRef> PointerArgDestTypes;
   /// Single-use call / image-global loads print at the use, not as a temp.

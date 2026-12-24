@@ -872,6 +872,8 @@ std::string LLVMCWriter::getName(const llvm::Value *V) {
     Variable.Bytes = llvmAccessSize(Type);
     if (auto View = PrintfLoadTypes.find(V); View != PrintfLoadTypes.end())
       Variable.Type = View->second;
+    else if (auto Enum = argumentEnum(V))
+      Variable.Type = Enum;
     else if (Type->isFloatingPointTy())
       Variable.Type = NdType::makeFloat(Variable.Bytes);
     else if (Type->isIntegerTy() || Type->isPointerTy())
@@ -940,6 +942,8 @@ std::string LLVMCWriter::sourceVariableDeclaration(const llvm::Instruction &I,
                                                    llvm::StringRef Name) {
   if (auto View = PrintfLoadTypes.find(&I); View != PrintfLoadTypes.end())
     return declarationToC(View->second, Name.str()) + ";";
+  if (auto Enum = argumentEnum(&I))
+    return declarationToC(Enum, Name.str()) + ";";
   std::string Text = typeToCLLVM(I.getType()) + " " + Name.str() + ";";
   if (const TypeRef Type = statedVariableType(&I))
     Text += " /* source type: " + declarationToC(Type, "") + " */";
@@ -4971,10 +4975,10 @@ std::string LLVMCWriter::renderInlineImpl(const llvm::Instruction &Inst) {
     const bool NeedsIntegerPointerOperand = Inst.getType()->isIntegerTy();
     std::string LHS =
         logicalShiftLhs(Inst, NeedsIntegerPointerOperand
-                                  ? integerPointerOperandStr(Inst.getOperand(0))
+                                  ? argumentOperand(Inst, Inst.getOperand(0))
                                   : valueStr(Inst.getOperand(0)));
     const std::string RHS = NeedsIntegerPointerOperand
-                                ? integerPointerOperandStr(Inst.getOperand(1))
+                                ? argumentOperand(Inst, Inst.getOperand(1))
                                 : valueStr(Inst.getOperand(1));
     return "(" + binopStr(Inst.getOpcode(), LHS, RHS, Inst.getType()) + ")";
   }

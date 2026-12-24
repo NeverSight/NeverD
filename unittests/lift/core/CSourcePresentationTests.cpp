@@ -872,6 +872,276 @@ public:
 };
 } // namespace
 
+namespace {
+ExprPtr flowWord(unsigned Id, unsigned Bytes = 8, bool Parameter = false) {
+  MedVar V;
+  V.Kind = Parameter ? MedVar::Param : MedVar::Temp;
+  V.Id = Id;
+  V.Size = Bytes;
+  V.TheArch = Arch::X64;
+  return HighExpr::makeVar(V, NdType::makeInt(Bytes, false));
+}
+
+HighStmt flowAssign(ExprPtr Destination, ExprPtr Value) {
+  HighStmt S;
+  S.Kind = StmtKind::Assign;
+  S.KeepsName = true;
+  S.Dst = Destination;
+  S.Val = Value;
+  return S;
+}
+
+static void checkArgumentFlow(
+    HighFunc Function, llvm::StringRef IR,
+    llvm::function_ref<void(llvm::StringRef, llvm::StringRef)> Check,
+    WindowsCallDebug *Debug = nullptr) {
+  Function.Entry = 0x1000;
+  Function.Name = "render";
+  Function.ReturnType = NdType::makeVoid();
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.EmitComments = false;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(
+      ("target datalayout = \"e-p:64:64\"\n" + IR).str(), Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  if (Debug)
+    rewrite_source::setOriginalVA(*Module->getFunction(Debug->FS.Name), 0x3000);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Module, Out, Options, Debug, &Image)
+                     : HighCEmitter().emit({Function}, Out, Options, Debug));
+    SCOPED_TRACE(Source);
+    const auto Start = Source.rfind("render(");
+    ASSERT_NE(Start, std::string::npos);
+    Check(Source, llvm::StringRef(Source).drop_front(Start).rsplit('}').first);
+  }
+}
+} // namespace
+
+TEST(CSourcePresentation, WindowsFlagsFlowThroughCopiesAndMaskUpdates) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(8, false)}};
+  HighStmt Guard;
+  Guard.Kind = StmtKind::IfElse;
+  Guard.Cond = flowWord(0, 8, true);
+  Guard.Body = {flowAssign(flowWord(1), HighExpr::makeConst(64, 8))};
+  Guard.ElseBody = {flowAssign(flowWord(1), HighExpr::makeConst(256, 8))};
+  auto Updated =
+      HighExpr::makeBinop(NdOp::INT_OR, flowWord(2), HighExpr::makeConst(2, 8));
+  auto Clear = HighExpr::makeBinop(NdOp::INT_AND, Updated,
+                                   HighExpr::makeConst(~uint64_t(32), 8));
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(
+      "ExAllocatePool2", 0x3000,
+      {flowWord(3), HighExpr::makeConst(64, 8), HighExpr::makeConst(0, 8)});
+  F.Body = {Guard, flowAssign(flowWord(2), flowWord(1)),
+            flowAssign(flowWord(3), Clear), Call};
+  checkArgumentFlow(
+      F, R"(
+      declare void @ExAllocatePool2(i64, i64, i64)
+      define void @render(i64 %arg0) {
+        %cond = icmp ne i64 %arg0, 0
+        br i1 %cond, label %a, label %b
+      a:
+        br label %join
+      b:
+        br label %join
+      join:
+        %v2 = phi i64 [64, %a], [256, %b]
+        %update = or i64 %v2, 2
+        %clear = and i64 %update, -33
+        call void @ExAllocatePool2(i64 %clear, i64 64, i64 0)
+        ret void
+      })",
+      [](llvm::StringRef Source, llvm::StringRef Body) {
+        EXPECT_TRUE(Body.contains("= POOL_FLAG_NON_PAGED;"));
+        EXPECT_TRUE(Body.contains("= POOL_FLAG_PAGED;"));
+        EXPECT_TRUE(Body.contains("| POOL_FLAG_UNINITIALIZED"));
+        EXPECT_TRUE(Body.contains("& ~POOL_FLAG_RAISE_ON_FAILURE"));
+        EXPECT_FALSE(Body.contains(", POOL_FLAG_NON_PAGED,"));
+        EXPECT_EQ(Source.count("#define POOL_FLAG_NON_PAGED "), 1u);
+        EXPECT_EQ(Source.count("pop_macro(\"POOL_FLAG_NON_PAGED\")"), 1u);
+      });
+}
+
+TEST(CSourcePresentation, WindowsArgumentDomainsArePerUseNotPerNumber) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(4, false)}};
+  auto Mask = HighExpr::makeBinop(NdOp::INT_XOR, flowWord(0, 4, true),
+                                  HighExpr::makeConst(0x3000, 4));
+  auto Page = HighExpr::makeBinop(NdOp::INT_OR, flowWord(0, 4, true),
+                                  HighExpr::makeConst(0x100, 4));
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(
+      "VirtualAlloc", 0x3000,
+      {HighExpr::makeConst(0, 8), HighExpr::makeConst(0x100, 8), Mask, Page});
+  F.Body = {Call};
+  checkArgumentFlow(F, R"(
+      declare void @VirtualAlloc(i64, i64, i32, i32)
+      define void @render(i32 %arg0) {
+        %mask = xor i32 %arg0, 12288
+        %page = or i32 %arg0, 256
+        call void @VirtualAlloc(i64 0, i64 256, i32 %mask, i32 %page)
+        ret void
+      })",
+                    [](llvm::StringRef, llvm::StringRef Body) {
+                      EXPECT_TRUE(
+                          Body.contains("^ (MEM_COMMIT | MEM_RESERVE)"));
+                      EXPECT_TRUE(Body.contains("| PAGE_GUARD"));
+                      EXPECT_FALSE(Body.contains(", PAGE_GUARD,"));
+                    });
+
+  Call.CallExpr->Operands[2] = flowWord(1, 4);
+  Call.CallExpr->Operands[3] = flowWord(1, 4);
+  F.Body = {flowAssign(flowWord(1, 4), Mask), Call};
+  checkArgumentFlow(F, R"(
+      declare void @VirtualAlloc(i64, i64, i32, i32)
+      define void @render(i32 %arg0) {
+        %mask = xor i32 %arg0, 12288
+        call void @VirtualAlloc(i64 0, i64 256, i32 %mask, i32 %mask)
+        ret void
+      })",
+                    [](llvm::StringRef Source, llvm::StringRef) {
+                      EXPECT_FALSE(Source.contains("MEM_COMMIT") ||
+                                   Source.contains("PAGE_"));
+                    });
+}
+
+TEST(CSourcePresentation, WindowsDeclaredEnumReachesJoinedLocals) {
+  WindowsCallDebug Debug;
+  auto Kind = NdType::makeNamedRecord("Mode", 4, true);
+  Kind->FieldDisplayNames = {"DefaultMode", "OtherSpelling", "FirstMode"};
+  Kind->FieldDisplayOffsets = {0, 0, 1};
+  Debug.FS.Name = "setMode";
+  Debug.FS.Params = {{"mode", Kind}};
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(4, false)}};
+  HighStmt Guard;
+  Guard.Kind = StmtKind::IfElse;
+  Guard.Cond = flowWord(0, 4, true);
+  Guard.Body = {flowAssign(flowWord(1, 4), HighExpr::makeConst(0, 4))};
+  Guard.ElseBody = {flowAssign(flowWord(1, 4), HighExpr::makeConst(1, 4))};
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall("setMode", 0x3000, {flowWord(2, 4)});
+  F.Body = {Guard, flowAssign(flowWord(2, 4), flowWord(1, 4)), Call};
+  checkArgumentFlow(
+      F, R"(
+      declare void @setMode(i32)
+      define void @render(i32 %arg0) {
+        %slot = alloca i32
+        %cond = icmp ne i32 %arg0, 0
+        %choice = select i1 %cond, i32 0, i32 1
+        store i32 %choice, ptr %slot
+        %v2 = load i32, ptr %slot
+        call void @setMode(i32 %v2)
+        ret void
+      })",
+      [](llvm::StringRef Source, llvm::StringRef Body) {
+        EXPECT_TRUE(Body.contains("DefaultMode") && Body.contains("FirstMode"));
+        EXPECT_FALSE(Body.contains("OtherSpelling"));
+        EXPECT_FALSE(Source.contains("#define DefaultMode "));
+        EXPECT_TRUE(Body.contains("Mode t1;") ||
+                    Body.contains("? DefaultMode : FirstMode"));
+      },
+      &Debug);
+}
+
+TEST(CSourcePresentation, WindowsFlagsRespectWidthConflictsAndIntegerUses) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(8, false)}};
+  auto Update =
+      HighExpr::makeBinop(NdOp::INT_OR, flowWord(0, 8, true),
+                          HighExpr::makeConst(0x8000000000000050ULL, 8));
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(
+      "ExAllocatePool2", 0x3000,
+      {flowWord(1), HighExpr::makeConst(64, 8), HighExpr::makeConst(0, 8)});
+  auto Check = [&](bool Shared) {
+    F.Body = {flowAssign(flowWord(1), Update), Call};
+    std::string IR = R"(
+      declare void @ExAllocatePool2(i64, i64, i64)
+      declare void @untagged(i64)
+      define void @render(i64 %arg0) {
+        %flags = or i64 %arg0, 9223372036854775888
+        call void @ExAllocatePool2(i64 %flags, i64 64, i64 0)
+    )";
+    if (Shared) {
+      HighStmt Other;
+      Other.Kind = StmtKind::Call;
+      Other.CallExpr = HighExpr::makeCall("untagged", 0x4000, {flowWord(2)});
+      F.Body.push_back(flowAssign(flowWord(2), flowWord(1)));
+      F.Body.push_back(Other);
+      IR += "%copy = freeze i64 %flags\n call void @untagged(i64 %copy)\n";
+    }
+    IR += "ret void\n}";
+    checkArgumentFlow(F, IR, [&](llvm::StringRef Source, llvm::StringRef Body) {
+      if (Shared)
+        EXPECT_FALSE(Source.contains("POOL_FLAG_"));
+      else
+        EXPECT_TRUE(
+            Body.contains("| (POOL_FLAG_NON_PAGED | 0x8000000000000010ULL)"));
+    });
+  };
+  Check(false);
+  Check(true);
+
+  Update->Op = NdOp::INT_ADD;
+  F.Body = {flowAssign(flowWord(1), Update), Call};
+  checkArgumentFlow(F, R"(
+      declare void @ExAllocatePool2(i64, i64, i64)
+      define void @render(i64 %arg0) {
+        %sum = add i64 %arg0, 9223372036854775888
+        call void @ExAllocatePool2(i64 %sum, i64 64, i64 0)
+        ret void
+      })",
+                    [](llvm::StringRef Source, llvm::StringRef) {
+                      EXPECT_FALSE(Source.contains("POOL_FLAG_"));
+                    });
+}
+
+TEST(CSourcePresentation, WindowsPoolModifiersDoNotInventAZeroBase) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(4, false)}};
+  auto Modified = HighExpr::makeBinop(NdOp::INT_OR, flowWord(0, 4, true),
+                                      HighExpr::makeConst(0x100, 4));
+  auto Arg = HighExpr::makeUnary(NdOp::INT_ZEXT, flowWord(2, 4));
+  Arg->Type = NdType::makeInt(8, false);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(
+      "ExAllocatePoolWithTag", 0x3000,
+      {Arg, HighExpr::makeConst(0x100, 8), HighExpr::makeConst(0x206b6444, 8)});
+  F.Body = {flowAssign(flowWord(2, 4), Modified), Call};
+  checkArgumentFlow(F, R"(
+      declare void @ExAllocatePoolWithTag(i64, i64, i64)
+      define void @render(i32 %arg0) {
+        %flags = or i32 %arg0, 256
+        %ext = zext i32 %flags to i64
+        call void @ExAllocatePoolWithTag(i64 %ext, i64 256, i64 543908932)
+        ret void
+      })",
+                    [](llvm::StringRef Source, llvm::StringRef Body) {
+                      EXPECT_TRUE(Body.contains("| POOL_COLD_ALLOCATION"));
+                      EXPECT_FALSE(Source.contains("NonPagedPool"));
+                      EXPECT_EQ(Body.count("POOL_COLD_ALLOCATION"), 1u);
+                      EXPECT_TRUE(Body.contains("' kdD'"));
+                    });
+}
+
 TEST(CSourcePresentation, WindowsEnumAliasesUseDeclarationOrder) {
   WindowsCallDebug Debug;
   auto Kind = NdType::makeNamedRecord("Mode", 4, true);

@@ -2022,6 +2022,22 @@ Unrecognized choices, dynamic values and unrelated integer arguments
 are not guessed from the pattern of their bits. Only names needed by a
 unit and not supplied by its enum type need scoped constant definitions.
 
+An argument can also name values assigned earlier. Both C writers follow
+a call's parameter back through local copies and joins. For example, when
+`v2` reaches the first parameter of `ExAllocatePool2`, an assignment of
+`0x40` can read `v2 = POOL_FLAG_NON_PAGED`, and `v2 | 2` can read
+`v2 | POOL_FLAG_UNINITIALIZED`. Only mask parameters carry this information
+through bitwise operations. A clear mask uses `~` only if its width and
+every cleared bit agree. A modifier in an expression does not imply a
+zero-valued base choice.
+
+The constraints belong to the producer and its uses, never to a shared
+literal. Incompatible uses withdraw a proposed name even through copies
+and loop joins. LLVM-C follows direct, nonescaping scalar homes, not
+arbitrary memory, and selects only the value arms of a conditional.
+Source declarations and the machine operand widths remain authoritative.
+The display analysis does not rewrite the IR or the call's ABI.
+
 For documented integer tags, `WindowsTag.h` owns the literal spelling.
 For example, [ExAllocatePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithtag)
 takes its tag third and [ExFreePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exfreepoolwithtag)

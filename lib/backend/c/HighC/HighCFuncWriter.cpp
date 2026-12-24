@@ -1341,9 +1341,11 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     if (auto It = CallResultTypes.find(Name);
         It != CallResultTypes.end() && It->second)
       Ty = It->second;
-    if (auto It = EnumDestTypes.find(Name);
-        It != EnumDestTypes.end() && It->second)
-      Ty = It->second;
+    const auto Argument = ArgumentLocals.find(Name);
+    if (Argument != ArgumentLocals.end() && Argument->second.View && Ty &&
+        Ty->Kind == NdTypeKind::Int && Ty->SourceName.empty() &&
+        Ty->Size == Argument->second.View->Size)
+      Ty = Argument->second.View;
     if (auto It = PointerArgDestTypes.find(Name);
         It != PointerArgDestTypes.end() && It->second) {
       if (!Ty || Ty->Kind == NdTypeKind::Int ||
@@ -1400,9 +1402,14 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     emitIndent(1);
     auto ExplicitTy = ExplicitDeclarations.find(Name);
     EmitDeclaration(Name, Ty, ExplicitTy);
-    if (Opts.SourceMap && Printf != PrintfLoads.end() &&
-        Ty == Printf->second.View && ExplicitTy == ExplicitDeclarations.end()) {
-      const auto Id = highSourceVariableId(Printf->second.Destination->Var);
+    const HighExpr *Inferred = nullptr;
+    if (Printf != PrintfLoads.end() && Ty == Printf->second.View)
+      Inferred = Printf->second.Destination;
+    if (Argument != ArgumentLocals.end() && Ty && Ty == Argument->second.View)
+      Inferred = Argument->second.Destination;
+    if (Opts.SourceMap && Inferred &&
+        ExplicitTy == ExplicitDeclarations.end()) {
+      const auto Id = highSourceVariableId(Inferred->Var);
       auto &Vars = Opts.SourceMap->Variables;
       if (auto It = Vars.find({Func.Entry, Id}); It != Vars.end())
         It->second.Type = Ty;
@@ -3561,9 +3568,9 @@ TypeRef HighCWriter::enumTypeOfExpr(const HighExpr &E) const {
       It != FieldForwardTypes.end() && It->second &&
       It->second->Kind == NdTypeKind::Struct && It->second->IsEnum)
     return It->second;
-  if (auto It = EnumDestTypes.find(Name);
-      It != EnumDestTypes.end() && It->second)
-    return It->second;
+  if (auto It = ArgumentLocals.find(Name);
+      It != ArgumentLocals.end() && It->second.View && It->second.View->IsEnum)
+    return It->second.View;
   if (Inner->Type && Inner->Type->Kind == NdTypeKind::Struct &&
       Inner->Type->IsEnum)
     return Inner->Type;
@@ -3603,67 +3610,189 @@ TypeRef HighCWriter::enumTypeForCallArg(const HighExpr &Call, size_t Index,
   return nullptr;
 }
 
-std::optional<std::string>
-HighCWriter::enumConstDisplay(const std::string &DestName,
-                              const HighExpr &Val) const {
-  auto It = EnumDestTypes.find(DestName);
-  if (It == EnumDestTypes.end() || !It->second)
-    return std::nullopt;
-  const HighExpr *Const = unwrapIntegerView(&Val);
-  if (!Const || Const->Kind != ExprKind::Const)
-    return std::nullopt;
-  return enumeratorDisplay(It->second, Const->ConstVal);
+namespace {
+bool scalarArgumentLiteral(const HighExpr &E) {
+  return E.Kind == ExprKind::Const && E.Type &&
+         E.Type->Kind == NdTypeKind::Int &&
+         (E.ConstProvenance == ConstantAddressProvenance::Unknown ||
+          E.ConstProvenance == ConstantAddressProvenance::Scalar);
 }
 
-void HighCWriter::collectEnumConstForward(const HighFunc &Func) {
-  EnumDestTypes.clear();
-  std::map<std::string, TypeRef> UsedAsEnum;
-  std::set<std::string> Conflict;
+bool argumentBitOperation(const HighExpr &E) {
+  return E.Kind == ExprKind::BinOp &&
+         (E.Op == NdOp::INT_OR || E.Op == NdOp::INT_AND ||
+          E.Op == NdOp::INT_XOR);
+}
+
+bool argumentView(const HighExpr &E) {
+  if (E.Operands.size() != 1 || !E.Operands[0] || !E.Type ||
+      E.Type->Kind != NdTypeKind::Int || !E.Operands[0]->Type ||
+      E.Operands[0]->Type->Kind != NdTypeKind::Int)
+    return false;
+  const auto From = E.Operands[0]->Type->Size;
+  return ((E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast) &&
+          From == E.Type->Size) ||
+         (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::INT_ZEXT && From == 4 &&
+          E.Type->Size == 8);
+}
+} // namespace
+
+const std::string *
+HighCWriter::localArgumentConstant(const std::string &Name,
+                                   const HighExpr &Value) const {
+  const auto It = ArgumentLocals.find(Name);
+  if (It == ArgumentLocals.end())
+    return nullptr;
+  const auto Text = LocalArgumentTexts.find({It->second.Destination, &Value});
+  return Text == LocalArgumentTexts.end() ? nullptr : &Text->second;
+}
+
+std::string HighCWriter::argumentOperand(const HighExpr &Owner,
+                                         const HighExpr &Value,
+                                         int Precedence) {
+  if (auto It = LocalArgumentTexts.find({&Owner, &Value});
+      It != LocalArgumentTexts.end())
+    return SourceRecorder && CurrentFunc
+               ? SourceRecorder->expression(CurrentFunc->Entry, Value,
+                                            It->second)
+               : It->second;
+  return floatOperandStr(Value, Precedence);
+}
+
+void HighCWriter::collectArgumentDomains(const HighFunc &Func,
+                                         llvm::ArrayRef<const HighExpr *> Calls,
+                                         const HighExprSet &Expressions) {
+  using c_detail::ArgumentDomain;
+  if (WindowsArgumentDomains.empty() && !Dbg)
+    return;
+  // Each use has its own role, even when two arguments share an expression.
+  std::vector<std::pair<const HighExpr *, ArgumentDomain>> Uses;
+  bool HasDomain = false;
+  for (const HighExpr *Call : Calls) {
+    const auto Limit = debugCallArgLimit(*Call);
+    for (unsigned I = 0; I < Call->Operands.size(); ++I) {
+      const auto *Arg = Call->Operands[I].get();
+      if (!Arg || Arg->Kind == ExprKind::Const)
+        continue;
+      auto Domain = WindowsArgumentDomains.lookup({Call, I});
+      if (!Domain && I < Limit && Dbg && !Call->SourceCalleeType)
+        Domain = ArgumentDomain::parameter(c_detail::WindowsArgument::Raw,
+                                           enumTypeForCallArg(*Call, I));
+      Uses.emplace_back(Arg, Domain);
+      HasDomain |= bool(Domain);
+    }
+  }
+  if (!HasDomain)
+    return;
+
+  // Different reads (including both arms of a join) can name one C local.
+  // Key its constraints by the first destination, not by a literal node.
+  std::map<std::string, std::vector<const HighStmt *>> Definitions;
   walkStmts(Func.Body, [&](const HighStmt &S) {
-    const HighExpr *Call = nullptr;
-    if (S.Kind == StmtKind::Call && S.CallExpr)
-      Call = S.CallExpr.get();
-    else if (S.Val && S.Val->Kind == ExprKind::Call)
-      Call = S.Val.get();
-    if (!Call)
+    if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+      Definitions[varName(S.Dst->Var)].push_back(&S);
+    else if (!stmtSuppressedAsDead(S) &&
+             !(S.Kind == StmtKind::Store && stmtHiddenFromC(S)))
+      forEachRhsExpr(S, [&](const ExprPtr &E) {
+        if (E->Kind != ExprKind::Call)
+          Uses.emplace_back(E.get(), ArgumentDomain{});
+      });
+  });
+  c_detail::ArgumentFlow<HighExpr> Flow;
+  const auto Require = [&](const HighExpr *E, ArgumentDomain Domain) {
+    if (!E || E->Kind == ExprKind::Const)
       return;
-    const size_t Limit = debugCallArgLimit(*Call);
-    for (size_t I = 0; I < Call->Operands.size() && I < Limit; ++I) {
-      const HighExpr *Op = unwrapIntegerView(Call->Operands[I].get());
-      if (!Op)
-        continue;
-      const TypeRef Expected = enumTypeForCallArg(*Call, I);
-      if (!Expected)
-        continue;
-      if (Op->Kind != ExprKind::Var && Op->Kind != ExprKind::Phi)
-        continue;
-      const std::string Name = varName(Op->Var);
-      if (Name.empty() || isReservedParamDisplayName(Name))
-        continue;
-      auto It = UsedAsEnum.find(Name);
-      if (It != UsedAsEnum.end() &&
-          (!It->second || It->second->SourceName != Expected->SourceName))
-        Conflict.insert(Name);
-      else
-        UsedAsEnum[Name] = Expected;
+    if (!E->Type || E->Type->Kind != NdTypeKind::Int ||
+        E->Type->Size < Domain.width())
+      Domain = {};
+    if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+      const std::string Name = varName(E->Var);
+      const auto It = Definitions.find(Name);
+      if (It == Definitions.end())
+        return;
+      if (isReservedParamDisplayName(Name) || AddressTakenNames.count(Name) ||
+          statedVariableTypeNamed(Name) || !E->Type ||
+          E->Var.Size != E->Type->Size)
+        Domain = {};
+      E = It->second.front()->Dst.get();
+    } else if (argumentBitOperation(*E)) {
+      if (!Domain.isMask())
+        Domain = {};
+    } else if (!argumentView(*E)) {
+      return;
+    }
+    Flow.require(E, Domain);
+  };
+  for (const auto &[E, Domain] : Uses)
+    Require(E, Domain);
+  // Arithmetic, addresses and other untyped consumers do not supply
+  // evidence for a domain and veto naming a shared producer.
+  for (const auto *E : Expressions)
+    if (E->Kind != ExprKind::Call && !argumentView(*E) &&
+        !argumentBitOperation(*E))
+      for (const auto &Operand : E->Operands)
+        Require(Operand.get(), {});
+  Flow.propagate([&](const HighExpr *E, ArgumentDomain Domain) {
+    if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
+      const auto &Defs = Definitions.at(varName(E->Var));
+      for (const auto *S : Defs) {
+        if (!S->Dst->Type || !S->Val->Type ||
+            S->Dst->Type->Kind != NdTypeKind::Int ||
+            S->Dst->Type->Size != E->Var.Size ||
+            S->Val->Type->Size != E->Var.Size) {
+          Flow.require(E, {});
+          Domain = {};
+        }
+        Require(S->Val.get(), Domain);
+      }
+    } else {
+      for (const auto &Operand : E->Operands)
+        Require(Operand.get(), Domain);
     }
   });
-  walkStmts(Func.Body, [&](const HighStmt &S) {
-    if (S.Kind != StmtKind::Assign || !S.Dst || !S.Val)
+  // Plan spellings before the signature. The writer for this definition
+  // owns its extra macros, independent of the order of parallel emission.
+  using c_detail::ConstantUse;
+  const auto Plan = [&](const HighExpr *Owner, const HighExpr *Value,
+                        ArgumentDomain Domain, ConstantUse Use) {
+    const auto *Literal = Value;
+    for (unsigned Depth = 0;
+         Depth < limits::kMaxIntegerViewUnwrapDepth && argumentView(*Literal);
+         ++Depth)
+      Literal = Literal->Operands[0].get();
+    if (!scalarArgumentLiteral(*Literal))
       return;
-    if (S.Dst->Kind != ExprKind::Var && S.Dst->Kind != ExprKind::Phi)
-      return;
-    const HighExpr *Val = unwrapIntegerView(S.Val.get());
-    if (!Val || Val->Kind != ExprKind::Const)
-      return;
-    const std::string Name = varName(S.Dst->Var);
-    if (Name.empty() || Conflict.count(Name))
-      return;
-    auto It = UsedAsEnum.find(Name);
-    if (It == UsedAsEnum.end())
-      return;
-    EnumDestTypes[Name] = It->second;
-  });
+    auto Text = LocalConstants.constant(Domain, Literal->ConstVal,
+                                        Literal->Type->Size, Use);
+    if (!Text.empty())
+      LocalArgumentTexts.try_emplace(std::make_pair(Owner, Value),
+                                     std::move(Text));
+  };
+  for (const auto &[Name, Defs] : Definitions) {
+    const HighExpr *Dest = Defs.front()->Dst.get();
+    auto Domain = Flow.lookup(Dest);
+    if (!Domain)
+      continue;
+    TypeRef View = Domain.Enum;
+    if (!View && Domain.isMask() && Dest->Type->Size == Domain.width() &&
+        Domain.Role != c_detail::WindowsArgument::Pool &&
+        Domain.Role != c_detail::WindowsArgument::QuotaPool)
+      View = NdType::makeInt(Domain.width(), false);
+    ArgumentLocals.emplace(Name, ArgumentLocal{View, Dest});
+    for (const auto *S : Defs)
+      Plan(Dest, S->Val.get(), Domain, ConstantUse::Assignment);
+  }
+  for (const auto *E : Expressions) {
+    if (!argumentBitOperation(*E))
+      continue;
+    if (auto Domain = Flow.lookup(E))
+      for (const auto &Operand : E->Operands)
+        if (Operand && Operand->Type && Operand->Type->Size == E->Type->Size)
+          Plan(E, Operand.get(), Domain,
+               E->Op == NdOp::INT_AND ? ConstantUse::AndOperand
+                                      : ConstantUse::BitOperand);
+  }
 }
 
 void HighCWriter::collectTypedPointerArgDests(const HighFunc &Func) {
@@ -3693,6 +3822,7 @@ void HighCWriter::collectTypedPointerArgDests(const HighFunc &Func) {
       }
     });
   });
+  collectArgumentDomains(Func, Calls, Seen);
   collectPrintfLoadTypes(Func, StatementCalls);
   for (const HighExpr *Call : Calls) {
     if (const auto Function = indirectCallFunctionType(*Call)) {
@@ -7000,7 +7130,9 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   FieldForward.clear();
   FieldForwardSources.clear();
   FieldForwardTypes.clear();
-  EnumDestTypes.clear();
+  ArgumentLocals.clear();
+  LocalArgumentTexts.clear();
+  LocalConstants = {};
   PointerArgDestTypes.clear();
   PrintfLoads.clear();
   AmbiguousFrameAliases.clear();
@@ -7184,7 +7316,6 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   hideCleanupSlotCopyIntoCall(Func);
   aliasCtorReturnThis(Func);
   collectFieldLoadForward(Func);
-  collectEnumConstForward(Func);
   collectTypedPointerArgDests(Func);
   foldCxxThrowConstructors(Func);
   nameCxxCatchObjects(Func);
@@ -7485,6 +7616,10 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
 
   writeItaniumSupport(Func);
   writeGoSupport(Func);
+  LocalConstants.omitDefinitionsFrom(WindowsConstants);
+  LocalConstants.writeBegin(OS);
+  const auto RestoreConstants =
+      llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
   // A definition whose identifier is not its symbol names the symbol as its
