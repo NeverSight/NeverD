@@ -448,7 +448,10 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
     const bool Wanted = (Type == 16u && Out.wants("version")) ||
                         (Type == 6u && Out.wants("strings")) ||
                         (Type == 11u && Out.wants("messages")) ||
-                        (Type == 24u && Out.wants("manifests"));
+                        (Type == 24u && Out.wants("manifests")) ||
+                        (Type == 5u && Out.wants("dialogs")) ||
+                        (Type == 4u && Out.wants("menus")) ||
+                        (Type == 9u && Out.wants("accelerators"));
     if (!Wanted)
       continue;
     ArrayRef<uint8_t> Bytes;
@@ -518,6 +521,70 @@ Error peResources(const COFFObjectFile &Obj, Report &Out,
       for (const auto &[Id, Text] : *Messages)
         Out.add({"pe.message." + Language + "." + hex(Id), hex(Id),
                  fieldText(Text), "Message table entry, language " + Language});
+    } else if (*Type == 5u) {
+      auto D =
+          coff_loader::decodeDialog(Bytes, object::limits::kMaxDialogControls);
+      if (!D) {
+        Out.diagnostic("pe.dialog_invalid",
+                       Path + ": " + toString(D.takeError()));
+        continue;
+      }
+      const std::string Name = Leaf.Name.text();
+      Out.add({"pe.dialog." + Key, Name, fieldText(D->Title),
+               "Dialog " + Name + ", " + std::to_string(D->Width) + " by " +
+                   std::to_string(D->Height) + " units, " +
+                   std::to_string(D->Controls.size()) + " controls" +
+                   (D->Font.empty() ? "" : ", font " + D->Font)});
+      uint64_t Control = 0;
+      for (const coff_loader::DialogControl &C : D->Controls)
+        Out.add({"pe.dialog." + Key + ".control." + std::to_string(Control++),
+                 Name + "/" + std::to_string(C.Id), fieldText(C.Text),
+                 C.Class + " control of dialog " + Name + " at " +
+                     std::to_string(C.X) + "," + std::to_string(C.Y)});
+    } else if (*Type == 4u) {
+      auto Items = coff_loader::decodeMenu(Bytes, object::limits::kMaxMenuItems,
+                                           object::limits::kMaxMenuDepth);
+      if (!Items) {
+        Out.diagnostic("pe.menu_invalid",
+                       Path + ": " + toString(Items.takeError()));
+        continue;
+      }
+      const std::string Name = Leaf.Name.text();
+      uint64_t Item = 0;
+      for (const coff_loader::MenuItem &M : *Items)
+        Out.add(
+            {"pe.menu." + Key + "." + std::to_string(Item++),
+             fieldText(M.Separator
+                           ? StringRef(M.Path).rtrim().str() + " (separator)"
+                           : M.Path),
+             M.Id ? std::to_string(*M.Id) : std::string(),
+             std::string(M.Popup ? "Submenu" : "Item") + " of menu " + Name});
+    } else if (*Type == 9u) {
+      auto Table = coff_loader::decodeAccelerators(Bytes);
+      if (!Table) {
+        Out.diagnostic("pe.accelerators_invalid",
+                       Path + ": " + toString(Table.takeError()));
+        continue;
+      }
+      const std::string Name = Leaf.Name.text();
+      uint64_t Entry = 0;
+      for (const coff_loader::Accelerator &A : *Table) {
+        // FVIRTKEY names a virtual key; otherwise the key is a character.
+        std::string Keys;
+        if (A.Flags & 0x08)
+          Keys += "Ctrl+";
+        if (A.Flags & 0x10)
+          Keys += "Alt+";
+        if (A.Flags & 0x04)
+          Keys += "Shift+";
+        if (!(A.Flags & 0x01) && A.Key >= 0x20 && A.Key < 0x7F)
+          Keys += "'" + std::string(1, char(A.Key)) + "'";
+        else
+          Keys += (A.Flags & 0x01 ? "VK " : "") + hex(A.Key);
+        Out.add({"pe.accelerator." + Key + "." + std::to_string(Entry++), Keys,
+                 std::to_string(A.Id),
+                 "Accelerator of table " + Name + ", command id"});
+      }
     } else {
       Field Row{
           "pe.manifest." + Key, Path,
@@ -583,11 +650,15 @@ Error inspectCOFF(const COFFObjectFile &Obj, Report &Out) {
                 {"version", "Version Information"},
                 {"strings", "String Tables"},
                 {"messages", "Message Tables"},
-                {"manifests", "Manifests"}});
+                {"manifests", "Manifests"},
+                {"dialogs", "Dialogs"},
+                {"menus", "Menus"},
+                {"accelerators", "Accelerators"}});
   const bool WantsResources =
       Resources &&
       (Out.wants("resources") || Out.wants("version") || Out.wants("strings") ||
-       Out.wants("messages") || Out.wants("manifests"));
+       Out.wants("messages") || Out.wants("manifests") ||
+       Out.wants("dialogs") || Out.wants("menus") || Out.wants("accelerators"));
 
   std::vector<Mapping> Sections;
   if (PE && (Out.wants("headers") || Out.wants("directories") ||

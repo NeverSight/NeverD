@@ -93,6 +93,55 @@ decodeStringTable(uint32_t Block, llvm::ArrayRef<uint8_t> Bytes);
 llvm::Expected<std::vector<std::pair<uint32_t, std::string>>>
 decodeMessageTable(llvm::ArrayRef<uint8_t> Bytes, unsigned MaxEntries);
 
+/// A control of a dialog template: its id, its window class (a predefined
+/// class's name, as "Button", or the name the template gives) and text.
+struct DialogControl {
+  uint32_t Id = 0;
+  std::string Class, Text;
+  uint32_t Style = 0;
+  int16_t X = 0, Y = 0, Width = 0, Height = 0;
+};
+
+/// A dialog template, DLGTEMPLATE or DLGTEMPLATEEX.
+struct Dialog {
+  bool Extended = false;
+  uint32_t Style = 0;
+  int16_t X = 0, Y = 0, Width = 0, Height = 0;
+  std::string Menu, Class, Title, Font;
+  std::vector<DialogControl> Controls;
+};
+
+/// The dialog an RT_DIALOG resource holds, at most \p MaxControls of its
+/// controls; an error for a template that runs past its data.
+llvm::Expected<Dialog> decodeDialog(llvm::ArrayRef<uint8_t> Bytes,
+                                    unsigned MaxControls);
+
+/// An item of a menu: its path from the menu's top (" > " between the
+/// levels), its id where it has one, and whether it opens a submenu.
+struct MenuItem {
+  std::string Path;
+  std::optional<uint32_t> Id;
+  bool Popup = false;
+  bool Separator = false;
+};
+
+/// The items an RT_MENU resource holds, MENUHEADER's or MENUEX's, at most
+/// \p MaxItems, nested at most \p MaxDepth deep; an error for a menu that
+/// runs past its data.
+llvm::Expected<std::vector<MenuItem>>
+decodeMenu(llvm::ArrayRef<uint8_t> Bytes, unsigned MaxItems, unsigned MaxDepth);
+
+/// An entry of an accelerator table: its flags (FVIRTKEY, FSHIFT,
+/// FCONTROL, FALT), its key and the command id it sends.
+struct Accelerator {
+  uint16_t Flags = 0, Key = 0, Id = 0;
+};
+
+/// The entries an RT_ACCELERATOR resource holds, to the one its end flag
+/// marks; an error for a table with no end.
+llvm::Expected<std::vector<Accelerator>>
+decodeAccelerators(llvm::ArrayRef<uint8_t> Bytes);
+
 } // namespace neverd::coff_loader
 
 #endif // NEVERD_LIB_LOADER_COFF_PERESOURCES_H

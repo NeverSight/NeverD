@@ -405,4 +405,297 @@ decodeMessageTable(llvm::ArrayRef<uint8_t> Bytes, unsigned MaxEntries) {
   return Messages;
 }
 
+namespace {
+
+/// Reads a resource's fields at offsets checked against its data.
+class Fields {
+public:
+  explicit Fields(llvm::ArrayRef<uint8_t> Bytes) : Bytes(Bytes) {}
+
+  bool fits(size_t At, size_t Size) const {
+    return At <= Bytes.size() && Bytes.size() - At >= Size;
+  }
+  uint16_t u16(size_t At) const { return read16le(Bytes.data() + At); }
+  uint32_t u32(size_t At) const { return read32le(Bytes.data() + At); }
+
+  /// The NUL-terminated UTF-16 text at \p At; \p At moves past its NUL.
+  llvm::Expected<std::string> text(size_t &At) const {
+    const auto Chars = utf16Length(Bytes, At, Bytes.size());
+    if (!Chars)
+      return malformed("a resource's text has no end");
+    std::string Out = utf16(Bytes, At, *Chars);
+    At += (*Chars + 1) * 2;
+    return Out;
+  }
+
+  /// A name or an ordinal (sz_Or_Ord): none, 0xFFFF and a number, or text.
+  llvm::Expected<std::pair<std::string, std::optional<uint16_t>>>
+  nameOrOrdinal(size_t &At) const {
+    if (!fits(At, 2))
+      return malformed("a resource's name runs past its data");
+    const uint16_t First = u16(At);
+    if (First == 0) {
+      At += 2;
+      return std::pair<std::string, std::optional<uint16_t>>{"", std::nullopt};
+    }
+    if (First == 0xFFFF) {
+      if (!fits(At, 4))
+        return malformed("a resource's ordinal runs past its data");
+      const uint16_t Ordinal = u16(At + 2);
+      At += 4;
+      return std::pair<std::string, std::optional<uint16_t>>{"", Ordinal};
+    }
+    auto Text = text(At);
+    if (!Text)
+      return Text.takeError();
+    return std::pair<std::string, std::optional<uint16_t>>{std::move(*Text),
+                                                           std::nullopt};
+  }
+
+private:
+  llvm::ArrayRef<uint8_t> Bytes;
+};
+
+/// The window class a dialog's control names by ordinal or by name.
+std::string
+controlClass(const std::pair<std::string, std::optional<uint16_t>> &Name) {
+  if (!Name.second)
+    return Name.first;
+  switch (*Name.second) {
+  case 0x80:
+    return "Button";
+  case 0x81:
+    return "Edit";
+  case 0x82:
+    return "Static";
+  case 0x83:
+    return "ListBox";
+  case 0x84:
+    return "ScrollBar";
+  case 0x85:
+    return "ComboBox";
+  default:
+    return "#" + std::to_string(*Name.second);
+  }
+}
+
+std::string
+nameText(const std::pair<std::string, std::optional<uint16_t>> &Name) {
+  return Name.second ? "#" + std::to_string(*Name.second) : Name.first;
+}
+
+} // namespace
+
+llvm::Expected<Dialog> decodeDialog(llvm::ArrayRef<uint8_t> Bytes,
+                                    unsigned MaxControls) {
+  const Fields F(Bytes);
+  Dialog D;
+  size_t At = 0;
+  uint16_t Count = 0;
+  if (F.fits(0, 4) && F.u16(0) == 1 && F.u16(2) == 0xFFFF) {
+    // DLGTEMPLATEEX: version, signature, help id, extended and plain
+    // styles, the count of its controls and its place.
+    if (!F.fits(0, 26))
+      return malformed("a dialog template is shorter than its header");
+    D.Extended = true;
+    D.Style = F.u32(12);
+    Count = F.u16(16);
+    D.X = int16_t(F.u16(18));
+    D.Y = int16_t(F.u16(20));
+    D.Width = int16_t(F.u16(22));
+    D.Height = int16_t(F.u16(24));
+    At = 26;
+  } else {
+    // DLGTEMPLATE: style, extended style, the count of its controls and
+    // its place.
+    if (!F.fits(0, 18))
+      return malformed("a dialog template is shorter than its header");
+    D.Style = F.u32(0);
+    Count = F.u16(8);
+    D.X = int16_t(F.u16(10));
+    D.Y = int16_t(F.u16(12));
+    D.Width = int16_t(F.u16(14));
+    D.Height = int16_t(F.u16(16));
+    At = 18;
+  }
+  auto Menu = F.nameOrOrdinal(At);
+  if (!Menu)
+    return Menu.takeError();
+  D.Menu = nameText(*Menu);
+  auto Class = F.nameOrOrdinal(At);
+  if (!Class)
+    return Class.takeError();
+  D.Class = nameText(*Class);
+  auto Title = F.text(At);
+  if (!Title)
+    return Title.takeError();
+  D.Title = std::move(*Title);
+  // DS_SETFONT: its point size (and an extended one's weight, italic and
+  // character set), then its typeface.
+  if (D.Style & 0x40) {
+    const size_t Skip = D.Extended ? 6 : 2;
+    if (!F.fits(At, Skip))
+      return malformed("a dialog's font runs past its data");
+    At += Skip;
+    auto Font = F.text(At);
+    if (!Font)
+      return Font.takeError();
+    D.Font = std::move(*Font);
+  }
+  for (uint16_t K = 0; K < Count; ++K) {
+    if (D.Controls.size() >= MaxControls)
+      return malformed("a dialog has more controls than are read");
+    At = align4(At);
+    DialogControl C;
+    if (D.Extended) {
+      if (!F.fits(At, 24))
+        return malformed("a dialog's control runs past its data");
+      C.Style = F.u32(At + 8);
+      C.X = int16_t(F.u16(At + 12));
+      C.Y = int16_t(F.u16(At + 14));
+      C.Width = int16_t(F.u16(At + 16));
+      C.Height = int16_t(F.u16(At + 18));
+      C.Id = F.u32(At + 20);
+      At += 24;
+    } else {
+      if (!F.fits(At, 18))
+        return malformed("a dialog's control runs past its data");
+      C.Style = F.u32(At);
+      C.X = int16_t(F.u16(At + 8));
+      C.Y = int16_t(F.u16(At + 10));
+      C.Width = int16_t(F.u16(At + 12));
+      C.Height = int16_t(F.u16(At + 14));
+      C.Id = F.u16(At + 16);
+      At += 18;
+    }
+    auto ControlClass = F.nameOrOrdinal(At);
+    if (!ControlClass)
+      return ControlClass.takeError();
+    C.Class = controlClass(*ControlClass);
+    auto Text = F.nameOrOrdinal(At);
+    if (!Text)
+      return Text.takeError();
+    C.Text = nameText(*Text);
+    // The control's creation data.
+    if (!F.fits(At, 2))
+      return malformed("a dialog's control runs past its data");
+    const uint16_t Extra = F.u16(At);
+    At += 2;
+    if (!F.fits(At, Extra))
+      return malformed("a dialog control's data runs past its data");
+    At += Extra;
+    D.Controls.push_back(std::move(C));
+  }
+  return D;
+}
+
+namespace {
+
+llvm::Error menuLevel(const Fields &F, size_t &At, bool Extended,
+                      const std::string &Path, unsigned Depth,
+                      unsigned MaxItems, unsigned MaxDepth,
+                      std::vector<MenuItem> &Out) {
+  if (Depth > MaxDepth)
+    return malformed("a menu nests deeper than is read");
+  while (true) {
+    if (Out.size() >= MaxItems)
+      return malformed("a menu has more items than are read");
+    MenuItem Item;
+    bool Last = false, Popup = false;
+    if (Extended) {
+      // MENUEX_TEMPLATE_ITEM: type, state, id, resource flags, text.
+      At = align4(At);
+      if (!F.fits(At, 14))
+        return malformed("a menu item runs past its data");
+      const uint32_t Type = F.u32(At);
+      const uint32_t Id = F.u32(At + 8);
+      const uint16_t Info = F.u16(At + 12);
+      At += 14;
+      auto Text = F.text(At);
+      if (!Text)
+        return Text.takeError();
+      Popup = Info & 0x01;
+      Last = Info & 0x80;
+      Item.Separator = Type & 0x800;
+      Item.Path = Path.empty() ? *Text : Path + " > " + *Text;
+      if (Id)
+        Item.Id = Id;
+      if (Popup) {
+        // A submenu's help id comes before its items.
+        At = align4(At);
+        if (!F.fits(At, 4))
+          return malformed("a submenu runs past its data");
+        At += 4;
+      }
+    } else {
+      // NORMALMENUITEM (flags, id, text) or POPUPMENUITEM (flags, text).
+      if (!F.fits(At, 2))
+        return malformed("a menu item runs past its data");
+      const uint16_t Flags = F.u16(At);
+      At += 2;
+      Popup = Flags & 0x10;
+      Last = Flags & 0x80;
+      if (!Popup) {
+        if (!F.fits(At, 2))
+          return malformed("a menu item runs past its data");
+        Item.Id = F.u16(At);
+        At += 2;
+      }
+      auto Text = F.text(At);
+      if (!Text)
+        return Text.takeError();
+      Item.Separator =
+          (Flags & 0x800) || (!Popup && !*Item.Id && Text->empty());
+      Item.Path = Path.empty() ? *Text : Path + " > " + *Text;
+    }
+    Item.Popup = Popup;
+    const std::string Inner = Item.Path;
+    Out.push_back(std::move(Item));
+    if (Popup)
+      if (llvm::Error Failure = menuLevel(F, At, Extended, Inner, Depth + 1,
+                                          MaxItems, MaxDepth, Out))
+        return Failure;
+    if (Last)
+      return llvm::Error::success();
+  }
+}
+
+} // namespace
+
+llvm::Expected<std::vector<MenuItem>> decodeMenu(llvm::ArrayRef<uint8_t> Bytes,
+                                                 unsigned MaxItems,
+                                                 unsigned MaxDepth) {
+  const Fields F(Bytes);
+  if (!F.fits(0, 4))
+    return malformed("a menu is shorter than its header");
+  const uint16_t Version = F.u16(0);
+  const uint16_t Offset = F.u16(2);
+  if (Version > 1)
+    return malformed("a menu is of version " + llvm::Twine(Version));
+  // Items begin the header's offset past its offset field: MENUHEADER's
+  // right after it, MENUEX's past the header's help id.
+  size_t At = 4 + size_t(Offset);
+  std::vector<MenuItem> Items;
+  if (At >= Bytes.size())
+    return Items;
+  if (llvm::Error Failure =
+          menuLevel(F, At, Version == 1, "", 0, MaxItems, MaxDepth, Items))
+    return std::move(Failure);
+  return Items;
+}
+
+llvm::Expected<std::vector<Accelerator>>
+decodeAccelerators(llvm::ArrayRef<uint8_t> Bytes) {
+  std::vector<Accelerator> Table;
+  for (size_t At = 0; At + 8 <= Bytes.size(); At += 8) {
+    const uint16_t Flags = read16le(Bytes.data() + At);
+    Table.push_back({static_cast<uint16_t>(Flags & 0x7F),
+                     read16le(Bytes.data() + At + 2),
+                     read16le(Bytes.data() + At + 4)});
+    if (Flags & 0x80)
+      return Table;
+  }
+  return malformed("an accelerator table has no end");
+}
+
 } // namespace neverd::coff_loader

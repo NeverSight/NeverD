@@ -3218,7 +3218,7 @@
       "owner": "object",
       "targets": [
         "Local artifacts and profiles listed in the Object Inspector release matrix",
-        "PE resources: the resource tree and the text of version information, string tables, message tables and manifests"
+        "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables"
       ],
       "docs": [
         "docs/object-inspector.md"

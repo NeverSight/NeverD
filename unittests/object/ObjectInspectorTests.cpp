@@ -151,7 +151,29 @@ TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
                     "  300 \"Far string\"\n"
                     "END\n"
                     "1 24 \"probe.manifest\"\n"
-                    "2 11 \"messages.bin\"\n");
+                    "2 11 \"messages.bin\"\n"
+                    "101 DIALOGEX 0, 0, 200, 100\n"
+                    "STYLE 0x80C800C0\n"
+                    "CAPTION \"Probe dialog\"\n"
+                    "FONT 8, \"MS Shell Dlg\"\n"
+                    "BEGIN\n"
+                    "  PUSHBUTTON \"OK\", 1, 10, 10, 50, 14\n"
+                    "  EDITTEXT 1001, 10, 30, 100, 14\n"
+                    "END\n"
+                    "1 MENU\n"
+                    "BEGIN\n"
+                    "  POPUP \"&File\"\n"
+                    "  BEGIN\n"
+                    "    MENUITEM \"&Open\", 100\n"
+                    "    MENUITEM SEPARATOR\n"
+                    "    MENUITEM \"E&xit\", 101\n"
+                    "  END\n"
+                    "END\n"
+                    "1 ACCELERATORS\n"
+                    "BEGIN\n"
+                    "  \"O\", 100, VIRTKEY, CONTROL\n"
+                    "  \"x\", 101\n"
+                    "END\n");
   write("probe.manifest", "<assembly manifestVersion=\"1.0\"/>");
   // MESSAGE_RESOURCE_DATA: one block of ids 0x1000 and 0x1001, the first
   // UTF-16, the second ANSI.
@@ -201,13 +223,14 @@ TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
     return Out;
   };
   const auto Resources = Names("resources");
-  ASSERT_EQ(Resources.size(), 5u);
+  ASSERT_EQ(Resources.size(), 8u);
   std::vector<std::string> Paths;
   for (const auto &[Name, Size] : Resources)
     Paths.push_back(Name);
   for (const char *Expected :
        {"VERSION/1/1033", "STRING/7/1033", "STRING/19/1033", "MANIFEST/1/1033",
-        "MESSAGETABLE/2/1033"})
+        "MESSAGETABLE/2/1033", "DIALOG/101/1033", "MENU/1/1033",
+        "ACCELERATOR/1/1033"})
     EXPECT_NE(std::find(Paths.begin(), Paths.end(), Expected), Paths.end())
         << Expected;
   const auto Version = Names("version");
@@ -233,6 +256,16 @@ TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
   const auto Manifests = Names("manifests");
   ASSERT_EQ(Manifests.size(), 1u);
   EXPECT_EQ(Manifests[0].second, "<assembly manifestVersion=\"1.0\"/>");
+  using Row = std::pair<std::string, std::string>;
+  EXPECT_EQ(Names("dialogs"),
+            (std::vector<Row>{
+                {"101", "Probe dialog"}, {"101/1", "OK"}, {"101/1001", ""}}));
+  EXPECT_EQ(Names("menus"), (std::vector<Row>{{"&File", ""},
+                                              {"&File > &Open", "100"},
+                                              {"&File > (separator)", "0"},
+                                              {"&File > E&xit", "101"}}));
+  EXPECT_EQ(Names("accelerators"),
+            (std::vector<Row>{{"Ctrl+VK 0x4f", "100"}, {"'x'", "101"}}));
 }
 
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {

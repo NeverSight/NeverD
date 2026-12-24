@@ -60,7 +60,11 @@ type, name and language of its resource tree with the resource's data
 range, and gives their text as the Version Information table (the fixed
 file and product versions, each version string and translation), the
 String Tables table (each string by its id), the Message Tables table (each
-message by its id) and the Manifests table. A Mach-O file set lists its
+message by its id), the Manifests table, the Dialogs table (each dialog's
+title, size and font, then each control by its id, with its class, text and
+place), the Menus table (each item by its path through the menu, with its
+command id) and the Accelerators table (each key and the command id it
+sends). A Mach-O file set lists its
 images as the File Set Images table; each loads on its own.
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
