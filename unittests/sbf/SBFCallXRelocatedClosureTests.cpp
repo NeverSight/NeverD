@@ -123,6 +123,198 @@ llvm::Expected<Proved> prove(const Fixture &F) {
   return Proved{std::move(*Proof), Sink, Method};
 }
 
+TEST(SBFCallXRelocatedClosure, ChecksReturnedFieldsOnEveryIncomingPath) {
+  // The constructor copies its argument into the second word of the
+  // returned object. The caller dispatches only for tag 1.
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 7), // 0: non-dispatch tag
+      encode(Opcode::CALL_IMM, 0, 1, 0, 7),  // 1: call 9
+      encode(Opcode::MOV64_REG, 7, 0),       // 2: alias the result
+      encode(Opcode::LD_DW_REG, 3, 7, 8),    // 3: load its field
+      encode(Opcode::AND64_IMM, 3, 0, 0, 3), // 4
+      encode(Opcode::JNE64_IMM, 3, 0, 2, 1), // 5: skip dispatch
+      encode(Opcode::LD_DW_REG, 2, 7, 16),   // 6
+      encode(Opcode::CALL_REG, 2),           // 7
+      encode(Opcode::EXIT),                  // 8
+      encode(Opcode::MOV64_REG, 6, 1),       // 9
+      encode(Opcode::CALL_IMM, 0, 1, 0, 5),  // 10: call 16
+      encode(Opcode::JNE64_IMM, 0, 0, 1, 0), // 11: only normal path
+      encode(Opcode::JA, 0, 0, -1),          // 12: no return
+      encode(Opcode::ST_DW_REG, 0, 6, 8),    // 13
+      encode(Opcode::ST_B_IMM, 0, 0, 0, 0),  // 14: disjoint
+      encode(Opcode::EXIT),                  // 15
+      encode(Opcode::MOV64_REG, 0, 2),       // 16
+      encode(Opcode::EXIT)};                 // 17
+  auto Check = [&](bool Excluded) {
+    auto Proof = proveWithVTable(Text, 8);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    ASSERT_TRUE(Proof->Closed);
+    EXPECT_EQ(Proof->UnreachableSlots,
+              Excluded ? std::vector<size_t>{7} : std::vector<size_t>{});
+  };
+  Check(true);
+  Text[0] = encode(Opcode::MOV64_IMM, 1, 0, 0, 5);
+  Check(false);
+  Text[0] = encode(Opcode::MOV64_IMM, 1, 0, 0, 7);
+  Text[14] = encode(Opcode::ST_B_IMM, 0, 0, 8, 1);
+  Check(false); // A partial overwrite can change the tag.
+  Text[14] = encode(Opcode::ST_B_IMM, 4, 0, 0, 1);
+  Check(false); // An unknown destination might alias the object.
+  Text[14] = encode(Opcode::ST_B_IMM, 0, 0, 0, 0);
+  Text[12] = encode(Opcode::EXIT);
+  Check(false); // An alternate normal return did not initialize the field.
+  Text[12] = encode(Opcode::JA, 0, 0, -1);
+  Text[2] = encode(Opcode::MOV32_REG, 7, 0);
+  Check(false); // A truncated pointer need not identify the object.
+}
+
+TEST(SBFCallXRelocatedClosure, TracksNarrowTagsAndAlternativeSuffixes) {
+  // Two incoming paths: the low byte of a wider store, and an unknown
+  // value shifted out of the mask. Both must contradict the dispatch.
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::JEQ64_IMM, 3, 0, 6, 0),   // 0
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 258), // 1
+      encode(Opcode::MOV64_IMM, 2, 0, 0, 0),   // 2
+      encode(Opcode::CALL_IMM, 0, 1, 0, 11),   // 3: call 15
+      encode(Opcode::LD_B_REG, 3, 0, 8),       // 4
+      encode(Opcode::JNE64_IMM, 3, 0, 8, 1),   // 5
+      encode(Opcode::JA, 0, 0, 5),             // 6
+      encode(Opcode::CALL_IMM, 0, 1, 0, 9),    // 7: call 17
+      encode(Opcode::LSH64_IMM, 0, 0, 0, 8),   // 8
+      encode(Opcode::MOV64_REG, 3, 0),         // 9
+      encode(Opcode::AND64_IMM, 3, 0, 0, 1),   // 10
+      encode(Opcode::JEQ64_IMM, 3, 0, 2, 0),   // 11
+      encode(Opcode::LD_DW_REG, 2, 7, 16),     // 12
+      encode(Opcode::CALL_REG, 2),             // 13
+      encode(Opcode::EXIT),                    // 14
+      encode(Opcode::ST_DW_REG, 0, 1, 8),      // 15
+      encode(Opcode::EXIT),                    // 16
+      encode(Opcode::EXIT)};                   // 17
+  auto Check = [&](bool Excluded) {
+    auto Proof = proveWithVTable(Text, 14);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    ASSERT_TRUE(Proof->Closed);
+    EXPECT_EQ(Proof->UnreachableSlots,
+              Excluded ? std::vector<size_t>{13} : std::vector<size_t>{});
+  };
+  Check(true);
+  Text[1] = encode(Opcode::MOV64_IMM, 1, 0, 0, 257);
+  Check(false);
+  Text[1] = encode(Opcode::MOV64_IMM, 1, 0, 0, 258);
+  Text[10] = encode(Opcode::AND64_IMM, 3, 0, 0, 256);
+  Check(false);
+  Text[10] = encode(Opcode::AND64_IMM, 3, 0, 0, 1);
+  Text[0] = encode(Opcode::JEQ64_IMM, 3, 0, 2, 0);
+  Check(false); // Bypass the argument definition.
+}
+
+TEST(SBFCallXRelocatedClosure, ProvesSeparationBeforeFollowingASpill) {
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 7),  // 0
+      encode(Opcode::CALL_IMM, 0, 1, 0, 6),   // 1: call 8
+      encode(Opcode::ST_DW_REG, 10, 0, -8),   // 2
+      encode(Opcode::MOV64_REG, 1, 10),       // 3
+      encode(Opcode::ADD64_IMM, 1, 0, 0, -8), // 4
+      encode(Opcode::CALL_IMM, 0, 1, 0, 6),   // 5: call 12
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 0),  // 6
+      encode(Opcode::EXIT),                   // 7
+      encode(Opcode::MOV64_REG, 6, 1),        // 8
+      encode(Opcode::CALL_IMM, 0, 1, 0, 8),   // 9: call 18
+      encode(Opcode::ST_DW_REG, 0, 6, 8),     // 10
+      encode(Opcode::EXIT),                   // 11
+      encode(Opcode::MOV64_REG, 6, 1),        // 12
+      encode(Opcode::LD_DW_REG, 1, 6, 0),     // 13
+      encode(Opcode::LD_DW_REG, 3, 1, 8),     // 14
+      encode(Opcode::JNE64_IMM, 3, 0, 1, 1),  // 15
+      encode(Opcode::CALL_REG, 2),            // 16
+      encode(Opcode::EXIT),                   // 17
+      encode(Opcode::CALL_IMM, 0, 1, 0, 1),   // 18: call 20
+      encode(Opcode::EXIT)};                  // 19
+  auto Heap = test::loadImm64(2, kHeapStart);
+  Text.insert(Text.end(), Heap.begin(), Heap.end());
+  Text.push_back(encode(Opcode::MOV64_IMM, 0, 0, 0, 0)); // 22
+  Text.push_back(encode(Opcode::JGT64_REG, 2, 1, 1));    // 23
+  Text.push_back(encode(Opcode::MOV64_REG, 0, 1));       // 24
+  Text.push_back(encode(Opcode::EXIT));                  // 25
+  auto Check = [&](bool Excluded, size_t Method = 7) {
+    auto Proof = proveWithVTable(Text, Method, true);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    ASSERT_TRUE(Proof->Closed);
+    if (Method == 12) {
+      ASSERT_EQ(Proof->PendingGuards.size(), 1u);
+      EXPECT_EQ(Proof->PendingGuards.front().Slot, 16u);
+      EXPECT_EQ(Proof->PendingGuards.front().IndirectEntries,
+                std::vector<size_t>{12});
+    } else {
+      EXPECT_TRUE(Proof->PendingGuards.empty());
+    }
+    EXPECT_EQ(Proof->UnreachableSlots,
+              Excluded ? std::vector<size_t>{16} : std::vector<size_t>{});
+  };
+  Check(true);
+  Check(false, 12); // An indirect caller need not pass the spill.
+  Text[6] = encode(Opcode::CALL_IMM, 0, 1, 0, 5);
+  Check(false); // Another direct caller passes an unknown argument.
+  Text[6] = encode(Opcode::MOV64_IMM, 1, 0, 0, 0);
+  Text[4] = encode(Opcode::ADD64_IMM, 1, 0, 0, -16);
+  Check(false); // The forwarded address is not the stored pointer.
+  Text[4] = encode(Opcode::ADD64_IMM, 1, 0, 0, -8);
+  Text[23] = encode(Opcode::JGT64_REG, 2, 1, 0);
+  Check(false); // Both outcomes reach the copy, so it has no lower bound.
+  Text[23] = encode(Opcode::JGT64_REG, 2, 1, 1);
+  Text[22] = encode(Opcode::MOV64_REG, 0, 4);
+  Check(false); // Another exit can return an address in the caller frame.
+}
+
+TEST(SBFCallXRelocatedClosure, ChecksBothArmsOfAnOutputParameter) {
+  // write_result(&pair) either writes a zero tag, or writes a nonzero
+  // tag and a pointer to a returned object. Its payload must be checked
+  // separately from the tag on the success arm.
+  std::vector<test::EncodedInstruction> Text{
+      encode(Opcode::MOV64_REG, 1, 10),        // 0
+      encode(Opcode::ADD64_IMM, 1, 0, 0, -16), // 1
+      encode(Opcode::CALL_IMM, 0, 1, 0, 7),    // 2: call 10
+      encode(Opcode::LD_B_REG, 2, 10, -16),    // 3
+      encode(Opcode::JEQ64_IMM, 2, 0, 4, 0),   // 4
+      encode(Opcode::LD_DW_REG, 1, 10, -8),    // 5
+      encode(Opcode::LD_DW_REG, 2, 1, 8),      // 6
+      encode(Opcode::JNE64_IMM, 2, 0, 1, 1),   // 7
+      encode(Opcode::CALL_REG, 2),             // 8
+      encode(Opcode::EXIT),                    // 9
+      encode(Opcode::MOV64_REG, 6, 1),         // 10
+      encode(Opcode::JEQ64_IMM, 3, 0, 2, 0),   // 11
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 0),   // 12
+      encode(Opcode::JA, 0, 0, 4),             // 13
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 3),   // 14
+      encode(Opcode::CALL_IMM, 0, 1, 0, 4),    // 15: call 20
+      encode(Opcode::ST_DW_REG, 6, 0, 8),      // 16
+      encode(Opcode::MOV64_IMM, 1, 0, 0, 1),   // 17
+      encode(Opcode::ST_B_REG, 6, 1, 0),       // 18
+      encode(Opcode::EXIT),                    // 19
+      encode(Opcode::CALL_IMM, 0, 1, 0, 1),    // 20: forward to 22
+      encode(Opcode::EXIT)};                   // 21
+  auto Heap = test::loadImm64(0, kHeapStart);
+  Text.insert(Text.end(), Heap.begin(), Heap.end());
+  Text.push_back(encode(Opcode::ST_DW_REG, 0, 1, 8));
+  Text.push_back(encode(Opcode::EXIT));
+  auto Check = [&](bool Excluded) {
+    auto Proof = proveWithVTable(Text, 9);
+    ASSERT_TRUE(static_cast<bool>(Proof)) << llvm::toString(Proof.takeError());
+    ASSERT_TRUE(Proof->Closed);
+    EXPECT_EQ(Proof->UnreachableSlots,
+              Excluded ? std::vector<size_t>{8} : std::vector<size_t>{});
+  };
+  Check(true);
+  Text[14] = encode(Opcode::MOV64_IMM, 1, 0, 0, 1);
+  Check(false);
+  Text[14] = encode(Opcode::MOV64_IMM, 1, 0, 0, 3);
+  Text[12] = encode(Opcode::MOV64_IMM, 1, 0, 0, 1);
+  Check(false); // The other arm now reaches the dispatch with no pointer.
+  Text[12] = encode(Opcode::MOV64_IMM, 1, 0, 0, 0);
+  Text[16] = encode(Opcode::ST_W_REG, 6, 0, 8);
+  Check(false);
+}
+
 TEST(SBFCallXRelocatedClosure, WithholdsAVTableOnlyAPanicReceives) {
   for (std::optional<Syscall> Before :
        {std::optional<Syscall>(), std::optional(Syscall::Log)}) {

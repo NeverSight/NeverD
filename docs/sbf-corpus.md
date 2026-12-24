@@ -565,6 +565,32 @@ unreachability proof under stated premises, an execution witness, or only a
 target upper bound. The tools run against an evidence tree in an ignored build
 directory; the README lists what it needs and the environment settings.
 
+### Guarded calls in the relocated closure
+
+`neverd-sbf-corpus --kind=callx-relocated-closure` reports an upper bound
+under the two address-provenance premises in its JSON. With MedIR, it also
+checks incoming paths to a CALLX against the branch conditions on those
+paths. For example, if a constructor stores its argument in the second word
+of the object it returns, a caller that passes 7 cannot take a dispatch
+guarded by `(object->word & 3) == 1`. The field must have the required bytes
+on every normal return. An overlapping write invalidates the fact; forwarding
+the pointer through a stack slot requires a separate non-alias proof.
+
+The check can follow one direct guest descent and can test separate normal
+returns of a guest that writes a tagged result into the caller's frame.
+Unknown inputs, inconsistent return values or exhausted analysis budgets
+leave the site in the closure unless another guard rules out the path. Only
+the CALLX slot is removed, not the rest of its basic block.
+
+An optional `pending_guards` array records sites where the direct paths
+contradict the guard but the closure admits additional indirect entries.
+Each row lists a `slot` and its `requires_absent_indirect_entries`. These
+sites remain in `reachable_ranges`, **not** in `unreachable_slots`. Using
+such a row needs an independent upper bound that excludes every listed
+indirect entry. The absence of a matching trace is not a proof. Neither
+kind of result supplies a default target or changes the frozen evidence
+snapshot.
+
 ## 2026-10-26 P3 qualification
 
 Qualified code: `48b34933ca43b6d7760bb8b30da08de48ec68f20`; worker SHA-256 `5a40173becae26bbbf8931b4d43a97a894c5fa3f063a7c0c525d7817d18abc6a`. The pinned snapshot contains 72 SOs. This local macOS arm64 Release run uses the official LLVM r6 prebuilt package, pinned SBPF/Agave gates, and the original profiles and budgets: 60 seconds/request, sampled process-group RSS 8 GiB, output 512 MiB, jobs 2. Context limits remain 8,388,608 instruction visits, 64 MiB retained-state estimate, and four specialized summaries per entry.
