@@ -1750,6 +1750,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         live.check(first["correct"] and first["localForm"] == "cited_claim")
         live.check(second["correct"] and not second.get("citationOffered"))
         live.check(len(server.requests) == 4 and tag not in json.dumps(server.requests[2:]))
+        live.check(replay.response_item("Ochre") in server.requests[2]["input"])
 
 
     if binding_study:

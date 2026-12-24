@@ -48,6 +48,15 @@ QJsonObject pendingResult(const QJsonObject &pending) {
           {"interrupted", true}};
 }
 
+// Preserve the Responses assistant message shape on a follow-up, never
+// replaying the private packet or an ID referring to its original text.
+QJsonArray publicReadOutput(const QString &text) {
+  const QJsonObject part{{"type", "output_text"}, {"text", text}};
+  return {QJsonObject{{"type", "message"},
+                      {"role", "assistant"},
+                      {"content", QJsonArray{part}}}};
+}
+
 QJsonArray blockerKinds() {
   return {"missing_input", "permission", "scope", "tool_unavailable"};
 }
@@ -513,11 +522,9 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // Even a plain answer can carry private provider metadata outside
     // output_text. Persist only the public message, never the envelope.
     // Leave actual tool calls intact for the normal receipt checks.
-    if (privateRead && turn.Calls.isEmpty()) {
-      turn.Output = {};
-      if (!turn.Text.isEmpty())
-        turn.Output.append(ProviderCodec::message("assistant", turn.Text));
-    }
+    if (privateRead && turn.Calls.isEmpty())
+      turn.Output =
+          turn.Text.isEmpty() ? QJsonArray{} : publicReadOutput(turn.Text);
     QJsonObject response{{"kind", Usage.Compacting ? "context_summary_response"
                                                    : "model_response"},
                          {"output", turn.Output},
@@ -1131,12 +1138,7 @@ bool HarnessLoop::reviewReadReply(ModelTurn &turn) {
   turn.Text = status == "matched"
                   ? packet[2].toString()
                   : tr("The reply could not be verified against the files.");
-  // Preserve the Responses assistant message shape on a follow-up, never
-  // replaying the private packet or an ID referring to its original text.
-  const QJsonObject part{{"type", "output_text"}, {"text", turn.Text}};
-  turn.Output = {QJsonObject{{"type", "message"},
-                             {"role", "assistant"},
-                             {"content", QJsonArray{part}}}};
+  turn.Output = publicReadOutput(turn.Text);
   return true;
 }
 
