@@ -106,6 +106,8 @@ bool ReadCheck::observe(const QString &id, const QString &path,
     return false;
   Calls.insert(id);
   Paths.insert(path);
+  if (GraphTrial)
+    Graph.Chain.append(EvidenceGraph::Receipt{id, path});
   if (!Column.isEmpty())
     return observeTable(text);
   const auto body = text.trimmed();

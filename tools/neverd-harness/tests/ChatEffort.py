@@ -24,6 +24,7 @@ from ChatEffortTasks import (  # noqa: E402
     CROSS_TASKS,
     DISCOURSE_READ_TASKS,
     FALLBACK_TASKS,
+    GRAPH_READ_TASKS,
     HIGH_TASKS,
     HISTORY_TASKS,
     LOCAL_TASKS,
@@ -633,6 +634,20 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     evidence = verify_reads(events, turn.reads)
     checks = [v for v in events if v["kind"] == "local_read_check"]
     rechecks = [i for i, s in enumerate(steps) if s.get("readRecheck")]
+    graphs = [v for v in events if v["kind"] == "read_evidence_graph"]
+    if graphs:
+        live.check(len(graphs) == 1 and mode == "auto" and c.effort_budget.get("readGraph") is True)
+        graph = graphs[0]
+        dimensions = {k: graph[k] for k in ("sources", "rows", "sourceColumn", "targetColumn")}
+        live.check(all(type(v) is int and v > 0 for v in dimensions.values()))
+        live.check(graph["sourceColumn"] != graph["targetColumn"])
+        # The graph belongs to the read receipts, not to the answer. It
+        # must exist before the model has even been asked for a conclusion.
+        where = events.index(graph)
+        prior = [v for v in events[:where] if v["kind"] == "tool_result"]
+        live.check(len(prior) == graph["sources"] and all(v["tool"] == "read_project_file" for v in prior))
+        live.check(any(v["kind"] == "model_request" for v in events[where+1:]))
+        evidence["readGraph"] = dimensions
     menus = [v for v in events if v["kind"] == "read_choice_set"]
     if menus:
         live.check(len(menus) == 1 and checks and checks[0]["clauses"] > 1)
@@ -993,7 +1008,7 @@ def serial_read_policy(model, route):
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False):
+                       choice=False, graph=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -1007,6 +1022,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    choice = choice or graph
     locator = locator or choice
     candidate = candidate or locator
     semantic = semantic or candidate
@@ -1033,6 +1049,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if choice:
         policy["readChoice"] = True
         prior = LOCATOR_READ_TASKS
+    if graph:
+        policy["readGraph"] = True
+        prior = CHOICE_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1082,12 +1101,13 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False):
+                       choice=False, graph=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    choice = choice or graph
     locator = locator or choice
     candidate = candidate or locator
     semantic = semantic or candidate
@@ -1098,6 +1118,8 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
             tasks = CANDIDATE_READ_TASKS if candidate else SEMANTIC_READ_TASKS
             if locator:
                 tasks = CHOICE_READ_TASKS if choice else LOCATOR_READ_TASKS
+                if graph:
+                    tasks = GRAPH_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1145,6 +1167,14 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     )
         if semantic:
             assessed = [r for r in reads if "readJudge" in r]
+            if graph:
+                graphed = [r for r in reads if "readGraph" in r]
+                section["graphTurns"] = len(graphed)
+                section["graphRows"] = sum(r["readGraph"]["rows"] for r in graphed)
+                section["graphChoices"] = Counter(
+                    r["choiceReason"] for r in graphed if "choiceReason" in r
+                )
+                section["graphRechecks"] = sum("recheckVerdict" in r for r in graphed)
             if choice:
                 section["choiceSets"] = Counter(
                     r["choiceReason"] for r in reads if "choiceReason" in r
@@ -1190,6 +1220,13 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         report["auto"]["minimumChecksPassed"] = False
     if semantic and not new["interpretedRechecks"]:
         report["auto"]["minimumChecksPassed"] = False
+    if graph:
+        # An unrelated arithmetic repair cannot qualify the lookup graph.
+        # Require a verified correction on a graphed read and a paired gain.
+        graphed = {(r["repeat"], r["case"]) for r in files if "readGraph" in r}
+        pairs = [r for r in files if (r["repeat"], r["case"]) in graphed]
+        if not new["graphRechecks"] or not paired_changes(pairs)["gainedAnswers"]:
+            report["auto"]["minimumChecksPassed"] = False
     return report
 
 
@@ -1432,7 +1469,7 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
 
 
 def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False,
-                     choice_study=False):
+                     choice_study=False, graph_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1460,12 +1497,12 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
               mode="auto", enabled=True, missing=False, candidate=False, locator=False,
-              choice=False, refs=None):
+              choice=False, refs=None, graph=False):
         server.requests, server.times = [], []
         server.plan = [
-            mock_call("first", "read_project_file", path=turn.reads[0][0]),
-            replay.protocol_reply("responses", draft),
-        ]
+            mock_call(f"read{i}", "read_project_file", path=path)
+            for i, (path, _) in enumerate(turn.reads)
+        ] + [replay.protocol_reply("responses", draft)]
         if selection is not None:
             reply = (replay.protocol_reply("responses", selection)
                      if isinstance(selection, str) else selection)
@@ -1476,7 +1513,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
             server.plan.append(replay.protocol_reply("responses", correction))
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
                        policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
-                                   readLocator=locator, readChoice=choice),
+                                   readLocator=locator, readChoice=choice, readGraph=graph),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1484,7 +1521,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         live.check(("readJudge" in row) == (selection is not None))
         if selection is not None:
             live.check(("extraction" in row) == candidate)
-            reader = wire[2]
+            reader = wire[len(turn.reads) + 1]
             live.check(not reader.get("tools") and len(reader["input"]) == 1)
             live.check(0 < reader["max_output_tokens"] <= 128 and reader["model"] == model["model"])
             data = json.loads(reader["input"][0]["content"])
@@ -1498,14 +1535,15 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
                 live.check(len(fragments) == row["localClauses"])
                 live.check(all(i == j and text and text in draft
                                for j, (i, text) in enumerate(fragments, 1)))
-                fields = (("tag", "dye") if turn == lookup else ("港口", "下一站") if turn == overlap
+                fields = (("tag", "dye") if turn.prompt == lookup.prompt
+                          else ("港口", "下一站") if turn.prompt == overlap.prompt
                           else ("当日站", "明日站") if turn == prefixed else ())
                 live.check(data == (dict(sourceField=fields[0], targetField=fields[1]) if fields else {}))
                 live.check("number|value" not in reader["instructions"])
             else:
                 live.check(set(data) == {"statements"})
                 live.check(all(part in draft for part in data["statements"]))
-            live.check(turn.reads[0][1] not in json.dumps(reader, ensure_ascii=False))
+            live.check(turn.reads[-1][1] not in json.dumps(reader, ensure_ascii=False))
             if turn.answer not in draft:
                 live.check(turn.answer not in json.dumps(data, ensure_ascii=False))
         if missing:
@@ -1513,7 +1551,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         if correction is None:
             live.check(row["answerDigest"] == live.answer_digest(draft))
         else:
-            live.check(not wire[-1].get("tools") and wire[1]["input"] == wire[-1]["input"])
+            live.check(not wire[-1].get("tools") and wire[len(turn.reads)]["input"] == wire[-1]["input"])
             live.check(row["correct"] == (correction == turn.answer))
             live.check(row["answerDigest"] != live.answer_digest(draft))
         return row
@@ -1554,6 +1592,51 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if graph_study:
+        def linked(turn, draft, label=None, status="unknown", refs=(2, 2), **kwargs):
+            return probe(turn, draft, label, status, candidate=True, locator=True, choice=True,
+                         graph=True, refs=refs, **kwargs)
+
+        record = linked(overlap, "蓝山", status="match")
+        live.check(record["readGraph"] == dict(sources=1, rows=3, sourceColumn=1, targetColumn=2))
+        # Physical order of the columns is independent of the directed
+        # field roles, both in the tool result and in a quoted projection.
+        reversed_table = overlap._replace(reads=(
+            ("航线表", "下一站,分区,港口\n沙洲,北,蓝山\n海湾,东,沙洲\n蓝山,南,海湾"),))
+        draft = "已核对。港口,下一站\n海湾,沙洲"
+        wrong_edge = linked(reversed_table, draft, "C1", "conflict", (3, 3), correction="蓝山")
+        live.check(wrong_edge["readGraph"] == dict(sources=1, rows=3, sourceColumn=3, targetColumn=1))
+        linked(overlap, "下一站,港口\n蓝山,海湾", "C1", "match")
+        linked(overlap, "沙洲。下一站：沙洲，港口：海湾。", "C1", "conflict", correction="蓝山")
+        linked(overlap, "查完了。港口：海湾，下一站：蓝山。", "C1", "match")
+        linked(overlap, "港口,下一站\n蓝山,沙洲\n海湾,沙洲", "C1", "conflict", (3, 3), correction="海湾")
+        linked(overlap, "港口,下一站\n海湾,沙洲", "?")
+        linked(overlap, "港口,下一站\n海湾,沙洲", "C9")
+        linked(overlap, "港口,下一站\n海湾,沙洲", "C1", missing=True)
+        linked(lookup, 'I checked. tag: "P5", dye: "Teal".', "C1", "conflict", correction="Ochre")
+        linked(lookup, 'dye,tag\n"Teal","P5"', "C1", "conflict", correction="Ochre")
+        for bad in ("查完了。海湾 → 沙洲。", "海湾,沙洲。核对过了。", "港口,下一站\n沙洲,海湾",
+                    "港口,下一站\n海湾,沙洲\n海湾,蓝山", "港口,下一站\n蓝山,海湾\n海湾,沙洲",
+                    "港口,下一站\n海湾,沙洲,蓝山", "港口,下一站\n海湾,云岭",
+                    "港口,下一站\n其他说明。海湾,沙洲", "下一站,下一站\n海湾,沙洲",
+                    "蓝山。港口：海湾，下一站：沙洲。", "查完了。下一站：沙洲 → 港口：海湾。",
+                    "例子中港口：海湾，下一站：沙洲。没有确定。"):
+            linked(overlap, bad)
+        for table in ("港口,下一站\n海湾,蓝山\n海湾,蓝山", "港口,港口\n海湾,蓝山",
+                      "下一站,港口\n蓝山,海湾\n沙洲", "港口,下一站\n蓝山,沙洲"):
+            invalid = overlap._replace(reads=(("航线表", table),))
+            live.check("readGraph" not in linked(invalid, draft, status=None))
+        chain = Turn('Use read_project_file on order.ref. Follow links. Give only dye where tag = "P5".',
+                     "Ochre", (("order.ref", "samples.csv"), *lookup.reads))
+        live.check(linked(chain, "Ochre", status="match")["readGraph"]["sources"] == 2)
+        broken = chain._replace(reads=(("order.ref", "other.csv"), *lookup.reads))
+        live.check("readGraph" not in linked(broken, wrong, status=None))
+        live.check("readGraph" not in linked(total, "65", status="match"))
+        live.check("readGraph" not in linked(overlap, draft, mode="baseline", status=None))
+        live.check("readGraph" not in linked(overlap, draft, mode="high", status=None))
+        old = probe(overlap, draft, candidate=True, locator=True, choice=True)
+        live.check("readGraph" not in old and old["choiceCount"] == 0)
 
     if choice_study:
         def choose(turn, draft, label=None, status="unknown", refs=(2, 2), **kwargs):
@@ -2015,7 +2098,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
                     conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                    choice=False):
+                    choice=False, graph=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -2034,6 +2117,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                choice = choice or graph
                 locator = locator or choice
                 candidate = candidate or locator
                 semantic = semantic or candidate
@@ -2049,11 +2133,11 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                     check_read_conclusions(cli, model, server, route, discourse=True)
                 if semantic:
                     check_read_judge(cli, model, server, route, candidate_study=candidate,
-                                     locator_study=locator, choice_study=choice)
+                                     locator_study=locator, choice_study=choice, graph_study=graph)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
-                    locator=locator, choice=choice,
+                    locator=locator, choice=choice, graph=graph,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3342,7 +3426,7 @@ def self_test(cli):
             check_read_conclusions(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
             check_read_judge(cli, model, server, policy["route"], candidate_study=True,
-                             locator_study=True, choice_study=True)
+                             locator_study=True, choice_study=True, graph_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3706,6 +3790,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--graph-read-study", action="store_true",
+        help="billable serial reads vs directed evidence graphs built from read receipts",
+    )
+    comparison.add_argument(
         "--choice-read-study", action="store_true",
         help="billable serial reads vs local proof before a private candidate-ID selection",
     )
@@ -3828,7 +3916,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_locator = args.locator_read_study or args.choice_read_study
+    use_choice = args.choice_read_study or args.graph_read_study
+    use_locator = args.locator_read_study or use_choice
     use_candidate = args.candidate_read_study or use_locator
     use_reader = args.semantic_read_study or use_candidate
     read_study = (
@@ -3923,7 +4012,8 @@ def main():
             cli, levels, serial_read=True, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=args.choice_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
+            graph=args.graph_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -3944,9 +4034,12 @@ def main():
             if use_locator:
                 policy["readLocator"] = True
                 tasks = LOCATOR_READ_TASKS
-            if args.choice_read_study:
+            if use_choice:
                 policy["readChoice"] = True
                 tasks = CHOICE_READ_TASKS
+            if args.graph_read_study:
+                policy["readGraph"] = True
+                tasks = GRAPH_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -4066,7 +4159,8 @@ def main():
             rows, args.paired_rounds, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=args.choice_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
+            graph=args.graph_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

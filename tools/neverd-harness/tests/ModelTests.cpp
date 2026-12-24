@@ -23,6 +23,7 @@
 #include "runtime/HarnessLoop.h"
 #include "runtime/LiteralCheck.h"
 #include "runtime/NphTools.h"
+#include "runtime/ReadCheck.h"
 #include "runtime/ResearchRuntime.h"
 
 #include <QCryptographicHash>
@@ -184,6 +185,53 @@ private slots:
       QCOMPARE(sched_setaffinity(task.toInt(), sizeof one, &one), 0);
 #endif
   }
+  void lookupGraphOwnsOnlyOrderedReadEvidence() {
+    const auto make = [] {
+      auto read = ReadCheck::parseRelation(
+          u"Use read_project_file on inlet. Follow links. Give only dest where "
+          u"origin = \"A\".",
+          {});
+      if (read)
+        read->trackDiscourse(true);
+      return read;
+    };
+    const QString rows = "dest,note,origin\nA,z,C\nB,y,A\nC,x,B\nC,q,D\nC,r,D";
+    auto read = make();
+    QVERIFY(read && read->observe("first", "inlet", "ports.csv"));
+    QVERIFY(!read->graph());
+    QVERIFY(read->observe("second", "ports.csv", rows));
+    const auto *graph = read->graph();
+    QVERIFY(graph);
+    QCOMPARE(graph->Chain.size(), 2);
+    QCOMPARE(graph->Chain.first().Call, QString("first"));
+    QCOMPARE(graph->Chain.first().Path, QString("inlet"));
+    QCOMPARE(graph->Chain.last().Call, QString("second"));
+    QCOMPARE(graph->Chain.last().Path, QString("ports.csv"));
+    QCOMPARE(graph->From.Name, QString("origin"));
+    QCOMPARE(graph->From.Column, 3);
+    QCOMPARE(graph->To.Name, QString("dest"));
+    QCOMPARE(graph->To.Column, 1);
+    QCOMPARE(graph->Rows, 5);
+    QCOMPARE(graph->Outgoing.value("A").Record, 3);
+    QCOMPARE(graph->Outgoing.value("A").Target, QString("B"));
+    QCOMPARE(graph->Outgoing.value("C").Target, QString("A"));
+    QVERIFY(!graph->Outgoing.value("D").Record);
+    QCOMPARE(read->check("B"), ReadCheck::Verdict::Match);
+    QVERIFY(read->choices({"origin,dest", "D,C", "A,C"}).Entries.isEmpty());
+    QVERIFY(read->choices({"origin,dest", "A,C", "A,B"}).Entries.isEmpty());
+    QVERIFY(read->choices({"A → C", "C"}).Entries.isEmpty());
+
+    for (const auto &call : {QString("first"), QString("second")}) {
+      read = make();
+      QVERIFY(read && read->observe("first", "inlet", "ports.csv"));
+      // A repeated receipt or a similarly named but different file is
+      // not the requested chain, even when every byte of the table fits.
+      QVERIFY(!read->observe(call, call == "first" ? "ports.csv" : "port.csv",
+                             rows));
+      QVERIFY(!read->graph());
+    }
+  }
+
   void modelListWorksBeforeChoosingOrSavingAModel() {
     QTemporaryDir home;
     HarnessController controller(home.path());
