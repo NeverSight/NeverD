@@ -94,6 +94,7 @@
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/LinkedGlobalPointer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
+#include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
 #include "neverd/loader/RelocationProvenance.h"
 #include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/loader/SymbolDecoration.h"
@@ -11549,11 +11550,73 @@ HighCWriter::indexedObjectAt(va_t Addr) const {
   }
   // C writes an initializer only up to the last nonzero byte: the bound
   // is on those bytes, however long the zeros after them.
-  if (Begin > Addr || End <= Addr ||
-      (End - Begin > limits::kMaxSingleGlobalEmbedLen &&
-       imageBytesEnd(Begin, End) - Begin > limits::kMaxSingleGlobalEmbedLen))
+  const auto Holds = [&](uint64_t Longest) {
+    return End - Begin <= Longest ||
+           imageBytesEnd(Begin, End) - Begin <= Longest;
+  };
+  if (Begin > Addr || End <= Addr)
+    return std::nullopt;
+  if (Holds(limits::kMaxSingleGlobalEmbedLen))
+    return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+  // A unit of selected functions defines no longer an object. A whole
+  // program's holds the section no symbol divides whole: an address kept
+  // into it reaches any of its bytes, and nothing else gives them storage.
+  // A slot holding a code address no function begins at ends the stretch,
+  // as a symbol would: C names no such address for its initializer.
+  if (!Opts.WholeProgram)
+    return std::nullopt;
+  const unsigned SlotBytes = pointerBytes(Opts.TheArch);
+  const std::vector<va_t> &Unnamed = unnamedCodeSlots();
+  const auto Next = llvm::upper_bound(Unnamed, Addr);
+  if (Next != Unnamed.begin()) {
+    const va_t Before = *std::prev(Next);
+    if (Addr - Before < SlotBytes)
+      return std::nullopt;
+    Begin = std::max(Begin, Before + SlotBytes);
+  }
+  if (Next != Unnamed.end() && *Next < End)
+    End = *Next;
+  if (!Holds(limits::kMaxWholeProgramStretchLen))
     return std::nullopt;
   return std::pair{Begin, static_cast<uint64_t>(End - Begin)};
+}
+
+const HighCImageFunctionSymbols &HighCWriter::imageFunctionSymbols() {
+  if (SharedFunctionSymbols)
+    return *SharedFunctionSymbols;
+  if (!OwnFunctionSymbols)
+    OwnFunctionSymbols = collectImageFunctionSymbols(*Opts.Image);
+  return *OwnFunctionSymbols;
+}
+
+void HighCWriter::readUnnamedCodeSlots() {
+  UnnamedCodeSlots.clear();
+  if (!Opts.Image || !Opts.WholeProgram)
+    return;
+  const unsigned SlotBytes = pointerBytes(Opts.TheArch);
+  const HighCImageFunctionSymbols &Symbols = imageFunctionSymbols();
+  const auto Begins = [&](va_t Entry) {
+    return DefinedFunctionsByAddress.count(Entry) || Symbols.count(Entry);
+  };
+  // The slots are in address order (CodePtrRelocSlots).
+  for (const va_t Slot : Opts.Image->CodePtrRelocSlots) {
+    const uint8_t *Bytes = Opts.Image->readVA(Slot, SlotBytes);
+    if (!Bytes)
+      continue;
+    va_t Target =
+        readPtr(Bytes, SlotBytes == 8, archLittleEndian(Opts.TheArch));
+    Target = nativePPC64DescriptorEntry(*Opts.Image, Target).value_or(Target);
+    // A Thumb function's address carries its mode in bit 0, and a compressed
+    // MIPS one its own tag (relocatedSlotTarget).
+    if (hasCompressedMIPSCode(Opts.Image->Mode)) {
+      if (const auto Entry = mips::serializedCodeTarget(*Opts.Image, Target);
+          Entry && Begins(*Entry))
+        continue;
+    } else if (Begins(Target) || Begins(Target & ~va_t{1})) {
+      continue;
+    }
+    UnnamedCodeSlots.push_back(Slot);
+  }
 }
 
 va_t HighCWriter::imageBytesEnd(va_t Begin, va_t End) const {

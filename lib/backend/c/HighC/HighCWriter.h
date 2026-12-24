@@ -2578,6 +2578,20 @@ public:
   /// table a compiler emits under an assembler-local label), cut at the data
   /// symbols around \p Addr, which begin objects even when unsized.
   std::optional<std::pair<va_t, uint64_t>> indexedObjectAt(va_t Addr) const;
+  /// The relocated slots holding a code address no function begins at, as
+  /// the labels a computed jump's table holds, in address order. C names no
+  /// such address, so no object a whole program's unit defines past
+  /// kMaxSingleGlobalEmbedLen holds such a slot: the stretch ends before it
+  /// and the next begins after it (indexedObjectAt). Read once the unit's
+  /// functions are known (prepareFunctionIdentifiers), for a whole program.
+  const std::vector<va_t> &unnamedCodeSlots() const { return UnnamedCodeSlots; }
+  void readUnnamedCodeSlots();
+  std::vector<va_t> UnnamedCodeSlots;
+  /// The relocated slots of such a stretch whose target the unit cannot
+  /// name, each with the symbol it is declared to hold instead of the
+  /// address the image was linked at: the unit links once something
+  /// defines the symbol, and says which slot needs it until then.
+  std::map<va_t, std::string> UnboundSlots;
   /// The end of the nonzero bytes the image holds in [\p Begin, \p End):
   /// past it every byte reads as zero.  \p Begin when it holds none.
   va_t imageBytesEnd(va_t Begin, va_t End) const;
@@ -2646,6 +2660,9 @@ public:
   const HighCImageNameIndex *SharedNameIndex;
   const RelocationProvenanceIndex *SharedRelocations;
   std::optional<HighCImageFunctionSymbols> OwnFunctionSymbols;
+  /// The image's function symbols by address: the emitter's, else the
+  /// writer's own, read at the first question.
+  const HighCImageFunctionSymbols &imageFunctionSymbols();
   /// Keep the source identity until declarations have allocated their final
   /// C identifiers. An earlier spelling can later belong to an image object.
   struct FunctionAddressTarget {

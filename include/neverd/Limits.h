@@ -701,6 +701,16 @@ constexpr size_t kMaxEmbeddedDataLen = 4096;
 /// therefore generous and only guards against an abnormally huge segment.
 constexpr size_t kMaxSingleGlobalEmbedLen = 1u << 20; // 1 MiB
 
+/// Maximum bytes of one stretch of image data that a whole program's C unit
+/// defines as a single object, where a unit of selected functions keeps to
+/// kMaxSingleGlobalEmbedLen.  The whole program's unit is the one that
+/// defines the image's data: an address the code keeps into a section no
+/// symbol divides reaches any of its bytes, and nothing else gives them
+/// storage (a stripped Rust program's read-only data runs to megabytes, and
+/// a quarter of its functions keep such an address).  The cap bounds one
+/// initializer, about six characters a byte.
+constexpr size_t kMaxWholeProgramStretchLen = 1u << 26; // 64 MiB
+
 /// Bytes of alignment padding one embedded run of read-only segments may
 /// cross between two of them.  No other segment may map the padding: one
 /// there (a `.data` between two constant pools) is another object, whose

@@ -530,6 +530,7 @@ void HighCWriter::prepareFunctionIdentifiers(
     FunctionIdentifiersBySourceName.try_emplace(SourceName, Identifier);
     FunctionIdentifiersBySourceName.try_emplace(RenderedName.str(), Identifier);
   }
+  readUnnamedCodeSlots();
 }
 
 void HighCWriter::prepareExternalFunctionIdentifiers(
@@ -4941,6 +4942,20 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
         continue;
       }
     }
+    // An address in a slot of labels (unnamedCodeSlots), which no stretch a
+    // whole program's unit defines holds, reaches a table whose entries C
+    // has no value for: the function that reads it there has no C form.
+    if (Opts.WholeProgram && Exposer &&
+        isExactAddressProvenance(E.ConstProvenance) &&
+        isImageDataAddress(E.ConstVal) && !indexedObjectAt(E.ConstVal)) {
+      const std::vector<va_t> &Unnamed = unnamedCodeSlots();
+      const auto Next = llvm::upper_bound(Unnamed, E.ConstVal);
+      if (Next != Unnamed.begin() &&
+          E.ConstVal - *std::prev(Next) < pointerBytes(Opts.TheArch)) {
+        UnbackedEscapes.try_emplace(Exposer, E.ConstVal);
+        continue;
+      }
+    }
     // A writable load segment can also hold executable text. An exact
     // function address already names its code symbol, even when its value
     // escapes. Keep explicit data uses and tables embedded in code separate.
@@ -5416,10 +5431,7 @@ void HighCWriter::noteFunctionAddress(va_t Addr,
       return;
     }
   // A function the image names; this output declares it.
-  if (!SharedFunctionSymbols && !OwnFunctionSymbols)
-    OwnFunctionSymbols = collectImageFunctionSymbols(*Opts.Image);
-  const HighCImageFunctionSymbols &Symbols =
-      SharedFunctionSymbols ? *SharedFunctionSymbols : *OwnFunctionSymbols;
+  const HighCImageFunctionSymbols &Symbols = imageFunctionSymbols();
   std::string Name;
   if (const auto Found = Symbols.find(Addr); Found != Symbols.end())
     Name = Found->second->Name;
@@ -5804,6 +5816,30 @@ void HighCWriter::writePointerBackings(const std::vector<va_t> &Deferred) {
     const ImageObject &Obj = ImageObjects.at(Addr);
     OS << "extern " << declarationToC(Obj.Type, Obj.Name) << ";\n";
   }
+  // A slot of a stretch only a whole program's unit defines, whose target
+  // the unit cannot name, holds a symbol nothing defines yet: the address
+  // the image was linked at is no address of the program C builds.
+  UnboundSlots.clear();
+  for (const ImageBacking &Backing : ImageBackings) {
+    if (Backing.Words.empty() ||
+        Backing.End - Backing.Base <= limits::kMaxSingleGlobalEmbedLen)
+      continue;
+    for (const va_t Slot : Backing.PointerSlots) {
+      if (relocatedSlotTarget(Slot))
+        continue;
+      const std::string Name = GlobalIdentifierAllocator.allocate(
+          "neverd_unbound_" + llvm::utohexstr(Slot), "neverd_unbound");
+      OS << "extern unsigned char " << Name << "[];";
+      if (Opts.EmitComments)
+        if (const uint8_t *Bytes = Opts.Image->readVA(Slot, PointerBytes))
+          OS << " /* neverd.unbound: 0x" << llvm::utohexstr(Slot) << " holds 0x"
+             << llvm::utohexstr(readPtr(Bytes, PointerBytes == 8,
+                                        archLittleEndian(Opts.TheArch)))
+             << " */";
+      OS << "\n";
+      UnboundSlots.emplace(Slot, Name);
+    }
+  }
   for (const va_t Addr : Deferred) {
     const ImageObject &Obj = ImageObjects.at(Addr);
     if (Opts.EmitComments)
@@ -5836,11 +5872,17 @@ void HighCWriter::writePointerBackings(const std::vector<va_t> &Deferred) {
         OS << (I ? ", " : " ");
       // The backing lists its slots in address order.
       if (std::binary_search(Backing.PointerSlots.begin(),
-                             Backing.PointerSlots.end(), Slot))
+                             Backing.PointerSlots.end(), Slot)) {
         if (auto Target = relocatedSlotTarget(Slot)) {
           OS << *Target;
           continue;
         }
+        if (const auto Unbound = UnboundSlots.find(Slot);
+            Unbound != UnboundSlots.end()) {
+          OS << "(uintptr_t)" << Unbound->second;
+          continue;
+        }
+      }
       // Bytes past the image's data, and outside the group, are zero.
       uint64_t Value = 0;
       for (unsigned Byte = 0; Byte < PointerBytes; ++Byte)
