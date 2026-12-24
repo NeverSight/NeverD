@@ -20179,7 +20179,22 @@ When the definition is selected too, object-name wrappers still access
 their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
 a prepared `va_list`. Neither the ellipsis nor a variadic callback proves
-such a dispatch. The register-save area does not add named parameters.
+such a dispatch. The register-save area does not add named parameters
+or bound the caller's anonymous stack tail. In particular, a seventh
+integer argument proved by the format survives co-selection of the
+amd64 logger.
+
+A guarded formatter can start and end its list around a returning
+consumer even if the logger itself never returns. For Linux
+`vscnprintf` with a positive size at most `INT_MAX`, a byte access at
+`buf[result - 1]` has a bounded range. The amd64 frame proof checks
+that range including `buf - 1`; `vsnprintf` does not give this bound.
+On i386 the variadic entry uses the stack even in a regparm kernel.
+The first stack argument to the regparm formatter is the value
+initialized by `va_start`, not an address in the reconstructed frame.
+Preserve the buffer as the base of a last-byte access after relocation,
+rather than naming an object that happened to precede the buffer.
+
 Direct image accesses and field updates on an independent allocation in
 a device factory need not alias the private save area. Continue to check
 the stored value for escape, and do not assume an unknown call returns a

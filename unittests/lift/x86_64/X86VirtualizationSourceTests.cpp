@@ -8306,6 +8306,108 @@ TEST(X86LinuxKernelSource, VaListImageStorageCannotReceiveTheSaveArea) {
   }
 }
 
+TEST(X86LinuxKernelSource, ScopedVaListEndsBeforeTheBoundedMessageIsTrimmed) {
+  // The consumer returns to the logger, but the logger itself never returns.
+  // vsnprintf reports the required length, not the number of bytes stored.
+  enum Case { Bounded, RequiredLength, OutsideImage, OtherResult };
+  for (auto K : {Bounded, RequiredLength, OutsideImage, OtherResult}) {
+    SCOPED_TRACE(K);
+    using llvm::support::endian::write32le;
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x48, 0x83, 0xec, 0x58,           // sub rsp, 88
+        0x48, 0x89, 0x74, 0x24, 0x28,     // save RSI ... R9
+        0x48, 0x89, 0x54, 0x24, 0x30,
+        0x48, 0x89, 0x4c, 0x24, 0x38,
+        0x4c, 0x89, 0x44, 0x24, 0x40,
+        0x4c, 0x89, 0x4c, 0x24, 0x48,
+        0x48, 0x85, 0xff, 0x74, 0,       // skip formatting for null fmt
+        0x48, 0x8d, 0x44, 0x24, 0x60,     // overflow_arg_area
+        0x48, 0x89, 0x44, 0x24, 8,
+        0x48, 0x8d, 0x44, 0x24, 0x20,     // reg_save_area
+        0x48, 0x89, 0x44, 0x24, 0x10,
+        0xc7, 4, 0x24, 8, 0, 0, 0,        // gp_offset
+        0x48, 0x89, 0xe1, 0x48, 0x89, 0xfa, // rcx = list; rdx = fmt
+        0xbe, uint8_t(K == OutsideImage ? 16 : 15), 0, 0, 0,
+        0xbf, 0, 0, 0, 0};               // edi = buf
+    write32le(Code.data() + Code.size() - 4, SiteData + 1);
+    const auto Call = Code.size();
+    Code.insert(Code.end(), {
+        0xe8, 0, 0, 0, 0,                 // call vscnprintf
+        0x48, 0x63, uint8_t(K == OtherResult ? 0xc3 : 0xc0), // movsxd rax, eax/ebx
+        0x48, 0x85, 0xc0, 0x74, 0,       // test len; jz stop
+        0xba, 0, 0, 0, 0,                 // edx = buf
+        0x80, 0x7c, 2, 0xff, 10, 0x75, 5, // cmp [rdx+rax-1], '\n'
+        0xc6, 0x44, 2, 0xff, 0,           // trim
+        0xf3, 0x90, 0xeb, 0xfc});         // stop: pause; jmp stop
+    // clang-format on
+    Code[33] = Code.size() - 4 - 34;
+    Code[Call + 12] = Code.size() - 4 - (Call + 13);
+    write32le(Code.data() + Call + 14, SiteData + 1);
+    write32le(Code.data() + Call + 1, Code.size() - (Call + 5));
+    const auto Size = Code.size();
+    Code.insert(Code.end(), {0x8b, 1, 3, 2, 3, 0xc6, 3, 7, 0xc3});
+    // A cold caller also needs the same proof before interprocedural
+    // no-return propagation. Losing its format hint turns the second
+    // pointer into an integer constant when the logger is selected.
+    const auto Parent = Code.size();
+    Code.insert(Code.end(), {0xeb, 0, 0xbf, 0, 0, 0, 0, 0xbe, 0, 0, 0, 0, 0xe8,
+                             0, 0, 0, 0, 0x0f, 0x0b});
+    write32le(Code.data() + Parent + 3, SiteTable);
+    write32le(Code.data() + Parent + 8, SiteTable + sizeof("value: %s"));
+    write32le(Code.data() + Parent + 13, 0u - (Parent + 17));
+    constexpr char Text[] = "value: %s\0detail";
+    auto I =
+        linkedSiteImage(Arch::X64, std::move(Code), ".rodata", sizeof(Text));
+    I.Symbols.front().Size = Size;
+    I.Symbols.front().Name = "panic";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol(K == RequiredLength ? "vsnprintf" : "vscnprintf", Entry + Size,
+                9, true)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("sample", Entry + Parent, 2, true).Origin = NameOrigin::Stated;
+    const auto Cold = Entry + Parent + 2;
+    I.addSymbol("sample.cold", Cold, 17, true).Origin = NameOrigin::Stated;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    Segment Data;
+    Data.VA = SiteData;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.resize(16);
+    Data.FileSz = Data.Size = Data.Data.size();
+    auto &Rodata = I.Segments.back();
+    Rodata.Flags = SegmentFlags::Readable;
+    Rodata.Data.resize(sizeof(Text));
+    Rodata.FileSz = Rodata.Size = Rodata.Data.size();
+    std::copy_n(Text, sizeof(Text), Rodata.Data.begin());
+    I.Segments.push_back(std::move(Data));
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.NativeIntegerVaList, K == Bounded) << C.str();
+      EXPECT_EQ(C.contains("__builtin_va_start("), K == Bounded);
+      EXPECT_EQ(C.contains("__builtin_va_end("), K == Bounded);
+    });
+    if (K != Bounded)
+      continue;
+    I.Entry = Cold;
+    ASSERT_TRUE(I.X86LinuxSites && I.X86LinuxSites->ColdParts.contains(Cold));
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          // HighC can consume the MedIR call table during projection.
+          if (!F.CallInfos.empty()) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            EXPECT_EQ(F.CallInfos.front().Args.size(), 2u);
+          }
+          const auto Tail = C.split("\"value: %s\"").second.split(';').first;
+          EXPECT_TRUE(Tail.contains("\"detail\"")) << C.str();
+          EXPECT_EQ(Tail.count(','), 1u) << C.str();
+        },
+        Entry);
+  }
+}
+
 void bugRecord(BinaryImage &I, unsigned Offset, va_t PC, bool Verbose,
                uint16_t Flags) {
   using namespace llvm::support::endian;
@@ -12057,6 +12159,85 @@ TEST(X86LinuxKernelSource, I386SelectedLoggerKeepsStackCursorAndWideTail) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386RegparmFormatterTakesThePushedListByValue) {
+  enum class Input { First, Second, Other, WrongFormat };
+  for (auto P :
+       {Input::First, Input::Second, Input::Other, Input::WrongFormat}) {
+    SCOPED_TRACE(static_cast<int>(P));
+    // The caller passes two cdecl words. The wrapper pushes &stack[2],
+    // then calls the regparm(3) formatter with buf, size, fmt, args.
+    const uint8_t Cursor = P == Input::Second ? 16 : 12;
+    const uint8_t Format = P == Input::WrongFormat ? 12 : 8;
+    std::vector<uint8_t> Bytes = {
+        0x68, 0,    0,      0,    0,    0x68,
+        0,    0,    0,      0, // push detail; push fmt
+        0xe8, 4,    0,      0,    0,    0x83,
+        0xc4, 8,    0xc3,                       // call; add esp,8; ret
+        0x55, 0x89, 0xe5,   0x8d, 0x45, Cursor, // lea eax,[ebp+cursor]
+        0xba, 16,   0,      0,    0,    0x50,
+        0x8b, 0x4d, Format, // size, list, format
+        0xb8, 0,    0,      0,    0,    0xe8,
+        23,   0,    0,      0,    0x5a, // buffer; call; pop
+        0x85, 0xc0, 0x74,   16,         // skip trim on empty
+        0x80, 0xb8, 0,      0,    0,    0,
+        10,   0x75, 7, // cmp [eax+buf-1],10; jne
+        0xc6, 0x80, 0,      0,    0,    0,
+        0,    0xc9, 0xc3, // clear; leave; ret
+        0x01, 0xd0, 0x01,   0xc8, 0x03, 0x44,
+        0x24, 4,    0xc3}; // four inputs
+    auto I = linkedSiteImage(Arch::X86, std::move(Bytes), ".rodata", 16);
+    auto *Code = I.Segments.front().Data.data();
+    llvm::support::endian::write32le(Code + 1, SiteTable + 3);
+    llvm::support::endian::write32le(Code + 6, SiteTable);
+    llvm::support::endian::write32le(Code + 35, SiteData);
+    llvm::support::endian::write32le(Code + 51, SiteData - 1);
+    llvm::support::endian::write32le(Code + 60, SiteData - 1);
+    I.Symbols.front().Size = 19;
+    I.addSymbol("_printk", Entry + 19, 48, true).Origin = NameOrigin::Stated;
+    I.addSymbol(P == Input::Other ? "other" : "vscnprintf", Entry + 67, 9, true)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("message", SiteData, 16, false).Origin = NameOrigin::Stated;
+    auto &Strings = I.Segments.back();
+    Strings.Flags = SegmentFlags::Readable;
+    Strings.Size = Strings.FileSz = 16;
+    Strings.Data.resize(16);
+    llvm::copy(llvm::StringRef("%s\0detail", 9), Strings.Data.begin());
+    // Separate objects: buf - 1 must not anchor the byte access at a
+    // different object after relocation.
+    Segment Message;
+    Message.VA = SiteData - 16;
+    Message.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Message.Size = Message.FileSz = 32;
+    Message.Data.resize(32);
+    I.Segments.push_back(std::move(Message));
+    I.addSymbol("previous_data", SiteData - 16, 16, false).Origin =
+        NameOrigin::Stated;
+    for (auto &S : I.Sections) {
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+      if (S.Name == ".data") {
+        S.VA = SiteData - 16;
+        S.Size = S.FileSz = 32;
+      }
+    }
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &, llvm::StringRef C) {
+          const bool Valid = P == Input::First;
+          EXPECT_EQ(C.contains("__builtin_va_start("), Valid) << C.str();
+          EXPECT_EQ(C.contains("__builtin_va_end("), Valid) << C.str();
+          if (!Valid)
+            return;
+          EXPECT_TRUE(C.contains("...")) << C.str();
+          EXPECT_TRUE(C.contains("detail")) << C.str();
+          EXPECT_FALSE(C.contains("previous_data")) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+        },
+        Entry + 19);
+  }
+}
+
 TEST(X86LinuxKernelSource, I386CallbackPrefixPrecedesPushedTail) {
   for (bool HasWord : {false, true}) {
     SCOPED_TRACE(HasWord);
@@ -12907,6 +13088,59 @@ TEST(X86LinuxKernelSource, VaListDefinitionKeepsTheCallersFormatAddress) {
         EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
       },
       Target);
+}
+
+TEST(X86LinuxKernelSource, SelectedVaListDoesNotBoundTheOverflowArgument) {
+  // Four unnamed register arguments and a fifth passed on the stack.
+  // RDX is reused after the push. The spill area in the selected logger
+  // accounts for the registers only, not the entire call signature.
+  // clang-format off
+  std::vector<uint8_t> Code{
+      0x52,                            // push rdx
+      0xbe, 0, 0, 0, 0,                 // mov esi, format
+      0xba, 1, 0, 0, 0,                 // mov edx, 1
+      0xb9, 2, 0, 0, 0,                 // mov ecx, 2
+      0x41, 0xb8, 3, 0, 0, 0,           // mov r8d, 3
+      0x41, 0xb9, 4, 0, 0, 0,           // mov r9d, 4
+      0xe8, 2, 0, 0, 0, 0x59, 0xc3};    // call; pop rcx; ret
+  // clang-format on
+  llvm::support::endian::write32le(Code.data() + 2, SiteTable);
+  const auto Target = Entry + Code.size();
+  const auto Logger = sequenceLogger(false);
+  Code.insert(Code.end(), Logger.begin(), Logger.end());
+  Code.insert(Code.end(), {0x8b, 2, 0x03, 6, 0x03, 7, 0xc3});
+  constexpr char Format[] = "%d %d %d %d %s";
+  auto I =
+      linkedSiteImage(Arch::X64, std::move(Code), ".rodata", sizeof(Format));
+  I.Symbols.front().Size = Target - Entry;
+  I.addSymbol("trace_seq_printf", Target, Logger.size(), true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("seq_vprintf", Target + Logger.size(), 7, true).Origin =
+      NameOrigin::Stated;
+  I.Segments.back().Flags = SegmentFlags::Readable;
+  for (auto &S : I.Sections)
+    if (S.Name == ".rodata")
+      S.Flags = SegmentFlags::Readable;
+  std::copy_n(Format, sizeof(Format), I.Segments.back().Data.begin());
+  readX86LinuxPatchSites(I);
+  for (bool Selected : {false, true}) {
+    SCOPED_TRACE(Selected);
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          if (!F.CallInfos.empty()) {
+            ASSERT_EQ(F.CallInfos.size(), 1u);
+            const auto &Call = F.CallInfos.front();
+            EXPECT_EQ(Call.VarArgFixedCount, 2);
+            ASSERT_EQ(Call.Args.size(), 7u) << C.str();
+          }
+          EXPECT_EQ(C.contains("__builtin_va_start("), Selected) << C.str();
+          EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
+          const auto Line = C.split(Format).second.split(';').first;
+          EXPECT_EQ(Line.count(','), 5u) << C.str();
+        },
+        Selected ? Target : InvalidVA);
+  }
 }
 
 TEST(X86LinuxKernelSource, NonliteralKernelFormatUsesOnlyAvailableWords) {
