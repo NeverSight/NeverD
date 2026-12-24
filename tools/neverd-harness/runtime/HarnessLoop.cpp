@@ -3078,6 +3078,9 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
         QJsonObject{{"fullHash", stateHash(full)},
                     {"fullEstimate", ContextUsage::estimate(full)},
                     {"trigger", Profile.compactionThreshold()},
+                    {"window", Profile.ContextTokens},
+                    {"reserved", Profile.OutputTokens},
+                    {"envelope", model_limits::kContextEnvelopeTokens},
                     {"reduced", reduced}};
   }
   if (!audit(event))

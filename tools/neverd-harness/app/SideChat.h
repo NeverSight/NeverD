@@ -87,6 +87,7 @@ signals:
   void runChanged();
   void operationError(const QString &error);
   void compacted(const QString &message);
+  void previewDue(const QString &run);
   void finished();
   void nextInputRequested();
   void artifactsChanged();

@@ -641,7 +641,7 @@ def queued_spacing(p, cap, mode):
         assert "[join-" not in exported and (expected in exported) == success
 
 
-def crossed(cli, model, service, cap, server, judge):
+def crossed(cli, model, service, cap, server, judge, *, tariff=None):
     # Use the same input on both arms, with the correction before the cut.
     n = 100 if cap == 128 else 300
     prompt = f"Print the integers 1 through {n} in order, separated by spaces, then the corrected park name. Nothing else."
@@ -731,6 +731,7 @@ def crossed(cli, model, service, cap, server, judge):
             source="mock" if server else "live",
             cap=cap,
             autoJudge=judge,
+            **(dict(billing=live.bill(c, tariff)) if tariff is not None else {}),
             delivery=outcome,
             checks=checks,
             passed=all(checks.values()),
@@ -791,7 +792,7 @@ def run(args, model, server=None, output=None):
             )
     else:
         live.check(model.get("reasoningEffort", "") in ("", "auto"))
-        models = [("morph", model)]
+        models = [(args.live, model)]
     version = hashlib.sha256(cli.read_bytes()).hexdigest()
     passed = True
     for service, profile in models:
@@ -814,4 +815,4 @@ def run(args, model, server=None, output=None):
 
 
 if __name__ == "__main__":
-    sys.exit(studies.main(run, __doc__, shards=SHARDS))
+    sys.exit(studies.main(run, __doc__, shards=SHARDS, native=True))

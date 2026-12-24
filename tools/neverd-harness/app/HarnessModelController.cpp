@@ -1000,6 +1000,9 @@ bool HarnessController::beginRequest(const SessionKey &session,
             emit runFinished(session.ProjectId, text,
                              error.isEmpty() ? storageError : error, cancelled,
                              reviewError);
+            if (session == activeSession() && interruption.isEmpty() &&
+                !cancelled && runtime->previewDue())
+              manageCompaction(false, runtime->runId(), "prepare");
             scheduleMemory();
             if (!cancelled && interruption.isEmpty())
               QTimer::singleShot(

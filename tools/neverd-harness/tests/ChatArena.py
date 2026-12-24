@@ -276,7 +276,8 @@ def qualify(plan, samples, tariffs=None):
             rates = tariffs["usdPerMillion"].get(row["product"], {}).get(row["track"])
             row["posts"] = [p.copy() for p in row["posts"]]
             for post in row["posts"]:
-                if rates and post.get("receipt") and all(k in post for k in ("input", "output", "cached")):
+                if (rates and post.get("receipt") and not post.get("cacheWrite")
+                        and all(k in post for k in ("input", "output", "cached"))):
                     hits = post["cached"]
                     post["cost"] = (rates[0]*hits + rates[1]*(post["input"]-hits) + rates[2]*post["output"]) / 1_000_000
             score.validate(row)
@@ -453,12 +454,12 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
     ), matched
 
 
-def profile(cli, model, *, defaults=False):
+def profile(cli, model, *, defaults=False, service="morph"):
     pin = dict(
         version=hashlib.sha256(cli.read_bytes()).hexdigest(),
         matched=dict(
             model=model["model"],
-            route=live.route(model, "morph"),
+            route=live.route(model, service),
             context=live.WINDOW,
             output=1024,
             timeoutSeconds=live.TIMEOUT,
@@ -476,25 +477,25 @@ def profile(cli, model, *, defaults=False):
     return pin
 
 
-def fixture(task):
+def fixture(task, protocol="responses"):
     target = task["expected"]
     reply = live.replay.protocol_reply
     if not task["intervention"]:
-        return [reply("responses", target)]
+        return [reply(protocol, target)]
     cut = target.index("。" if task["language"] == "zh" else ".") + 1
-    limited = reply("responses", target[:cut], limited=True)
-    resume = reply("responses", target[cut:])
+    limited = reply(protocol, target[:cut], limited=True)
+    resume = reply(protocol, target[cut:])
     if task["intervention"][0] == "empty":
-        return [reply("responses", ""), (503, "1"), limited, resume]
+        return [reply(protocol, ""), (503, "1"), limited, resume]
     return [limited, (429, "1"), resume]
 
 
 def smoke(c, task, server):
     if server:
-        server.plan = fixture(task)
+        server.plan = fixture(task, c.protocol)
         server.times, server.requests = [], []
     message, elapsed, first, events = live.ask(c, task["publicPrompt"])
-    attempts = live.posts(events, c.model, None, "responses")
+    attempts = live.posts(events, c.model, None, c.protocol)
     if server:
         live.check(len(attempts) == len(server.requests) == len(server.plan))
     status = message["status"]
@@ -525,11 +526,11 @@ def recording_complete(plan, report):
     )
 
 
-def record(plan, cli, model, server=None):
+def record(plan, cli, model, server=None, *, service="morph"):
     declared = plan["products"]["neverd"]
     tracks = recording_tracks(plan)
     live.check(bool(tracks))
-    pin = profile(cli, model, defaults="defaults" in tracks)
+    pin = profile(cli, model, defaults="defaults" in tracks, service=service)
     live.check(all(pin[k] == declared[k] for k in ("version", *tracks)))
     by_case = {t["case"]: t for t in plan["tasks"]}
     for row in roster(plan):
@@ -550,7 +551,7 @@ def record(plan, cli, model, server=None):
             with live.project(
                 cli,
                 model,
-                "morph",
+                service,
                 row["output"],
                 server,
                 window=row["context"],
@@ -659,7 +660,7 @@ def main():
     action.add_argument("--freeze", type=Path, metavar="PINS")
     action.add_argument("--roster", action="store_true")
     action.add_argument("--input", type=Path, nargs="+", metavar="SAMPLES")
-    action.add_argument("--live", choices=["morph"])
+    action.add_argument("--live", choices=["morph", "deepseek"])
     parser.add_argument(
         "--suite", choices=(SUITE, *holdout.PANELS), default=SUITE, help="task set for --freeze"
     )
@@ -723,7 +724,7 @@ def main():
         model = json.loads((Path.home() / ".nd_harness/config.json").read_bytes())["model"]
         rows = []
         with args.samples.open("x", encoding="utf-8") as out:
-            for row in record(plan, args.cli.resolve(), model):
+            for row in record(plan, args.cli.resolve(), model, service=args.live):
                 rows.append(row)
                 print(json.dumps(row), file=out, flush=True)
                 print(row["case"], row["repeat"], row["status"], flush=True)

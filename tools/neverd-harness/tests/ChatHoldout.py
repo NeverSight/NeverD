@@ -524,7 +524,7 @@ def exact(task, sample):
     return correct
 
 
-def fixture(task, server, arrival, release):
+def fixture(task, server, arrival, release, protocol="responses"):
     class Replies(list):
         def __getitem__(self, index):
             if index == 0 and task["intervention"] == ["cancel"]:
@@ -533,7 +533,7 @@ def fixture(task, server, arrival, release):
             return super().__getitem__(index)
 
     def reply(text, limited=False):
-        return live.replay.protocol_reply("responses", text, limited=limited)
+        return live.replay.protocol_reply(protocol, text, limited=limited)
 
     replies = Replies()
     for step, answer in zip(task["script"], task["answers"]):
@@ -556,7 +556,7 @@ def digest(value):
 
 
 def public(items):
-    """Project Responses items without item IDs or model reasoning."""
+    """Project public protocol items without item IDs or model reasoning."""
     result = []
     for role, text in live.replay.public_turns(items):
         # One ordered user record replaces any number of old prompts.
@@ -628,6 +628,11 @@ def retained_history(state, sources):
     return result, valid
 
 
+def wire_items(event):
+    body = event["request"]
+    return body["input"] if "input" in body else body["messages"]
+
+
 def summary_checks(log, history, state, sources):
     # Manual checkpoints in this corpus summarize the prefix only. Join
     # actual JSONL segments in UTF-16 offset order before comparing roles.
@@ -643,7 +648,7 @@ def summary_checks(log, history, state, sources):
     cursor = 0
     valid = len(requests) == len(responses) and bool(requests)
     for i, e in enumerate(requests):
-        text = e["request"]["input"][-1]["content"]
+        text = live.replay.public_turns(wire_items(e))[-1][1]
         _, marker, chunk = text.partition(
             "Next ordered transcript segment (may continue a JSONL record):\n"
         )
@@ -707,7 +712,7 @@ def answer_checks(events, expected):
             prefix = public(event["output"])
         if event["kind"] != "model_request":
             continue
-        sent = public(event["request"]["input"])
+        sent = public(wire_items(event))
         if event.get("phase") == "continue_text":
             # A partial turn is not committed history. The last user item
             # locates the seam; it must not replace the original question.
@@ -776,7 +781,7 @@ CORRECTIONS = {
 def play(c, task, server, *, attempts=None):
     arrival, release = threading.Event(), threading.Event()
     if server:
-        fixture(task, server, arrival, release)
+        fixture(task, server, arrival, release, c.protocol)
     else:
         live.check(not task["intervention"])
     start = time.monotonic()
@@ -803,7 +808,7 @@ def play(c, task, server, *, attempts=None):
             c.idle()
             observed = c.usage.get("compactions") == count + 1
             log = [e for e in c.events() if e.get("runId") not in previous]
-            attempts.extend(live.posts(log, c.model, None, "responses"))
+            attempts.extend(live.posts(log, c.model, None, c.protocol))
             if observed:
                 state = json.loads(next(c.book.rglob("context.json")).read_bytes())
                 history, checks = summary_checks(log, history, state, sources)
@@ -828,14 +833,14 @@ def play(c, task, server, *, attempts=None):
                     try:
                         pending = [e for e in c.events() if e.get("runId") not in sources]
                         attempts.extend(live.judge_posts(pending))
-                        attempts.extend(live.posts(pending, c.model, None, "responses"))
+                        attempts.extend(live.posts(pending, c.model, None, c.protocol))
                     except (OSError, ValueError, KeyError, TypeError):
                         # A torn final audit line cannot invalidate earlier receipts.
                         pass
                 raise
             if first is None and latency is not None:
                 first = offset + latency
-        posts = live.posts(events, c.model, None, "responses")
+        posts = live.posts(events, c.model, None, c.protocol)
         attempts.extend(live.judge_posts(events))
         attempts.extend(posts)
         if action == "cut":

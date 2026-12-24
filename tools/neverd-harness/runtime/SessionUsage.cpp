@@ -22,7 +22,9 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QMap>
+#include <QTimeZone>
 #include <cmath>
+#include <iterator>
 #include <limits>
 
 namespace neverd::harness {
@@ -47,6 +49,81 @@ QJsonObject route(ModelProfile profile) {
           {"route", profile.identity()}};
 }
 
+// Intervals are half-open in UTC. Look up the price at POST, not settlement
+// or report time. A gap in a schedule is an unknown price, never a default.
+struct Quote {
+  QString Revision;
+  QDateTime Until;
+  double Hit = 0, Miss = 0, Output = 0, Write = -1;
+};
+using Schedule = QHash<QString, QMap<QDateTime, Quote>>;
+
+bool readTariff(const QVariantMap &tariff, const QString &active,
+                Schedule &schedule) {
+  if (tariff.isEmpty())
+    return true;
+  const bool dated = tariff.contains("version") || tariff.contains("rates");
+  const auto rates =
+      dated ? tariff.value("rates").toList() : QVariantList{tariff};
+  if (dated && (QJsonValue::fromVariant(tariff.value("version")) != 2 ||
+                rates.isEmpty()))
+    return false;
+  for (const auto &entry : rates) {
+    const auto fields = entry.toMap();
+    const auto key = fields.value("route").toString();
+    if (key.isEmpty() || (!dated && key != active))
+      return false;
+    const auto price = [&](const char *name, double &value) {
+      bool ok = false;
+      value = fields.value(name).toString().toDouble(&ok);
+      return ok && value >= 0 && std::isfinite(value);
+    };
+    Quote quote;
+    if (!price("hit", quote.Hit) || !price("miss", quote.Miss) ||
+        !price("output", quote.Output))
+      return false;
+    QDateTime from;
+    if (dated) {
+      const auto utc = [&](const char *name) {
+        const auto text = fields.value(name).toString();
+        return text.endsWith('Z')
+                   ? QDateTime::fromString(text, Qt::ISODateWithMs)
+                   : QDateTime{};
+      };
+      from = utc("from");
+      quote.Until = utc("until");
+      quote.Revision = fields.value("revision").toString().trimmed();
+      if (quote.Revision.isEmpty() || !quote.Until.isValid() ||
+          quote.Until <= from ||
+          (fields.contains("cacheWrite") && !price("cacheWrite", quote.Write)))
+        return false;
+    } else {
+      const auto date =
+          QDate::fromString(fields.value("from").toString(), Qt::ISODate);
+      from = date.startOfDay(QTimeZone::UTC);
+    }
+    auto &times = schedule[key];
+    const auto next = times.lowerBound(from);
+    if (!from.isValid() || (next != times.end() && next.key() < quote.Until) ||
+        (next != times.begin() && std::prev(next)->Until > from))
+      return false;
+    times.insert(from, quote);
+  }
+  return true;
+}
+
+const Quote *priceAt(const Schedule &schedule, const QJsonObject &post) {
+  const auto route = schedule.constFind(post["route"].toString());
+  if (route == schedule.cend())
+    return nullptr;
+  const auto stamp =
+      QDateTime::fromString(post["utc"].toString(), Qt::ISODateWithMs);
+  auto at = route->upperBound(stamp);
+  if (at == route->cbegin())
+    return nullptr;
+  --at;
+  return at->Until.isValid() && stamp >= at->Until ? nullptr : &at.value();
+}
 } // namespace
 
 QJsonObject SessionUsage::saved(const QString &directory) {
@@ -168,7 +245,8 @@ void SessionUsage::track(ModelClient &client, const QString &run,
               protocol == ModelProtocol::Messages
                   ? turn.Usage["cache_creation_input_tokens"].toInteger()
                   : 0;
-          if (writes)
+          if (protocol == ModelProtocol::Messages &&
+              turn.Usage.contains("cache_creation_input_tokens"))
             row["cacheWrite"] = writes;
           if (measured.CacheReported) {
             row["hit"] = measured.Cached;
@@ -203,20 +281,9 @@ QVariantMap SessionUsage::report(const QString &directory,
   if (directory.isEmpty() || totals.contains("unavailable"))
     return invalid;
   const auto active = route(profile);
-  QDate start;
-  double hit = 0, miss = 0, output = 0;
-  if (!tariff.isEmpty()) {
-    const auto price = [&](const char *key, double &value) {
-      bool ok = false;
-      value = tariff.value(key).toString().toDouble(&ok);
-      return ok && value >= 0 && std::isfinite(value);
-    };
-    start = QDate::fromString(tariff.value("from").toString(), Qt::ISODate);
-    if (!start.isValid() ||
-        tariff.value("route").toString() != active["route"].toString() ||
-        !price("hit", hit) || !price("miss", miss) || !price("output", output))
-      return {{"invalidTariff", true}};
-  }
+  Schedule schedule;
+  if (!readTariff(tariff, active["route"].toString(), schedule))
+    return {{"invalidTariff", true}};
 
   const auto requests = totals["requests"].toInteger();
   QMap<qint64, QJsonObject> rows;
@@ -291,23 +358,30 @@ QVariantMap SessionUsage::report(const QString &directory,
     const auto index = byRun.value(run);
     auto turn = turns.at(index).toMap();
     turn["requests"] = turn.value("requests").toInt() + 1;
-    const bool priced =
-        start.isValid() && row["route"] == active["route"] &&
-        QDateTime::fromString(row["utc"].toString(), Qt::ISODateWithMs)
-                .date() >= start &&
-        row.contains("input");
+    const auto *rate = priceAt(schedule, row);
+    const bool priced = rate && row.contains("input");
+    const auto writes = row["cacheWrite"].toInteger();
     const bool known =
-        priced && row["complete"].toBool() && !row.contains("cacheWrite") &&
-        (row.contains("hit") || row["input"] == 0 || hit == miss);
+        priced && row["complete"].toBool() &&
+        (row["protocol"] != "messages" || row.contains("cacheWrite")) &&
+        (!writes || rate->Write >= 0) &&
+        (row.contains("hit") || row["input"] == writes ||
+         rate->Hit == rate->Miss);
     double amount = 0;
     if (priced) {
-      const auto in =
-          row.contains("hit")
-              ? hit * row["hit"].toInteger() + miss * row["miss"].toInteger()
-              : std::min(hit, miss) *
-                    (row["input"].toInteger() - row["cacheWrite"].toInteger());
-      amount = (in + output * row["output"].toInteger()) / 1000000;
+      const auto in = row.contains("hit")
+                          ? rate->Hit * row["hit"].toInteger() +
+                                rate->Miss * row["miss"].toInteger()
+                          : std::min(rate->Hit, rate->Miss) *
+                                (row["input"].toInteger() - writes);
+      // Output already includes reasoning. Sum every POST, including
+      // abandoned previews, retries and attempts that never delivered.
+      amount = (in + rate->Output * row["output"].toInteger() +
+                std::max(0.0, rate->Write) * writes) /
+               1000000;
       item["lowerUSD"] = amount;
+      if (!rate->Revision.isEmpty())
+        item["priceRevision"] = rate->Revision;
     }
     item["unknown"] = !known;
     posts.append(item);
@@ -330,6 +404,7 @@ QVariantMap SessionUsage::report(const QString &directory,
     }
     turns[index] = turn;
   }
+  session["priced"] = requests - session["unknown"].toLongLong();
   return {{"version", 1},
           {"active", active.toVariantMap()},
           {"tariffUSDPerMillion", tariff},

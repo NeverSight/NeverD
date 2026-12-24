@@ -321,6 +321,12 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPolicy.py"
             "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 600)
+  foreach(suite BudgetTests Release)
+    add_test(NAME NeverDHarness.Chat${suite}
+      COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/Chat${suite}.py"
+              "$<TARGET_FILE:neverd-harness>" --self-test)
+    set_tests_properties(NeverDHarness.Chat${suite} PROPERTIES LABELS "NeverDHarness" TIMEOUT 180)
+  endforeach()
   add_test(NAME NeverDHarness.ChatQuality
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatLive.py"
             "$<TARGET_FILE:neverd-harness>" --self-test)

@@ -197,6 +197,12 @@ def measure(rows):
     cache_known = all(p.get("receipt", True) and "cached" in p and "input" in p for p in posts)
     inputs = sum(p["input"] for p in posts) if cache_known and not timeouts else 0
     unused = [p for p in posts if p.get("kind") == "unused-summary"]
+    previews = [p for p in posts if p.get("kind") in (
+        "prepared-summary", "failed-summary", "unused-summary"
+    )]
+    discarded = [p for p in previews if p["kind"] != "prepared-summary"]
+    discarded_cost = None if timeouts else cost_sum(discarded)
+    priced = [p for p in posts if p.get("receipt") is True and p.get("cost") is not None]
     waste = None if timeouts else cost_sum(unused)
     duplicates = sum(len(r["posts"]) - len({p["fingerprint"] for p in r["posts"]}) for r in rows)
     return dict(
@@ -224,6 +230,11 @@ def measure(rows):
         wastedPosts=len(wasted),
         knownWastedTokens=tokens,
         wastedTokens=tokens if not timeouts and len(known) == len(wasted) else None,
+        previewHit=rate([p["kind"] == "prepared-summary" for p in previews]),
+        discardedSummaryPosts=len(discarded),
+        discardedSummaryCost=str(discarded_cost) if discarded_cost is not None else None,
+        pricedPostCoverage=len(priced) / len(posts) if posts and not timeouts else None,
+        missingPrices=sum(p.get("receipt") is True and p.get("cost") is None for p in posts),
         unusedSummaryPosts=len(unused),
         unusedSummaryTokens=sum(p["input"] + p["output"] for p in unused)
         if not timeouts and all("input" in p and "output" in p for p in unused)
