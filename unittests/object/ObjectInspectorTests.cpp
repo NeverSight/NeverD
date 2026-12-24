@@ -45,6 +45,51 @@ protected:
   }
   void TearDown() override { EXPECT_FALSE(sys::fs::remove_directories(Temp)); }
   std::string path(StringRef Name) { return (Twine(Temp) + "/" + Name).str(); }
+  /// A tool beside the Clang the build names, or beside the file that name
+  /// links to, or on the path; empty when there is none.
+  static std::string tool(StringRef Name) {
+    std::string Clang;
+#ifdef NEVERD_TEST_CLANG
+    Clang = NEVERD_TEST_CLANG;
+#endif
+    if (Clang.empty())
+      return {};
+    SmallString<128> Real;
+    for (StringRef Clangs :
+         {StringRef(Clang),
+          sys::fs::real_path(Clang, Real) ? StringRef() : StringRef(Real)}) {
+      if (Clangs.empty())
+        continue;
+      SmallString<128> P(sys::path::parent_path(Clangs));
+      sys::path::append(P, Name);
+      if (sys::fs::can_execute(P))
+        return std::string(P);
+    }
+    if (auto Found = sys::findProgramByName(Name))
+      return *Found;
+    return {};
+  }
+  /// Compiles resource script \p Script with llvm-rc and links it alone into
+  /// x64 DLL \p DLL.
+  ::testing::AssertionResult resourceDLL(StringRef Script, StringRef DLL) {
+    const std::string RC = tool("llvm-rc"), Linker = tool("lld-link");
+    const auto Run = [](const std::string &Program,
+                        ArrayRef<std::string> Args) {
+      SmallVector<StringRef, 8> Argv{Program};
+      for (const std::string &A : Args)
+        Argv.push_back(A);
+      return sys::ExecuteAndWait(Program, Argv, std::nullopt, {}, 60) == 0;
+    };
+    const std::string Res = path(DLL) + ".res";
+    if (!Run(RC, {"-no-preprocess", "-fo", Res, path(Script)}))
+      return ::testing::AssertionFailure()
+             << "llvm-rc failed on " << Script.str();
+    if (!Run(Linker,
+             {"-dll", "-noentry", "-machine:x64", "-out:" + path(DLL), Res}))
+      return ::testing::AssertionFailure()
+             << "lld-link failed on " << DLL.str();
+    return ::testing::AssertionSuccess();
+  }
   void write(StringRef Name, StringRef Bytes) {
     std::error_code EC;
     raw_fd_ostream File(path(Name), EC);
@@ -102,32 +147,7 @@ TEST_F(ObjectInspector, CertificateAndRvaHaveDifferentAddressSpaces) {
 // the resource tree, and the text of its version information, string
 // tables, message table and manifest.
 TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
-  std::string Clang;
-#ifdef NEVERD_TEST_CLANG
-  Clang = NEVERD_TEST_CLANG;
-#endif
-  if (Clang.empty())
-    GTEST_SKIP() << "the test toolchain is unavailable";
-  // A tool beside the Clang the build names, or beside the file that name
-  // links to, or on the path.
-  const auto Tool = [&](StringRef Name) -> std::string {
-    SmallString<128> Real;
-    for (StringRef Clangs :
-         {StringRef(Clang),
-          sys::fs::real_path(Clang, Real) ? StringRef() : StringRef(Real)}) {
-      if (Clangs.empty())
-        continue;
-      SmallString<128> P(sys::path::parent_path(Clangs));
-      sys::path::append(P, Name);
-      if (sys::fs::can_execute(P))
-        return std::string(P);
-    }
-    if (auto Found = sys::findProgramByName(Name))
-      return *Found;
-    return {};
-  };
-  const std::string RC = Tool("llvm-rc"), Linker = Tool("lld-link");
-  if (RC.empty() || Linker.empty())
+  if (tool("llvm-rc").empty() || tool("lld-link").empty())
     GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
   write("probe.rc", "1 VERSIONINFO\n"
                     "FILEVERSION 1,2,3,4\n"
@@ -201,16 +221,7 @@ TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
   Messages += "Two";
   Messages.push_back('\0');
   write("messages.bin", Messages);
-  const auto Run = [&](const std::string &Program, ArrayRef<std::string> Args) {
-    SmallVector<StringRef, 8> Argv{Program};
-    for (const std::string &A : Args)
-      Argv.push_back(A);
-    return sys::ExecuteAndWait(Program, Argv, std::nullopt, {}, 60) == 0;
-  };
-  ASSERT_TRUE(
-      Run(RC, {"-no-preprocess", "-fo", path("probe.res"), path("probe.rc")}));
-  ASSERT_TRUE(Run(Linker, {"-dll", "-noentry", "-machine:x64",
-                           "-out:" + path("probe.dll"), path("probe.res")}));
+  ASSERT_TRUE(resourceDLL("probe.rc", "probe.dll"));
 
   const auto Names = [&](StringRef Table) {
     std::vector<std::pair<std::string, std::string>> Out;
@@ -268,6 +279,143 @@ TEST_F(ObjectInspector, APEsResourcesGiveTheirText) {
             (std::vector<Row>{{"Ctrl+VK 0x4f", "100"}, {"'x'", "101"}}));
 }
 
+TEST_F(ObjectInspector, APEsDialogsAndMenusReadInEitherForm) {
+  if (tool("llvm-rc").empty() || tool("lld-link").empty())
+    GTEST_SKIP() << "llvm-rc or lld-link is unavailable";
+  // A DLGTEMPLATE dialog with a control of a class named by text, one whose
+  // text is an ordinal, and a MENUEX menu with a separator and a submenu in
+  // a submenu; then a dialog, a menu and an accelerator table that end too
+  // soon.
+  write("forms.rc", "200 DIALOG 10, 20, 150, 80\n"
+                    "STYLE 0x80C80040\n"
+                    "CAPTION \"Old dialog\"\n"
+                    "FONT 9, \"Tahoma\"\n"
+                    "BEGIN\n"
+                    "  CONTROL \"\", 300, \"SysListView32\", 0x50010001, "
+                    "5, 5, 100, 40\n"
+                    "  ICON 7, 301, 110, 5, 20, 20\n"
+                    "  LTEXT \"Name:\", 302, 5, 50, 30, 8\n"
+                    "END\n"
+                    "2 MENUEX\n"
+                    "BEGIN\n"
+                    "  POPUP \"&Edit\", 40, 0, 0\n"
+                    "  BEGIN\n"
+                    "    MENUITEM \"&Copy\", 41\n"
+                    "    MENUITEM \"\", 0, 0x800\n"
+                    "    POPUP \"&More\", 42\n"
+                    "    BEGIN\n"
+                    "      MENUITEM \"&Paste\", 43\n"
+                    "    END\n"
+                    "  END\n"
+                    "END\n"
+                    "201 5 \"dialog.bin\"\n"
+                    "202 5 \"classic.bin\"\n"
+                    "203 5 \"extended.bin\"\n"
+                    "3 4 \"menu.bin\"\n"
+                    "4 9 \"keys.bin\"\n");
+  // A DLGTEMPLATE header that counts one control and holds none; a MENUEX
+  // header whose item stops in its text; an entry with no end flag.
+  write("dialog.bin", StringRef("\0\0\0\0\0\0\0\0\1\0\0\0\0\0"
+                                "\x10\0\x10\0\0\0\0\0\0\0",
+                                24));
+  write("menu.bin", StringRef("\1\0\4\0\0\0\0\0\0\0\0\0\0\0\0\0\x07\0\0\0\x80\0"
+                              "A\0",
+                              24));
+  write("keys.bin", StringRef("\1\0\x41\0\x64\0\0\0", 8));
+  // Two dialogs of two controls, the first with four bytes of creation data:
+  // a DLGTEMPLATE's size word counts itself, a DLGTEMPLATEEX's does not.
+  struct Bytes {
+    std::string S;
+    Bytes &w(uint16_t V) {
+      S.push_back(char(V));
+      S.push_back(char(V >> 8));
+      return *this;
+    }
+    Bytes &d(uint32_t V) { return w(uint16_t(V)).w(uint16_t(V >> 16)); }
+    Bytes &text(StringRef T) {
+      for (char C : T)
+        w(uint8_t(C));
+      return w(0);
+    }
+    Bytes &align() {
+      while (S.size() % 4)
+        S.push_back('\0');
+      return *this;
+    }
+  };
+  Bytes Classic;
+  Classic.d(0).d(0).w(2).w(0).w(0).w(0x20).w(0x20).w(0).w(0).text("T");
+  Classic.align().d(0x50000000).d(0).w(1).w(2).w(3).w(4).w(0x10);
+  Classic.w(0xFFFF).w(0x80).text("A").w(6).d(0xDEADBEEF);
+  Classic.align().d(0x50000000).d(0).w(5).w(6).w(7).w(8).w(0x11);
+  Classic.w(0xFFFF).w(0x82).text("B").w(0);
+  write("classic.bin", Classic.S);
+  Bytes Extended;
+  Extended.w(1).w(0xFFFF).d(0).d(0).d(0).w(2).w(0).w(0).w(0x20).w(0x20);
+  Extended.w(0).w(0).text("T");
+  Extended.align().d(0).d(0).d(0x50000000).w(1).w(2).w(3).w(4).d(0x10);
+  Extended.w(0xFFFF).w(0x80).text("A").w(4).d(0xDEADBEEF);
+  Extended.align().d(0).d(0).d(0x50000000).w(5).w(6).w(7).w(8).d(0x11);
+  Extended.w(0xFFFF).w(0x82).text("B").w(0);
+  write("extended.bin", Extended.S);
+  ASSERT_TRUE(resourceDLL("forms.rc", "forms.dll"));
+  using Row = std::pair<std::string, std::string>;
+  const auto Rows = [&](StringRef Table, std::vector<std::string> *Codes,
+                        std::vector<std::string> *Descriptions = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query("forms.dll", json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Table.str();
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str()});
+        if (Descriptions)
+          Descriptions->push_back(
+              O->getString("description").value_or("").str());
+      }
+    if (const auto *Found = Report.getArray("diagnostics"))
+      for (const auto &D : *Found)
+        Codes->push_back(D.getAsObject()->getString("code").value_or("").str());
+    return Out;
+  };
+  std::vector<std::string> Codes, Descriptions;
+  EXPECT_EQ(Rows("dialogs", &Codes, &Descriptions),
+            (std::vector<Row>{{"200", "Old dialog"},
+                              {"200/300", ""},
+                              {"200/301", "#7"},
+                              {"200/302", "Name:"},
+                              {"202", "T"},
+                              {"202/16", "A"},
+                              {"202/17", "B"},
+                              {"203", "T"},
+                              {"203/16", "A"},
+                              {"203/17", "B"}}));
+  EXPECT_EQ(Descriptions,
+            (std::vector<std::string>{
+                "Dialog 200, 150 by 80 units, 3 controls, font Tahoma",
+                "SysListView32 control of dialog 200 at 5,5",
+                "Static control of dialog 200 at 110,5",
+                "Static control of dialog 200 at 5,50",
+                "Dialog 202, 32 by 32 units, 2 controls",
+                "Button control of dialog 202 at 1,2",
+                "Static control of dialog 202 at 5,6",
+                "Dialog 203, 32 by 32 units, 2 controls",
+                "Button control of dialog 203 at 1,2",
+                "Static control of dialog 203 at 5,6"}));
+  EXPECT_EQ(Codes, (std::vector<std::string>{"pe.dialog_invalid"}));
+  Codes.clear();
+  EXPECT_EQ(Rows("menus", &Codes),
+            (std::vector<Row>{{"&Edit", "40"},
+                              {"&Edit > &Copy", "41"},
+                              {"&Edit > (separator)", ""},
+                              {"&Edit > &More", "42"},
+                              {"&Edit > &More > &Paste", "43"}}));
+  EXPECT_EQ(Codes, (std::vector<std::string>{"pe.menu_invalid"}));
+  Codes.clear();
+  EXPECT_TRUE(Rows("accelerators", &Codes).empty());
+  EXPECT_EQ(Codes, (std::vector<std::string>{"pe.accelerators_invalid"}));
+}
 TEST_F(ObjectInspector, SectionlessElfShowsZeroFillWithoutFileBytes) {
   write("program", test::elfWithoutSections());
   const auto Sections = query("program", json::Object{{"table", "sections"}});

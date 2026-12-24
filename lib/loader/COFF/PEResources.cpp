@@ -576,14 +576,22 @@ llvm::Expected<Dialog> decodeDialog(llvm::ArrayRef<uint8_t> Bytes,
     if (!Text)
       return Text.takeError();
     C.Text = nameText(*Text);
-    // The control's creation data.
+    // The control's creation data. DLGITEMTEMPLATE's size word, when not
+    // zero, counts the data with itself; DLGITEMTEMPLATEEX's extraCount
+    // counts the bytes after it.
     if (!F.fits(At, 2))
       return malformed("a dialog's control runs past its data");
     const uint16_t Extra = F.u16(At);
-    At += 2;
-    if (!F.fits(At, Extra))
+    size_t Skip = 2 + size_t(Extra);
+    if (!D.Extended && Extra) {
+      if (Extra < 2)
+        return malformed("a dialog control's creation data is shorter than "
+                         "its size");
+      Skip = Extra;
+    }
+    if (!F.fits(At, Skip))
       return malformed("a dialog control's data runs past its data");
-    At += Extra;
+    At += Skip;
     D.Controls.push_back(std::move(C));
   }
   return D;
