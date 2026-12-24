@@ -4774,6 +4774,22 @@ reports the same without changing the session. The import is saved with the
 image's names and annotations, or, when the options ask, held for the session
 alone.
 
+The text other tools write about a program is read as records of names,
+comments and functions (`interop::read`, `lib/debug/InteropNames.cpp`): an
+IDC script as IDA dumps a database (its `set_name`, `set_cmt`, `add_func`,
+`set_func_flags` FUNC_NORET and `apply_type` calls, and their older names),
+a symbol list as nm writes it (its code symbols also function starts), a
+CSV table of addresses and names (its header's columns, else address, name
+and comment) and Ghidra's XML export of a program (its symbols but those
+Ghidra made up, its functions with their ranges and signatures, and its
+comments). `neverd_interop_import_json` gives them to a session's image:
+names and comments as the database import gives them (`ImportedNames.h`, which
+both share), and each function start where the image maps code as a
+function, with its declaration or noreturn stated, a statement that does
+not read refused with the reason. No such text names the build it
+describes, so a file most of whose addresses lie where the image maps
+nothing is refused as another build's or a rebased one's.
+
 ## Local types boundary
 
 `lib/types` (NeverDTypes) owns a program's named types as a reader sees and

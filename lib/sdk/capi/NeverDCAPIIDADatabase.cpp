@@ -8,6 +8,7 @@
 /// comments it gives the input it describes.
 //===----------------------------------------------------------------------===//
 
+#include "ImportedNames.h"
 #include "JSONText.h"
 #include "SessionImpl.h"
 
@@ -286,43 +287,13 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
     return Fail("most of the database's functions lie where the image maps "
                 "nothing: it was rebased to another address");
 
-  llvm::json::Array Refused;
-  size_t Applied = 0, Unchanged = 0;
+  std::vector<std::pair<uint64_t, std::string>> Given;
   if (NamesMode != "none")
-    for (const auto &Name : Names->Items) {
-      if (NamesMode == "functions" && !Starts.count(Name.Address))
-        continue;
-      const auto Refuse = [&](llvm::StringRef Why) {
-        if (Refused.size() < kMaxIDAImportRefusals)
-          Refused.push_back(
-              llvm::json::Object{{"address", hexAddress(Name.Address)},
-                                 {"name", jsonSafeText(Name.Name)},
-                                 {"reason", Why.str()}});
-      };
-      if (!S->Img.getSegmentFor(Name.Address)) {
-        Refuse("the image maps nothing there");
-        continue;
-      }
-      if (isAutomaticNameOf(Name.Name, Name.Address)) {
-        Refuse("a name made up from its address");
-        continue;
-      }
-      if (neverd_name_check(Sess, Name.Address, Name.Name.c_str()) != 0) {
-        Refuse(neverd_last_error(Sess));
-        continue;
-      }
-      if (const auto Present = S->Renames.find(Name.Address);
-          Present != S->Renames.end() && Present->second == Name.Name) {
-        ++Unchanged;
-        continue;
-      }
-      if (!DryRun &&
-          renameAddress(*S, Sess, Name.Address, Name.Name, Persist) != 0) {
-        Refuse(neverd_last_error(Sess));
-        continue;
-      }
-      ++Applied;
-    }
+    for (const auto &Name : Names->Items)
+      if (NamesMode != "functions" || Starts.count(Name.Address))
+        Given.push_back({Name.Address, Name.Name});
+  ImportedNamesResult Named = applyImportedNames(
+      *S, Sess, Given, DryRun, Persist, kMaxIDAImportRefusals);
 
   size_t Commented = 0;
   if (CommentsMode != "none") {
@@ -347,7 +318,7 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
     // one.
     std::map<uint64_t, std::string> Texts;
     for (const auto &Comment : Comments->Items) {
-      if (!S->Img.getSegmentFor(Comment.Address) || Comment.Text.empty() ||
+      if (Comment.Text.empty() ||
           (CommentsMode == "functions" && !InFunction(Comment.Address)))
         continue;
       auto &Text = Texts[Comment.Address];
@@ -355,28 +326,20 @@ const char *neverd_ida_import_json(neverd_session_t Sess, const char *Path,
         Text += "\n";
       Text += Comment.Text;
     }
-    for (auto It = Texts.begin(); It != Texts.end();)
-      if (const auto Present = S->Annotations.find(It->first);
-          Present != S->Annotations.end() && Present->second == It->second)
-        It = Texts.erase(It);
-      else
-        ++It;
-    if (!DryRun) {
-      for (const auto &[Address, Text] : Texts)
-        neverd_annotation_set(Sess, Address, Text.c_str());
-      if (Persist && !Texts.empty() && neverd_annotations_save(Sess) != 0)
-        return Fail(neverd_last_error(Sess));
-    }
-    Commented = Texts.size();
+    auto Annotated =
+        applyImportedComments(*S, Sess, std::move(Texts), DryRun, Persist);
+    if (!Annotated)
+      return Fail(llvm::toString(Annotated.takeError()));
+    Commented = *Annotated;
   }
   S->clearError();
   return dupStr(jsonToString(llvm::json::Object{
       {"database", llvm::json::Object{{"version", Database->version()},
                                       {"input_sha256", DatabaseSHA}}},
       {"names",
-       llvm::json::Object{{"applied", static_cast<int64_t>(Applied)},
-                          {"unchanged", static_cast<int64_t>(Unchanged)},
-                          {"refused", std::move(Refused)}}},
+       llvm::json::Object{{"applied", static_cast<int64_t>(Named.Applied)},
+                          {"unchanged", static_cast<int64_t>(Named.Unchanged)},
+                          {"refused", std::move(Named.Refused)}}},
       {"comments",
        llvm::json::Object{{"applied", static_cast<int64_t>(Commented)}}},
       {"dry_run", DryRun},
