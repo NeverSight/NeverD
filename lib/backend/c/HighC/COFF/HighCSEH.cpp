@@ -541,6 +541,16 @@ std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
       (kAutoFuncPrefix + llvm::utohexstr(Clause.FilterOrActionVA)).str());
 }
 
+const HighFunc *HighCWriter::calleeFormAt(va_t Entry) const {
+  if (const auto Defined = DefinedFunctionsByAddress.find(Entry);
+      Defined != DefinedFunctionsByAddress.end())
+    return Defined->second;
+  for (const HighFunc *Callee : Opts.KnownCallees)
+    if (Callee && Callee->Entry == Entry)
+      return Callee;
+  return nullptr;
+}
+
 // Pass the establisher inside the same storage the parent writes. The
 // register layout alone proves neither the base nor the displacement.
 std::optional<int64_t>
@@ -550,10 +560,10 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
       Clause.Kind != HighEHClauseKind::SEHExcept || Clause.FilterValue ||
       !Clause.FilterOrActionVA)
     return std::nullopt;
-  const auto It = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
-  if (It == DefinedFunctionsByAddress.end() || !It->second)
+  const HighFunc *Form = calleeFormAt(Clause.FilterOrActionVA);
+  if (!Form)
     return std::nullopt;
-  const auto &Filter = *It->second;
+  const auto &Filter = *Form;
   const auto &TRI = getTargetRegInfo(Opts.TheArch);
   const auto Regs = TRI.integerParamRegs(Opts.Format);
   if (Regs.size() < 2 || Filter.Params.size() != 2 ||
@@ -610,12 +620,12 @@ bool HighCWriter::sehFilterLacksFrame(const HighEHClause &Clause) const {
   if (Clause.Kind != HighEHClauseKind::SEHExcept || !Clause.FilterOrActionVA ||
       Clause.FilterValue)
     return false;
-  const auto Found = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
-  if (Found == DefinedFunctionsByAddress.end() || !Found->second)
+  const HighFunc *Form = calleeFormAt(Clause.FilterOrActionVA);
+  if (!Form)
     return false;
   // The call passes the exception pointers and, where the frame storage
   // stands for it, the frame (sehFilterCallText).
-  const size_t Takes = emittedParamCount(*Found->second);
+  const size_t Takes = emittedParamCount(*Form);
   const size_t Passes =
       (Takes != 0) + (FrameStorageActive && sehFilterFrameOffset(Clause));
   return Takes > Passes;
@@ -623,15 +633,15 @@ bool HighCWriter::sehFilterLacksFrame(const HighEHClause &Clause) const {
 
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   const std::string Name = sehFilterName(Clause);
-  const auto Found = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
-  if (Found == DefinedFunctionsByAddress.end() || !Found->second)
+  const HighFunc *Form = calleeFormAt(Clause.FilterOrActionVA);
+  if (!Form)
     return Name + "(GetExceptionInformation())";
   // The dispatcher passes a filter the exception pointers and the
-  // establisher frame. A filter of the unit takes what it reads of them, and
-  // its call passes what its definition takes, as the LLVM C writer's does:
-  // pass the frame only when the source storage represents it.
+  // establisher frame. A filter whose form is known takes what it reads of
+  // them, and its call passes what its definition takes, as the LLVM C
+  // writer's does: pass the frame only when the source storage represents it.
   std::vector<ExprPtr> Arguments;
-  if (emittedParamCount(*Found->second) != 0) {
+  if (emittedParamCount(*Form) != 0) {
     ExprPtr Pointers = HighExpr::makeCall("GetExceptionInformation", 0, {});
     Pointers->Type = NdType::makePtr();
     Arguments.push_back(std::move(Pointers));
@@ -656,7 +666,7 @@ std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {
   }
   ExprPtr Call =
       HighExpr::makeCall(Name, Clause.FilterOrActionVA, std::move(Arguments));
-  Call->Type = Found->second->ReturnType;
+  Call->Type = Form->ReturnType;
   return exprStr(*Call);
 }
 

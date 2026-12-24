@@ -431,6 +431,9 @@ public:
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
   void writeCExceptionRegion(const HighStmt &Stmt, int Indent);
   std::string sehFilterName(const HighEHClause &Clause);
+  /// The function at \p Entry in the form a call of it follows: one the unit
+  /// defines, else one of CEmitterOptions::KnownCallees.
+  const HighFunc *calleeFormAt(va_t Entry) const;
   std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
   /// Whether the text of \p Func hands its frame to a filter's function.
   bool sehFilterReadsFrame(const HighFunc &Func) const;

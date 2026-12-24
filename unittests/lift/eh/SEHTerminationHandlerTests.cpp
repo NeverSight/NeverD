@@ -2375,6 +2375,53 @@ TEST(SEHCallbackFrame, ACallbackWhoseFrameIsNotKnownIsNotGivenAnother) {
   EXPECT_EQ(Known.find("seh_parent_frame"), std::string::npos) << Known;
 }
 
+TEST(SEHCallbackFrame, AViewOfOneFunctionCallsItsFilterWithTheFrame) {
+  // A view of one function prints no filter beside it.  It still passes the
+  // filter the frame it reads, and keeps the store the filter reads there,
+  // where it knows the filter's form; without that it can only pass the
+  // exception pointers.
+  const BinaryImage Img = makeFilterImage(FilterShape::HandsItsFrameOn);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  std::vector<HighFunc> View;
+  const HighFunc *Filter = nullptr;
+  for (const HighFunc &Func : Result.HighFuncs) {
+    if (Func.Entry == Entry)
+      View.push_back(Func);
+    if (Func.Entry == FilterCallback)
+      Filter = &Func;
+  }
+  ASSERT_EQ(View.size(), 1u);
+  ASSERT_NE(Filter, nullptr);
+  const auto Parent = [&](bool KnowsTheFilter) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions COpts;
+    COpts.TheArch = Arch::X64;
+    COpts.Format = BinaryFormat::COFF;
+    if (KnowsTheFilter)
+      COpts.KnownCallees.push_back(Filter);
+    EXPECT_TRUE(HighCEmitter().emit(View, OS, COpts));
+    OS.flush();
+    return parentText(Source);
+  };
+  const std::string Known = Parent(true);
+  EXPECT_NE(exceptExpression(Known).find(", (frame_base - 40))"),
+            std::string::npos)
+      << Known;
+  EXPECT_NE(Known.find("stack_storage.var_10 = "), std::string::npos) << Known;
+  EXPECT_EQ(Known.find("#error"), std::string::npos) << Known;
+  const std::string Unknown = Parent(false);
+  EXPECT_NE(exceptExpression(Unknown).find("(GetExceptionInformation())"),
+            std::string::npos)
+      << Unknown;
+  EXPECT_EQ(exceptExpression(Unknown).find("frame_base"), std::string::npos)
+      << Unknown;
+}
+
 TEST(SEHCallbackFrame, AFilterTakingAFrameTheFunctionHasNotDoesNotCompile) {
   // HighC calls a filter of the unit with what its definition takes.  One
   // that takes the frame of a function without a certified frame would be

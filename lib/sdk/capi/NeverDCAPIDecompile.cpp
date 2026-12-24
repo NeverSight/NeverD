@@ -1163,6 +1163,11 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   CEmitterOptions Opts;
   Opts.PrecallMemory = S->SourceOptions.PrecallMemory;
   Opts.PrecallEntry = FuncEntry;
+  // The view calls its filters and does not print them: their form says
+  // whether a call passes the frame, as it does in the whole image's unit.
+  for (va_t Entry : SEHFuncletSources)
+    if (const HighFunc *Funclet = handlerAt(Entry))
+      Opts.KnownCallees.push_back(Funclet);
   // The analysis's observations of every function. A specialization or an
   // edit gives the view its own; the view reads the rest in place, as a whole
   // image's run holds millions.
