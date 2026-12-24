@@ -1649,6 +1649,55 @@ TEST(PipelineOutcome, HighCRefusesAFunctionWhoseConversionFailed) {
                std::invalid_argument);
 }
 
+// A unit declares each callee once, from the calls of all its definitions.
+// Two that read the registers a callee returns in as different records
+// cannot share that declaration: a unit that names what it leaves out leaves
+// out the one that reads it another way than most and keeps the others,
+// where the whole unit failed before; a view that leaves nothing out still
+// fails.
+TEST(PipelineOutcome, HighCLeavesOutACallerThatReadsAResultAnotherWay) {
+  const auto Reader = [](va_t Entry, const char *Name, uint16_t Bytes) {
+    HighFunc Function = convertedIdentity(sourceFunction(Entry, Name));
+    // The two floating registers of the result, each read at this width.
+    TypeRef Record = NdType::makeStruct(
+        {NdType::makeFloat(Bytes), NdType::makeFloat(Bytes)});
+    Record->RegisterReturnRecord = true;
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.Addr = Entry;
+    Call.CallExpr = HighExpr::makeCall("shared", 0x2000, {});
+    Call.CallExpr->Type = Record;
+    Function.Body.push_back(std::move(Call));
+    return Function;
+  };
+  const std::vector<HighFunc> Functions = {Reader(0x1200, "first", 8),
+                                           Reader(0x1300, "second", 8),
+                                           Reader(0x1400, "narrower", 4)};
+  CEmitterOptions Options;
+  Options.EmitIncludes = false;
+  Options.TheArch = Arch::X64;
+  Options.StructuredExceptionSyntax = false;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Options.RefusedDefinitions = &Refused;
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  ASSERT_TRUE(HighCEmitter().emit(Functions, OS, Options));
+  ASSERT_EQ(Refused.size(), 1u) << Source;
+  EXPECT_EQ(Refused.front().Name, "narrower");
+  EXPECT_NE(Refused.front().Reason.find(
+                "disagree on register return fields: shared returns"),
+            std::string::npos)
+      << Refused.front().Reason;
+  EXPECT_NE(Source.find("first(void) {"), std::string::npos) << Source;
+  EXPECT_NE(Source.find("second(void) {"), std::string::npos) << Source;
+  EXPECT_EQ(Source.find("narrower(void) {"), std::string::npos) << Source;
+  Options.RefusedDefinitions = nullptr;
+  std::string View;
+  llvm::raw_string_ostream ViewOS(View);
+  EXPECT_THROW(HighCEmitter().emit(Functions, ViewOS, Options),
+               std::runtime_error);
+}
+
 // An escaping image address no storage can back refuses the function keeping
 // it. The scan that finds it serves the whole unit, which must not fail with
 // it.

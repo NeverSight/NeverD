@@ -17154,7 +17154,20 @@ make returns an integer of both registers to 3 of its callers and struct
 nd_record_r2_u8_u32_e here`), and the unit is written again without them
 (`HighCDefinitionsRefused`). One such disagreement failed the whole unit
 before, every function of a Rust program's with it, and readings of
-different kinds went unnoticed into C that does not compile. So is one whose
+different kinds went unnoticed into C that does not compile. Most such
+readings need no one left out. A callee the unit does not define, whose
+callers read its two registers as one integer of both or as records of two
+integer members, is declared as the pair of registers (`unsigned __int128`
+in RDX:RAX and X1:X0, `uint64_t` in EDX:EAX and R1:R0), and each call builds
+the record it reads from that pair (`HighCWriter::registerPairRecord`). The
+callee had taken one caller's record as its return type before, and a C
+record of two narrow members is one a compiler returns in the first register
+alone, or through a pointer: the caller that read it so took its second
+member from the wrong place. A caller that reads only the first register
+reads the low half of the pair, where the record its other callers read gave
+an integer nothing to convert from. Win64 returns `__int128` through a pointer and
+Go code returns a list of values in registers of its own, so their callees
+keep one record. So is one whose
 IR fails verification, as
 given or after the C source passes (`c-emission-failed; IR verification
 failed: PHI node has multiple entries for the same basic block with different

@@ -1219,15 +1219,14 @@ TEST_F(DataSymbolBindingTest, TypeInfoStartsAtItsRuntimeVirtualTable) {
 #endif
 }
 
-// A unit declares each callee once, from the calls of all its definitions.
-// Callers can read the two registers a callee returns in different ways: as
-// one integer of both, or as a record of narrower fields. No one declaration
-// serves both, and the unit either failed whole on the disagreement or, where
-// the readings were of different kinds, printed C that does not compile. A
-// unit that names what it leaves out now leaves out the callers that read
-// the result another way than most, and keeps the rest; a view that leaves
-// nothing out still fails.
-TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
+// Callers read the two registers a callee returns in different ways: as one
+// integer of both, or as a record of two narrower members. A unit declares a
+// callee it does not define once, as the pair of registers, and each call
+// builds the record it reads from that pair. Before, the callee took one
+// caller's record as its return type: the others no longer compiled, and a
+// record of two narrow members is one C returns in the first register alone,
+// so the caller that read it so got the second member from the wrong place.
+TEST_F(DataSymbolBindingTest, CallersBuildTheirRecordsFromTheRegisterPair) {
   if (!hasCrossTargetClang())
     GTEST_SKIP() << "requires cross-target Clang and ld.lld";
   const char *Target = "x86_64-linux-gnu";
@@ -1239,11 +1238,10 @@ TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
       Target, "readers",
       "struct pair { long a; long b; };\n"
       "struct pair make(long);\n"
-      "long whole(long v) { struct pair p = make(v); return p.a + p.b; }\n"
-      "long whole2(long v) { struct pair p = make(v + 1); return p.a - p.b; }\n"
-      "long whole3(long v) { struct pair p = make(v + 2); return p.a * p.b; }\n"
+      "long whole(long v) { struct pair p = make(v + 1); return p.a + p.b; }\n"
+      "long whole2(long v) { struct pair p = make(v + 2); return p.a - p.b; }\n"
       "int narrow(long v) {\n"
-      "  struct pair p = make(v);\n"
+      "  struct pair p = make(v + 3);\n"
       "  return (signed char)p.a + (int)p.b;\n"
       "}\n",
       {Pair.string()}));
@@ -1251,14 +1249,14 @@ TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
   llvm::LLVMContext Context;
   PipelineOptions Options;
   Options.EmitDumpOutput = false;
-  for (const char *Name : {"whole", "whole2", "whole3", "narrow"}) {
+  for (const char *Name : {"whole", "whole2", "narrow"}) {
     const auto *Symbol = Loaded->findSymbol(Name);
     ASSERT_NE(Symbol, nullptr) << Name;
     Options.OnlyFunctionEntries.insert(Symbol->Addr);
   }
   auto Result = Pipeline().run(*Loaded, Context, Options);
   ASSERT_TRUE(Result.Success) << Result.Error;
-  ASSERT_EQ(Result.HighFuncs.size(), 4u);
+  ASSERT_EQ(Result.HighFuncs.size(), 3u);
   CEmitterOptions Emit;
   Emit.TheArch = Loaded->Arch;
   Emit.Format = Loaded->Format;
@@ -1271,17 +1269,12 @@ TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
   std::string C;
   llvm::raw_string_ostream OS(C);
   ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
-  // Three callers read both registers whole; the fourth reads less of each.
-  ASSERT_EQ(Refused.size(), 1u) << C;
-  EXPECT_EQ(Refused.front().Name, "narrow");
-  EXPECT_NE(Refused.front().Reason.find(
-                "disagree on register return fields: make returns"),
-            std::string::npos)
-      << Refused.front().Reason;
-  for (const char *Kept : {"whole(", "whole2(", "whole3("})
+  // Every caller is kept, and the callee returns the pair to all of them.
+  EXPECT_TRUE(Refused.empty()) << C;
+  EXPECT_NE(C.find("extern unsigned __int128 make("), std::string::npos) << C;
+  for (const char *Kept : {"whole(", "whole2(", "narrow("})
     EXPECT_NE(C.find(Kept), std::string::npos) << Kept << '\n' << C;
-  EXPECT_EQ(C.find("narrow("), std::string::npos) << C;
-  // What is left compiles, and runs against the callee it was built for.
+  // The rebuilt callers run against the callee they were built for.
   const auto Output = tmpFile("readers.c");
   std::ofstream(Output) << C;
   const auto Program = tmpFile("readers");
@@ -1293,9 +1286,9 @@ TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
         << "struct pair { long a; long b; };\n"
            "struct pair make(long v) { struct pair p = {v, v + 1}; return p; "
            "}\n"
-           "long whole(long); long whole2(long); long whole3(long);\n"
+           "long whole(long); long whole2(long); int narrow(long);\n"
            "int main(void) {\n"
-           "  return whole(3) != 7 || whole2(3) != -1 || whole3(3) != 30;\n"
+           "  return whole(3) != 9 || whole2(3) != -1 || narrow(3) != 13;\n"
            "}\n";
     Args.push_back(Harness.string());
   } else {
@@ -1309,12 +1302,201 @@ TEST_F(DataSymbolBindingTest, CallersThatReadAResultAnotherWayAreLeftOut) {
   EXPECT_TRUE(Compile.ok()) << Compile.err << C;
   if (CanRunX64ELF && Compile.ok())
     EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
-  // A unit that leaves nothing out cannot serve both readings.
-  Emit.RefusedDefinitions = nullptr;
-  std::string Whole;
-  llvm::raw_string_ostream WholeOS(Whole);
-  EXPECT_THROW(HighCEmitter().emit(Result.HighFuncs, WholeOS, Emit),
-               std::runtime_error);
+}
+
+// A caller that reads only the first register of a callee's result reads the
+// low half of the pair. The callee had kept the record its other callers
+// read, which no integer converts from: the caller did not compile.
+TEST_F(DataSymbolBindingTest, ACallerOfOneRegisterReadsTheLowHalfOfThePair) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const char *Target = "x86_64-linux-gnu";
+  const char *Callee = "struct tagged { long tag; long value; };\n"
+                       "struct tagged make(long v) {\n"
+                       "  struct tagged t = {v & 1, v + 7};\n"
+                       "  return t;\n"
+                       "}\n";
+  const auto Library = sharedLibrary(Target, "tagged", Callee);
+  auto Loaded = loadBinary(sharedLibrary(
+      Target, "tagreaders",
+      "struct tagged { long tag; long value; };\n"
+      "struct tagged make(long);\n"
+      "long both(long v) {\n"
+      "  struct tagged t = make(v + 1);\n"
+      "  return (signed char)t.tag ? t.value : -t.value;\n"
+      "}\n"
+      "long first(long v) { return make(v + 3).tag * 5; }\n"
+      "void *firstp(long v) { return (void *)make(v + 4).tag; }\n",
+      {Library.string()}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  for (const char *Name : {"both", "first", "firstp"}) {
+    const auto *Symbol = Loaded->findSymbol(Name);
+    ASSERT_NE(Symbol, nullptr) << Name;
+    Options.OnlyFunctionEntries.insert(Symbol->Addr);
+  }
+  auto Result = Pipeline().run(*Loaded, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_EQ(Result.HighFuncs.size(), 3u);
+  CEmitterOptions Emit;
+  Emit.TheArch = Loaded->Arch;
+  Emit.Format = Loaded->Format;
+  Emit.Image = &*Loaded;
+  Emit.EmitIncludes = true;
+  Emit.StructuredExceptionSyntax = false;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Emit.RefusedDefinitions = &Refused;
+  std::string C;
+  llvm::raw_string_ostream OS(C);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+  EXPECT_TRUE(Refused.empty()) << C;
+  // The one record its callers read fills the pair as C returns it, and
+  // would have stayed the callee's had no caller read one register.
+  EXPECT_NE(C.find("nd_record_r2_u8_u64_e"), std::string::npos) << C;
+  EXPECT_NE(C.find("extern unsigned __int128 make("), std::string::npos) << C;
+  const auto Output = tmpFile("tagreaders.c");
+  std::ofstream(Output) << C;
+  const auto Program = tmpFile("tagreaders");
+  std::vector<std::string> Args = {"-O2", "-fno-strict-aliasing",
+                                   Output.string()};
+  if (CanRunX64ELF) {
+    const auto Harness = tmpFile("tagreaders-main.c");
+    std::ofstream(Harness)
+        << Callee
+        << "long both(long); long first(long); void *firstp(long);\n"
+           "int main(void) {\n"
+           "  return both(2) != 10 || both(3) != -11 || first(0) != 5 ||\n"
+           "         first(1) != 0 || firstp(1) != (void *)1;\n"
+           "}\n";
+    Args.push_back(Harness.string());
+  } else {
+    Args.push_back("--target=" + std::string(Target));
+    Args.push_back("-ffreestanding");
+    Args.push_back("-c");
+  }
+  Args.push_back("-o");
+  Args.push_back(Program.string());
+  const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+  EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+  if (CanRunX64ELF && Compile.ok())
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+}
+
+// The record a call reads of a register pair is built from the pair at the
+// width of the target's registers, on every target whose C returns a double
+// word in its two result registers. The one record every caller reads stays
+// the callee's where C returns it in those registers as it is: each member
+// in a word of its own, on a target that returns records in registers.
+// Win64 returns `__int128` through a pointer: its callers keep one record,
+// and the one that reads another is left out.
+TEST_F(DataSymbolBindingTest, RegisterRecordsAreBuiltFromThePairOfEachTarget) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  struct Case {
+    Arch TheArch;
+    BinaryFormat Format;
+    const char *Target;
+    const char *Declaration;
+    const char *SecondRegister;
+    // Whether C returns a record of a byte and a word in the pair.
+    bool RecordsFillThePair;
+  };
+  for (const Case &Each :
+       {Case{Arch::X64, BinaryFormat::ELF, "x86_64-linux-gnu",
+             "extern unsigned __int128 shared(", "(__neverd_pair >> 64)", true},
+        Case{Arch::AArch64, BinaryFormat::ELF, "aarch64-linux-gnu",
+             "extern unsigned __int128 shared(", "(__neverd_pair >> 64)", true},
+        Case{Arch::X86, BinaryFormat::ELF, "i386-linux-gnu",
+             "extern uint64_t shared(", "(__neverd_pair >> 32)", false},
+        Case{Arch::X86, BinaryFormat::COFF, "i686-windows-msvc",
+             "extern uint64_t shared(", "(__neverd_pair >> 32)", true},
+        Case{Arch::ARM, BinaryFormat::ELF, "armv7-linux-gnueabi",
+             "extern uint64_t shared(", "(__neverd_pair >> 32)", false},
+        Case{Arch::X64, BinaryFormat::COFF, "x86_64-windows-msvc", nullptr,
+             nullptr, false}}) {
+    SCOPED_TRACE(Each.Target);
+    const uint16_t PointerBytes =
+        Each.TheArch == Arch::X64 || Each.TheArch == Arch::AArch64 ? 8 : 4;
+    const auto Reader = [&](va_t Entry, const char *Name, uint16_t First,
+                            uint16_t Second) {
+      HighFunc Function;
+      Function.Entry = Entry;
+      Function.Name = Name;
+      TypeRef Record = NdType::makeStruct(
+          {NdType::makeInt(First, false), NdType::makeInt(Second, false)},
+          PointerBytes);
+      Record->RegisterReturnRecord = true;
+      HighStmt Call;
+      Call.Kind = StmtKind::Call;
+      Call.Addr = Entry;
+      Call.CallExpr = HighExpr::makeCall("shared", 0x2000, {});
+      Call.CallExpr->Type = Record;
+      Function.Body.push_back(std::move(Call));
+      return Function;
+    };
+    std::vector<CEmitterOptions::RefusedDefinition> Refused;
+    const auto Emitted = [&](const std::vector<HighFunc> &Functions) {
+      CEmitterOptions Emit;
+      Emit.TheArch = Each.TheArch;
+      Emit.Format = Each.Format;
+      Emit.EmitIncludes = true;
+      Emit.StructuredExceptionSyntax = false;
+      Refused.clear();
+      Emit.RefusedDefinitions = &Refused;
+      std::string C;
+      llvm::raw_string_ostream OS(C);
+      EXPECT_TRUE(HighCEmitter().emit(Functions, OS, Emit));
+      return C;
+    };
+    const auto Compiles = [&](const char *Name, const std::string &C) {
+      const auto Output = tmpFile(std::string(Name) + "-" + Each.Target + ".c");
+      std::ofstream(Output) << C;
+      const auto Compile =
+          exec(NEVERD_TEST_CLANG,
+               {"--target=" + std::string(Each.Target), "-ffreestanding",
+                "-fsyntax-only", Output.string()});
+      EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+    };
+    // Callers that read the pair as different records.
+    const std::string Mixed =
+        Emitted({Reader(0x1200, "tagged", 1, PointerBytes),
+                 Reader(0x1300, "tagged2", 1, PointerBytes),
+                 Reader(0x1400, "counted", 2, 2)});
+    if (!Each.Declaration) {
+      ASSERT_EQ(Refused.size(), 1u) << Mixed;
+      EXPECT_EQ(Refused.front().Name, "counted");
+      EXPECT_EQ(Mixed.find("__neverd_pair"), std::string::npos) << Mixed;
+      continue;
+    }
+    EXPECT_TRUE(Refused.empty()) << Mixed;
+    EXPECT_NE(Mixed.find(Each.Declaration), std::string::npos) << Mixed;
+    EXPECT_NE(Mixed.find(Each.SecondRegister), std::string::npos) << Mixed;
+    for (const char *Kept : {"tagged(", "tagged2(", "counted("})
+      EXPECT_NE(Mixed.find(Kept), std::string::npos) << Kept << '\n' << Mixed;
+    Compiles("mixed", Mixed);
+    // One record whose members each fill a word of their own.
+    const std::string Own =
+        Emitted({Reader(0x1200, "tagged", 1, PointerBytes),
+                 Reader(0x1300, "tagged2", 1, PointerBytes)});
+    EXPECT_TRUE(Refused.empty()) << Own;
+    EXPECT_EQ(Own.find(Each.Declaration) == std::string::npos,
+              Each.RecordsFillThePair)
+        << Own;
+    EXPECT_EQ(Own.find("__neverd_pair") == std::string::npos,
+              Each.RecordsFillThePair)
+        << Own;
+    Compiles("own", Own);
+    // One record C packs into the first register, or returns through a
+    // pointer.
+    const std::string Packed = Emitted(
+        {Reader(0x1200, "counted", 2, 2), Reader(0x1300, "counted2", 2, 2)});
+    EXPECT_TRUE(Refused.empty()) << Packed;
+    EXPECT_NE(Packed.find(Each.Declaration), std::string::npos) << Packed;
+    EXPECT_NE(Packed.find(Each.SecondRegister), std::string::npos) << Packed;
+    Compiles("packed", Packed);
+  }
 }
 
 // A weak reference to a routine a header declares keeps its null test. The

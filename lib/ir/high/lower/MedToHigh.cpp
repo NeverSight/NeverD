@@ -91,8 +91,12 @@ TypeRef registerReturnType(std::vector<TypeRef> Members) {
 
 /// The C record a struct returned across several registers is: one member
 /// per field register, in the order the call site packs them (an AArch64
-/// HFA, x86-64 SSE or mixed eightbytes).  The target ABI returns such a
-/// record in those same registers.  Nothing for a field C has no member for.
+/// HFA, x86-64 SSE or mixed eightbytes).  A member is as wide as the bytes
+/// read of its register, so a C compiler returns the record in those same
+/// registers only where each member fills its own: an emitter that declares
+/// a callee by it returns narrower integer members in the register pair
+/// instead (HighCWriter::RegisterPairCallees).  Nothing for a field C has no
+/// member for.
 TypeRef multiRegisterReturnType(const std::vector<MedReturnReg> &Fields) {
   std::vector<TypeRef> Members;
   for (const MedReturnReg &Field : Fields) {

@@ -68,6 +68,7 @@
 #include "neverd/ir/intrinsics/X86/X86FourSource.h"
 #include "neverd/ir/intrinsics/X86/X86RepState.h"
 #include "neverd/ir/intrinsics/X86/X86Unsupported.h"
+#include "neverd/ir/low/GoCallContract.h"
 #include "neverd/ir/med/MedDynamicStack.h"
 #include "neverd/loader/AArch64MemoryImage.h"
 #include "neverd/loader/ELF/PPC64FunctionDescriptor.h"
@@ -398,6 +399,7 @@ void HighCWriter::prepareFunctionIdentifiers(
   FunctionIdentifiersBySourceName.clear();
   ExternalFunctionIdentifiers.clear();
   ExternalCallSources.clear();
+  RegisterPairCallees.clear();
   StdcallImportPops = Opts.Image ? c_library::stdcallImportPops(*Opts.Image)
                                  : c_library::ImportPops();
   ExternalSourceIdentifiers.clear();
@@ -2413,6 +2415,21 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
     std::vector<const HighFunc *> Callers;
   };
   std::map<std::string, std::vector<RecordReading>> RecordReadings;
+  // The reading of a callee's two registers as one integer of both.
+  static constexpr char kRegisterPair[] = "an integer of both registers";
+  // The callees some caller reads another way than as the pair of integer
+  // registers: a record with a floating member or of more registers, or
+  // what Go code returns, which is a list of values in registers of its
+  // own and no double word.
+  std::set<std::string> OtherThanPair;
+  // The callees some caller reads one register of: the low half of a pair,
+  // which a record's declaration gives an integer no way to read.
+  std::set<std::string> ReadAsOneRegister;
+  const auto GoCall = [&](const HighFunc &Caller, const HighExpr &Call) {
+    return Opts.Image && (isGoCode(*Opts.Image, Caller.Entry) ||
+                          (Call.CallAddr && Call.CallAddr != InvalidVA &&
+                           isGoCode(*Opts.Image, Call.CallAddr)));
+  };
   const auto NoteReading = [&](const std::string &Callee, std::string Spelling,
                                const HighFunc &Caller) {
     std::vector<RecordReading> &Readings = RecordReadings[Callee];
@@ -2487,6 +2504,8 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
           // its own, as Go's interface and closure calls each return theirs.
           if (E.Type && E.Type->RegisterReturnRecord && !E.IsIndirectCall) {
             RegisterRecordResults.emplace(Name, E.Type);
+            if (!readsRegisterPair(E.Type) || GoCall(F, E))
+              OtherThanPair.insert(Name);
             NoteReading(Name, typeToC(E.Type), F);
             if (E.FloatingCallSignature &&
                 E.FloatingCallSignature->ReturnElements) {
@@ -2497,6 +2516,18 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                     "HighC external calls disagree on floating record ABI: " +
                     Name);
             }
+          }
+          // A caller that uses the result as an integer or a pointer of up
+          // to a register reads the first register. One that reads any
+          // other value, as a floating one, reads another register.
+          if (!E.IsIndirectCall && E.Type && !E.Type->RegisterReturnRecord &&
+              (&E != Top || S.Kind != StmtKind::Call)) {
+            const bool Word = E.Type->Kind == NdTypeKind::Int ||
+                              E.Type->Kind == NdTypeKind::Ptr;
+            if (Word && E.Type->Size <= RegisterBytes)
+              ReadAsOneRegister.insert(Name);
+            else if (!Word || E.Type->Size != 2 * RegisterBytes)
+              OtherThanPair.insert(Name);
           }
           // A recovered register-pair result is wider than one machine word.
           // Its call type supplies the width; a wider destination alone only
@@ -2509,7 +2540,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             // to. A callee the unit defines returns what its definition
             // says, and a call that reads more of it keeps its own result.
             if (!E.IsIndirectCall && !DefinedFunctionsByIdentifier.count(Name))
-              NoteReading(Name, "an integer of both registers", F);
+              NoteReading(Name, kRegisterPair, F);
           }
           if (E.Type && E.Type->Kind == NdTypeKind::Float) {
             auto [It, Inserted] = FloatingResults.emplace(Name, E.Type);
@@ -2548,36 +2579,6 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       };
       forEachExpr(S, [&](const ExprPtr &E) { Visit(*E); });
     });
-  }
-  // The callers of a callee that read its register record another way than
-  // most do are the ones that disagree: earlier readings win a tie.
-  std::set<std::pair<va_t, std::string>> Listed;
-  for (const auto &Each : Disagreeing)
-    Listed.insert({Each.Entry, Each.Name});
-  for (const auto &[Name, Readings] : RecordReadings) {
-    if (Readings.size() < 2)
-      continue;
-    const auto Most = std::max_element(
-        Readings.begin(), Readings.end(), [](const auto &A, const auto &B) {
-          return A.Callers.size() < B.Callers.size();
-        });
-    for (const RecordReading &Reading : Readings) {
-      if (&Reading == &*Most)
-        continue;
-      for (const HighFunc *Caller : Reading.Callers) {
-        std::string Reason =
-            "HighC external calls disagree on register return fields: " + Name +
-            " returns " + Most->Spelling + " to " +
-            std::to_string(Most->Callers.size()) + " of its callers and " +
-            Reading.Spelling + " here";
-        if (!Opts.RefusedDefinitions || Caller->Name.empty())
-          throw std::runtime_error(Reason);
-        // A definition can read two callees another way than most.
-        if (Listed.insert({Caller->Entry, Caller->Name}).second)
-          Disagreeing.push_back(
-              {Caller->Entry, Caller->Name, std::move(Reason)});
-      }
-    }
   }
   if (!Disagreeing.empty())
     throw HighCDefinitionsRefused(std::move(Disagreeing));
@@ -3241,14 +3242,32 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
             libc::returnsDoubleWord(
                 cNameOfSymbol(Symbol, Opts.Format, Opts.TheArch),
                 pointerBytes(Opts.TheArch));
+        // A callee whose callers read its two registers as records of two
+        // integer members returns the pair, as one read as an integer of
+        // both does: each call builds its own record from it. A record of
+        // two narrow members is one C returns in the first register alone,
+        // or through a pointer. The one record every caller reads stays the
+        // callee's where C returns it in the pair as it is; a caller that
+        // reads only the first register reads the low half of the pair.
+        const auto Readings = RecordReadings.find(Name);
+        const bool Pair = Record != RegisterRecordResults.end() &&
+                          returnsRegisterPairs() &&
+                          !OtherThanPair.count(Name) &&
+                          ((Readings != RecordReadings.end() &&
+                            Readings->second.size() > 1) ||
+                           ReadAsOneRegister.count(Name) ||
+                           !recordFillsRegisterPair(Record->second));
+        if (Pair)
+          RegisterPairCallees.insert(Name);
+        const char *RegisterPair =
+            pointerBytes(Opts.TheArch) == 8 ? "unsigned __int128" : "uint64_t";
         const std::string Return =
-            Record != RegisterRecordResults.end() ? typeToC(Record->second)
-            : Floating != FloatingResults.end()   ? typeToC(Floating->second)
-            : DoubleWord
-                ? (pointerBytes(Opts.TheArch) == 8 ? "unsigned __int128"
-                                                   : "uint64_t")
-            : WholeRegister ? Register
-                            : "int";
+            Pair                                    ? RegisterPair
+            : Record != RegisterRecordResults.end() ? typeToC(Record->second)
+            : Floating != FloatingResults.end()     ? typeToC(Floating->second)
+            : DoubleWord                            ? RegisterPair
+            : WholeRegister                         ? Register
+                                                    : "int";
         // A stdcall routine pops the arguments its calls push: C compiled
         // from the output leaves them to it, where its parameters fill the
         // slots its decoration spells.
@@ -3318,6 +3337,40 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       OS << ";" << LinkComment << "\n";
     }
   }
+  // The callers of a callee that read its register record another way than
+  // most do are the ones that disagree: earlier readings win a tie. A callee
+  // declared as the pair of registers (RegisterPairCallees) gives each call
+  // the record it reads, so its callers agree.
+  std::set<std::pair<va_t, std::string>> Listed;
+  for (const auto &Each : Disagreeing)
+    Listed.insert({Each.Entry, Each.Name});
+  for (const auto &[Name, Readings] : RecordReadings) {
+    if (Readings.size() < 2 || RegisterPairCallees.count(Name))
+      continue;
+    const auto Most = std::max_element(
+        Readings.begin(), Readings.end(), [](const auto &A, const auto &B) {
+          return A.Callers.size() < B.Callers.size();
+        });
+    for (const RecordReading &Reading : Readings) {
+      if (&Reading == &*Most)
+        continue;
+      for (const HighFunc *Caller : Reading.Callers) {
+        std::string Reason =
+            "HighC external calls disagree on register return fields: " + Name +
+            " returns " + Most->Spelling + " to " +
+            std::to_string(Most->Callers.size()) + " of its callers and " +
+            Reading.Spelling + " here";
+        if (!Opts.RefusedDefinitions || Caller->Name.empty())
+          throw std::runtime_error(Reason);
+        // A definition can read two callees another way than most.
+        if (Listed.insert({Caller->Entry, Caller->Name}).second)
+          Disagreeing.push_back(
+              {Caller->Entry, Caller->Name, std::move(Reason)});
+      }
+    }
+  }
+  if (!Disagreeing.empty())
+    throw HighCDefinitionsRefused(std::move(Disagreeing));
 
   OpenCalls.finish(OS);
   if (!ExternFuncs.empty())
