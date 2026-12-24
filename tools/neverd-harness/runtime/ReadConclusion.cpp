@@ -7,6 +7,7 @@
 /// Recognize a complete assertion about the requested value. Never pick a
 /// substring because it happens to agree with the result of a computation.
 //===----------------------------------------------------------------------===//
+#include "CsvRows.h"
 #include "ReadCheck.h"
 
 #include <QRegularExpression>
@@ -93,9 +94,21 @@ QRegularExpressionMatch member(const QString &text) {
   return assignment.match(text);
 }
 
+bool stripStop(QString &value, const QSet<QString> &domain) {
+  if (value.endsWith(u'.') || value.endsWith(u'。')) {
+    const auto stem = value.chopped(1);
+    // Both "id" and "id." can be real labels in the same file.
+    if (domain.contains(value) && domain.contains(stem))
+      return false;
+    if (!domain.contains(value))
+      value = stem;
+  }
+  return true;
+}
+
 // A final dot may be part of an actual identifier. In that case the
 // topic needs quoting, not a guess at which row was intended.
-QString topicId(QString text, const QHash<QString, QString> &rows) {
+QString topicId(QString text, const auto &rows) {
   if (text.endsWith(u'.') || text.endsWith(u'。')) {
     if (rows.contains(text))
       return {};
@@ -124,7 +137,7 @@ void normalizeEdge(QString &statement, const QString &source,
 // In two named assignments, field roles, not mention order, determine
 // the edge. This does not authorize reversing an unlabelled arrow.
 bool outputFirst(QString &text, const QString &field, const QString &key,
-                 const QHash<QString, QString> &rows, Projection &role) {
+                 const auto &rows, Projection &role) {
   static const QRegularExpression comma("[,，]");
   const auto separator = text.indexOf(comma);
   if (separator <= 0)
@@ -234,14 +247,8 @@ ReadCheck::Comparison ReadCheck::compareValue(QString &value,
   if (value.isEmpty())
     return {Verdict::Unknown, "ambiguous"};
 
-  if (value.endsWith(u'.') || value.endsWith(u'。')) {
-    const auto stem = value.chopped(1);
-    // Both "id" and "id." can be real labels in the same file.
-    if (Alternatives.contains(value) && Alternatives.contains(stem))
-      return {Verdict::Unknown, "ambiguous"};
-    if (!Alternatives.contains(value))
-      value = stem;
-  }
+  if (!stripStop(value, Alternatives))
+    return {Verdict::Unknown, "ambiguous"};
   value = inlineValue(value);
   if (Op == Operation::Order) {
     auto items = value.replace(u'，', u',').split(u',');
@@ -350,9 +357,9 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
     if (lookup && !labelled) {
       const auto topic = member(value);
       if (topic.hasMatch() && inlineValue(topic.captured(1)) == Where) {
-        const auto id = topicId(topic.captured(2), Bindings);
+        const auto id = topicId(topic.captured(2), Graph.Outgoing);
         if (token(id)) {
-          if (!subject.isEmpty() || Bindings.value(id).isEmpty())
+          if (!subject.isEmpty() || !Graph.Outgoing.value(id).Record)
             return abstain("unresolved_reference");
           subject = id;
           context = true;
@@ -369,7 +376,7 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
           value.remove(0, 1);
       }
       if (lookup) {
-        if (!outputFirst(value, Column, Where, Bindings, role))
+        if (!outputFirst(value, Column, Where, Graph.Outgoing, role))
           value = projection(value, Column, Where, role);
       } else if (ranking) {
         value = projection(value, By, Column, role);
@@ -392,8 +399,8 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
         if (value.endsWith(u'.') || value.endsWith(u'。'))
           value.chop(1);
         if (labelled || role.Subject.isEmpty() ||
-            !Bindings.contains(role.Subject) ||
-            Bindings.value(role.Subject) != inlineValue(value))
+            !Graph.Outgoing.contains(role.Subject) ||
+            Graph.Outgoing.value(role.Subject).Target != inlineValue(value))
           return abstain("unconfirmed_context");
         context = true;
         continue;
@@ -418,15 +425,16 @@ ReadCheck::Comparison ReadCheck::discourse(const QString &text, QString *claim,
       // which side is the source. Require the field roles in that case.
       // An address is not evidence of direction. In the locator study
       // even a single cross-domain endpoint needs both named roles.
-      if (located && (!role.Typed || !role.Named) &&
-          (Alternatives.contains(role.Subject) || Bindings.contains(value)))
+      if ((located || GraphTrial) && (!role.Typed || !role.Named) &&
+          (Alternatives.contains(role.Subject) ||
+           Graph.Outgoing.contains(value)))
         return abstain("role_collision");
       if (!role.Typed &&
           (role.Subject.isEmpty() || Alternatives.contains(role.Subject)) &&
-          Bindings.contains(value))
+          Graph.Outgoing.contains(value))
         return abstain("role_collision");
       if (!role.Subject.isEmpty() && role.Subject != Equal) {
-        if (labelled || Bindings.value(role.Subject) != value)
+        if (labelled || Graph.Outgoing.value(role.Subject).Target != value)
           return abstain("unconfirmed_context");
         otherRow = context = true;
         continue;
@@ -490,7 +498,7 @@ ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
       // untyped or reversed arrow still cannot.
       const auto topic = member(statement);
       if (topic.hasMatch() && inlineValue(topic.captured(1)) == Where &&
-          topicId(topic.captured(2), Bindings) == Equal &&
+          topicId(topic.captured(2), Graph.Outgoing) == Equal &&
           i + 1 < parts.size()) {
         statement += u'\n' + parts.at(++i);
       } else {
@@ -539,7 +547,7 @@ ReadCheck::Witness ReadCheck::witness(QStringList statements) const {
     if (residue.contains(value))
       return {};
   if (lookup)
-    for (auto it = Bindings.cbegin(); it != Bindings.cend(); ++it)
+    for (auto it = Graph.Outgoing.cbegin(); it != Graph.Outgoing.cend(); ++it)
       if (residue.contains(it.key()))
         return {};
   return result;
@@ -594,7 +602,7 @@ QString ReadCheck::locatedValue(const QStringList &parts, qsizetype source,
     const auto &topic = parts.at(source - 1);
     const auto from = member(topic);
     if (!from.hasMatch() || inlineValue(from.captured(1)) != Where ||
-        topicId(from.captured(2), Bindings) != Equal)
+        topicId(from.captured(2), Graph.Outgoing) != Equal)
       return {};
     statement = topic + u'\n' + statement;
   } else if (Op == Operation::Lookup) {
@@ -608,7 +616,83 @@ QString ReadCheck::locatedValue(const QStringList &parts, qsizetype source,
   return value;
 }
 
-ReadCheck::Choices ReadCheck::choices(const QStringList &parts) const {
+// Bind *only* explicit roles in the draft. A projection may list the
+// fields in either order, independently of their physical file columns.
+// Canonicalize a private copy for the existing whole-statement verifier;
+// neither the user's answer nor the reader's fragments are rewritten.
+bool ReadCheck::bindGraphRows(QStringList &parts) const {
+  const auto &from = Graph.From.Name;
+  const auto &to = Graph.To.Name;
+  const auto bind = [&](QString &part, const QString &source,
+                        const QString &target) {
+    // A non-query row can only be support, never an alternative answer.
+    // A contradiction needs a known target and the unique requested key.
+    const auto edge = Graph.Outgoing.value(source);
+    if (!edge.Record || !Alternatives.contains(target) ||
+        (source != Equal && edge.Target != target))
+      return false;
+    part = to + "=\"" + target + "\", " + from + "=\"" + source + '"';
+    return true;
+  };
+
+  const auto pair = [](const QString &line) {
+    QJsonArray rows;
+    if (!parseCsvRows(line, rows, 2) || rows.size() != 1)
+      return QJsonArray{};
+    return rows.first().toArray();
+  };
+  for (qsizetype i = 0; i < parts.size(); ++i) {
+    auto &part = parts[i];
+    const auto header = pair(part);
+    const bool forward =
+        !header.isEmpty() && header.at(0) == from && header.at(1) == to;
+    if (forward ||
+        (!header.isEmpty() && header.at(0) == to && header.at(1) == from)) {
+      // An exact two-field header binds contiguous complete records only.
+      // Never borrow a header from the tool to interpret a bare pair.
+      const auto first = i;
+      while (i + 1 < parts.size()) {
+        const auto row = pair(parts.at(i + 1));
+        if (row.isEmpty())
+          break;
+        if (!bind(parts[++i], row.at(forward ? 0 : 1).toString(),
+                  row.at(forward ? 1 : 0).toString()))
+          return false;
+      }
+      if (i == first)
+        return false;
+      part.clear(); // keep the original positions
+      continue;
+    }
+
+    // Named pairs such as "field: A, property: B" are also projections.
+    // Keep any unparsed surrounding prose for the normal residue check.
+    static const QRegularExpression separator("[,，]");
+    const auto split = part.indexOf(separator);
+    if (split <= 0)
+      continue;
+    const auto left = member(part.left(split).trimmed());
+    const auto right = member(part.mid(split + 1).trimmed());
+    if (!left.hasMatch() || !right.hasMatch())
+      continue;
+    const auto a = inlineValue(left.captured(1));
+    const auto b = inlineValue(right.captured(1));
+    if (!((a == from && b == to) || (b == from && a == to)))
+      continue;
+    // Only the last assignment can carry sentence punctuation.
+    const auto source = a == from ? inlineValue(left.captured(2))
+                                  : topicId(right.captured(2), Graph.Outgoing);
+    auto target = (a == to ? left : right).captured(2);
+    if ((b == to && !stripStop(target, Alternatives)) ||
+        !bind(part, source, inlineValue(target)))
+      return false;
+  }
+  return true;
+}
+
+ReadCheck::Choices ReadCheck::choices(QStringList parts) const {
+  if (graph() && !bindGraphRows(parts))
+    return {{}, Verdict::Unknown, "unproved"};
   // These are all the legal address shapes of verifyLocation. Enumerate
   // both field orders within a statement and explicit topic/property
   // pairs, never a Cartesian product of mentions or rows from the file.
@@ -689,7 +773,7 @@ ReadCheck::Witness ReadCheck::selectionWitness(QStringList parts,
     if (Op == Operation::Lookup && token(value) &&
         (part == value || part == value + u'。' ||
          (part == value + u'.' && !Alternatives.contains(part) &&
-          !Bindings.contains(part)))) {
+          !Graph.Outgoing.contains(part)))) {
       part.clear();
       continue;
     }

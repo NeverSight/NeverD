@@ -471,7 +471,6 @@ void HarnessLoop::configureReadTrial() {
             ReadConclusions ? ReadCheck::previousValue(previous) : previous);
       }
       if (LocalRead && ReadConclusions && policy["readDiscourse"] == true) {
-        LocalRead->trackDiscourse();
         if (policy["readSemantic"] == true) {
           Reader = ReadReader::Corroborate;
           if (policy["readCandidate"] == true) {
@@ -481,6 +480,8 @@ void HarnessLoop::configureReadTrial() {
                                                     : ReadReader::Locate;
           }
         }
+        LocalRead->trackDiscourse(Reader == ReadReader::Choose &&
+                                  policy["readGraph"] == true);
       }
     }
   }

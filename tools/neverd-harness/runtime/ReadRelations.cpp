@@ -298,6 +298,11 @@ bool ReadCheck::observeTable(const QString &text) {
   if (out < 0 || (select ? key < 0 || key == out : by < 0 || by == out))
     return false;
 
+  if (GraphTrial) {
+    Graph.From = {fields.at(key), key + 1};
+    Graph.To = {fields.at(out), out + 1};
+    Graph.Rows = rows.size() - 1;
+  }
   QList<std::pair<int, QString>> sorted;
   QString selected;
   for (qsizetype i = 1; i < rows.size(); ++i) {
@@ -320,9 +325,12 @@ bool ReadCheck::observeTable(const QString &text) {
         if (Discourse) {
           // Other rows may be cited as context. A duplicate source cannot
           // establish such a fact, even when both outputs are identical.
-          Bindings.insert(field, Bindings.contains(field) ? QString{} : value);
+          const EvidenceGraph::Edge edge{value, i + 1};
+          Graph.Outgoing.insert(field, Graph.Outgoing.contains(field)
+                                           ? EvidenceGraph::Edge{}
+                                           : edge);
         }
-        if (field == Equal) {
+        if (!GraphTrial && field == Equal) {
           if (!selected.isEmpty())
             return false;
           selected = value;
@@ -336,12 +344,15 @@ bool ReadCheck::observeTable(const QString &text) {
       return false;
     Alternatives.insert(value);
     if (Discourse)
-      Bindings.insert(value, row.at(by).toString());
+      Graph.Outgoing.insert(value,
+                            EvidenceGraph::Edge{row.at(by).toString(), i + 1});
     if (value != Binding)
       sorted.append({score, value});
   }
   if (Op == Operation::Lookup) {
-    Expected = selected;
+    // Resolve the requested edge only after seeing all rows. Never
+    // choose the first duplicate, or search backwards from an answer.
+    Expected = GraphTrial ? Graph.Outgoing.value(Equal).Target : selected;
     return ready();
   }
   if (Op == Operation::Sum) {
