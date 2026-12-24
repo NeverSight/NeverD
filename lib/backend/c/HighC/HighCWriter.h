@@ -63,6 +63,10 @@
 
 namespace neverd {
 
+namespace c_detail {
+struct WindowsPrintfCall;
+}
+
 namespace c_stack {
 #define C_STACK_TEXT(Name, Text)                                               \
   inline constexpr llvm::StringLiteral Name = Text;
@@ -337,6 +341,8 @@ public:
   struct MemoryLoadDestination {
     std::string Name;
     bool Written = false;
+    /// A same-width integer view requested by the consumer of a raw load.
+    TypeRef IntegerView;
   };
   /// \p Text, an expression printed as a statement of its own.
   static std::string statementText(std::string Text);
@@ -822,6 +828,18 @@ public:
   /// routine neverd_aarch64_call_with_result; none where it calls the body
   /// of a function of this unit that takes it (computeCallIdentifier).
   std::optional<std::string> renderAArch64ResultCall(const HighExpr &E);
+
+  static std::string windowsTagText(const HighExpr &Arg);
+  bool UsesWindowsTags = false;
+  c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
+                                              llvm::StringRef Name,
+                                              size_t Printed) const;
+  void collectPrintfLoadTypes(const HighFunc &Func, const HighExprSet &Calls);
+  struct PrintfLoad {
+    TypeRef View;
+    const HighExpr *Destination = nullptr;
+  };
+  std::map<std::string, PrintfLoad> PrintfLoads;
   std::string renderSourceCallExpr(const HighExpr &E);
   const HighFunc *sourceCallDefinition(const SourceCallTypeHint &Hint,
                                        llvm::StringRef Name) const;

@@ -1987,12 +1987,30 @@ types for scanf, va_list, positional, floating or count-writing conversions.
 An unsupported directive anywhere, a missing argument or an insufficient
 carrier invalidates the whole projection. Neither route parses display text.
 
+An integer conversion can select the signedness of a same-width raw load
+in C. A single-use temporary can keep that type from its declaration and
+read to the call, including through a register extension of a promoted int.
+An extra consumer, a wider read or an ordered access keeps the original
+carrier. The call still converts unless the **printed** value already has
+the promoted type. This is not a type assertion about the source pointer.
+
 The first stack positions above Win64's home area can be address-taken locals
 initialized before the call. Both C writers omit an unused suffix only if
 it starts on the stack and consists entirely of integer zero constants.
 Required zeros, register arguments, nonconstant evaluations and mixed
 suffixes stay. This changes neither the recovered machine operands nor the
 stores themselves.
+
+For a Windows driver import, both C writers use `WindowsTag.h` to match
+the public name, argument count and position of a documented integer tag.
+For example, [ExAllocatePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithtag)
+takes its tag third and [ExFreePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exfreepoolwithtag)
+takes it second. Spell one to four printable ASCII bytes in C literal
+order: `0x206B6444` is `' kdD'`, including the leading space, not the bytes
+in a little-endian memory dump. This spelling relies on the target C
+compiler's multicharacter literal convention. Zero, nonprintable bytes,
+computed arguments and pointer tags keep their normal expressions. This
+is a display rule, not a source of prototypes or argument counts.
 
 LLVM recovery traps carry a `neverd.control-flow.failure` operand bundle with
 the original branch address and either an unproved indirect-target reason or

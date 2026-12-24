@@ -3284,6 +3284,7 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
   RawMemoryUpdates.clear();
   RawMemoryUpdateInputs.clear();
   RawMemoryExpressionLoads.clear();
+  PrintfLoadTypes.clear();
   ScopedScalarNames.clear();
   Dominators.recalculate(Fn);
   UnconditionalCycleBlocks.clear();
@@ -10035,6 +10036,10 @@ void LLVMCWriter::emitFunctionDecls(llvm::Function &Fn) {
       if (ClearEachBlock)
         AllocaLastValues.clear();
       for (auto &Inst : BB) {
+        if (!ClearEachBlock && Opts.Format == BinaryFormat::COFF &&
+            Opts.TheArch == Arch::X64)
+          if (auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst))
+            collectPrintfLoadTypes(*Call);
         if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst)) {
           if (const llvm::AllocaInst *Slot =
                   asAllocaPointer(SI->getPointerOperand()))

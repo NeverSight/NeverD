@@ -499,32 +499,38 @@ TEST(CSourcePresentation, WindowsFormatsInCodeKeepTheirAddressesOnBothRoutes) {
             std::optional<std::string>("\"%d\""));
 }
 
+static BinaryImage windowsPrintfImage(std::u16string_view Format, bool Wide,
+                                      SegmentFlags Extra) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Segment Data;
+  Data.VA = 0x2000;
+  Data.Flags = SegmentFlags::Readable | Extra;
+  for (char16_t C : Format) {
+    Data.Data.push_back(static_cast<uint8_t>(C));
+    if (Wide)
+      Data.Data.push_back(static_cast<uint8_t>(C >> 8));
+  }
+  Data.Data.insert(Data.Data.end(), Wide ? 2 : 1, 0);
+  Data.Size = Data.FileSz = Data.Data.size();
+  Section Sec;
+  Sec.VA = Data.VA;
+  Sec.Flags = Data.Flags;
+  Sec.Size = Sec.FileSz = Data.Size;
+  Image.Sections.push_back(Sec);
+  Image.Segments.push_back(std::move(Data));
+  return Image;
+}
+
 TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
   auto Check = [](std::u16string_view Format, llvm::ArrayRef<uint64_t> Tail,
                   unsigned Printed, llvm::ArrayRef<llvm::StringRef> Casts,
                   SegmentFlags Extra = SegmentFlags::Executable,
                   std::string Name = "_snwprintf") {
     const bool Wide = Name == "_snwprintf";
-    BinaryImage Image;
-    Image.Arch = Arch::X64;
-    Image.Format = BinaryFormat::COFF;
-    Image.Bits = Bitness::Bits64;
-    Segment Data;
-    Data.VA = 0x2000;
-    Data.Flags = SegmentFlags::Readable | Extra;
-    for (char16_t C : Format) {
-      Data.Data.push_back(static_cast<uint8_t>(C));
-      if (Wide)
-        Data.Data.push_back(static_cast<uint8_t>(C >> 8));
-    }
-    Data.Data.insert(Data.Data.end(), Wide ? 2 : 1, 0);
-    Data.Size = Data.FileSz = Data.Data.size();
-    Section Sec;
-    Sec.VA = Data.VA;
-    Sec.Flags = Data.Flags;
-    Sec.Size = Sec.FileSz = Data.Size;
-    Image.Sections.push_back(Sec);
-    Image.Segments.push_back(std::move(Data));
+    auto Image = windowsPrintfImage(Format, Wide, Extra);
 
     HighFunc Function;
     Function.Entry = 0x1000;
@@ -600,6 +606,230 @@ TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
   // The preview stops before the final directive. The parser cannot.
   Check(std::u16string(80, u'x') + u"%d%d", {9, 0, 0}, 2,
         {"(int32_t)", "(int32_t)"});
+}
+
+TEST(CSourcePresentation, WindowsPrintfTypesAnExactWidthLoadAtItsRead) {
+  auto Check = [](std::u16string_view Format, unsigned Bytes,
+                  llvm::StringRef Expected, bool Alias, bool Shared) {
+    auto Image = windowsPrintfImage(Format, true, SegmentFlags::Executable);
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Image.Format;
+    Options.Image = &Image;
+    Options.EmitComments = false;
+    if (Alias)
+      Options.ScalarPointers =
+          CEmitterOptions::ScalarPointerSpelling::AliasTypes;
+    const auto Type = NdType::makeInt(Bytes, false);
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    Function.Params = {{"arg0", NdType::makePtr()}};
+    MedVar Pointer;
+    Pointer.Kind = MedVar::Param;
+    Pointer.Id = 0;
+    Pointer.Size = 8;
+    Pointer.TheArch = Arch::X64;
+    auto Load =
+        HighExpr::makeLoad(HighExpr::makeVar(Pointer, NdType::makePtr()), Type);
+    auto Arg = Load;
+    std::string T = "i" + std::to_string(8 * Bytes);
+    std::string IR = R"(
+      target datalayout = "e-p:64:64"
+      declare i32 @_snwprintf(i64, i64, ptr, ...)
+      declare void @observe(i32)
+      define void @render(ptr %arg0) {
+        %word = load )" +
+                     T + ", ptr %arg0, align 1\n";
+    std::string Value = "%word";
+    if (Bytes == 4) {
+      Arg = HighExpr::makeUnary(NdOp::INT_ZEXT, Load);
+      Arg->Type = NdType::makeInt(8, false);
+      IR += "%ext = zext i32 %word to i64\n";
+      Value = "%ext";
+    }
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(
+        "_snwprintf", 0x3000,
+        {HighExpr::makeConst(0, 8), HighExpr::makeConst(40, 8),
+         HighExpr::makeConst(0x2000, 8, ConstantAddressProvenance::Address),
+         Arg});
+    Function.Body.push_back(Call);
+    IR += "call i32 (i64, i64, ptr, ...) @_snwprintf(i64 0, i64 40, ptr "
+          "inttoptr (i64 8192 to ptr), i64 " +
+          Value + ")\n";
+    if (Shared)
+      IR += "call void @observe(i32 %word)\n";
+    IR += "ret void\n}";
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    enum class Route { Inline, Local, LLVM };
+    for (auto Mode : {Route::Inline, Route::Local, Route::LLVM}) {
+      if (Mode == Route::Inline && Shared)
+        continue;
+      if (Mode == Route::Local) {
+        MedVar Temporary;
+        Temporary.Kind = MedVar::Temp;
+        Temporary.Id = 7;
+        Temporary.Size = Bytes;
+        HighStmt Read;
+        Read.Kind = StmtKind::Assign;
+        Read.KeepsName = true;
+        Read.Dst = HighExpr::makeVar(Temporary, Type);
+        Read.Val = Load;
+        auto Word = HighExpr::makeVar(Temporary, Type);
+        if (Arg == Load)
+          Call.CallExpr->Operands.back() = Word;
+        else
+          Arg->Operands[0] = Word;
+        Function.Body = {Read, Call};
+        if (Shared) {
+          HighStmt Other;
+          Other.Kind = StmtKind::Call;
+          Other.CallExpr = HighExpr::makeCall("observe", 0x4000, {Word});
+          Function.Body.push_back(Other);
+        }
+      }
+      SCOPED_TRACE(static_cast<int>(Mode));
+      SCOPED_TRACE(Format.size());
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          Mode == Route::LLVM
+              ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+              : HighCEmitter().emit({Function}, Out, Options));
+      const auto Pos = Source.rfind("_snwprintf(");
+      ASSERT_NE(Pos, std::string::npos);
+      const auto Last = llvm::StringRef(Source)
+                            .drop_front(Pos)
+                            .split(';')
+                            .first.rsplit(", ")
+                            .second;
+      if (Expected.empty()) {
+        EXPECT_TRUE(Last.starts_with("(int32_t)")) << Source;
+        EXPECT_NE(Source.find(Bytes == 4 ? "*(uint32_t *)" : "*(uint64_t *)"),
+                  std::string::npos)
+            << Source;
+        continue;
+      }
+      const std::string Access =
+          "*(" + (Alias ? "_SDWORD" : Expected.str()) + " *)";
+      if (Mode != Route::Inline) {
+        ASSERT_TRUE(!Last.empty() && !Last.contains('(') && Last.ends_with(")"))
+            << Source;
+        const auto Local = Last.drop_back().str();
+        EXPECT_NE(Source.find("    " + Expected.str() + " " + Local + ";"),
+                  std::string::npos)
+            << Source;
+        EXPECT_NE(Source.find(Local + " = " + Access), std::string::npos)
+            << Source;
+      } else {
+        EXPECT_TRUE(Last.starts_with(Access)) << Source;
+      }
+    }
+  };
+  Check(u"%d", 4, "int32_t", false, false);
+  Check(u"%d", 4, "int32_t", true, false);
+  Check(u"%08x", 4, "uint32_t", false, false);
+  Check(u"%I64d", 8, "int64_t", false, false);
+  // A wider read and a second consumer must keep their original views.
+  Check(u"%d", 8, "", false, false);
+  Check(u"%d", 4, "", false, true);
+}
+
+TEST(CSourcePresentation, WindowsTagLiteralsBelongToOneParameter) {
+  auto Check = [](std::string Name, unsigned Count, unsigned Index,
+                  uint64_t Value, llvm::StringRef Literal,
+                  BinaryFormat Format = BinaryFormat::COFF) {
+    SCOPED_TRACE(Name);
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = Format;
+    Image.Bits = Bitness::Bits64;
+    CEmitterOptions Options;
+    Options.TheArch = Image.Arch;
+    Options.Format = Format;
+    Options.Image = &Image;
+    Options.EmitComments = false;
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Call;
+    Call.Kind = StmtKind::Call;
+    Call.CallExpr = HighExpr::makeCall(Name, 0x3000, {});
+    std::string Types, Values;
+    for (unsigned I = 0; I < Count; ++I) {
+      if (I) {
+        Types += ", ";
+        Values += ", ";
+      }
+      // The same bits in a size, flag or pointer slot are not a tag.
+      Call.CallExpr->Operands.push_back(
+          HighExpr::makeConst(Value, 8, ConstantAddressProvenance::Scalar));
+      Types += "i64";
+      Values += "i64 " + std::to_string(Value);
+    }
+    Function.Body.push_back(Call);
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(
+        "target datalayout = \"e-p:64:64\"\ndeclare void @" + Name + "(" +
+            Types + ")\ndefine void @render() {\n call void @" + Name + "(" +
+            Values + ")\n ret void\n}",
+        Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      auto Pos = Source.rfind(Name + "(");
+      ASSERT_NE(Pos, std::string::npos);
+      EXPECT_EQ(Source.find("#pragma GCC diagnostic ignored \"-Wmultichar\"") !=
+                    std::string::npos,
+                !Literal.empty());
+      auto Args = llvm::StringRef(Source)
+                      .drop_front(Pos + Name.size() + 1)
+                      .split(");")
+                      .first;
+      for (unsigned I = 0; I < Count; ++I) {
+        auto [Arg, Rest] = Args.split(", ");
+        if (I == Index && !Literal.empty())
+          EXPECT_EQ(Arg, Literal) << Source;
+        else
+          EXPECT_FALSE(Arg.contains('\'')) << Source;
+        Args = Rest;
+      }
+    }
+  };
+  Check("ExAllocatePoolWithTag", 3, 2, 0x206B6444, "' kdD'");
+  Check("ExAllocatePool3", 5, 2, 0x31676154, "'1gaT'");
+  Check("ExFreePoolWithTag", 2, 1, 0x41275C42, "'A\\'\\\\B'");
+  Check("ExInitializeLookasideListEx", 8, 6, 0x41424344, "'ABCD'");
+  Check("ObReferenceObjectByHandleWithTag", 7, 4, 0x54616731, "'Tag1'");
+  Check("FltAllocatePoolAlignedWithTag", 4, 3, 0x414243, "'ABC'");
+  Check("NdisAllocateMemoryWithTagPriority", 4, 2, 0x41424344, "'ABCD'");
+  Check("NdisFreeMemoryWithTagPriority", 3, 2, 0x6D61444E, "'maDN'");
+  Check("VideoPortAllocatePool", 4, 3, 0x41, "'A'");
+  Check("FsRtlAllocateAePushLock", 2, 1, 0x413F, "'A\\?'");
+  Check("_RxAllocatePoolWithTag", 5, 2, 0x41424344, "'ABCD'");
+  Check("WdfLookasideListCreate", 6, 4, 0x41424344, "'ABCD'");
+  Check("StorPortAllocatePool", 4, 2, 0x41424344, "'ABCD'");
+  Check("ExFreePoolWithTag", 2, 1, 0, "");
+  Check("ExFreePoolWithTag", 2, 1, 0x41004243, "");
+  Check("ExFreePoolWithTag", 2, 1, 0x141424344, "");
+  Check("ExFreePoolWithTag", 2, 1, 0x7F424344, "");
+  Check("customAllocateWithTag", 3, 2, 0x206B6444, "");
+  Check("WdfObjectReferenceWithTag", 2, 1, 0x206B6444, ""); // PVOID
+  Check("WdfMemoryCreate", 7, 3, 0x206B6444, "");           // hidden globals
+  Check("ExAllocatePoolWithTag", 3, 2, 0x206B6444, "", BinaryFormat::ELF);
 }
 
 TEST(CSourcePresentation, TypedImageCallArgumentsRetainTheirStorageAddress) {
