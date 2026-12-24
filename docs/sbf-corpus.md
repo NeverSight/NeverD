@@ -101,10 +101,17 @@ Entry reachability and observed execution require their own evidence.
 
 Both path and route replay can bind an unknown register to a known constant
 on the taken edge of a 64-bit JEQ or the fallthrough edge of a 64-bit JNE.
-The constant can come from either register or the normalized immediate. A
-32-bit comparison leaves the high bits unknown. If both edges have the same
-destination, the listed slots do not establish equality. Later register
-writes and call clobbers still apply.
+The constant can come from either register or the normalized immediate. If
+both operands are unknown, replay remembers that they are equal on that edge.
+A 64-bit register move also preserves equality. For example, after `mov r7, r2`,
+a guard establishing `r2 == target` also resolves `callx r7`. Replay rejects an
+edge requiring those copies to differ. A 32-bit move or comparison cannot
+establish full-width equality, and two edges with the same destination do
+not identify the comparison outcome.
+
+Overwriting one register leaves the other copies equal. A summarized return
+discards equalities for clobbered registers. Explicit guest entry and exit
+clear the path's register equalities.
 
 Use `--kind=callx-route` for a sequence that crosses a call boundary. The next
 slot can be the resolved guest entry, or the caller fallthrough after a normal
