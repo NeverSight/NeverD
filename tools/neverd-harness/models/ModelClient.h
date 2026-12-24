@@ -43,7 +43,12 @@ void recordPreflightCooldown(const ModelProfile &profile, int seconds);
 class ModelClient final : public QObject {
   Q_OBJECT
 public:
-  explicit ModelClient(QObject *parent = nullptr);
+  // A shared pool must outlive the client. Use one only for concurrent
+  // requests in the same run, with the same provider and credentials.
+  explicit ModelClient(QObject *parent = nullptr,
+                       QNetworkAccessManager *pool = nullptr);
+  // TLS handshake only, with no credentials, prompt or model request.
+  void preconnect(const QUrl &endpoint);
   void start(const ModelProfile &profile, const QString &key,
              const QString &system, const QJsonArray &history,
              const QJsonArray &tools);
@@ -78,8 +83,7 @@ private:
   void read();
   // Replaced, not cleared, when a server closes the connection of a stream
   // this client ended: see the reply's finished handler.
-  std::unique_ptr<QNetworkAccessManager> Network =
-      std::make_unique<QNetworkAccessManager>();
+  QNetworkAccessManager *Network;
   QPointer<QNetworkReply> Reply;
   QTimer Timer, QueueDeadline;
   QTimer IdleNotice;

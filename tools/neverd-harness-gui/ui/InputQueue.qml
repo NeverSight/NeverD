@@ -8,9 +8,11 @@ Rectangle {
     required property var backend
     property bool side: false
     property var inputs: []
+    property var rowInputs: []
     property bool active: false
     property bool paused: false
     readonly property bool queueing: active || inputs.length > 0
+    readonly property var run: active ? (side ? backend.sideChat : backend)?.contextUsage?.run : null
     signal discardRequested(string inputId)
     signal resumeRequested()
 
@@ -21,6 +23,12 @@ Rectangle {
     border.width: Theme.highContrast ? 1 : 0
     border.color: Theme.inputLine
     onInputsChanged: {
+        // The draft and the queue share a notification. Typing should not
+        // recreate a focused or pressed button on an unchanged row. Only
+        // the text of a captured input can be edited in place.
+        if (inputs.length !== rowInputs.length || inputs.some((item, i) =>
+                item.id !== rowInputs[i].id || item.text !== rowInputs[i].text))
+            rowInputs = inputs.slice()
         if (!inputs.length) fold.checked = false
         if (editor.visible && !inputs.some(item => item.id === editor.entry.id))
             editor.close()
@@ -103,7 +111,7 @@ Rectangle {
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             snapMode: ListView.SnapToItem
-            model: queue.inputs
+            model: queue.rowInputs
             wheelStep: Math.max(1, capacity - 1) * Theme.navigationHeight
             bar.policy: count > capacity ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             delegate: ItemDelegate {
@@ -112,7 +120,14 @@ Rectangle {
                 required property int index
                 objectName: "queuedInput-" + index
                 readonly property bool controls: tracking.hovered || visualFocus || upButton.visualFocus
-                                                 || downButton.visualFocus || edit.visualFocus || remove.visualFocus
+                                                 || downButton.visualFocus || steer.visualFocus
+                                                 || edit.visualFocus || remove.visualFocus
+                readonly property bool canSteer: !!queue.run?.canSteer && !modelData.textRecovery
+                                                 && modelData.objectId === queue.run.objectId
+                readonly property real reorderWidth: rows.count > 1 ? upButton.implicitWidth + downButton.implicitWidth : 0
+                // Reserve a readable excerpt and the reorder pair even at rest.
+                readonly property real commandSpace: availableWidth - Math.max(Theme.iconSize, number.implicitWidth)
+                    - Theme.spaceSmall - 3 * Theme.iconSize - reorderWidth - remove.implicitWidth
                 readonly property string modifier: Qt.platform.os === "osx" ? "⌥" : "Alt+"
                 readonly property string editHint: queue.paused ? qsTr("Edit queued message") : qsTr("Pause queue and edit")
                 width: rows.width - (rows.count > rows.capacity ? rows.ScrollBar.vertical.width : 0)
@@ -128,7 +143,11 @@ Rectangle {
                         queue.move(modelData.id, event.key === Qt.Key_Up ? "up" : "down", Qt.TabFocusReason)
                     } else if (activeFocus && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
                         event.accepted = true
-                        if (!event.isAutoRepeat) editor.begin(modelData)
+                        if (event.isAutoRepeat) return
+                        const modifiers = event.modifiers & ~Qt.KeypadModifier
+                        if (modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
+                            if (canSteer) queue.backend.steerQueuedInput(modelData.id, queue.run.id, queue.side)
+                        } else if (modifiers === Qt.NoModifier) editor.begin(modelData)
                     }
                 }
                 HoverHandler { id: tracking }
@@ -141,6 +160,7 @@ Rectangle {
                 contentItem: RowLayout {
                     spacing: 0
                     Label {
+                        id: number
                         textFormat: Text.PlainText
                         text: row.index + 1
                         color: Theme.quiet
@@ -160,8 +180,7 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         // Keep the same excerpt when hover or keyboard focus reveals the arrows.
-                        Layout.rightMargin: rows.count > 1 && !row.controls
-                                          ? upButton.implicitWidth + downButton.implicitWidth : 0
+                        Layout.rightMargin: row.controls ? 0 : row.reorderWidth
                         HoverHandler { id: previewHover }
                         ThemedToolTip {
                             visible: preview.truncated && previewHover.hovered && !editor.visible
@@ -189,7 +208,28 @@ Rectangle {
                         onClicked: queue.move(row.modelData.id, "down", focusReason)
                     }
                     QueueTool {
+                        id: steer
+                        objectName: "steerQueuedInput-" + row.index
+                        visible: row.canSteer
+                        property string pressedRun: ""
+                        TextMetrics { id: verb; font: steer.font; text: qsTr("Steer") }
+                        text: verb.advanceWidth + 2 * Theme.spaceSmall + edit.implicitWidth <= row.commandSpace
+                              ? verb.text : ""
+                        glyph: labelled ? "" : "send"
+                        groupedTool: !labelled
+                        quiet: true
+                        leftPadding: labelled ? Theme.spaceSmall : 7
+                        rightPadding: leftPadding
+                        font.pointSize: Theme.smallPointSize
+                        hint: qsTranslate("Conversation", "Add to the current task")
+                              + (Qt.platform.os === "osx" ? " · ⇧⌘↩" : " · Ctrl+Shift+Enter")
+                        onPressed: pressedRun = queue.run.id
+                        onClicked: queue.backend.steerQueuedInput(row.modelData.id, pressedRun, queue.side)
+                    }
+                    QueueTool {
                         id: edit
+                        // The row itself still opens the editor in a narrow pane.
+                        visible: !row.canSteer || row.commandSpace >= implicitWidth + steer.implicitWidth
                         glyph: "edit"
                         hint: row.editHint
                         onClicked: editor.begin(row.modelData)

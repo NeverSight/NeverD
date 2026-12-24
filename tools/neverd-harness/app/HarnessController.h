@@ -243,6 +243,8 @@ public:
   void setEagerHeadlessTools(bool enabled) { EagerTools = enabled; }
   void setHeadlessReviewAllGaps(bool enabled) { ReviewAllGaps = enabled; }
   void discardQueuedInput(const QString &id);
+  bool steerDraft(const QString &objectId, const QString &runId, bool side);
+  bool steerQueuedInput(const QString &id, const QString &runId, bool side);
   bool updateQueuedInput(const QString &id, const QString &action,
                          const QString &text, bool side);
   bool resumeInputQueue();

@@ -73,16 +73,7 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
                 QTimer::singleShot(0, this, &SideChat::nextInputRequested);
               return;
             }
-            auto messages = Conversation["messages"].toArray();
-            for (qsizetype i = 0; i < messages.size(); ++i) {
-              auto message = messages[i].toObject();
-              if (message["status"] == "pending") {
-                message["status"] = "interrupted";
-                messages[i] = message;
-              }
-            }
-            Conversation["messages"] = messages;
-            Runtime.restoreRejectedInput(Conversation);
+            Runtime.finishInputs(Conversation);
             if ((cancelled || !error.isEmpty() ||
                  !Runtime.reviewError().isEmpty()) &&
                 (Runtime.resultStatus() != "interrupted" ||
@@ -96,7 +87,7 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
               text += error;
             }
             updateAnswer(text, Runtime.resultStatus(), false,
-                         Runtime.turnUsage(messages));
+                         Runtime.turnUsage(Conversation["messages"].toArray()));
             QString storageError;
             if (!flush(storageError)) {
               Runtime.markSavePending(Conversation);
@@ -282,7 +273,7 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
                     QJsonArray sharedMemory, QString &error,
                     const QString &mode) {
   if (draft().trimmed().isEmpty() || (mode != "queue" && mode != "steer") ||
-      (mode == "steer" && running() && Runtime.compactOnly()))
+      (mode == "steer" && running() && !Runtime.canSteer()))
     return false;
   auto input = ConversationInput::capture(draft(), {},
                                           Conversation["context"].toArray());
@@ -292,11 +283,7 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   const bool steer = mode == "steer" && running() &&
                      !Conversation.value("recoveryDraft").toBool();
   if (steer) {
-    auto messages = Conversation["messages"].toArray();
-    auto message = input.message("pending");
-    message["inputKind"] = "steer";
-    messages.append(message);
-    Conversation["messages"] = messages;
+    input.appendSteer(Conversation);
   } else {
     // The first input of a repair copy follows its saved prefix. This
     // also covers copies created before the input flag existed. A fork
@@ -318,8 +305,16 @@ bool SideChat::send(const ModelProfile &profile, QString key, QString mcp,
   }
   emit draftChanged();
   emit messagesChanged();
-  if (running())
-    return !steer || Runtime.steer(input.Id, input.prompt(), error, input.Text);
+  if (running()) {
+    if (!steer || Runtime.steer(input.Id, input.prompt(), error, input.Text))
+      return true;
+    QString rollback;
+    if (commitDraft(previous, rollback))
+      emit messagesChanged();
+    else
+      error += "\n" + rollback;
+    return false;
+  }
   return queuePaused() || startNext(profile, std::move(key), std::move(mcp),
                                     std::move(sharedMemory), error);
 }

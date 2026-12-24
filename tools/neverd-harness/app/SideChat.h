@@ -78,6 +78,8 @@ public:
   bool rename(const QString &title);
   bool editMessage(const QString &id, const QString &text);
   void discardQueuedInput(const QString &id);
+  bool steerQueuedInput(const Project &project, const QString &id,
+                        QString &error);
   bool updateQueuedInput(const QString &id, const QString &action,
                          const QString &text);
   QString answer(const QString &messageId) const;

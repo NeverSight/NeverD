@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>Kurzantworten</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>Ausdrücklicher Wunsch nach gründlichem Nachdenken</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>Manuelle Auswahl</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Entwurf wird überarbeitet</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>Zur aktuellen Aufgabe hinzugefügt</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>Aufgabe wird fortgesetzt…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>Ergänzung erhalten · Aufgabe läuft weiter</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Modell reagiert auf die Ergänzung…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>Vorheriger Entwurf: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2044,6 +2068,10 @@ Analyserevision %3 · %4</translation>
         <translation>Warteschlange fortsetzen</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>Jetzt einfügen</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>Aus Warteschlange entfernen</translation>
     </message>
@@ -2585,6 +2613,18 @@ Analyserevision %3 · %4</translation>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>Kurzantworten auf Ergänzungen</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Ein</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>Pro Ergänzung kann eine zusätzliche Modellanfrage berechnet werden. Automatisch nur für Morph DeepSeek 1214 aktiviert.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>Automatisch</translation>

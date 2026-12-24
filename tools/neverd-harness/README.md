@@ -4563,13 +4563,58 @@ and **Change review**, in addition to files, object progress, memory and side ch
 - **Execution records:** expand a reply's execution row to inspect actual tool
   requests, results, object/delegation identity, duration and skipped calls.
   Completed records are read from the saved run JSONL after restarting.
-- **Follow-ups:** sending while busy queues a captured request for the next
-  turn. The adjacent menu can instead supplement the current task. An active
-  tool finishes before applying that direction; announced but unstarted calls
-  receive explicit skipped results so provider histories retain valid pairing.
-  Accepted corrections are retained through compression. Switching object scope
-  requires a queued turn. Stop pauses dispatch; reopening never sends pending
-  requests automatically. Main and side drafts/queues remain independent.
+- **Follow-ups:** press Enter or click Send in the main or side chat to
+  add a message to the running task. Follow-ups supplement the original
+  request by default. Asking for progress does not end the task. A correction
+  replaces only conflicting requirements unless you explicitly cancel or
+  replace the task. Completed tool results and unfinished plan steps stay
+  available. Interrupting the first reply does not turn an ordinary chat
+  into a research submission. Harness stops waiting for the old model answer,
+  accounts for that request and sends the correction in the same run.
+  The live row acknowledges receipt without waiting for model output.
+  It switches to model activity on an actual stream update, then to the
+  answer. If the interrupted reply was already visible, the transcript
+  temporarily shows up to two lines of the earlier draft. This is a view
+  of public text, not an answer, a history entry or input to the model.
+  It goes away when the run ends or you leave the conversation.
+  The provider may still charge for the interrupted request. An active tool
+  finishes first; unstarted calls receive explicit skipped results to keep
+  each call paired with a result. Corrections survive context compression.
+  A different object scope, a text-only recovery or a task that cannot accept
+  corrections uses the queue instead (clock icon).
+- **Brief replies to updates:** the same model can answer an update in a
+  short sentence before it resumes the main answer. New instructions are
+  accepted immediately. The main answer restarts after one second without
+  another update, even if a short reply is slow. A fast reply appears
+  immediately without triggering a full rewrite between updates. Running
+  tools do not wait.
+  In advanced model settings, **Automatic** enables this only for
+  `morph-dsv41flash-1214` at Morph's `/v1/responses`. **On** enables it
+  for other routes too. Choose **Off** to avoid the extra billable request
+  per update. Its usage appears separately under **Brief replies**.
+  The model gets the new text, a short excerpt of the previous update and
+  actual progress, without attachments, tool results or tools. A completed
+  reply stays under its own message, not in the main answer or future
+  model input. A failed short reply releases the main answer immediately.
+  Unfinished short replies stop when the main answer starts or you press Stop.
+  The main request keeps the original task and all updates in order, uses
+  the regular reasoning policy and does not turn reasoning off for edits.
+  A brief reply uses the normal quick setting in Auto, or your manual
+  effort. Auto at low effort asks the model to reason briefly without
+  reducing the 384-token output limit, which includes reasoning.
+  Short replies in one run can share a warm HTTP/2 connection. Each has
+  its own stream and can finish out of order. The receipt is not a reply:
+  text appears when the model sends public output. The one-second window
+  does not guarantee a particular response time.
+  At most three short replies can run at once. Updates over 2,048 characters,
+  provider cooldowns, budgeted goals and structured tasks skip them.
+- **Send later:** use **Ctrl+Shift+Enter** (⌘+Shift+Enter on macOS) in the
+  composer or choose **Queue for the next round**. To redirect the current
+  task with a queued message, click **Steer** (the arrow in a narrow pane)
+  or press the same shortcut with the row focused. This sends its saved text
+  and references, not the current draft. Other messages keep their order and
+  a paused queue stays paused. Stop pauses dispatch. Reopening never sends
+  queued requests automatically. Main and side drafts and queues are separate.
 - **Manage the queue:** collapse the count above the composer or hover over
   a request to move it up or down. With the row focused, use Alt+↑/↓
   (Option+↑/↓ on macOS) to move it and Enter to edit. Clicking a request

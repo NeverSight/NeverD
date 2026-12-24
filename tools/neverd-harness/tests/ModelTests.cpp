@@ -3996,6 +3996,9 @@ private slots:
     QTest::newRow("plain text before reading second file") << QString("text");
     QTest::newRow("missing second input") << QString("blocked");
     QTest::newRow("prior plan is historical") << QString("history");
+    QTest::newRow("progress question keeps the plan") << QString("add");
+    QTest::newRow("explicit cancellation revises the plan")
+        << QString("replace");
   }
   void pendingPlanPreventsEarlyCompletion() {
     QFETCH(QString, mode);
@@ -4030,11 +4033,15 @@ private slots:
           {"questions", QJsonArray{}}};
     };
     const auto update = [&](const QString &state) {
-      return toolCall(
-          "update_research_plan", state,
-          {{"plan",
-            QString::fromUtf8(
-                QJsonDocument(plan(state)).toJson(QJsonDocument::Compact))}});
+      auto revised = plan(state);
+      if (state == "remove") {
+        auto steps = revised["steps"].toArray();
+        steps.removeLast();
+        revised["steps"] = steps;
+      }
+      return toolCall("update_research_plan", state,
+                      {{"plan", QString::fromUtf8(QJsonDocument(revised).toJson(
+                                    QJsonDocument::Compact))}});
     };
     if (mode == "history")
       QVERIFY(
@@ -4067,7 +4074,40 @@ private slots:
     QVERIFY(server.waitForRequest(next));
     QVERIFY(
         runtime.execution().last().toMap()["result"].toMap()["saved"].toBool());
-    if (mode == "text")
+    if (mode == "add" || mode == "replace") {
+      const bool replace = mode == "replace";
+      const auto followup =
+          replace ? "Cancel the second check. Only report the first."
+                  : "How far along are you? Also give the line counts.";
+      const auto run = runtime.runId();
+      QVERIFY(runtime.steer("followup", followup, error));
+      // Never release the superseded model response.
+      ++next;
+      QVERIFY(server.waitForRequest(next));
+      QCOMPARE(runtime.runId(), run);
+      const auto request = server.Requests.last();
+      QVERIFY(request["instructions"].toString().contains("original request"));
+      QVERIFY(request["instructions"].toString().contains("explicitly"));
+      const auto body = QJsonDocument(request["input"].toArray()).toJson();
+      QCOMPARE(body.count("Check both text files"), 1);
+      QCOMPARE(body.count(followup), 1);
+      QVERIFY(body.contains("Read second.txt"));
+      QCOMPARE(body.count("one line"), 1);
+      if (replace) {
+        // A revised plan can drop the cancelled step. No need to read
+        // the other file or falsely mark it completed to finish.
+        send({update("remove")});
+        QVERIFY(server.waitForRequest(next));
+        send({submission("done", "First file has one line.", {})});
+        QTRY_COMPARE(finished.size(), 1);
+        QCOMPARE(runtime.resultStatus(), "succeeded");
+        QJsonObject saved;
+        QVERIFY(ResearchPlan::read(*project, "", saved, error));
+        QCOMPARE(saved["steps"].toArray().size(), 1);
+        return;
+      }
+    }
+    if (mode == "text" || mode == "add")
       send(answer("One file checked."));
     else
       send({submission("early", "One file checked.", {})});
@@ -4088,7 +4128,10 @@ private slots:
       QCOMPARE(fileResult["text"].toString(), "one line\n");
     send({update(blocked ? "blocked" : "completed")});
     QVERIFY(server.waitForRequest(next));
-    send({submission("done", blocked ? "Missing input." : "Both files checked.",
+    send({submission("done",
+                     blocked         ? "Missing input."
+                     : mode == "add" ? "Both files have one line each."
+                                     : "Both files checked.",
                      {})});
     QTRY_COMPARE(finished.size(), 1);
     QCOMPARE(runtime.resultStatus(), blocked ? "partial" : "succeeded");
@@ -10000,6 +10043,38 @@ private slots:
       QCOMPARE(posted[i][0], settled[i][0]);
   }
 
+  void concurrentRepliesKeepTheirOwnStreams() {
+    Server server;
+    ModelProfile profile;
+    profile.Model = "mock";
+    profile.BaseUrl = server.url();
+    QNetworkAccessManager pool;
+    ModelClient first(nullptr, &pool), second(nullptr, &pool);
+    QSignalSpy done(&pool, &QNetworkAccessManager::finished);
+    QSignalSpy one(&first, &ModelClient::finished);
+    QSignalSpy two(&second, &ModelClient::finished);
+    first.start(profile, {}, "First", {}, {});
+    QVERIFY(server.waitForRequest(0));
+    second.start(profile, {}, "Second", {}, {});
+    QVERIFY(server.waitForRequest(1));
+
+    // An HTTP/1 peer can close one stream while a sibling is still reading.
+    auto *socket = server.Sockets[1].data();
+    socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                  "Connection: close\r\n\r\n");
+    socket->write(sseEvent({{"type", "response.completed"},
+                            {"response", response(answer("Two"))}}));
+    socket->flush();
+    QTRY_COMPARE(two.size(), 1);
+    QCOMPARE(two[0][0].value<ModelTurn>().Text, "Two");
+    QVERIFY(first.running());
+    server.respond(0, response(answer("One")));
+    QTRY_COMPARE(one.size(), 1);
+    QCOMPARE(one[0][0].value<ModelTurn>().Text, "One");
+    QCOMPARE(done.size(), 2);
+    QCOMPARE(server.Requests.size(), 2);
+  }
+
   void closingStreamsHandOffWithoutWaiting() {
     // A server closes the connection after each complete answer, and after
     // each stream the client ends at its completion event. Every follow-up
@@ -11812,6 +11887,14 @@ private slots:
     profile.BaseUrl = "https://api.morphllm.com/v1";
     profile.Model = "morph-dsv41flash-1214";
     QCOMPARE(effort(Task::Quick), "low");
+    QVERIFY(profile.steerRepliesEnabled());
+    QVERIFY(!profile.toJson().contains("steerReplies"));
+    profile.SteerReplies = false;
+    QString issue;
+    auto saved = ModelProfile::fromJson(profile.toJson(), issue);
+    QVERIFY2(saved, qPrintable(issue));
+    QVERIFY(!saved->steerRepliesEnabled());
+    profile.SteerReplies.reset();
     QCOMPARE(effort(Task::Conversation), "medium");
     QCOMPARE(effort(Task::Analysis), "high");
     profile.Capabilities = {
@@ -11823,6 +11906,13 @@ private slots:
     profile.Model = "morph-dsv41flash-1214";
     profile.BaseUrl = "https://api.morphllm.com/proxy";
     QVERIFY(effort(Task::Quick).isEmpty());
+    QVERIFY(!profile.steerRepliesEnabled());
+    settings = profile.toJson();
+    settings["steerReplies"] = "true";
+    QVERIFY(!ModelProfile::fromJson(settings, issue));
+    settings["steerReplies"] = true;
+    saved = ModelProfile::fromJson(settings, issue);
+    QVERIFY(saved && saved->steerRepliesEnabled());
     profile.BaseUrl = "https://api.openai.com/v1";
     profile.Model = "unknown";
     QVERIFY(effort(Task::Analysis).isEmpty());

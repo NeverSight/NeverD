@@ -419,8 +419,8 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     emit changed();
   });
   connect(&Client, &ModelClient::textDelta, this, [this](const QString &text) {
-    if (!JudgingEffort && !Usage.Compacting && !OutputSchema && !CountProof &&
-        !reviewingReads() && !checkingRead())
+    if (PendingSteers.isEmpty() && !JudgingEffort && !Usage.Compacting &&
+        !OutputSchema && !CountProof && !reviewingReads() && !checkingRead())
       appendText(text);
   });
   connect(&Client, &ModelClient::finished, this, [this](ModelTurn turn) {
@@ -429,7 +429,10 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     ProviderRejected = turn.Rejected;
     if (!Running || Completing)
       return;
+    const bool steered =
+        turn.Cancelled && !Cancelling && !PendingSteers.isEmpty();
     if (!endRetry(ChatExpired || PreflightExpired ? "expired"
+                  : steered                       ? "steered"
                   : turn.Cancelled                ? "cancelled"
                   : turn.Error.isEmpty()          ? "completed"
                                                   : "failed"))
@@ -479,6 +482,17 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
       return;
     }
     PreflightExpired = false;
+    if (steered) {
+      // Only the provider request ended. Its usage was settled above. Do
+      // not commit an unfinished answer or execute partially streamed calls.
+      if (audit({{"kind", "model_response"},
+                 {"steered", true},
+                 {"usage", turn.Usage},
+                 {"usageIncomplete",
+                  turn.UsageIncomplete || turn.Usage.isEmpty()}}))
+        QTimer::singleShot(0, this, &HarnessLoop::next);
+      return;
+    }
     if (Cancelling || turn.Cancelled) {
       complete({}, tr("Analysis cancelled."));
       return;
@@ -880,6 +894,9 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     emit changed();
     if (turn.Calls.isEmpty()) {
       if (!PendingSteers.isEmpty()) {
+        // The reply won the race with the deferred interrupt. No tool
+        // ran, so its replacement still owns the first chat answer.
+        AllowTextContinuation = firstChatReply;
         if (applySteering())
           QTimer::singleShot(0, this, &HarnessLoop::next);
         return;
@@ -1278,6 +1295,32 @@ QString HarnessLoop::requestInstructions() const {
                             (CompletedCalls.isEmpty() ||
                              Calculation == CalculationPhase::CountFallback);
   QString instructions = conversation ? ConversationSystem : System;
+  if (Steered) {
+    instructions +=
+        "\nThis is one ongoing task. Finish the original request and all "
+        "compatible additions. A later instruction changes only what it "
+        "conflicts with; drop earlier work only when the user explicitly "
+        "cancels or replaces it. An interrupted draft is not a completed "
+        "answer.";
+    instructions +=
+        SeparateProgress
+            ? " Progress is handled separately. Treat progress questions "
+              "as answered. Start directly with the requested result, "
+              "without a progress report or recap of superseded values."
+            : " If asked for progress, start with one brief factual "
+              "update, then continue the work in this turn.";
+    if (AllowTextContinuation)
+      instructions +=
+          " The reply is still in progress. Apply every update in order. "
+          "In the full revised result itself, preserve the requested "
+          "structure, names, exact values and ending as amended. "
+          "No commentary after the result.";
+    else
+      instructions +=
+          " Reuse completed results without repeating side effects. "
+          "Reconsider skipped calls and update any active plan to reflect "
+          "changed requirements before finishing.";
+  }
   if (ReviewTokens)
     instructions +=
         QStringLiteral("\nAim for a first solution in about %1 reasoning "
@@ -1635,7 +1678,7 @@ void HarnessLoop::finishText(const QString &text) {
   }
   RequestedAnswerCorrection = true;
   Current.append(ProviderCodec::message(
-      "user", issue + " Complete the original request with submit_result. "
+      "user", issue + " Complete the current task with submit_result. "
                       "Keep supported findings and list specific gaps as "
                       "unresolved. If a gap can be checked, the analysis "
                       "tools are still available."));
@@ -2521,7 +2564,8 @@ QVariantMap HarnessLoop::contextUsage() const {
   return value;
 }
 void RunBudget::settle(const ModelTurn &turn, const ContextUsage &measured,
-                       qint64 estimate, qint64 reservation) {
+                       qint64 estimate, qint64 reservation,
+                       std::optional<ModelProtocol> chatProtocol) {
   Reserved -= reservation;
   auto &totals = Turn;
   totals.Incomplete |= turn.UsageIncomplete;
@@ -2546,6 +2590,17 @@ void RunBudget::settle(const ModelTurn &turn, const ContextUsage &measured,
     if (!measured.Measured)
       totals.Estimated = Estimated = true;
   }
+  if (chatProtocol && (!measured.Measured || measured.Output)) {
+    const auto details = *chatProtocol == ModelProtocol::ChatCompletions
+                             ? "completion_tokens_details"
+                             : "output_tokens_details";
+    const auto reasoning =
+        turn.Usage[details].toObject()["reasoning_tokens"].toInteger(-1);
+    if (measured.Measured && reasoning >= 0 && reasoning <= measured.Output)
+      totals.Reasoning += reasoning;
+    else
+      totals.ReasoningIncomplete = true;
+  }
   if (TokenLimit > 0 && Tokens >= TokenLimit)
     LimitReached = true;
 }
@@ -2564,23 +2619,13 @@ void HarnessLoop::settleRequest(const ModelTurn &turn) {
   auto &totals = Budget->Turn;
   const auto beforeInput = totals.Input;
   const auto beforeOutput = totals.Output;
-  Budget->settle(turn, measured, RequestEstimate, RequestReservation);
+  Budget->settle(turn, measured, RequestEstimate, RequestReservation,
+                 PlainChat ? std::optional(Profile.Protocol) : std::nullopt);
   if (PlainChat && Usage.Compacting) {
     ++totals.Summaries;
     totals.SummaryIncomplete |= !measured.Measured || turn.UsageIncomplete;
     totals.SummaryInput += measured.Input;
     totals.SummaryOutput += measured.Output;
-  }
-  if (PlainChat && (!measured.Measured || measured.Output)) {
-    const auto details = Profile.Protocol == ModelProtocol::ChatCompletions
-                             ? "completion_tokens_details"
-                             : "output_tokens_details";
-    const auto reasoning =
-        turn.Usage[details].toObject()["reasoning_tokens"].toInteger(-1);
-    if (measured.Measured && reasoning >= 0 && reasoning <= measured.Output)
-      totals.Reasoning += reasoning;
-    else
-      totals.ReasoningIncomplete = true;
   }
   if (PlainChat) {
     // A retried summary is charged once, to retry. The existing summary
@@ -2608,6 +2653,13 @@ void HarnessLoop::next() {
   }
   if (!applySteering())
     return;
+  // The interrupted attempt has settled. Apply every input immediately,
+  // but let the latest short reply go first instead of launching one long
+  // request per keystroke burst. No tool or accounting is held open here.
+  if (!PrioritySteer.isEmpty() && !SeparateProgress) {
+    WaitingForSteerReply = true;
+    return;
+  }
   const bool shortAnswer = AllowTextContinuation && RequestedShorterReply;
   // One answer, including transport retries and further length stops,
   // owns the projection. A new step or overflow checkpoint replans it.
@@ -3622,9 +3674,8 @@ void HarnessLoop::invokeNext() {
     complete({}, tr("Analysis cancelled."));
     return;
   }
-  // A new user direction supersedes calls that have not started. Close each
-  // announced call explicitly before appending the new user message, preserving
-  // provider pairing even when a multi-call batch is only partly executed.
+  // Give the model a chance to reconsider unstarted calls with the new
+  // input. Close each pair without claiming the work is no longer needed.
   if (!PendingSteers.isEmpty() &&
       (NextCall < Calls.size() || !ReadQueues.isEmpty())) {
     NextCall = Calls.size();
@@ -3636,7 +3687,7 @@ void HarnessLoop::invokeNext() {
       const auto &call = Calls[index];
       const QJsonObject result{
           {"error",
-           "Not executed: a new user direction superseded this pending call."},
+           "Not executed: user input arrived. Request again if still needed."},
           {"skipped", true}};
       if (!audit({{"kind", "tool_skipped"},
                   {"callId", call.Id},
@@ -3975,14 +4026,59 @@ void HarnessLoop::invokeNext() {
       return;
   }
 }
+bool HarnessLoop::canSteer() const {
+  return !Delivery.active() && !CompactOnly && !Cancelling && !Completing &&
+         (Running || Status.isEmpty());
+}
 bool HarnessLoop::steer(const QString &inputId, const QString &text) {
-  if (Delivery.active() || CompactOnly || Cancelling || Completing ||
-      (!Running && !Status.isEmpty()))
+  if (!canSteer())
     return false;
+  SeparateProgress = false;
+  PrioritySteer.clear();
+  if (WaitingForSteerReply) {
+    WaitingForSteerReply = false;
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+  }
   PendingSteers.append({inputId, text});
+  // Abort can synchronously emit finished(). Leave the runtime's broadcast
+  // first and coalesce corrections delivered together. Never stop a tool,
+  // summary, effort assessment or verification on behalf of a follow-up.
+  if (PendingSteers.size() == 1 && Client.running()) {
+    QTimer::singleShot(0, this, [this] {
+      if (canSteer() && !PendingSteers.isEmpty() && Client.running() &&
+          !Usage.Compacting && !JudgingEffort && !ReadingDraft &&
+          !reviewingReads() && !checkingRead() &&
+          PendingReview.Reason.isEmpty())
+        Client.cancel();
+    });
+  }
   emit changed();
   return true;
 }
+void HarnessLoop::prioritizeSteerReply(const QString &inputId) {
+  PrioritySteer = inputId;
+  // A fast reply is not the end of a burst. Keep showing each one as it
+  // arrives, but don't start a full rewrite between adjacent corrections.
+  // The latest input owns the wake-up even if its reply is still in flight.
+  QTimer::singleShot(model_limits::kSteerBurstMs, Qt::PreciseTimer, this,
+                     [this, inputId] {
+                       if (PrioritySteer != inputId)
+                         return;
+                       SeparateProgress = true;
+                       if (std::exchange(WaitingForSteerReply, false))
+                         next();
+                     });
+}
+
+void HarnessLoop::steerReplyFailed(const QString &inputId) {
+  if (inputId != PrioritySteer)
+    return;
+  PrioritySteer.clear();
+  SeparateProgress = false;
+  if (std::exchange(WaitingForSteerReply, false))
+    QTimer::singleShot(0, this, &HarnessLoop::next);
+}
+
 bool HarnessLoop::applySteering() {
   while (!PendingSteers.isEmpty()) {
     SerialReadTrial = false;
@@ -3997,7 +4093,6 @@ bool HarnessLoop::applySteering() {
       CompactCalculation = false;
     }
     LastBatch = ToolBatch::None;
-    FileReadsOnly = true;
     RequestedAnswerCorrection = false;
     Scripts = {};
     FirstInput = -1;
@@ -4008,7 +4103,8 @@ bool HarnessLoop::applySteering() {
     RequestedArgumentCorrection = false;
     RequestedShorterReply = false;
     RetryingEmpty = false;
-    AllowTextContinuation = false;
+    // A steer is not a completed tool round. Preserve the existing chat
+    // mode and deadline; don't unlock submit_result for ordinary writing.
     RecoveringOverflow = PublicReply = false;
     RebuiltThinkingReply = false;
     FullChatInput = 0;
@@ -4033,13 +4129,8 @@ bool HarnessLoop::applySteering() {
     MatchingLength = 0;
     PendingSubmissionRepair = DeferredForRepair = false;
     PendingReview = {};
-    CompletedCalls.clear();
-    FileReadFacts.clear();
-    ImportFacts.clear();
-    ModelCheckpoint.clear();
-    PendingWork.clear();
-    BlockedWork.clear();
-    ActivePlan.clear();
+    // Invalidate the proposed answer, not the work. The plan, completed
+    // calls and retained observations still belong to this same run.
     Candidate = {};
     Review = {};
     SubmittedResult = {};
@@ -4049,6 +4140,7 @@ bool HarnessLoop::applySteering() {
                 {"inputId", input.first},
                 {"text", input.second}}))
       return false;
+    Steered = true;
     Current.append(ProviderCodec::message("user", input.second));
     // The compaction retention anchor must contain every accepted correction,
     // including when the correction arrived after the original prompt.

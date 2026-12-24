@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>插隊簡短回覆</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>使用者明確要求深度推理</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>手動選擇</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>正在調整草稿</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>已補充到目前工作</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>繼續處理任務…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>已收到補充，繼續目前的工作</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>模型正在處理補充…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>上一版草稿：%1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2044,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>繼續傳送</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>插隊</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>從佇列中移除</translation>
     </message>
@@ -2585,6 +2613,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>插隊時簡短回覆</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>每次插隊可能多計一次模型請求的費用。「自動」只會為 Morph DeepSeek 1214 開啟。</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>自動選擇</translation>

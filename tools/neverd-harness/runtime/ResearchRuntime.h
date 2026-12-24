@@ -99,7 +99,7 @@ public:
   void messageEdited(const QJsonObject &usage);
   static QVariantMap savedPreviewTotals(const QString &directory);
   SessionUsage &sessionUsage() { return SessionTotals; }
-  void restoreRejectedInput(QJsonObject &conversation) const;
+  void finishInputs(QJsonObject &conversation);
   bool start(const Project &project, const ModelProfile &profile, QString key,
              QString mcp, const QString &prompt, const QString &objectId,
              QJsonArray sharedMemory, QString &error,
@@ -133,6 +133,9 @@ public:
                            const QString &identity) const;
   QString selectedObjectId() const { return SelectedId; }
   bool reviewPending() const { return PendingReviews != 0; }
+  bool canSteer() const {
+    return Running && !Cancelling && Root && Root->canSteer();
+  }
   bool steer(const QString &inputId, const QString &text, QString &error,
              const QString &userText = {});
   bool running() const { return Running; }
@@ -277,6 +280,13 @@ private:
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
   QPointer<ModelClient> GoalReviewer;
+  QNetworkAccessManager *ReplyPool = nullptr;
+  QList<ModelClient *> ReplyClients;
+  QString PreviousUpdate;
+  QVariantMap SteerReplies;
+  ModelClient *steerReplyClient();
+  void replyToSteer(const QString &inputId, const QString &userText);
+  void stopSteerReplies();
   void reviewGoal(const QString &answer, std::function<void()> finish);
   QJsonArray SharedMemory;
   QJsonArray MemoryEvidence;

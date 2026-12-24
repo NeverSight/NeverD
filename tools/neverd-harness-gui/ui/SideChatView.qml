@@ -129,7 +129,7 @@ ColumnLayout {
         navigationDock: sideNavigation
         Layout.fillWidth: true; Layout.fillHeight: true
         compact: true; allowQuote: true
-        messages: view.chat ? (view.showInherited ? view.chat.inheritedMessages.concat(view.chat.messages) : view.chat.messages) : []
+        sourceMessages: view.chat ? (view.showInherited ? view.chat.inheritedMessages.concat(view.chat.messages) : view.chat.messages) : []
         onLinkRequested: link => view.backend.openTextLink(link)
         onQuoteRequested: messageId => view.backend.quoteSideAnswer(messageId)
         Label {
@@ -225,7 +225,11 @@ ColumnLayout {
                     onCompactionAction: (run, action) => view.backend.manageCompaction(true, run, action)
                     onBranchBeforeRequested: messageList.previewBranch("")
                     onCompactRequested: view.backend.compactSession(true)
-                    onSubmitRequested: view.backend.sendSideRequest()
+                    onSubmitRequested: {
+                        if (canSteer) view.backend.steerDraft("", contextUsage.run.id, true)
+                        else queueRequested()
+                    }
+                    onQueueRequested: view.backend.sendSideRequest()
                 }
             }
             GridLayout {
@@ -322,8 +326,8 @@ ColumnLayout {
                         primary: true
                         round: true
                         objectName: "sideSend"
-                        glyph: inputQueue.queueing ? "clock" : "send"
-                        hint: inputQueue.queueing
+                        glyph: inputQueue.queueing && !composer.canSteer ? "clock" : "send"
+                        hint: composer.canSteer ? qsTr("Add to the current task") : inputQueue.queueing
                               ? qsTr("Enter to queue for the next round · Shift+Enter for a new line")
                               : qsTr("Enter to send · Shift+Enter for a new line")
                         enabled: composer.canSubmit
@@ -335,8 +339,17 @@ ColumnLayout {
                         onClicked: sideSendMode.open()
                         ThemedMenu {
                             id: sideSendMode; y: -height - 8
-                            ThemedMenuItem { text: qsTr("Add to the current task"); onTriggered: view.backend.submitSideRequest("steer") }
-                            ThemedMenuItem { text: qsTr("Queue for the next round"); onTriggered: view.backend.submitSideRequest("queue") }
+                            ThemedMenuItem {
+                                text: qsTr("Add to the current task")
+                                keyHint: view.backend.shortcutText("Return")
+                                enabled: composer.canSteer && composer.canSubmit
+                                onTriggered: composer.submitRequested()
+                            }
+                            ThemedMenuItem {
+                                text: qsTr("Queue for the next round")
+                                keyHint: view.backend.shortcutText("Ctrl+Shift+Return")
+                                onTriggered: composer.queueRequested()
+                            }
                         }
                     }
                 }

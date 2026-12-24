@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>短い返信</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>深い推論を明示的に指定</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>手動で選択</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>下書きを修正中</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>現在のタスクに追加済み</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>タスクを続行中…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>追記を受信 · タスクを続行中</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>モデルが追記に応答中…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>変更前の下書き：%1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2044,6 +2068,10 @@ Analysis revision %3 · %4</source>
         <translation>キューを再開</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>割り込み</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>キューから削除</translation>
     </message>
@@ -2585,6 +2613,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>追加メッセージへの短い返信</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>オン</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>追加のたびにモデルへのリクエストが 1 回分課金される場合があります。自動では Morph DeepSeek 1214 でのみ有効です。</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>自動</translation>

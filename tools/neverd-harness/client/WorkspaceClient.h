@@ -284,6 +284,10 @@ public:
   Q_INVOKABLE bool submitRequest(const QString &objectId, const QString &mode);
   Q_INVOKABLE void discardQueuedInput(const QString &id);
   Q_INVOKABLE bool resumeInputQueue();
+  Q_INVOKABLE bool steerDraft(const QString &objectId, const QString &runId,
+                              bool side);
+  Q_INVOKABLE bool steerQueuedInput(const QString &id, const QString &runId,
+                                    bool side);
   Q_INVOKABLE bool updateQueuedInput(const QString &id, const QString &action,
                                      const QString &text, bool side);
   Q_INVOKABLE QVariantList execution(const QString &runId);

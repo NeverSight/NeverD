@@ -166,7 +166,7 @@ if(BUILD_TESTING)
   qt_add_resources(NeverDHarnessAppearanceTests harness_test_icons PREFIX "/harness/icons" FILES "${_harness_logo}")
   target_include_directories(NeverDHarnessAppearanceTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}"
     "${harness_dir}" "${CMAKE_CURRENT_SOURCE_DIR}/../neverd-gui/app")
-  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Test Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
+  target_link_libraries(NeverDHarnessAppearanceTests PRIVATE Qt6::Quick Qt6::Network Qt6::Test Qt6::Concurrent neverd-harness-translations neverd-harness-model-defaults)
   if(APPLE)
     target_link_libraries(NeverDHarnessAppearanceTests PRIVATE "-framework AppKit")
   elseif(MSVC)
