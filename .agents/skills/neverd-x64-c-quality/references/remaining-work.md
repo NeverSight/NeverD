@@ -1604,10 +1604,13 @@ conditional memory, invocation lifetime and both C routes remain open.
   the width of the memory access or retype a shared arithmetic input.
   The preview does not authorize a native relocation or select a Windows
   `swprintf` signature by name.
-- Windows driver tag literals belong to a documented integer argument, not
-  to all constants with printable bytes. Match both name and arity in
-  `WindowsTag.h`. Check literal order and spaces against the numeric value,
-  and leave pointer tags and raw WDF dispatches with hidden globals alone.
+- For system calls, a declared enum supplies its own names, including the
+  first valid spelling of same-value aliases. Do not infer a mask just
+  because constants are powers of two. Match name, arity and parameter
+  roles in `CallArgumentConstants.cpp` on both C routes. Keep `POOL_TYPE`
+  separate from 64-bit `POOL_FLAGS`; check unknown bits and macro scope.
+  For integer tags check literal order and spaces against the numeric
+  value; leave pointer tags and raw WDF dispatches with hidden globals alone.
 - The i386 `_setjmp3` runtime prototype now owns its two fixed stack words
   and open DWORD tail before SSA. Both C routes preserve the buffer pointer,
   count and every recovered tail argument through direct, loaded-IAT and

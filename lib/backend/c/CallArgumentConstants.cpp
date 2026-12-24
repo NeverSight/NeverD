@@ -1,0 +1,284 @@
+//===- CallArgumentConstants.cpp - Named C argument values -------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+///
+/// \file
+/// Select a named value only in its declared enumeration or a documented
+/// system parameter. Keep the original integer for unrecognised choices.
+///
+//===----------------------------------------------------------------------===//
+
+#include "CallArgumentConstants.h"
+
+#include "CIdentifier.h"
+#include "WindowsTag.h"
+
+#include "llvm/ADT/StringExtras.h"
+
+#include <initializer_list>
+
+namespace neverd::c_detail {
+
+std::optional<std::string> enumeratorName(const NdType &Type, uint64_t Value) {
+  if (!Type.IsEnum ||
+      Type.FieldDisplayOffsets.size() != Type.FieldDisplayNames.size())
+    return std::nullopt;
+  for (size_t I = 0; I < Type.FieldDisplayOffsets.size(); ++I) {
+    if (Type.FieldDisplayOffsets[I] != Value)
+      continue;
+    const auto &Name = Type.FieldDisplayNames[I];
+    if (!Name.empty() && canonicalizeCProjectionIdentifier(Name, "") == Name)
+      return Name;
+  }
+  return std::nullopt;
+}
+
+llvm::ArrayRef<WindowsArgument> windowsArguments(llvm::StringRef Name,
+                                                 size_t Count) {
+  using enum WindowsArgument;
+  struct Routine {
+    llvm::StringLiteral Name;
+    std::initializer_list<WindowsArgument> Parameters;
+  };
+  // Never infer a role from a suffix or a parameter named "Flags".
+  // Raw WDF dispatches with a hidden globals argument do not match.
+  static constexpr Routine Routines[] = {
+      {"ExAllocatePool", {Pool, Raw}},
+      {"ExAllocatePoolWithQuota", {QuotaPool, Raw}},
+      {"ExAllocateCacheAwareRundownProtection", {Pool, Tag}},
+      {"FsRtlAllocatePool", {Pool, Raw}},
+      {"FsRtlAllocatePoolWithQuota", {QuotaPool, Raw}},
+      {"ExAllocatePoolWithTag", {Pool, Raw, Tag}},
+      {"ExAllocatePoolWithQuotaTag", {QuotaPool, Raw, Tag}},
+      {"ExAllocatePoolWithTagPriority", {Pool, Raw, Tag, Priority}},
+      {"ExAllocatePool2", {PoolFlags, Raw, Tag}},
+      {"ExAllocatePool3", {PoolFlags, Raw, Tag, Raw, Raw}},
+      {"ExAllocatePoolZero", {Pool, Raw, Tag}},
+      {"ExAllocatePoolUninitialized", {Pool, Raw, Tag}},
+      {"ExAllocatePoolQuotaZero", {QuotaPool, Raw, Tag}},
+      {"ExAllocatePoolQuotaUninitialized", {QuotaPool, Raw, Tag}},
+      {"ExAllocatePoolPriorityZero", {Pool, Raw, Tag, Priority}},
+      {"ExAllocatePoolPriorityUninitialized", {Pool, Raw, Tag, Priority}},
+      {"FsRtlAllocatePoolWithTag", {Pool, Raw, Tag}},
+      {"FsRtlAllocatePoolWithQuotaTag", {QuotaPool, Raw, Tag}},
+      {"FsRtlAllocateAePushLock", {Pool, Tag}},
+      {"_RxAllocatePoolWithTag", {Raw, Raw, Tag, Raw, Raw}},
+      {"ExFreePoolWithTag", {Raw, Tag}},
+      {"ExFreePool2", {Raw, Tag, Raw, Raw}},
+      {"ExInitializeNPagedLookasideList", {Raw, Raw, Raw, Raw, Raw, Tag, Raw}},
+      {"ExInitializePagedLookasideList", {Raw, Raw, Raw, Raw, Raw, Tag, Raw}},
+      {"ExInitializeLookasideListEx",
+       {Raw, Raw, Raw, Pool, Raw, Raw, Tag, Raw}},
+      // Object reference tracing. The Ob macros call the Obf exports.
+      {"ObReferenceObjectWithTag", {Raw, Tag}},
+      {"ObDereferenceObjectWithTag", {Raw, Tag}},
+      {"ObfReferenceObjectWithTag", {Raw, Tag}},
+      {"ObfDereferenceObjectWithTag", {Raw, Tag}},
+      {"ObDereferenceObjectDeferDeleteWithTag", {Raw, Tag}},
+      {"ObReferenceObjectByHandleWithTag", {Raw, Raw, Raw, Raw, Tag, Raw, Raw}},
+      {"ObReferenceObjectByPointerWithTag", {Raw, Raw, Raw, Raw, Tag}},
+      // Filter manager, NDIS, storage and video ports, and WDF.
+      {"FltAllocatePoolAlignedWithTag", {Raw, Pool, Raw, Tag}},
+      {"FltFreePoolAlignedWithTag", {Raw, Raw, Tag}},
+      {"NdisAllocateMemoryWithTag", {Raw, Raw, Tag}},
+      {"NdisAllocateMemoryWithTagPriority", {Raw, Raw, Tag, Priority}},
+      {"NdisFreeMemoryWithTagPriority", {Raw, Raw, Tag}},
+      {"NdisAllocateGenericObject", {Raw, Tag, Raw}},
+      {"StorPortAllocatePool", {Raw, Raw, Tag, Raw}},
+      {"VideoPortAllocatePool", {Raw, Raw, Raw, Tag}},
+      {"WdfMemoryCreate", {Raw, Pool, Tag, Raw, Raw, Raw}},
+      {"WdfLookasideListCreate", {Raw, Raw, Pool, Raw, Tag, Raw}},
+      // Allocation and protection are separate domains even at the same call.
+      {"ZwAllocateVirtualMemory", {Raw, Raw, Raw, Raw, Allocation, Protection}},
+      {"NtAllocateVirtualMemory", {Raw, Raw, Raw, Raw, Allocation, Protection}},
+      {"ZwFreeVirtualMemory", {Raw, Raw, Raw, FreeType}},
+      {"NtFreeVirtualMemory", {Raw, Raw, Raw, FreeType}},
+      {"VirtualAlloc", {Raw, Raw, Allocation, Protection}},
+      {"VirtualAllocEx", {Raw, Raw, Raw, Allocation, Protection}},
+      {"VirtualFree", {Raw, Raw, FreeType}},
+      {"VirtualFreeEx", {Raw, Raw, Raw, FreeType}},
+      {"VirtualProtect", {Raw, Raw, Protection, Raw}},
+      {"VirtualProtectEx", {Raw, Raw, Raw, Protection, Raw}},
+      {"MmMapIoSpaceEx", {Raw, Raw, Protection}},
+      {"MmProtectMdlSystemAddress", {Raw, Protection}},
+  };
+  for (const auto &R : Routines)
+    if (Count == R.Parameters.size() && Name == R.Name)
+      return {R.Parameters.begin(), Count};
+  return {};
+}
+
+namespace {
+struct Symbol {
+  uint64_t Value;
+  llvm::StringLiteral Name;
+};
+
+// wdm.h: POOL_TYPE and EX_POOL_PRIORITY are choices, not sets of flags.
+// These names are fallbacks for imports without a recovered enum definition.
+constexpr Symbol PoolTypes[] = {{0, "NonPagedPool"},
+                                {1, "PagedPool"},
+                                {4, "NonPagedPoolCacheAligned"},
+                                {5, "PagedPoolCacheAligned"},
+                                {0x20, "NonPagedPoolSession"},
+                                {0x21, "PagedPoolSession"},
+                                {0x200, "NonPagedPoolNx"},
+                                {0x204, "NonPagedPoolNxCacheAligned"},
+                                {0x220, "NonPagedPoolSessionNx"}};
+constexpr Symbol Priorities[] = {{0, "LowPoolPriority"},
+                                 {8, "LowPoolPrioritySpecialPoolOverrun"},
+                                 {9, "LowPoolPrioritySpecialPoolUnderrun"},
+                                 {16, "NormalPoolPriority"},
+                                 {24, "NormalPoolPrioritySpecialPoolOverrun"},
+                                 {25, "NormalPoolPrioritySpecialPoolUnderrun"},
+                                 {32, "HighPoolPriority"},
+                                 {40, "HighPoolPrioritySpecialPoolOverrun"},
+                                 {41, "HighPoolPrioritySpecialPoolUnderrun"}};
+constexpr Symbol PoolModifiers[] = {{0x10, "POOL_RAISE_IF_ALLOCATION_FAILURE"},
+                                    {0x100, "POOL_COLD_ALLOCATION"}};
+constexpr Symbol QuotaModifiers[] = {{8, "POOL_QUOTA_FAIL_INSTEAD_OF_RAISE"},
+                                     {0x100, "POOL_COLD_ALLOCATION"}};
+// POOL_FLAGS is a 64-bit integer, not POOL_TYPE. Do not name range
+// delimiters, reserved bits or aliases of the same bit.
+constexpr Symbol PoolBits[] = {{0x40, "POOL_FLAG_NON_PAGED"},
+                               {0x80, "POOL_FLAG_NON_PAGED_EXECUTE"},
+                               {0x100, "POOL_FLAG_PAGED"},
+                               {1, "POOL_FLAG_USE_QUOTA"},
+                               {2, "POOL_FLAG_UNINITIALIZED"},
+                               {4, "POOL_FLAG_SESSION"},
+                               {8, "POOL_FLAG_CACHE_ALIGNED"},
+                               {0x20, "POOL_FLAG_RAISE_ON_FAILURE"},
+                               {0x100000000ULL, "POOL_FLAG_SPECIAL_POOL"}};
+// winnt.h: page access occupies one choice; modifiers are independent.
+constexpr Symbol PageAccess[] = {{1, "PAGE_NOACCESS"},
+                                 {2, "PAGE_READONLY"},
+                                 {4, "PAGE_READWRITE"},
+                                 {8, "PAGE_WRITECOPY"},
+                                 {0x10, "PAGE_EXECUTE"},
+                                 {0x20, "PAGE_EXECUTE_READ"},
+                                 {0x40, "PAGE_EXECUTE_READWRITE"},
+                                 {0x80, "PAGE_EXECUTE_WRITECOPY"}};
+constexpr Symbol PageModifiers[] = {{0x100, "PAGE_GUARD"},
+                                    {0x200, "PAGE_NOCACHE"},
+                                    {0x400, "PAGE_WRITECOMBINE"}};
+constexpr Symbol Allocations[] = {
+    {0x1000, "MEM_COMMIT"},        {0x2000, "MEM_RESERVE"},
+    {0x80000, "MEM_RESET"},        {0x100000, "MEM_TOP_DOWN"},
+    {0x200000, "MEM_WRITE_WATCH"}, {0x400000, "MEM_PHYSICAL"},
+    {0x1000000, "MEM_RESET_UNDO"}, {0x20000000, "MEM_LARGE_PAGES"}};
+constexpr Symbol Frees[] = {{0x4000, "MEM_DECOMMIT"}, {0x8000, "MEM_RELEASE"}};
+} // namespace
+
+std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
+                                       unsigned Bytes,
+                                       const TypeRef &Parameter) {
+  using enum WindowsArgument;
+  const unsigned Width = Role == PoolFlags ? 8 : 4;
+  if (Role == Raw || Bytes < Width || (Width == 4 && Bits > UINT32_MAX))
+    return {};
+  if (Parameter && (Parameter->Size != Width ||
+                    (Parameter->Kind != NdTypeKind::Int && !Parameter->IsEnum)))
+    return {};
+  const bool Typed = Parameter && Parameter->IsEnum;
+  if (Typed) {
+    // A specific recovered declaration takes precedence over a name match.
+    if (auto Name = enumeratorName(*Parameter, Bits))
+      return *Name;
+    if ((Role != Pool && Role != QuotaPool) ||
+        (Parameter->SourceName != "_POOL_TYPE" &&
+         Parameter->SourceName != "POOL_TYPE"))
+      return {};
+  }
+  if (Role == Tag) {
+    auto Text = windowsTagLiteral(Bits);
+    UsesTags |= !Text.empty();
+    return Text;
+  }
+
+  llvm::ArrayRef<Symbol> Choices, Flags;
+  uint64_t Base = 0;
+  switch (Role) {
+  case Pool:
+  case QuotaPool:
+    Choices = PoolTypes;
+    Flags = Role == Pool ? llvm::ArrayRef(PoolModifiers)
+                         : llvm::ArrayRef(QuotaModifiers);
+    Base = Bits;
+    for (auto F : Flags)
+      Base &= ~F.Value;
+    break;
+  case Priority:
+    Choices = Priorities;
+    Base = Bits;
+    break;
+  case PoolFlags:
+    Flags = PoolBits;
+    break;
+  case Allocation:
+    Flags = Allocations;
+    break;
+  case FreeType:
+    Choices = Frees;
+    Base = Bits;
+    break;
+  case Protection:
+    Choices = PageAccess;
+    Flags = PageModifiers;
+    Base = Bits & 0xff;
+    break;
+  default:
+    return {};
+  }
+  const auto Literal = [&](uint64_t Number) {
+    return "0x" + llvm::utohexstr(Number) + (Width == 8 ? "ULL" : "U");
+  };
+  std::string Text;
+  const auto Append = [&](Symbol S) {
+    Definitions.try_emplace(S.Name, Literal(S.Value));
+    if (!Text.empty())
+      Text += " | ";
+    Text += S.Name;
+  };
+  if (!Choices.empty()) {
+    if (Typed) {
+      if (auto Name = enumeratorName(*Parameter, Base))
+        Text = *Name;
+    } else {
+      for (auto Choice : Choices)
+        if (Choice.Value == Base) {
+          Append(Choice);
+          break;
+        }
+    }
+    if (Text.empty())
+      return {};
+    Bits &= ~Base;
+  }
+  for (auto Flag : Flags)
+    if (Bits & Flag.Value) {
+      Append(Flag);
+      Bits &= ~Flag.Value;
+    }
+  if (!Text.empty() && Bits)
+    Text += " | " + Literal(Bits);
+  return Text;
+}
+
+void WindowsConstants::writeBegin(llvm::raw_ostream &OS) const {
+  for (const auto &[Name, Value] : Definitions)
+    OS << "#pragma push_macro(\"" << Name << "\")\n#undef " << Name
+       << "\n#define " << Name << " " << Value << "\n";
+  if (UsesTags)
+    OS << WindowsTagBegin;
+}
+
+void WindowsConstants::writeEnd(llvm::raw_ostream &OS) const {
+  if (UsesTags)
+    OS << WindowsTagEnd;
+  for (const auto &Entry : Definitions)
+    OS << "#pragma pop_macro(\"" << Entry.first << "\")\n";
+}
+
+} // namespace neverd::c_detail

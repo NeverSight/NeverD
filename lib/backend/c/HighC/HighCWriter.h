@@ -18,6 +18,7 @@
 #include "../CIdentifier.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
+#include "../CallArgumentConstants.h"
 #include "../DebugParamBinding.h"
 #include "../FloatConversion.h"
 #include "../MIPS/CRecordEntry.h"
@@ -829,8 +830,10 @@ public:
   /// of a function of this unit that takes it (computeCallIdentifier).
   std::optional<std::string> renderAArch64ResultCall(const HighExpr &E);
 
-  static std::string windowsTagText(const HighExpr &Arg);
-  bool UsesWindowsTags = false;
+  void collectWindowsArguments(const HighExpr &Call);
+  llvm::DenseMap<std::pair<const HighExpr *, unsigned>, std::string>
+      WindowsArgumentTexts;
+  c_detail::WindowsConstants WindowsConstants;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;

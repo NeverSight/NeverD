@@ -17,6 +17,7 @@
 #include "../CIdentifier.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
+#include "../CallArgumentConstants.h"
 #include "../DebugParamBinding.h"
 #include "LLVMCSourceFunctions.h"
 
@@ -1191,7 +1192,7 @@ public:
   bool NeedsUnalignedTypes = false;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
-  bool UsesWindowsTags = false;
+  c_detail::WindowsConstants WindowsConstants;
   std::set<std::string> IntrinsicMappedNames;
   LLVMCAnalysisState Analysis;
   llvm::DominatorTree Dominators;

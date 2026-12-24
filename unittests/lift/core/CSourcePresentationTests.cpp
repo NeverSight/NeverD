@@ -27,6 +27,7 @@
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
@@ -741,73 +742,90 @@ TEST(CSourcePresentation, WindowsPrintfTypesAnExactWidthLoadAtItsRead) {
   Check(u"%d", 4, "", false, true);
 }
 
+static void checkWindowsCall(
+    std::string Name, llvm::ArrayRef<uint64_t> Arguments,
+    llvm::function_ref<void(llvm::StringRef, llvm::StringRef)> Check,
+    BinaryFormat Format = BinaryFormat::COFF, DebugContext *Debug = nullptr) {
+  SCOPED_TRACE(Name);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = Format;
+  Image.Bits = Bitness::Bits64;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Format;
+  Options.Image = &Image;
+  Options.EmitComments = false;
+  HighFunc Function;
+  Function.Entry = 0x1000;
+  Function.Name = "render";
+  Function.ReturnType = NdType::makeVoid();
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(Name, 0x3000, {});
+  std::string Types, Values;
+  for (unsigned I = 0; I < Arguments.size(); ++I) {
+    if (I) {
+      Types += ", ";
+      Values += ", ";
+    }
+    const auto Value = Arguments[I];
+    Call.CallExpr->Operands.push_back(
+        HighExpr::makeConst(Value, 8, ConstantAddressProvenance::Scalar));
+    Types += "i64";
+    Values += "i64 " + std::to_string(Value);
+  }
+  Function.Body.push_back(Call);
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(
+      "target datalayout = \"e-p:64:64\"\ndeclare void @" + Name + "(" + Types +
+          ")\ndefine void @render() {\n call void @" + Name + "(" + Values +
+          ")\n ret void\n}",
+      Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  if (Debug)
+    rewrite_source::setOriginalVA(*Module->getFunction(Name), 0x3000);
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Module, Out, Options, Debug, &Image)
+                     : HighCEmitter().emit({Function}, Out, Options, Debug));
+    auto Pos = Source.rfind(Name + "(");
+    ASSERT_NE(Pos, std::string::npos);
+    // A by-value record can contain its own calls to memcpy.
+    auto Args = llvm::StringRef(Source)
+                    .drop_front(Pos + Name.size() + 1)
+                    .split('\n')
+                    .first.rsplit(");")
+                    .first;
+    Check(Source, Args);
+  }
+}
+
 TEST(CSourcePresentation, WindowsTagLiteralsBelongToOneParameter) {
   auto Check = [](std::string Name, unsigned Count, unsigned Index,
                   uint64_t Value, llvm::StringRef Literal,
                   BinaryFormat Format = BinaryFormat::COFF) {
-    SCOPED_TRACE(Name);
-    BinaryImage Image;
-    Image.Arch = Arch::X64;
-    Image.Format = Format;
-    Image.Bits = Bitness::Bits64;
-    CEmitterOptions Options;
-    Options.TheArch = Image.Arch;
-    Options.Format = Format;
-    Options.Image = &Image;
-    Options.EmitComments = false;
-    HighFunc Function;
-    Function.Entry = 0x1000;
-    Function.Name = "render";
-    Function.ReturnType = NdType::makeVoid();
-    HighStmt Call;
-    Call.Kind = StmtKind::Call;
-    Call.CallExpr = HighExpr::makeCall(Name, 0x3000, {});
-    std::string Types, Values;
-    for (unsigned I = 0; I < Count; ++I) {
-      if (I) {
-        Types += ", ";
-        Values += ", ";
-      }
-      // The same bits in a size, flag or pointer slot are not a tag.
-      Call.CallExpr->Operands.push_back(
-          HighExpr::makeConst(Value, 8, ConstantAddressProvenance::Scalar));
-      Types += "i64";
-      Values += "i64 " + std::to_string(Value);
-    }
-    Function.Body.push_back(Call);
-    llvm::LLVMContext Context;
-    llvm::SMDiagnostic Diagnostic;
-    auto Module = llvm::parseAssemblyString(
-        "target datalayout = \"e-p:64:64\"\ndeclare void @" + Name + "(" +
-            Types + ")\ndefine void @render() {\n call void @" + Name + "(" +
-            Values + ")\n ret void\n}",
-        Diagnostic, Context);
-    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
-    for (bool LLVM : {false, true}) {
-      SCOPED_TRACE(LLVM);
-      std::string Source;
-      llvm::raw_string_ostream Out(Source);
-      ASSERT_TRUE(
-          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
-               : HighCEmitter().emit({Function}, Out, Options));
-      auto Pos = Source.rfind(Name + "(");
-      ASSERT_NE(Pos, std::string::npos);
-      EXPECT_EQ(Source.find("#pragma GCC diagnostic ignored \"-Wmultichar\"") !=
-                    std::string::npos,
-                !Literal.empty());
-      auto Args = llvm::StringRef(Source)
-                      .drop_front(Pos + Name.size() + 1)
-                      .split(");")
-                      .first;
-      for (unsigned I = 0; I < Count; ++I) {
-        auto [Arg, Rest] = Args.split(", ");
-        if (I == Index && !Literal.empty())
-          EXPECT_EQ(Arg, Literal) << Source;
-        else
-          EXPECT_FALSE(Arg.contains('\'')) << Source;
-        Args = Rest;
-      }
-    }
+    // The same bits in a size, flag or pointer slot are not a tag.
+    checkWindowsCall(
+        Name, std::vector<uint64_t>(Count, Value),
+        [&](llvm::StringRef Source, llvm::StringRef Args) {
+          EXPECT_EQ(
+              Source.find("#pragma GCC diagnostic ignored \"-Wmultichar\"") !=
+                  std::string::npos,
+              !Literal.empty());
+          for (unsigned I = 0; I < Count; ++I) {
+            auto [Arg, Rest] = Args.split(", ");
+            if (I == Index && !Literal.empty())
+              EXPECT_EQ(Arg, Literal) << Source.str();
+            else
+              EXPECT_FALSE(Arg.contains('\'')) << Source.str();
+            Args = Rest;
+          }
+        },
+        Format);
   };
   Check("ExAllocatePoolWithTag", 3, 2, 0x206B6444, "' kdD'");
   Check("ExAllocatePool3", 5, 2, 0x31676154, "'1gaT'");
@@ -830,6 +848,147 @@ TEST(CSourcePresentation, WindowsTagLiteralsBelongToOneParameter) {
   Check("WdfObjectReferenceWithTag", 2, 1, 0x206B6444, ""); // PVOID
   Check("WdfMemoryCreate", 7, 3, 0x206B6444, "");           // hidden globals
   Check("ExAllocatePoolWithTag", 3, 2, 0x206B6444, "", BinaryFormat::ELF);
+}
+
+namespace {
+class WindowsCallDebug final : public NullDebugContext {
+public:
+  FunctionSym FS;
+  WindowsCallDebug() {
+    FS.Addr = 0x3000;
+    FS.ReturnType = NdType::makeVoid();
+    FS.PrototypeFromHeader = true;
+    FS.PrototypeLibrary = "test-header";
+    FS.PlatformConvention = true;
+  }
+  std::optional<FunctionSym>
+  resolvePrototype(llvm::StringRef Name) const override {
+    return Name == FS.Name ? std::optional(FS) : std::nullopt;
+  }
+  std::optional<FunctionSym> resolveFunction(va_t Address) const override {
+    return Address == FS.Addr ? std::optional(FS) : std::nullopt;
+  }
+  bool hasInfo() const override { return true; }
+};
+} // namespace
+
+TEST(CSourcePresentation, WindowsEnumAliasesUseDeclarationOrder) {
+  WindowsCallDebug Debug;
+  auto Kind = NdType::makeNamedRecord("Mode", 4, true);
+  Kind->FieldDisplayNames = {"DefaultMode", "OtherSpelling", "FirstMode",
+                             "SecondMode"};
+  Kind->FieldDisplayOffsets = {0, 0, 1, 2};
+  Debug.FS.Name = "setMode";
+  Debug.FS.Params = {{"mode", Kind}};
+  checkWindowsCall(
+      "setMode", {0},
+      [](llvm::StringRef Source, llvm::StringRef Args) {
+        EXPECT_EQ(Args, "DefaultMode") << Source.str();
+        EXPECT_FALSE(Source.contains("#define DefaultMode"));
+      },
+      BinaryFormat::COFF, &Debug);
+  // A choice is not a mask just because its values happen to be powers of two.
+  checkWindowsCall(
+      "setMode", {3},
+      [](llvm::StringRef, llvm::StringRef Args) {
+        EXPECT_FALSE(Args.contains("Mode |")) << Args.str();
+      },
+      BinaryFormat::COFF, &Debug);
+}
+
+TEST(CSourcePresentation, WindowsConstantsRespectTheActualPrototype) {
+  WindowsCallDebug Debug;
+  auto Word = NdType::makeInt(8, false);
+  auto Dword = NdType::makeInt(4, false);
+  auto Address = NdType::makeStruct({Word});
+  ASSERT_TRUE(Address);
+  Address->SourceName = "PhysicalAddress";
+  Debug.FS.Name = "MmMapIoSpaceEx";
+  Debug.FS.Params = {{"address", Address}, {"size", Word}, {"protect", Dword}};
+  checkWindowsCall(
+      Debug.FS.Name, {0, 4096, 0x204},
+      [](llvm::StringRef Source, llvm::StringRef Args) {
+        EXPECT_TRUE(Args.ends_with(", PAGE_READWRITE | PAGE_NOCACHE"))
+            << Source.str();
+      },
+      BinaryFormat::COFF, &Debug);
+
+  Debug.FS.Name = "ExAllocatePoolWithTag";
+  Debug.FS.PrototypeLibrary = "local-types";
+  Debug.FS.Params = {{"first", Dword}, {"size", Word}, {"last", Dword}};
+  checkWindowsCall(
+      Debug.FS.Name, {0, 64, 0x206b6444},
+      [](llvm::StringRef Source, llvm::StringRef Args) {
+        EXPECT_FALSE(Args.contains("NonPagedPool") || Args.contains("' kdD'"))
+            << Source.str();
+        EXPECT_FALSE(Source.contains("#define NonPagedPool "));
+      },
+      BinaryFormat::COFF, &Debug);
+}
+
+TEST(CSourcePresentation, WindowsSystemConstantsRespectArgumentDomains) {
+  auto Check = [](std::string Name, llvm::ArrayRef<uint64_t> Values,
+                  llvm::StringRef Expected) {
+    checkWindowsCall(Name, Values,
+                     [&](llvm::StringRef Source, llvm::StringRef Args) {
+                       auto Remaining = Expected;
+                       // An open HighC declaration retains the machine
+                       // carrier on ordinary numeric arguments.
+                       for (size_t I = 0; I < Values.size(); ++I) {
+                         auto [Arg, Rest] = Args.split(", ");
+                         auto [Want, Next] = Remaining.split(", ");
+                         if (Want == "0")
+                           Arg.consume_front("(uint64_t)");
+                         EXPECT_EQ(Arg.str(), Want.str()) << Source.str();
+                         Args = Rest;
+                         Remaining = Next;
+                       }
+                       EXPECT_TRUE(Args.empty() && Remaining.empty());
+                     });
+  };
+  Check("ExAllocatePoolWithTag", {0, 0, 0x206B6444}, "NonPagedPool, 0, ' kdD'");
+  Check("ExAllocatePoolWithTagPriority", {0x200, 0, 0, 16},
+        "NonPagedPoolNx, 0, 0, NormalPoolPriority");
+  Check("ExAllocatePoolWithTag", {0x111, 0, 0},
+        "PagedPool | POOL_RAISE_IF_ALLOCATION_FAILURE | POOL_COLD_ALLOCATION, "
+        "0, 0");
+  Check("ExAllocatePoolWithQuotaTag", {8, 0, 0},
+        "NonPagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, 0, 0");
+  Check("FltAllocatePoolAlignedWithTag", {0, 1, 0, 0}, "0, PagedPool, 0, 0");
+  Check("ExAllocatePool2", {0x42, 0, 0x206B6444},
+        "POOL_FLAG_NON_PAGED | POOL_FLAG_UNINITIALIZED, 0, ' kdD'");
+  Check("ExAllocatePool3", {0x100000100, 0, 0, 0, 0},
+        "POOL_FLAG_PAGED | POOL_FLAG_SPECIAL_POOL, 0, 0, 0, 0");
+  Check("ZwAllocateVirtualMemory", {0, 0, 0, 0, 0x3000, 0x104},
+        "0, 0, 0, 0, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE | PAGE_GUARD");
+  Check("VirtualFree", {0, 0, 0x8000}, "0, 0, MEM_RELEASE");
+  checkWindowsCall(
+      "ExAllocatePool2", {0x8000000000000050ULL, 0, 0},
+      [](llvm::StringRef Source, llvm::StringRef Args) {
+        EXPECT_TRUE(
+            Args.starts_with("POOL_FLAG_NON_PAGED | 0x8000000000000010"))
+            << Source.str();
+        EXPECT_TRUE(Source.contains("#define POOL_FLAG_NON_PAGED 0x40ULL"))
+            << Source.str();
+        EXPECT_FALSE(Source.contains("POOL_FLAG_PAGED"));
+      });
+  auto NoNames = [](llvm::StringRef Source, llvm::StringRef Args) {
+    EXPECT_FALSE(Args.contains("Pool") || Args.contains("POOL_") ||
+                 Args.contains("PAGE_") || Args.contains("MEM_"))
+        << Source.str();
+    EXPECT_FALSE(Source.contains("#define POOL_")) << Source.str();
+  };
+  checkWindowsCall("ExAllocatePool2", {0, 0x40, 0}, NoNames);
+  checkWindowsCall("ExAllocatePool2", {0x10, 0, 0}, NoNames);
+  checkWindowsCall("ExAllocatePool2", {0x40, 0}, NoNames);
+  checkWindowsCall("ExAllocatePoolWithTag", {0x100000000, 0, 0}, NoNames);
+  checkWindowsCall("ExAllocatePoolWithTag", {0x40, 0, 0}, NoNames);
+  checkWindowsCall("ExAllocatePoolWithTag", {8, 0, 0}, NoNames);
+  checkWindowsCall("ExAllocatePoolWithQuotaTag", {0x10, 0, 0}, NoNames);
+  checkWindowsCall("ExAllocatePoolWithTag", {0, 0, 0}, NoNames,
+                   BinaryFormat::ELF);
+  checkWindowsCall("PrivateExAllocatePoolWithTag", {0, 0, 0}, NoNames);
+  checkWindowsCall("VirtualProtect", {0, 0, 3, 0}, NoNames);
 }
 
 TEST(CSourcePresentation, TypedImageCallArgumentsRetainTheirStorageAddress) {

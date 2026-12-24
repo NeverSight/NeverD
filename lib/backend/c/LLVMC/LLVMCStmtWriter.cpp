@@ -19,7 +19,6 @@
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
 #include "../WindowsPrintf.h"
-#include "../WindowsTag.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
@@ -7877,12 +7876,13 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   const auto Printf = RecordCall || SourceImport
                           ? c_detail::WindowsPrintfCall{Printed}
                           : printfArguments(Call, CalleeName, Printed);
-  const auto Tag = Opts.Format == BinaryFormat::COFF && !RecordCall &&
-                           !Opts.PreserveLLVMFunctionTypes &&
-                           (!DirectCallee || DirectCallee->isDeclaration()) &&
-                           Printed == Call.arg_size()
-                       ? c_detail::windowsTagIndex(CalleeName, Printed)
-                       : std::nullopt;
+  const auto Roles =
+      Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes &&
+              (!DirectCallee || DirectCallee->isDeclaration()) &&
+              (!Function || !isUserFunctionDeclaration(*Function)) &&
+              Printed == Call.arg_size()
+          ? c_detail::windowsArguments(CalleeName, Printed)
+          : llvm::ArrayRef<c_detail::WindowsArgument>();
   // A Go string passes its address and then its length, and has no
   // terminator: the text it holds reads beside its address, before the
   // comma, as many bytes as the length the call passes after it says.
@@ -7927,16 +7927,33 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
             ? RecordCall->Parameters[ArgIdx].Pieces[0].Argument
             : ArgIdx;
     const llvm::Value *Operand = Call.getArgOperand(Source);
-    if (Tag == ArgIdx && !userDeclaresRoutine(CalleeName) &&
+    // In particular, a loaded import slot can have a checked prototype
+    // even when debugCallee cannot resolve the call. Name its enumerator
+    // before the general source-import bridge would cast it back to an int.
+    // An earlier aggregate need not hide a later one-to-one scalar.
+    if (const auto *Bits = llvm::dyn_cast<llvm::ConstantInt>(Operand);
+        (SourceImport || !Roles.empty()) && Source == ArgIdx && Bits &&
+        Bits->getBitWidth() <= 64 &&
         !Call.getMetadata("neverd.source.analyst-call") &&
         !Call.getAttributes()
              .getParamAttr(Source, LLVMSourceArgumentType)
              .isValid()) {
-      if (const auto *Bits = llvm::dyn_cast<llvm::ConstantInt>(Operand);
-          Bits && (Bits->getBitWidth() == 32 || Bits->getBitWidth() == 64)) {
-        if (auto Text = c_detail::windowsTagLiteral(Bits->getZExtValue());
-            !Text.empty()) {
-          UsesWindowsTags = true;
+      const TypeRef Parameter = Function && ArgIdx < Function->Params.size()
+                                    ? Function->Params[ArgIdx].second
+                                    : nullptr;
+      const auto Value = Bits->getZExtValue();
+      if (SourceImport && Parameter && Parameter->IsEnum &&
+          Parameter->Size * 8 <= Bits->getBitWidth())
+        if (auto Name = enumeratorDisplay(Parameter, Value)) {
+          Expr += *Name;
+          continue;
+        }
+      if (!Roles.empty() && Roles[ArgIdx] != c_detail::WindowsArgument::Raw &&
+          (Bits->getBitWidth() == 32 || Bits->getBitWidth() == 64) &&
+          !userDeclaresRoutine(CalleeName)) {
+        auto Text = WindowsConstants.argument(
+            Roles[ArgIdx], Value, Bits->getBitWidth() / 8, Parameter);
+        if (!Text.empty()) {
           Expr += Text;
           continue;
         }
@@ -8419,10 +8436,8 @@ std::optional<std::string> LLVMCWriter::enumeratorDisplay(const TypeRef &Ty,
     return std::nullopt;
   if (Dbg)
     Dbg->completeType(Ty);
-  auto Name = Ty->displayFieldNameAt(Val);
+  auto Name = c_detail::enumeratorName(*Ty, Val);
   if (!Name)
-    return std::nullopt;
-  if (canonicalizeCProjectionIdentifier(*Name, "") != *Name)
     return std::nullopt;
   if (HeaderCallRecords.count(cNamedTypeSpelling(Ty->SourceName)))
     HeaderCallRecords.insert(*Name);

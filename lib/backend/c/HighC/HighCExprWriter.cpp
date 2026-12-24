@@ -24,7 +24,6 @@
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../WindowsPrintf.h"
-#include "../WindowsTag.h"
 #include "../render/MIPS/MIPSScalar.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -2587,13 +2586,33 @@ void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
                 [](const auto &It) { return !It.second.Destination; });
 }
 
-std::string HighCWriter::windowsTagText(const HighExpr &Arg) {
-  if (Arg.Kind != ExprKind::Const || !isPlainInteger(Arg.Type) ||
-      (Arg.Type->Size != 4 && Arg.Type->Size != 8) ||
-      (Arg.ConstProvenance != ConstantAddressProvenance::Unknown &&
-       Arg.ConstProvenance != ConstantAddressProvenance::Scalar))
-    return {};
-  return c_detail::windowsTagLiteral(Arg.ConstVal);
+// Plan these before writing the first function: the prelude needs the exact
+// constants, and parallel function writers must not discover new definitions.
+void HighCWriter::collectWindowsArguments(const HighExpr &Call) {
+  const auto Name = callIdentifier(Call);
+  const auto Roles = c_detail::windowsArguments(Name, Call.Operands.size());
+  if (Roles.empty() || calledDefinition(Call) || userDeclaresCallee(Name))
+    return;
+  const auto Callee = debugCallee(Call);
+  if (Callee && isUserFunctionDeclaration(*Callee))
+    return;
+  for (unsigned I = 0; I < Roles.size(); ++I) {
+    const auto &Arg = Call.Operands[I];
+    if (Roles[I] == c_detail::WindowsArgument::Raw || !Arg ||
+        Arg->Kind != ExprKind::Const || !isPlainInteger(Arg->Type) ||
+        (Arg->ConstProvenance != ConstantAddressProvenance::Unknown &&
+         Arg->ConstProvenance != ConstantAddressProvenance::Scalar))
+      continue;
+    const TypeRef Parameter =
+        Callee ? expectedDebugCallArgType(*Callee, I, &Call) : nullptr;
+    if (Parameter && Parameter->IsEnum && Dbg)
+      Dbg->completeType(Parameter);
+    auto Text = WindowsConstants.argument(Roles[I], Arg->ConstVal,
+                                          Arg->Type->Size, Parameter);
+    if (!Text.empty())
+      WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
+                                       std::move(Text));
+  }
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
@@ -3446,10 +3465,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                           ? c_detail::WindowsPrintfCall{PrintedArgs}
                           : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
-  const auto Tag = UsesWindowsTags && !RecordCall && !E.SourceCalleeType &&
-                           !External.empty() && PrintedArgs == E.Operands.size()
-                       ? c_detail::windowsTagIndex(External, PrintedArgs)
-                       : std::nullopt;
+  const bool WindowsCall = !WindowsArgumentTexts.empty() && !External.empty() &&
+                           PrintedArgs == E.Operands.size();
   // The string an argument points to reads beside it, before the comma.
   std::string Note;
   for (size_t I = 0; I < PrintedArgs; ++I) {
@@ -3550,13 +3567,14 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
-    if (Tag == I) {
-      if (auto Text = windowsTagText(*Op); !Text.empty()) {
+    if (WindowsCall && Source == I) {
+      if (auto It = WindowsArgumentTexts.find({&E, static_cast<unsigned>(I)});
+          It != WindowsArgumentTexts.end()) {
         Note.clear();
         S += SourceRecorder && CurrentFunc
                  ? SourceRecorder->expression(CurrentFunc->Entry, *Op,
-                                              std::move(Text))
-                 : Text;
+                                              It->second)
+                 : It->second;
         continue;
       }
     }

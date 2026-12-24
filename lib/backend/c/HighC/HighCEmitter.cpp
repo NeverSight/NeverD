@@ -23,7 +23,6 @@
 #include "../OriginalImageSlotNotes.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
-#include "../WindowsTag.h"
 #include "../render/MIPS/MIPSScalar.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -1977,15 +1976,9 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
         Expr->Type->Size <= sizeof(uint64_t))
       PossibleRotateWidths |= 1u << Expr->Type->Size;
     if (Expr->Kind == ExprKind::Call) {
-      if (!UsesWindowsTags && Opts.Format == BinaryFormat::COFF &&
-          !Expr->IsIndirectCall && !Expr->SourceCalleeType &&
-          Expr->IntrinsicId == Intrinsic::None) {
-        const auto Name = callIdentifier(*Expr);
-        if (auto I = c_detail::windowsTagIndex(Name, Expr->Operands.size());
-            I && Expr->Operands[*I] && !calledDefinition(*Expr) &&
-            !userDeclaresCallee(Name))
-          UsesWindowsTags = !windowsTagText(*Expr->Operands[*I]).empty();
-      }
+      if (Opts.Format == BinaryFormat::COFF && !Expr->IsIndirectCall &&
+          !Expr->SourceCalleeType && Expr->IntrinsicId == Intrinsic::None)
+        collectWindowsArguments(*Expr);
       NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
       NeedsAArch64ResultStorage |=
           ResultStorage && Expr->IndirectResultArgument;
@@ -6178,8 +6171,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   writeForwardDecls(Funcs);
   writeImageObjects();
   writeGoStaticClosures();
-  if (UsesWindowsTags)
-    OS << c_detail::WindowsTagBegin;
+  WindowsConstants.writeBegin(OS);
 
   // Every identifier a call can take is declared: the definitions, and each
   // copy of this writer that prints some of them, reuse callIdentifier's
@@ -6206,8 +6198,7 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
         OS << "\n";
     }
   recordSourceNames(Funcs);
-  if (UsesWindowsTags)
-    OS << c_detail::WindowsTagEnd;
+  WindowsConstants.writeEnd(OS);
   if (WritesMISA)
     OS << riscv::MISACEnd;
   if (PreserveDSPControl || AvoidMSA)

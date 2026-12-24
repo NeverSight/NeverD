@@ -3538,12 +3538,7 @@ std::optional<std::string> HighCWriter::enumeratorDisplay(const TypeRef &Ty,
     return std::nullopt;
   if (Dbg)
     Dbg->completeType(Ty);
-  auto Name = Ty->displayFieldNameAt(Val);
-  if (!Name)
-    return std::nullopt;
-  if (canonicalizeCProjectionIdentifier(*Name, "") != *Name)
-    return std::nullopt;
-  return Name;
+  return c_detail::enumeratorName(*Ty, Val);
 }
 
 TypeRef HighCWriter::enumTypeOfExpr(const HighExpr &E) const {

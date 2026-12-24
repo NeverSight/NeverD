@@ -2001,8 +2001,28 @@ Required zeros, register arguments, nonconstant evaluations and mixed
 suffixes stay. This changes neither the recovered machine operands nor the
 stores themselves.
 
-For a Windows driver import, both C writers use `WindowsTag.h` to match
-the public name, argument count and position of a documented integer tag.
+Both C writers prefer the declared name of an exact enumerator. Multiple
+names of the same value in one enumeration are aliases: use the first
+valid C identifier in declaration order. This does not relax the unique
+field requirement for overlapping record members. LLVM-C also consults
+the checked signature of a loaded import before casting its arguments.
+
+`CallArgumentConstants.cpp` matches the public name, arity and argument
+positions of Windows imports. It distinguishes choices, bit masks and a
+choice with modifiers. For example, the first argument to
+[ExAllocatePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithtag)
+is a [POOL_TYPE](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/ne-wdm-_pool_type):
+zero is `NonPagedPool`. The first argument to `ExAllocatePool2` and
+`ExAllocatePool3` instead holds 64-bit
+[POOL_FLAGS](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/pool_flags).
+Virtual memory allocation, release and page protection likewise have
+separate domains. A page's low byte is one access choice, not a set of
+independent bits. A mask keeps any unnamed remainder in hexadecimal.
+Unrecognized choices, dynamic values and unrelated integer arguments
+are not guessed from the pattern of their bits. Only names needed by a
+unit and not supplied by its enum type need scoped constant definitions.
+
+For documented integer tags, `WindowsTag.h` owns the literal spelling.
 For example, [ExAllocatePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithtag)
 takes its tag third and [ExFreePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exfreepoolwithtag)
 takes it second. Spell one to four printable ASCII bytes in C literal
