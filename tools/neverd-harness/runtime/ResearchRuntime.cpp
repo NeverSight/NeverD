@@ -541,7 +541,39 @@ bool ResearchRuntime::prepareSummary(const ModelProfile &profile,
   return true;
 }
 
+// A process must explicitly opt into paid, speculative requests. Forecast
+// just one exchange ahead using consecutive observations of the same chat.
+// Never change the input allowance or block an answer waiting for a result.
+void ResearchRuntime::forecastPreview(qint64 idleMs) {
+  const auto &phases = Budget->Turn.Phases;
+  const auto context = Root->contextUsage();
+  if (!canPrepare() || !context.value("measured").toBool() ||
+      Budget->Turn.Incomplete || Budget->Turn.Estimated ||
+      phases.Answer.Requests != 1 || phases.Retry.Requests ||
+      !TurnBackground.isEmpty()) {
+    LastAnswer.invalidate();
+    return;
+  }
+  const auto tokens = context.value("tokens").toLongLong();
+  if (phases.Summary.Requests)
+    SummaryMs = phases.Summary.Ms;
+  if (idleMs >= 0 && !phases.Summary.Requests) {
+    const auto growth = tokens - LastTokens;
+    const auto latency = SummaryMs > 0 ? SummaryMs : phases.Answer.Ms;
+    Forecast = {{"idleMs", idleMs},
+                {"growth", growth},
+                {"latencyMs", latency},
+                {"due", growth > 0 &&
+                            tokens + growth >= Profile.compactionThreshold() &&
+                            latency > 0 && idleMs >= latency}};
+  }
+  LastTokens = tokens;
+  LastAnswer.start();
+}
+
 void ResearchRuntime::messageEdited(const QJsonObject &usage) {
+  LastAnswer.invalidate();
+  Forecast.clear();
   // Publish only after the transcript and its context have both committed.
   if (Root && !usage.isEmpty())
     Root->refreshEditedUsage(usage);
@@ -620,8 +652,17 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   const bool sameChat = plainChat && options.SessionId == SessionId &&
                         project.Id == ProjectValue.Id &&
                         effective.toJson() == Profile.toJson();
+  const bool adaptive =
+      plainChat && !options.CompactOnly && effective.deepSeekFamily() &&
+      qEnvironmentVariable("NEVERD_HARNESS_PREVIEW_SCHEDULE") == "adaptive";
+  if (!adaptive || !sameChat) {
+    LastAnswer.invalidate();
+    SummaryMs = 0;
+  }
+  const auto idleMs = LastAnswer.isValid() ? LastAnswer.elapsed() : -1;
+  Forecast.clear();
   const bool join =
-      sameChat && Preview && Preview->Prepared.Summarized > 0 &&
+      !adaptive && sameChat && Preview && Preview->Prepared.Summarized > 0 &&
       effective.deepSeekFamily() &&
       qEnvironmentVariable("NEVERD_HARNESS_PREVIEW_JOIN") == "bounded";
   if (join) {
@@ -741,8 +782,9 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   });
   connect(Root, &HarnessLoop::steeringApplied, this,
           &ResearchRuntime::steeringApplied);
-  const auto finish = [this](const QString &text, const QString &error,
-                             bool cancelled) {
+  const auto finish = [this, adaptive, idleMs](const QString &text,
+                                               const QString &error,
+                                               bool cancelled) {
     if (Preview)
       discardCompaction();
     const auto &totals = Budget->Turn;
@@ -796,6 +838,10 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
     if (cancelled || !error.isEmpty() || resultStatus() != "succeeded")
       CompactIntent = false;
     Running = false;
+    if (adaptive && !cancelled && error.isEmpty())
+      forecastPreview(idleMs);
+    else
+      LastAnswer.invalidate();
     Key.clear();
     Subtasks.clear();
     AuditFile.close();
@@ -2173,11 +2219,8 @@ void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
 }
 QJsonObject ResearchRuntime::turnUsage(const QJsonArray &messages) const {
   auto usage = TurnUsage;
-  if (Root) {
-    const auto attempts = Root->contextAttempts(messages);
-    if (!attempts.isEmpty())
-      usage["contextAttempts"] = attempts;
-  }
+  if (Root)
+    Root->recordContextAttempts(usage, messages);
   return usage;
 }
 
@@ -2193,6 +2236,8 @@ QVariantMap ResearchRuntime::contextUsage() const {
     usage["compactionIntent"] = Running ? "waiting" : "confirm";
   if (canPrepare())
     usage["canPrepare"] = true;
+  if (!Forecast.isEmpty())
+    usage["previewForecast"] = Forecast;
   if (Running && Root && Root->joiningPreview())
     usage["joiningPreview"] = true;
   if (Preview)

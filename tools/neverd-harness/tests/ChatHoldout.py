@@ -415,12 +415,55 @@ def multilingual_tasks(draw):
                        family=family)
 
 
+def long_tasks(draw, output):
+    """Same draw across products. A restart is not a human next-day visit."""
+    fixtures = Path(__file__).parent / "fixtures"
+    prompts = json.loads((fixtures / "dialogue-v7.json").read_bytes())
+    extended = json.loads((fixtures / "dialogue-v8.json").read_bytes())
+    if prompts.keys() != extended.keys():
+        raise ValueError("language mismatch")
+    for lang, (update, copy) in extended.items():
+        acknowledge, ask = prompts[lang][3], prompts[lang][-1]
+        for family in ("middle", "revision", "restart", "continuation"):
+            name = f"long-{output}-{family}-{lang}"
+            codes = [digest([draw, name, i])[:10].upper() for i in range(258)]
+            if len(set(codes)) != len(codes):
+                raise ValueError("ambiguous draw")
+            middle = 112 + int(codes[-1][:2], 16) % 33
+            table = "\n".join(
+                f"| {'B' if i == middle else 'R' + str(i)} | {code} |"
+                for i, code in enumerate(codes[:-1])
+            )
+            steps = [("ask", table + "\n" + acknowledge, "OK")]
+            answer = codes[middle]
+            if family in ("revision", "restart"):
+                answer = codes[-1]
+                steps.append(("ask", update.format(b=answer), "OK"))
+            if family == "continuation":
+                # Long, non-periodic text. A real endpoint is never fault-injected.
+                # A 128-token trial must still fit in four windows. These
+                # non-periodic hex groups target about two output windows.
+                answer = " ".join(codes[:output // 4])
+                question = copy + "\n" + answer
+            else:
+                question = ask
+            steps.append(("reopen" if family == "restart" else "ask", question, answer))
+            (task,) = render({name: steps})
+            yield dict(task, language=lang, queryLanguage=lang, family=family)
+
+
 REGRESSION = "dialogue-holdout-v3"
 FRESH = "dialogue-holdout-v4"
 TRANSFER = "dialogue-holdout-v5"
 BLIND = score.BLIND_SUITE
 MULTILINGUAL = score.MULTILINGUAL
+LONG_DIALOGUE = score.LONG_DIALOGUE
 PANELS = {
+    LONG_DIALOGUE: (
+        lambda: (t for cap in (128, 512) for t in long_tasks("template", cap)),
+        "dialogue-v8/4bc62c",
+        "f8298934084a4fe5f013ab9aa8652cb9e4a6e82ba56ad37c2c0c1ff7ba904ede",
+    ),
     MULTILINGUAL: (
         lambda: multilingual_tasks("template"),
         "dialogue-v7/8cde41",
@@ -513,10 +556,15 @@ def exact(task, sample):
         elif expected == {"sameAs": 0}:
             expected = trace[0]["answer"].strip()
         status = "cancelled" if action == "cancel" else "succeeded"
+        strict = task.get("family") == "continuation" and step is task["script"][-1]
+        if strict and sample["track"] == "matched":
+            # A short direct response cannot demonstrate recovery at this cap.
+            correct &= any(p.get("limited") for p in posts if p["kind"] == "answer")
+            correct &= bool(posts and posts[-1]["kind"] == "continuation")
         correct &= (
             result["status"] == status
             and result["observed"]
-            and result["answer"].strip() == expected
+            and (result["answer"] if strict else result["answer"].strip()) == expected
             and n >= (2 if action in ("compact", "cut") else 1)
         )
     if count != len(sample["posts"]):
@@ -524,7 +572,7 @@ def exact(task, sample):
     return correct
 
 
-def fixture(task, server, arrival, release):
+def fixture(task, server, arrival, release, protocol="responses"):
     class Replies(list):
         def __getitem__(self, index):
             if index == 0 and task["intervention"] == ["cancel"]:
@@ -533,7 +581,7 @@ def fixture(task, server, arrival, release):
             return super().__getitem__(index)
 
     def reply(text, limited=False):
-        return live.replay.protocol_reply("responses", text, limited=limited)
+        return live.replay.protocol_reply(protocol, text, limited=limited)
 
     replies = Replies()
     for step, answer in zip(task["script"], task["answers"]):
@@ -541,6 +589,11 @@ def fixture(task, server, arrival, release):
             answer = f"{int(task['taskDigest'][:8], 16) % 100_000_000:08d}"
         if step["action"] == "compact":
             replies.append(reply(live.replay.SUMMARY))
+        if task.get("family") == "continuation" and step is task["script"][-1]:
+            # Loopback only. Do not send a marker or force a fault on a live endpoint.
+            split = len(answer) // 2
+            replies.append(reply(answer[:split], True))
+            answer = answer[split:]
         if step["action"] == "cut":
             split = answer.index("，" if task["language"] == "zh" else ";") + 1
             replies.append(reply(answer[:split], True))
@@ -556,7 +609,7 @@ def digest(value):
 
 
 def public(items):
-    """Project Responses items without item IDs or model reasoning."""
+    """Project public protocol items without item IDs or model reasoning."""
     result = []
     for role, text in live.replay.public_turns(items):
         # One ordered user record replaces any number of old prompts.
@@ -628,6 +681,11 @@ def retained_history(state, sources):
     return result, valid
 
 
+def wire_items(event):
+    body = event["request"]
+    return body["input"] if "input" in body else body["messages"]
+
+
 def summary_checks(log, history, state, sources):
     # Manual checkpoints in this corpus summarize the prefix only. Join
     # actual JSONL segments in UTF-16 offset order before comparing roles.
@@ -643,7 +701,7 @@ def summary_checks(log, history, state, sources):
     cursor = 0
     valid = len(requests) == len(responses) and bool(requests)
     for i, e in enumerate(requests):
-        text = e["request"]["input"][-1]["content"]
+        text = live.replay.public_turns(wire_items(e))[-1][1]
         _, marker, chunk = text.partition(
             "Next ordered transcript segment (may continue a JSONL record):\n"
         )
@@ -707,7 +765,7 @@ def answer_checks(events, expected):
             prefix = public(event["output"])
         if event["kind"] != "model_request":
             continue
-        sent = public(event["request"]["input"])
+        sent = public(wire_items(event))
         if event.get("phase") == "continue_text":
             # A partial turn is not committed history. The last user item
             # locates the seam; it must not replace the original question.
@@ -776,7 +834,7 @@ CORRECTIONS = {
 def play(c, task, server, *, attempts=None):
     arrival, release = threading.Event(), threading.Event()
     if server:
-        fixture(task, server, arrival, release)
+        fixture(task, server, arrival, release, c.protocol)
     else:
         live.check(not task["intervention"])
     start = time.monotonic()
@@ -803,7 +861,7 @@ def play(c, task, server, *, attempts=None):
             c.idle()
             observed = c.usage.get("compactions") == count + 1
             log = [e for e in c.events() if e.get("runId") not in previous]
-            attempts.extend(live.posts(log, c.model, None, "responses"))
+            attempts.extend(live.posts(log, c.model, None, c.protocol))
             if observed:
                 state = json.loads(next(c.book.rglob("context.json")).read_bytes())
                 history, checks = summary_checks(log, history, state, sources)
@@ -828,14 +886,14 @@ def play(c, task, server, *, attempts=None):
                     try:
                         pending = [e for e in c.events() if e.get("runId") not in sources]
                         attempts.extend(live.judge_posts(pending))
-                        attempts.extend(live.posts(pending, c.model, None, "responses"))
+                        attempts.extend(live.posts(pending, c.model, None, c.protocol))
                     except (OSError, ValueError, KeyError, TypeError):
                         # A torn final audit line cannot invalidate earlier receipts.
                         pass
                 raise
             if first is None and latency is not None:
                 first = offset + latency
-        posts = live.posts(events, c.model, None, "responses")
+        posts = live.posts(events, c.model, None, c.protocol)
         attempts.extend(live.judge_posts(events))
         attempts.extend(posts)
         if action == "cut":

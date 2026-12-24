@@ -3289,6 +3289,29 @@ stays the library's. Byte patches land in the member's bytes in the library,
 the project input names the member, analysis identities include it,
 reanalysis keeps it, and every member's project files are kept apart under
 `.member-<SHA-256 of its key>`.
+A Mach-O file set (MH_FILESET), as Apple's kernel collections are, is read
+as one of its images, by the Mach-O loader: the image the load options name
+(`archive_member`, which names a static library's member too) by the id or
+the position its LC_FILESET_ENTRY gives it (`macho_loader::filesetEntries`);
+a set refuses a load that names none, listing its images. Each image's file
+offsets count from the start of the file, so the image reads from its
+header's offset as any Mach-O file does: its own segments, symbols and
+function starts. A base kernel collection keeps the chained fixups of all
+its images in its own top-level LC_DYLD_CHAINED_FIXUPS, of the kernel cache
+pointer formats (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`, stride 4, and
+`DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`, stride 1), whose target is an offset
+from the lowest address of the collection its level names, level 0 being
+the base collection itself. `macho_loader::applyKernelCollectionFixups`
+walks each chain through the file, as it runs across images, and applies
+the pointers inside the image read; an authenticated one is kept as its
+signing recipe, as an arm64e image's is. A pointer of another level, and an
+image that keeps fixups of its own, as a pageable or auxiliary collection's
+do, lead into collections NeverD does not read and refuse the load. The
+image records its id as its member (`ArchiveMember`): the project input
+names it, its project files are its own, and analysis identities include
+it. A file set's image is not patched. `neverd_identify_json` gives each
+image a row named by its id, and the object inspector lists the images as
+its File Set Images table.
 For a selected dyld cache image, debug discovery does not inspect the container
 or automatically attach its adjacent companions. Explicit DWARF and MAP paths
 retain the existing selected-image architecture and identity checks.
@@ -4750,6 +4773,22 @@ where the image maps nothing, such as a rebased one, is refused. A dry run
 reports the same without changing the session. The import is saved with the
 image's names and annotations, or, when the options ask, held for the session
 alone.
+
+The text other tools write about a program is read as records of names,
+comments and functions (`interop::read`, `lib/debug/InteropNames.cpp`): an
+IDC script as IDA dumps a database (its `set_name`, `set_cmt`, `add_func`,
+`set_func_flags` FUNC_NORET and `apply_type` calls, and their older names),
+a symbol list as nm writes it (its code symbols also function starts), a
+CSV table of addresses and names (its header's columns, else address, name
+and comment) and Ghidra's XML export of a program (its symbols but those
+Ghidra made up, its functions with their ranges and signatures, and its
+comments). `neverd_interop_import_json` gives them to a session's image:
+names and comments as the database import gives them (`ImportedNames.h`, which
+both share), and each function start where the image maps code as a
+function, with its declaration or noreturn stated, a statement that does
+not read refused with the reason. No such text names the build it
+describes, so a file most of whose addresses lie where the image maps
+nothing is refused as another build's or a rebased one's.
 
 ## Local types boundary
 

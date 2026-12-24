@@ -96,18 +96,23 @@ void setARMFunctionModes(Loader &Target, const BinaryLoadOptions &Opts) {
   Target.setARMFunctionModes(std::move(Modes));
 }
 
-/// Have \p Target read the member \p Member of a static library; a member
-/// chosen for a file of any other format refuses the load.
+/// Have \p Target read the member \p Member of a static library, or the
+/// image it names of a Mach-O file set; a member chosen for a file of any
+/// other format refuses the load.
 Error chooseArchiveMember(Loader &Target, const archive::MemberChoice &Member) {
   if (auto *Library = dynamic_cast<archive::StaticLibraryLoader *>(&Target)) {
     Library->setMember(Member);
+    return Error::success();
+  }
+  if (auto *MachO = dynamic_cast<MachOLoader *>(&Target)) {
+    MachO->setMember(Member);
     return Error::success();
   }
   if (Member.empty())
     return Error::success();
   return createStringError(inconvertibleErrorCode(),
                            "a member is chosen, but the file is no static "
-                           "library");
+                           "library or Mach-O file set");
 }
 
 Error checkLoadedOptions(const BinaryImage &Img,

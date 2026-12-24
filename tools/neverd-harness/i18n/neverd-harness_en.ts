@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>Reported usage reached %1 tokens.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>Continue work</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>Context timeline · Sending does not prove recall.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>Sent to summarizer: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

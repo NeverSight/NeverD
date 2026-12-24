@@ -5,6 +5,7 @@ add_neverd_component_library(NeverDDebugInfo
   DebugFileIdentity.cpp
   DebugInfoDiscovery.cpp
   IDADatabaseNames.cpp
+  InteropNames.cpp
   PDBFunctionNameHint.cpp
   PDBLoader.cpp
   PDB20Loader.cpp

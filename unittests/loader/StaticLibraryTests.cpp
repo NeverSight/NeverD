@@ -225,7 +225,8 @@ TEST_F(StaticLibrary, TheOnlyObjectIsReadUnasked) {
   auto Plain = load(Object, {"alpha.o", {}});
   ASSERT_FALSE(bool(Plain));
   EXPECT_EQ(llvm::toString(Plain.takeError()),
-            "a member is chosen, but the file is no static library");
+            "a member is chosen, but the file is no static library or "
+            "Mach-O file set");
 }
 
 TEST_F(StaticLibrary, MembersThatShareANameAreToldApartByTheirIds) {

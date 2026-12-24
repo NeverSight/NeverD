@@ -2877,9 +2877,10 @@ void HarnessLoop::next() {
   sendTurn(turn, instructions, History, VisibleTools, request);
 }
 
-QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
+void HarnessLoop::recordContextAttempts(QJsonObject &usage,
+                                        const QJsonArray &messages) const {
   if (Posted.isEmpty())
-    return {};
+    return;
   // A branch has message IDs, an original chat has run IDs. Match these
   // before the transcript is published, never by searching for similar text.
   QHash<QString, qsizetype> positions;
@@ -2890,7 +2891,7 @@ QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
       positions.insert(entry["runId"].toString(), i + 1);
   }
   positions.remove(QString{});
-  QJsonArray attempts;
+  QJsonArray attempts, checkpoints;
   for (const auto &post : Posted) {
     QJsonArray ranges, omissions;
     bool unlinked = false;
@@ -2907,7 +2908,9 @@ QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
       } else
         ranges.append(QJsonObject{{"first", n}, {"last", n}});
     };
-    for (auto i = post.First; i < post.Groups.size(); ++i) {
+    const bool checkpoint = post.SummaryEnd >= 0;
+    const auto end = checkpoint ? post.SummaryEnd : post.Groups.size();
+    for (auto i = post.First; !post.Segment && i < end; ++i) {
       const auto group = post.Groups.at(i).toObject();
       const auto key = group["runId"].toString(group["messageId"].toString());
       const auto n = positions.value(key);
@@ -2952,6 +2955,16 @@ QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
                         {"omittedCharacters", omitted},
                         {"reason", dropped ? "continuation" : "capacity"}});
     }
+    if (checkpoint) {
+      // This is the summarizer's historical input, not a delivery or
+      // evidence that a particular fact survived. Preserve answer numbering.
+      checkpoints.append(QJsonObject{{"before", attempts.size()},
+                                     {"ranges", ranges},
+                                     {"omissions", omissions},
+                                     {"segment", post.Segment},
+                                     {"unlinked", unlinked}});
+      continue;
+    }
     const auto current = positions.value(TranscriptRunId) - 1;
     include(current > 0 && messages.at(current - 1).toObject()["role"] == "user"
                 ? current
@@ -2963,7 +2976,10 @@ QJsonArray HarnessLoop::contextAttempts(const QJsonArray &messages) const {
                                 {"followup", post.Followup},
                                 {"unlinked", unlinked}});
   }
-  return attempts;
+  if (!attempts.isEmpty())
+    usage["contextAttempts"] = attempts;
+  if (!checkpoints.isEmpty())
+    usage["summaryAttempts"] = checkpoints;
 }
 
 QString HarnessLoop::requestPhase() const {
@@ -3078,6 +3094,9 @@ void HarnessLoop::sendTurn(TurnProfile turn, const QString &instructions,
         QJsonObject{{"fullHash", stateHash(full)},
                     {"fullEstimate", ContextUsage::estimate(full)},
                     {"trigger", Profile.compactionThreshold()},
+                    {"window", Profile.ContextTokens},
+                    {"reserved", Profile.OutputTokens},
+                    {"envelope", model_limits::kContextEnvelopeTokens},
                     {"reduced", reduced}};
   }
   if (!audit(event))

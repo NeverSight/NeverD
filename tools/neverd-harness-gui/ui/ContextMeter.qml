@@ -273,6 +273,17 @@ ToolButton {
                     color: Theme.tableRule
                 }
                 ActionButton {
+                    objectName: "resumeWork"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    glyph: "clock"
+                    text: qsTr("Continue work")
+                    visible: nextContext.visible
+                    enabled: nextContext.enabled
+                    onClicked: review.showContext(true)
+                }
+                ActionButton {
+                    id: nextContext
                     objectName: "reviewNextContext"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -281,13 +292,7 @@ ToolButton {
                     text: qsTr("Next message context")
                     visible: !!meter.sessionBackend && typeof meter.sessionBackend.previewNextContext === "function"
                     enabled: !(meter.sideContext ? meter.sessionBackend?.sideChat?.running : meter.sessionBackend?.running)
-                    onClicked: {
-                        const snapshot = meter.sessionBackend.previewNextContext(meter.sideContext)
-                        if (!snapshot?.entries) return
-                        details.close()
-                        review.snapshot = snapshot
-                        review.open()
-                    }
+                    onClicked: review.showContext(false)
                 }
                 ActionButton {
                     objectName: "reviewCosts"
@@ -499,6 +504,67 @@ ToolButton {
         id: review
         property var snapshot: ({})
         property var selected: null
+        property bool resumeMode: false
+        property var plan: ({})
+        function showContext(resume) {
+            const snapshot = meter.sessionBackend.previewNextContext(meter.sideContext)
+            if (!snapshot?.entries) return
+            details.close()
+            resumeMode = resume
+            plan = resume && typeof meter.sessionBackend.researchPlan === "function"
+                ? meter.sessionBackend.researchPlan(meter.sideContext) : {}
+            review.snapshot = snapshot
+            open()
+        }
+        function resumeText() {
+            const work = snapshot.resume || {}
+            const queue = work.pending || []
+            const lines = [qsTr("Verified outputs: %1 · Review originals: %2 · Removable pins: %3")
+                .arg(work.verified || 0).arg(work.needsOriginal || 0).arg(work.protectedCount || 0)]
+            const goal = !meter.sideContext && meter.sessionBackend?.goal
+            if (goal?.objective && goal.status !== "completed") {
+                lines.push(qsTranslate("ChatTranscript", "Goal") + ": " + goal.objective)
+                if (goal.nextStep) lines.push(qsTranslate("GoalEditor", "Next step: %1").arg(goal.nextStep))
+            }
+            if (work.review) lines.push(qsTranslate("ProjectSidebar", "Approval request pending"))
+            if (work.draft) lines.push(qsTranslate("ConversationPicker", "Draft"))
+            if (queue.length)
+                lines.push((work.paused ? qsTranslate("InputQueue", "Queued: %1 · Paused")
+                                       : qsTranslate("InputQueue", "Queued: %1")).arg(queue.length))
+            for (const text of queue) lines.push("• " + text)
+            const states = {pending: qsTranslate("ResearchView", "Not started"),
+                in_progress: qsTranslate("ResearchView", "In progress"),
+                blocked: qsTranslate("ResearchView", "Blocked")}
+            for (const step of plan.steps || [])
+                if (states[step.status]) lines.push(states[step.status] + ": " + step.title)
+            if (plan.questions?.length) lines.push(qsTranslate("ResearchView", "Open questions"))
+            for (const question of plan.questions || []) lines.push("• " + question)
+            lines.push(qsTr("Context timeline · Sending does not prove recall."))
+            return lines.join("\n")
+        }
+        function history(number, attempts) {
+            const lines = []
+            let answer = 0
+            for (let i = 0; i < attempts.length; ++i) {
+                const post = attempts[i]
+                const sources = [review.ranges(post.ranges)]
+                if (post.summary) sources.push(qsTr("Summary"))
+                if (post.unlinked) sources.push(qsTr("Source unknown"))
+                const label = sources.filter(Boolean).join(" + ") || "—"
+                if (post.before !== undefined)
+                    lines.push(qsTr("Sent to summarizer: %1").arg(post.segment ? qsTr("Partial request") : label))
+                else
+                    lines.push(qsTr("Sent for #%1 · Attempt %2: %3").arg(number).arg(++answer).arg(label))
+                for (const cut of post.omissions) {
+                    const reason = cut.reason === "capacity" ? qsTr("Context limit")
+                        : cut.reason === "summary" ? qsTr("Reply omitted · review the original")
+                        : cut.reason === "continuation" ? qsTr("Continuation") : qsTr("Partial request")
+                    lines.push("#" + cut.number + " · " + reason + (cut.omittedCharacters
+                        ? " · " + qsTr("%1 characters omitted").arg(meter.number(cut.omittedCharacters)) : ""))
+                }
+            }
+            return lines.join("\n")
+        }
         function quote() {
             if (!selected?.branchable) return
             const owner = meter.sideContext ? meter.sessionBackend?.sideChat : meter.sessionBackend
@@ -548,7 +614,7 @@ ToolButton {
         Overlay.modal: ModalDim {}
         background: Surface { glass: true; radius: Theme.radius; color: Theme.background }
         height: Math.min(implicitHeight, parent ? parent.height - 24 : implicitHeight)
-        onClosed: { selected = null; snapshot = ({}) }
+        onClosed: { selected = null; snapshot = ({}); plan = ({}); resumeMode = false }
         contentItem: ColumnLayout {
             spacing: Theme.spaceSmall
             component Info: Label {
@@ -563,7 +629,7 @@ ToolButton {
                 ink: Theme.workbenchInk
                 padding: 0
                 Layout.fillWidth: true
-                text: qsTr("Next message context")
+                text: review.resumeMode ? qsTr("Continue work") : qsTr("Next message context")
             }
             Info {
                 objectName: "contextBoundary"
@@ -579,7 +645,7 @@ ToolButton {
                 objectName: "contextSources"
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(contentHeight, review.parent ? review.parent.height * 0.38 : 240)
-                visible: count > 0 || !!review.snapshot.origin?.kind
+                visible: review.resumeMode || count > 0 || !!review.snapshot.origin?.kind
                 clip: true
                 spacing: Theme.spaceTiny
                 bar.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
@@ -604,22 +670,10 @@ ToolButton {
                             const warning = next.mayCompact ? " · " + qsTr("May be shortened") : ""
                             lines.push(qsTr("Next input estimate: %1 tokens").arg(meter.number(next.tokens)) + warning)
                         }
-                        const attempts = review.snapshot.contextAttempts || []
-                        for (let i = 0; i < attempts.length; ++i) {
-                            const post = attempts[i]
-                            const sources = [review.ranges(post.ranges)]
-                            if (post.summary) sources.push(qsTr("Summary"))
-                            if (post.unlinked) sources.push(qsTr("Source unknown"))
-                            lines.push(qsTr("Sent for #%1 · Attempt %2: %3").arg(review.snapshot.lastAnswer)
-                                .arg(i + 1).arg(sources.filter(Boolean).join(" + ")))
-                            for (const cut of post.omissions) {
-                                const reason = cut.reason === "capacity" ? qsTr("Context limit")
-                                    : cut.reason === "summary" ? qsTr("Reply omitted · review the original")
-                                    : cut.reason === "continuation" ? qsTr("Continuation") : qsTr("Partial request")
-                                lines.push("#" + cut.number + " · " + reason + (cut.omittedCharacters
-                                    ? " · " + qsTr("%1 characters omitted").arg(meter.number(cut.omittedCharacters)) : ""))
-                            }
-                        }
+                        if (review.resumeMode)
+                            lines.push(review.resumeText())
+                        else if (review.snapshot.contextAttempts?.length)
+                            lines.push(review.history(review.snapshot.lastAnswer, review.snapshot.contextAttempts))
                         return lines.join("\n")
                     }
                 }
@@ -644,7 +698,14 @@ ToolButton {
                         modelData.protectedText ? qsTranslate("CompactSelection", "Protected") : "",
                         modelData.edited ? qsTr("Replaces previous version") : ""].filter(Boolean).join(" · ")
                     readonly property string detail: (recovery ? recovery + "\n" : "") + modelData.excerpt
-                    text: caption + "\n" + detail
+                    readonly property string events: {
+                        if (!review.resumeMode) return ""
+                        const status = ({verified: qsTranslate("ChatTranscript", "Output constraints verified"),
+                            unverified: qsTranslate("ChatTranscript", "Generated · not verified"),
+                            incomplete: qsTranslate("ChatTranscript", "Not completed")})[modelData.delivery]
+                        return [review.history(modelData.number, modelData.timeline || []), status].filter(Boolean).join("\n")
+                    }
+                    text: [caption, detail, events].filter(Boolean).join("\n")
                     contentItem: Column {
                         spacing: Theme.spaceTiny
                         Label {
@@ -663,6 +724,15 @@ ToolButton {
                             wrapMode: Text.Wrap
                             maximumLineCount: source.recovery ? 11 : 3
                             elide: Text.ElideRight
+                        }
+                        Label {
+                            width: parent.width
+                            visible: !!source.events
+                            text: source.events
+                            textFormat: Text.PlainText
+                            color: source.highlighted ? Theme.rowSelectedText : Theme.secondary
+                            font.pointSize: Theme.smallPointSize
+                            wrapMode: Text.Wrap
                         }
                     }
                     background: Rectangle {

@@ -47,6 +47,9 @@ NEVERD_OBJECT_PROFILE("native", "macho", "thin,universal",
                       "i386,arm64e,x86_64h", "object,image,container", true,
                       false, false, false,
                       "Read stored structures for the selected CPU subtype")
+NEVERD_OBJECT_PROFILE("native", "macho", "fileset", "x86_64,arm64,arm64e",
+                      "container", true, false, false, false,
+                      "Each image a base kernel collection names, on its own")
 NEVERD_OBJECT_PROFILE("native", "archive", "ar", "member", "container", true,
                       true, false, false, "Embedded members only")
 NEVERD_OBJECT_PROFILE("native", "archive", "thin-ar", "member", "container",

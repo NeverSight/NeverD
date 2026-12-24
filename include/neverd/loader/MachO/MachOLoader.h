@@ -13,6 +13,7 @@
 #ifndef NEVERD_LOADER_MACHO_MACHOLOADER_H
 #define NEVERD_LOADER_MACHO_MACHOLOADER_H
 
+#include "neverd/loader/Archive/MemberChoice.h"
 #include "neverd/loader/BinaryImage.h"
 
 #include "llvm/Support/Error.h"
@@ -35,9 +36,16 @@ public:
   /// loader reads (LoadCandidate.h), judged as load() judges the file.
   static void identify(llvm::MemoryBufferRef Buffer,
                        std::vector<LoadCandidate> &Rows);
+  /// Read the image \p Member names of a Mach-O file set (MH_FILESET), as a
+  /// kernel collection is: by its id or its position. A file set has no
+  /// image to read without one, and any other file refuses one.
+  void setMember(archive::MemberChoice Member) {
+    FilesetMember = std::move(Member);
+  }
 
 private:
   std::string CacheImage;
+  archive::MemberChoice FilesetMember;
   llvm::Expected<BinaryImage>
   loadBufferImpl(llvm::MemoryBufferRef Buffer,
                  std::shared_ptr<const macho_loader::DyldSharedCache> Cache,

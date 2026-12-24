@@ -192,6 +192,21 @@ bool saveMessageEdit(const Project &project, const QString &session,
   }
   return false;
 }
+
+QVariantList requestTimeline(const QJsonObject &usage) {
+  const auto answers = usage["contextAttempts"].toArray();
+  const auto checkpoints = usage["summaryAttempts"].toArray();
+  QVariantList result;
+  qsizetype next = 0;
+  for (qsizetype i = 0; i <= answers.size(); ++i) {
+    while (next < checkpoints.size() &&
+           checkpoints.at(next).toObject()["before"].toInteger(-1) == i)
+      result.append(checkpoints.at(next++).toVariant());
+    if (i < answers.size())
+      result.append(answers.at(i).toVariant());
+  }
+  return result;
+}
 } // namespace
 
 QVariantMap HarnessController::previewNextContext(bool side) {
@@ -255,6 +270,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   }
   QVariantList entries, sources, ranges, recoveries, attempts;
   qsizetype lastAnswer = 0;
+  qsizetype verified = 0, needsOriginal = 0, protectedCount = 0;
   qsizetype lastKept = 0;
   QString lastKind;
   QString branch, latest, reason;
@@ -295,10 +311,24 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     // Only display recorded outcomes. An edit inside a summary's range
     // alone is not proof that it contradicts a fact in the summary.
     QVariantMap detail;
+    QVariantList timeline;
+    QString delivery;
     if (entry["summaryRetired"].toBool())
       detail["summaryRetired"] = true;
     if (!user && !entry["inherited"].toBool()) {
       const auto usage = entry["turnUsage"].toObject();
+      timeline = requestTimeline(usage);
+      // A receipt belongs to that exact request and answer. In particular,
+      // a saved edit is not what the provider or output validator saw.
+      const auto question = i ? messages.at(i - 1).toObject() : QJsonObject{};
+      const bool original =
+          !edited && question["role"] == "user" && !question["edited"].toBool();
+      if (status != "succeeded")
+        delivery = "incomplete";
+      else if (original && usage["delivery"] == "verified")
+        delivery = "verified";
+      else
+        delivery = "unverified";
       if (!usage["contextAttempts"].toArray().isEmpty()) {
         attempts = usage["contextAttempts"].toArray().toVariantList();
         lastAnswer = i + 1;
@@ -325,7 +355,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
       detail["number"] = i + 1;
       recoveries.append(detail);
     }
-    if (!id.isEmpty() && !excerpt.isEmpty()) {
+    if (!id.isEmpty() && (!excerpt.isEmpty() || !timeline.isEmpty())) {
       QString kind = "record";
       if (active)
         kind = *kept == Kept::Pair      ? "full"
@@ -364,7 +394,17 @@ QVariantMap HarnessController::previewNextContext(bool side) {
           entry["text"].toString().contains(keptText)) {
         source["protectedText"] = keptText;
         source["protectedKey"] = key;
+        ++protectedCount;
       }
+      if (selectable && (!active || kind == "excerpt"))
+        ++needsOriginal;
+      if (!delivery.isEmpty()) {
+        source["delivery"] = delivery;
+        if (delivery == "verified")
+          ++verified;
+      }
+      if (!timeline.isEmpty())
+        source["timeline"] = timeline;
       sources.append(source);
     }
     if (!edited && !(user && active))
@@ -396,7 +436,21 @@ QVariantMap HarnessController::previewNextContext(bool side) {
     projection["tokens"] = next;
     projection["mayCompact"] = next >= Profile.compactionThreshold();
   }
+  const auto *runtime = chatRuntime(side);
+  QStringList pending;
+  for (const auto &item : chat ? chat->pendingInputs() : pendingInputs())
+    pending.append(item.toMap().value("text").toString().left(160));
+  const QVariantMap resume{
+      {"pending", pending},
+      {"paused", chat ? chat->queuePaused() : queuePaused()},
+      {"draft", !(chat ? chat->draft() : draft()).isEmpty()},
+      {"review", runtime && (runtime->reviewPending() ||
+                             runtime->awaitingConfirmation())},
+      {"verified", verified},
+      {"protectedCount", protectedCount},
+      {"needsOriginal", needsOriginal}};
   return {{"entries", entries},
+          {"resume", resume},
           {"projection", projection},
           {"lastAnswer", lastAnswer},
           {"contextAttempts", attempts},

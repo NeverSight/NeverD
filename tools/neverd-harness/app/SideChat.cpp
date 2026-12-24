@@ -104,6 +104,9 @@ SideChat::SideChat(Project project, QString id, QObject *parent)
             }
             emit messagesChanged();
             emit runChanged();
+            if (storageError.isEmpty() && !cancelled && error.isEmpty() &&
+                Runtime.previewDue())
+              emit previewDue(Runtime.runId());
             emit finished();
             emit draftChanged();
             if (error.isEmpty() && !cancelled && !queuePaused())

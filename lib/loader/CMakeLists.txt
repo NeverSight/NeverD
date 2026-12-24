@@ -204,6 +204,7 @@ add_neverd_component_library(NeverDLoader
   MachO/RuntimeFunctionAddress.cpp
   MachO/MachOArm64eFixups.cpp
   MachO/MachOChainedFixups.cpp
+  MachO/MachOFileset.cpp
   MachO/MachOARM32Mode.cpp
   MachO/MachOCompactUnwind.cpp
   MachO/MachOCompactUnwindEncoding.cpp

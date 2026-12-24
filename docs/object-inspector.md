@@ -55,6 +55,17 @@ span multiple pages. They stay in place while the next page loads.
 
 An ELF zero-fill range has only a virtual location. A PE certificate entry
 has separate file ranges for its directory encoding and certificate bytes.
+A PE image with resources lists them as the Resources table, a row for each
+type, name and language of its resource tree with the resource's data
+range, and gives their text as the Version Information table (the fixed
+file and product versions, each version string and translation), the
+String Tables table (each string by its id), the Message Tables table (each
+message by its id), the Manifests table, the Dialogs table (each dialog's
+title, size and font, then each control by its id, with its class, text and
+place), the Menus table (each item by its path through the menu, with its
+command id) and the Accelerators table (each key and the command id it
+sends). A Mach-O file set lists its
+images as the File Set Images table; each loads on its own.
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
@@ -151,6 +162,7 @@ enabled. The executable reports availability for its own build.
 | native | macho / thin | x86_64,arm64 | object,image | Yes | — | Yes | Yes | Unsigned, bounded NeverD LC_NOTE payload |
 | native | macho / universal | x86_64,arm64 | container | Yes | — | Yes | Yes | Exact selected slice, unsigned note payload |
 | native | macho / thin,universal | i386,arm64e,x86_64h | object,image,container | Yes | — | — | — | Read stored structures for the selected CPU subtype |
+| native | macho / fileset | x86_64,arm64,arm64e | container | Yes | — | — | — | Each image a base kernel collection names, on its own |
 | native | archive / ar | member | container | Yes | Yes | — | — | Embedded members only |
 | native | archive / thin-ar | member | container | Yes | — | — | — | External member records only |
 | native | raw / explicit-mapping | selected | image | Yes | — | — | — | Explicit processor and file/VA extent |

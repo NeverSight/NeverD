@@ -229,6 +229,84 @@ TEST_F(SBFRegisterTraceTest, PathBindsOnlyDistinctFullWidthEqualityEdges) {
   EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3})));
 }
 
+TEST_F(SBFRegisterTraceTest, EqualityBindsSurvivingFullWidthCopies) {
+  std::vector<uint8_t> Code{
+      0x18, 0x01, 0, 0, 0, 0, 0, 0, // 0: lddw r1, target
+      0,    0,    0, 0, 0, 0, 0, 0,
+      0xbf, 0x26, 0, 0, 0, 0, 0, 0, // 2: mov r6, r2
+      0xbf, 0x67, 0, 0, 0, 0, 0, 0, // 3: mov r7, r6
+      0xbf, 0x46, 0, 0, 0, 0, 0, 0, // 4: replace r6, not r7
+      0x1d, 0x12, 1, 0, 0, 0, 0, 0, // 5: jeq r2, r1, +1
+      0x8d, 0x07, 0, 0, 0, 0, 0, 0, // 6: callx r7
+      0x8d, 0x07, 0, 0, 0, 0, 0, 0, // 7: callx r7
+      0x95, 0,    0, 0, 0, 0, 0, 0};
+  load(Version::V3, Code);
+  const uint64_t Address = Program.Low.TextAddress + 8 * kInstructionSize;
+  llvm::support::endian::write32le(Code.data() + 4,
+                                   static_cast<uint32_t>(Address));
+  llvm::support::endian::write32le(Code.data() + 12,
+                                   static_cast<uint32_t>(Address >> 32));
+  load(Version::V3, Code);
+  EXPECT_EQ(llvm::cantFail(proveCallXPath(Program, {0, 2, 3, 4, 5, 7})), 8U);
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 4, 5, 7})), 8U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXPath(Program, {0, 2, 3, 4, 5, 6})));
+
+  Code[33] = 0x47; // The last copy itself was overwritten.
+  load(Version::V3, Code);
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 2, 3, 4, 5, 7})));
+  Code[33] = 0x46;
+  Code[16] = 0xbc; // mov32 r6, r2 does not copy the high half.
+  load(Version::V3, Code);
+  EXPECT_FALSE(llvm::cantFail(proveCallXPath(Program, {0, 2, 3, 4, 5, 7})));
+}
+
+TEST_F(SBFRegisterTraceTest,
+       EqualityJoinsUnknownsButDoesNotSurviveCallClobbers) {
+  load(Version::V3, {0x5d, 0x32, 4, 0, 0, 0, 0, 0, // 0: jne r2, r3, +4
+                     0x1d, 0x36, 1, 0, 0, 0, 0, 0, // 1: jeq r6, r3, +1
+                     0x8d, 0x02, 0, 0, 0, 0, 0, 0, // 2: callx r2
+                     0x8d, 0x02, 0, 0, 0, 0, 0, 0, // 3: callx r2
+                     0x8d, 0x02, 0, 0, 0, 0, 0, 0, // 4: callx r2
+                     0x95, 0,    0, 0, 0, 0, 0, 0});
+  MachineState Initial;
+  Initial.Registers[6] = {RegisterValue::Kind::Constant,
+                          Program.Low.TextAddress + 5 * kInstructionSize};
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 1, 3}, &Initial)), 5U);
+  EXPECT_FALSE(llvm::cantFail(proveCallXRoute(Program, {0, 1, 2}, &Initial)));
+  EXPECT_FALSE(
+      llvm::cantFail(proveCallXRoute(Program, {0, 1, 3, 4}, &Initial)));
+
+  load(Version::V3, {0xbf, 0x27, 0, 0, 0, 0, 0, 0, // 0: mov r7, r2
+                     0x85, 0x10, 0, 0, 3, 0, 0, 0, // 1: call 5
+                     0x5d, 0x62, 1, 0, 0, 0, 0, 0, // 2: jne r2, r6, +1
+                     0x8d, 0x07, 0, 0, 0, 0, 0, 0, // 3: callx r7
+                     0x95, 0,    0, 0, 0, 0, 0, 0, 0x95, 0, 0, 0, 0, 0, 0, 0});
+  EXPECT_FALSE(
+      llvm::cantFail(proveCallXRoute(Program, {0, 1, 2, 3}, &Initial)));
+}
+
+TEST_F(SBFRegisterTraceTest, EqualityRejectsContradictorySavedRegisterEdge) {
+  load(Version::V0, {0xbf, 0x67, 0, 0, 0, 0, 0, 0, // 0: mov r7, r6
+                     0x8d, 0,    0, 0, 3, 0, 0, 0, // 1: callx r3
+                     0x5d, 0x76, 2, 0, 0, 0, 0, 0, // 2: jne r6, r7, +2
+                     0x5d, 0x86, 1, 0, 0, 0, 0, 0, // 3: jne r6, r8, +1
+                     0x8d, 0,    0, 0, 7, 0, 0, 0, // 4: callx r7
+                     0x8d, 0,    0, 0, 7, 0, 0, 0, // 5: callx r7
+                     0x95, 0,    0, 0, 0, 0, 0, 0});
+  MachineState Initial;
+  Initial.Registers[8] = {RegisterValue::Kind::Constant,
+                          Program.Low.TextAddress + 6 * kInstructionSize};
+  EXPECT_EQ(llvm::cantFail(proveCallXRoute(Program, {0, 1, 2, 3, 4}, &Initial)),
+            6U);
+  // Both copies survive the call. Only equality with r8 supplies a target.
+  EXPECT_FALSE(
+      llvm::cantFail(proveCallXRoute(Program, {0, 1, 2, 3, 5}, &Initial)));
+  auto Invalid = proveCallXRoute(Program, {0, 1, 2, 5}, &Initial);
+  ASSERT_FALSE(Invalid);
+  EXPECT_TRUE(llvm::StringRef(llvm::toString(Invalid.takeError()))
+                  .contains("inconsistent path successor"));
+}
+
 TEST_F(SBFRegisterTraceTest, RoutePropagatesImmediateEqualityUntilClobber) {
   load(Version::V3, {0x55, 0x02, 3, 0, 0, 0, 0, 0, // 0: jne r2, 0, +3
                      0x0f, 0x12, 0, 0, 0, 0, 0, 0, // 1: add r2, r1

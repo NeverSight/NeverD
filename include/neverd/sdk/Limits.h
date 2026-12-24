@@ -252,6 +252,11 @@ inline constexpr int64_t kDefaultIDADatabasePageItems = 256;
 inline constexpr size_t kMaxIDARecordValueBytes = 256;
 /// The refused names neverd_ida_import_json lists.
 inline constexpr size_t kMaxIDAImportRefusals = 256;
+/// The bytes of a file neverd_interop_import_json reads, the records it
+/// takes from one, and the refused names and functions it lists of each.
+inline constexpr uint64_t kMaxInteropFileBytes = uint64_t(256) << 20;
+inline constexpr size_t kMaxInteropRecords = size_t(1) << 22;
+inline constexpr size_t kMaxInteropImportRefusals = 256;
 
 // lib/sdk/capi/NeverDCAPIDevirtualize.cpp
 inline constexpr int kMaxSourceProjectionDepth = 200;

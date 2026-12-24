@@ -107,6 +107,37 @@ NEVERD_API const char *neverd_ida_import_json(neverd_session_t Sess,
                                               const char *OptionsJSON);
 
 // ===--------------------------------------------------------------------===//
+// Names other tools write as text
+// ===--------------------------------------------------------------------===//
+
+/// Gives the loaded image the names, comments and functions the text file
+/// at \p Path states about it: an IDC script as IDA dumps a database
+/// (set_name, set_cmt, add_func, set_func_flags' FUNC_NORET, apply_type and
+/// their older names), a symbol list as nm writes it (its code symbols also
+/// function starts), a CSV table of addresses and names (by its header's
+/// address, name and comment columns, else in that order; addresses in
+/// hexadecimal) or Ghidra's XML export of a program (its symbols but those
+/// Ghidra made up, its functions with their ranges and signatures, and its
+/// comments).  Options: {"format": "auto" (default; by the contents, then
+/// the extension), "idc", "nm", "csv" or "ghidra-xml"; "names", "comments",
+/// "functions": true (default) or false; "dry_run": false; "persist": true
+/// (default; saved as neverd_rename_addr, neverd_annotations_save and
+/// neverd_functions_save save them) or false}.  Names and comments are given
+/// as neverd_ida_import_json gives them, refused names listed with why; a
+/// function start where the image maps code becomes a function
+/// (neverd_func_create), and its declaration or noreturn is stated
+/// (neverd_func_edit), refused with why where it does not read.  No such
+/// file names the build it describes: it fails where most of its addresses
+/// lie where the image maps nothing.  Returns {"format","names":{"applied",
+/// "unchanged","refused":[{"address","name","reason"}]},"comments":
+/// {"applied"},"functions":{"created","stated","refused":[{"address",
+/// "reason"}]},"dry_run","persist"}, or NULL with neverd_last_error.  Free
+/// with neverd_free_string.
+NEVERD_API const char *neverd_interop_import_json(neverd_session_t Sess,
+                                                  const char *Path,
+                                                  const char *OptionsJSON);
+
+// ===--------------------------------------------------------------------===//
 // Symbol renaming (persisted to JSON sidecar file)
 // ===--------------------------------------------------------------------===//
 

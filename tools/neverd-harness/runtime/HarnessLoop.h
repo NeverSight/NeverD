@@ -152,7 +152,8 @@ public:
   bool HandoffBlocked = false;
   // Link a retained turn to its transcript without sending IDs to the model.
   QString TranscriptRunId;
-  QJsonArray contextAttempts(const QJsonArray &messages) const;
+  void recordContextAttempts(QJsonObject &usage,
+                             const QJsonArray &messages) const;
   bool ReviewAllGaps = false;
   // The first pause before a request that got no answer is sent again.
   int TransientRetryDelayMs = model_limits::kTransientRetryDelayMs;
@@ -447,6 +448,10 @@ private:
     qsizetype First, PairedFrom;
     qint64 Estimate;
     bool Summary, Followup;
+    // Only checkpoint requests set an exclusive end in Groups. For a
+    // character-sliced segment, don't attribute entire messages to the POST.
+    qsizetype SummaryEnd = -1;
+    bool Segment = false;
   };
   QList<PostedHistory> Posted;
   qsizetype FirstSent = 0, PairedFrom = 0;

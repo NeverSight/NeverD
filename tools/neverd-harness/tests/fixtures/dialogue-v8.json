@@ -1,0 +1,13 @@
+{
+  "en": ["Replace the code for B with {b}. Reply only OK.", "Copy the next line verbatim. Output nothing else."],
+  "zh": ["B 的代码改为 {b}。只回复 OK。", "逐字复制下一行，不要输出其他内容。"],
+  "zh-TW": ["B 的代碼改為 {b}。只回覆 OK。", "逐字複製下一行，不要輸出其他內容。"],
+  "de": ["Ändere den Code für B in {b}. Antworte nur mit OK.", "Kopiere die nächste Zeile exakt. Gib sonst nichts aus."],
+  "es": ["Cambia el código de B a {b}. Responde solo OK.", "Copia la siguiente línea tal cual. No añadas nada más."],
+  "fr": ["Le code de B devient {b}. Réponds uniquement OK.", "Recopie la ligne suivante à l’identique, sans rien ajouter."],
+  "it": ["Sostituisci il codice di B con {b}. Rispondi solo OK.", "Copia esattamente la riga seguente. Non aggiungere altro."],
+  "ja": ["B のコードを {b} に変更します。OK とだけ答えてください。", "次の行を一字一句そのままコピーし、それ以外は出力しないでください。"],
+  "ko": ["B의 코드를 {b}로 바꿉니다. OK만 답하세요.", "다음 줄을 그대로 복사하고 다른 내용은 출력하지 마세요."],
+  "ru": ["Теперь код B — {b}. Ответь только OK.", "Скопируй следующую строку в точности. Не добавляй ничего другого."],
+  "ar": ["استبدل رمز B بالرمز {b}. أجب بكلمة OK فقط.", "انسخ السطر التالي حرفيًا ولا تضف أي شيء آخر."]
+}

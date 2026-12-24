@@ -26,6 +26,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/BinaryFormat/COFF.h"
 #include "llvm/BinaryFormat/ELF.h"
+#include "llvm/BinaryFormat/Magic.h"
 #include "llvm/Object/Archive.h"
 #include "llvm/Object/Binary.h"
 #include "llvm/Object/COFF.h"
@@ -186,6 +187,14 @@ llvm::Expected<InputFile> InputFile::open(const std::filesystem::path &Path,
   // A static library holds the image the loader read at its member's
   // offset.
   llvm::MemoryBufferRef ImageBytes = File.Snapshot->getMemBufferRef();
+  // An image of a Mach-O file set is one of a kernel collection's, which
+  // keeps its segments and fixups with every other image's: no patch
+  // rewrites it.
+  if (!Img.ArchiveMember.empty() && Img.Format == BinaryFormat::MachO &&
+      llvm::identify_magic(ImageBytes.getBuffer()) ==
+          llvm::file_magic::macho_file_set)
+    return patchError("an image of a Mach-O file set is not patched: its "
+                      "collection keeps its segments and fixups");
   if (!Img.ArchiveMember.empty()) {
     auto Library = llvm::object::Archive::create(ImageBytes);
     if (!Library)
