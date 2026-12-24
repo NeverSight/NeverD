@@ -15,8 +15,16 @@
 #include "CIdentifier.h"
 #include "WindowsTag.h"
 
+#include "neverd/backend/c/CEmitterOptions.h"
+#include "neverd/debug/UserPrototype.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
+#include "neverd/ir/low/ImportCallee.h"
+
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 
+#include <algorithm>
+#include <array>
 #include <initializer_list>
 
 namespace neverd::c_detail {
@@ -35,8 +43,7 @@ std::optional<std::string> enumeratorName(const NdType &Type, uint64_t Value) {
   return std::nullopt;
 }
 
-llvm::ArrayRef<WindowsArgument> windowsArguments(llvm::StringRef Name,
-                                                 size_t Count) {
+static llvm::ArrayRef<WindowsArgument> publicArguments(llvm::StringRef Name) {
   using enum WindowsArgument;
   struct Routine {
     llvm::StringLiteral Name;
@@ -104,10 +111,153 @@ llvm::ArrayRef<WindowsArgument> windowsArguments(llvm::StringRef Name,
       {"MmMapIoSpaceEx", {Raw, Raw, Protection}},
       {"MmProtectMdlSystemAddress", {Raw, Protection}},
   };
-  for (const auto &R : Routines)
-    if (Count == R.Parameters.size() && Name == R.Name)
-      return {R.Parameters.begin(), Count};
+  // The common query is an unrelated call. Bucket by spelling length
+  // at compile time, with no heap table or initialization on first use.
+  static constexpr size_t Longest = [] {
+    size_t N = 0;
+    for (auto &R : Routines)
+      N = std::max(N, R.Name.size());
+    return N;
+  }();
+  static constexpr auto Index = [] {
+    struct {
+      std::array<unsigned, Longest + 1> Head{};
+      std::array<unsigned, std::size(Routines)> Next{};
+    } Result;
+    for (unsigned I = 0; I < std::size(Routines); ++I) {
+      auto &Head = Result.Head[Routines[I].Name.size()];
+      Result.Next[I] = Head;
+      Head = I + 1;
+    }
+    return Result;
+  }();
+  if (Name.size() <= Longest)
+    for (unsigned N = Index.Head[Name.size()]; N; N = Index.Next[N - 1]) {
+      const auto &R = Routines[N - 1];
+      if (Name == R.Name)
+        return {R.Parameters.begin(), R.Parameters.size()};
+    }
   return {};
+}
+
+llvm::ArrayRef<WindowsArgument> windowsArguments(llvm::StringRef Name,
+                                                 size_t Count) {
+  auto Roles = publicArguments(Name);
+  return Roles.size() == Count ? Roles : llvm::ArrayRef<WindowsArgument>{};
+}
+
+ArgumentDomain CallRoles::domain(unsigned I, const TypeRef &Parameter) const {
+  if (Forwarded.empty())
+    return ArgumentDomain::parameter(
+        Public.empty() ? WindowsArgument::Raw : Public[I], Parameter);
+  const auto &D = Forwarded[I];
+  if (!Parameter)
+    return D;
+  if (Parameter->IsEnum)
+    return ArgumentDomain::parameter(WindowsArgument::Raw, Parameter);
+  return Parameter->Kind == NdTypeKind::Int && Parameter->Size == D.width()
+             ? D
+             : ArgumentDomain{};
+}
+
+void ArgumentTransfer::seed(llvm::StringRef Name, const FunctionSym *Function,
+                            ParameterDomains &Domains) const {
+  if (Function &&
+      (isUserFunctionDeclaration(*Function) || !Function->PlatformConvention ||
+       Function->IsVariadic ||
+       (!Function->Params.empty() && Function->Params.size() != Inputs.size())))
+    return;
+  const auto Roles = windowsArguments(Name, Inputs.size());
+  if (Roles.empty() && (!Function || Function->Params.empty()))
+    return;
+  for (unsigned I = 0; I < Inputs.size(); ++I) {
+    auto Type = Function && !Function->Params.empty()
+                    ? Function->Params[I].second
+                    : nullptr;
+    Domains.push_back(ArgumentDomain::parameter(
+        Roles.empty() ? WindowsArgument::Raw : Roles[I], Type));
+  }
+}
+
+void ArgumentTransfer::project(llvm::ArrayRef<ArgumentDomain> Inner,
+                               ParameterDomains &Outer) const {
+  if (Inputs.size() != Inner.size())
+    return;
+  Outer.resize(Parameters);
+  llvm::SmallVector<bool, 4> Seen(Parameters);
+  for (unsigned I = 0; I < Inputs.size(); ++I) {
+    const auto [Index, Bytes] = Inputs[I];
+    if (!Bytes)
+      continue;
+    const auto &D = Inner[I];
+    // A second use as a size, tag or incompatible domain is a veto.
+    if (Bytes < D.width() || (Seen[Index] && Outer[Index] != D))
+      Outer[Index] = {};
+    else
+      Outer[Index] = D;
+    Seen[Index] = true;
+  }
+  if (llvm::none_of(Outer, [](const auto &D) { return bool(D); }))
+    Outer.clear();
+}
+
+CallRoles externalArguments(llvm::StringRef Name, va_t Entry, size_t Count,
+                            WrapperDomains<va_t> &Omitted,
+                            const CEmitterOptions &Options,
+                            const BinaryImage *Image,
+                            const DebugContext *Debug) {
+  if (!Options.ArgumentTransfers || !Entry || !Image ||
+      !Options.ArgumentTransfers->contains(Entry))
+    return {windowsArguments(Name, Count), {}};
+  auto Domains = Omitted.resolve(
+      Entry,
+      [&](va_t At, ArgumentTransfer &Step, ParameterDomains &Seed) -> va_t {
+        const auto It = Options.ArgumentTransfers->find(At);
+        if (It == Options.ArgumentTransfers->end())
+          return 0;
+        const auto &T = It->second;
+        if (Debug)
+          if (auto FS = Debug->resolveFunction(At);
+              FS && (isUserFunctionDeclaration(*FS) || FS->IsVariadic ||
+                     !FS->PlatformConvention))
+            return 0;
+        Step.Parameters = T.Arguments.size();
+        for (auto A : T.Arguments)
+          Step.Inputs.push_back({A.Index, A.Bytes});
+        if (!T.ThroughSlot && Options.ArgumentTransfers->contains(T.Target))
+          return T.Target;
+        // Only a real import is authoritative outside the emitted unit.
+        const auto Import = importCalleeCName(*Image, T.Target);
+        auto Roles = publicArguments(Import);
+        if (Roles.empty() || Roles.size() > Step.Inputs.size())
+          return 0;
+        std::optional<FunctionSym> FS;
+        if (Debug) {
+          // An omitted IAT call needs the validated ABI and declaration
+          // origin, not the C spelling of every type in the header library.
+          FS = Debug->resolvePrototypeABI(Import);
+          if (FS && isUserFunctionDeclaration(*FS))
+            return 0;
+          if (!T.ThroughSlot || !FS ||
+              Debug->hasAuthenticatedFunctionSignatures() ||
+              llvm::binary_search(Debug->boundFunctionEntries(), T.Target)) {
+            FS = Debug->resolveFunction(T.Target);
+          } else if (Options.UserNameReads) {
+            // An address declaration added later must invalidate this view.
+            Options.UserNameReads->note(T.Target);
+          }
+        }
+        Step.Inputs.resize(Roles.size());
+        Step.seed(Import, FS ? &*FS : nullptr, Seed);
+        // The omitted import's enum declaration need not be part of this C
+        // unit. Use only known system roles, with scoped numeric definitions.
+        for (auto &D : Seed)
+          D.Enum.reset();
+        return 0;
+      });
+  if (Domains.size() < Count)
+    return {};
+  return {{}, Domains.take_front(Count)};
 }
 
 namespace {
@@ -206,9 +356,12 @@ void WindowsConstants::omitDefinitionsFrom(const WindowsConstants &Outer) {
   });
 }
 
-std::string WindowsConstants::argument(WindowsArgument Role, uint64_t Bits,
-                                       unsigned Bytes,
+std::string WindowsConstants::argument(CallRoles Roles, unsigned I,
+                                       uint64_t Bits, unsigned Bytes,
                                        const TypeRef &Parameter) {
+  if (!Roles.Forwarded.empty())
+    return constant(Roles.domain(I, Parameter), Bits, Bytes);
+  const auto Role = Roles.Public[I];
   using enum WindowsArgument;
   const unsigned Width = Role == PoolFlags ? 8 : 4;
   if (Role == Raw || Bytes < Width || (Width == 4 && Bits > UINT32_MAX))

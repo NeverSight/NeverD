@@ -69,6 +69,7 @@ private:
 };
 
 struct BinaryImage;
+struct Win64ArgumentTransfer;
 struct CSourceMap;
 struct CSourceName;
 struct SourceVariableTypes;
@@ -182,6 +183,8 @@ struct CEmitterOptions {
   /// rdata C/wchar literals, and name image-backed data objects
   /// instead of emitting raw virtual addresses.
   const BinaryImage *Image = nullptr;
+  /// Borrowed from the restricted run, never used to infer arity or ABI.
+  const std::map<va_t, Win64ArgumentTransfer> *ArgumentTransfers = nullptr;
   /// The image's C++ follows the Itanium ABI although its format is COFF
   /// (itaniumCxxOnCOFF: mingw-w64's libstdc++ or libc++), so the Microsoft
   /// member rules (MsvcCallee) describe none of its routines. The writers set

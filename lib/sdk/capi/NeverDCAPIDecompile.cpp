@@ -1172,6 +1172,8 @@ static const char *decompileHighC(neverd_session_t Sess, neverd_va_t FuncEntry,
   CEmitterOptions Opts;
   Opts.PrecallMemory = S->SourceOptions.PrecallMemory;
   Opts.PrecallEntry = FuncEntry;
+  if (!S->PipeResult.CallArgumentTransfers.get().empty())
+    Opts.ArgumentTransfers = &S->PipeResult.CallArgumentTransfers.get();
   // The analysis's observations of every function. A specialization or an
   // edit gives the view its own; the view reads the rest in place, as a whole
   // image's run holds millions.
@@ -1427,6 +1429,8 @@ static const char *decompileLlvmC(neverd_session_t Sess, neverd_va_t FuncEntry,
   CEmitterOptions Opts;
   Opts.PrecallMemory = S->SourceOptions.PrecallMemory;
   Opts.PrecallEntry = FuncEntry;
+  if (!S->PipeResult.CallArgumentTransfers.get().empty())
+    Opts.ArgumentTransfers = &S->PipeResult.CallArgumentTransfers.get();
   std::string VariableIR;
   llvm::raw_string_ostream VariableOS(VariableIR);
   std::string VariableSnapshot;

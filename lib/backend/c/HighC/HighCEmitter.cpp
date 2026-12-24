@@ -373,6 +373,12 @@ bool HighCWriter::takesMainSignature(const HighFunc &Func) const {
                                                   : std::nullopt);
 }
 
+static bool isImageCursorBase(const HighExpr &E) {
+  return E.Kind == ExprKind::Const &&
+         (E.ConstProvenance == ConstantAddressProvenance::Address ||
+          E.ConstProvenance == ConstantAddressProvenance::DataAddress);
+}
+
 void HighCWriter::prepareFunctionIdentifiers(
     const std::vector<HighFunc> &Funcs) {
   GlobalIdentifierAllocator = CProjectionIdentifierAllocator{};
@@ -403,10 +409,14 @@ void HighCWriter::prepareFunctionIdentifiers(
   // a distinct C identifier instead of recursively calling itself.
   std::set<std::string> LinkedRuntimeNames;
   std::set<std::string> DarwinLinkNames;
+  MayHaveCursorBase = false;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> Visit = [&](const ExprPtr &Expr) {
     if (!Expr || !Seen.insert(Expr.get()).second)
       return;
+    // Reuse this unit-wide walk. An indirect target is the one child
+    // this name inventory does not visit; leave it to the full proof.
+    MayHaveCursorBase |= Expr->IndirectTarget || isImageCursorBase(*Expr);
     if (Expr->SourceCallHint) {
       const auto &Hint = *Expr->SourceCallHint;
       using Kind = SourceCallTypeHint::Kind;
@@ -1957,6 +1967,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
         Current && Current->Kind == NdTypeKind::Struct && !Current->IsEnum &&
         cNamedTypeSpelling(Current->SourceName) == "_Block_object";
   };
+  c_detail::CallWrappers<HighFunc> Wrappers;
   HighExprSet Seen;
   std::function<void(const ExprPtr &)> CheckExpr = [&](const ExprPtr &Expr) {
     if (!Expr || !Seen.insert(Expr.get()).second)
@@ -1978,7 +1989,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     if (Expr->Kind == ExprKind::Call) {
       if (Opts.Format == BinaryFormat::COFF && !Expr->IsIndirectCall &&
           !Expr->SourceCalleeType && Expr->IntrinsicId == Intrinsic::None)
-        collectWindowsArguments(*Expr);
+        collectWindowsArguments(*Expr, Wrappers);
       NeedsSMEHeader |= Expr->IntrinsicId == Intrinsic::A64_SmeCntsb;
       NeedsAArch64ResultStorage |=
           ResultStorage && Expr->IndirectResultArgument;
@@ -3821,10 +3832,7 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
             Found != Definitions.end())
           for (const HighExpr *Value : Found->second)
             Pending.push_back({Value, At.Moved, At.Written, true});
-      } else if (E.Kind == ExprKind::Const && At.Moved && At.ThroughVariable &&
-                 (E.ConstProvenance == ConstantAddressProvenance::Address ||
-                  E.ConstProvenance ==
-                      ConstantAddressProvenance::DataAddress)) {
+      } else if (At.Moved && At.ThroughVariable && isImageCursorBase(E)) {
         Roots.push_back({E.ConstVal, At.Written});
       } else if (E.Operands.size() == 1 && E.Operands[0] &&
                  (E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast ||
@@ -3854,9 +3862,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   std::vector<llvm::SmallVector<CursorStorageRoot, 4>> CursorStorage(
       Funcs.size());
   std::vector<uint64_t> CursorWeight;
-  CursorWeight.reserve(Funcs.size());
-  for (const HighFunc &Func : Funcs)
-    CursorWeight.push_back(Func.Body.size());
+  // Without a possible root no cursor can name image storage. In
+  // particular, avoid dispatching a large-stack worker just to prove the
+  // empty result for a small scalar caller and its wrappers.
+  if (MayHaveCursorBase) {
+    CursorWeight.reserve(Funcs.size());
+    for (const HighFunc &Func : Funcs)
+      CursorWeight.push_back(Func.Body.size());
+  }
   parallelForEachWeighted(
       CursorWeight,
       [&](auto Claim, size_t Total) {

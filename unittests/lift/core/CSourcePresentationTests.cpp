@@ -25,9 +25,11 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/high/HighIR.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/RelocationProvenance.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/AsmParser/Parser.h"
 #include "llvm/IR/LLVMContext.h"
@@ -35,6 +37,7 @@
 #include "llvm/Support/SourceMgr.h"
 
 #include <initializer_list>
+#include <map>
 #include <string_view>
 
 using namespace neverd;
@@ -903,7 +906,7 @@ HighStmt flowAssign(ExprPtr Destination, ExprPtr Value) {
 static void checkArgumentFlow(
     HighFunc Function, llvm::StringRef IR,
     llvm::function_ref<void(llvm::StringRef, llvm::StringRef)> Check,
-    WindowsCallDebug *Debug = nullptr) {
+    WindowsCallDebug *Debug = nullptr, llvm::ArrayRef<HighFunc> Wrappers = {}) {
   Function.Entry = 0x1000;
   Function.Name = "render";
   Function.ReturnType = NdType::makeVoid();
@@ -923,12 +926,14 @@ static void checkArgumentFlow(
   ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
   if (Debug)
     rewrite_source::setOriginalVA(*Module->getFunction(Debug->FS.Name), 0x3000);
+  std::vector<HighFunc> Functions{Function};
+  Functions.insert(Functions.end(), Wrappers.begin(), Wrappers.end());
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     std::string Source;
     llvm::raw_string_ostream Out(Source);
     ASSERT_TRUE(LLVM ? LLVMCEmitter().emit(*Module, Out, Options, Debug, &Image)
-                     : HighCEmitter().emit({Function}, Out, Options, Debug));
+                     : HighCEmitter().emit(Functions, Out, Options, Debug));
     SCOPED_TRACE(Source);
     const auto Start = Source.rfind("render(");
     ASSERT_NE(Start, std::string::npos);
@@ -1180,6 +1185,302 @@ TEST(CSourcePresentation, WindowsFlagsFlowThroughCopiesAndMaskUpdates) {
         EXPECT_EQ(Source.count("#define POOL_FLAG_NON_PAGED "), 1u);
         EXPECT_EQ(Source.count("pop_macro(\"POOL_FLAG_NON_PAGED\")"), 1u);
       });
+}
+
+namespace {
+HighStmt forwardingCall(const char *Name, va_t Entry,
+                        std::vector<ExprPtr> Args) {
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall(Name, Entry, std::move(Args));
+  return Call;
+}
+} // namespace
+
+TEST(CSourcePresentation, WindowsWrapperDomainsFollowPositionsAndChains) {
+  const auto I32 = NdType::makeInt(4, false), I64 = NdType::makeInt(8, false);
+  const auto Size = HighExpr::makeConst(64, 8);
+  const auto Zero = HighExpr::makeConst(0, 4);
+  HighFunc Pool;
+  Pool.Name = "MyAlloc";
+  Pool.Entry = 0x2100;
+  Pool.ReturnType = NdType::makeVoid();
+  Pool.Params = {{"arg0", I32}, {"arg1", I64}};
+  Pool.Body = {
+      forwardingCall("ExAllocatePoolWithTag", 0x3000,
+                     {flowWord(0, 4, true), flowWord(1, 8, true), Zero})};
+  HighFunc Outer = Pool;
+  Outer.Name = "Layer";
+  Outer.Entry = 0x2200;
+  Outer.Params = {{"arg0", I64}, {"arg1", I32}};
+  Outer.Body = {forwardingCall("MyAlloc", Pool.Entry,
+                               {flowWord(1, 4, true), flowWord(0, 8, true)})};
+  HighFunc Flags = Outer;
+  Flags.Name = "MyFlags";
+  Flags.Entry = 0x2300;
+  Flags.Params[1].Type = I64;
+  Flags.Body = {
+      forwardingCall("ExAllocatePool2", 0x3100,
+                     {flowWord(1, 8, true), flowWord(0, 8, true), Zero})};
+
+  HighFunc F;
+  F.Params = Pool.Params;
+  F.Body = {
+      forwardingCall("Layer", Outer.Entry, {Size, HighExpr::makeConst(512, 4)}),
+      forwardingCall("MyAlloc", Pool.Entry, {Zero, Size}),
+      forwardingCall("MyFlags", Flags.Entry,
+                     {Size, HighExpr::makeConst(0x42, 8)}),
+      forwardingCall("Layer", Outer.Entry, {Size, flowWord(0, 4, true)}),
+      forwardingCall("MyFlags", Flags.Entry, {Size, flowWord(1, 8, true)}),
+      flowIf(HighExpr::makeBinop(NdOp::INT_EQUAL, flowWord(0, 4, true), Zero)),
+      flowIf(HighExpr::makeBinop(
+          NdOp::INT_NOTEQUAL,
+          HighExpr::makeBinop(NdOp::INT_AND, flowWord(1, 8, true), Size),
+          HighExpr::makeConst(0, 8)))};
+  checkArgumentFlow(
+      F, R"(
+    declare void @ExAllocatePoolWithTag(i32, i64, i32)
+    declare void @ExAllocatePool2(i64, i64, i32)
+    declare void @hit()
+    define void @render(i32 %pool, i64 %flags) {
+      call void @Layer(i64 64, i32 512)
+      call void @MyAlloc(i32 0, i64 64)
+      call void @MyFlags(i64 64, i64 66)
+      call void @Layer(i64 64, i32 %pool)
+      call void @MyFlags(i64 64, i64 %flags)
+      %cmp = icmp eq i32 %pool, 0
+      br i1 %cmp, label %a, label %b
+    a:
+      call void @hit()
+      br label %b
+    b:
+      %mask = and i64 %flags, 64
+      %test = icmp ne i64 %mask, 0
+      br i1 %test, label %c, label %end
+    c:
+      call void @hit()
+      br label %end
+    end:
+      ret void
+    }
+    define void @Layer(i64 %n, i32 %pool) {
+      call void @MyAlloc(i32 %pool, i64 %n)
+      ret void
+    }
+    define void @MyFlags(i64 %n, i64 %flags) {
+      call void @ExAllocatePool2(i64 %flags, i64 %n, i32 0)
+      ret void
+    }
+    declare i32 @unknown_word() "neverd.source.unknown-value"
+    define void @MyAlloc(i32 %pool, i64 %n) {
+      call void @ExAllocatePoolWithTag(i32 %pool, i64 %n, i32 0)
+      %dead = call i32 @unknown_word()
+      ret void
+    })",
+      [](llvm::StringRef, llvm::StringRef Body) {
+        EXPECT_TRUE(Body.contains("MyAlloc(NonPagedPool, 0x40)"));
+        EXPECT_TRUE(Body.contains("Layer(0x40, NonPagedPoolNx)"));
+        EXPECT_TRUE(Body.contains(
+            "MyFlags(0x40, POOL_FLAG_NON_PAGED | POOL_FLAG_UNINITIALIZED)"));
+        EXPECT_TRUE(Body.contains("== NonPagedPool"));
+        EXPECT_TRUE(Body.contains("& POOL_FLAG_NON_PAGED"));
+      },
+      nullptr, {Outer, Flags, Pool});
+}
+
+TEST(CSourcePresentation, WindowsOmittedWrapperReadsOnlyTheImportABI) {
+  struct Contracts : NullDebugContext {
+    va_t Slot = 0x3000;
+    bool Bound = false;
+    mutable unsigned Structural = 0;
+    mutable unsigned Spelled = 0;
+    llvm::ArrayRef<va_t> boundFunctionEntries() const override {
+      return {&Slot, Bound ? 1u : 0u};
+    }
+    std::optional<FunctionSym> resolveFunction(va_t Entry) const override {
+      if (!Bound || Entry != Slot)
+        return std::nullopt;
+      FunctionSym User;
+      User.Addr = Slot;
+      User.ExplicitEntryDeclaration = true;
+      return User;
+    }
+    std::optional<FunctionSym>
+    resolvePrototypeABI(llvm::StringRef Name) const override {
+      if (Name != "ExAllocatePoolWithTag")
+        return std::nullopt;
+      ++Structural;
+      FunctionSym F;
+      F.Name = Name.str();
+      F.PlatformConvention = true;
+      return F;
+    }
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Name) const override {
+      if (Name == "ExAllocatePoolWithTag")
+        ++Spelled;
+      return resolvePrototypeABI(Name);
+    }
+  } Debug;
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  auto &Import = Image.Imports.emplace_back();
+  Import.Name = "ExAllocatePoolWithTag";
+  Import.IATAddr = Debug.Slot;
+  Import.Module = "ntoskrnl.exe";
+  std::map<va_t, Win64ArgumentTransfer> Transfers;
+  auto &Edge = Transfers[0x2000];
+  Edge.ThroughSlot = true;
+  Edge.Target = Debug.Slot;
+  Edge.Arguments[0] = {0, 4};
+  HighFunc F;
+  F.Name = "caller";
+  F.Entry = 0x1000;
+  F.ReturnType = NdType::makeVoid();
+  F.Body = {forwardingCall("allocate", 0x2000, {HighExpr::makeConst(0, 4)}),
+            forwardingCall("allocate", 0x2000, {HighExpr::makeConst(1, 4)})};
+
+  UserFactReads Reads;
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  Options.Image = &Image;
+  Options.UserNameReads = &Reads;
+  Options.ArgumentTransfers = &Transfers;
+  for (bool Bound : {false, true}) {
+    Debug.Bound = Bound;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    ASSERT_TRUE(HighCEmitter().emit({F}, Out, Options, &Debug));
+    EXPECT_EQ(Source.find("allocate(NonPagedPool)") != std::string::npos,
+              !Bound)
+        << Source;
+    if (!Bound) {
+      EXPECT_TRUE(llvm::is_contained(Reads.addresses(), Debug.Slot));
+      EXPECT_EQ(Debug.Structural, 1u);
+      EXPECT_EQ(Debug.Spelled, 0u);
+    }
+  }
+}
+
+TEST(CSourcePresentation, WindowsWrapperUsesDeclaredEnumNotAnIntegerGuess) {
+  WindowsCallDebug Debug;
+  auto Mode = NdType::makeNamedRecord("Mode", 4, true);
+  Mode->FieldDisplayNames = {"DefaultMode", "FirstMode"};
+  Mode->FieldDisplayOffsets = {0, 1};
+  Debug.FS.Name = "setMode";
+  Debug.FS.Params = {{"mode", Mode}};
+  HighFunc Wrapper;
+  Wrapper.Name = "configure";
+  Wrapper.Entry = 0x2200;
+  Wrapper.ReturnType = NdType::makeVoid();
+  Wrapper.Params = {{"arg0", NdType::makeInt(4, false)}};
+  Wrapper.Body = {forwardingCall("setMode", 0x3000, {flowWord(0, 4, true)})};
+  HighFunc Caller;
+  Caller.Body = {
+      forwardingCall("configure", Wrapper.Entry, {HighExpr::makeConst(1, 4)})};
+  checkArgumentFlow(Caller, R"(
+    declare void @setMode(i32)
+    define void @render() {
+      call void @configure(i32 1)
+      ret void
+    }
+    define void @configure(i32 %v) {
+      call void @setMode(i32 %v)
+      ret void
+    })",
+                    [](llvm::StringRef Source, llvm::StringRef Body) {
+                      EXPECT_TRUE(Body.contains("configure(FirstMode)"));
+                      EXPECT_FALSE(Source.contains("#define FirstMode "));
+                    },
+                    &Debug, {Wrapper});
+}
+
+TEST(CSourcePresentation, WindowsWrapperDomainsRejectAmbiguityAndCycles) {
+  HighFunc Adjust;
+  Adjust.Name = "adjust";
+  Adjust.Entry = 0x2100;
+  Adjust.ReturnType = NdType::makeVoid();
+  Adjust.Params = {{"arg0", NdType::makeInt(4, false)}};
+  const auto Input = flowWord(0, 4, true);
+  const auto Zero = HighExpr::makeConst(0, 4);
+  Adjust.Body = {forwardingCall(
+      "ExAllocatePool", 0x3000,
+      {HighExpr::makeBinop(NdOp::INT_ADD, Input, HighExpr::makeConst(1, 4)),
+       Zero})};
+  HighFunc Both = Adjust;
+  Both.Name = "both";
+  Both.Entry = 0x2200;
+  Both.Body = {forwardingCall("ExAllocatePool", 0x3000, {Input, Input})};
+  HighFunc Cycle = Adjust;
+  Cycle.Name = "cycle";
+  Cycle.Entry = 0x2300;
+  Cycle.Body = {forwardingCall("cycle", Cycle.Entry, {Input})};
+  HighFunc Narrow = Adjust;
+  Narrow.Name = "narrow";
+  Narrow.Entry = 0x2400;
+  auto Widened = HighExpr::makeUnary(NdOp::INT_ZEXT, Input);
+  Widened->Type = NdType::makeInt(8, false);
+  Narrow.Body = {forwardingCall("ExAllocatePool2", 0x3100,
+                                {Widened, HighExpr::makeConst(1, 8), Zero})};
+  HighFunc Twice = Adjust;
+  Twice.Name = "twice";
+  Twice.Entry = 0x2500;
+  Twice.Body = {forwardingCall("ExAllocatePool", 0x3000, {Input, Zero}),
+                forwardingCall("other", 0x3200, {})};
+  HighFunc F;
+  F.Body = {
+      forwardingCall("adjust", Adjust.Entry, {Zero}),
+      forwardingCall("both", Both.Entry, {Zero}),
+      forwardingCall("cycle", Cycle.Entry, {Zero}),
+      forwardingCall("narrow", Narrow.Entry, {HighExpr::makeConst(64, 4)}),
+      forwardingCall("twice", Twice.Entry, {Zero})};
+  checkArgumentFlow(
+      F, R"(
+    declare void @ExAllocatePool(i32, i32)
+    define void @render() {
+      call void @adjust(i32 0)
+      call void @both(i32 0)
+      call void @cycle(i32 0)
+      call void @narrow(i32 64)
+      call void @twice(i32 0)
+      ret void
+    }
+    define void @adjust(i32 %x) {
+      %v = add i32 %x, 1
+      call void @ExAllocatePool(i32 %v, i32 0)
+      ret void
+    }
+    define void @both(i32 %x) {
+      call void @ExAllocatePool(i32 %x, i32 %x)
+      ret void
+    }
+    define void @cycle(i32 %x) {
+      call void @cycle(i32 %x)
+      ret void
+    }
+    declare void @ExAllocatePool2(i64, i64, i32)
+    define void @narrow(i32 %x) {
+      %wide = zext i32 %x to i64
+      call void @ExAllocatePool2(i64 %wide, i64 1, i32 0)
+      ret void
+    }
+    declare void @other()
+    define void @twice(i32 %x) {
+      call void @ExAllocatePool(i32 %x, i32 0)
+      call void @other()
+      ret void
+    })",
+      [](llvm::StringRef Source, llvm::StringRef Body) {
+        EXPECT_FALSE(Source.contains("NonPagedPool"));
+        EXPECT_TRUE(Body.contains("adjust(0)") && Body.contains("both(0)") &&
+                    Body.contains("cycle(0)") && Body.contains("twice(0)"));
+        EXPECT_TRUE(Body.contains("narrow(0x40)"));
+        EXPECT_FALSE(Source.contains("POOL_FLAG_NON_PAGED"));
+      },
+      nullptr, {Adjust, Both, Cycle, Narrow, Twice});
 }
 
 TEST(CSourcePresentation, WindowsArgumentDomainsArePerUseNotPerNumber) {

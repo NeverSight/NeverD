@@ -2599,27 +2599,123 @@ void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
                 [](const auto &It) { return !It.second.Destination; });
 }
 
+// Accept a single forward, not a function that also consumes or transforms
+// its parameters. The result may still be in the ABI return register.
+const HighFunc *
+HighCWriter::wrapperTransfer(const HighFunc &Func,
+                             c_detail::ArgumentTransfer &Step,
+                             c_detail::ParameterDomains &Seed) const {
+  if (Func.IsVariadic || Func.SourceTypeHint || Func.Body.empty() ||
+      Func.Body.size() > 2 || Func.Params.empty())
+    return nullptr;
+  const auto &First = Func.Body.front();
+  const HighExpr *Call = nullptr;
+  if (First.Kind == StmtKind::Call)
+    Call = First.CallExpr.get();
+  else if (First.Kind == StmtKind::Return && Func.Body.size() == 1)
+    Call = First.RetVal.get();
+  else if (First.Kind == StmtKind::Assign && First.Dst &&
+           First.Dst->Kind == ExprKind::Var &&
+           (First.Dst->Var.Kind == MedVar::Temp ||
+            First.Dst->Var.Kind == MedVar::Reg ||
+            First.Dst->Var.Kind == MedVar::RetVal))
+    Call = First.Val.get();
+  if (Func.Body.size() == 2) {
+    const auto &Last = Func.Body.back();
+    if (Last.Kind != StmtKind::Return ||
+        (Last.RetVal && (!First.Dst || Last.RetVal->Kind != ExprKind::Var ||
+                         varKey(Last.RetVal->Var) != varKey(First.Dst->Var))))
+      return nullptr;
+  }
+  if (!Call || Call->Kind != ExprKind::Call || Call->IsIndirectCall ||
+      Call->SourceCalleeType || Call->SourceCallHint ||
+      Call->IntrinsicId != Intrinsic::None || Call->IndirectResultArgument ||
+      Call->Win64WordPairCall || Call->Operands.empty())
+    return nullptr;
+  Step.Parameters = Func.Params.size();
+  for (const auto &Arg : Call->Operands) {
+    const auto *V = Arg.get();
+    if (!V)
+      return nullptr;
+    if (V->Kind == ExprKind::Const ||
+        (V->Kind == ExprKind::Var && V->Var.Kind == MedVar::Param && V->Type &&
+         V->Type->Kind == NdTypeKind::Ptr)) {
+      Step.Inputs.emplace_back();
+      continue;
+    }
+    // A widening does not turn a 32-bit carrier into a 64-bit flags word.
+    unsigned Width = 8;
+    while (V && V->Operands.size() == 1 && isPlainInteger(V->Type) &&
+           (V->Kind == ExprKind::Cast || V->Kind == ExprKind::BitCast ||
+            (V->Kind == ExprKind::UnaryOp && V->Op == NdOp::INT_ZEXT))) {
+      Width = std::min<unsigned>(Width, V->Type->Size);
+      V = V->Operands.front().get();
+    }
+    if (!V || V->Kind != ExprKind::Var || V->Var.Kind != MedVar::Param ||
+        static_cast<unsigned>(V->Var.Id) >= Step.Parameters ||
+        !isPlainInteger(V->Type))
+      return nullptr;
+    const auto Index = static_cast<unsigned>(V->Var.Id);
+    const auto &Type = Func.Params[Index].Type;
+    if (!isPlainInteger(Type) || Type->Size != V->Type->Size)
+      return nullptr;
+    Step.Inputs.push_back({Index, std::min<unsigned>(Width, Type->Size)});
+  }
+  const auto Name = callIdentifier(*Call);
+  if (userDeclaresCallee(Name))
+    return nullptr;
+  const auto Debug = debugCallee(*Call);
+  if (Debug && isUserFunctionDeclaration(*Debug))
+    return nullptr;
+  if (const auto *Next = calledDefinition(*Call))
+    return Next->Entry == Call->CallAddr &&
+                   Next->Params.size() == Call->Operands.size()
+               ? Next
+               : nullptr;
+  if (debugCallArgLimit(*Call) == Call->Operands.size())
+    Step.seed(Name, Debug ? &*Debug : nullptr, Seed);
+  return nullptr;
+}
+
 // Plan these before writing the first function: the prelude needs the exact
 // constants, and parallel function writers must not discover new definitions.
-void HighCWriter::collectWindowsArguments(const HighExpr &Call) {
+void HighCWriter::collectWindowsArguments(
+    const HighExpr &Call, c_detail::CallWrappers<HighFunc> &Wrappers) {
+  if (Call.Operands.empty())
+    return;
   const auto Name = callIdentifier(Call);
-  const auto Roles = c_detail::windowsArguments(Name, Call.Operands.size());
-  if (Roles.empty() || calledDefinition(Call) || userDeclaresCallee(Name))
+  const auto Count = Call.Operands.size();
+  c_detail::CallRoles Roles;
+  const auto *Defined = calledDefinition(Call);
+  if (Defined) {
+    if (Defined->Entry != Call.CallAddr || Defined->Params.size() != Count ||
+        Call.SourceCallHint || Call.Win64WordPairCall ||
+        Call.IndirectResultArgument)
+      return;
+    Roles.Forwarded = Wrappers.Definitions.resolve(
+        Defined, [&](const HighFunc *Func, auto &Step, auto &Seed) {
+          return wrapperTransfer(*Func, Step, Seed);
+        });
+  } else {
+    Roles = c_detail::externalArguments(
+        Name, Call.SourceCallHint ? 0 : Call.CallAddr, Count, Wrappers.Omitted,
+        Opts, Opts.Image, Dbg);
+  }
+  if (Roles.empty() || userDeclaresCallee(Name))
     return;
   const auto Callee = debugCallee(Call);
   if (Callee && isUserFunctionDeclaration(*Callee))
     return;
-  for (unsigned I = 0; I < Roles.size(); ++I) {
+  for (unsigned I = 0; I < Count; ++I) {
     const auto &Arg = Call.Operands[I];
-    if (Roles[I] == c_detail::WindowsArgument::Raw || !Arg)
+    if (!Roles.named(I) || !Arg)
       continue;
     const TypeRef Parameter =
         Callee ? expectedDebugCallArgType(*Callee, I, &Call) : nullptr;
     if (Parameter && Parameter->IsEnum && Dbg)
       Dbg->completeType(Parameter);
     if (Arg->Kind != ExprKind::Const) {
-      if (auto Domain =
-              c_detail::ArgumentDomain::parameter(Roles[I], Parameter))
+      if (auto Domain = Roles.domain(I, Parameter))
         WindowsArgumentDomains.try_emplace(std::make_pair(&Call, I), Domain);
       continue;
     }
@@ -2627,8 +2723,13 @@ void HighCWriter::collectWindowsArguments(const HighExpr &Call) {
         (Arg->ConstProvenance != ConstantAddressProvenance::Unknown &&
          Arg->ConstProvenance != ConstantAddressProvenance::Scalar))
       continue;
-    auto Text = WindowsConstants.argument(Roles[I], Arg->ConstVal,
+    auto Text = WindowsConstants.argument(Roles, I, Arg->ConstVal,
                                           Arg->Type->Size, Parameter);
+    // A single-function view may expose only an open integer prototype.
+    // Preserve the call's original 64-bit argument on that path.
+    if (!Text.empty() && !Defined && !Parameter && !Roles.Forwarded.empty() &&
+        Arg->Type->Size == 8 && Roles.Forwarded[I].width() == 4)
+      Text = "(uint64_t)" + castOperand(Text);
     if (!Text.empty())
       WindowsArgumentTexts.try_emplace(std::make_pair(&Call, I),
                                        std::move(Text));
@@ -3493,7 +3594,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
                           ? c_detail::WindowsPrintfCall{PrintedArgs}
                           : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
-  const bool WindowsCall = !WindowsArgumentTexts.empty() && !External.empty() &&
+  const bool WindowsCall = !WindowsArgumentTexts.empty() &&
+                           (Defined || !External.empty()) &&
                            PrintedArgs == E.Operands.size();
   // The string an argument points to reads beside it, before the comma.
   std::string Note;

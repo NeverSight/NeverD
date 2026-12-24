@@ -52,6 +52,24 @@ int decode(Decoder &D, unsigned Route, const std::vector<uint8_t> &Bytes,
   return D.decodeOneForLift(Bytes.data(), Bytes.size(), kEntry, Insn);
 }
 
+TEST(X86AMXAddress, NativeNamesRequireTheExactIntrinsicNamespace) {
+  for (unsigned K = 0; K < unsigned(X86AmxOp::Count); ++K) {
+    const auto Op = X86AmxOp(K);
+    for (uint32_t Flag : {0u, X86AmxImmediateRow}) {
+      if (Flag && !x86AmxIsRow(Op))
+        continue;
+      const uint32_t D = X86AmxStateVersion | K | Flag |
+                         (x86AmxIsCompute(Op) ? (1u << 8) | (2u << 11) : 0);
+      const auto Suffix = x86AmxNativeSuffix(D);
+      ASSERT_FALSE(Suffix.empty());
+      EXPECT_EQ(x86AmxNativeDescriptor("llvm.x86." + Suffix), D);
+      EXPECT_FALSE(x86AmxNativeDescriptor(Suffix));
+      EXPECT_FALSE(x86AmxNativeDescriptor("not.llvm.x86." + Suffix));
+      EXPECT_FALSE(x86AmxNativeDescriptor("llvm.x86." + Suffix + ".extra"));
+    }
+  }
+}
+
 TEST(X86AMXAddress, ConfigPrefixesKeepIndependentDefaultStackProvenance) {
   // Independently encoded RAX, RSP, RBP, R12 and R13 operands. R12/R13 use
   // DS-default references despite sharing low ModRM bits with SP/BP.

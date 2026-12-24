@@ -416,6 +416,8 @@ struct PipelineResult {
   /// Validated register-only leaves, shared with the bounded callee cache.
   SharedValue<std::map<va_t, std::shared_ptr<const std::vector<LowOp>>>>
       CallRegisterLeaves;
+  /// Positional evidence for source views that omit the wrapper body.
+  SharedValue<std::map<va_t, Win64ArgumentTransfer>> CallArgumentTransfers;
   /// Bytes of each GPR family a lifted callee reads before writing (its
   /// register arguments, including pass-throughs), keyed by callee entry.
   SharedValue<std::map<va_t, GPRReadWidths>> CallEntryReadGPRs;

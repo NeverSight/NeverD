@@ -27,6 +27,13 @@
 #include <optional>
 #include <string>
 
+namespace neverd {
+struct BinaryImage;
+struct CEmitterOptions;
+class DebugContext;
+struct FunctionSym;
+} // namespace neverd
+
 namespace neverd::c_detail {
 
 /// Unlike overlapping record fields, aliases in a single enumeration
@@ -63,6 +70,88 @@ struct ArgumentDomain {
   bool isMask() const;
   unsigned width() const;
 };
+
+/// A call uses either the public roles (including literal-only tags), or
+/// the domains that survived a wrapper. The latter can also carry an enum
+/// from a declaration visible in this unit.
+struct CallRoles {
+  llvm::ArrayRef<WindowsArgument> Public;
+  llvm::ArrayRef<ArgumentDomain> Forwarded;
+  bool empty() const { return Public.empty() && Forwarded.empty(); }
+  bool named(unsigned I) const {
+    return Forwarded.empty() ? Public[I] != WindowsArgument::Raw
+                             : bool(Forwarded[I]);
+  }
+  ArgumentDomain domain(unsigned I, const TypeRef &Parameter) const;
+};
+
+using ParameterDomains = llvm::SmallVector<ArgumentDomain, 4>;
+
+/// One positional edge: operand I of the inner call preserves Bytes of
+/// parameter Index. A literal or an unknown expression gives no edge.
+struct ArgumentTransfer {
+  struct Input {
+    unsigned Index = 0;
+    unsigned Bytes = 0;
+  };
+  unsigned Parameters = 0;
+  llvm::SmallVector<Input, 4> Inputs;
+  void project(llvm::ArrayRef<ArgumentDomain> Inner,
+               ParameterDomains &Outer) const;
+  void seed(llvm::StringRef Name, const FunctionSym *Function,
+            ParameterDomains &Domains) const;
+};
+
+/// Demand-driven, per emission. A provisional empty answer cuts a cycle.
+/// No recursive walk, no second pass over a module and no retained IR.
+template <typename Key> class WrapperDomains {
+public:
+  template <class Read>
+  llvm::ArrayRef<ArgumentDomain> resolve(Key Entry, Read Describe) {
+    struct Step {
+      ArgumentTransfer Transfer;
+      ParameterDomains *Result;
+    };
+    llvm::SmallVector<Step, 2> Path;
+    llvm::ArrayRef<ArgumentDomain> Tail;
+    ParameterDomains Seed;
+    while (Entry) {
+      auto [It, Added] = Memo.try_emplace(Entry);
+      if (!Added) {
+        Tail = It->second;
+        break;
+      }
+      Step &S = Path.emplace_back();
+      S.Result = &It->second;
+      Entry = Describe(Entry, S.Transfer, Seed);
+      if (!Entry)
+        Tail = Seed;
+    }
+    while (!Path.empty()) {
+      auto &S = Path.back();
+      if (!Tail.empty())
+        S.Transfer.project(Tail, *S.Result);
+      Tail = *S.Result;
+      Path.pop_back();
+    }
+    return Tail;
+  }
+
+private:
+  // Stable spans even when printing an argument encounters another wrapper.
+  std::map<Key, ParameterDomains> Memo;
+};
+
+template <class Function> struct CallWrappers {
+  WrapperDomains<const Function *> Definitions;
+  WrapperDomains<va_t> Omitted;
+};
+
+CallRoles externalArguments(llvm::StringRef Name, va_t Entry, size_t Count,
+                            WrapperDomains<va_t> &Omitted,
+                            const CEmitterOptions &Options,
+                            const BinaryImage *Image,
+                            const DebugContext *Debug);
 
 /// Follow only the producer edges supplied by the IR owner. A node can
 /// acquire one meaning, then lose it permanently on a conflicting use.
@@ -109,8 +198,8 @@ enum class ConstantUse {
 /// Collect just the constants this C unit needs without importing the WDK.
 class WindowsConstants {
 public:
-  std::string argument(WindowsArgument Role, uint64_t Bits, unsigned Bytes,
-                       const TypeRef &Parameter);
+  std::string argument(CallRoles Roles, unsigned I, uint64_t Bits,
+                       unsigned Bytes, const TypeRef &Parameter);
   std::string constant(ArgumentDomain Domain, uint64_t Bits, unsigned Bytes,
                        ConstantUse Use = ConstantUse::Value);
   void omitDefinitionsFrom(const WindowsConstants &Outer);

@@ -78,11 +78,11 @@ inline bool msvcMatchIdentifier(const MsvcCallee &Row,
   case MsvcMatchKind::Suffix:
   case MsvcMatchKind::SuffixOrDtorAlias:
     if (Row.MatchKind == MsvcMatchKind::SuffixOrDtorAlias &&
-        Identifier.contains("::~"))
+        Identifier.contains(':') && Identifier.contains("::~"))
       return true;
     return Identifier.size() > Row.Match.size() &&
-           Identifier.ends_with(Row.Match) &&
-           Identifier[Identifier.size() - Row.Match.size() - 1] == '_';
+           Identifier[Identifier.size() - Row.Match.size() - 1] == '_' &&
+           Identifier.ends_with(Row.Match);
   }
   return false;
 }

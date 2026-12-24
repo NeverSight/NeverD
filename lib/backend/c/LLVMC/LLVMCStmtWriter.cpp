@@ -4643,7 +4643,7 @@ bool LLVMCWriter::writeIntrinsicCall(llvm::CallBase &Call, int Indent) {
     return true;
   }
 
-  if (x86AmxNativeDescriptor(Callee->getName().str())) {
+  if (x86AmxNativeDescriptor(Callee->getName())) {
     const auto *Instruction = llvm::dyn_cast<llvm::CallInst>(&Call);
     if (!Instruction)
       throw std::invalid_argument(
@@ -7937,11 +7937,11 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
           Expr += *Name;
           continue;
         }
-      if (!Roles.empty() && Roles[ArgIdx] != c_detail::WindowsArgument::Raw &&
+      if (!Roles.empty() && Roles.named(ArgIdx) &&
           (Bits->getBitWidth() == 32 || Bits->getBitWidth() == 64) &&
           !userDeclaresRoutine(CalleeName)) {
         auto Text = WindowsConstants.argument(
-            Roles[ArgIdx], Value, Bits->getBitWidth() / 8, Parameter);
+            Roles, ArgIdx, Value, Bits->getBitWidth() / 8, Parameter);
         if (!Text.empty()) {
           Expr += Text;
           continue;
@@ -8433,17 +8433,113 @@ std::optional<std::string> LLVMCWriter::enumeratorDisplay(const TypeRef &Ty,
   return Name;
 }
 
-llvm::ArrayRef<c_detail::WindowsArgument>
-LLVMCWriter::windowsCallRoles(const llvm::CallBase &Call, llvm::StringRef Name,
-                              const FunctionSym *Function,
-                              unsigned Printed) const {
-  const auto *Direct = Call.getCalledFunction();
+namespace {
+std::optional<va_t> linkedCalleeAddress(const llvm::CallBase &Call) {
+  const auto *Callee = Call.getCalledFunction();
+  if (!Callee)
+    return std::nullopt;
+  auto Entry = rewrite_source::getOriginalVA(*Callee);
+  if (!Entry) {
+    llvm::consumeError(Entry.takeError());
+    return std::nullopt;
+  }
+  return *Entry;
+}
+
+} // namespace
+
+const llvm::Function *
+LLVMCWriter::wrapperTransfer(const llvm::Function &Func,
+                             c_detail::ArgumentTransfer &Step,
+                             c_detail::ParameterDomains &Seed) const {
+  if (Func.isVarArg() || Func.arg_empty() || Func.size() != 1)
+    return nullptr;
+  const llvm::CallInst *Call = nullptr;
+  for (const auto &I : Func.front()) {
+    if (const auto *Ret = llvm::dyn_cast<llvm::ReturnInst>(&I)) {
+      if (Ret->getReturnValue() && Ret->getReturnValue() != Call)
+        return nullptr;
+      continue;
+    }
+    if (llvm::isa<llvm::ZExtInst, llvm::TruncInst, llvm::DbgInfoIntrinsic>(I))
+      continue;
+    // Source IR can retain unused post-call register clobbers. These
+    // carry no arguments; a second real call still disqualifies the body.
+    if (Call && I.use_empty() && llvm_source_unknown::isValue(&I))
+      continue;
+    if (auto *Load = llvm::dyn_cast<llvm::LoadInst>(&I);
+        Load && Load->isSimple() && Load->hasOneUse() &&
+        llvm::isa<llvm::CallInst>(*Load->user_begin()))
+      continue;
+    if (Call || !(Call = llvm::dyn_cast<llvm::CallInst>(&I)))
+      return nullptr;
+  }
+  if (!Call || Call->arg_empty() || Call->hasOperandBundles() ||
+      Call->getMetadata("neverd.source.analyst-call"))
+    return nullptr;
+  Step.Parameters = Func.arg_size();
+  for (unsigned I = 0; I < Call->arg_size(); ++I) {
+    if (Call->getAttributes().getParamAttr(I, LLVMSourceArgumentType).isValid())
+      return nullptr;
+    const auto *V = Call->getArgOperand(I);
+    if (llvm::isa<llvm::Constant>(V) ||
+        (llvm::isa<llvm::Argument>(V) && V->getType()->isPointerTy())) {
+      Step.Inputs.emplace_back();
+      continue;
+    }
+    unsigned Bits = 64;
+    while (llvm::isa<llvm::ZExtInst, llvm::TruncInst>(V)) {
+      if (!V->getType()->isIntegerTy())
+        return nullptr;
+      Bits = std::min(Bits, V->getType()->getIntegerBitWidth());
+      V = llvm::cast<llvm::CastInst>(V)->getOperand(0);
+    }
+    const auto *Arg = llvm::dyn_cast<llvm::Argument>(V);
+    if (!Arg || !Arg->getType()->isIntegerTy())
+      return nullptr;
+    Bits = std::min(Bits, Arg->getType()->getIntegerBitWidth());
+    Step.Inputs.push_back({Arg->getArgNo(), Bits / 8});
+  }
+  const auto Name = printedCalleeName(*Call);
+  if (Name.empty() || userDeclaresRoutine(Name))
+    return nullptr;
+  const auto *Import = sourceImportCallee(*Call);
+  const auto Debug = Import ? std::nullopt : debugCallee(*Call);
+  const auto *Function = Import ? Import : Debug ? &*Debug : nullptr;
+  if (Function && isUserFunctionDeclaration(*Function))
+    return nullptr;
+  if (const auto *Next = Call->getCalledFunction();
+      Next && !Next->isDeclaration())
+    return Next->arg_size() == Call->arg_size() ? Next : nullptr;
+  if (printedCallArgLimit(*Call, Name) == Call->arg_size())
+    Step.seed(Name, Function, Seed);
+  return nullptr;
+}
+
+c_detail::CallRoles LLVMCWriter::windowsCallRoles(const llvm::CallBase &Call,
+                                                  llvm::StringRef Name,
+                                                  const FunctionSym *Function,
+                                                  unsigned Printed) {
   if (Opts.Format != BinaryFormat::COFF || Opts.PreserveLLVMFunctionTypes ||
-      (Direct && !Direct->isDeclaration()) ||
-      (Function && isUserFunctionDeclaration(*Function)) ||
-      Printed != Call.arg_size())
+      (Function && isUserFunctionDeclaration(*Function)) || !Printed ||
+      Printed != Call.arg_size() ||
+      Call.getMetadata("neverd.source.analyst-call"))
     return {};
-  return c_detail::windowsArguments(Name, Printed);
+  const auto *Direct = Call.getCalledFunction();
+  if (Direct && !Direct->isDeclaration()) {
+    if (Direct->arg_size() != Printed)
+      return {};
+    return {{},
+            Wrappers.Definitions.resolve(Direct, [&](const llvm::Function *Func,
+                                                     auto &Step, auto &Seed) {
+              return wrapperTransfer(*Func, Step, Seed);
+            })};
+  }
+  const va_t Entry = Direct && Opts.ArgumentTransfers
+                         ? linkedCalleeAddress(Call).value_or(0)
+                         : 0;
+  return c_detail::externalArguments(Name, Entry, Printed, Wrappers.Omitted,
+                                     Opts, Img, Dbg);
 }
 
 namespace {
@@ -8488,7 +8584,6 @@ bool argumentMaskTest(const llvm::Value *V) {
 void LLVMCWriter::collectArgumentDomains(
     llvm::ArrayRef<const llvm::CallBase *> Calls) {
   using c_detail::ArgumentDomain;
-  using c_detail::WindowsArgument;
   llvm::SmallVector<std::pair<const llvm::Value *, ArgumentDomain>, 8> Uses;
   bool HasDomain = false;
   for (const auto *Call : Calls) {
@@ -8534,8 +8629,7 @@ void LLVMCWriter::collectArgumentDomains(
             Function ? debugCallArgType(*Function, I, Opts) : nullptr;
         if (Type && Type->IsEnum && Dbg)
           Dbg->completeType(Type);
-        Domain = ArgumentDomain::parameter(
-            Roles.empty() ? WindowsArgument::Raw : Roles[I], Type);
+        Domain = Roles.domain(I, Type);
       }
       Uses.emplace_back(V, Domain);
       HasDomain |= bool(Domain);
@@ -8889,18 +8983,6 @@ std::string LLVMCWriter::comparedOperandText(const llvm::Value *V,
 }
 
 namespace {
-std::optional<va_t> linkedCalleeAddress(const llvm::CallBase &Call) {
-  const auto *Callee = Call.getCalledFunction();
-  if (!Callee)
-    return std::nullopt;
-  auto Entry = rewrite_source::getOriginalVA(*Callee);
-  if (!Entry) {
-    llvm::consumeError(Entry.takeError());
-    return std::nullopt;
-  }
-  return *Entry;
-}
-
 const X86LinuxPatchSites::Logger *linkedLogger(const BinaryImage &Img,
                                                const llvm::CallBase &Call) {
   if (!Call.getFunctionType()->isVarArg())

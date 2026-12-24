@@ -809,9 +809,14 @@ public:
                                               llvm::StringRef Name,
                                               unsigned Printed) const;
   void collectPrintfLoadTypes(const llvm::CallBase &Call);
-  llvm::ArrayRef<c_detail::WindowsArgument>
-  windowsCallRoles(const llvm::CallBase &Call, llvm::StringRef Name,
-                   const FunctionSym *Function, unsigned Printed) const;
+  c_detail::CallWrappers<llvm::Function> Wrappers;
+  const llvm::Function *wrapperTransfer(const llvm::Function &Func,
+                                        c_detail::ArgumentTransfer &Step,
+                                        c_detail::ParameterDomains &Seed) const;
+  c_detail::CallRoles windowsCallRoles(const llvm::CallBase &Call,
+                                       llvm::StringRef Name,
+                                       const FunctionSym *Function,
+                                       unsigned Printed);
   void collectArgumentDomains(llvm::ArrayRef<const llvm::CallBase *> Calls);
   c_detail::ArgumentFlow<llvm::Value> ArgumentFlow;
   TypeRef argumentEnum(const llvm::Value *V) const;

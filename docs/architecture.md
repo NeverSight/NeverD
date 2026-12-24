@@ -2022,6 +2022,29 @@ Unrecognized choices, dynamic values and unrelated integer arguments
 are not guessed from the pattern of their bits. Only names needed by a
 unit and not supplied by its enum type need scoped constant definitions.
 
+A call to a wrapper can carry the same domain. For example, if
+`allocate(n, pool)` forwards to `ExAllocatePoolWithTag(pool, n, tag)`,
+`allocate(64, 0)` can display as `allocate(64, NonPagedPool)`. Each C
+writer describes positional transfers at a direct, single-call definition.
+The shared solver follows only requested callees and remembers the result
+for the current emission. It resolves chains independently of definition
+order. A cycle without evidence, a computed argument such as `pool + 1`,
+an insufficient width, or an incompatible second use does not name the
+value. A visible declared enum can supply its own names; a pool tag is a
+literal convention, not an inferred type.
+
+For a selected Win64 caller, the register summary already inspects omitted
+callees. A complete straight-line wrapper can retain the origin and
+preserved low bytes of its four outgoing integer registers. These transfers
+travel with the existing callee facts and prepared image summaries. The C
+writer requires a resolved import and a matching system role at the end of
+the chain. An omitted import slot uses the validated prototype ABI without
+rendering an unused declaration. An address-bound declaration or authenticated
+signature still takes precedence, and adding a declaration invalidates the
+dependent view. The writer does not re-lift the callee, print its body, import
+a hidden enum declaration or change argument recovery. An open prototype
+may still need a cast to retain the original integer carrier.
+
 An argument can also name values assigned earlier. Both C writers follow
 a call's parameter back through local copies and joins. For example, when
 `v2` reaches the first parameter of `ExAllocatePool2`, an assignment of

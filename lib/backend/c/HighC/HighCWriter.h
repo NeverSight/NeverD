@@ -263,6 +263,7 @@ public:
   void collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
   floatToIntegerConversion(const HighExpr &E) const;
+  bool MayHaveCursorBase = false;
   void collectImageObjects(const std::vector<HighFunc> &Funcs);
   void writeImageObjects();
   std::map<std::pair<const HighFunc *, const HighExpr *>, std::string>
@@ -830,7 +831,11 @@ public:
   /// of a function of this unit that takes it (computeCallIdentifier).
   std::optional<std::string> renderAArch64ResultCall(const HighExpr &E);
 
-  void collectWindowsArguments(const HighExpr &Call);
+  void collectWindowsArguments(const HighExpr &Call,
+                               c_detail::CallWrappers<HighFunc> &Wrappers);
+  const HighFunc *wrapperTransfer(const HighFunc &Func,
+                                  c_detail::ArgumentTransfer &Step,
+                                  c_detail::ParameterDomains &Seed) const;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>, std::string>
       WindowsArgumentTexts;
   llvm::DenseMap<std::pair<const HighExpr *, unsigned>,

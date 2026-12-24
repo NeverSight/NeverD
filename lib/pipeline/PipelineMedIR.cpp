@@ -2560,6 +2560,7 @@ neverd::PipelineResult neverd::Pipeline::rebuildSourceCalls(
   COPY_SOURCE_FACT(CallDispatchThunks);
   COPY_SOURCE_FACT(CallEntryStackPops);
   COPY_SOURCE_FACT(CallRegisterLeaves);
+  COPY_SOURCE_FACT(CallArgumentTransfers);
   COPY_SOURCE_FACT(CallVariadicFrom);
   COPY_SOURCE_FACT(FormattedCalls);
   COPY_SOURCE_FACT(OmittedCallees);

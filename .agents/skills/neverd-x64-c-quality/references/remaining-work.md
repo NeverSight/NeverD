@@ -1615,6 +1615,10 @@ conditional memory, invocation lifetime and both C routes remain open.
   Do not replace a mask's zero test with a zero-valued enum. Bind the meaning
   to the owner, not an interned constant. Settle LLVM-C domains before
   inlining can cache operand text.
+  Exercise wrappers with the caller alone and with the definition present,
+  including reordered parameters, a second layer and an arithmetic negative
+  control. Compare cold, reused and prepared Win64 summaries. A transfer is
+  evidence for a display domain, never a new arity or register read.
   For integer tags check literal order and spaces against the numeric
   value; leave pointer tags and raw WDF dispatches with hidden globals alone.
 - The i386 `_setjmp3` runtime prototype now owns its two fixed stack words

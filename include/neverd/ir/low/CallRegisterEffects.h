@@ -48,6 +48,19 @@ class StackProbeIndex;
 
 struct BinaryImage;
 
+/// A straight-line Win64 wrapper's integer register transfers at its only
+/// call. This does not say which registers the callee consumes, or change
+/// either signature. Bytes is the preserved low prefix, zero for no proof.
+struct Win64ArgumentTransfer {
+  struct Input {
+    uint8_t Index = 0;
+    uint8_t Bytes = 0;
+  };
+  va_t Target = InvalidVA;
+  std::array<Input, 4> Arguments{};
+  bool ThroughSlot = false;
+};
+
 /// Bit I names the GPR whose 8-byte slot starts at register offset 8 * I.
 /// On x86-64 that is RAX (bit 0) through R15 (bit 15). On AArch64 the same
 /// bits name X0 through X15; X16 through X30 and SP are not in this mask, so

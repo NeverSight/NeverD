@@ -1701,6 +1701,68 @@ int main(void) { return invoke_typed_callback() != (37 ^ UINT64_C(0xFEDCBA987654
                           "-fsanitize=undefined", "-fsanitize-trap=all"});
 }
 
+TEST(Win64CallContract, OmittedWrapperTransfersSurviveSummaryReuse) {
+  constexpr va_t Wrap = Text + 0x40;
+  std::vector<uint8_t> Code(0x80, 0xCC);
+  // allocate(64, 0) without emitting a definition of allocate.
+  put(Code, Text,
+      framed({{0xB9, 64, 0, 0, 0, 0x31, 0xD2, 0xE8}, rel32(Text + 16, Wrap)}));
+  // mov rax,rcx; mov ecx,edx; mov rdx,rax; mov r8d,1; call [slot]
+  put(Code, Wrap,
+      framed({{0x48, 0x89, 0xC8, 0x89, 0xD1, 0x48, 0x89, 0xC2, 0x41, 0xB8, 1, 0,
+               0, 0},
+              throughSlot(Wrap + 18, slot(0))}));
+  auto Img = makeImage(Code, {{Text, "caller"}, {Wrap, "allocate"}},
+                       {"ExAllocatePoolWithTag"});
+  Img.Imports.front().Module = "ntoskrnl.exe";
+  PipelineAnalysisCache Cache;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.OnlyFunctionEntries = {Text};
+  Opts.SourceProjection = true;
+  for (unsigned Round = 0; Round < 4; ++Round) {
+    SCOPED_TRACE(Round);
+    llvm::LLVMContext Context;
+    Opts.LiftMode = Round % 2;
+    if (Round)
+      Opts.AnalysisCache = &Cache;
+    if (Round == 3)
+      ASSERT_TRUE(Pipeline().prepareCallSummaries(Img, Opts, nullptr));
+    auto Result = Pipeline().run(Img, Context, Opts);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.LowFuncs.size(), 1u);
+    ASSERT_TRUE(Result.CallArgumentTransfers.count(Wrap));
+    const auto &T = Result.CallArgumentTransfers.at(Wrap);
+    EXPECT_TRUE(T.ThroughSlot);
+    EXPECT_EQ(T.Target, slot(0));
+    EXPECT_EQ(T.Arguments[0].Index, 1u);
+    EXPECT_EQ(T.Arguments[0].Bytes, 4u);
+    EXPECT_EQ(T.Arguments[1].Index, 0u);
+    EXPECT_EQ(T.Arguments[1].Bytes, 8u);
+    EXPECT_EQ(T.Arguments[2].Bytes, 0u);
+
+    CEmitterOptions C;
+    C.TheArch = Img.Arch;
+    C.Format = Img.Format;
+    C.Image = &Img;
+    C.ArgumentTransfers = &Result.CallArgumentTransfers.get();
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (Opts.LiftMode) {
+      ASSERT_NE(Result.LlvmModule, nullptr);
+      ASSERT_TRUE(
+          LLVMCEmitter().emit(*Result.LlvmModule, Out, C, nullptr, &Img));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, C));
+    }
+    const auto At = Source.rfind("allocate(");
+    ASSERT_NE(At, std::string::npos) << Source;
+    const auto Call = llvm::StringRef(Source).drop_front(At).split(';').first;
+    EXPECT_TRUE(Call.split(',').second.contains("NonPagedPool")) << Source;
+    EXPECT_FALSE(Call.split(',').first.contains("NonPagedPool")) << Source;
+  }
+}
+
 TEST(Win64CallContract, SelectedWordCalleesKeepTheirPointerDeclarations) {
   constexpr va_t Target = Text + 0x80;
   for (Arch Architecture : {Arch::X64, Arch::AArch64})

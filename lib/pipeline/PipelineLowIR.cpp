@@ -3893,6 +3893,7 @@ struct CalleeFacts {
   LocalRegisterEffect Effect;
   std::vector<std::pair<va_t, GPRReadWidths>> FormattedReads;
   std::vector<std::pair<va_t, std::optional<GPRReadWidths>>> Consulted;
+  Win64ArgumentTransfer Transfer;
   bool ForwardsToGuardDispatch = false;
 };
 
@@ -4124,6 +4125,7 @@ struct ImageCallSummaries {
   decltype(PipelineResult::CallBodyMayWriteGPRs) BodyMayWrite;
   decltype(PipelineResult::CallExitConstants) ExitConstants;
   decltype(PipelineResult::CallRegisterLeaves) RegisterLeaves;
+  decltype(PipelineResult::CallArgumentTransfers) ArgumentTransfers;
   decltype(PipelineResult::CallEntryReadGPRs) EntryReads;
   decltype(PipelineResult::CallUnreadGPRs) Unread;
   decltype(PipelineResult::CallEntryStackArgs) EntryStackArgs;
@@ -4151,6 +4153,7 @@ ImageCallSummaries imageCallSummariesOf(const BinaryImage &Img,
   Image.BodyMayWrite = std::move(Solved.CallBodyMayWriteGPRs);
   Image.ExitConstants = std::move(Solved.CallExitConstants);
   Image.RegisterLeaves = std::move(Solved.CallRegisterLeaves);
+  Image.ArgumentTransfers = std::move(Solved.CallArgumentTransfers);
   Image.EntryReads = std::move(Solved.CallEntryReadGPRs);
   Image.Unread = std::move(Solved.CallUnreadGPRs);
   Image.EntryStackArgs = std::move(Solved.CallEntryStackArgs);
@@ -4179,6 +4182,7 @@ void applyImageCallSummaries(const ImageCallSummaries &Image,
   Result.CallBodyMayWriteGPRs = Image.BodyMayWrite;
   Result.CallExitConstants = Image.ExitConstants;
   Result.CallRegisterLeaves = Image.RegisterLeaves;
+  Result.CallArgumentTransfers = Image.ArgumentTransfers;
   Result.CallEntryReadGPRs = Image.EntryReads;
   Result.CallUnreadGPRs = Image.Unread;
   Result.CallEntryStackArgs = Image.EntryStackArgs;
@@ -4210,6 +4214,71 @@ bool forwardsToGuardDispatch(const BinaryImage &Img,
               Slot.Offset, RuntimeCallablePointerSlotKind::GuardCFDispatch) ||
           Img.hasRuntimeCallablePointerSlotAt(
               Slot.Offset, RuntimeCallablePointerSlotKind::GuardXFGDispatch));
+}
+
+// The register solver already visits omitted callees, including ones
+// whose stack bounds mean no later MedIR body is needed. Keep just the
+// transfer, not a second lift or a copy of the instructions. A Win64
+// wrapper can swap arguments through RAX, and a dword move only forwards
+// the low four bytes even though it writes the whole register.
+Win64ArgumentTransfer argumentTransfer(const BinaryImage &Img,
+                                       const CallRegisterBodyView &Body) {
+  if (Img.Arch != Arch::X64 || Img.abiFormat() != BinaryFormat::COFF ||
+      Img.IsRelocatable || Body.Blocks.size() != 1 ||
+      !lowBlocksShowEveryEntry(Body))
+    return {};
+  const auto &B = Body.Blocks.front();
+  if (!B.ExceptionalSuccs.empty() || !B.Succs.empty() || !B.Preds.empty() ||
+      B.Ops.empty() || B.Ops.back().Opcode != NdOp::RETURN)
+    return {};
+  const auto &TRI = getTargetRegInfo(Arch::X64);
+  const auto Args = TRI.Win64ParamRegs;
+  using Input = Win64ArgumentTransfer::Input;
+  std::array<Input, kX64VectorFamilyBase> Registers{};
+  Win64ArgumentTransfer Result;
+  for (unsigned I = 0; I < Args.size(); ++I)
+    Registers[Args[I] / 8] = {static_cast<uint8_t>(I), 8};
+  const auto Word = [&](const NdVar &V) {
+    return V.isReg() && V.Offset % 8 == 0 && V.Offset / 8 < Registers.size() &&
+           (V.Size == 4 || V.Size == 8);
+  };
+  for (const auto &Op : llvm::ArrayRef(B.Ops).drop_back()) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL) {
+      if (Result.Target != InvalidVA || Op.NumInputs != 1 ||
+          !Op.Inputs[0].isConst() || Op.Inputs[0].Size != 8)
+        return {};
+      Result.Target = Op.Inputs[0].Offset;
+      Result.ThroughSlot = Op.Opcode == NdOp::INDIR_CALL;
+      for (unsigned I = 0; I < Args.size(); ++I)
+        Result.Arguments[I] = Registers[Args[I] / 8];
+      continue;
+    }
+    const auto &Out = Op.Output;
+    // Shadow-space reservation/release also writes flags and temporaries.
+    // None may observe an argument or feed a forwarded register.
+    if (Out.isTemp() || (Out.isReg() && TRI.isFlag(Out.Offset, Out.Size))) {
+      for (unsigned I = 0; I < Op.NumInputs; ++I)
+        if (Op.Inputs[I].isReg() && !TRI.isStackPointer(Op.Inputs[I].Offset))
+          return {};
+      continue;
+    }
+    if (!Word(Out))
+      return {};
+    if (TRI.isStackPointer(Out.Offset) && Op.NumInputs == 2 &&
+        (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB) &&
+        Op.Inputs[0] == Out && Op.Inputs[1].isConst())
+      continue;
+    if (Result.Target != InvalidVA || Op.NumInputs != 1 ||
+        (Op.Opcode != NdOp::COPY && Op.Opcode != NdOp::INT_ZEXT))
+      return {};
+    const auto &In = Op.Inputs[0];
+    if (!In.isConst() && !Word(In))
+      return {};
+    auto &Value = Registers[Out.Offset / 8];
+    Value = In.isConst() ? Input{} : Registers[In.Offset / 8];
+    Value.Bytes = std::min<unsigned>(Value.Bytes, std::min(In.Size, Out.Size));
+  }
+  return Result;
 }
 
 using DeclaredCallArguments =
@@ -5693,6 +5762,9 @@ bool computeCallRegisterEffects(
           pipeline_detail::mergeFixedCallReads(FixedCallReads,
                                                Facts->FormattedReads);
           if (pipeline_detail::consultedReadsHold(*Facts, FixedCallReads)) {
+            if (Facts->Transfer.Target != InvalidVA)
+              Result.CallArgumentTransfers.mutate().emplace(Callee,
+                                                            Facts->Transfer);
             Effects[Callee] = &Facts->Effect;
             Kept.push_back(Facts);
             if (Facts->ForwardsToGuardDispatch)
@@ -5716,6 +5788,10 @@ bool computeCallRegisterEffects(
         auto Reads = CollectFormattedCalls(Body, /*Converted=*/false);
         auto Facts = std::make_shared<pipeline_detail::CalleeFacts>();
         Facts->Effect = Summarize(Body);
+        Facts->Transfer = argumentTransfer(Img, Body);
+        if (Facts->Transfer.Target != InvalidVA)
+          Result.CallArgumentTransfers.mutate().emplace(Callee,
+                                                        Facts->Transfer);
         Effects[Callee] = &Facts->Effect;
         Kept.push_back(Facts);
         const bool Forwards = forwardsToGuardDispatch(Img, Body.Blocks);
@@ -6508,6 +6584,7 @@ void warmCalleeFacts(
         LinuxCalls.get());
     Callee->Consulted =
         pipeline_detail::consultedCallReads(Body.Blocks, FixedCallReads);
+    Callee->Transfer = argumentTransfer(Img, Body);
     Callee->ForwardsToGuardDispatch = forwardsToGuardDispatch(Img, Body.Blocks);
     Known.insert(Missing[I], std::move(Callee), /*Evict=*/false);
   }
