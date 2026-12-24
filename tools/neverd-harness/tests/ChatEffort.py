@@ -1709,6 +1709,22 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
             probe(overlap, bad, candidate=True, locator=True, choice=True,
                   graph=True, binding=True, citation=True, public="")
 
+        # A provider may attach private fields even if its output_text
+        # is plain. They must not ride along in the audit or next prompt.
+        item = replay.response_item("Ochre")
+        item["metadata"] = {"note": "[[cite:private-provider-note]]"}
+        server.requests, server.times, server.plan = [], [], [
+            mock_call("named", "read_project_file", path="samples.csv"),
+            dict(status="completed", output=[item],
+                 usage=dict(input_tokens=112, output_tokens=30)),
+        ]
+        public, = trial(
+            cli, model, Task("public-only", (lookup,)), "auto", server,
+            policy=dict(policy, readCandidate=True, readLocator=True, readChoice=True,
+                        readGraph=True, readBinding=True, readCitation=True),
+        )
+        live.check(public["correct"] and public["localForm"] == "literal")
+
         # Split a private trailer across SSE deltas. The next turn gets
         # only the public answer and cannot inherit the citation offer.
         follow = Turn("Use read_project_file on bins.csv. Give only bin where "

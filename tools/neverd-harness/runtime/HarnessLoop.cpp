@@ -487,11 +487,11 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
     // the private last line before audit, transcript, UI or tool dispatch.
     // Never treat a bad frame as a shorter, possibly correct answer.
     QString citation;
-    if ((CitingRead ||
-         (ReadCitation && RecheckingRead && LocalRead->canCite())) &&
-        !ReadingDraft && !Usage.Compacting &&
-        (turn.Text.contains("[[cite", Qt::CaseInsensitive) ||
-         turn.Text.contains("[cite:", Qt::CaseInsensitive))) {
+    const bool privateRead = (CitingRead || (ReadCitation && RecheckingRead &&
+                                             LocalRead->canCite())) &&
+                             !ReadingDraft && !Usage.Compacting;
+    if (privateRead && (turn.Text.contains("[[cite", Qt::CaseInsensitive) ||
+                        turn.Text.contains("[cite:", Qt::CaseInsensitive))) {
       static const QRegularExpression frame(
           R"(\A([^\[\]]+)\r?\n\[\[cite:([0-9]+(?:\|[\p{L}\p{N}_.-]+){4})\]\]\z)");
       const auto match = frame.match(turn.Text.trimmed());
@@ -505,11 +505,18 @@ HarnessLoop::HarnessLoop(QString projectId, QString id, ModelProfile profile,
         citation = "invalid";
         turn.Text = tr("The reply could not be verified against the files.");
       }
-      turn.Output = {ProviderCodec::message("assistant", turn.Text)};
       if (!turn.Calls.isEmpty() || !turn.TextOnly) {
         turn.Calls.clear();
         turn.Error = tr("The reply could not be verified against the files.");
       }
+    }
+    // Even a plain answer can carry private provider metadata outside
+    // output_text. Persist only the public message, never the envelope.
+    // Leave actual tool calls intact for the normal receipt checks.
+    if (privateRead && turn.Calls.isEmpty()) {
+      turn.Output = {};
+      if (!turn.Text.isEmpty())
+        turn.Output.append(ProviderCodec::message("assistant", turn.Text));
     }
     QJsonObject response{{"kind", Usage.Compacting ? "context_summary_response"
                                                    : "model_response"},
