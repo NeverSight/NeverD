@@ -731,6 +731,7 @@ def dialogue_metrics(rows):
     """Missing legacy evidence is neither a success nor proof of loss."""
     delivery = []
     histories = []
+    terminals = []
     phases = {kind: [] for kind in ("answer", "summary", "continuation")}
     for row in rows:
         trace = row["trace"]
@@ -743,40 +744,13 @@ def dialogue_metrics(rows):
                 for step in trace
             )
         )
-        results = []
-        cursor = 0
-        for step in trace:
-            checks = step.get("historyChecks", [])
-            if not isinstance(checks, list):
-                raise ValueError("invalid dialogue history receipts")
-            posts = row["posts"][cursor : cursor + step["posts"]]
-            cursor += len(posts)
-            # A routing call is billable, but never receives the answer history.
-            posts = [p for p in posts if p["kind"] != "judge"]
-            for index, post in enumerate(posts):
-                kind = post["kind"]
-                if kind not in phases:
-                    raise ValueError("unexpected dialogue phase")
-                if len(checks) != len(posts):
-                    match = None
-                else:
-                    c = checks[index]
-                    if not isinstance(c, dict) or not all(
-                        isinstance(c.get(k), str) and re.fullmatch("[0-9a-f]{64}", c[k])
-                        for k in ("expected", "actual")
-                    ):
-                        raise ValueError("invalid dialogue history digest")
-                    linked = c.get("sourceValid", kind == "answer")
-                    match = (
-                        c.get("kind") == kind and linked is True and c["expected"] == c["actual"]
-                    )
-                phases[kind].append(match)
-                results.append(match)
-        histories.append(
-            False if False in results else None if not results or None in results else True
-        )
+        history, verified = score.dialogue_proof(row, phases)
+        histories.append(history)
+        terminals.append(verified)
     return dict(
         delivered=score.rate(delivery),
+        verifiedDelivery=score.rate(terminals),
+        unknownDelivery=terminals.count(None),
         history=score.rate(histories),
         unknownHistory=histories.count(None),
         compactionQuality=quality.report(
@@ -785,7 +759,7 @@ def dialogue_metrics(rows):
             for step in row["trace"]
             if step["action"] == "compact"
         ),
-        correct=score.rate([r["passed"] for r in rows]),
+        correct=score.rate([r.get("answerCorrect", r["passed"]) for r in rows]),
         byPhase={k: score.rate(v) for k, v in phases.items()},
     )
 

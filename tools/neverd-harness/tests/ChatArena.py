@@ -245,6 +245,9 @@ def qualify(plan, samples, tariffs=None):
             if k in sample:
                 row[k] = sample[k]
         score.validate(row)
+        if "script" in task:
+            row["answerCorrect"] = row["passed"]
+            score.verify_dialogue(row)
         if row.get("toolAccess") == "chat-only" and any(
             type(p.get("toolCount")) is not int or p["toolCount"] != 0 for p in row["posts"]
         ):
@@ -316,7 +319,7 @@ def revision_panels(rows):
                     repeat=r["repeat"],
                     status=r["status"],
                     manual=r["manual"],
-                    exact=r["passed"],
+                    exact=r.get("answerCorrect", r["passed"]),
                 )
                 for r in group
                 if r["manual"] or not r["passed"]
@@ -396,6 +399,8 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
         gaps = set(overall["evidenceGaps"])
         if "incomplete-accounting" in gaps:
             reason = "incomplete-accounting"
+        elif gaps & {"history-mismatch", "unverified-history", "invalid-delivery", "unverified-delivery"}:
+            reason = "unverified-dialogue"
         elif gaps - {"unverified-model"}:
             reason = "unverified-output-budget"
         elif plan["source"] == "live" and (len(overall["reportedModelHashes"]) != 1 or gaps):

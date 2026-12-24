@@ -465,12 +465,11 @@ def run(args, model, server=None, output=None):
     if server:
         check_holdout(cli, model, server)
     for trace in schedule():
+        with live.attempt(output, f"{trace[0]}_{trace[-1]}", 180) as save:
+            row = sample(cli, pin, model, server, args.usd_per_million, *trace)
+            if save:
+                save(row)
         if not server:
-            signal.alarm(180)
-        row = sample(cli, pin, model, server, args.usd_per_million, *trace)
-        if not server:
-            signal.alarm(0)
-            print(json.dumps(row), file=output, flush=True)
             print(row["case"], row["product"], row["status"], flush=True)
         rows.append(row)
     result = report(rows)

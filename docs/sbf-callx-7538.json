@@ -1,0 +1,331 @@
+{
+  "bound_only": 36,
+  "dispositions": {
+    "abstract_interpretation_target": 29,
+    "abstract_interpretation_typed_target": 187,
+    "abstract_interpretation_typed_unreachable": 299,
+    "abstract_interpretation_unreachable": 215,
+    "ascii_encoder_unreachable": 60,
+    "escape_char_unreachable": 14,
+    "formatter_builder_guarded_unreachable": 58,
+    "formatter_builder_unreachable": 73,
+    "formatter_option_guarded_unreachable": 54,
+    "formatter_option_unreachable": 241,
+    "frame_discipline_route_target": 98,
+    "io_custom_unreachable": 3,
+    "io_kind_unreachable": 20,
+    "loader_target_upper_bound": 5,
+    "loader_unreachable": 91,
+    "local_invariant_unreachable": 56,
+    "observed_target_only": 784,
+    "only_scoped_no_loader_disposition": 4265,
+    "panic_message_unreachable": 22,
+    "relocated_closure_constant_unreachable": 43,
+    "relocated_closure_memory_unreachable": 11,
+    "relocated_closure_range_unreachable": 8,
+    "relocated_closure_target_bound": 36,
+    "relocated_closure_unreachable": 317,
+    "result_niche_unreachable": 80,
+    "synthetic_execution_target": 120,
+    "tuple_comma_unreachable": 93,
+    "utf8_invariant_unreachable": 101,
+    "vtable_flow_target": 62,
+    "vtable_flow_unreachable": 6,
+    "vtable_guard_unreachable": 100,
+    "vtable_upward_unreachable": 23
+  },
+  "ledger_sha256": "a786fd6b3f9880fbe57a3ae4021c725478302b856408371f88c04d3e1c359cb1",
+  "programs": {
+    "aldrin-v1": {
+      "sites": 90,
+      "with_evidence": 89
+    },
+    "aldrin-v2": {
+      "sites": 90,
+      "with_evidence": 89
+    },
+    "alphaq": {
+      "sites": 77,
+      "with_evidence": 77
+    },
+    "aquifer": {
+      "sites": 85,
+      "with_evidence": 85
+    },
+    "bisonfi": {
+      "sites": 8,
+      "with_evidence": 8
+    },
+    "bonkswap": {
+      "sites": 86,
+      "with_evidence": 86
+    },
+    "boop-fun": {
+      "sites": 110,
+      "with_evidence": 110
+    },
+    "byreal": {
+      "sites": 120,
+      "with_evidence": 119
+    },
+    "crema": {
+      "sites": 119,
+      "with_evidence": 118
+    },
+    "cropper": {
+      "sites": 127,
+      "with_evidence": 126
+    },
+    "dexlab": {
+      "sites": 130,
+      "with_evidence": 130
+    },
+    "drift-v2": {
+      "sites": 68,
+      "with_evidence": 68
+    },
+    "fluxbeam": {
+      "sites": 138,
+      "with_evidence": 138
+    },
+    "gavel": {
+      "sites": 79,
+      "with_evidence": 79
+    },
+    "goonfi": {
+      "sites": 35,
+      "with_evidence": 35
+    },
+    "goonfi-v2": {
+      "sites": 42,
+      "with_evidence": 42
+    },
+    "goosefx-gamma": {
+      "sites": 122,
+      "with_evidence": 122
+    },
+    "guacswap": {
+      "sites": 97,
+      "with_evidence": 97
+    },
+    "heaven": {
+      "sites": 157,
+      "with_evidence": 156
+    },
+    "humidifi": {
+      "sites": 20,
+      "with_evidence": 20
+    },
+    "invariant": {
+      "sites": 107,
+      "with_evidence": 105
+    },
+    "jupiter-perps": {
+      "sites": 181,
+      "with_evidence": 178
+    },
+    "lifinity-v1": {
+      "sites": 129,
+      "with_evidence": 129
+    },
+    "lifinity-v2": {
+      "sites": 122,
+      "with_evidence": 122
+    },
+    "manifest": {
+      "sites": 66,
+      "with_evidence": 66
+    },
+    "marco-polo": {
+      "sites": 97,
+      "with_evidence": 97
+    },
+    "mercurial": {
+      "sites": 39,
+      "with_evidence": 39
+    },
+    "metadao-futarchy": {
+      "sites": 167,
+      "with_evidence": 164
+    },
+    "meteora-damm-v1": {
+      "sites": 161,
+      "with_evidence": 159
+    },
+    "meteora-damm-v2": {
+      "sites": 164,
+      "with_evidence": 164
+    },
+    "meteora-dbc": {
+      "sites": 151,
+      "with_evidence": 151
+    },
+    "meteora-dlmm": {
+      "sites": 236,
+      "with_evidence": 236
+    },
+    "moonit": {
+      "sites": 117,
+      "with_evidence": 116
+    },
+    "obric-v2": {
+      "sites": 102,
+      "with_evidence": 102
+    },
+    "obsidian": {
+      "sites": 8,
+      "with_evidence": 8
+    },
+    "omnipair": {
+      "sites": 122,
+      "with_evidence": 121
+    },
+    "openbook-v2": {
+      "sites": 117,
+      "with_evidence": 116
+    },
+    "orca-v1": {
+      "sites": 120,
+      "with_evidence": 120
+    },
+    "orca-v2": {
+      "sites": 122,
+      "with_evidence": 122
+    },
+    "orca-whirlpool": {
+      "sites": 181,
+      "with_evidence": 170
+    },
+    "pancakeswap": {
+      "sites": 107,
+      "with_evidence": 106
+    },
+    "penguin": {
+      "sites": 120,
+      "with_evidence": 120
+    },
+    "perena": {
+      "sites": 188,
+      "with_evidence": 188
+    },
+    "phoenix": {
+      "sites": 414,
+      "with_evidence": 414
+    },
+    "pump-fun": {
+      "sites": 144,
+      "with_evidence": 144
+    },
+    "pump-swap": {
+      "sites": 123,
+      "with_evidence": 122
+    },
+    "quantum": {
+      "sites": 25,
+      "with_evidence": 25
+    },
+    "raydium-amm-v4": {
+      "sites": 68,
+      "with_evidence": 68
+    },
+    "raydium-clmm": {
+      "sites": 118,
+      "with_evidence": 118
+    },
+    "raydium-cpmm": {
+      "sites": 92,
+      "with_evidence": 92
+    },
+    "raydium-launchlab": {
+      "sites": 118,
+      "with_evidence": 118
+    },
+    "saber": {
+      "sites": 61,
+      "with_evidence": 61
+    },
+    "saber-decimals": {
+      "sites": 74,
+      "with_evidence": 73
+    },
+    "sanctum-infinity": {
+      "sites": 44,
+      "with_evidence": 44
+    },
+    "sanctum-lst-swap": {
+      "sites": 83,
+      "with_evidence": 83
+    },
+    "saros-amm": {
+      "sites": 130,
+      "with_evidence": 130
+    },
+    "saros-dlmm": {
+      "sites": 99,
+      "with_evidence": 99
+    },
+    "scorch": {
+      "sites": 0,
+      "with_evidence": 0
+    },
+    "serum-dex-v3": {
+      "sites": 58,
+      "with_evidence": 58
+    },
+    "solfi": {
+      "sites": 86,
+      "with_evidence": 86
+    },
+    "solfi-v2": {
+      "sites": 83,
+      "with_evidence": 83
+    },
+    "spl-token-swap": {
+      "sites": 122,
+      "with_evidence": 122
+    },
+    "stabble-clmm": {
+      "sites": 107,
+      "with_evidence": 105
+    },
+    "stabble-stable": {
+      "sites": 83,
+      "with_evidence": 83
+    },
+    "stabble-weighted": {
+      "sites": 77,
+      "with_evidence": 77
+    },
+    "stepn": {
+      "sites": 102,
+      "with_evidence": 102
+    },
+    "taurusfi": {
+      "sites": 44,
+      "with_evidence": 44
+    },
+    "tessera-v": {
+      "sites": 91,
+      "with_evidence": 90
+    },
+    "virtuals": {
+      "sites": 95,
+      "with_evidence": 95
+    },
+    "whalestreet": {
+      "sites": 88,
+      "with_evidence": 88
+    },
+    "woofi": {
+      "sites": 128,
+      "with_evidence": 128
+    },
+    "zerofi": {
+      "sites": 93,
+      "with_evidence": 93
+    }
+  },
+  "still_open": 0,
+  "total": 7574,
+  "with_evidence": 7538
+}

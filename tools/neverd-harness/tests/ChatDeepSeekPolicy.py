@@ -3,7 +3,6 @@
 
 import json
 import re
-import signal
 from pathlib import Path
 import sys
 
@@ -275,10 +274,11 @@ def first_answers(cli, model, server, output):
                 print("RUN", label, flush=True)
                 server.requests, server.times = [], []
                 server.plan = [replay.protocol_reply("responses", expected)]
-            else:
-                signal.alarm(180)
             profile = dict(model, reasoningEffort="" if arm == "auto" else arm)
-            with live.project(cli, profile, "morph", 128, server, effort_judge=False) as c:
+            with (
+                live.attempt(output, label, 180) as save,
+                live.project(cli, profile, "morph", 128, server, effort_judge=False) as c,
+            ):
                 reply, _, first, events = live.ask(c, delivery.declare(spec, text))
                 totals = c.usage["sessionTotals"]
                 posts = live.posts(events, c.model, None, "responses")
@@ -304,9 +304,8 @@ def first_answers(cli, model, server, output):
                     revision=versions[0] if stable else None,
                     source="mock" if server else "live",
                 )
-                if output:
-                    print(json.dumps(row), file=output, flush=True)
-                    signal.alarm(0)
+                if save:
+                    save(row)
                 if server:
                     assert correct and first is not None and row["tokens"] == 142
                     assert not posts[0]["thinkingOff"]  # untrusted loopback

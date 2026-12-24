@@ -140,8 +140,8 @@ QList<QStringView> excerptSentences(QStringView text, qsizetype head,
 
 // Preserve the edges of a paste and complete source sentences in source
 // order. Mark gaps without splitting a surrogate pair or duplicating text.
-QString requestExcerpt(QStringView text, const QJsonArray &facts,
-                       int &verified) {
+QString sourceExcerpt(QStringView text, const QJsonArray &facts, int &verified,
+                      qsizetype *omittedReply = nullptr) {
   constexpr qsizetype span = model_limits::kChatExcerptCharacters;
   if (text.size() <= 3 * span)
     return {};
@@ -152,6 +152,15 @@ QString requestExcerpt(QStringView text, const QJsonArray &facts,
     ++tail;
   QString result = text.first(head).toString();
   const auto gap = QStringLiteral("\n[… omitted …]\n");
+  qsizetype omitted = 0;
+  const auto skip = [&](qsizetype length) {
+    if (omittedReply && !omitted)
+      result += QStringLiteral("\n[… earlier reply excerpt; middle omitted, "
+                               "ask for the original if needed …]\n");
+    else
+      result += gap;
+    omitted += length;
+  };
   auto cursor = head;
   for (auto part : excerptSentences(text, head, tail, facts, verified)) {
     const auto start = std::max<qsizetype>(cursor, part.begin() - text.begin());
@@ -159,12 +168,14 @@ QString requestExcerpt(QStringView text, const QJsonArray &facts,
     if (start >= end)
       continue;
     if (start != cursor)
-      result += gap;
+      skip(start - cursor);
     result += text.sliced(start, end - start);
     cursor = end;
   }
   if (cursor != tail)
-    result += gap;
+    skip(tail - cursor);
+  if (omittedReply)
+    *omittedReply = omitted;
   return result + text.sliced(tail);
 }
 
@@ -299,10 +310,11 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
   };
   // A second estimate is useful only in the soft band. Even here the
   // original serialized request plus margin and all output must fit.
-  const bool cold = !Usage.Measured && !Usage.PrefixInput &&
-                    before + model_limits::kContextEnvelopeTokens <=
-                        Profile.ContextTokens - Profile.OutputTokens;
+  const bool cold = !Usage.Measured && !Usage.PrefixInput;
+  const bool fits = cold && before + model_limits::kContextEnvelopeTokens <=
+                                Profile.ContextTokens - Profile.OutputTokens;
   qint64 prose = 0;
+  bool wouldLoseSource = false;
   QList<Cut> cuts;
   for (qsizetype i = 0;
        i < PastGroups.size() - model_limits::kFullRecentReplies; ++i) {
@@ -321,16 +333,40 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
         !publicPair(group, answer, Profile.deepSeekChat()))
       continue;
 
-    if (cold)
-      prose += proseBytes(answer);
+    const QStringView text{answer};
     const auto head = span - int(answer.at(span).isLowSurrogate());
     const auto tail = answer.size() - span +
                       int(answer.at(answer.size() - span).isLowSurrogate());
-    const auto excerpt =
-        answer.first(head) +
-        QStringLiteral("\n[… earlier reply excerpt; middle omitted, "
-                       "ask for the original if needed …]\n") +
-        answer.sliced(tail);
+    qsizetype omitted = tail - head;
+    QString excerpt;
+    if (fits) {
+      // A soft trigger alone is not a reason to lose unique source text.
+      // Only project a literal run of whole copies of a block visible in
+      // the retained prefix. Check the entire run, not just the edges.
+      const auto period = text.first(2 * head).indexOf(text.first(head), 1);
+      if (period <= 0 || text.size() % period ||
+          text.sliced(period) != text.first(text.size() - period)) {
+        wouldLoseSource = true;
+        break;
+      }
+      prose += proseBytes(answer);
+      excerpt = answer.first(head) +
+                QStringLiteral("\n[… middle omitted; original repeats the "
+                               "first %1 UTF-16 units %2 times in total …]\n")
+                    .arg(period)
+                    .arg(text.size() / period) +
+                answer.sliced(tail);
+    } else if (cold) {
+      // Forced reduction: keep bounded, verbatim spans of this exact
+      // public reply. Never recover from a different transcript revision.
+      int ignored = 0;
+      excerpt = sourceExcerpt(text, {}, ignored, &omitted);
+    } else {
+      excerpt = answer.first(head) +
+                QStringLiteral("\n[… earlier reply excerpt; middle omitted, "
+                               "ask for the original if needed …]\n") +
+                answer.sliced(tail);
+    }
     // Compare serialized strings, not UTF-16 length. Do not reserialize
     // the entire conversation per candidate. The final wire check below
     // also accounts for the provider envelope and cached measurements.
@@ -339,14 +375,22 @@ bool HarnessLoop::tryLocalReduction(const TurnProfile &turn,
           .toJson(QJsonDocument::Compact)
           .size();
     };
-    cuts.append({i, encoded(answer) - encoded(excerpt), tail - head, excerpt});
+    cuts.append({i, encoded(answer) - encoded(excerpt), omitted, excerpt});
+  }
+  if (wouldLoseSource) {
+    if (!AnswerRequested && EffortVerdict.isEmpty() &&
+        !audit(
+            {{"kind", "context_public_preflight"}, {"beforeEstimate", before}}))
+      return true;
+    sendTurn(turn, instructions, History, {}, full);
+    return true;
   }
   if (cuts.isEmpty())
     return false;
   const auto softEstimate =
       before - prose * model_limits::kColdProseSavingPercent / 100 /
                    model_limits::kEstimatedBytesPerToken;
-  if (cold && softEstimate < Profile.compactionThreshold()) {
+  if (fits && softEstimate < Profile.compactionThreshold()) {
     if (!AnswerRequested && EffortVerdict.isEmpty() &&
         !audit({{"kind", "context_prose_preflight"},
                 {"beforeEstimate", before},
@@ -785,7 +829,7 @@ void HarnessLoop::beginCompaction(bool forReplay) {
       break;
     if (plain) {
       int ignored = 0;
-      const auto edges = requestExcerpt(prompt, {}, ignored);
+      const auto edges = sourceExcerpt(prompt, {}, ignored);
       // If even this newer source won't fit, don't fill the gap with
       // an older instruction which it may have superseded.
       if (edges.isEmpty() || !retain(edges, true))
@@ -1075,7 +1119,7 @@ void HarnessLoop::compactNext() {
         const auto source =
             PastGroups.at(index).toObject()["prompt"].toString();
         int count = 0;
-        const auto excerpt = requestExcerpt(source, facts, count);
+        const auto excerpt = sourceExcerpt(source, facts, count);
         if (!count)
           continue;
         auto group = RetainedGroups.at(i).toObject();
