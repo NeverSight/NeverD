@@ -646,9 +646,25 @@ json::Object extractNative(const std::filesystem::path &Path,
   auto File = snapshot(pathToUTF8(Path));
   if (!File)
     return failure("input_unavailable", toString(File.takeError()));
+  const StringRef Image = (*File)->getBuffer();
+  // A PlayStation picture or sound as a PNG or WAV file: one the media table
+  // finds in a file of any kind, a disc image among them, before the disc's
+  // own files; or the file's own.
+  const bool Scanned = Request.getString("table") == "media";
+  if (Scanned || isPlayStationMedia(Image)) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a picture or sound by its index");
+    Expected<std::vector<uint8_t>> Data =
+        decodePlayStationMedia(Image, *Member, Scanned);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(toStringRef(*Data),
+                            Request.getString("output").value_or(""), Stop);
+  }
   // A disc image's file, by its path or its index in the files table. Only
   // the caller's output path is written, never a name the image gives.
-  const StringRef Image = (*File)->getBuffer();
   const bool XboxDisc = xbe::hasXboxDisc(arrayRefFromStringRef(Image));
   if (XboxDisc || iso9660::hasVolumeDescriptor(arrayRefFromStringRef(Image))) {
     const json::Value *Member = Request.get("member");
@@ -663,21 +679,6 @@ json::Object extractNative(const std::filesystem::path &Path,
       return failure("invalid_selection", toString(Data.takeError()));
     return publishExtracted(*Data, Request.getString("output").value_or(""),
                             Stop);
-  }
-  // A PlayStation picture or sound as a PNG or WAV file: one the media table
-  // finds in any file, or the file's own.
-  const bool Scanned = Request.getString("table") == "media";
-  if (Scanned || isPlayStationMedia(Image)) {
-    const json::Value *Member = Request.get("member");
-    if (!Member)
-      return failure("invalid_selection",
-                     "Choose a picture or sound by its index");
-    Expected<std::vector<uint8_t>> Data =
-        decodePlayStationMedia(Image, *Member, Scanned);
-    if (!Data)
-      return failure("invalid_selection", toString(Data.takeError()));
-    return publishExtracted(toStringRef(*Data),
-                            Request.getString("output").value_or(""), Stop);
   }
   if (isXAStream(Image)) {
     const json::Value *Member = Request.get("member");

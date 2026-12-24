@@ -105,15 +105,20 @@ The original PlayStation's pictures and sounds decode as the console's GPU
 and SPU read them. A TIM lists its pictures, one for each palette of a
 picture of 4-bit or 8-bit indices, and one picture of 16-bit or 24-bit
 colours; extract one by its palette as a PNG file, where the colour 0x0000
-draws nothing. A VAG lists its sound, and extracts as a WAV file of 16-bit
-samples, its ADPCM blocks decoded with the SPU's filters; a block that
-names a filter the SPU does not define is refused. The Media table finds
+draws nothing and a colour that asks for semi-transparency is half
+transparent, as the GPU's first blending mode draws it. A VAG lists its
+sound, and extracts as a WAV file of 16-bit samples to the block whose end
+flag stops the voice, its ADPCM blocks decoded as DuckStation's SPU decodes
+them: each filter's two shares floored apart, the history clamped, a range
+of 13 to 15 acting as 9 and a filter past the SPU's five predicting
+nothing. The Media table finds
 both kinds within a file of any kind, as games keep them in their archives,
 each by its offset; extract one by its index in that table. A stream of
 CD-ROM XA sectors, as sector bodies of 2336 bytes or raw sectors of 2352,
 lists its audio channels by file and channel number, and each decodes to a
-WAV file, mono or stereo at 37800 or 18900 Hz; a channel of 8-bit ADPCM or
-with emphasis, which the public descriptions leave open, is refused:
+WAV file, mono or stereo at 37800 or 18900 Hz, decoded as the SPU's blocks
+are with the XA decoder's four filters; a channel of 8-bit ADPCM or with
+emphasis, which the public descriptions leave open, is refused:
 
 ```sh
 neverd objdump DATA.BIN --table=media

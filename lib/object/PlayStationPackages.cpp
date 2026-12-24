@@ -7,7 +7,10 @@
 /// The Object Inspector's reports of a PARAM.SFO, the typed values a
 /// PlayStation title describes itself with, and of the packages the
 /// PlayStation 3, PSP and PS Vita (magic "\x7FPKG") and the PlayStation 4
-/// ("\x7FCNT") install from, as their public descriptions give them.
+/// ("\x7FCNT") install from, as their public descriptions give them: the
+/// layouts of PARAM.SFO and of the PlayStation 3 package as RPCS3 reads them
+/// (rpcs3/Loader/PSF.cpp, rpcs3/Crypto/unpkg.cpp), that of the PlayStation 4
+/// package as LibOrbisPkg does (LibOrbisPkg/PKG/PkgReader.cs).
 ///
 /// A package's header and metadata are stored in the clear. A PlayStation
 /// 3 package's entry table and files are encrypted: a debug package's with a
