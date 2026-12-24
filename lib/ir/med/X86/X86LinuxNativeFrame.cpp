@@ -10,12 +10,15 @@
 
 #include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LinuxKernelTypes.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/Support/Endian.h"
 
+#include <algorithm>
 #include <capstone/capstone.h>
 #include <cstdint>
 #include <string>
@@ -350,7 +353,394 @@ std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
     return {};
   return Text;
 }
+
+// The entry paths below run before a C frame exists. Operate on the linked
+// instruction span, not the set of blocks the caller happened to select.
+// Accept only the transfers of that frame. Every other branch must land
+// on a decoded local instruction; data operands must be relocatable.
+enum class EntryFrame {
+  None,
+  Syscall,
+  SafeStack,
+  Exception,
+  Failsafe,
+  Paranoid,
+  Nmi,
+  Suspend
+};
+
+EntryFrame entryFrame(llvm::StringRef Name) {
+  if (Name == "entry_SYSCALL_64" || Name == "entry_SYSCALL_compat")
+    return EntryFrame::Syscall;
+  if (Name == "entry_SYSCALL_64_safe_stack" ||
+      Name == "entry_SYSCALL_compat_safe_stack")
+    return EntryFrame::SafeStack;
+  if (Name == "asm_exc_debug" || Name == "asm_exc_machine_check" ||
+      Name == "asm_exc_vmm_communication")
+    return EntryFrame::Exception;
+  if (Name == "xen_failsafe_callback")
+    return EntryFrame::Failsafe;
+  if (Name == "paranoid_exit")
+    return EntryFrame::Paranoid;
+  if (Name == "nmi_no_fsgsbase" || Name == "nmi_swapgs" ||
+      Name == "nmi_restore")
+    return EntryFrame::Nmi;
+  if (Name == "do_suspend_lowlevel")
+    return EntryFrame::Suspend;
+  return EntryFrame::None;
+}
+
+const Symbol *stated(const BinaryImage &Image, llvm::StringRef Name) {
+  const auto *S = Image.findSymbol(Name);
+  return S && !S->IsSection && !S->IsBoundaryGuess &&
+                 S->Origin == NameOrigin::Stated
+             ? S
+             : nullptr;
+}
+
+struct Transfer {
+  unsigned Opcode;
+  llvm::StringRef Label;
+};
+
+std::string entryAssembly(const BinaryImage &Image, const Symbol &S,
+                          EntryFrame Frame) {
+  const llvm::StringRef Name = S.Name;
+  const bool Compat = Name.starts_with("entry_SYSCALL_compat");
+  const bool VC = Name == "asm_exc_vmm_communication";
+  const Symbol *Owner = &S, *Fallthrough = nullptr;
+  llvm::SmallVector<Transfer, 8> Edges;
+  // Prove the external calls and branches in instruction order, including
+  // both sides of the saved-CS test. No input symbol is pasted into asm.
+  switch (Frame) {
+  case EntryFrame::Syscall:
+  case EntryFrame::SafeStack: {
+    const bool Safe = Frame == EntryFrame::SafeStack;
+    if (Safe)
+      Owner =
+          stated(Image, Compat ? "entry_SYSCALL_compat" : "entry_SYSCALL_64");
+    Fallthrough =
+        stated(Image, Safe ? (Compat ? "entry_SYSCALL_compat_after_hwframe"
+                                     : "entry_SYSCALL_64_after_hwframe")
+                           : (Compat ? "entry_SYSCALL_compat_safe_stack"
+                                     : "entry_SYSCALL_64_safe_stack"));
+    if (!Fallthrough || !Image.isCodeAddress(Fallthrough->Addr))
+      return {};
+    break;
+  }
+  case EntryFrame::Exception:
+    Edges.push_back({X86_INS_CALL, "paranoid_entry"});
+    if (VC)
+      Edges.push_back({X86_INS_CALL, "vc_switch_off_ist"});
+    Edges.push_back({X86_INS_CALL,
+                     VC ? "kernel_exc_vmm_communication" : Name.drop_front(4)});
+    Edges.push_back({X86_INS_JMP, "paranoid_exit"});
+    Edges.push_back({X86_INS_CALL, "error_entry"});
+    Edges.push_back({X86_INS_CALL, VC ? "user_exc_vmm_communication"
+                                   : Name == "asm_exc_debug"
+                                       ? "noist_exc_debug"
+                                       : "noist_exc_machine_check"});
+    Edges.push_back({X86_INS_JMP, "error_return"});
+    break;
+  case EntryFrame::Failsafe:
+    Edges = {{X86_INS_JMP, "asm_exc_general_protection"},
+             {X86_INS_JMP, "error_return"}};
+    break;
+  case EntryFrame::Paranoid:
+    Edges = {{X86_INS_JMP, "restore_regs_and_return_to_kernel"},
+             {X86_INS_JNE, "restore_regs_and_return_to_kernel"},
+             {X86_INS_JMP, "restore_regs_and_return_to_kernel"}};
+    break;
+  case EntryFrame::Nmi:
+    Owner = stated(Image, "asm_exc_nmi");
+    break;
+  case EntryFrame::Suspend:
+    Edges = {{X86_INS_CALL, "save_processor_state"},
+             {X86_INS_CALL, "x86_acpi_enter_sleep_state"},
+             {X86_INS_JMP, "restore_processor_state"}};
+    break;
+  case EntryFrame::None:
+    return {};
+  }
+  if (!Owner || S.Addr < Owner->Addr || S.Addr - Owner->Addr >= Owner->Size ||
+      !Image.isCodeRange(Owner->Addr, Owner->Size) ||
+      Image.hasBytePatchIn(Owner->Addr, Owner->Size))
+    return {};
+  const va_t End = Fallthrough ? Fallthrough->Addr : Owner->Addr + Owner->Size;
+  if (End <= S.Addr || End > Owner->Addr + Owner->Size)
+    return {};
+  size_t Left = End - S.Addr;
+  const auto *Cursor = Image.readVA(S.Addr, Left);
+  if (!Cursor)
+    return {};
+
+  // A forward reference is consumed only at an instruction boundary.
+  llvm::SmallDenseMap<va_t, unsigned, 8> Labels;
+  unsigned ID = 0, Edge = 0, Pushes = 0, Pops = 0, PerCpu = 0;
+  auto Local = [&](va_t To) {
+    auto [It, New] = Labels.try_emplace(To, ID + 1);
+    ID += New;
+    return std::to_string(It->second) + "f";
+  };
+  FrameDecoder Decoder(CS_MODE_64);
+  std::string Text;
+  uint64_t Next = S.Addr;
+  unsigned Last = X86_INS_INVALID;
+  va_t Resume = InvalidVA, Split = InvalidVA;
+  unsigned Context = 0;
+  bool Stack = false, Flags = false, Swapped = false;
+  while (Left) {
+    const auto PC = Next;
+    const auto *I = Decoder.read(Cursor, Left, Next);
+    if (!I)
+      return {};
+    const auto &X = I->detail->x86;
+    if (PC != S.Addr)
+      Text += "\n\t";
+    if (auto It = Labels.find(PC); It != Labels.end()) {
+      Text += std::to_string(It->second) + ": ";
+      Labels.erase(It);
+    }
+    if (PC == S.Addr) {
+      if ((Frame == EntryFrame::Syscall && I->id != X86_INS_SWAPGS) ||
+          (Frame == EntryFrame::Failsafe && I->id != X86_INS_MOV) ||
+          (Frame == EntryFrame::Paranoid && I->id != X86_INS_JMP) ||
+          (Frame == EntryFrame::Nmi &&
+           I->id != (Name == "nmi_restore"  ? X86_INS_POP
+                     : Name == "nmi_swapgs" ? X86_INS_SWAPGS
+                                            : X86_INS_TEST)))
+        return {};
+    }
+    const unsigned Prev = Last;
+    Last = I->id;
+    switch (I->id) {
+    case X86_INS_JMP:
+    case X86_INS_JNE:
+    case X86_INS_JAE:
+    case X86_INS_CALL: {
+      if (X.op_count != 1 || X.operands[0].type != X86_OP_IMM)
+        return {};
+      const va_t To = X.operands[0].imm;
+      Text += I->mnemonic;
+      Text += ' ';
+      if (To >= Next && To < End && I->id != X86_INS_CALL) {
+        if (Frame == EntryFrame::Suspend && To != Resume)
+          return {};
+        if (Frame == EntryFrame::Exception || Frame == EntryFrame::Nmi ||
+            Frame == EntryFrame::Failsafe) {
+          if (I->id != X86_INS_JNE ||
+              Prev != (Frame == EntryFrame::Failsafe ? X86_INS_CMP
+                                                     : X86_INS_TEST) ||
+              (Split != InvalidVA && Split != To))
+            return {};
+          Split = To;
+        }
+        Text += Local(To);
+      } else {
+        if (Edge >= Edges.size() || Edges[Edge].Opcode != I->id)
+          return {};
+        const auto Target = Edges[Edge++].Label;
+        const auto *Dest = linked(Image, To);
+        if (!Dest || Dest->Name != Target || Image.functionHasBytePatch(To) ||
+            (Target == "error_entry" && PC != Split))
+          return {};
+        Text += Target;
+      }
+      continue;
+    }
+    case X86_INS_PUSH:
+      ++Pushes;
+      break;
+    case X86_INS_POP:
+      ++Pops;
+      break;
+    case X86_INS_MOV:
+      if (X.op_count != 2)
+        return {};
+      Stack |=
+          X.operands[1].type == X86_OP_REG && X.operands[1].reg == X86_REG_RSP;
+      break;
+    case X86_INS_SWAPGS:
+      Swapped = true;
+      break;
+    case X86_INS_POPFQ:
+      Flags = true;
+      break;
+    case X86_INS_PUSHFQ:
+    case X86_INS_NOP:
+    case X86_INS_CLD:
+    case X86_INS_STD:
+    case X86_INS_ADD:
+    case X86_INS_SUB:
+    case X86_INS_SHR:
+    case X86_INS_AND:
+    case X86_INS_XOR:
+    case X86_INS_TEST:
+    case X86_INS_CMP:
+    case X86_INS_BT:
+    case X86_INS_BTR:
+    case X86_INS_BTS:
+    case X86_INS_WRMSR:
+    case X86_INS_WRGSBASE:
+      break;
+    case X86_INS_IRETQ:
+      if (Frame != EntryFrame::Nmi || Left)
+        return {};
+      break;
+    default:
+      return {};
+    }
+
+    // The resume address is both stored and branched to. Refer to the same
+    // assembler label even if a branch changes width when reassembled.
+    if (Frame == EntryFrame::Suspend && I->id == X86_INS_MOV &&
+        X.operands[0].type == X86_OP_IMM && X.operands[0].size == 8) {
+      const va_t To = X.operands[0].imm;
+      const auto &Out = X.operands[1];
+      if (Out.type == X86_OP_REG && Out.reg == X86_REG_RAX) {
+        const auto *Data = stated(Image, "saved_context");
+        if (!Data || Data->Addr != To || Data->IsFunc ||
+            !Image.isDataAddress(To) || (++Context == 2 && PC != Resume))
+          return {};
+        Text += "movq $saved_context, %rax";
+      } else {
+        const auto *Data = stated(Image, "saved_rip");
+        if (Resume != InvalidVA || To < Next || To >= End || !Data ||
+            Out.type != X86_OP_MEM || Out.mem.base != X86_REG_RIP ||
+            Out.mem.index || Out.mem.segment ||
+            Next + Out.mem.disp != Data->Addr ||
+            !Image.isDataAddress(Data->Addr))
+          return {};
+        Resume = To;
+        Text += "movq $" + Local(To) + ", saved_rip(%rip)";
+      }
+      continue;
+    }
+    bool Relocated = false;
+    for (unsigned J = 0; J != X.op_count; ++J) {
+      const auto &Op = X.operands[J];
+      if (Op.type == X86_OP_IMM && Op.size == 8 && Op.imm != int32_t(Op.imm))
+        return {};
+      if (Op.type != X86_OP_MEM)
+        continue;
+      const auto &M = Op.mem;
+      if (M.index)
+        return {};
+      if (!M.segment &&
+          (M.base == X86_REG_RSP ||
+           (Frame == EntryFrame::Suspend && M.base == X86_REG_RAX)))
+        continue;
+      if (M.base || Relocated)
+        return {};
+      if (M.segment == X86_REG_GS) {
+        // Keep GS-relative operands tied to the linked per-CPU object,
+        // never to this kernel's per-CPU layout.
+        const bool Tlb = I->id == X86_INS_BT || I->id == X86_INS_BTR;
+        const bool Save = J || I->id == X86_INS_PUSH;
+        const auto *Data = stated(Image, Tlb    ? "cpu_tlbstate"
+                                         : Save ? "cpu_tss_rw"
+                                                : "cpu_current_top_of_stack");
+        if (!Data || Data->IsFunc || uint64_t(M.disp) < Data->Addr ||
+            Op.size > Data->Size ||
+            uint64_t(M.disp) - Data->Addr > Data->Size - Op.size)
+          return {};
+        const auto Offset = uint64_t(M.disp) - Data->Addr;
+        const auto Operand =
+            "%gs:" + Data->Name + (Offset ? "+" + std::to_string(Offset) : "");
+        if (Tlb && J == 1 && X.operands[0].type == X86_OP_REG &&
+            X.operands[0].reg == X86_REG_RAX)
+          Text += std::string(I->mnemonic) + " %rax, " + Operand;
+        else if (I->id == X86_INS_PUSH && Op.size == 8)
+          Text += "pushq " + Operand;
+        else if (I->id == X86_INS_MOV && Op.size == 8 &&
+                 X.operands[1 - J].type == X86_OP_REG &&
+                 X.operands[1 - J].reg == X86_REG_RSP)
+          Text += Save ? "movq %rsp, " + Operand : "movq " + Operand + ", %rsp";
+        else
+          return {};
+        ++PerCpu;
+      } else if (Frame == EntryFrame::Suspend && !M.segment && J == 1 &&
+                 I->id == X86_INS_MOV && Op.size == 8 &&
+                 X.operands[0].type == X86_OP_REG) {
+        const auto *Data = Image.findSymbolAt(M.disp);
+        if (!Data || Data->IsFunc || Data->IsBoundaryGuess ||
+            Data->Origin != NameOrigin::Stated ||
+            !Image.isDataAddress(M.disp) ||
+            (Data->Name != "saved_rsp" && Data->Name != "saved_rbp" &&
+             Data->Name != "saved_rdi" && Data->Name != "saved_rsi" &&
+             Data->Name != "saved_rbx"))
+          return {};
+        const auto Reg = llvm::StringRef(I->op_str).split(',').first;
+        if (!Reg.starts_with("%") ||
+            Reg.drop_front() != llvm::StringRef(Data->Name).drop_front(6))
+          return {};
+        Text += "movq " + Reg.str() + ", " + Data->Name;
+      } else
+        return {};
+      Relocated = true;
+    }
+    if (!Relocated)
+      appendInstruction(Text, *I);
+  }
+  if (!Labels.empty() || Edge != Edges.size())
+    return {};
+  switch (Frame) {
+  case EntryFrame::Syscall:
+    if (!Stack || Last != X86_INS_MOV || PerCpu != (Compat ? 1u : 2u))
+      return {};
+    break;
+  case EntryFrame::SafeStack:
+    if (Pushes != 5 || Last != X86_INS_PUSH || PerCpu != (Compat ? 0u : 1u))
+      return {};
+    break;
+  case EntryFrame::Nmi:
+    if (Pops != 15 || Last != X86_INS_IRETQ ||
+        (Name != "nmi_restore" && !Swapped) ||
+        (Name == "nmi_no_fsgsbase" && Split == InvalidVA))
+      return {};
+    break;
+  case EntryFrame::Exception:
+    if (!Stack || Pushes != (VC ? 0u : 1u) || Last != X86_INS_JMP)
+      return {};
+    break;
+  case EntryFrame::Failsafe:
+    if (Split == InvalidVA || Pushes != 17 || Last != X86_INS_JMP)
+      return {};
+    break;
+  case EntryFrame::Paranoid:
+    if (!Swapped || PerCpu != 2 || Last != X86_INS_JMP)
+      return {};
+    break;
+  case EntryFrame::Suspend:
+    if (!Flags || !Stack || Context != 2 || Last != X86_INS_JMP)
+      return {};
+    break;
+  case EntryFrame::None:
+    return {};
+  }
+  if (Fallthrough)
+    Text += "\n\tjmp " + Fallthrough->Name;
+  return Text;
+}
 } // namespace
+
+bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
+                          llvm::StringRef Name) {
+  if (Name != "x86_verw_sel" || Image.Arch != Arch::X64 || !Image.isELF() ||
+      Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
+    return false;
+  // arch/x86/entry/entry.S emits __KERNEL_DS followed by INT3 padding
+  // to the next cache line. A name alone is not evidence of data.
+  const auto *S = linked(Image, Entry);
+  if (!S || S->Name != Name || S->IsFunc || S->Size != 64 || Entry % S->Size ||
+      !Image.isCodeRange(Entry, S->Size) ||
+      Image.hasBytePatchIn(Entry, S->Size))
+    return false;
+  const auto *Bytes = Image.readVA(Entry, S->Size);
+  return Bytes && llvm::support::endian::read16le(Bytes) == 0x18 &&
+         std::all_of(Bytes + 2, Bytes + S->Size,
+                     [](uint8_t V) { return V == 0xcc; });
+}
 
 std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
                                 llvm::StringRef Name) {
@@ -364,12 +754,29 @@ std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
        Name == "ftrace_call" || Name == "ftrace_regs_caller" ||
        Name == "ftrace_regs_caller_op_ptr" || Name == "ftrace_regs_call" ||
        Name == "ftrace_regs_caller_jmp");
-  if ((!Restore && !StackJump && !Trace) || !Image.isELF() ||
-      Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
+  const auto Frame =
+      Image.Arch == Arch::X64 ? entryFrame(Name) : EntryFrame::None;
+  const bool Xen = Image.Arch == Arch::X64 && Name == "__SCT__xen_hypercall";
+  if ((!Restore && !StackJump && !Trace && !Xen && Frame == EntryFrame::None) ||
+      !Image.isELF() || Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
     return {};
   const auto *S = linked(Image, Entry);
   if (!S || S->Name != Name)
     return {};
+  if (Xen) {
+    const auto Target = x86LinuxXenTarget(Image, *S);
+    if (Target.empty())
+      return {};
+    // Translate the C projection (selector, ...) to the Xen register
+    // order. MOVs do not disturb flags or the caller's return address.
+    // The static-call UD1 signature stays immediately after the jump.
+    return "movq %rdi, %rax\n\tmovq %rsi, %rdi\n\tmovq %rdx, %rsi"
+           "\n\tmovq %rcx, %rdx\n\tmovq %r8, %r10\n\tmovq %r9, %r8"
+           "\n\tjmp " +
+           Target.str() + "\n\tud1l %esp, %ecx";
+  }
+  if (Frame != EntryFrame::None)
+    return entryAssembly(Image, *S, Frame);
   if (Restore)
     return controlPage(Image, *S);
   if (Trace)

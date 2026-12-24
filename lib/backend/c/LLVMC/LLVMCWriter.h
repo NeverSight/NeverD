@@ -221,6 +221,7 @@ public:
   void writeReferencedImageObjects(llvm::ArrayRef<const llvm::Function *> Fns,
                                    llvm::StringRef Text,
                                    llvm::StringRef Globals);
+  bool isLinuxVerwObject(const llvm::Function &Fn) const;
   void writeForwardDecls(llvm::Module &Mod);
   const char *mipsModeAttribute(const llvm::Function &Function, bool HasBody);
 

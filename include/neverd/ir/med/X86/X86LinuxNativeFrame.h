@@ -18,6 +18,10 @@
 namespace neverd {
 struct BinaryImage;
 
+/// A linked VERW operand in .entry.text is a word, not a callable entry.
+bool x86LinuxVerwSelector(const BinaryImage &Image, va_t Entry,
+                          llvm::StringRef Name);
+
 /// Empty for ordinary entries or an unproved physical interface.
 std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
                                 llvm::StringRef Name);

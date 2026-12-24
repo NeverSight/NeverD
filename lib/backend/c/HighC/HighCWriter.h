@@ -53,6 +53,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <memory>
 #include <optional>
@@ -162,6 +163,22 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr);
 /// (LibCDataObjects.def).
 std::optional<std::pair<const BinaryImage::ObjectExternData *, uint64_t>>
 declaredObjectExternAt(const BinaryImage &Img, va_t Addr);
+
+/// The definitions whose calls disagree with what the calls of the unit's
+/// other definitions declare of a callee they share: the record a callee
+/// returns in registers, read as two words by one caller and as a word and
+/// a half by another. A unit that names what it leaves out leaves each of
+/// them out and is written again; any other fails at the first, as one
+/// function's view does.
+struct HighCDefinitionsRefused : std::exception {
+  std::vector<CEmitterOptions::RefusedDefinition> Definitions;
+  explicit HighCDefinitionsRefused(
+      std::vector<CEmitterOptions::RefusedDefinition> Definitions)
+      : Definitions(std::move(Definitions)) {}
+  const char *what() const noexcept override {
+    return "HighC definitions disagree on a callee they share";
+  }
+};
 
 class HighCWriter {
 public:

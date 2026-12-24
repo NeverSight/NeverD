@@ -7877,6 +7877,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+  if (EmitFunctionWrapper && !PortableInterface && !Func.SourceTypeHint &&
+      Opts.Image && x86LinuxVerwSelector(*Opts.Image, Func.Entry, Func.Name)) {
+    OS << X86LinuxVerwObject;
+    return;
+  }
   // A definition whose identifier is not its symbol names the symbol as its
   // language does (`QDomNode::nodeType() const`, `main.main`) or as the image
   // spells it (`_fini`), unless the debug name's comment below says the same.

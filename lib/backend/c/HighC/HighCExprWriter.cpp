@@ -8617,11 +8617,17 @@ TypeRef HighCWriter::indirectCallFunctionType(const HighExpr &Call) const {
   if (!Callee) {
     // A bound scalar prototype also owns the indirect call cast. In
     // particular an i386 IRQ descriptor arrives in EAX, not on the stack.
-    if (Call.SourceCalleeType && !Call.SourceCalleeType->FunctionVariadic &&
-        Call.SourceCalleeType->RetType &&
+    // A verified variadic callback needs its ellipsis even when the
+    // argument words are all integers (i386 switches to stack passing).
+    if (Call.SourceCalleeType && Call.SourceCalleeType->RetType &&
         (Call.SourceCalleeType->RetType->Kind == NdTypeKind::Void ||
          Call.SourceCalleeType->RetType->Kind == NdTypeKind::Int) &&
-        Call.SourceCalleeType->ParamTypes.size() == Call.Operands.size() &&
+        (Call.SourceCalleeType->FunctionVariadic
+             ? !Call.SourceCalleeType->ParamTypes.empty() &&
+                   Call.SourceCalleeType->ParamTypes.size() <=
+                       Call.Operands.size()
+             : Call.SourceCalleeType->ParamTypes.size() ==
+                   Call.Operands.size()) &&
         hasCSpelling(NdType::makePtr(Call.SourceCalleeType)))
       return Call.SourceCalleeType;
     // A member's declared function type already owns its named arguments.

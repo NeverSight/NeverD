@@ -50,6 +50,7 @@
 #include "neverd/ir/med/X86/Win64CallStackInput.h"
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
+#include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/LanguageRuntime.h"
 #include "neverd/support/Diagnostic.h"
@@ -2210,6 +2211,13 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
       Med.NativeIntegerVaList ||
       usesDarwinVariadicEntryStack(
           Med, TheArch, Image ? Image->abiFormat() : BinaryFormat::Unknown);
+  // A physical bridge forwards its unnamed words directly in registers.
+  // There is no va_start in its body, but callers must still pass them.
+  if (Med.IsVariadic && Image && !Med.SourceTypeHint &&
+      Med.Name == "__SCT__xen_hypercall")
+    if (const auto *S = Image->findSymbolAt(Med.Entry);
+        S && !x86LinuxXenTarget(*Image, *S).empty())
+      Func.UsesNativeVariadicStack = true;
   Func.VaListDisplacement = Med.VaListDisplacement;
   Func.VaRegisterSaveArea = Med.VaRegisterSaveArea;
   Func.VaNamedIntegerRegisters = Med.VaNamedIntegerRegisters;

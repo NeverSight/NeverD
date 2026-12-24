@@ -34,6 +34,7 @@
 #include "../pass/LLVMC/LLVMCPadValueSlots.h"
 #include "../render/ARM/AArch64SVEContextRestore.h"
 #include "../render/X86/Win64CallStackInput.h"
+#include "../render/X86/X86LinuxThunk.h"
 #include "../render/X86/X86NativeFeatures.h"
 #include "../render/X86/X86UD0.h"
 #include "LLVMCStackAllocation.h"
@@ -11053,6 +11054,10 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
     throw std::runtime_error(
         "exception pad value has no C form: " +
         Fn.getFnAttribute(llvmc::PadValueRefusal).getValueAsString().str());
+  if (isLinuxVerwObject(Fn)) {
+    OS << X86LinuxVerwObject;
+    return;
+  }
   const bool LinuxFrame = Fn.hasFnAttribute("neverd.x86_linux_frame");
   const auto FrameAttribute = nativeFrameAttribute(Fn);
   if (Fn.hasFnAttribute(FrameAttribute)) {
