@@ -153,9 +153,10 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
     if (Name == "on_each_cpu_cond_mask")
       return llvm::ArrayRef(Words).take_front(5);
     // drivers/base/core.c passes level, device and a va_format pointer.
-    // kernel/trace/trace_seq.c passes seq, fmt and a va_list by value.
-    // Unlike trace_seq_printf this is a fixed regparm call, not cdecl.
-    if (Name == "__dev_printk" || Name == "trace_seq_vprintf")
+    // kernel/trace/trace_seq.c and fs/seq_file.c pass seq, fmt and a
+    // va_list by value. Unlike their printf variants these use regparm.
+    if (Name == "__dev_printk" || Name == "trace_seq_vprintf" ||
+        Name == "seq_vprintf")
       return llvm::ArrayRef(Words).take_front(3);
     // kernel/panic.c: file, line, caller, taint, regs, args.
     if (Name == "__warn")
@@ -841,6 +842,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     if (Name == "atomic_notifier_call_chain")
       return atomicNotifierCall(Image.Arch);
+    // lib/seq_buf.c takes the same fixed register list as the void
+    // sequence helpers above, but returns an int overflow status.
+    if (Name == "seq_buf_vprintf")
+      return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (bitmapSearch(Name))
       return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (rawPciAccess(Name))
@@ -2768,7 +2773,7 @@ void bindTextWords(const BinaryImage &Image, MedOp &Op,
 // The symbol list is unsorted. Classify each helper once and match
 // object uses in one pass, including aliases behind a zero-sized label.
 struct ObjectBindings {
-  enum class Kind { Other, Sleeping, Spin, Notifier, Bitmap };
+  enum class Kind { Other, Sleeping, Spin, ObjectHead, Bitmap };
   llvm::SmallDenseMap<va_t, Kind, 8> Helpers;
   struct Use {
     MedFunc *Owner;
@@ -2783,8 +2788,9 @@ struct ObjectBindings {
     auto [It, Inserted] = Helpers.try_emplace(Target, Kind::Other);
     if (Inserted) {
       const auto Name = helperName(Image, Target);
-      if (Name == "atomic_notifier_call_chain")
-        It->second = Kind::Notifier;
+      if (Name == "atomic_notifier_call_chain" ||
+          (Image.Arch == Arch::X86 && Name == "seq_buf_vprintf"))
+        It->second = Kind::ObjectHead;
       else if (Image.Arch == Arch::X86 && bitmapSearch(Name))
         It->second = Kind::Bitmap;
       else if (lockHelper(Name))
@@ -2794,8 +2800,8 @@ struct ObjectBindings {
     return It->second;
   }
 
-  // Both interfaces take an object in slot zero. The event number or
-  // bit count can have exactly the same bits; neither is a pointer.
+  // Only the object in slot zero is proven here. An event number, bit
+  // count or format argument needs its own evidence.
   void collectHead(const BinaryImage &Image, MedFunc &F, MedOp &Op,
                    MedCallInfo *CI = nullptr) {
     if (!Op.IntegerCallSignature || Op.NumInputs != 4 ||
@@ -2814,7 +2820,7 @@ struct ObjectBindings {
       bindBitmapAddress(Image, Head);
       if (CI)
         CI->Args.front() = Head;
-    } else if (Role == Kind::Notifier && !Image.functionHasBytePatch(F.Entry))
+    } else if (Role == Kind::ObjectHead && !Image.functionHasBytePatch(F.Entry))
       Uses.push_back(
           {&F, &Head, &Head, CI ? &CI->Args.front() : nullptr, Role});
   }
@@ -2863,8 +2869,9 @@ struct ObjectBindings {
            ++It) {
         if (!It->Arg || (!Section && It->Value->ConstVal != S.Addr))
           continue;
-        if (It->Role == Kind::Notifier && (It->Value->ConstVal != S.Addr ||
-                                           S.Size < 2 * Image.getPointerSize()))
+        if (It->Role == Kind::ObjectHead &&
+            (It->Value->ConstVal != S.Addr ||
+             S.Size < 2 * Image.getPointerSize()))
           continue;
         if (It->Value != It->Arg)
           *It->Arg = *It->Value;

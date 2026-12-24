@@ -20209,8 +20209,10 @@ setup. The unsafe-string fallback writes a new `%s` format; only its
 constant string input to the join is a relocation. On i386 the pointer
 can join through a stack word instead of a PHI. Match its store to the
 word pushed at the call and both format writes to the reloaded field.
-The three inputs to `trace_seq_vprintf`, including the list itself, are
-fixed register arguments on i386, unlike the pushes for `trace_seq_printf`.
+On i386, `trace_seq_vprintf`, `seq_vprintf` and `seq_buf_vprintf` each take
+three fixed register arguments, including the list itself. Only the last
+helper returns an integer status. Do not use the stack convention of
+`trace_seq_printf` for these calls.
 Do not infer a count from a runtime format load or discard the saved
 parser index stores.
 

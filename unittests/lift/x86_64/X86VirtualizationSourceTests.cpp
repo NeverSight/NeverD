@@ -13363,21 +13363,24 @@ TEST(X86LinuxKernelSource, TraceStringNeedsBothIncomingFormats) {
 TEST(X86LinuxKernelSource, I386TraceVaListIsTheThirdRegisterNotVarargs) {
   // The format and list are forwarded in EDX and ECX even though the
   // caller only sets up EAX. The omitted body must not imply cdecl.
-  auto I = image(Arch::X86, BinaryFormat::ELF,
-                 {0x83, 0xc0, 8, 0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
-  I.Symbols.front().Size = 9;
-  I.addSymbol("trace_seq_vprintf", Entry + 9, 1, true).Origin =
-      NameOrigin::Stated;
-  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
-    ASSERT_EQ(F.CallInfos.size(), 1u);
-    const auto &Call = F.CallInfos.front();
-    ASSERT_EQ(Call.Args.size(), 3u) << C.str();
-    EXPECT_EQ(Call.VarArgFixedCount, -1);
-    EXPECT_EQ(Call.Args[1].RegOff, x86reg::RDX);
-    EXPECT_EQ(Call.Args[2].RegOff, x86reg::RCX);
-    EXPECT_FALSE(C.contains("...")) << C.str();
-    EXPECT_FALSE(C.contains("no recovered")) << C.str();
-  });
+  for (const char *Name :
+       {"trace_seq_vprintf", "seq_vprintf", "seq_buf_vprintf"}) {
+    SCOPED_TRACE(Name);
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x83, 0xc0, 8, 0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+    I.Symbols.front().Size = 9;
+    I.addSymbol(Name, Entry + 9, 1, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Call = F.CallInfos.front();
+      ASSERT_EQ(Call.Args.size(), 3u) << C.str();
+      EXPECT_EQ(Call.VarArgFixedCount, -1);
+      EXPECT_EQ(Call.Args[1].RegOff, x86reg::RDX);
+      EXPECT_EQ(Call.Args[2].RegOff, x86reg::RCX);
+      EXPECT_FALSE(C.contains("...")) << C.str();
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, I386TraceStringRelocatesOnlyTheMatchingSpill) {
