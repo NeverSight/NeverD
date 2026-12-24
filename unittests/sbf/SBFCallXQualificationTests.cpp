@@ -270,6 +270,151 @@ TEST(SBFCallXQualification, BorrowedWriterTracksActualPairAndSlot) {
   }
 }
 
+// The first caller installs the writer. Its record and the second
+// caller's record enter the same dispatcher with different selectors.
+static Text writerCallers(size_t First) {
+  Text Code{encode(Opcode::JEQ64_IMM, 6, 0, 11)};
+  llvm::append_range(
+      Code, test::loadImm64(5, kBytecodeStart + First * kInstructionSize));
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 10, 5, -8),
+                                encode(Opcode::ST_DW_REG, 10, 1, -16),
+                                encode(Opcode::ST_DW_IMM, 10, 0, -24, 0),
+                                encode(Opcode::MOV64_REG, 3, 10),
+                                encode(Opcode::ADD64_IMM, 3, 0, 0, -24)});
+  llvm::append_range(Code, test::loadImm64(2, 0x19280));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::CALL_IMM, 0, 1, 0, 10), // 10 -> 21
+                          encode(Opcode::EXIT)});
+  llvm::append_range(
+      Code,
+      test::loadImm64(5, kBytecodeStart + (First + 1) * kInstructionSize));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::ST_DW_REG, 10, 5, -8),
+                          encode(Opcode::ST_DW_REG, 10, 1, -16),
+                          encode(Opcode::ST_DW_IMM, 10, 0, -24, 1),
+                          encode(Opcode::MOV64_REG, 3, 10),
+                          encode(Opcode::ADD64_IMM, 3, 0, 0, -24),
+                          encode(Opcode::CALL_IMM, 0, 1, 0, 1), // 19 -> 21
+                          encode(Opcode::EXIT),
+                          encode(Opcode::ST_DW_REG, 10, 2, -24), // 21
+                          encode(Opcode::ST_DW_REG, 10, 1, -32),
+                          encode(Opcode::LD_DW_REG, 6, 3)});
+  return Code;
+}
+
+TEST(SBFCallXQualification, PreferARecordThatReachesTheWriterArm) {
+  auto Code = writerCallers(32);
+  llvm::append_range(Code, Text{encode(Opcode::JEQ64_IMM, 6, 0, 6, 0),
+                                encode(Opcode::LD_DW_REG, 1, 3, 8),
+                                encode(Opcode::LD_DW_REG, 4, 3, 16),
+                                encode(Opcode::MOV64_REG, 2, 10),
+                                encode(Opcode::ADD64_IMM, 2, 0, 0, -64),
+                                encode(Opcode::CALL_REG, 4), // 29
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(34, 35);
+  check(Code, 29, CallXProofKind::SelectedRoute, {}, Data, 33,
+        {12, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29});
+
+  // No contradiction: a different caller is not a reason to change
+  // a matching binding, or one whose discriminator remains unknown.
+  Code[5] = encode(Opcode::ST_DW_IMM, 10, 0, -24, 1);
+  check(Code, 29, CallXProofKind::FormatterBinding, {}, Data, 32);
+  Code[5] = encode(Opcode::ST_DW_REG, 10, 7, -24);
+  check(Code, 29, CallXProofKind::FormatterBinding, {}, Data, 32);
+}
+
+TEST(SBFCallXQualification, BorrowedIndexSurvivesOnlyAPrivateWrite) {
+  auto Code = writerCallers(42);
+  Code[5] = encode(Opcode::ST_DW_IMM, 10, 0, -24, 1);
+  Code[16] = encode(Opcode::ST_DW_IMM, 10, 0, -24, 0);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::JNE64_IMM, 6, 0, 16, 0), // 24 -> 41
+                          encode(Opcode::MOV64_REG, 6, 3),
+                          encode(Opcode::MOV64_IMM, 1)});
+  llvm::append_range(Code, test::loadImm64(2, 0x19288));
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::MOV64_IMM, 3, 0, 0, 3),
+           encode(Opcode::CALL_REG, 4), // 30: write an immutable slice
+           encode(Opcode::MOV64_REG, 5, 0), encode(Opcode::LD_DW_REG, 1, 6),
+           encode(Opcode::LSH64_IMM, 1, 0, 0, 4),
+           encode(Opcode::ADD64_REG, 6, 1), encode(Opcode::LD_DW_REG, 1, 6, 8),
+           encode(Opcode::LD_DW_REG, 4, 6, 16),
+           encode(Opcode::MOV64_REG, 2, 10),
+           encode(Opcode::ADD64_IMM, 2, 0, 0, -64),
+           encode(Opcode::CALL_REG, 4), // 39
+           encode(Opcode::EXIT), encode(Opcode::EXIT), encode(Opcode::EXIT),
+           encode(Opcode::EXIT), encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(44, 45);
+  check(Code, 39, CallXProofKind::SelectedRoute, {}, Data, 43);
+
+  // No private index if the writer sees the record as an argument,
+  // the slice is not in the image, or a later store changed the cell.
+  auto Exposed = Code;
+  Exposed[26] = encode(Opcode::MOV64_REG, 1, 6);
+  check(Exposed, 39, CallXProofKind::FormatterBinding, {}, Data, 42);
+  auto Outside = Code;
+  Outside[29] = encode(Opcode::MOV64_IMM, 3, 0, 0, 25);
+  check(Outside, 39, CallXProofKind::FormatterBinding, {}, Data, 42);
+  Code[31] = encode(Opcode::ST_B_REG, 6, 5);
+  check(Code, 39, CallXProofKind::FormatterBinding, {}, Data, 42);
+}
+
+TEST(SBFCallXQualification, PreferDistinctGettersForSeparateMatches) {
+  // Each of two inputs is compared with a getter result. The final
+  // branch needs different inputs. Prefer trying the second getter
+  // instead of depending on incompatible opaque equality results.
+  const auto Address = [](size_t PC) {
+    return kBytecodeStart + PC * kInstructionSize;
+  };
+  Text Code = test::loadImm64(6, Address(26));
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::CALL_REG, 6), // 2
+           encode(Opcode::MOV64_REG, 1, 8), encode(Opcode::MOV64_REG, 2, 0),
+           encode(Opcode::CALL_IMM, 0, 1, 0, 24), // 5 -> 30
+           encode(Opcode::JNE64_IMM, 0, 0, 18),   // 6 -> 25
+           encode(Opcode::CALL_REG, 6), encode(Opcode::MOV64_REG, 1, 9),
+           encode(Opcode::MOV64_REG, 2, 0),
+           encode(Opcode::CALL_IMM, 0, 1, 0, 19), // 10 -> 30
+           encode(Opcode::JEQ64_IMM, 0, 0, 7)});  // 11 -> 19
+  llvm::append_range(Code, test::loadImm64(7, Address(28)));
+  llvm::append_range(Code, Text{encode(Opcode::CALL_REG, 7), // 14
+                                encode(Opcode::MOV64_REG, 1, 9),
+                                encode(Opcode::MOV64_REG, 2, 0),
+                                encode(Opcode::CALL_IMM, 0, 1, 0, 12),
+                                encode(Opcode::JNE64_IMM, 0, 0, 6), // -> 25
+                                encode(Opcode::MOV64_REG, 1, 8),
+                                encode(Opcode::MOV64_REG, 2, 9),
+                                encode(Opcode::CALL_IMM, 0, 1, 0, 8),
+                                encode(Opcode::JEQ64_IMM, 0, 0, 2), // -> 25
+                                encode(Opcode::CALL_REG, 6),        // 23
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::MOV64_IMM, 0),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::MOV64_IMM, 0, 0, 0, 1),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::MOV64_IMM, 0),
+                                encode(Opcode::JEQ64_REG, 1, 2, 1),
+                                encode(Opcode::MOV64_IMM, 0, 0, 0, 1),
+                                encode(Opcode::EXIT)});
+  check(Code, 23, CallXProofKind::SelectedRoute, {}, {}, 26,
+        {0,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11,
+         12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23});
+  const size_t Short[] = {0, 2,  3,  4,  5,  6,  7,  8,
+                          9, 10, 11, 19, 20, 21, 22, 23};
+  // A second address of the *same* getter supplies no alternative.
+  auto Same = Code;
+  llvm::copy(test::loadImm64(7, Address(26)), Same.begin() + 12);
+  check(Same, 23, CallXProofKind::SelectedRoute, {}, {}, 26, Short);
+  // A different check outcome doesn't request distinct values.
+  Code[22] = encode(Opcode::JNE64_IMM, 0, 0, 2);
+  check(Code, 23, CallXProofKind::SelectedRoute, {}, {}, 26, Short);
+}
+
 TEST(SBFCallXQualification, NullDropOnlyOnTheCheckedReturnArm) {
   Text Code{encode(Opcode::MOV64_REG, 1, 10),
             encode(Opcode::ADD64_IMM, 1, 0, 0, -32),
@@ -433,6 +578,47 @@ static void checkRoute(const Text &Code, llvm::ArrayRef<unsigned> Steps,
   }
   ASSERT_TRUE(bool(Result)) << llvm::toString(Result.takeError());
   EXPECT_EQ(*Result, Exit);
+}
+
+TEST(SBFCallXQualification, AlignDisplacedProductsAtTheComparedWordWidth) {
+  // In the low word, P=(i+1)*s and Q=i*s. The first guard requires
+  // 20 <= P < 70. Q=19%s-s-19 would put P in [-19,0] instead.
+  Text Code{encode(Opcode::MOV64_IMM, 3, 0, 0, 1),
+            encode(Opcode::ADD64_REG, 3, 1),
+            encode(Opcode::MUL64_REG, 3, 2),
+            encode(Opcode::ADD64_IMM, 3, 0, 0, -20),
+            encode(Opcode::LSH64_IMM, 3, 0, 0, 32),
+            encode(Opcode::RSH64_IMM, 3, 0, 0, 32),
+            encode(Opcode::JGE64_IMM, 3, 0, 12, 50), // 6 -> 19
+            encode(Opcode::MOV64_REG, 4, 1),
+            encode(Opcode::MUL64_REG, 4, 2),
+            encode(Opcode::LSH64_IMM, 4, 0, 0, 32),
+            encode(Opcode::ARSH64_IMM, 4, 0, 0, 32),
+            encode(Opcode::MOV64_IMM, 5, 0, 0, 19),
+            encode(Opcode::MOD64_REG, 5, 2),
+            encode(Opcode::SUB64_REG, 5, 2),
+            encode(Opcode::ADD64_IMM, 5, 0, 0, -19),
+            encode(Opcode::LSH64_IMM, 5, 0, 0, 32),
+            encode(Opcode::ARSH64_IMM, 5, 0, 0, 32),
+            encode(Opcode::JNE64_REG, 4, 5, 1),
+            encode(Opcode::CALL_REG, 9),
+            encode(Opcode::EXIT)};
+  const unsigned Steps[] = {0,  1,  2,  3,  4,  5,  6,  7,  8, 9,
+                            10, 11, 12, 13, 14, 15, 16, 17, 18};
+  checkRoute(Code, Steps, 17);
+  Code[17] = encode(Opcode::JNE64_REG, 5, 4, 1);
+  checkRoute(Code, Steps, 17);
+  auto Different = Code;
+  Different[13] = encode(Opcode::SUB64_REG, 5, 6);
+  checkRoute(Different, Steps);
+  Different = Code;
+  Different[8] = encode(Opcode::MUL64_REG, 4, 6);
+  checkRoute(Different, Steps);
+  Different = Code;
+  Different[16] = encode(Opcode::ARSH64_IMM, 5, 0, 0, 31);
+  checkRoute(Different, Steps);
+  Code[3] = encode(Opcode::ADD64_IMM, 3, 0, 0, 0);
+  checkRoute(Code, Steps); // i=-1, s=20 gives P=0.
 }
 
 TEST(SBFCallXQualification, RouteChecksTheSameValueAcrossGuards) {

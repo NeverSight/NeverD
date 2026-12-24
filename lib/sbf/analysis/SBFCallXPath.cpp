@@ -126,6 +126,132 @@ class PathConditions {
   llvm::SmallVector<Saved, 4> Callers;
   size_t Next = 1;
 
+  // The low word of (i + k) * s + d. A zero Base represents a
+  // bounded remainder in place of i*s, with the same k*s + d.
+  // No information about the upper half is implied.
+  struct Word {
+    size_t Base, Stride;
+    uint32_t Multiple, Bias, Maximum;
+    bool High = false;
+  };
+  struct WordGuard {
+    Word Value;
+    Range Allowed;
+    size_t Step;
+  };
+  struct Products {
+    std::array<std::optional<Word>, kRegisterCount> Registers;
+    std::optional<WordGuard> Last, Previous;
+  };
+  std::optional<Products> Scaled;
+
+  void transferWord(const MedInstruction &I, const MachineState &M) {
+    const auto Op = I.Op;
+    const bool Reg = I.Form == OperandForm::DstSrc;
+    const bool Wide = I.Width == kDoubleWordBitWidth;
+    const bool Product = Wide && Reg && Op == Operation::Mul &&
+                         M[I.Src].ValueKind == Kind::Unknown &&
+                         M[I.Dst].ValueKind == Kind::Unknown;
+    const bool Remainder =
+        Wide && Reg && Op == Operation::URem && !I.Semantics.SwapOperands &&
+        M[I.Dst].ValueKind == Kind::Constant && M[I.Dst].Value < UINT32_MAX;
+    if (!Scaled) {
+      if (!Product && !Remainder)
+        return;
+      Scaled.emplace();
+    }
+    auto &Dest = Scaled->Registers[I.Dst];
+    if (Wide && Reg && Op == Operation::Mov) {
+      Dest = Scaled->Registers[I.Src];
+      return;
+    }
+    if ((Product || Remainder) && !view(I.Src).Offset) {
+      const auto Stride = view(I.Src).Origin;
+      if (Product) {
+        const auto &Index = view(I.Dst);
+        Dest = Word{Index.Origin, Stride, uint32_t(Index.Offset), 0, 0};
+      } else
+        Dest = Word{0, Stride, 0, 0, uint32_t(M[I.Dst].Value)};
+      return;
+    }
+    if (!Dest)
+      return;
+    if (Wide && I.Form == OperandForm::DstImm && I.Immediate == kWordBitWidth &&
+        ((!Dest->High && Op == Operation::LSh) ||
+         (Dest->High && (Op == Operation::RSh || Op == Operation::ARSh)))) {
+      Dest->High = !Dest->High;
+      return;
+    }
+    if (Wide && !Dest->High &&
+        (Op == Operation::Add ||
+         (Op == Operation::Sub && !I.Semantics.SwapOperands))) {
+      const uint32_t Delta = Op == Operation::Add ? 1 : -1;
+      if (!Reg || M[I.Src].ValueKind == Kind::Constant) {
+        Dest->Bias += Delta * uint32_t(Reg ? M[I.Src].Value : I.Immediate);
+        return;
+      }
+      if (Views[I.Src].Origin == Dest->Stride && !Views[I.Src].Offset) {
+        Dest->Multiple += Delta;
+        return;
+      }
+    }
+    Dest.reset();
+  }
+
+  // A second test can bound the next element before checking it
+  // against a remainder. Keep the adjacent guard too.
+  void rememberWord(unsigned Reg, const Range &Allowed, size_t Step) {
+    if (!Scaled)
+      return;
+    const auto &V = Scaled->Registers[Reg];
+    if (!V || !V->Base || V->High)
+      return;
+    auto Low = Allowed.truncate(kWordBitWidth);
+    if (Low.isFullSet())
+      return;
+    // For repeated bounds on adjacent elements, prefer the first
+    // available arm when looking for another path. Only the actual
+    // value and its own range participate in contradiction checking.
+    const auto &Last = Scaled->Last;
+    if (Last && Last->Value.Stride == V->Stride &&
+        Last->Value.Bias == V->Bias && Last->Allowed == Low &&
+        (Last->Value.Multiple + 1 == V->Multiple ||
+         Last->Value.Multiple == V->Multiple + 1))
+      Step = Last->Step;
+    Scaled->Previous = std::move(Scaled->Last);
+    Scaled->Last = WordGuard{*V, std::move(Low), Step};
+  }
+
+  bool compatibleWords(unsigned A, unsigned B) {
+    auto X = Scaled->Registers[A], Y = Scaled->Registers[B];
+    if (!X || !Y || X->High || Y->High || X->Stride != Y->Stride)
+      return true;
+    if (!X->Base)
+      std::swap(X, Y);
+    if (!X->Base || Y->Base)
+      return true;
+    for (const auto *Bound : {&Scaled->Last, &Scaled->Previous}) {
+      if (!*Bound)
+        continue;
+      const auto &G = **Bound;
+      const auto &V = G.Value;
+      // X==Y implies V == V-X+Y. Only use this identity when the
+      // unknown product and every occurrence of the stride cancel.
+      if (V.Base != X->Base || V.Stride != X->Stride ||
+          V.Multiple + Y->Multiple != X->Multiple)
+        continue;
+      const uint32_t Start = V.Bias - X->Bias + Y->Bias;
+      const uint32_t End = Start + Y->Maximum + 1;
+      Range Implied(llvm::APInt(kWordBitWidth, Start),
+                    llvm::APInt(kWordBitWidth, End));
+      if (G.Allowed.intersectWith(Implied).isEmptySet()) {
+        Bypass = G.Step;
+        return false;
+      }
+    }
+    return true;
+  }
+
   View &view(unsigned Reg) {
     View &V = Views[Reg];
     if (!V.Origin)
@@ -212,6 +338,7 @@ public:
   explicit PathConditions(size_t PrivateBytes) : PrivateBytes(PrivateBytes) {}
 
   std::optional<size_t> Reconsider;
+  std::optional<size_t> Bypass;
 
   // Save the identities, not a snapshot of what we knew at entry. A
   // guard in the guest can constrain a saved value before replacing it.
@@ -292,7 +419,10 @@ public:
     return true;
   }
 
-  void forgetLoads() { Loads.clear(); }
+  void forgetLoads() {
+    Loads.clear();
+    Scaled.reset();
+  }
   void forget(unsigned Reg) { Views[Reg] = {}; }
 
   std::optional<bool> reflexiveResult(const MedInstruction &I) const {
@@ -320,8 +450,9 @@ public:
       Pred = Cmp::getSwappedPredicate(Pred);
     }
     if (Right.ValueKind == Kind::Constant) {
-      if (!constrain(Reg, Range::makeExactICmpRegion(Pred, bits(Right.Value)),
-                     Step))
+      const auto Allowed = Range::makeExactICmpRegion(Pred, bits(Right.Value));
+      rememberWord(Reg, Allowed, Step);
+      if (!constrain(Reg, Allowed, Step))
         return false;
       // Only an explicit full-width equality supplies a register value.
       if (Pred == Cmp::ICMP_EQ && Left.ValueKind == Kind::Unknown) {
@@ -336,6 +467,8 @@ public:
       }
       return true;
     }
+    if (Scaled && Pred == Cmp::ICMP_EQ && !compatibleWords(I.Dst, I.Src))
+      return false;
     const View &A = view(I.Dst);
     const View &B = view(I.Src);
     if (A.Origin != B.Origin)
@@ -363,6 +496,7 @@ public:
   void transfer(const MedInstruction &I, const MachineState &Before) {
     if (!I.Semantics.WritesDestination)
       return;
+    transferWord(I, Before);
     if (I.Dst == kFramePointerRegister) {
       forgetLoads();
       forgetField();
@@ -390,6 +524,15 @@ public:
           I.Semantics.Source == OperandSourceKind::SourceRegister;
       if (FromReg && I.Op == Operation::Mov) {
         Views[I.Dst] = view(I.Src);
+        return;
+      }
+      if (FromReg && I.Op == Operation::Add &&
+          Before[I.Dst].ValueKind == Kind::Constant &&
+          Before[I.Src].ValueKind == Kind::Unknown) {
+        auto V = view(I.Src);
+        V.Offset += Before[I.Dst].Value;
+        V.ZeroIf = 0;
+        Views[I.Dst] = V;
         return;
       }
       if (I.Op == Operation::Or && FromReg) {
@@ -776,7 +919,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         // the appropriate clobbers and retains only certified scratch facts.
         // Under frame discipline a passed-over guest keeps unexposed frames.
         if (Conditions && It->Call != CallKind::Syscall &&
-            Conditions->preserve(*It, State)) {
+            Conditions->preserve(*It, State, Slots.drop_front(Step + 1))) {
           applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
                                 &State.Scratch.Values);
         } else if (Frames && It->Call != CallKind::Syscall) {
@@ -857,8 +1000,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
             It->BranchTarget != Fallthrough &&
             !Predicates.assume(*It, State, Right, It->BranchTarget == Next,
                                Step)) {
-          if (Conditions)
+          if (Conditions) {
             Conditions->Reconsider = Predicates.Reconsider;
+            Conditions->Bypass = Predicates.Bypass;
+          }
           Allowed = false;
         }
       }

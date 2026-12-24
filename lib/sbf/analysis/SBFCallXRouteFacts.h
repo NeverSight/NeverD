@@ -42,7 +42,8 @@ public:
   const MedInstruction *instruction(size_t Slot) const;
   bool permitsCall(const MedInstruction &I, const MachineState &S,
                    bool Returns) const;
-  bool preserve(const MedInstruction &I, MachineState &S);
+  bool preserve(const MedInstruction &I, MachineState &S,
+                llvm::ArrayRef<unsigned> Tail);
   void transfer(const MedInstruction &I, MachineState &S);
   void boundary() {
     Bits = {};
@@ -66,6 +67,8 @@ public:
   std::optional<size_t> Conflict;
   /// A prior independent choice restricting a conflicting value.
   std::optional<size_t> Reconsider;
+  /// A repeated range check with an alternative to a conflicting equality.
+  std::optional<size_t> Bypass;
   llvm::SmallVector<size_t, 16> Choices;
   const Graph &G;
   CallXProof &Proof;
