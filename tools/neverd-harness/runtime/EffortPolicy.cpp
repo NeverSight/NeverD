@@ -480,8 +480,10 @@ void HarnessLoop::configureReadTrial() {
                                                     : ReadReader::Locate;
           }
         }
-        LocalRead->trackDiscourse(Reader == ReadReader::Choose &&
-                                  policy["readGraph"] == true);
+        const bool graph =
+            Reader == ReadReader::Choose && policy["readGraph"] == true;
+        LocalRead->trackDiscourse(graph);
+        ReadBinding = graph && policy["readBinding"] == true;
       }
     }
   }

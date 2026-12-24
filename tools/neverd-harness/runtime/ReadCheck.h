@@ -90,7 +90,7 @@ public:
   bool ready() const { return !Expected.isEmpty(); }
   Verdict check(const QString &answer) const;
   /// Compare an unambiguous conclusion, without rewriting the reply.
-  Comparison conclusion(const QString &answer) const;
+  Comparison conclusion(const QString &answer, bool bind = false) const;
   static QString previousValue(const QString &answer);
 
 private:
@@ -120,6 +120,8 @@ private:
   QSet<QString> Calls, Paths, Alternatives;
   bool Discourse = false;
   bool GraphTrial = false;
+  bool ExplicitKey = false;
+  Comparison bindAnswer(const QString &text) const;
   EvidenceGraph Graph;
   bool bindGraphRows(QStringList &parts) const;
   QList<int> Values;

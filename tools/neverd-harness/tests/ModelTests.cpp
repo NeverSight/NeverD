@@ -232,6 +232,46 @@ private slots:
     }
   }
 
+  void lookupClaimsRequireADirectedWitness() {
+    using V = ReadCheck::Verdict;
+    auto read =
+        ReadCheck::parseRelation(u"Use read_project_file on key.csv. Give only "
+                                 u"next where before = \"A\".",
+                                 {});
+    QVERIFY(read);
+    read->trackDiscourse(true);
+    QVERIFY(read->observe("k", "key.csv",
+                          "next,before\nB,A\nC,B\nD,C\nA,D\nA,Q\nA,Q"));
+    // The target role is explicit in the question, but the returned
+    // literal still needs a second directed record for an inverse proof.
+    QCOMPARE(read->conclusion("D").Status, V::Unknown);
+    QCOMPARE(read->conclusion("D", true).Status, V::Conflict);
+    QCOMPARE(read->conclusion("C", true).Status, V::Unknown);
+    QCOMPARE(read->conclusion("A", true).Status, V::Unknown);
+    QCOMPARE(read->conclusion("A → D", true).Status, V::Unknown);
+    QCOMPARE(read->conclusion("The next for A is B.", true).Status, V::Match);
+    QCOMPARE(read->conclusion("D is the next for A.", true).Status,
+             V::Conflict);
+    QCOMPARE(read->conclusion("B's next is C. A's next is D.", true).Status,
+             V::Conflict);
+    for (const QString &draft : QStringList{
+             "A's next is C. A's next is D.", "Q's next is A. A's next is D.",
+             "D is the before for A.", "A's next is D. B", "A's next is DD.",
+             "B's next is D. A's next is C.", "D. The next for B is C.",
+             "For before A, the next is not D.", "The next for A is D?",
+             "The next for A is D. Or maybe C."})
+      QCOMPARE(read->conclusion(draft, true).Status, V::Unknown);
+
+    read = ReadCheck::parseRelation(
+        u"Use read_project_file on key.csv. Give only next where before equals "
+        u"the previous answer.",
+        "A");
+    QVERIFY(read);
+    read->trackDiscourse(true);
+    QVERIFY(read->observe("k", "key.csv", "next,before\nB,A\nC,B\nA,C"));
+    QCOMPARE(read->conclusion("C", true).Status, V::Unknown);
+  }
+
   void modelListWorksBeforeChoosingOrSavingAModel() {
     QTemporaryDir home;
     HarnessController controller(home.path());
