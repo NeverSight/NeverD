@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.121"
+  version: "1.122"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Distinguish history from file actions, keep shortcut columns still and check alternate keys, hover and clipping."
+  changelog: "Keep disclosures with their quotes, preserve literal record text and give spare width to the fields being read."
 ---
 # Qt UI Design
 

@@ -8640,6 +8640,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Дополнительный входной файл</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>Для выбранных параметров нет записей</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Выбранный вызов</translation>
     </message>
@@ -8789,6 +8793,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Вызывающая функция</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Кандидат на исправление</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Дело</translation>
     </message>
@@ -8911,6 +8919,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Неполное покрытие машинного кода</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>Неопределённый результат</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Входные данные</translation>
     </message>
@@ -8925,6 +8937,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Внутренняя вызываемая функция; изучите её тело</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>Исследуется</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8997,6 +9013,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Образование пар</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Частичное исправление</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Исправление отсутствует</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Исправление присутствует</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Основной</translation>
     </message>
@@ -9067,8 +9095,16 @@ Heuristic explanations, not validated behavior.
         <translation>Восстановленные аргументы недоступны</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Связанное изменение</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Повторяющаяся затравка</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Отменённое исправление</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9169,6 +9205,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>Без пары</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Несвязанное изменение</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9497,8 +9537,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>Автор</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Кандидат на исправление</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Автор (самоназванный): %1
+Оценка: %2
+Пара: %3 ↔ %4
+Привязка пары: %5 · оценка %6
+Ссылка: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9509,28 +9557,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>Фильтр дел</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Дело: %1
-Автор (самоназванный): %2
-Оценка: %3
-Пара: %4 ↔ %5
-Привязка пары: %6 · оценка %7
-Ссылка: %8
-
-%9
-
-Событие: %10
-Заменяет: %11</translation>
+        <source>Case: %1</source>
+        <translation>Дело: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9541,16 +9569,14 @@ Supersedes: %11</source>
         <translation>Черновик для %1 ↔ %2 сохранён с исходными входными данными. Выберите «Новый черновик», чтобы использовать выбранную пару.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Событие: %1
+Заменяет: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Точный идентификатор дела (пусто: все дела)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>Неопределённый результат</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>Исследуется</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9573,16 +9599,12 @@ Supersedes: %11</source>
         <translation>Новый черновик для выбранной пары</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Частичное исправление</translation>
+        <source>No assessments yet</source>
+        <translation>Оценок пока нет</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Исправление отсутствует</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Исправление присутствует</translation>
+        <source>No matching assessments</source>
+        <translation>Нет подходящих оценок</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9597,14 +9619,6 @@ Supersedes: %11</source>
         <translation>Обновить историю</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Связанное изменение</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Отменённое исправление</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Сохранить сравнение…</translation>
     </message>
@@ -9615,10 +9629,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>Выбранная запись</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Несвязанное изменение</translation>
     </message>
     <message>
         <source>accepted</source>

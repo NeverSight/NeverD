@@ -8566,6 +8566,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>보조 입력</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>현재 선택에 해당하는 항목이 없습니다</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>선택한 호출</translation>
     </message>
@@ -8715,6 +8719,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>호출자</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>수정 후보</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>사례</translation>
     </message>
@@ -8837,6 +8845,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>불완전한 네이티브 적용 범위</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>결론 불가</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>입력</translation>
     </message>
@@ -8851,6 +8863,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>내부 피호출자입니다. 본문을 검토하세요</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>조사 중</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8923,6 +8939,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>쌍 연결</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>부분 패치</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>패치 없음</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>패치 있음</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>기본</translation>
     </message>
@@ -8993,8 +9021,16 @@ Heuristic explanations, not validated behavior.
         <translation>복구된 인수 사용 불가</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>관련 변경</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>반복된 시드</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>되돌린 패치</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9095,6 +9131,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>연결되지 않음</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>관련 없는 변경</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9423,8 +9463,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>작성자</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>수정 후보</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>작성자(자체 기재): %1
+평가: %2
+쌍: %3 ↔ %4
+쌍 바인딩: %5 · %6 평가
+참조: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9435,28 +9483,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>사례 필터</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>사례: %1
-작성자(자체 기재): %2
-평가: %3
-쌍: %4 ↔ %5
-쌍 바인딩: %6 · %7 평가
-참조: %8
-
-%9
-
-이벤트: %10
-대체 대상: %11</translation>
+        <source>Case: %1</source>
+        <translation>사례: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9467,16 +9495,14 @@ Supersedes: %11</source>
         <translation>원래 입력의 %1 ↔ %2 초안을 유지합니다. 선택한 쌍을 사용하려면 새 초안을 선택하세요.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>이벤트: %1
+대체 대상: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>정확한 사례 식별자(비어 있으면 모든 사례)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>결론 불가</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>조사 중</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9499,16 +9525,12 @@ Supersedes: %11</source>
         <translation>선택한 쌍의 새 초안</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>부분 패치</translation>
+        <source>No assessments yet</source>
+        <translation>아직 평가가 없습니다</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>패치 없음</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>패치 있음</translation>
+        <source>No matching assessments</source>
+        <translation>일치하는 평가 없음</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9523,14 +9545,6 @@ Supersedes: %11</source>
         <translation>기록 새로 고침</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>관련 변경</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>되돌린 패치</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>비교 저장…</translation>
     </message>
@@ -9541,10 +9555,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>선택한 기록</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>관련 없는 변경</translation>
     </message>
     <message>
         <source>accepted</source>

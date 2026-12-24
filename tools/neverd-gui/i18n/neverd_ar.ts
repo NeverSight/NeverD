@@ -8751,6 +8751,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الإدخال الثانوي</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>لا توجد عناصر لهذا التحديد</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>الاستدعاء المحدد</translation>
     </message>
@@ -8900,6 +8904,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الدالة المستدعية</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>إصلاح مرشح</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>الحالة</translation>
     </message>
@@ -9022,6 +9030,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>تغطية غير مكتملة للشيفرة الأصلية</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>غير حاسم</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>الإدخالات</translation>
     </message>
@@ -9036,6 +9048,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>دالة داخلية مستدعاة؛ راجع جسمها</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>قيد التحقيق</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -9108,6 +9124,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الاقتران</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>تصحيح جزئي</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>التصحيح غائب</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>التصحيح موجود</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>الأساسي</translation>
     </message>
@@ -9178,8 +9206,16 @@ Heuristic explanations, not validated behavior.
         <translation>الوسائط المستعادة غير متاحة</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>تغيير ذو صلة</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>بذرة متكررة</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>تصحيح متراجع عنه</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9280,6 +9316,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>غير مقترن</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>تغيير غير ذي صلة</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9608,8 +9648,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>المؤلف</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>إصلاح مرشح</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>المؤلف (بحسب إفادته): %1
+التقييم: %2
+الزوج: %3 ↔ %4
+ربط الزوج: %5 · تقييم %6
+المرجع: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9620,28 +9668,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>مرشح الحالات</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>الحالة: %1
-المؤلف (بحسب إفادته): %2
-التقييم: %3
-الزوج: %4 ↔ %5
-ربط الزوج: %6 · تقييم %7
-المرجع: %8
-
-%9
-
-الحدث: %10
-يحل محل: %11</translation>
+        <source>Case: %1</source>
+        <translation>الحالة: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9652,16 +9680,14 @@ Supersedes: %11</source>
         <translation>تم الاحتفاظ بمسودة %1 ↔ %2 على إدخالاتها الأصلية. اختر مسودة جديدة لاستخدام الزوج المحدد.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>الحدث: %1
+يحل محل: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>معرّف الحالة الدقيق (فارغ: كل الحالات)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>غير حاسم</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>قيد التحقيق</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9684,16 +9710,12 @@ Supersedes: %11</source>
         <translation>مسودة جديدة للزوج المحدد</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>تصحيح جزئي</translation>
+        <source>No assessments yet</source>
+        <translation>لا توجد تقييمات بعد</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>التصحيح غائب</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>التصحيح موجود</translation>
+        <source>No matching assessments</source>
+        <translation>لا توجد تقييمات مطابقة</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9708,14 +9730,6 @@ Supersedes: %11</source>
         <translation>تحديث السجل</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>تغيير ذو صلة</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>تصحيح متراجع عنه</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>حفظ المقارنة…</translation>
     </message>
@@ -9726,10 +9740,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>السجل المحدد</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>تغيير غير ذي صلة</translation>
     </message>
     <message>
         <source>accepted</source>

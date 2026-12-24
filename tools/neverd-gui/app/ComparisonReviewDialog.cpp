@@ -13,8 +13,11 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
+#include "EmptyState.h"
 #include "Icons.h"
+#include "RecordDetails.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
@@ -22,7 +25,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QGridLayout>
-#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
@@ -30,9 +32,7 @@
 #include <QPushButton>
 #include <QSplitter>
 #include <QTabWidget>
-#include <QTableView>
 #include <QVBoxLayout>
-#include <utility>
 
 namespace neverd::gui {
 ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
@@ -68,35 +68,34 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Root->addLayout(Filters);
   Summary = new QLabel(this);
   Summary->setObjectName("reviewSummary");
+  Summary->setTextFormat(Qt::PlainText);
   Summary->setWordWrap(true);
   Root->addWidget(Summary);
   auto *Split = new QSplitter(Qt::Vertical, this);
   Split->setChildrenCollapsible(false);
   History = new ComparisonModel(Session, ComparisonModel::Kind::Reviews, this);
-  Table = new QTableView(Split);
-  Table->setObjectName("reviewHistory");
-  Table->setModel(History);
-  Table->setSelectionBehavior(QAbstractItemView::SelectRows);
-  Table->setSelectionMode(QAbstractItemView::SingleSelection);
-  Table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  Table->setAlternatingRowColors(true);
-  Table->setWordWrap(false);
-  Table->verticalHeader()->hide();
-  Table->horizontalHeader()->setStretchLastSection(true);
-  Table->setColumnWidth(0, 70);
-  Table->setColumnWidth(1, 170);
-  Table->setColumnWidth(2, 150);
-  Table->setColumnWidth(3, 150);
-  Table->setColumnWidth(4, 220);
+  auto *List = new ComparisonTable(Split, History, "reviewHistory", {5});
+  // Leave the remaining width to the note instead of the five short fields.
+  List->setInitialWidth(0, 64);
+  List->setInitialWidth(1, 144);
+  List->setInitialWidth(2, 144);
+  List->setInitialWidth(3, 120);
+  List->setInitialWidth(4, 176);
+  Table = List;
+  Empty = emptyStateLabel(*Table, {}, rowIcon("palette_repeat"));
+  Empty->setObjectName("reviewEmpty");
   auto *Tabs = new QTabWidget(Split);
   Tabs->setObjectName("reviewTabs");
   auto *Form = new QWidget(Tabs);
   auto *FormLayout = new QVBoxLayout(Form);
   Target = new QLabel(Form);
   Target->setObjectName("reviewTarget");
+  Target->setTextFormat(Qt::PlainText);
   Target->setWordWrap(true);
   FormLayout->addWidget(Target);
   auto *Fields = new QGridLayout;
+  Fields->setColumnStretch(1, 1);
+  Fields->setColumnStretch(3, 1);
   const auto Edit = [&](const QString &Title, const char *Name, int Row,
                         int Column, int Max) {
     auto *E = new QLineEdit(Form);
@@ -114,17 +113,8 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
                 ::neverd::limits::diff::kMaxReviewAuthorBytes);
   Assessment = new QComboBox(Form);
   Assessment->setObjectName("reviewAssessment");
-  for (const auto &[Title, Value] :
-       {std::pair{tr("Investigating"), "investigating"},
-        {tr("Relevant change"), "relevant_change"},
-        {tr("Unrelated change"), "unrelated_change"},
-        {tr("Candidate fix"), "candidate_fix"},
-        {tr("Patch present"), "patch_present"},
-        {tr("Patch absent"), "patch_absent"},
-        {tr("Partial patch"), "partial_patch"},
-        {tr("Reverted patch"), "reverted_patch"},
-        {tr("Inconclusive"), "inconclusive"}})
-    Assessment->addItem(Title, Value);
+  for (const auto &[Title, Value] : ComparisonModel::assessments())
+    Assessment->addItem(ComparisonModel::tr(Title), Value);
   auto *AssessmentLabel = new QLabel(tr("Assessment"), Form);
   AssessmentLabel->setBuddy(Assessment);
   Fields->addWidget(AssessmentLabel, 1, 0);
@@ -148,11 +138,11 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   Buttons->addStretch();
   Buttons->addWidget(Append);
   FormLayout->addLayout(Buttons);
-  Tabs->addTab(Form, tr("New assessment"));
-  Record = new QPlainTextEdit(Tabs);
+  Tabs->addTab(Form, icon("rename"), tr("New assessment"));
+  Record = new RecordDetails(Tabs);
   Record->setObjectName("reviewRecord");
-  Record->setReadOnly(true);
-  Tabs->addTab(Record, tr("Selected record"));
+  Record->setAccessibleName(tr("Selected record"));
+  Tabs->addTab(Record, icon("palette_repeat"), tr("Selected record"));
   Root->addWidget(Split, 1);
   auto *Footer = new QHBoxLayout;
   auto *Scope = new QLabel(tr("Analyst statements do not change computed "
@@ -160,6 +150,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
                               "Authors are self-described. Save/export the "
                               "comparison to keep this history on disk."),
                            this);
+  Scope->setProperty("statusLine", true);
   Scope->setWordWrap(true);
   Footer->addWidget(Scope, 1);
   Save = new QPushButton(tr("Save comparison…"), this);
@@ -184,6 +175,13 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
           &ComparisonReviewDialog::reload);
   connect(CaseFilter, &QLineEdit::returnPressed, this,
           &ComparisonReviewDialog::reload);
+  // Keep exact searches explicit. The trailing clear tool and removing
+  // the last character also dismiss a previously submitted case filter.
+  connect(CaseFilter, &QLineEdit::textEdited, this,
+          [this](const QString &Text) {
+            if (Text.isEmpty() && !Query.value("case").toString().isEmpty())
+              reload();
+          });
   connect(Latest, &QCheckBox::toggled, this, [this] { reload(); });
   connect(NewDraft, &QPushButton::clicked, this,
           &ComparisonReviewDialog::newDraft);
@@ -195,21 +193,30 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
       Table->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
       [this] {
         const auto R = History->row(Table->currentIndex().row());
-        Record->setPlainText(
-            R.isEmpty()
-                ? QString()
-                : tr("Case: %1\nAuthor (self-described): %2\nAssessment: "
-                     "%3\nPair: %4 ↔ %5\n"
-                     "Pair binding: %6 · %7 assessment\nReference: "
-                     "%8\n\n%9\n\nEvent: %10\nSupersedes: %11")
-                      .arg(R["case"].toString(), R["author"].toString(),
-                           R["assessment"].toString().replace('_', ' '),
-                           R["primary"].toString(), R["secondary"].toString(),
-                           R["pair_active"].toBool() ? tr("accepted")
-                                                     : tr("inactive"),
-                           R["latest"].toBool() ? tr("latest") : tr("earlier"),
-                           R["reference"].toString(), R["note"].toString())
-                      .arg(R["id"].toString(), R["supersedes"].toString()));
+        if (R.isEmpty()) {
+          Record->clearRecord();
+          return;
+        }
+        // Interpolate each group once. An author's literal %1 in the
+        // note or reference must not become the event identifier.
+        Record->setRecord(
+            tr("Case: %1").arg(R["case"].toString()),
+            QLatin1Char('\n') +
+                tr("Author (self-described): %1\nAssessment: %2\nPair: %3 ↔ "
+                   "%4\n"
+                   "Pair binding: %5 · %6 assessment\nReference: %7")
+                    .arg(R["author"].toString(),
+                         ComparisonModel::assessmentText(
+                             R["assessment"].toString()),
+                         R["primary"].toString(), R["secondary"].toString(),
+                         R["pair_active"].toBool() ? tr("accepted")
+                                                   : tr("inactive"),
+                         R["latest"].toBool() ? tr("latest") : tr("earlier"),
+                         R["reference"].toString()),
+            QStringLiteral("\n\n") + R["note"].toString(),
+            QStringLiteral("\n\n") +
+                tr("Event: %1\nSupersedes: %2")
+                    .arg(R["id"].toString(), R["supersedes"].toString()));
       });
   connect(History, &ComparisonModel::pageReady, this,
           [this](const QJsonObject &Page) {
@@ -229,6 +236,11 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
                                 "· manual assessments")
                                  .arg(Page["total"].toInt())
                                  .arg(Page["record_count"].toInt()));
+            if (!History->rowCount())
+              Empty->setText(Page["record_count"].toInt()
+                                 ? tr("No matching assessments")
+                                 : tr("No assessments yet"));
+            Empty->setVisible(!History->rowCount());
             if (History->rowCount() && !Table->currentIndex().isValid())
               Table->setCurrentIndex(Table->model()->index(0, 0));
             controls();
@@ -236,6 +248,7 @@ ComparisonReviewDialog::ComparisonReviewDialog(ComparisonSession &S,
   connect(History, &ComparisonModel::failed, this,
           [this](const QString &Error) {
             PairActive = false;
+            Empty->hide();
             Summary->setText(Error);
             controls();
           });
@@ -273,11 +286,11 @@ void ComparisonReviewDialog::review(const QString &Side,
 }
 void ComparisonReviewDialog::reload() {
   PairActive = false;
-  Record->clear();
-  auto Request = Query;
-  Request["case"] = CaseFilter->text();
-  Request["latest"] = Latest->isChecked();
-  History->setQuery(Request);
+  Empty->hide();
+  Record->clearRecord();
+  Query["case"] = CaseFilter->text();
+  Query["latest"] = Latest->isChecked();
+  History->setQuery(Query);
   Summary->setText(tr("Loading analyst history…"));
   controls();
 }
@@ -315,10 +328,11 @@ void ComparisonReviewDialog::controls() {
   CaseFilter->setEnabled(Idle);
   Latest->setEnabled(Idle);
   Target->setText(
-      !Fits    ? tr("Draft exceeds the UTF-8 text allowance.")
-      : !Bound ? tr("Draft retained for %1 ↔ %2 on its original inputs. Choose "
-                    "New draft to use the selected pair.")
-                     .arg(DraftPrimary, DraftSecondary)
+      !Fits ? tr("Draft exceeds the UTF-8 text allowance.")
+      : !Bound && !DraftBinding.isEmpty()
+          ? tr("Draft retained for %1 ↔ %2 on its original inputs. Choose "
+               "New draft to use the selected pair.")
+                .arg(DraftPrimary, DraftSecondary)
       : !PairActive
           ? tr("Select an accepted function pair to append an assessment.")
           : tr("Manual assessment of %1 ↔ %2")

@@ -3550,6 +3550,7 @@ ChatComposer {
   void navigateSourceFile() { checkMainWindow(WindowCheck::Source); }
   void openAndFindInProjectFile() { checkMainWindow(WindowCheck::Files); }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
+  void memoryEditorStartsInTheNote() { checkMainWindow(WindowCheck::Memory); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
@@ -3582,6 +3583,7 @@ private:
     Find,
     Zoom,
     SideChat,
+    Memory,
     Context,
     Files,
     Paths,
@@ -4937,6 +4939,61 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Memory) {
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      const auto click = [window](QQuickItem *item) {
+        // A new rail / repeater item becomes visible before its first
+        // layout pass. Hit the face where the user actually sees it.
+        QVERIFY(waitForFrame(*window));
+        const auto center =
+            item->mapToScene(item->boundingRect().center()).toPoint();
+        QVERIFY(window->contentItem()->contains(center));
+        QTest::mouseClick(window, Qt::LeftButton, {}, center);
+      };
+      auto *composer = find("requestComposer");
+      QVERIFY(composer);
+      composer->setProperty("text", "Keep this draft");
+      QVERIFY(QMetaObject::invokeMethod(
+          window, "openSide", Q_ARG(QVariant, QStringLiteral("memory")),
+          Q_ARG(QVariant, QString{})));
+      QTRY_VERIFY(find("memoryAddProject"));
+      click(find("memoryAddProject"));
+      QTRY_VERIFY(find("memoryEditor"));
+      auto *editor = find("memoryEditor");
+      QTRY_VERIFY(editor->hasActiveFocus());
+      const auto note = QStringLiteral("Keep <b>literal</b> & %1.\nNext line.");
+      QVERIFY(find("memorySave") && !find("memorySave")->isEnabled());
+      QTest::keyClick(window, Qt::Key_X);
+      QCOMPARE(editor->property("text").toString(), "x");
+      QVERIFY(find("memorySave")->isEnabled());
+      QInputMethodEvent preedit("mo", {});
+      QCoreApplication::sendEvent(editor, &preedit);
+      QVERIFY(!find("memorySave")->isEnabled());
+      QInputMethodEvent finished;
+      QCoreApplication::sendEvent(editor, &finished);
+      editor->setProperty("text", note);
+      QVERIFY(find("memorySave")->isEnabled());
+      click(find("memorySave"));
+      QTRY_VERIFY(!find("memoryEditor") && find("memoryEdit"));
+      QVERIFY(!find("memorySource"));
+      // A note without a title already has a manual-entry caption.
+      QVERIFY(!find("memoryTitle"));
+      click(find("memoryEdit"));
+      QTRY_VERIFY(find("memoryEditor") &&
+                  find("memoryEditor")->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), note);
+      QTest::keyClick(window, Qt::Key_X);
+      QVERIFY(editor->property("text").toString() != note);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("memoryEditor"));
+      QCOMPARE(workspace.projectMemory().size(), 1);
+      QCOMPARE(workspace.projectMemory().first().toMap()["text"].toString(),
+               note);
+      QCOMPARE(composer->property("text").toString(), "Keep this draft");
+      return;
+    }
     if (check == WindowCheck::Shortcuts) {
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
@@ -8517,6 +8574,99 @@ ChoiceField {
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_VERIFY(!popup->property("visible").toBool());
     QCOMPARE(choice->property("currentIndex").toInt(), expected);
+  }
+
+  void memorySourcesStayWithTheirEntry() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/MemoryView.qml");
+    component.setData(
+        R"(
+import QtQuick
+MemoryView {
+    width: 288
+    height: 380
+    backend: QtObject {
+        property string activeId: "here"
+        property string selectedObjectId: ""
+        property var selectedObject: ({})
+        property string memoryStatus: "Ready"
+        property bool useMemory: true
+        property bool generateMemory: true
+        property bool memoryWorking: false
+        property bool sharing: false
+        property var memory: []
+        property var sharedMemory: []
+        property var projectMemory: [{
+            id: "test", originProjectId: "there", title: "Proof",
+            state: "active", automatic: true, category: "procedure",
+            text: "First entry. ".repeat(6),
+            source: { createdAt: "Today", runId: "last", quote: "Keep <b>literal</b>.",
+                      evidence: [{ tool: "document_".repeat(8), address: "0x1000", id: "other" }] }
+        }]
+    }
+})",
+        QUrl::fromLocalFile(path).resolved(QUrl("TestMemory.qml")));
+    QQuickWindow window;
+    window.resize(288, 380);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(view);
+    view->setParentItem(window.contentItem());
+    window.show();
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto find = [&](const char *name) { return visibleItem(view, name); };
+    auto *toggle = find("memorySource");
+    QVERIFY(toggle && find("memoryTitle"));
+    QCOMPARE(find("memoryTitle")->property("text").toString(), "Proof");
+    QVERIFY(!find("memoryQuote"));
+    toggle->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_VERIFY(find("memoryQuote") && find("memoryReference"));
+    auto *quote = find("memoryQuote");
+    QCOMPARE(quote->property("text").toString(), "Keep <b>literal</b>.");
+    auto *link = find("memoryReference");
+    QVERIFY(!link->isEnabled());
+    QVERIFY(link->property("wrapLabel").toBool());
+    const auto bounds = [view](QQuickItem *item) {
+      return item->mapRectToItem(view, item->boundingRect());
+    };
+    QTRY_VERIFY(bounds(link).left() >= 0 &&
+                bounds(link).right() <= view->width());
+    QTRY_VERIFY(bounds(toggle).top() >= 0 &&
+                bounds(quote).bottom() <= view->height());
+    QTRY_VERIFY(bounds(link).bottom() <= view->height());
+    QVERIFY(waitForFrame(window));
+    const QImage frame = window.grabWindow();
+    const auto scale = window.devicePixelRatio();
+    for (const char *name : {"memoryEdit", "memoryForget"}) {
+      auto *action = find(name);
+      QVERIFY(action && bounds(action).left() >= 0 &&
+              bounds(action).right() <= view->width());
+      // An extra software layer can leave a working but empty button at
+      // 2x. Sample inside the face, away from the hover edge and focus ring.
+      const QRectF face = bounds(action).adjusted(4, 4, -4, -4);
+      const QRect box =
+          QRectF(face.topLeft() * scale, face.size() * scale).toAlignedRect();
+      QVERIFY(frame.rect().contains(box));
+      const int fill = qGray(frame.pixel(box.topLeft()));
+      int ink = 0;
+      for (int y = box.top(); y <= box.bottom(); ++y)
+        for (int x = box.left(); x <= box.right(); ++x)
+          if (qAbs(qGray(frame.pixel(x, y)) - fill) > 30)
+            ++ink;
+      QVERIFY2(ink > 5, name);
+    }
+    QVERIFY(toggle->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_VERIFY(!find("memoryQuote") && !find("memoryReference"));
+    QVERIFY(toggle->hasActiveFocus());
   }
 
   void formFocusChangesTheSurfaceNotTheEdges() {

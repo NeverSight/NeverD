@@ -16,12 +16,12 @@
 
 class QLabel;
 class QLineEdit;
-class QPlainTextEdit;
 class QPushButton;
 class QTreeWidget;
 
 namespace neverd::gui {
 class PluginServices;
+class RecordDetails;
 
 class PluginManagerDialog final : public WrappingDialog {
   Q_OBJECT
@@ -41,7 +41,7 @@ private:
   QTreeWidget *Plugins;
   QLabel *Empty;
   QString LastVisibleId;
-  QPlainTextEdit *Details;
+  RecordDetails *Details;
   QLabel *Status;
   QPushButton *Toggle, *Retry, *Uninstall, *Location;
 };

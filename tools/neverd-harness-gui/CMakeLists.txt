@@ -175,7 +175,8 @@ if(BUILD_TESTING)
     -o "${CMAKE_BINARY_DIR}/HarnessAppearance-qtest.txt,txt" -o "-,txt")
   set_tests_properties(NeverDHarness.Appearance PROPERTIES
     LABELS "NeverDHarness" ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-  add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests modelFormKeepsToolsVisible)
+  add_test(NAME NeverDHarness.ScaledForm COMMAND NeverDHarnessAppearanceTests
+    modelFormKeepsToolsVisible memorySourcesStayWithTheirEntry)
   set_tests_properties(NeverDHarness.ScaledForm PROPERTIES LABELS "NeverDHarness"
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;QT_SCALE_FACTOR=2")
   qt_add_executable(NeverDHarnessMarkdownTests tests/MarkdownTests.cpp ${harness_document_sources})

@@ -1678,7 +1678,10 @@ replacement and deletion with Cancel as the default.
   manufacture a default action. In Shortcuts, the command palette and Plugin
   manager, paint a single themed glyph above the empty message only when
   there is room. Shrink to one line: the glyph must disappear before the
-  text moves or clips. Clear the filter and verify the rows return.
+  text moves or clips. In a table or tree, drag the splitter all the
+  way with the horizontal scroll bar visible. Reserve a line between
+  the header and scroll bar even before a filter returns no results;
+  check taller fallback fonts. Clear the filter and verify the rows return.
   Give search fields a clear button, including
   comparison, version history and model search. Do not apply it to every
   form field. Clearing the model search must not start a scan.
@@ -2946,6 +2949,22 @@ the workbench.
   the focused field with its mapped window pixel after scrolling
   (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
   form releases its window and can reopen.
+- Treat a memory source as a disclosure, not a primary button. Keep
+  its chevron, label and keyboard focus together. Reserve the longer
+  translated label in both states. If the category would break into a
+  stack of letters, give it its own line above the tools. Measure a long
+  reference and shared project name inside the rail, not just the panel.
+  Check the toggle and first line of the quote after wrapping settles,
+  then fold with Space. Only the paper may ease in. Never fade the text,
+  delay a click, animate the layout or override reduced motion.
+  In a form, let `Icon` clip glyphs at the viewport edge. A second
+  software layer can leave a working button blank. Inspect actual ink
+  inside Edit and Forget at fractional scaling and 2x, not just hit areas.
+  Check two real, untitled manual entries as well as a named fixture.
+  Show the body first, not a repeated heading that says the same as the
+  manual-entry caption. Keep conflict and supersession labels visible.
+  Open Add and Edit, type immediately, then press Escape. The conversation
+  draft and the original note must survive.
 - In the evidence rail, let the form and article share a viewport.
   Show matching workbench choices when they arrive, without choosing
   one or stealing keyboard focus. Page through the same record with an
@@ -3810,6 +3829,19 @@ instead of locking the whole dialog with `setFixedSize`.
   source columns down to the last control: a six-line editor can still
   have a status line or spin box painted over it. Test their actual bounds
   after switching tabs, narrowing the splitter and enlarging the font.
+- Carry that row rhythm into comparison subwindows. Put the extra
+  width into the note or paired text, not the last short status. Check
+  both a heading drag and a resize. Use distinct tab symbols, not a
+  colored decoration on every cell. A selected record should copy as
+  one plain document. Keep the title, literal body and quieter metadata
+  separate during formatting: try %1, %2, blank lines and literal tags
+  in the body, select text and switch themes. Test both empty history and
+  a filter miss. Clear with the mouse and keyboard; keep other filters,
+  scope and any draft. A clear affordance is not a command to reset all.
+  Hover the same area that a click selects. For a whole row, cross
+  a column boundary without a flicker. Keep the selected fill and
+  high-contrast outline intact. When a new filter invalidates a detail
+  tab, return to the list and clear the old detail before results arrive.
 - In IR reference, use navigation ink on the categories. Give operations
   the code font, not a column of syntax color. Shrink the window with the
   selected entry at the bottom, then repeat after scrolling away from it.

@@ -13,6 +13,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -39,26 +40,6 @@ QLabel *label(QWidget *Parent, const QString &Text) {
   Out->setWordWrap(true);
   Out->setTextInteractionFlags(Qt::TextSelectableByMouse);
   return Out;
-}
-QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *View = new QTableView(Parent);
-  View->setObjectName(Name);
-  View->setModel(Model);
-  View->ensurePolished();
-  View->setSelectionBehavior(QAbstractItemView::SelectRows);
-  View->setSelectionMode(QAbstractItemView::SingleSelection);
-  View->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  View->setAlternatingRowColors(true);
-  View->setWordWrap(false);
-  View->verticalHeader()->hide();
-  View->horizontalHeader()->setStretchLastSection(true);
-  for (int I = 0; I < Model->columnCount(); ++I)
-    View->setColumnWidth(
-        I,
-        View->fontMetrics().horizontalAdvance(
-            Model->headerData(I, Qt::Horizontal, Qt::DisplayRole).toString()) +
-            28);
-  return View;
 }
 } // namespace
 
@@ -94,7 +75,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   LeftLayout->addWidget(Side);
   Functions =
       new ComparisonModel(Session, ComparisonModel::Kind::FlowFunctions, this);
-  FunctionTable = table(Left, Functions, "flowFunctions");
+  FunctionTable = ComparisonTable::byHeadings(Left, Functions, "flowFunctions");
   for (int Column : {2, 3, 4, 5})
     FunctionTable->hideColumn(Column);
   FunctionTable->horizontalHeader()->setSectionResizeMode(1,
@@ -114,7 +95,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   FunctionStatus->setMinimumHeight(Side->sizeHint().height());
   TopLayout->addWidget(FunctionStatus);
   Nodes = new ComparisonModel(Session, ComparisonModel::Kind::FlowNodes, this);
-  NodeTable = table(Top, Nodes, "flowNodes");
+  NodeTable = ComparisonTable::byHeadings(Top, Nodes, "flowNodes");
   NodeTable->setColumnWidth(2, 145);
   NodeTable->horizontalHeader()->setStretchLastSection(false);
   NodeTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
@@ -161,7 +142,7 @@ ComparisonFlowDialog::ComparisonFlowDialog(ComparisonSession &S,
   Slice = new ComparisonModel(Session, ComparisonModel::Kind::FlowSlice, this);
   Accesses =
       new ComparisonModel(Session, ComparisonModel::Kind::FlowAccesses, this);
-  SliceTable = table(Bottom, Slice, "flowSlice");
+  SliceTable = ComparisonTable::byHeadings(Bottom, Slice, "flowSlice");
   SliceTable->setColumnWidth(2, 145);
   SliceTable->horizontalHeader()->setStretchLastSection(false);
   SliceTable->horizontalHeader()->setSectionResizeMode(

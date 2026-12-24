@@ -8603,6 +8603,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Entrée secondaire</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>Aucune entrée pour cette sélection</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Appel sélectionné</translation>
     </message>
@@ -8752,6 +8756,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Fonction appelante</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Correction candidate</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Dossier</translation>
     </message>
@@ -8874,6 +8882,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Couverture native incomplète</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>Non concluant</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Entrées</translation>
     </message>
@@ -8888,6 +8900,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Fonction appelée interne ; examinez son corps</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>En cours d&apos;investigation</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8960,6 +8976,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Appariement</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Correctif partiel</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Correctif absent</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Correctif présent</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Principal</translation>
     </message>
@@ -9030,8 +9058,16 @@ Explications heuristiques, comportement non validé.
         <translation>Arguments récupérés indisponibles</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Changement pertinent</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Point de départ répété</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Correctif annulé</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9132,6 +9168,10 @@ Explications heuristiques, comportement non validé.
     <message>
         <source>Unpaired</source>
         <translation>Non apparié</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Changement sans rapport</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9460,8 +9500,16 @@ Couverture : %4% / %5% des instructions admissibles, y compris les appels direct
         <translation>Auteur</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Correction candidate</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Auteur (identité déclarée) : %1
+Évaluation : %2
+Paire : %3 ↔ %4
+Liaison de la paire : %5 · évaluation %6
+Référence : %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9472,28 +9520,8 @@ Couverture : %4% / %5% des instructions admissibles, y compris les appels direct
         <translation>Filtre de dossier</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Dossier : %1
-Auteur (identité déclarée) : %2
-Évaluation : %3
-Paire : %4 ↔ %5
-Liaison de la paire : %6 · évaluation %7
-Référence : %8
-
-%9
-
-Événement : %10
-Remplace : %11</translation>
+        <source>Case: %1</source>
+        <translation>Dossier : %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9504,16 +9532,14 @@ Remplace : %11</translation>
         <translation>Brouillon conservé pour %1 ↔ %2 sur ses entrées d&apos;origine. Choisissez « Nouveau brouillon » pour utiliser la paire sélectionnée.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Événement : %1
+Remplace : %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Identifiant exact du dossier (vide : tous les dossiers)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>Non concluant</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>En cours d&apos;investigation</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9536,16 +9562,12 @@ Remplace : %11</translation>
         <translation>Nouveau brouillon pour la paire sélectionnée</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Correctif partiel</translation>
+        <source>No assessments yet</source>
+        <translation>Aucune évaluation pour le moment</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Correctif absent</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Correctif présent</translation>
+        <source>No matching assessments</source>
+        <translation>Aucune évaluation correspondante</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9560,14 +9582,6 @@ Remplace : %11</translation>
         <translation>Actualiser l&apos;historique</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Changement pertinent</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Correctif annulé</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Enregistrer la comparaison…</translation>
     </message>
@@ -9578,10 +9592,6 @@ Remplace : %11</translation>
     <message>
         <source>Selected record</source>
         <translation>Enregistrement sélectionné</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Changement sans rapport</translation>
     </message>
     <message>
         <source>accepted</source>

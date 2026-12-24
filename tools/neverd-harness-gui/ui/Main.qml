@@ -1298,6 +1298,7 @@ ApplicationWindow {
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
+        onOpened: memoryText.forceActiveFocus()
         glyph: window.memoryRecordId ? "edit" : "plus"
         ink: Theme.workspaceInk(glyph)
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
@@ -1309,6 +1310,12 @@ ApplicationWindow {
                 Layout.preferredHeight: 220
                 TextArea {
                     id: memoryText
+                    objectName: "memoryEditor"
+                    Accessible.name: memoryDialog.title
+                    textFormat: TextEdit.PlainText
+                    padding: Theme.spaceSmall + Theme.spaceTiny
+                    selectionColor: Theme.passageSelection
+                    selectedTextColor: Theme.passageSelectionText
                     ContextMenu.menu: EditMenu { editor: memoryText }
                     color: Theme.text
                     placeholderTextColor: Theme.quiet
@@ -1323,7 +1330,10 @@ ApplicationWindow {
                 ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: memoryDialog.close() }
                 ActionButton {
                     compactFace: true
-                    text: qsTr("Save memory"); primary: true; enabled: memoryText.text.trim().length > 0
+                    objectName: "memorySave"
+                    text: qsTr("Save memory")
+                    primary: true
+                    enabled: !memoryText.inputMethodComposing && memoryText.text.trim().length > 0
                     onClicked: {
                         const ok = window.memoryRecordId ? backend.editMemory(window.memoryObject, window.memoryRecordId, memoryText.text) : backend.addMemory(window.memoryObject, memoryText.text)
                         if (ok) memoryDialog.close()

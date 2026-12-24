@@ -7435,6 +7435,16 @@ ctest --test-dir build -R '^(NeverDWorkerGraph|NeverDWorkerTransport|NeverDWorke
 
 The GUI fixture uses the actual worker and isolated settings. It exercises
 pair selection, paged evidence, undo/redo, cancellation and resizable views.
+In `NeverDGuiComparison`, `reviewWindowsKeepReturnToTheirListsAndFields`
+checks the review tabs, row presentation and where extra width goes.
+`analystHistoryKeepsDraftBindingAndSurvivesMappingChanges` checks a literal
+note with percent placeholders, the translated assessment, an empty search
+and clearing it while a draft and the latest-only filter are active. Also
+try the field's clear button and a live theme change with note text selected.
+The history test samples hover and selection across columns, including
+the high-contrast outline. `callImpactPathsKeepWitnessesAndUnknownScope`
+checks that a filter change clears the old detail before the next page.
+
 For visual review, run `neverd-gui-comparison-tests` with
 `QT_QPA_PLATFORM=offscreen`, `NEVERD_DIFF_SCREENSHOTS` naming a disposable output
 directory and `QT_SCALE_FACTOR=1` or `1.5`; inspect the resulting light/dark
@@ -7590,7 +7600,9 @@ including file, font, color, message, input and Quick Start windows with the
 retired native-caption preference enabled. It injects a conflicting desktop
 icon theme, palette and font, then checks the clear button, every palette role,
 menu ownership, button ordering and bundled glyph coverage across interface
-languages. `NEVERD_APPEARANCE_CAPTURES` saves actual dialog captures. Run it
+languages. `emptyTableKeepsALineBetweenHeaderAndScrollBar` checks that a
+short table leaves space for the empty result even with a horizontal
+scroll bar. `NEVERD_APPEARANCE_CAPTURES` saves actual dialog captures. Run it
 with a native window manager at 100% and 150% scaling as well as offscreen.
 Glyph failures include the language and text offset. The UI font also carries
 the bundled fallback families for CoreText shaping; unchanged script lists

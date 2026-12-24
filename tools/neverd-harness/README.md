@@ -897,6 +897,16 @@ can add the file without leaving the reference picker, then decide whether
 to attach the whole object or a function. Import alone does not send a
 message. Project memory is available without an object.
 
+In **Memory**, choose **Show source** or focus it and press **Space**.
+The quote opens below that entry. Press **Space** again to fold it without
+leaving the row. Long references wrap; in a narrow sidebar the controls
+can move below the category. The quote and task identifier are selectable.
+A reference from a different project remains read-only here.
+Untitled manual notes start with your text. The caption below identifies
+them as manual entries. Adding or editing a memory puts the cursor in
+the note. **Esc** closes the editor without saving or changing the
+conversation draft.
+
 In the **Evidence** sidebar, the controls and saved text scroll together.
 If several workbench projects match, the choices scroll into view. You
 still choose the destination. Moving to another page of the same record
@@ -4969,6 +4979,11 @@ protocol. `NeverDHarness.client_registration` checks all 13 profiles, client
 filtering, pending connections, missing modules and malformed replies with
 isolated homes and fixture executables. `NeverDHarness.Appearance` clicks
 through registration and connection tests for Codex, Claude, OpenCode and OMP.
+Its `memorySourcesStayWithTheirEntry` and `memoryEditorStartsInTheNote`
+cases check keyboard disclosure, narrow references from another project,
+initial editor focus, composition without premature submission, literal note
+text and keeping the chat draft on Escape. `NeverDHarness.ScaledForm` also
+checks that the edit and forget icons are painted at 2×, not just clickable.
 The client suite also reopens interrupted batch receipts and checks selective
 undo. `NeverDHarness.Backups` uses temporary profiles with a test-only
 in-memory keyring (Windows uses DPAPI) to exercise migration, tamper

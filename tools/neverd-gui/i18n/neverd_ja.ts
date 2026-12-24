@@ -8566,6 +8566,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>副入力</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>選択した項目に該当するデータはありません</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>選択した呼び出し</translation>
     </message>
@@ -8715,6 +8719,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>呼び出し元</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>修正候補</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>案件</translation>
     </message>
@@ -8837,6 +8845,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>不完全なネイティブカバレッジ</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>結論なし</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>入力</translation>
     </message>
@@ -8851,6 +8863,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>内部の呼び出し先です。本体を確認してください</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>調査中</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8923,6 +8939,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>ペア設定</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>部分的なパッチ</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>パッチなし</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>パッチあり</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>主入力</translation>
     </message>
@@ -8993,8 +9021,16 @@ Heuristic explanations, not validated behavior.
         <translation>復元された引数は利用できません</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>関連する変更</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>繰り返しシード</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>取り消されたパッチ</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9095,6 +9131,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>ペア未設定</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>関連のない変更</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9423,8 +9463,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>作成者</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>修正候補</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>作成者（自己申告）: %1
+評価: %2
+ペア: %3 ↔ %4
+ペアの紐付け: %5 · %6 評価
+参照: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9435,28 +9483,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>案件フィルター</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>案件: %1
-作成者（自己申告）: %2
-評価: %3
-ペア: %4 ↔ %5
-ペアの紐付け: %6 · %7 評価
-参照: %8
-
-%9
-
-イベント: %10
-置き換え対象: %11</translation>
+        <source>Case: %1</source>
+        <translation>案件: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9467,16 +9495,14 @@ Supersedes: %11</source>
         <translation>元の入力に対する %1 ↔ %2 の下書きを保持しています。選択したペアを使用するには「新しい下書き」を選択してください。</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>イベント: %1
+置き換え対象: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>正確な案件識別子（空欄: すべての案件）</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>結論なし</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>調査中</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9499,16 +9525,12 @@ Supersedes: %11</source>
         <translation>選択したペアの新しい下書き</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>部分的なパッチ</translation>
+        <source>No assessments yet</source>
+        <translation>まだ評価がありません</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>パッチなし</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>パッチあり</translation>
+        <source>No matching assessments</source>
+        <translation>一致する評価がありません</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9523,14 +9545,6 @@ Supersedes: %11</source>
         <translation>履歴を更新</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>関連する変更</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>取り消されたパッチ</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>比較を保存…</translation>
     </message>
@@ -9541,10 +9555,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>選択した記録</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>関連のない変更</translation>
     </message>
     <message>
         <source>accepted</source>

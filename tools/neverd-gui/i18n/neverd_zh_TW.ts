@@ -8566,6 +8566,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>次輸入</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>目前選取範圍內沒有項目</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>選定呼叫</translation>
     </message>
@@ -8715,6 +8719,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>呼叫方</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>候選修復</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>案例</translation>
     </message>
@@ -8837,6 +8845,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>原生指令覆蓋不完整</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>無結論</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>輸入</translation>
     </message>
@@ -8851,6 +8863,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>內部被呼叫函式；請審查其函式體</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>調查中</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8923,6 +8939,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>配對</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>部分修補程式</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>修補程式不存在</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>修補程式存在</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>主要檔案</translation>
     </message>
@@ -8993,8 +9021,16 @@ Heuristic explanations, not validated behavior.
         <translation>恢復的引數不可用</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>相關更改</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>重複種子</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>已回退修補程式</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9095,6 +9131,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>未配對</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>無關更改</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9423,8 +9463,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>作者</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>候選修復</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>作者（自行填寫）：%1
+評估：%2
+配對：%3 ↔ %4
+配對繫結：%5 · %6評估
+參考：%7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9435,28 +9483,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>案例篩選</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>案例：%1
-作者（自行填寫）：%2
-評估：%3
-配對：%4 ↔ %5
-配對繫結：%6 · %7 評估
-參考：%8
-
-%9
-
-事件：%10
-取代：%11</translation>
+        <source>Case: %1</source>
+        <translation>案例：%1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9467,16 +9495,14 @@ Supersedes: %11</source>
         <translation>已為原始輸入上的 %1 ↔ %2 保留草稿。選擇「新建草稿」以使用選定配對。</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>事件：%1
+取代：%2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>精確案例標識（留空：全部案例）</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>無結論</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>調查中</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9499,16 +9525,12 @@ Supersedes: %11</source>
         <translation>為選定配對新建草稿</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>部分修補程式</translation>
+        <source>No assessments yet</source>
+        <translation>尚無評估記錄</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>修補程式不存在</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>修補程式存在</translation>
+        <source>No matching assessments</source>
+        <translation>沒有相符的評估</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9523,14 +9545,6 @@ Supersedes: %11</source>
         <translation>重新整理歷史</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>相關更改</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>已回退修補程式</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>儲存比較…</translation>
     </message>
@@ -9541,10 +9555,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>選定記錄</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>無關更改</translation>
     </message>
     <message>
         <source>accepted</source>

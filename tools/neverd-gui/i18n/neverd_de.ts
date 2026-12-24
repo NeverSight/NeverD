@@ -8603,6 +8603,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Sekundäre Eingabe</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>Keine Einträge für diese Auswahl</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Ausgewählter Aufruf</translation>
     </message>
@@ -8752,6 +8756,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Aufrufer</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Mögliche Korrektur</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Fall</translation>
     </message>
@@ -8874,6 +8882,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Unvollständige native Abdeckung</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>Ohne eindeutiges Ergebnis</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Eingaben</translation>
     </message>
@@ -8888,6 +8900,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Interne aufgerufene Funktion; prüfen Sie ihren Rumpf</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>In Untersuchung</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8960,6 +8976,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Paarung</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Teilweiser Patch</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Patch fehlt</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Patch vorhanden</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Primär</translation>
     </message>
@@ -9030,8 +9058,16 @@ Heuristische Erklärungen, kein validiertes Verhalten.
         <translation>Rekonstruierte Argumente nicht verfügbar</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Relevante Änderung</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Wiederholter Ausgangspunkt</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Zurückgenommener Patch</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9132,6 +9168,10 @@ Heuristische Erklärungen, kein validiertes Verhalten.
     <message>
         <source>Unpaired</source>
         <translation>Nicht gepaart</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Unabhängige Änderung</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9460,8 +9500,16 @@ Abdeckung: %4% / %5% der zulässigen Anweisungen einschließlich zugeordneter di
         <translation>Autor</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Mögliche Korrektur</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Autor (Selbstauskunft): %1
+Bewertung: %2
+Paar: %3 ↔ %4
+Paarbindung: %5 · Bewertung %6
+Referenz: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9472,28 +9520,8 @@ Abdeckung: %4% / %5% der zulässigen Anweisungen einschließlich zugeordneter di
         <translation>Fallfilter</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Fall: %1
-Autor (Selbstauskunft): %2
-Bewertung: %3
-Paar: %4 ↔ %5
-Paarbindung: %6 · Bewertung %7
-Referenz: %8
-
-%9
-
-Ereignis: %10
-Ersetzt: %11</translation>
+        <source>Case: %1</source>
+        <translation>Fall: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9504,16 +9532,14 @@ Ersetzt: %11</translation>
         <translation>Entwurf für %1 ↔ %2 mit den ursprünglichen Eingaben beibehalten. Wählen Sie „Neuer Entwurf“, um das ausgewählte Paar zu verwenden.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Ereignis: %1
+Ersetzt: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Exakte Fallkennung (leer: alle Fälle)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>Ohne eindeutiges Ergebnis</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>In Untersuchung</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9536,16 +9562,12 @@ Ersetzt: %11</translation>
         <translation>Neuer Entwurf für ausgewähltes Paar</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Teilweiser Patch</translation>
+        <source>No assessments yet</source>
+        <translation>Noch keine Bewertungen</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Patch fehlt</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Patch vorhanden</translation>
+        <source>No matching assessments</source>
+        <translation>Keine passenden Bewertungen</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9560,14 +9582,6 @@ Ersetzt: %11</translation>
         <translation>Verlauf aktualisieren</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Relevante Änderung</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Zurückgenommener Patch</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Vergleich speichern…</translation>
     </message>
@@ -9578,10 +9592,6 @@ Ersetzt: %11</translation>
     <message>
         <source>Selected record</source>
         <translation>Ausgewählter Eintrag</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Unabhängige Änderung</translation>
     </message>
     <message>
         <source>accepted</source>

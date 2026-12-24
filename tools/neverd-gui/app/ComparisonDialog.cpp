@@ -21,6 +21,7 @@
 #include "ComparisonRegionsDialog.h"
 #include "ComparisonReviewDialog.h"
 #include "ComparisonSourceView.h"
+#include "ComparisonTable.h"
 #include "ComparisonValidationDialog.h"
 #include "DialogReturnKey.h"
 #include "FilePathEdit.h"
@@ -184,38 +185,6 @@ QWidget *group(QWidget *Parent, std::initializer_list<QPushButton *> Commands) {
     Row->addWidget(Command);
   return Together;
 }
-// Stretching the last section gives all the space to a state or address.
-// Instead expand the name or share the space between the two instructions.
-// Keep the sections interactive: once a reader sets a text width, leave it.
-class ComparisonTable final : public QTableView {
-public:
-  ComparisonTable(QWidget *Parent, ComparisonModel *Model, const char *Name,
-                  std::initializer_list<int> Text)
-      : QTableView(Parent), Columns(Text) {
-    setObjectName(Name);
-    setModel(Model);
-    setSelectionBehavior(QAbstractItemView::SelectRows);
-    setSelectionMode(QAbstractItemView::SingleSelection);
-    setEditTriggers(QAbstractItemView::NoEditTriggers);
-    setAlternatingRowColors(true);
-    setWordWrap(false);
-    setShowGrid(false);
-    verticalHeader()->hide();
-    verticalHeader()->setDefaultSectionSize(fontMetrics().height() + 8);
-  }
-
-  void fitText() { Columns.fit(*horizontalHeader(), viewport()->width()); }
-
-protected:
-  void resizeEvent(QResizeEvent *Event) override {
-    QTableView::resizeEvent(Event);
-    fitText();
-  }
-
-private:
-  TableTextWidths Columns;
-};
-
 QString changeList(const QJsonArray &Rows) {
   QStringList Text;
   for (const auto &V : Rows)

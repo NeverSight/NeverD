@@ -8603,6 +8603,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Entrada secundaria</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>No hay entradas para esta selección</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Llamada seleccionada</translation>
     </message>
@@ -8752,6 +8756,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Llamador</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Corrección candidata</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Caso</translation>
     </message>
@@ -8874,6 +8882,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Cobertura nativa incompleta</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>No concluyente</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Entradas</translation>
     </message>
@@ -8888,6 +8900,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Función interna llamada; revise su cuerpo</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>En investigación</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8960,6 +8976,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Emparejamiento</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Parche parcial</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Parche ausente</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Parche presente</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Principal</translation>
     </message>
@@ -9030,8 +9058,16 @@ Explicaciones heurísticas; comportamiento no validado.
         <translation>Argumentos recuperados no disponibles</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Cambio pertinente</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Semilla repetida</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Parche revertido</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9132,6 +9168,10 @@ Explicaciones heurísticas; comportamiento no validado.
     <message>
         <source>Unpaired</source>
         <translation>Sin pareja</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Cambio no relacionado</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9460,8 +9500,16 @@ Cobertura: %4% / %5% de las instrucciones admitidas, incluidas las llamadas dire
         <translation>Autor</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Corrección candidata</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Autor (autodeclarado): %1
+Evaluación: %2
+Pareja: %3 ↔ %4
+Vinculación de pareja: %5 · evaluación %6
+Referencia: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9472,28 +9520,8 @@ Cobertura: %4% / %5% de las instrucciones admitidas, incluidas las llamadas dire
         <translation>Filtro de casos</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Caso: %1
-Autor (autodeclarado): %2
-Evaluación: %3
-Pareja: %4 ↔ %5
-Vinculación de pareja: %6 · evaluación %7
-Referencia: %8
-
-%9
-
-Evento: %10
-Sustituye a: %11</translation>
+        <source>Case: %1</source>
+        <translation>Caso: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9504,16 +9532,14 @@ Sustituye a: %11</translation>
         <translation>Se conserva el borrador de %1 ↔ %2 con sus entradas originales. Elija Nuevo borrador para usar la pareja seleccionada.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Evento: %1
+Sustituye a: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Identificador exacto del caso (vacío: todos los casos)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>No concluyente</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>En investigación</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9536,16 +9562,12 @@ Sustituye a: %11</translation>
         <translation>Nuevo borrador para la pareja seleccionada</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Parche parcial</translation>
+        <source>No assessments yet</source>
+        <translation>Aún no hay evaluaciones</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Parche ausente</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Parche presente</translation>
+        <source>No matching assessments</source>
+        <translation>No hay evaluaciones que coincidan</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9560,14 +9582,6 @@ Sustituye a: %11</translation>
         <translation>Actualizar historial</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Cambio pertinente</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Parche revertido</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Guardar comparación…</translation>
     </message>
@@ -9578,10 +9592,6 @@ Sustituye a: %11</translation>
     <message>
         <source>Selected record</source>
         <translation>Registro seleccionado</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Cambio no relacionado</translation>
     </message>
     <message>
         <source>accepted</source>

@@ -8603,6 +8603,10 @@ Indexed %7 / %8 functions; %9; %10.</translation>
         <translation>Secondary input</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>No entries for this selection</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Selected call</translation>
     </message>
@@ -8752,6 +8756,10 @@ Indexed %7 / %8 functions; %9; %10.</translation>
         <translation>Caller</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Candidate fix</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Case</translation>
     </message>
@@ -8874,6 +8882,10 @@ Indexed %7 / %8 functions; %9; %10.</translation>
         <translation>Incomplete native coverage</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>Inconclusive</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Inputs</translation>
     </message>
@@ -8888,6 +8900,10 @@ Indexed %7 / %8 functions; %9; %10.</translation>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Internal callee; review its body</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>Investigating</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8960,6 +8976,18 @@ Indexed %7 / %8 functions; %9; %10.</translation>
         <translation>Pairing</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Partial patch</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Patch absent</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Patch present</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Primary</translation>
     </message>
@@ -9030,8 +9058,16 @@ Heuristic explanations, not validated behavior.
         <translation>Recovered arguments unavailable</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Relevant change</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Repeated seed</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Reverted patch</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9132,6 +9168,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>Unpaired</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Unrelated change</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9460,8 +9500,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>Author</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Candidate fix</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9472,28 +9520,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>Case filter</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</translation>
+        <source>Case: %1</source>
+        <translation>Case: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9504,16 +9532,14 @@ Supersedes: %11</translation>
         <translation>Draft retained for %1 ↔ %2 on its original inputs. Choose New draft to use the selected pair.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Event: %1
+Supersedes: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Exact case identifier (empty: all cases)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>Inconclusive</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>Investigating</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9536,16 +9562,12 @@ Supersedes: %11</translation>
         <translation>New draft for selected pair</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Partial patch</translation>
+        <source>No assessments yet</source>
+        <translation>No assessments yet</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Patch absent</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Patch present</translation>
+        <source>No matching assessments</source>
+        <translation>No matching assessments</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9560,14 +9582,6 @@ Supersedes: %11</translation>
         <translation>Refresh history</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Relevant change</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Reverted patch</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Save comparison…</translation>
     </message>
@@ -9578,10 +9592,6 @@ Supersedes: %11</translation>
     <message>
         <source>Selected record</source>
         <translation>Selected record</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Unrelated change</translation>
     </message>
     <message>
         <source>accepted</source>

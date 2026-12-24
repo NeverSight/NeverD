@@ -2331,6 +2331,21 @@ private slots:
     QCOMPARE(capture(mark, 54), capture({}, 54));
   }
 
+  void emptyTableKeepsALineBetweenHeaderAndScrollBar() {
+    QStandardItemModel model(0, 2);
+    QTableView table;
+    table.setModel(&model);
+    table.verticalHeader()->hide();
+    table.setColumnWidth(0, 440);
+    auto *empty = emptyStateLabel(table, QStringLiteral("No results"));
+    empty->show();
+    table.resize(320, table.minimumSizeHint().height());
+    table.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&table));
+    QVERIFY(table.horizontalScrollBar()->isVisible());
+    QVERIFY(empty->height() >= empty->heightForWidth(empty->width()));
+  }
+
   void fileDialogDistinguishesProjectsAndInputs() {
     QTemporaryDir root;
     QVERIFY(root.isValid());

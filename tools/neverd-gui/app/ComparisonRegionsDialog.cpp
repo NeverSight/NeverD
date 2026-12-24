@@ -13,6 +13,7 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
@@ -20,7 +21,6 @@
 #include <QAction>
 #include <QComboBox>
 #include <QHBoxLayout>
-#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QMenu>
@@ -34,28 +34,7 @@
 namespace neverd::gui {
 namespace {
 QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *View = new QTableView(Parent);
-  View->setObjectName(Name);
-  View->setModel(Model);
-  View->ensurePolished();
-  View->setSelectionBehavior(QAbstractItemView::SelectRows);
-  View->setSelectionMode(QAbstractItemView::SingleSelection);
-  View->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  View->setAlternatingRowColors(true);
-  View->setWordWrap(false);
-  View->setShowGrid(false);
-  View->verticalHeader()->hide();
-  View->verticalHeader()->setDefaultSectionSize(View->fontMetrics().height() +
-                                                8);
-  View->horizontalHeader()->setStretchLastSection(true);
-  View->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft |
-                                                Qt::AlignVCenter);
-  for (int Column = 0; Column < Model->columnCount(); ++Column)
-    View->setColumnWidth(
-        Column, View->horizontalHeader()->fontMetrics().horizontalAdvance(
-                    Model->headerData(Column, Qt::Horizontal, Qt::DisplayRole)
-                        .toString()) +
-                    24);
+  auto *View = ComparisonTable::byHeadings(Parent, Model, Name);
   QObject::connect(Model, &ComparisonModel::pageReady, View, [View, Model] {
     if (!View->currentIndex().isValid() && Model->rowCount())
       View->setCurrentIndex(Model->index(0, 0));

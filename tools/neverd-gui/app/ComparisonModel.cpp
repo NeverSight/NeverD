@@ -48,6 +48,26 @@ QString names(const QJsonArray &Functions) {
 ComparisonModel::ComparisonModel(ComparisonSession &S, Kind K, QObject *Parent)
     : QAbstractTableModel(Parent), Session(S), Type(K),
       Pages(::neverd::limits::gui::kComparisonCachedPages) {}
+std::span<const ComparisonModel::AssessmentChoice>
+ComparisonModel::assessments() {
+  static constexpr AssessmentChoice Assessments[] = {
+      {QT_TR_NOOP("Investigating"), "investigating"},
+      {QT_TR_NOOP("Relevant change"), "relevant_change"},
+      {QT_TR_NOOP("Unrelated change"), "unrelated_change"},
+      {QT_TR_NOOP("Candidate fix"), "candidate_fix"},
+      {QT_TR_NOOP("Patch present"), "patch_present"},
+      {QT_TR_NOOP("Patch absent"), "patch_absent"},
+      {QT_TR_NOOP("Partial patch"), "partial_patch"},
+      {QT_TR_NOOP("Reverted patch"), "reverted_patch"},
+      {QT_TR_NOOP("Inconclusive"), "inconclusive"}};
+  return Assessments;
+}
+QString ComparisonModel::assessmentText(const QString &Value) {
+  for (const auto &[Title, Id] : assessments())
+    if (Value == QLatin1String(Id))
+      return tr(Title);
+  return Value;
+}
 QString ComparisonModel::changeStateText(const QString &State) {
   if (State == "unmeasured")
     return tr("Unmeasured");
@@ -403,7 +423,7 @@ QVariant ComparisonModel::data(const QModelIndex &Index, int Role) const {
     case 1:
       return R["case"].toString();
     case 2:
-      return R["assessment"].toString().replace('_', ' ');
+      return assessmentText(R["assessment"].toString());
     case 3:
       return R["author"].toString();
     case 4:

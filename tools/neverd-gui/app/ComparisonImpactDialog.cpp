@@ -13,15 +13,17 @@
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
 #include "ComparisonSession.h"
+#include "ComparisonTable.h"
 #include "DialogReturnKey.h"
+#include "EmptyState.h"
 #include "Icons.h"
 #include "WorkbenchStyle.h"
 
 #include "neverd/diff/Limits.h"
 
+#include <QAbstractItemModel>
 #include <QComboBox>
 #include <QGridLayout>
-#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QJsonArray>
 #include <QLabel>
@@ -42,26 +44,6 @@ QLabel *label(QWidget *Parent, const QString &Text) {
   Out->setWordWrap(true);
   Out->setTextInteractionFlags(Qt::TextSelectableByMouse);
   return Out;
-}
-QTableView *table(QWidget *Parent, ComparisonModel *Model, const char *Name) {
-  auto *View = new QTableView(Parent);
-  View->setObjectName(Name);
-  View->setModel(Model);
-  View->ensurePolished();
-  View->setSelectionBehavior(QAbstractItemView::SelectRows);
-  View->setSelectionMode(QAbstractItemView::SingleSelection);
-  View->setEditTriggers(QAbstractItemView::NoEditTriggers);
-  View->setAlternatingRowColors(true);
-  View->setWordWrap(false);
-  View->verticalHeader()->hide();
-  View->horizontalHeader()->setStretchLastSection(true);
-  for (int I = 0; I < Model->columnCount(); ++I)
-    View->setColumnWidth(
-        I,
-        View->fontMetrics().horizontalAdvance(
-            Model->headerData(I, Qt::Horizontal, Qt::DisplayRole).toString()) +
-            28);
-  return View;
 }
 } // namespace
 
@@ -135,7 +117,8 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
   TopLayout->addWidget(FunctionKind);
   Functions = new ComparisonModel(Session,
                                   ComparisonModel::Kind::ImpactFunctions, this);
-  FunctionTable = table(Top, Functions, "impactFunctions");
+  FunctionTable =
+      ComparisonTable::byHeadings(Top, Functions, "impactFunctions");
   FunctionTable->setColumnWidth(1, 200);
   TopLayout->addWidget(FunctionTable, 1);
   Inspect = new QPushButton(tr("Inspect original function"), Top);
@@ -162,25 +145,46 @@ ComparisonImpactDialog::ComparisonImpactDialog(ComparisonSession &S,
       new ComparisonModel(Session, ComparisonModel::Kind::ImpactSites, this);
   SiteTabs = new QTabWidget(Bottom);
   SiteTabs->setObjectName("impactSiteTabs");
-  SiteTable = table(SiteTabs, Sites, "impactSites");
+  SiteTable = ComparisonTable::byHeadings(SiteTabs, Sites, "impactSites");
   SiteTable->setColumnWidth(0, 160);
   SiteTable->setColumnWidth(2, 160);
   SiteTable->setColumnWidth(3, 180);
   SiteTable->setColumnWidth(5, SiteTable->fontMetrics().horizontalAdvance(
                                    tr("Unknown indirect call")) +
                                    28);
-  SiteTabs->addTab(SiteTable, tr("Call sites"));
+  SiteTabs->addTab(SiteTable, icon("xrefs"), tr("Call sites"));
   SiteDetails = new QPlainTextEdit(SiteTabs);
   SiteDetails->setObjectName("impactSiteDetails");
   SiteDetails->setReadOnly(true);
-  SiteTabs->addTab(SiteDetails, tr("Selected call"));
+  SiteTabs->addTab(SiteDetails, icon("text_view"), tr("Selected call"));
   BottomLayout->addWidget(SiteTabs, 1);
-  Root->addWidget(label(
+
+  // A reset means "waiting", not "no results". Only a returned page
+  // can describe an empty list. Never keep a detail from the old filter.
+  const auto Hint = [](QTableView *View, ComparisonModel *Model,
+                       const char *Name) {
+    auto *Empty = emptyStateLabel(*View, tr("No entries for this selection"));
+    Empty->setObjectName(Name);
+    connect(Model, &QAbstractItemModel::modelReset, Empty, &QLabel::hide);
+    connect(Model, &ComparisonModel::pageReady, Empty,
+            [Empty, Model] { Empty->setVisible(!Model->rowCount()); });
+  };
+  Hint(FunctionTable, Functions, "impactFunctionEmpty");
+  Hint(SiteTable, Sites, "impactSiteEmpty");
+  connect(Functions, &QAbstractItemModel::modelReset, SiteStatus,
+          &QLabel::clear);
+  connect(Sites, &QAbstractItemModel::modelReset, this, [this] {
+    SiteDetails->clear();
+    SiteTabs->setTabEnabled(1, false);
+  });
+  auto *Scope = label(
       this,
       tr("Observed call paths provide possible impact context. "
          "Path feasibility, parameter and return binding, memory aliases and "
          "external callers "
-         "are not modeled. Semantic validation has not been performed.")));
+         "are not modeled. Semantic validation has not been performed."));
+  Scope->setProperty("statusLine", true);
+  Root->addWidget(Scope);
   connect(Trace, &QPushButton::clicked, this, [this] { trace(); });
   connect(Seed, &QLineEdit::returnPressed, this, [this] {
     if (Trace->isEnabled())
@@ -284,8 +288,6 @@ void ComparisonImpactDialog::clear() {
   Sites->clear();
   Summary->setText(
       tr("Choose a starting function, then trace its callers or callees."));
-  SiteStatus->clear();
-  SiteDetails->clear();
   controls();
 }
 void ComparisonImpactDialog::controls() {
@@ -326,8 +328,6 @@ void ComparisonImpactDialog::showFunctions() {
 }
 void ComparisonImpactDialog::showSites() {
   Sites->clear();
-  SiteDetails->clear();
-  SiteTabs->setCurrentIndex(0);
   if (Query.isEmpty())
     return;
   auto Page = Query;
@@ -363,6 +363,7 @@ void ComparisonImpactDialog::showSites() {
 }
 void ComparisonImpactDialog::showSite() {
   const auto Row = Sites->row(SiteTable->currentIndex().row());
+  SiteTabs->setTabEnabled(1, !Row.isEmpty());
   if (Row.isEmpty()) {
     SiteDetails->clear();
     return;
