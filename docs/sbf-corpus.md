@@ -1,5 +1,9 @@
 # Pinned Solana SBF corpus qualification
 
+For the separate offline evidence ledger, see the
+[7,538-site CALLX snapshot](sbf-callx-snapshot.md). It includes conditional
+proofs and does not replace the worker measurements below.
+
 `scripts/prepare_sbf_corpus.py` authenticates the 72 program artifacts in
 `unittests/sbf/corpus/solana-dex-2026-10-24.json`. The manifest pins the collector
 commit, snapshot release, asset identities, stored and padded SHA-256 values,
