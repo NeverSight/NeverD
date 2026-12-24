@@ -193,17 +193,34 @@ class SbfCorpusTests(unittest.TestCase):
                    side_effect=lambda *args: {"process_state": "timeout", "stages": {}}) as run:
             result = qualify(self.row, self.manifest, Path("worker"), cache,
                              self.root / "results",
-                             ["callx-contexts", "callx-entry-closure", "callx-relocated-closure"],
+                             ["callx-contexts", "callx-entry-closure", "callx-relocated-closure",
+                              "callx-qualification"],
                              60, 8 * 1024 ** 3, assume_valid_contiguous_input=True,
                              assume_zero_heap_word=True, assume_never_returning_syscalls=True)
-        context, entry, relocated = [c.args[0] for c in run.call_args_list]
+        context, entry, relocated, native = [c.args[0] for c in run.call_args_list]
         for flag in ("--assume-valid-contiguous-input", "--assume-zero-heap-word"):
             self.assertIn(flag, context)
             self.assertNotIn(flag, entry)
         self.assertIn("--assume-never-returning-syscalls", entry)
         self.assertFalse([flag for flag in relocated if flag.startswith("--assume-")])
         self.assertTrue(relocated[-1].endswith("callx-relocated-closure.json"))
+        self.assertFalse([s for s in native if s.startswith(("--assume-", "--path-", "--trace-"))])
+        self.assertTrue(native[-1].endswith("callx-qualification.json"))
         self.assertEqual(result["requests"]["callx-entry-closure"]["process_state"], "timeout")
+
+    def test_native_qualification_sums_only_complete_worker_counts(self):
+        kind = "callx-qualification"
+        def request(state, count):
+            stage = {"state": "passed", "details": {
+                "site_count": count, "conditional_targets": count - 2,
+                "conditional_exclusions": 1, "unresolved": 1}}
+            return {"integrity": "passed", "requests": {
+                kind: {"process_state": state, "stages": {kind: stage}}}}
+        report = summarize([request("passed", 4), request("timeout", 6), request("passed", 5)])
+        self.assertNotIn("callx_site_coverage", report)
+        self.assertEqual(report["callx_qualification"], {
+            "measured_queries": 2, "site_count": 9, "conditional_targets": 5,
+            "conditional_exclusions": 2, "unresolved": 2})
 
     def test_wrong_hash_never_starts_worker(self):
         cache = self.root / "cache"

@@ -1,0 +1,783 @@
+//===- SBFCallXQualificationTests.cpp - Conditional dispatch ------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+
+#include "SBFSolanaTestsDetail.h"
+#include "gtest/gtest.h"
+
+#include "neverd/sbf/analysis/SBFCallXQualification.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/Support/Endian.h"
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+namespace neverd::sbf {
+namespace {
+
+using test::encode;
+using Text = std::vector<test::EncodedInstruction>;
+
+static void check(const Text &Code, size_t Site, CallXProofKind Expected,
+                  const CallXQualificationOptions &Options = {},
+                  llvm::ArrayRef<uint8_t> Data = {},
+                  std::optional<size_t> Target = std::nullopt) {
+  auto Image = test::makeImage(Code, Data);
+  if (!Data.empty()) {
+    Image.Sections[1].VA = 0x19280;
+    Image.SBF->RodataVM = {0x19280, Data.size()};
+  }
+  AnalyzeOptions Opts;
+  Opts.StopAfter = AnalysisStage::MedIR;
+  auto P = analyze(Image, Opts);
+  ASSERT_TRUE(bool(P)) << llvm::toString(P.takeError());
+  auto Q = qualifyCallX(*P, Options);
+  ASSERT_TRUE(bool(Q)) << llvm::toString(Q.takeError());
+  auto It =
+      llvm::find_if(Q->Sites, [=](const auto &R) { return R.Slot == Site; });
+  ASSERT_NE(It, Q->Sites.end());
+  EXPECT_EQ(It->Kind, Expected);
+  EXPECT_EQ(It->TargetSlot, Target);
+}
+
+TEST(SBFCallXQualification, ReserveRequiresEveryGuardAndCaller) {
+  Text Code{encode(Opcode::LD_DW_REG, 4, 1, 16), // growth
+            encode(Opcode::JGE64_REG, 4, 2, 1),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 6, 1, 24), // items
+            encode(Opcode::MOV64_REG, 7, 6),
+            encode(Opcode::ADD64_REG, 7, 2),
+            encode(Opcode::JLT64_REG, 7, 6, 8), // carry
+            encode(Opcode::LD_DW_REG, 2, 1, 8), // bucket mask
+            encode(Opcode::JLT64_IMM, 2, 0, 3, 8),
+            encode(Opcode::ADD64_IMM, 2, 0, 0, 1),
+            encode(Opcode::RSH64_IMM, 2, 0, 0, 3),
+            encode(Opcode::MUL64_IMM, 2, 0, 0, 7),
+            encode(Opcode::RSH64_IMM, 2, 0, 0, 1),
+            encode(Opcode::JGT64_REG, 7, 2, 1),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::ST_DW_REG, 10, 3, -16),
+            encode(Opcode::LD_DW_REG, 4, 10, -16),
+            encode(Opcode::CALL_REG, 4),
+            encode(Opcode::EXIT)};
+  check(Code, 19, CallXProofKind::ReserveGuard);
+  CallXQualificationOptions Options;
+  Options.ValidTableHeaders = false;
+  check(Code, 19, CallXProofKind::Unresolved, Options);
+  Options.ValidTableHeaders = true;
+  Options.PrivateFrames = false;
+  check(Code, 19, CallXProofKind::Unresolved, Options);
+  auto Partial = Code;
+  Partial[0] = encode(Opcode::LD_B_REG, 4, 1, 16);
+  check(Partial, 19, CallXProofKind::Unresolved);
+  for (size_t Slot : {0u, 1u, 4u, 7u, 9u, 12u, 14u}) {
+    SCOPED_TRACE(Slot);
+    auto Broken = Code;
+    Broken[Slot] = encode(Opcode::MOV64_IMM, 5);
+    check(Broken, 19, CallXProofKind::Unresolved);
+  }
+  Code[3] = encode(Opcode::CALL_IMM, 0, 1, 0, 13);
+  check(Code, 19, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, BorrowNeedsAdapterAndEveryRelease) {
+  std::array<uint8_t, 48> Data{};
+  const auto Address = [](size_t S) {
+    return kBytecodeStart + S * kInstructionSize;
+  };
+  llvm::support::endian::write64le(Data.data(), Address(19));
+  llvm::support::endian::write64le(Data.data() + 8, 8);
+  llvm::support::endian::write64le(Data.data() + 16, 8);
+  llvm::support::endian::write64le(Data.data() + 24, Address(21));
+  Text Code = test::loadImm64(4, 0x19280);
+  llvm::append_range(Code, Text{encode(Opcode::CALL_IMM, 0, 1, 0, 0),
+                                encode(Opcode::ST_DW_REG, 10, 4, -40),
+                                encode(Opcode::ST_DW_REG, 10, 3, -48),
+                                encode(Opcode::MOV64_REG, 1, 10),
+                                encode(Opcode::ADD64_IMM, 1, 0, 0, -48),
+                                encode(Opcode::ST_DW_REG, 10, 1, -16)});
+  llvm::append_range(Code, test::loadImm64(1, Address(13)));
+  llvm::append_range(
+      Code, Text{encode(Opcode::ST_DW_REG, 10, 1, -8),
+                 encode(Opcode::CALL_IMM, 0, 1, 0, 10), // diverging formatter
+                 encode(Opcode::EXIT), encode(Opcode::LD_DW_REG, 3, 1),
+                 encode(Opcode::LD_DW_REG, 1, 1, 8),
+                 encode(Opcode::LD_DW_REG, 4, 1, 24),
+                 encode(Opcode::MOV64_REG, 1, 3), encode(Opcode::CALL_REG, 4),
+                 encode(Opcode::EXIT), encode(Opcode::CALL_REG, 2), // drop
+                 encode(Opcode::EXIT),
+                 encode(Opcode::EXIT), // method
+                 encode(Opcode::CALL_REG, 3), encode(Opcode::JA, 0, 0, -1)});
+  check(Code, 19, CallXProofKind::BorrowedDispatch, {}, Data);
+  CallXQualificationOptions Options;
+  Options.BorrowedFormatting = false;
+  check(Code, 19, CallXProofKind::Unresolved, Options, Data);
+  auto Wrong = Code;
+  Wrong[15] = encode(Opcode::LD_DW_REG, 4, 1, 0);
+  check(Wrong, 19, CallXProofKind::Unresolved, {}, Data);
+  // One valid adapter does not justify suppressing an unaccounted
+  // second use of the same pair. Relocate the original targets too.
+  auto Shared = Code;
+  Shared.insert(Shared.begin() + 8, encode(Opcode::ST_DW_REG, 10, 1, -32));
+  llvm::copy(test::loadImm64(1, Address(14)), Shared.begin() + 9);
+  auto SharedData = Data;
+  llvm::support::endian::write64le(SharedData.data(), Address(20));
+  llvm::support::endian::write64le(SharedData.data() + 24, Address(22));
+  check(Shared, 20, CallXProofKind::Unresolved, {}, SharedData);
+  // A second (unaligned) source reopens indirect entry to the drop.
+  llvm::support::endian::write64le(Data.data() + 33, Address(19));
+  check(Code, 19, CallXProofKind::Unresolved, {}, Data);
+}
+
+static auto table(size_t Drop, size_t Method) {
+  std::array<uint8_t, 32> Data{};
+  const auto put = [&](unsigned Word, uint64_t Value) {
+    llvm::support::endian::write64le(Data.data() + Word * 8, Value);
+  };
+  put(0, kBytecodeStart + Drop * kInstructionSize);
+  put(1, 8);
+  put(2, 8);
+  put(3, kBytecodeStart + Method * kInstructionSize);
+  return Data;
+}
+
+TEST(SBFCallXQualification, PrivateSpillIsNotAnArbitraryScratchSnapshot) {
+  Text Code = test::loadImm64(5, kBytecodeStart + 8 * kInstructionSize);
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 10, 5, -80),
+                                encode(Opcode::CALL_REG, 1),
+                                encode(Opcode::MOV64_REG, 1, 6),
+                                encode(Opcode::LD_DW_REG, 3, 10, -80),
+                                encode(Opcode::CALL_REG, 3),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  check(Code, 6, CallXProofKind::SelectedRoute, {}, {}, 8);
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 6, CallXProofKind::Unresolved, O);
+  // A known partial overwrite must not be skipped by a privacy premise.
+  Code[4] = encode(Opcode::ST_B_REG, 10, 7, -77);
+  check(Code, 6, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, BalancedOutArgumentResolvesTheLoadedMethod) {
+  Text Code{encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -56),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+            encode(Opcode::LD_DW_REG, 2, 10, -48),
+            encode(Opcode::LD_DW_REG, 3, 2, 24),
+            encode(Opcode::CALL_REG, 3),
+            encode(Opcode::EXIT)};
+  llvm::append_range(Code, test::loadImm64(3, 0x19280));
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 1, 3, 8),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT)});
+  auto Data = table(11, 12);
+  check(Code, 5, CallXProofKind::SelectedRoute, {}, Data, 12);
+  // The very same table word points elsewhere after relocation.
+  check(Code, 5, CallXProofKind::SelectedRoute, {}, table(12, 11), 11);
+  Code[9] = encode(Opcode::ST_DW_REG, 1, 3, 0);
+  check(Code, 5, CallXProofKind::Unresolved, {}, Data);
+}
+
+static Text taggedConstructor() {
+  Text Code{
+      encode(Opcode::CALL_IMM, 0, 1, 0, 5), encode(Opcode::MOV64_REG, 7, 0),
+      encode(Opcode::LD_DW_REG, 3, 7, 7),   encode(Opcode::LD_DW_REG, 2, 3, 0),
+      encode(Opcode::CALL_REG, 2),          encode(Opcode::EXIT)};
+  llvm::append_range(Code, test::loadImm64(3, 0x19280)); // 6
+  llvm::append_range(
+      Code, Text{encode(Opcode::CALL_IMM, 0, 1, 0, 1), encode(Opcode::EXIT),
+                 encode(Opcode::MOV64_REG, 7, 3), // 10
+                 encode(Opcode::MOV64_IMM, 1, 0, 0, 24),
+                 encode(Opcode::MOV64_IMM, 2, 0, 0, 8),
+                 encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+                 encode(Opcode::ST_DW_REG, 0, 7, 8),
+                 encode(Opcode::ADD64_IMM, 0, 0, 0, 1), encode(Opcode::EXIT),
+                 encode(Opcode::EXIT)});                    // drop
+  llvm::append_range(Code, test::loadImm64(3, kHeapStart)); // 18
+  llvm::append_range(Code, Text{encode(Opcode::LD_DW_REG, 0, 3),
+                                encode(Opcode::SUB64_REG, 0, 1),
+                                encode(Opcode::ST_DW_REG, 3, 0),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  return Code;
+}
+
+TEST(SBFCallXQualification, CommittedAllocationReturnsTaggedBox) {
+  Text Code = taggedConstructor();
+  auto Data = table(17, 24);
+  check(Code, 4, CallXProofKind::SelectedRoute, {}, Data, 17);
+  CallXQualificationOptions O;
+  O.FreshAllocations = false;
+  check(Code, 4, CallXProofKind::Unresolved, O, Data);
+  auto Broken = Code;
+  Broken[22] = encode(Opcode::MOV64_REG, 0, 0);
+  check(Broken, 4, CallXProofKind::Unresolved, {}, Data);
+  Code[14] = encode(Opcode::ST_DW_REG, 0, 7, 16);
+  check(Code, 4, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, BorrowedWriterTracksActualPairAndSlot) {
+  // fmt::Argument { data, callback } and the writer are distinct pairs.
+  Text Code = test::loadImm64(5, kBytecodeStart + 16 * kInstructionSize);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::ST_DW_REG, 10, 5, -8), // 2: callback
+                          encode(Opcode::ST_DW_REG, 10, 1, -16)});
+  llvm::append_range(Code, test::loadImm64(2, 0x19280)); // 4: writer vtable
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::CALL_IMM, 0, 1, 0, 1), encode(Opcode::EXIT),
+           encode(Opcode::ST_DW_REG, 10, 2, -24), // 8
+           encode(Opcode::ST_DW_REG, 10, 1, -32),
+           encode(Opcode::LD_DW_REG, 1, 3, 0),
+           encode(Opcode::LD_DW_REG, 4, 3, 8), encode(Opcode::MOV64_REG, 2, 10),
+           encode(Opcode::ADD64_IMM, 2, 0, 0, -64), encode(Opcode::CALL_REG, 4),
+           encode(Opcode::EXIT),
+           encode(Opcode::LD_DW_REG, 1, 2, 32), // 16: callback
+           encode(Opcode::LD_DW_REG, 3, 2, 40),
+           encode(Opcode::LD_DW_REG, 4, 3, 24),
+           encode(Opcode::ST_DW_REG, 10, 4, -72),
+           encode(Opcode::LD_DW_REG, 5, 10, -72), encode(Opcode::CALL_REG, 5),
+           encode(Opcode::EXIT), encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(23, 24);
+  check(Code, 21, CallXProofKind::FormatterBinding, {}, Data, 24);
+  CallXQualificationOptions O;
+  O.BorrowedFormatting = false;
+  check(Code, 21, CallXProofKind::Unresolved, O, Data);
+  for (auto Index : {2u, 3u, 8u, 9u, 10u, 11u, 13u, 17u, 18u, 19u, 20u}) {
+    SCOPED_TRACE(Index);
+    auto Broken = Code;
+    Broken[Index] = encode(Opcode::MOV64_IMM, 0);
+    check(Broken, 21, CallXProofKind::Unresolved, {}, Data);
+  }
+}
+
+TEST(SBFCallXQualification, NullDropOnlyOnTheCheckedReturnArm) {
+  Text Code{encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -32),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 8),
+            encode(Opcode::MOV64_REG, 4, 4),
+            encode(Opcode::LD_DW_REG, 6, 10, -16),
+            encode(Opcode::LD_DW_REG, 2, 10, -32),
+            encode(Opcode::JNE64_IMM, 2, 0, 3, 0),
+            encode(Opcode::LD_DW_REG, 4, 6, 0),
+            encode(Opcode::JEQ64_IMM, 4, 0, 1, 0),
+            encode(Opcode::CALL_REG, 4),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_REG, 6, 1), // 11
+            encode(Opcode::JEQ64_IMM, 2, 0, 4, 0)};
+  llvm::append_range(Code, test::loadImm64(7, 0x19280));
+  llvm::append_range(Code, Text{encode(Opcode::MOV64_IMM, 1, 0, 0, 0),
+                                encode(Opcode::JA, 0, 0, 1),
+                                encode(Opcode::MOV64_IMM, 1, 0, 0, 1),
+                                encode(Opcode::ST_DW_REG, 6, 1, 0),
+                                encode(Opcode::ST_DW_REG, 6, 7, 16),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(21, 21);
+  llvm::support::endian::write64le(Data.data(), 0);
+  check(Code, 9, CallXProofKind::ResultGuard, {}, Data);
+  check(Code, 9, CallXProofKind::SelectedRoute, {}, table(21, 21), 21);
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 9, CallXProofKind::Unresolved, O, Data);
+  for (auto I : {3u, 6u, 8u, 11u, 15u, 17u, 18u, 19u}) {
+    SCOPED_TRACE(I);
+    auto Bad = Code;
+    Bad[I] = I == 3 ? encode(Opcode::ST_B_REG, 10, 4, -15)
+                    : encode(Opcode::MOV64_REG, 4, 4);
+    check(Bad, 9, CallXProofKind::Unresolved, {}, Data);
+  }
+}
+
+TEST(SBFCallXQualification, PrivateMemberSurvivesOnlyDisjointHelperWrites) {
+  Text Code{encode(Opcode::MOV64_IMM, 5, 0, 0, 0),
+            encode(Opcode::ST_DW_REG, 10, 5, -40),
+            encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -16),
+            encode(Opcode::MOV64_REG, 2, 10),
+            encode(Opcode::ADD64_IMM, 2, 0, 0, -64),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+            encode(Opcode::LD_DW_REG, 4, 10, -40),
+            encode(Opcode::JEQ64_IMM, 4, 0, 1, 0),
+            encode(Opcode::CALL_REG, 6),
+            encode(Opcode::EXIT),
+            encode(Opcode::ST_DW_REG, 1, 3, 0),
+            encode(Opcode::ST_DW_REG, 2, 3, 16),
+            encode(Opcode::EXIT)};
+  check(Code, 9, CallXProofKind::EntryClosure);
+  // Make the global entry analysis open. Only the local private-member
+  // reasoning can now discharge the later call.
+  Code.insert(Code.begin(), encode(Opcode::CALL_REG, 6));
+  check(Code, 10, CallXProofKind::FieldGuard);
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 10, CallXProofKind::Unresolved, O);
+  Code[13] = encode(Opcode::ST_B_REG, 2, 3, 30);
+  check(Code, 10, CallXProofKind::Unresolved);
+  Code[13] = encode(Opcode::ST_DW_REG, 2, 3, 24);
+  check(Code, 10, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, ProjectionRequiresBothAnActiveTableAndAFieldUse) {
+  // A method-only entry cannot enable its own slot, even though drop
+  // through the same table is live. Arbitrary data is not a table key.
+  Text Code = test::loadImm64(5, 0x19280);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::LD_DW_REG, 2, 1, 7),
+                          encode(Opcode::LD_DW_REG, 4, 2, 0),
+                          encode(Opcode::CALL_REG, 4), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), // 6 drop
+                          encode(Opcode::LD_DW_REG, 3, 1, 24),
+                          encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT)});
+  auto Header = table(6, 7);
+  std::array<uint8_t, 56> Data{};
+  llvm::copy(Header, Data.begin());
+  llvm::support::endian::write64le(Data.data() + 40, UINT64_MAX);
+  llvm::support::endian::write64le(Data.data() + 48, UINT64_MAX - 1);
+  check(Code, 8, CallXProofKind::ProjectedDispatch, {}, Data);
+  CallXQualificationOptions O;
+  O.ProjectedMethods = false;
+  check(Code, 8, CallXProofKind::Unresolved, O, Data);
+  auto Modified = Code;
+  Modified[3] = encode(Opcode::LD_DW_REG, 4, 2, 24);
+  check(Modified, 8, CallXProofKind::Unresolved, {}, Data);
+  Modified[3] = encode(Opcode::MOV64_REG, 4, 3);
+  check(Modified, 8, CallXProofKind::Unresolved, {}, Data);
+  llvm::support::endian::write64le(Data.data() + 33,
+                                   kBytecodeStart + 7 * kInstructionSize);
+  check(Code, 8, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, PayloadRequiresMatchingTagDataAndTable) {
+  Text Code = taggedConstructor();
+  Code[24] = encode(Opcode::LD_DW_REG, 6, 1);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::MOV64_REG, 2, 6),
+                          encode(Opcode::AND64_IMM, 2, 0, 0, 3),
+                          encode(Opcode::JNE64_IMM, 2, 0, 4, 1),
+                          encode(Opcode::LD_DW_REG, 1, 6, -1),
+                          encode(Opcode::LD_DW_REG, 4, 6, 7),
+                          encode(Opcode::LD_DW_REG, 3, 4, 32),
+                          encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT)});
+  auto Header = table(17, 24);
+  std::array<uint8_t, 40> Data{};
+  llvm::copy(Header, Data.begin());
+  llvm::support::endian::write64le(Data.data() + 32,
+                                   kBytecodeStart + 32 * kInstructionSize);
+  CallXQualificationOptions O;
+  O.ProjectedMethods = false;
+  check(Code, 31, CallXProofKind::PayloadBinding, O, Data, 32);
+  for (auto I : {22u, 26u, 27u, 28u, 29u}) {
+    SCOPED_TRACE(I);
+    auto Broken = Code;
+    Broken[I] = encode(Opcode::MOV64_IMM, 5);
+    check(Broken, 31, CallXProofKind::Unresolved, O, Data);
+  }
+  O.BorrowedPayloads = false;
+  check(Code, 31, CallXProofKind::Unresolved, O, Data);
+}
+
+TEST(SBFCallXQualification, AscendingCursorMustAdvanceFromTheReturnedBase) {
+  auto Code = taggedConstructor();
+  Code[21] = encode(Opcode::MOV64_REG, 4, 0);
+  Code[22] = encode(Opcode::ADD64_REG, 4, 1);
+  Code[23] = encode(Opcode::ST_DW_REG, 3, 4);
+  Code.push_back(encode(Opcode::EXIT));
+  const auto Data = table(17, 25);
+  check(Code, 4, CallXProofKind::SelectedRoute, {}, Data, 17);
+  for (auto Broken : {21u, 22u}) {
+    auto Copy = Code;
+    Copy[Broken] = encode(Opcode::MOV64_IMM, 4, 0, 0, 1);
+    check(Copy, 4, CallXProofKind::Unresolved, {}, Data);
+  }
+}
+
+TEST(SBFCallXQualification, DuplicatedTestReplaysThePredicateProducer) {
+  // The shortest path to the call sets r4=1, contradicting the
+  // following condition. The other comparison has to bypass that
+  // assignment, even though a shorter arm loops back into it.
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::JEQ64_REG, 1, 2, 6), // 2 -> 9
+           encode(Opcode::MOV64_IMM, 4, 0, 0, 1),
+           encode(Opcode::JEQ64_IMM, 4, 0, 1), // 4 -> 6
+           encode(Opcode::EXIT), encode(Opcode::LD_DW_REG, 5, 7, 24),
+           encode(Opcode::CALL_REG, 5), encode(Opcode::EXIT),
+           encode(Opcode::JNE64_REG, 5, 6, -7), // 9 -> 3
+           encode(Opcode::MOV64_IMM, 4),
+           encode(Opcode::JEQ64_IMM, 4, 0, -6), // 11 -> 6
+           encode(Opcode::EXIT), encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  const auto Data = table(13, 14);
+  check(Code, 7, CallXProofKind::SelectedRoute, {}, Data, 14);
+  Code[10] = encode(Opcode::MOV64_IMM, 4, 0, 0, 1);
+  check(Code, 7, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, SeparatelyNamedRowsDoNotExtendAnEarlierMethodRun) {
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::LD_DW_REG, 3, 1, 32),
+                          encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), encode(Opcode::EXIT),
+                          encode(Opcode::CALL_REG, 2), // 7 second drop
+                          encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  llvm::append_range(Code, test::loadImm64(2, 0x19280 + 32));
+  Code.push_back(encode(Opcode::EXIT));
+  std::array<uint8_t, 64> Data{};
+  llvm::copy(table(5, 6), Data.begin());
+  llvm::copy(table(7, 9), Data.begin() + 32);
+  check(Code, 7, CallXProofKind::ProjectedDispatch, {}, Data);
+  // Once the second table is active and the drop field is read, it
+  // cannot be excluded from the closure.
+  Code[4] = encode(Opcode::JA, 0, 0, 5);
+  Code[2] = encode(Opcode::LD_DW_REG, 3, 1, 0);
+  check(Code, 7, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, ScalarGuardNeedsEveryNormalResult) {
+  // Both returns bypass the custom payload, including the result
+  // forwarded from the nested call.
+  Text Code{encode(Opcode::CALL_IMM, 0, 1, 0, 5),
+            encode(Opcode::MOV64_REG, 1, 0),
+            encode(Opcode::AND64_IMM, 1, 0, 0, 3),
+            encode(Opcode::JNE64_IMM, 1, 0, 1, 1),
+            encode(Opcode::CALL_REG, 4),
+            encode(Opcode::EXIT),
+            encode(Opcode::JEQ64_IMM, 4, 0, 2),
+            encode(Opcode::MOV64_IMM, 0, 0, 0, 3),
+            encode(Opcode::EXIT),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_IMM, 0),
+            encode(Opcode::EXIT)};
+  check(Code, 4, CallXProofKind::ScalarGuard);
+  Code[11] = encode(Opcode::MOV64_IMM, 0, 0, 0, 1);
+  check(Code, 4, CallXProofKind::Unresolved);
+  Code[11] = encode(Opcode::MOV64_REG, 0, 1);
+  check(Code, 4, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, BothSidesOfADropJoinNeedNullMethods) {
+  Text Code = test::loadImm64(6, 0x19280);
+  Code.push_back(encode(Opcode::JEQ64_IMM, 1, 0, 2));
+  llvm::append_range(Code, test::loadImm64(6, 0x192a0));
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::ST_DW_REG, 10, 6, -80), encode(Opcode::CALL_REG, 2),
+           encode(Opcode::MOV64_REG, 4, 4),
+           encode(Opcode::LD_DW_REG, 1, 10, -80),
+           encode(Opcode::LD_DW_REG, 3, 1, 0),
+           encode(Opcode::JEQ64_IMM, 3, 0, 1), encode(Opcode::CALL_REG, 3),
+           encode(Opcode::EXIT), encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  std::array<uint8_t, 64> Data{};
+  llvm::copy(table(13, 14), Data.begin());
+  llvm::copy(table(13, 14), Data.begin() + 32);
+  llvm::support::endian::write64le(Data.data(), 0);
+  llvm::support::endian::write64le(Data.data() + 32, 0);
+  check(Code, 11, CallXProofKind::NullDropGuard, {}, Data);
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 11, CallXProofKind::Unresolved, O, Data);
+  auto Bad = Code;
+  Bad[7] = encode(Opcode::ST_B_REG, 10, 2, -74);
+  check(Bad, 11, CallXProofKind::Unresolved, {}, Data);
+  llvm::copy(table(13, 14), Data.begin() + 32);
+  check(Code, 11, CallXProofKind::SelectedRoute, {}, Data, 13);
+}
+
+TEST(SBFCallXQualification, IndexedArrayUsesTheSelectedWord) {
+  Text Code{encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -32),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 3),
+            encode(Opcode::LD_DW_REG, 2, 10, -24),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_IMM, 3, 0, 0, 1),
+            encode(Opcode::LSH64_IMM, 3, 0, 0, 3)};
+  llvm::append_range(Code, test::loadImm64(4, 0x19280));
+  llvm::append_range(Code, Text{encode(Opcode::ADD64_REG, 4, 3),
+                                encode(Opcode::LD_DW_REG, 5, 4, 16),
+                                encode(Opcode::ST_DW_REG, 1, 5, 8),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT)});
+  std::array<uint8_t, 32> Data{};
+  for (size_t I : {0u, 1u})
+    llvm::support::endian::write64le(
+        Data.data() + 16 + I * 8, kBytecodeStart + (14 + I) * kInstructionSize);
+  check(Code, 4, CallXProofKind::SelectedRoute, {}, Data, 15);
+  Code[6] = encode(Opcode::MOV64_IMM, 3);
+  check(Code, 4, CallXProofKind::SelectedRoute, {}, Data, 14);
+  Code[6] = encode(Opcode::MOV64_REG, 3, 2);
+  check(Code, 4, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, ExplicitTagMustBelongToTheDroppedObject) {
+  Text Code{encode(Opcode::CALL_IMM, 0, 1, 0, 14),
+            encode(Opcode::MOV64_IMM, 6, 0, 0, 3),
+            encode(Opcode::ST_DW_REG, 10, 6, -56),
+            encode(Opcode::ST_DW_REG, 10, 0, -48),
+            encode(Opcode::LD_DW_REG, 2, 10, -56),
+            encode(Opcode::AND64_IMM, 2, 0, 0, 255),
+            encode(Opcode::JNE64_IMM, 2, 0, 5, 3),
+            encode(Opcode::LD_DW_REG, 6, 10, -48),
+            encode(Opcode::LD_DW_REG, 1, 6, 8),
+            encode(Opcode::LD_DW_REG, 2, 1),
+            encode(Opcode::LD_DW_REG, 1, 6),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT),
+            encode(Opcode::EXIT),
+            encode(Opcode::EXIT)};
+  llvm::append_range(Code, test::loadImm64(7, 0x19280)); // 15: constructor
+  llvm::append_range(Code, Text{encode(Opcode::MOV64_IMM, 1, 0, 0, 24),
+                                encode(Opcode::MOV64_IMM, 2, 0, 0, 8),
+                                encode(Opcode::CALL_IMM, 0, 1, 0, 3),
+                                encode(Opcode::ST_DW_REG, 0, 7, 8),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  llvm::append_range(Code, test::loadImm64(3, kHeapStart)); // 23
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::LD_DW_REG, 0, 3), encode(Opcode::SUB64_REG, 0, 1),
+           encode(Opcode::ST_DW_REG, 3, 0), encode(Opcode::EXIT),
+           encode(Opcode::LD_B_REG, 5, 1), // 29: decoder
+           encode(Opcode::JNE64_IMM, 5, 0, 5, 3),
+           encode(Opcode::LD_DW_REG, 6, 1, 8), encode(Opcode::LD_DW_REG, 1, 6),
+           encode(Opcode::LD_DW_REG, 4, 6, 8),
+           encode(Opcode::LD_DW_REG, 3, 4, 32), encode(Opcode::CALL_REG, 3),
+           encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  std::array<uint8_t, 40> Data{};
+  llvm::copy(table(13, 29), Data.begin());
+  llvm::support::endian::write64le(Data.data() + 32,
+                                   kBytecodeStart + 37 * kInstructionSize);
+  CallXQualificationOptions O;
+  O.ProjectedMethods = false;
+  check(Code, 11, CallXProofKind::SelectedRoute, O, Data, 13);
+  check(Code, 35, CallXProofKind::PayloadBinding, O, Data, 37);
+  auto Broken = Code;
+  Broken[4] = encode(Opcode::LD_DW_REG, 2, 10, -64);
+  check(Broken, 35, CallXProofKind::Unresolved, O, Data);
+  Broken = Code;
+  Broken[31] = encode(Opcode::LD_DW_REG, 6, 1, 16);
+  check(Broken, 35, CallXProofKind::Unresolved, O, Data);
+  O.BorrowedPayloads = false;
+  check(Code, 35, CallXProofKind::Unresolved, O, Data);
+}
+
+TEST(SBFCallXQualification, RetryNonemptyInitializerBeforeReenteringLoop) {
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::MOV64_IMM, 2, 0, 0, 8),
+                          encode(Opcode::MOV64_REG, 3, 2),
+                          encode(Opcode::JEQ64_IMM, 1, 0, 2, 0),
+                          encode(Opcode::ADD64_IMM, 3, 0, 0, 8),
+                          encode(Opcode::MOV64_REG, 4, 3),
+                          encode(Opcode::JEQ64_REG, 2, 3, -6), // empty: retry
+                          encode(Opcode::LD_DW_REG, 3, 7, 24),
+                          encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(11, 12);
+  check(Code, 9, CallXProofKind::SelectedRoute, {}, Data, 12);
+  Code[5] = encode(Opcode::MOV64_REG, 3, 2);
+  check(Code, 9, CallXProofKind::Unresolved, {}, Data);
+}
+
+TEST(SBFCallXQualification, ResizeMustRuleOutSentinelOnAllNormalReturns) {
+  Text Code{encode(Opcode::CALL_REG, 5), // force an open entry closure
+            encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -32),
+            encode(Opcode::MOV64_IMM, 4, 0, 0, 1),
+            encode(Opcode::MOV64_IMM, 5, 0, 0, 1),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 8),
+            encode(Opcode::LD_DW_REG, 2, 10, -32)};
+  constexpr auto Sentinel = uint64_t(1) << 63;
+  llvm::append_range(Code, test::loadImm64(3, Sentinel));
+  llvm::append_range(
+      Code, Text{encode(Opcode::JEQ64_REG, 2, 3, 1), encode(Opcode::EXIT)});
+  llvm::append_range(
+      Code, test::loadImm64(1, kBytecodeStart + 25 * kInstructionSize));
+  llvm::append_range(Code, Text{encode(Opcode::CALL_IMM, 0, 1, 0, 9),
+                                encode(Opcode::MOV64_REG, 6,
+                                       1), // 14: preserve the destination
+                                encode(Opcode::MOV64_REG, 7, 3)});
+  llvm::append_range(Code, test::loadImm64(4, Sentinel));
+  llvm::append_range(
+      Code,
+      Text{encode(Opcode::JEQ64_REG, 7, 4, 3), // 18: the rejected input
+           encode(Opcode::ST_DW_REG, 6, 7), encode(Opcode::ST_DW_REG, 6, 2, 8),
+           encode(Opcode::EXIT), encode(Opcode::JA, 0, 0, -1),
+           encode(Opcode::CALL_REG, 4), // 23: nonreturning formatter
+           encode(Opcode::JA, 0, 0, -1),
+           encode(Opcode::CALL_REG, 3), // 25: released only by the error arm
+           encode(Opcode::EXIT)});
+  check(Code, 25, CallXProofKind::CapacityGuard);
+  CallXQualificationOptions O;
+  O.ValidByteVectors = false;
+  check(Code, 25, CallXProofKind::Unresolved, O);
+  for (size_t Slot : {14u, 18u, 19u, 20u}) {
+    SCOPED_TRACE(Slot);
+    auto Other = Code;
+    Other[Slot] = encode(Opcode::MOV64_IMM, 5);
+    check(Other, 25, CallXProofKind::Unresolved);
+  }
+  Code[22] = encode(Opcode::EXIT); // a second, unchecked return
+  check(Code, 25, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, FreshRowsMustActuallyContainNullDrop) {
+  Text Code{encode(Opcode::MOV64_IMM, 1, 0, 0, 8),
+            encode(Opcode::MOV64_IMM, 2),
+            encode(Opcode::ST_DW_REG, 10, 1, -40),
+            encode(Opcode::ST_DW_REG, 10, 2, -32),
+            encode(Opcode::ST_DW_REG, 10, 2, -48),
+            encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -48),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 7),
+            encode(Opcode::LD_DW_REG, 6, 10, -40),
+            encode(Opcode::LD_DW_REG, 1, 6, 8),
+            encode(Opcode::LD_DW_REG, 2, 1),
+            encode(Opcode::JEQ64_IMM, 2, 0, 2),
+            encode(Opcode::LD_DW_REG, 1, 6),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT)};
+  llvm::append_range(Code, test::loadImm64(3, kHeapStart)); // 15
+  llvm::append_range(Code, Text{encode(Opcode::LD_DW_REG, 0, 3),
+                                encode(Opcode::ADD64_IMM, 0, 0, 0, -16),
+                                encode(Opcode::ST_DW_REG, 3, 0),
+                                encode(Opcode::ST_DW_REG, 1, 0, 8)});
+  llvm::append_range(Code, test::loadImm64(4, 0x19280)); // 21
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 0, 4, 8),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT)});
+  auto Data = table(25, 26);
+  llvm::support::endian::write64le(Data.data(), 0);
+  check(Code, 13, CallXProofKind::NullDropGuard, {}, Data);
+  CallXQualificationOptions O;
+  O.FreshAllocations = false;
+  check(Code, 13, CallXProofKind::Unresolved, O, Data);
+  auto Bad = Code;
+  Bad[23] = encode(Opcode::ST_B_REG, 0, 4, 9);
+  check(Bad, 13, CallXProofKind::Unresolved, {}, Data);
+  check(Code, 13, CallXProofKind::SelectedRoute, {}, table(25, 26), 25);
+}
+
+TEST(SBFCallXQualification, ReportSeparatesSkippedAndProvedSites) {
+  auto Code = test::loadImm64(4, kBytecodeStart + 5 * kInstructionSize);
+  llvm::append_range(Code, Text{encode(Opcode::CALL_REG, 4),
+                                encode(Opcode::CALL_REG, 5),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  AnalyzeOptions Opts;
+  Opts.StopAfter = AnalysisStage::MedIR;
+  auto P = analyze(test::makeImage(Code, {}), Opts);
+  ASSERT_TRUE(bool(P)) << llvm::toString(P.takeError());
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  O.BorrowedFormatting = false;
+  auto Q = qualifyCallX(*P, O);
+  ASSERT_TRUE(bool(Q)) << llvm::toString(Q.takeError());
+  auto JSON = callXQualificationJSON(*Q);
+  EXPECT_EQ(JSON.getBoolean("conditional"), true);
+  EXPECT_EQ(JSON.getBoolean("visit_budget_exhausted"), false);
+  EXPECT_EQ(JSON.getInteger("site_count"), 2);
+  EXPECT_EQ(JSON.getInteger("conditional_targets"), 1);
+  EXPECT_EQ(JSON.getInteger("conditional_exclusions"), 0);
+  EXPECT_EQ(JSON.getInteger("unresolved"), 1);
+  const auto *Premises = JSON.getArray("enabled_premises");
+  ASSERT_NE(Premises, nullptr);
+  for (const auto &V : *Premises) {
+    EXPECT_NE(V.getAsString(), "private_frames");
+    EXPECT_NE(V.getAsString(), "borrowed_formatting");
+  }
+  auto *Sites = JSON.getArray("sites");
+  ASSERT_TRUE(Sites && Sites->size() == 2);
+  auto *First = (*Sites)[0].getAsObject();
+  auto *Second = (*Sites)[1].getAsObject();
+  ASSERT_TRUE(First && Second);
+  EXPECT_EQ(First->getInteger("slot"), 2);
+  EXPECT_EQ(First->getInteger("target_slot"), 5);
+  EXPECT_EQ(First->getString("proof"), "selected_route");
+  EXPECT_EQ(Second->getInteger("slot"), 3);
+  EXPECT_FALSE(Second->getInteger("target_slot"));
+  EXPECT_EQ(Second->getString("proof"), "unresolved");
+}
+
+TEST(SBFCallXQualification, NormalReturnCannotSkipAKnownFaultingCall) {
+  Text Code{encode(Opcode::CALL_REG, 5)};
+  llvm::append_range(Code, test::loadImm64(6, 0x19280));
+  llvm::append_range(Code,
+                     test::loadImm64(1, kBytecodeStart + 9 * kInstructionSize));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::CALL_REG, 1),
+                          encode(Opcode::LD_DW_REG, 2, 6, 24),
+                          encode(Opcode::CALL_REG, 2), encode(Opcode::EXIT),
+                          encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  auto Data = table(9, 10);
+  check(Code, 7, CallXProofKind::SelectedRoute, {}, Data, 10);
+  for (uint64_t Bad :
+       {uint64_t(0), uint64_t(kBytecodeStart + 2 * kInstructionSize)}) {
+    SCOPED_TRACE(Bad);
+    llvm::copy(test::loadImm64(1, Bad), Code.begin() + 3);
+    check(Code, 7, CallXProofKind::Unresolved, {}, Data);
+  }
+}
+
+TEST(SBFCallXQualification, CallbackBorrowsAnActualReferenceChain) {
+  auto Code = test::loadImm64(7, 0x19280);
+  llvm::append_range(Code, Text{encode(Opcode::MOV64_REG, 1, 10),
+                                encode(Opcode::ADD64_IMM, 1, 0, 0, -96),
+                                encode(Opcode::ST_DW_REG, 10, 1, -80),
+                                encode(Opcode::ST_DW_REG, 10, 7, -72),
+                                encode(Opcode::MOV64_REG, 6, 10),
+                                encode(Opcode::ADD64_IMM, 6, 0, 0, -80),
+                                encode(Opcode::ST_DW_REG, 10, 6, -64),
+                                encode(Opcode::MOV64_REG, 3, 10),
+                                encode(Opcode::ADD64_IMM, 3, 0, 0, -64)});
+  llvm::append_range(
+      Code, test::loadImm64(5, kBytecodeStart + 27 * kInstructionSize));
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 10, 5, -8),
+                                encode(Opcode::ST_DW_REG, 10, 3, -16)});
+  llvm::append_range(Code,
+                     test::loadImm64(2, 0x19280 + 40)); // different writer
+  llvm::append_range(Code, Text{encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::ST_DW_REG, 10, 2, -24), // 19
+                                encode(Opcode::ST_DW_REG, 10, 1, -32),
+                                encode(Opcode::LD_DW_REG, 1, 3),
+                                encode(Opcode::LD_DW_REG, 4, 3, 8),
+                                encode(Opcode::MOV64_REG, 2, 10),
+                                encode(Opcode::ADD64_IMM, 2, 0, 0, -64),
+                                encode(Opcode::CALL_REG, 4),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::LD_DW_REG, 6, 1), // 27: callback
+                                encode(Opcode::LD_DW_REG, 1, 6),
+                                encode(Opcode::LD_DW_REG, 3, 6, 8),
+                                encode(Opcode::LD_DW_REG, 5, 3, 32),
+                                encode(Opcode::CALL_REG, 5),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT),
+                                encode(Opcode::EXIT)});
+  std::array<uint8_t, 72> Data{};
+  llvm::copy(table(33, 34), Data.begin());
+  llvm::support::endian::write64le(Data.data() + 32,
+                                   kBytecodeStart + 35 * kInstructionSize);
+  llvm::copy(table(36, 37), Data.begin() + 40);
+  check(Code, 31, CallXProofKind::FormatterBinding, {}, Data, 35);
+  for (unsigned Slot : {4u, 5u, 8u, 14u, 27u, 29u}) {
+    SCOPED_TRACE(Slot);
+    auto Bad = Code;
+    Bad[Slot] = encode(Opcode::MOV64_IMM, 0);
+    check(Bad, 31, CallXProofKind::Unresolved, {}, Data);
+  }
+  Code[5] = encode(Opcode::ST_B_REG, 10, 7, -72);
+  check(Code, 31, CallXProofKind::Unresolved, {}, Data);
+}
+
+} // namespace
+} // namespace neverd::sbf

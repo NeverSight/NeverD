@@ -89,6 +89,27 @@ SBF_ANALYSIS_LIMIT(CallXReturnedWordDepthLimit, 64)
 SBF_ANALYSIS_LIMIT(CallXReturnedWordExitLimit, 16)
 SBF_ANALYSIS_LIMIT(CallXReturnedWordCacheEntries, 64)
 
+// Bound the local conditional proof search separately from the CFG and
+// relocated-address closure. Exhaustion leaves an unresolved site.
+SBF_ANALYSIS_LIMIT(CallXQualificationVisitBudget,
+                   kCallXContextInstructionVisitBudget)
+SBF_ANALYSIS_LIMIT(CallXQualificationPrefix, 128)
+SBF_ANALYSIS_LIMIT(CallXQualificationCone, kCallXReturnedWordVisitLimit)
+// A slice retains path states only at joins. Count actual charged machine
+// transfers; do not accept a proof for a partially explored caller set.
+SBF_ANALYSIS_LIMIT(CallXQualificationSliceVisits, 131'072)
+SBF_ANALYSIS_LIMIT(CallXQualificationSliceDepth, 8)
+SBF_ANALYSIS_LIMIT(CallXQualificationSliceCallers, 16)
+// Search bounds affect discovery only. Each complete producer route is
+// checked separately; no interrupted walk can become a target or exclusion.
+// A producer plus its consumer can each span a full reverse cone.
+SBF_ANALYSIS_LIMIT(CallXQualificationRouteSteps, 2 * kCallXQualificationCone)
+SBF_ANALYSIS_LIMIT(CallXQualificationRouteAttempts, 64)
+SBF_ANALYSIS_LIMIT(CallXQualificationProducerDepth, 4)
+SBF_ANALYSIS_LIMIT(CallXQualificationRouteVisits, 32'768)
+SBF_ANALYSIS_LIMIT(CallXQualificationEvidenceElements,
+                   kCallXContextOutputElementBudget)
+
 SBF_ANALYSIS_DIAGNOSTIC(CallXContextWorkBudgetDiagnostic,
                         "SBF CALLX context instruction work budget exhausted")
 SBF_ANALYSIS_DIAGNOSTIC(CallXContextOutputBudgetDiagnostic,

@@ -6,6 +6,8 @@
 
 #include "neverd/sbf/analysis/SBFCallXRelocatedClosure.h"
 
+#include "SBFCallXOrigins.h"
+
 #include "neverd/sbf/SBFIR.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/image/SBFVersion.h"
@@ -37,20 +39,28 @@ constexpr uint64_t kMaxVTableSize = uint64_t(1) << 32;
 
 class RelocatedClosure {
 public:
-  explicit RelocatedClosure(const SBFProgram &P)
-      : Program(P), Low(P.Low), Count(P.Low.Instructions.size()) {}
+  RelocatedClosure(const SBFProgram &P, callx::Origins *Sources)
+      : Program(P), Low(P.Low), Count(P.Low.Instructions.size()),
+        Sources(Sources) {}
 
   CallXRelocatedClosure run() {
     collectDataWords();
     collectMaterializations();
     findPanicSinks();
-    return reach();
+    auto Result = reach();
+    if (Sources) {
+      Sources->Releases = std::move(Releases);
+      Sources->AlwaysReleased = std::move(AlwaysReleased);
+      Sources->NoReturn = std::move(NoReturn);
+    }
+    return Result;
   }
 
 private:
   const SBFProgram &Program;
   const LowIR &Low;
   size_t Count;
+  callx::Origins *Sources;
 
   /// Aligned eight-byte words outside the text, sorted by address.
   std::vector<std::pair<va_t, uint64_t>> Words;
@@ -199,7 +209,7 @@ private:
     for (const Shape &S : Shapes)
       Bases.insert(Words[S.First].first);
     const auto Refer = [&](uint64_t Value) {
-      if (Bases.contains(Value))
+      if (Value % kWordBytes == 0 && Bases.contains(Value))
         Referenced.insert(Value);
     };
     for (size_t Slot = 0; Slot < Count; ++Slot)
@@ -229,6 +239,10 @@ private:
           Members.insert(Words[Word].first);
         }
       }
+      if (Sources) {
+        const auto Start = Methods.begin() + S.DropSlot.has_value();
+        Sources->Tables.push_back({Base, S.DropSlot, {Start, Methods.end()}});
+      }
     }
     VTableCount = Tables.size();
     const auto Containing = [&](uint64_t Address) {
@@ -236,10 +250,13 @@ private:
     };
     // A packed static can hold either at an unaligned offset.
     forEachDataWord([&](va_t Address, uint64_t Word) {
-      if (const auto Slot = codeSlot(Word);
-          Slot && !Members.contains(Address)) {
-        ++LooseCodeWords;
-        AlwaysReleased.insert(*Slot);
+      if (const auto Slot = codeSlot(Word)) {
+        if (Sources)
+          Sources->CodeWords.emplace_back(Address, *Slot);
+        if (!Members.contains(Address)) {
+          ++LooseCodeWords;
+          AlwaysReleased.insert(*Slot);
+        }
       }
       // Data that points into a vtable can reach a CALLX without any LDDW.
       if (const auto It = Containing(Word); It != TablesAt.end())
@@ -957,13 +974,18 @@ private:
 
 llvm::Expected<CallXRelocatedClosure>
 proveCallXRelocatedClosure(const SBFProgram &Program) {
+  return callx::relocatedClosure(Program, nullptr);
+}
+
+llvm::Expected<CallXRelocatedClosure>
+callx::relocatedClosure(const SBFProgram &Program, callx::Origins *Sources) {
   if (Program.Low.Instructions.empty())
     return llvm::createStringError("empty SBF program");
   if (versionHasFeature(Program.Low.TheVersion, VersionFeature::DisableLDDW))
     return llvm::createStringError(
         "the relocated CALLX closure needs LDDW, which this SBF version "
         "retires");
-  return RelocatedClosure(Program).run();
+  return RelocatedClosure(Program, Sources).run();
 }
 
 } // namespace neverd::sbf

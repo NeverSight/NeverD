@@ -19,6 +19,7 @@
 #include "neverd/sbf/analysis/SBFCallXContexts.h"
 #include "neverd/sbf/analysis/SBFCallXEntryClosure.h"
 #include "neverd/sbf/analysis/SBFCallXPath.h"
+#include "neverd/sbf/analysis/SBFCallXQualification.h"
 #include "neverd/sbf/analysis/SBFCallXRelocatedClosure.h"
 #include "neverd/sbf/analysis/SBFStructuredCFG.h"
 #include "neverd/sbf/emit/SBFCEmitter.h"
@@ -53,7 +54,7 @@ llvm::cl::opt<std::string> Kind(
     "kind", llvm::cl::Required,
     llvm::cl::desc("analysis, llvm, c, rust, callx-contexts, "
                    "callx-entry-closure, callx-relocated-closure, callx-path, "
-                   "callx-route or callx-trace"));
+                   "callx-qualification, callx-route or callx-trace"));
 llvm::cl::list<unsigned> PathSlots(
     "path-slots", llvm::cl::CommaSeparated,
     llvm::cl::desc("Instruction slots on the selected path ending at a CALLX"));
@@ -68,8 +69,9 @@ llvm::cl::opt<unsigned> AssumeCallbackStep(
         "Assume the guest edge at this earlier unresolved CALLX route step"));
 llvm::cl::opt<bool> AssumeFrameDiscipline(
     "assume-frame-discipline",
-    llvm::cl::desc("Keep the facts of unexposed route frames across passed-over "
-                   "calls, assuming frame-derived pointers stay in their frame"));
+    llvm::cl::desc(
+        "Keep the facts of unexposed route frames across passed-over "
+        "calls, assuming frame-derived pointers stay in their frame"));
 llvm::cl::opt<unsigned>
     OriginStep("origin-step",
                llvm::cl::desc("Trace row at the first route slot"));
@@ -134,7 +136,8 @@ int run() {
   const bool Path = Kind == "callx-path" || Route;
   if (Kind != "analysis" && Kind != "llvm" && Kind != "c" && Kind != "rust" &&
       Kind != "callx-contexts" && Kind != "callx-entry-closure" &&
-      Kind != "callx-relocated-closure" && !Trace && !Path) {
+      Kind != "callx-relocated-closure" && Kind != "callx-qualification" &&
+      !Trace && !Path) {
     llvm::errs() << "unknown output kind\n";
     return 1;
   }
@@ -183,7 +186,8 @@ int run() {
   const auto LastStage = parseAnalysisStage(Stop);
   const auto RequiredStage =
       Trace ? AnalysisStage::Verification
-            : (Path ? AnalysisStage::MedIR : AnalysisStage::Solana);
+            : (Path || Kind == "callx-qualification" ? AnalysisStage::MedIR
+                                                     : AnalysisStage::Solana);
   if (!LoaderID || !ClusterID || !LastStage ||
       (Kind != "analysis" && Stop.getNumOccurrences() &&
        *LastStage != RequiredStage)) {
@@ -300,11 +304,10 @@ int run() {
             Words.push_back(Address);
         Provenance["observed_word_addresses"] = std::move(Words);
       }
-      auto Bound =
-          Route ? proveCallXRoute(*Program, PathSlots,
-                                  Origin ? &Origin->Facts : nullptr, Callback,
-                                  AssumeFrameDiscipline)
-                : proveCallXPath(*Program, PathSlots);
+      auto Bound = Route ? proveCallXRoute(*Program, PathSlots,
+                                           Origin ? &Origin->Facts : nullptr,
+                                           Callback, AssumeFrameDiscipline)
+                         : proveCallXPath(*Program, PathSlots);
       if (!Bound)
         return Bound.takeError();
       llvm::json::Array Sequence;
@@ -376,6 +379,16 @@ int run() {
       }
       return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
     }
+    if (Kind == "callx-qualification") {
+      auto Report = qualifyCallX(*Program);
+      if (!Report)
+        return Report.takeError();
+      auto JSON = callXQualificationJSON(*Report);
+      for (llvm::StringRef Key : {"site_count", "conditional_targets",
+                                  "conditional_exclusions", "unresolved"})
+        OutputDetails[Key] = *JSON.getInteger(Key);
+      return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();
+    }
     if (Kind == "callx-relocated-closure") {
       auto Proof = proveCallXRelocatedClosure(*Program);
       if (!Proof)
@@ -414,9 +427,10 @@ int run() {
       if (!Proof->PendingGuards.empty()) {
         llvm::json::Array Pending;
         for (const auto &Guard : Proof->PendingGuards)
-          Pending.push_back(llvm::json::Object{
-              {"slot", static_cast<int64_t>(Guard.Slot)},
-              {"requires_absent_indirect_entries", Slots(Guard.IndirectEntries)}});
+          Pending.push_back(
+              llvm::json::Object{{"slot", static_cast<int64_t>(Guard.Slot)},
+                                 {"requires_absent_indirect_entries",
+                                  Slots(Guard.IndirectEntries)}});
         JSON["pending_guards"] = std::move(Pending);
       }
       if (Proof->Closed)
