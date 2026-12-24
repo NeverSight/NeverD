@@ -444,8 +444,8 @@ settings in the selected data directory. For standalone CLI help and diagnostics
 use e.g. `neverd-harness --language zh-CN --help` or
 `neverd-harness tools --language fr doctor`. Arguments after the provider's
 `--` separator pass through unchanged. Command names, JSON keys, provider
-messages and saved conversations are not translated. Model instructions stay
-English and ask for replies in the language of the user's latest message.
+messages and saved conversations are not translated. Built-in model instructions
+stay in English. Your additional instructions keep the language you use.
 
 The desktop and CLI share the catalogs in `i18n/`. From the repository root,
 run `python3 scripts/check_harness_i18n.py --check-sources` with Qt's
@@ -1527,7 +1527,8 @@ recovered answer as partial, shows the interruption, and pauses queued work.
 Recovery does not repeat model requests or tool calls.
 
 The headless CLI passes the original question through verbatim. The diagnostic
-`--empty-analysis-role` option omits the conversation and subtask instructions.
+`--empty-analysis-role` option omits both the built-in role and additional
+instructions for conversations and subtasks.
 The checkpoint worker always has its own instructions.
 
 The conversation can query a registered object directly with `list_functions`,
@@ -2069,6 +2070,8 @@ grant; revocation does not undo work that has already started. See the
    `deepseek-…` or `deepseek/deepseek-…` model IDs, and `max_completion_tokens`
    otherwise. The old OpenAI default migrates to automatic on DeepSeek's
    official endpoint. An explicit field on a custom gateway is preserved.
+   Optional: add [your own instructions](#additional-system-instructions)
+   under **Workspace settings → System prompt**.
 4. Enter a project-wide or object-specific request and press **Enter**.
    Use **Shift+Enter** for a new line in either a main conversation or side chat.
    The model can use registered tools, delegate analysis, and write reports.
@@ -2117,6 +2120,22 @@ use Ctrl/Command-click or Shift-click. Enter a name or an absolute path
 at the bottom. Choosing a save path never writes it; confirming replacement
 does not override the caller's checks. **Esc** cancels the current question
 first, then the picker.
+
+### Additional system instructions
+
+**Workspace settings → System prompt → Additional instructions** accepts
+multiline text. For example, enter “Start with the conclusion, then cite
+file names and addresses.” Choose **Save settings** to append the text to
+NeverD's built-in prompt on the next request. **Cancel** discards the draft.
+To remove the addition, clear the field or choose **Restore defaults**, then
+save. An empty field leaves the original prompt unchanged.
+
+This preference applies across projects and models in the same Harness data
+directory. Harness reads it from `additionalInstructions` in the local
+`config.json`, not from the project or its memory. Main and side chats use
+it, and delegated tasks inherit the starting request's instructions. It does
+not change a request already running, grant tool access or count as user
+approval. The text goes to the selected model; do not put secrets in it.
 
 ## Project conversations
 

@@ -333,9 +333,14 @@ private slots:
       QVERIFY(!tools.contains("spawn_subagent"));
       QVERIFY(!workspace.updateToolAccess("full"));
       QCOMPARE(workspace.toolAccess(), "read-only");
+      // A saved prompt takes effect next turn, not midway through a tool loop.
+      const QString extra = "Start with a one-line summary.";
+      QVERIFY(workspace.updateAdditionalInstructions(extra));
+      QCOMPARE(workspace.additionalInstructions(), extra);
       // The model can return a name it saw on a previous turn.
       server.respond(0, ModelProtocol::Responses, {}, {"write_report"});
       QTRY_COMPARE(server.Requests.size(), 2);
+      QVERIFY(!server.Requests[1]["instructions"].toString().contains(extra));
       QVERIFY(QJsonDocument(server.Requests[1]["input"].toArray())
                   .toJson()
                   .contains("tool_absent_from_step"));
@@ -349,6 +354,7 @@ private slots:
       QVERIFY(workspace.sendSideRequest());
       QTRY_COMPARE(server.Requests.size(), 3);
       QVERIFY(server.Requests[2]["tools"].toArray().isEmpty());
+      QCOMPARE(server.Requests[2]["instructions"].toString().count(extra), 1);
       QVERIFY(!workspace.updateToolAccess("full"));
       server.respond(2, ModelProtocol::Responses, "Summary");
       QTRY_VERIFY(!workspace.sideChat()->running());

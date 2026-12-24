@@ -66,6 +66,7 @@ public:
   QVariantList sharedMemory() const { return SharedMemory; }
   QString dataDirectory() const { return DataDirectory; }
   QString guiPath() const { return GuiPath; }
+  QString additionalInstructions() const { return AdditionalInstructions; }
   bool sharing() const { return Sharing; }
   bool useMemory() const { return UseMemory; }
   bool generateMemory() const { return GenerateMemory; }
@@ -75,6 +76,7 @@ public:
   bool lightTheme() const { return LightTheme; }
   QString toolAccess() const;
   bool updateToolAccess(const QString &mode);
+  bool updateAdditionalInstructions(const QString &text);
   bool autoAddAnalysisObjects() const { return AutoAddAnalysisObjects; }
   QVariantList analysisObjectApprovals() const;
   bool busy() const { return PendingImports != 0; }
@@ -439,6 +441,7 @@ private:
   QString ActiveId;
   QString SelectedObjectId;
   QString GuiPath;
+  QString AdditionalInstructions;
   bool Sharing = false;
   bool UseMemory = true, GenerateMemory = true;
   MemoryLearner Learner;

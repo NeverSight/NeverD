@@ -5004,25 +5004,95 @@
     {
       "id": "debug.remote",
       "kind": "debugging",
-      "status": "unsupported",
-      "owner": "debug",
+      "status": "experimental",
+      "owner": "remote",
       "targets": [
-        "x86",
-        "x86_64",
-        "arm",
-        "aarch64"
+        "A program under a stub of GDB's remote serial protocol (gdbserver, lldb-server, QEMU's gdbstub), reached over TCP or a Unix socket: its registers by the stub's target description in GDB's layout or lldb-server's, memory, software and hardware breakpoints, watchpoints, continue, step, interrupt, threads, detach and kill",
+        "x86 and x86_64 by default; any architecture whose stub describes its registers, with the breakpoint's kind given where the code needs another than the architecture's usual",
+        "Addresses named by the functions and data symbols of the program's file, with the load bias of a position-independent program from the entry address of the stub's auxiliary vector"
       ],
       "docs": [
+        "docs/remote-debugging.md",
         "docs/architecture.md"
       ],
       "limitations": [
-        "no authenticated remote transport, protocol adapter, or remote target lifecycle is published"
+        "A client only: the stub starts or attaches to the program. The protocol has no authentication and no encryption, so a stub is reached on the same host or through a tunnel the user trusts; no authenticated transport is published.",
+        "All-stop mode only. No non-stop mode, reverse execution, tracepoints, host file access or extended-remote launch and attach. No stack walk, source lines or local variables: stops and register values are named by function and data symbol alone, with one load bias, of the program itself; shared libraries are not located.",
+        "One command line runs its operations in turn on one session and leaves. There is no interactive console, no GUI and no agent surface, and no C or Python API.",
+        "The byte order is the stub's own word where it gives one (lldb-server), else the header of the program's file, else the order GDB takes for the architecture; a breakpoint's kind is not read from the code. Registers wider than 64 bits are read as bytes and not written.",
+        "Run against lldb-server with x86-64 Linux programs and, by hand, QEMU's gdbstub with an x86-64 system; gdbserver and other architectures are served only by the stubs the tests write themselves."
       ],
-      "tests": [],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.FramingEscapesAndExpansion",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.StopRepliesReadTheirFields",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.SignalNamesFollowTheirNumbering",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.ASessionWithAStubThatDescribesItsRegistersAsGDBDoes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDRemoteDebugTests",
+          "source": "unittests/RemoteDebugTests.cpp",
+          "filter": "GdbRemote.ASessionWithAStubThatDescribesItsRegistersAsLLDBDoes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
       "public_surfaces": {
         "c": [],
         "python": [],
-        "cli": [],
+        "cli": [
+          "neverd debug",
+          "neverd debug --binary",
+          "neverd debug --byte-order",
+          "neverd debug --connect",
+          "neverd debug --do",
+          "neverd debug --json",
+          "neverd debug --load-bias",
+          "neverd debug --reply-ms",
+          "neverd debug --run-ms"
+        ],
         "json": []
       }
     },

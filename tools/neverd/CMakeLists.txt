@@ -70,6 +70,11 @@ add_neverd_tool(neverd
   cmd/NeverDCmdBytePatch.cpp
   cmd/NeverDCmdMarkup.cpp
   cmd/NeverDCmdSearch.cpp
+  cmd/NeverDCmdDebug.cpp
+  # The debug command's GDB remote client, built with the CLI: a library of
+  # its own on the CLI's link line would order libneverd after LLVM's
+  # archives, and the CLI would hold a second copy of LLVM's options.
+  ${CMAKE_SOURCE_DIR}/lib/remote/GdbRemote.cpp
   cmd/NeverDCmdExport.cpp
   cmd/NeverDCmdFast.cpp
   cmd/NeverDCmdDiff.cpp
@@ -193,6 +198,9 @@ neverd_build_alias(neverd nd)
 if(NOT APPLE)
   target_link_libraries(neverd PRIVATE NeverDSupport)
 endif()
+if(WIN32)
+  target_link_libraries(neverd PRIVATE ws2_32)
+endif()
 
 if(COMMAND neverd_sign_hypervisor)
   neverd_sign_hypervisor(neverd)
@@ -216,6 +224,10 @@ if(BUILD_TESTING OR NEVERD_BUILD_TESTS)
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/object_inspector_test.py"
               "$<TARGET_FILE:neverd>" "$<TARGET_FILE:neverd_shared>" ${_neverd_sections_worker})
     set_tests_properties(NeverDObjectInspectorCLI PROPERTIES TIMEOUT 90 LABELS "CLI;ObjectInspector")
+    add_test(NAME NeverDDebugRemoteCLI
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/debug_remote_test.py"
+              "$<TARGET_FILE:neverd>" "$<TARGET_FILE:neverd_shared>")
+    set_tests_properties(NeverDDebugRemoteCLI PROPERTIES TIMEOUT 180 LABELS "CLI;Debug")
     add_test(NAME NeverDModelScanCLI
       COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/model_scan_test.py"
               "$<TARGET_FILE:neverd>" "${_neverd_sections_worker}" "$<TARGET_FILE:neverd_shared>")

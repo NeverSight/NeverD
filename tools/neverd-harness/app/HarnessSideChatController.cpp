@@ -65,6 +65,7 @@ void HarnessController::connectSideChat(SideChat *chat,
     }
     chat->WorkerPath = resolveWorker();
     chat->Access = Access;
+    chat->AdditionalInstructions = AdditionalInstructions;
     chat->UseMemory = UseMemory;
     chat->GenerateMemory = GenerateMemory;
     if (chat->pendingInputs().isEmpty() || chat->running() ||
@@ -776,6 +777,7 @@ bool HarnessController::submitSideRequest(const QString &mode) {
   }
   chat->WorkerPath = resolveWorker();
   chat->Access = Access;
+  chat->AdditionalInstructions = AdditionalInstructions;
   chat->UseMemory = UseMemory;
   chat->GenerateMemory = GenerateMemory;
   QString error, key;

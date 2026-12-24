@@ -28,6 +28,7 @@
 #include "neverd/loader/ARM/ARMModeCLIStrings.h"
 #include "neverd/loader/MachO/DyldCacheLoad.h"
 #include "neverd/pass/Limits.h"
+#include "neverd/remote/Limits.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/support/Limits.h"
 #include "neverd/unpack/UnpackCLIStrings.h"
@@ -214,6 +215,9 @@ cl::opt<bool> NECode("code",
 cl::SubCommand StringsCmd("strings", "Scan binary for strings");
 cl::SubCommand XrefsCmd("xrefs", "Show cross-references for address");
 cl::SubCommand FuncsCmd("funcs", "List discovered functions");
+cl::SubCommand DebugCmd("debug",
+                        "Drive a program under a GDB remote stub (gdbserver, "
+                        "lldb-server, QEMU's gdbstub)");
 cl::SubCommand
     FastDecompileCmd("fast-decompile",
                      "Write fast pseudocode for reading; not recompilable");
@@ -1697,20 +1701,20 @@ cl::opt<std::string>
                     cl::sub(InfoCmd));
 
 cl::opt<bool> JsonOutput(
-    "json", cl::desc("Output as JSON"), cl::sub(ObjdumpCmd), cl::sub(InfoCmd),
-    cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd), cl::sub(IdentifyCmd),
-    cl::sub(NECmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd), cl::sub(CfgCmd),
-    cl::sub(HexCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),
-    cl::sub(CallTreeCmd), cl::sub(ImportsCmd), cl::sub(ExportsCmd),
-    cl::sub(SegmentsCmd), cl::sub(PluginsCmd), cl::sub(BookmarksCmd),
-    cl::sub(AnnotateCmd), cl::sub(CallGraphCmd), cl::sub(RenameCmd),
-    cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd), cl::sub(OperandsCmd),
-    cl::sub(SearchCmd), cl::sub(SectionsCmd), cl::sub(SymbolsCmd),
-    cl::sub(RelocsCmd), cl::sub(HeadersCmd), cl::sub(EntryPointsCmd),
-    cl::sub(SwitchesCmd), cl::sub(DashboardCmd), cl::sub(SigsCmd),
-    cl::sub(ScanCmd), cl::sub(MobileCmd), cl::sub(DecompileCmd),
-    cl::sub(TypesCmd), cl::sub(PathsCmd), cl::sub(CallTreeCmd),
-    cl::sub(AnalysisSectionsCmd));
+    "json", cl::desc("Output as JSON"), cl::sub(DebugCmd), cl::sub(ObjdumpCmd),
+    cl::sub(InfoCmd), cl::sub(LuaCmd), cl::sub(PythonCmd), cl::sub(JavaCmd),
+    cl::sub(IdentifyCmd), cl::sub(NECmd), cl::sub(FuncsCmd), cl::sub(DisasmCmd),
+    cl::sub(CfgCmd), cl::sub(HexCmd), cl::sub(StringsCmd), cl::sub(XrefsCmd),
+    cl::sub(PathsCmd), cl::sub(CallTreeCmd), cl::sub(ImportsCmd),
+    cl::sub(ExportsCmd), cl::sub(SegmentsCmd), cl::sub(PluginsCmd),
+    cl::sub(BookmarksCmd), cl::sub(AnnotateCmd), cl::sub(CallGraphCmd),
+    cl::sub(RenameCmd), cl::sub(FunctionEditsCmd), cl::sub(ItemsCmd),
+    cl::sub(OperandsCmd), cl::sub(SearchCmd), cl::sub(SectionsCmd),
+    cl::sub(SymbolsCmd), cl::sub(RelocsCmd), cl::sub(HeadersCmd),
+    cl::sub(EntryPointsCmd), cl::sub(SwitchesCmd), cl::sub(DashboardCmd),
+    cl::sub(SigsCmd), cl::sub(ScanCmd), cl::sub(MobileCmd),
+    cl::sub(DecompileCmd), cl::sub(TypesCmd), cl::sub(PathsCmd),
+    cl::sub(CallTreeCmd), cl::sub(AnalysisSectionsCmd));
 
 //===----------------------------------------------------------------------===//
 // Plugins-specific options
@@ -2079,6 +2083,47 @@ cl::opt<std::string> AnnotateText("text",
 cl::opt<std::string>
     AnnotateRemove("remove", cl::desc("Remove annotation at address (hex)"),
                    cl::init(""), cl::sub(AnnotateCmd));
+
+//===----------------------------------------------------------------------===//
+// Debug options
+//===----------------------------------------------------------------------===//
+
+cl::opt<std::string>
+    DebugConnect("connect",
+                 cl::desc("The stub: host:port, or unix:path on a POSIX host"),
+                 cl::Required, cl::value_desc("stub"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugBinary(
+    "binary",
+    cl::desc("The program's file: its functions and symbols name addresses"),
+    cl::init(""), cl::value_desc("file"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugLoadBias(
+    "load-bias",
+    cl::desc("How far past its link addresses the program's image lies"),
+    cl::init(""), cl::value_desc("offset"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugOperations(
+    "do",
+    cl::desc("Operations, parted by ';': features, state, regs [all], reg "
+             "NAME, wreg NAME VALUE, mem ADDR SIZE, wmem ADDR HEX, break ADDR "
+             "[KIND], clear ADDR [KIND], hbreak ADDR [KIND], hclear ADDR "
+             "[KIND], watch|rwatch|awatch ADDR SIZE, unwatch|unrwatch|"
+             "unawatch ADDR SIZE, continue, step, threads, thread ID, detach, "
+             "kill; an address may be a function or a symbol of --binary"),
+    cl::Required, cl::value_desc("operations"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugByteOrder(
+    "byte-order",
+    cl::desc("The target's byte order, little or big; without it the "
+             "stub's own word, the program file's header, or the order GDB "
+             "takes for the architecture"),
+    cl::init(""), cl::value_desc("order"), cl::sub(DebugCmd));
+cl::opt<unsigned>
+    DebugReplyMs("reply-ms", cl::desc("How long the stub may take to answer"),
+                 cl::init(::neverd::limits::remote::kDefaultReplyMilliseconds),
+                 cl::sub(DebugCmd));
+cl::opt<unsigned>
+    DebugRunMs("run-ms",
+               cl::desc("How long a continue may run before it is interrupted"),
+               cl::init(::neverd::limits::remote::kDefaultRunMilliseconds),
+               cl::sub(DebugCmd));
 
 //===----------------------------------------------------------------------===//
 // Export-specific options
