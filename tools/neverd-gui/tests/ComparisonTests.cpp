@@ -34,6 +34,8 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QHeaderView>
+#include <QHoverEvent>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -103,6 +105,51 @@ class ComparisonTests final : public QObject {
                         List->isVisible() && Code->isVisible();
                },
                Timeout);
+  }
+
+  static void checkHistoryHighlight(QTableView &Table) {
+    // A row, not a cell, is the click target. Follow it across columns
+    // without disturbing the selected row, then leave no hover behind.
+    auto &Colors = Theme::instance();
+    const auto Choice = Colors.choice();
+    const auto Restore = qScopeGuard([&] { Colors.setChoice(Choice); });
+    Colors.setMode(Theme::Mode::Dark);
+    auto *Viewport = Table.viewport();
+    const auto Sample = [&](int Row, int Column) {
+      const auto Cell = Table.visualRect(Table.model()->index(Row, Column));
+      return QPoint(Cell.center().x(), Cell.top() + 2);
+    };
+    const auto Fill = [](const QImage &Image, QPoint Point) {
+      return Image.pixelColor(Point * Image.devicePixelRatio());
+    };
+    const auto Selected = Sample(0, 1);
+    const auto Here = Sample(1, 1);
+    const auto Across = Sample(1, 3);
+    QVERIFY(Viewport->rect().contains(Across));
+    QHoverEvent Leave(QEvent::HoverLeave, QPoint(-1, -1), QPoint(-1, -1), Here);
+    QCoreApplication::sendEvent(Viewport, &Leave);
+    const auto Before = Viewport->grab().toImage();
+    QHoverEvent Move(QEvent::HoverMove, Here, Viewport->mapToGlobal(Here),
+                     Here);
+    QCoreApplication::sendEvent(Viewport, &Move);
+    const auto Over = Viewport->grab().toImage();
+    QCOMPARE(Fill(Over, Selected), Fill(Before, Selected));
+    QCOMPARE(Fill(Over, Here), Colors.chrome("Hover"));
+    QCOMPARE(Fill(Over, Across), Fill(Over, Here));
+    QCoreApplication::sendEvent(Viewport, &Leave);
+    QCOMPARE(Viewport->grab().toImage(), Before);
+
+    // In high contrast the selected fill can be transparent. Its
+    // perimeter must still distinguish the selected row from a hover.
+    for (auto Mode :
+         {Theme::Mode::HighContrastLight, Theme::Mode::HighContrastDark}) {
+      Colors.setMode(Mode);
+      const auto Image = Viewport->grab().toImage();
+      const auto Edge = Colors.chrome("ListSelectionBorder");
+      const int Top = Table.rowViewportPosition(0);
+      QCOMPARE(Fill(Image, QPoint(Here.x(), Top)), Edge);
+      QCOMPARE(Fill(Image, QPoint(Across.x(), Top)), Edge);
+    }
   }
 
 private slots:
@@ -294,6 +341,33 @@ private slots:
       QVERIFY2(Accented == QStringList{QLatin1String(Main)},
                qPrintable(QStringLiteral("%1: %2").arg(QLatin1String(Name),
                                                        Accented.join(' '))));
+      // The nested table and its detail tabs should read like the parent,
+      // not a native spreadsheet with unmarked pages.
+      for (auto *Table : Review->findChildren<QTableView *>()) {
+        if (!qobject_cast<ComparisonModel *>(Table->model()))
+          continue;
+        QVERIFY2(!Table->showGrid(), qPrintable(Table->objectName()));
+        QVERIFY(Table->verticalHeader()->defaultSectionSize() >=
+                Table->fontMetrics().height());
+      }
+      auto *Tabs = Review->findChild<QTabWidget *>();
+      QVERIFY(Tabs);
+      QCOMPARE(Tabs->count(), 2);
+      QVERIFY(!Tabs->tabIcon(0).isNull());
+      QVERIFY(!Tabs->tabIcon(1).isNull());
+      QVERIFY(Tabs->tabIcon(0).pixmap(16).toImage() !=
+              Tabs->tabIcon(1).pixmap(16).toImage());
+
+      if (auto *List = Review->findChild<QTableView *>("changesTable")) {
+        // Widen the text being compared, not the trailing status.
+        const int First = List->columnWidth(3);
+        const int Last = List->columnWidth(5);
+        Review->resize(Review->width() + 200, Review->height());
+        QTRY_VERIFY(List->columnWidth(3) > First);
+        QVERIFY(qAbs(List->columnWidth(3) - List->columnWidth(4)) <= 1);
+        QCOMPARE(List->columnWidth(5), Last);
+      }
+
       // Analyst review's main action is on its form's page.  With the
       // selected record in front the form is hidden, and saving the
       // comparison takes the accent: no page is left without one.
@@ -3466,8 +3540,9 @@ private slots:
         Qt::LeftButton);
     auto *Dialog = Parent->findChild<ComparisonReviewDialog *>();
     QVERIFY(Dialog);
-    auto *Rows = qobject_cast<ComparisonModel *>(
-        Dialog->findChild<QTableView *>("reviewHistory")->model());
+    auto *Table = Dialog->findChild<QTableView *>("reviewHistory");
+    QVERIFY(Table);
+    auto *Rows = qobject_cast<ComparisonModel *>(Table->model());
     auto *Case = Dialog->findChild<QLineEdit *>("reviewCase");
     auto *Author = Dialog->findChild<QLineEdit *>("reviewAuthor");
     auto *Note = Dialog->findChild<QPlainTextEdit *>("reviewNote");
@@ -3484,8 +3559,10 @@ private slots:
     QTRY_VERIFY_WITH_TIMEOUT(!Rows->row(0).isEmpty(), Timeout);
     QCOMPARE(Rows->row(0)["source"].toString(), QString("analyst"));
     QVERIFY(Note->toPlainText().isEmpty());
-    Note->setPlainText(
-        "Manual patch-present fixture claim, without engine validation.");
+    // Percent placeholders in a note are data, not fields for the event ID.
+    const auto Text =
+        QStringLiteral("Notes for %1, then %2.\n\nKeep <b>literal</b>.");
+    Note->setPlainText(Text);
     Assessment->setCurrentIndex(4);
     QTRY_VERIFY_WITH_TIMEOUT(Append->isEnabled(), Timeout);
     QTest::mouseClick(Append, Qt::LeftButton);
@@ -3494,9 +3571,45 @@ private slots:
     QCOMPARE(Rows->row(0)["assessment"].toString(), QString("patch_present"));
     QCOMPARE(Rows->row(0)["semantic_validation"].toString(),
              QString("not_performed"));
+    auto *Record = Dialog->findChild<QPlainTextEdit *>("reviewRecord");
+    QVERIFY(Record);
+    QTRY_VERIFY_WITH_TIMEOUT(Record->toPlainText().contains(Text), Timeout);
+    // The label in the table, selected record and draft use the same
+    // localized caption. Saved rows keep the stable protocol value.
+    QCOMPARE(Rows->index(0, 2).data().toString(), Assessment->currentText());
+    QVERIFY(Record->toPlainText().contains(Assessment->currentText()));
+    QCOMPARE(Record->extraSelections().size(), 2);
+    const auto Event = Rows->row(0)["id"].toString();
+    QVERIFY(!Event.isEmpty() && Record->toPlainText().contains(Event));
+    QVERIFY(!Record->toPlainText().contains("%10"));
+
+    checkHistoryHighlight(*Table);
+
     auto *Latest = Dialog->findChild<QCheckBox *>("reviewLatest");
     Latest->setChecked(true);
     QTRY_COMPARE_WITH_TIMEOUT(Rows->rowCount(), 1, Timeout);
+    // A filter miss clears the old record, never the draft. Removing the
+    // case in the field restores the history with the other filter intact.
+    auto *Filter = Dialog->findChild<QLineEdit *>("reviewCaseFilter");
+    const auto Draft = QStringLiteral("Still editing");
+    Note->setPlainText(Draft);
+    QSignalSpy Loaded(Rows, &ComparisonModel::pageReady);
+    QTest::keyClicks(Filter, "another-case");
+    QCOMPARE(Rows->rowCount(), 1);
+    QVERIFY(Loaded.isEmpty());
+    QTest::keyClick(Filter, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(!Loaded.isEmpty(), Timeout);
+    QCOMPARE(Rows->rowCount(), 0);
+    QVERIFY(Record->toPlainText().isEmpty());
+    auto *Empty = Dialog->findChild<QLabel *>("reviewEmpty");
+    QVERIFY(Empty && Empty->isVisible() && !Empty->text().isEmpty());
+    Filter->selectAll();
+    QTest::keyClick(Filter, Qt::Key_Backspace);
+    QTRY_COMPARE_WITH_TIMEOUT(Rows->rowCount(), 1, Timeout);
+    QTRY_VERIFY_WITH_TIMEOUT(Record->toPlainText().contains(Text), Timeout);
+    QVERIFY(!Empty->isVisible());
+    QVERIFY(Latest->isChecked());
+    QCOMPARE(Note->toPlainText(), Draft);
     const auto Saved = Directory.filePath("analyst-review.nddiff");
     Session.command("comparison_save", {{"path", Saved}});
     QTRY_VERIFY_WITH_TIMEOUT(!Session.busy(), Timeout);
@@ -3601,15 +3714,33 @@ private slots:
                       Qt::LeftButton);
     QCOMPARE(Inspect.count(), 1);
     QCOMPARE(Inspect[0][1].toString(), QString("0x1000"));
+    // Changing the upper filter invalidates the selected detail now,
+    // not when the next page happens to arrive.
+    auto *Tabs = Dialog->findChild<QTabWidget *>("impactSiteTabs");
+    auto *Details = Dialog->findChild<QPlainTextEdit *>("impactSiteDetails");
+    QVERIFY(Tabs && Details);
+    QVERIFY(Tabs->isTabEnabled(1) && !Details->toPlainText().isEmpty());
+    Tabs->setCurrentIndex(1);
     auto *FunctionKind = Dialog->findChild<QComboBox *>("impactFunctionKind");
     FunctionKind->setCurrentIndex(1);
+    QVERIFY(Details->toPlainText().isEmpty());
+    QCOMPARE(Tabs->currentIndex(), 0);
+    QVERIFY(!Tabs->isTabEnabled(1));
     QTRY_COMPARE_WITH_TIMEOUT(Rows->rowCount(), 1, Timeout);
     QTRY_VERIFY_WITH_TIMEOUT(!Rows->row(0).isEmpty(), Timeout);
     QCOMPARE(Rows->row(0)["address"].toString(), QString("0x1000"));
     FunctionKind->setCurrentIndex(0);
     QTRY_COMPARE_WITH_TIMEOUT(Rows->rowCount(), 2, Timeout);
+    auto *Empty = Dialog->findChild<QLabel *>("impactSiteEmpty");
+    QVERIFY(Empty);
+    QTRY_VERIFY_WITH_TIMEOUT(Empty->isVisible(), Timeout);
+    QCOMPARE(SiteRows->rowCount(), 0);
+    QVERIFY(!Tabs->isTabEnabled(1));
     auto *Kind = Dialog->findChild<QComboBox *>("impactSiteKind");
     Kind->setCurrentIndex(2);
+    QVERIFY(!Empty->isVisible());
+    QTRY_VERIFY_WITH_TIMEOUT(Tabs->isTabEnabled(1), Timeout);
+    QVERIFY(!Details->toPlainText().isEmpty());
     QTRY_COMPARE_WITH_TIMEOUT(SiteRows->rowCount(), 1, Timeout);
     QTRY_VERIFY_WITH_TIMEOUT(!SiteRows->row(0).isEmpty(), Timeout);
     QCOMPARE(SiteRows->row(0)["instruction"].toObject()["address"].toString(),

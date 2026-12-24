@@ -47,6 +47,12 @@ struct RequestObjectImport {
 using RequestThreadFork =
     std::function<QJsonObject(const QString &title, const QString &through)>;
 
+// Resolved once for the owning conversation at the start of each turn.
+struct PromptInstructions {
+  QString Text;
+  bool Replace = false;
+};
+
 struct ResearchRunOptions {
   QString SessionId;
   bool CompactOnly = false;
@@ -58,7 +64,7 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
-  QString AdditionalInstructions;
+  PromptInstructions Instructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   std::shared_ptr<const AnswerSchema> OutputSchema;
@@ -267,7 +273,7 @@ private:
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   QString SessionId, ContextDirectory, UserPrompt;
-  QString AdditionalInstructions;
+  PromptInstructions Instructions;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
   QPointer<ModelClient> GoalReviewer;

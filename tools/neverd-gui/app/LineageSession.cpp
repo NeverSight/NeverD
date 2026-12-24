@@ -11,6 +11,7 @@
 #include "LineageSession.h"
 
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 
 #include <QJsonArray>
 #include <QTimer>
@@ -118,7 +119,7 @@ void LineageSession::load(const QJsonObject &Payload) {
                 Message = tr("The version graph file is not valid UTF-8 JSON. "
                              "Check the file and try again.");
               else
-                Message = Error["message"].toString();
+                Message = workerDiagnostic(Error["message"].toString());
               if (!Summary.isEmpty())
                 Message += tr("\nYour previous graph is still available.");
               emit failed(Message);
@@ -138,7 +139,7 @@ void LineageSession::save(const QString &Path, const QString &Report) {
   request(Report.isEmpty() ? "lineage_save" : "lineage_save_report", Payload,
           this, [this](const QJsonObject &Value) {
             if (Value["status"] != QJsonValue("ok")) {
-              Message = Value["error"].toObject()["message"].toString();
+              Message = workerFailureText(Value);
               emit failed(Message);
               return;
             }
@@ -157,7 +158,7 @@ void LineageSession::editReleases(QJsonObject Edit, const QJsonObject &Options,
   request("lineage_edit_releases", {{"edit", Edit}, {"options", Options}}, this,
           [this, Focus](const QJsonObject &Value) {
             if (Value["status"] != QJsonValue("ok")) {
-              Message = Value["error"].toObject()["message"].toString();
+              Message = workerFailureText(Value);
               Message += tr("\nYour previous graph is still available.");
               emit failed(Message);
               return;

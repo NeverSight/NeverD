@@ -354,6 +354,7 @@ private:
   std::unique_ptr<ReadCheck> LocalRead;
   bool RecheckingRead = false;
   bool ReadConclusions = false;
+  bool ReadBinding = false;
   enum class ReadReader { Off, Corroborate, Quote, Locate, Choose };
   ReadReader Reader = ReadReader::Off;
   struct ReadJudgment {

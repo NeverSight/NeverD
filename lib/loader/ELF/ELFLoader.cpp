@@ -27,6 +27,7 @@
 #include "neverd/Limits.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/DWARF/ItaniumEH.h"
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ARMEHABI.h"
 #include "neverd/loader/ELF/ELFLoaderUtils.h"
 #include "neverd/loader/ELF/EhFrameHdr.h"
@@ -360,6 +361,10 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
     if (!IsRelocatable)
       elf_loader::recordBoundFunctionImports(Img);
   }
+  // The slots bound to the image's own objects, which a call through an
+  // exported function pointer loads the pointer's address from.
+  if (!IsRelocatable)
+    recordBoundObjectCells(Img);
   if (PPC32PLT.Count)
     if (auto E = elf_loader::readPPC32Linkage(Img, PPC32PLT))
       return E;

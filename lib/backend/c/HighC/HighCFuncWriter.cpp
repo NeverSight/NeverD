@@ -54,6 +54,7 @@
 #include "neverd/ir/high/ItaniumHandlers.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
 #include "neverd/ir/med/MedCallConvention.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -7786,6 +7787,11 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
       llvm::scope_exit([&] { LocalConstants.writeEnd(OS); });
   if (EmitFunctionWrapper && Func.Entry && !PortableInterface)
     OS << "/* neverd.entry: 0x" << llvm::utohexstr(Func.Entry) << " */\n";
+  if (EmitFunctionWrapper && !PortableInterface && !Func.SourceTypeHint &&
+      Opts.Image && x86LinuxVerwSelector(*Opts.Image, Func.Entry, Func.Name)) {
+    OS << X86LinuxVerwObject;
+    return;
+  }
   // A definition whose identifier is not its symbol names the symbol as its
   // language does (`QDomNode::nodeType() const`, `main.main`) or as the image
   // spells it (`_fini`), unless the debug name's comment below says the same.
@@ -7861,6 +7867,14 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     const auto UD0Entry = Opts.TheArch == Arch::X64
                               ? x86UD0EntryBody(Opts.Image, Func)
                               : std::nullopt;
+    const auto LinuxFrame =
+        Opts.Image && !Func.SourceTypeHint
+            ? x86LinuxNativeFrame(*Opts.Image, Func.Entry, Func.Name)
+            : std::string{};
+    if (!LinuxFrame.empty())
+      OS << "/* Physical Linux entry: incoming registers and stack, not a C "
+            "call. */\n"
+            "__attribute__((naked)) ";
     if (UD0Entry || Func.AArch64SVEContextRestore)
       OS << "__attribute__((naked)) ";
     if (RecordEntry)
@@ -8073,6 +8087,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     if (Func.AArch64SVEContextRestore) {
       writeAArch64SVEContextRestore(OS, *Func.AArch64SVEContextRestore);
       OS << "}\n";
+      return;
+    }
+    if (!LinuxFrame.empty()) {
+      c_stub::writeDispatchFrameBody(OS, LinuxFrame);
       return;
     }
     if (UD0Entry) {

@@ -110,14 +110,21 @@ void HarnessController::linkWorkbench(const QJsonObject &peer,
                            activeProject()["sessionTitle"].toString() + " · " +
                            record["objectName"].toString() + "\n" +
                            session.ProjectId + "/" + session.Id;
+  QJsonObject request{{"kind", "location"},
+                      {"uri", uri},
+                      {"state", location["state"]},
+                      {"destination", destination},
+                      {"evidence", record["id"]}};
+  // The ordinary deep link locates the target, not a row in a stored
+  // result. A supporting workbench can also show its live references.
+  if (record["tool"] == "list_xrefs") {
+    const auto arguments = record["arguments"].toObject();
+    request["references"] = arguments.contains("direction")
+                                ? arguments.value("direction")
+                                : QJsonValue("to");
+  }
   auto *socket = workbench::send(
-      this, peer,
-      {{"kind", "location"},
-       {"uri", uri},
-       {"state", location["state"]},
-       {"destination", destination},
-       {"evidence", record["id"]}},
-      Profile.TimeoutSeconds,
+      this, peer, request, Profile.TimeoutSeconds,
       [this, record, session, peer](const QJsonObject &message) {
         if (session != activeSession())
           return;

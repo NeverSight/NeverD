@@ -73,6 +73,11 @@ in standard themes. Selection changes the background, not the icon color.
 
 A plugin's own icons (`iconFromFile`) keep the colors they were drawn in.
 
+NeverD's `jump_function` and `jump_name` pair a rising arrow with a small
+cube or tag. Only the jump commands carry the arrow. The Functions and
+Names panes keep their unmodified Codicons and share their respective hues
+with the jump commands.
+
 NeverD's `list_remove` pairs a short list with a circled minus. The teal
 mark removes one entry from a list, not a file from disk. The project menu
 in Harness uses the same drawing at 16 px. Reserve the bin for deletion.

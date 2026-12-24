@@ -10,6 +10,7 @@
 #include "RewriteFunctionDialog.h"
 
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -88,6 +89,7 @@ RewriteFunctionDialog::RewriteFunctionDialog(Session &session, Address function,
   layout->addWidget(split);
   status_ =
       new QLabel(tr("Preparing compilable C and original bindings…"), this);
+  status_->setTextFormat(Qt::PlainText);
   status_->setWordWrap(true);
   layout->addWidget(status_);
   auto *buttons = new QDialogButtonBox(this);
@@ -126,7 +128,7 @@ RewriteFunctionDialog::RewriteFunctionDialog(Session &session, Address function,
         compile_->setEnabled(true);
       },
       [this](const QString &, const QString &error) {
-        status_->setText(error);
+        status_->setText(patchDiagnostic(error));
       });
 }
 void RewriteFunctionDialog::compile() {
@@ -171,7 +173,7 @@ void RewriteFunctionDialog::compile() {
         compare_->setEnabled(true);
       },
       [this](const QString &, const QString &error) {
-        status_->setText(error);
+        status_->setText(patchDiagnostic(error));
         compile_->setEnabled(true);
       });
 }

@@ -270,7 +270,7 @@ ToolButton {
                     Layout.fillWidth: true
                     Layout.bottomMargin: Theme.spaceTiny
                     implicitHeight: 1
-                    color: Theme.tableRule
+                    color: Theme.sectionLine
                 }
                 ActionButton {
                     objectName: "resumeWork"

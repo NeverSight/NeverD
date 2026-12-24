@@ -1253,6 +1253,10 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
       continue;
     if (It->second != &S) {
       Calls.Direct.erase(S.Addr);
+      if (Calls.GetUser64 == S.Addr)
+        Calls.GetUser64 = InvalidVA;
+      if (Calls.GetUser64NoCheck == S.Addr)
+        Calls.GetUser64NoCheck = InvalidVA;
       Calls.Pairs.erase(S.Addr);
     }
     Selected.erase(It);
@@ -1305,24 +1309,6 @@ unsigned xenPayloadWords(uint64_t Selector,
   default:
     return 5;
   }
-}
-
-// A linked static-call trampoline is a transfer, not an ordinary SysV
-// implementation. Check the named target as well as the trampoline tag.
-bool xenTrampoline(const BinaryImage &Image, const Symbol &S) {
-  if (S.Size != 8 || !Image.isCodeRange(S.Addr, S.Size) ||
-      Image.functionHasBytePatch(S.Addr))
-    return false;
-  const auto *P = Image.readVA(S.Addr, S.Size);
-  if (!P || P[0] != 0xe9 || P[5] != 0x0f || P[6] != 0xb9 || P[7] != 0xcc)
-    return false;
-  const auto Jump =
-      decodeDirectBranch(Image.Arch, Image.Mode, P, 5, S.Addr, {.Jumps = true});
-  if (!Jump || !Jump->target())
-    return false;
-  const auto Name = helperName(Image, *Jump->target());
-  return Name == "xen_hypercall_hvm" || Name == "xen_hypercall_pv" ||
-         Name == "xen_hypercall_amd" || Name == "xen_hypercall_intel";
 }
 
 // asm/paravirt.h: halt, cache, CR2/CR3 and page stores are PVOP_VCALLs;
@@ -1874,7 +1860,7 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
         S.Name == "irq_entries_start" || S.Name == "spurious_entries_start")
       Entries.push_back(&S);
     if (S.IsFunc && S.Name == "__SCT__xen_hypercall" &&
-        xenTrampoline(Image, S)) {
+        !x86LinuxXenTarget(Image, S).empty()) {
       Calls.XenTrampoline = S.Addr;
       continue;
     }
@@ -2132,6 +2118,28 @@ bool loadsMember(const LowBlock &Block, size_t Index,
 }
 } // namespace
 
+// A linked static-call trampoline is a transfer, not an ordinary SysV
+// implementation. Check the named target as well as the trampoline tag.
+llvm::StringRef x86LinuxXenTarget(const BinaryImage &Image, const Symbol &S) {
+  if (Image.Arch != Arch::X64 || !S.IsFunc || S.IsBoundaryGuess ||
+      S.Origin != NameOrigin::Stated || S.Name != "__SCT__xen_hypercall" ||
+      S.Size != 8 || !Image.isCodeRange(S.Addr, S.Size) ||
+      Image.functionHasBytePatch(S.Addr))
+    return {};
+  const auto *P = Image.readVA(S.Addr, S.Size);
+  if (!P || P[0] != 0xe9 || P[5] != 0x0f || P[6] != 0xb9 || P[7] != 0xcc)
+    return {};
+  const auto Jump =
+      decodeDirectBranch(Image.Arch, Image.Mode, P, 5, S.Addr, {.Jumps = true});
+  if (!Jump || !Jump->target())
+    return {};
+  const auto Name = helperName(Image, *Jump->target());
+  if (Name == "xen_hypercall_hvm" || Name == "xen_hypercall_pv" ||
+      Name == "xen_hypercall_amd" || Name == "xen_hypercall_intel")
+    return Name;
+  return {};
+}
+
 std::optional<uint8_t> i386LinuxWordRegparm(const BinaryImage *Image,
                                             const MedOp &Op, size_t Count) {
   if (!Image || Image->Arch != Arch::X86 || !Op.IntegerCallSignature ||
@@ -2250,13 +2258,92 @@ static std::optional<va_t> featureTestExit(const BinaryImage &Image,
   return Exit ? Exit->target() : std::nullopt;
 }
 
+namespace {
+// Optional, use-specific companion to the cold frame depth proof. A
+// register is inherited only if *every* predecessor path reaches a
+// matching definition before the parent's entry. A backedge supplies
+// neither an initializer nor another implicit entry.
+struct ColdDefinitions {
+  struct Node {
+    llvm::SmallVector<va_t, 2> Preds;
+    uint32_t Written = 0;
+    std::optional<uint32_t> Selector;
+    std::optional<int64_t> FrameAddress;
+  };
+  llvm::DenseMap<va_t, Node> Nodes;
+  va_t Parent = InvalidVA, Current = InvalidVA;
+  uint64_t NumberReg, AddressReg;
+
+  ColdDefinitions(uint64_t Number, uint64_t Address)
+      : NumberReg(Number), AddressReg(Address) {}
+
+  bool observe(Decoder &Dec, const DecodedInsn &I,
+               std::optional<int64_t> Depth) {
+    auto &N = Nodes[Current];
+    cs_regs Read, Written;
+    uint8_t NR, NW;
+    if (cs_regs_access(Dec.getHandle(), I.Raw, Read, &NR, Written, &NW) !=
+        CS_ERR_OK)
+      return false;
+    for (auto Reg : llvm::ArrayRef(Written, NW)) {
+      const auto Offset = mapCapstoneReg(static_cast<x86_reg>(Reg)).Offset;
+      if (Offset == NumberReg || Offset == AddressReg)
+        N.Written |= family(Offset);
+    }
+    const auto &X = I.Raw->detail->x86;
+    const auto &Dst = X.operands[0], &Src = X.operands[1];
+    if (X.op_count != 2 || Dst.type != X86_OP_REG)
+      return true;
+    const auto Reg = mapCapstoneReg(Dst.reg).Offset;
+    if (Reg == NumberReg && I.Id == X86_INS_MOV && Dst.size == 4 &&
+        Src.type == X86_OP_IMM)
+      N.Selector = uint32_t(Src.imm);
+    if (Reg == AddressReg && Depth && I.Id == X86_INS_LEA && Dst.size == 8 &&
+        Src.type == X86_OP_MEM && Src.mem.base == X86_REG_RSP &&
+        !Src.mem.segment && !Src.mem.index && Src.mem.disp >= 0 &&
+        Src.mem.disp < *Depth)
+      N.FrameAddress = Src.mem.disp - *Depth;
+    return true;
+  }
+
+  template <typename T>
+  std::optional<T> incoming(va_t Entry, uint64_t Reg,
+                            std::optional<T> Node::*Field) const {
+    llvm::SmallVector<va_t, 16> Pending{Entry};
+    llvm::SmallDenseSet<va_t, 16> Seen;
+    std::optional<T> Result;
+    while (!Pending.empty()) {
+      const auto PC = Pending.pop_back_val();
+      if (!Seen.insert(PC).second)
+        continue;
+      const auto It = Nodes.find(PC);
+      if (It == Nodes.end())
+        return {};
+      const auto &N = It->second;
+      if (N.Written & family(Reg)) {
+        const auto &Value = N.*Field;
+        if (!Value || (Result && Result != Value))
+          return {};
+        Result = Value;
+      } else {
+        if (PC == Parent || N.Preds.empty())
+          return {};
+        Pending.append(N.Preds);
+      }
+    }
+    return Result;
+  }
+};
+} // namespace
+
 // A selected .cold continuation inherits its parent's frame. On i386 we
 // need EBP - ESP to separate a spill from pushed arguments. On amd64,
 // which may omit the frame pointer, we need the depth below the parent's
 // return PC to prove that the first word belongs to the frame instead.
-std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
-                                         const MedFunc &Func,
-                                         const X86LinuxCalls *Calls) {
+static std::optional<int64_t> walkColdFrame(const BinaryImage &Image,
+                                            const MedFunc &Func,
+                                            const X86LinuxCalls *Calls,
+                                            ColdDefinitions *Flow) {
   const bool Wide = Image.Arch == Arch::X64;
   if (!Wide && Image.Arch != Arch::X86)
     return std::nullopt;
@@ -2281,11 +2368,15 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
   auto Reach = [&](va_t PC, Depth D) {
     if (PC - Part.Parent >= Part.ParentSize && PC - Func.Entry >= Part.Size)
       return false;
+    if (Flow && Flow->Current != InvalidVA)
+      Flow->Nodes[PC].Preds.push_back(Flow->Current);
     auto [It, Fresh] = Seen.try_emplace(PC, D);
     if (Fresh && PC != Func.Entry)
       Work.push_back(PC);
     return It->second == D;
   };
+  if (Flow)
+    Flow->Parent = Part.Parent;
   Reach(Part.Parent, Wide ? Depth(0) : std::nullopt);
   while (!Work.empty()) {
     const auto PC = Work.pop_back_val();
@@ -2298,6 +2389,11 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
     DecodedInsn I;
     if (!Dec.decodeOne((Hot ? Bytes : Cold) + At, Left, PC, I))
       return std::nullopt;
+    if (Flow) {
+      Flow->Current = PC;
+      if (!Flow->observe(Dec, I, D))
+        return std::nullopt;
+    }
     const auto &X = I.Raw->detail->x86;
     const auto &A = X.operands[0], &B = X.operands[1];
     if (I.Id == X86_INS_RET)
@@ -2415,6 +2511,12 @@ std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
       return std::nullopt;
   }
   return Seen.lookup(Func.Entry);
+}
+
+std::optional<int64_t> x86LinuxColdFrame(const BinaryImage &Image,
+                                         const MedFunc &Func,
+                                         const X86LinuxCalls *Calls) {
+  return walkColdFrame(Image, Func, Calls, nullptr);
 }
 
 bool isX86LinuxBoundUserStore(const MedFunc &Func, Arch TheArch) {
@@ -5124,6 +5226,151 @@ i386StackCallback(const BinaryImage &Image, const LowFunc &Func,
   return ABI;
 }
 
+// lib/decompress_* passes error(char *) as the first stack argument.
+// Its address is often spilled in the prologue and reloaded after the
+// input loop. Only bind the callback type: keep the load and the actual
+// message operand. A different stack word may be fill or flush.
+static bool reloadsErrorCallback(const LowFunc &F, const LowBlock &B,
+                                 size_t Index, const NdVar &Target,
+                                 size_t &Work) {
+  if (!lowBlocksShowEveryEntry(CallRegisterBodyView(F)) || Index < 4 ||
+      !Target.isReg() || Target.Size != 8 || Target.Offset == RDI)
+    return false;
+  auto Ops = llvm::ArrayRef(B.Ops).take_front(Index);
+  // Scheduling may place the message on either side of the reload,
+  // with an unrelated status update in between. Follow the last write
+  // to each carrier, stopping at calls or any partial overwrite.
+  bool Message = false;
+  std::optional<MemberAddress> Slot;
+  while (!Ops.empty() && (!Message || !Slot)) {
+    if (!Work)
+      return false;
+    --Work;
+    const auto &Op = Ops.back();
+    Ops = Ops.drop_back();
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      return false;
+    if (!Op.Output.isReg())
+      continue;
+    if (!Message && Op.Output.Offset / 8 == RDI / 8) {
+      if (Op.Opcode != NdOp::COPY || Op.Output != NdVar::reg(RDI, 8) ||
+          !Op.Inputs[0].isConst())
+        return false;
+      Message = true;
+    }
+    if (!Slot && Op.Output.Offset / 8 == Target.Offset / 8) {
+      if (Op.Opcode != NdOp::COPY || Op.Output != Target || Ops.empty())
+        return false;
+      const auto &Read = Ops.back();
+      if (Read.Opcode != NdOp::LOAD || Read.Output.Size != 8 ||
+          Op.Inputs[0] != Read.Output || Op.Addr != Read.Addr)
+        return false;
+      Slot = memberAddress(Ops);
+      if (!Slot)
+        return false;
+    }
+  }
+  const auto SP = NdVar::reg(RSP, 8);
+  if (!Message || !Slot || Slot->Base != SP || Slot->Offset % 8 ||
+      !Slot->Offset)
+    return false;
+  const auto &Entry = F.Blocks.front();
+  if (!Entry.Preds.empty() || Entry.StartAddr != F.Entry)
+    return false;
+
+  // Prove the source at the store, counting pushes as well as SUB.
+  uint64_t Depth = 0;
+  std::optional<NdVar> Incoming;
+  std::optional<size_t> Spill;
+  const auto Prefix = llvm::ArrayRef(Entry.Ops);
+  for (size_t I = 0; I < Prefix.size(); ++I) {
+    const auto &Op = Prefix[I];
+    if (!Work)
+      return false;
+    --Work;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      return false;
+    if (Op.Output == SP) {
+      if (Incoming || Op.Opcode != NdOp::INT_SUB || Op.Inputs[0] != SP ||
+          !Op.Inputs[1].isConst() || Op.Inputs[1].Offset > INT32_MAX)
+        return false;
+      Depth += Op.Inputs[1].Offset;
+    } else if (Op.Opcode == NdOp::LOAD && Op.Output.Size == 8 &&
+               I + 1 < Prefix.size()) {
+      const auto At = memberAddress(Prefix.take_front(I + 1));
+      const auto &Next = Prefix[I + 1];
+      if (At && At->Base == SP && At->Offset == Depth + 8 &&
+          Next.Addr == Op.Addr && Next.Opcode == NdOp::COPY &&
+          Next.Inputs[0] == Op.Output && Next.Output.isReg() &&
+          Next.Output.Size == 8) {
+        if (Incoming || !Work || Next.Output == SP)
+          return false;
+        Incoming = Next.Output;
+        ++I; // Consume exactly this load's register copy.
+        --Work;
+        continue;
+      }
+    }
+    if (Incoming && Op.Output.isReg() &&
+        Op.Output.Offset / 8 == Incoming->Offset / 8)
+      return false;
+    if (Incoming && Op.Opcode == NdOp::STORE && Op.Inputs[1] == *Incoming) {
+      const auto At = memberAddress(Prefix.take_front(I + 1));
+      if (At && At->Base == SP && At->Offset == Slot->Offset &&
+          Slot->Offset + 8 <= Depth) {
+        Spill = I;
+        break;
+      }
+    }
+  }
+  if (!Spill)
+    return false;
+  // No frame change or overlapping store may reach this reload. Inspect
+  // predecessors, not unrelated cleanup paths which pop the frame.
+  llvm::SmallVector<const LowBlock *, 8> Pending{&B};
+  llvm::SmallDenseSet<int, 8> Seen;
+  bool Reached = false;
+  size_t End = Index;
+  while (!Pending.empty()) {
+    auto *Block = Pending.pop_back_val();
+    if (!Block->ExceptionalPreds.empty() || hasIndependentEntry(F, *Block))
+      return false;
+    const auto Before = llvm::ArrayRef(Block->Ops).take_front(End);
+    for (size_t I = Before.size(); I;) {
+      if (!Work)
+        return false;
+      --Work;
+      const auto &Op = Before[--I];
+      if (Block == &Entry && I == *Spill) {
+        Reached = true;
+        break;
+      }
+      if (Op.Output.isReg() && Op.Output.Offset / 8 == RSP / 8)
+        return false;
+      if (Op.Opcode != NdOp::STORE)
+        continue;
+      auto At = memberAddress(Before.take_front(I + 1));
+      if (Op.Inputs[0] == SP)
+        At = MemberAddress{SP, 0};
+      if (At && At->Base == SP && At->Offset < Slot->Offset + 8 &&
+          At->Offset + Op.Inputs[1].Size > Slot->Offset)
+        return false;
+    }
+    if (Block != &Entry && Block->Preds.empty())
+      return false;
+    for (int Pred : Block->Preds) {
+      if (!Work || unsigned(Pred) >= F.Blocks.size())
+        return false;
+      --Work;
+      if (Seen.insert(Pred).second)
+        Pending.push_back(&F.Blocks[Pred]);
+    }
+    if (!Pending.empty())
+      End = Pending.back()->Ops.size();
+  }
+  return Reached;
+}
+
 std::optional<X86LinuxCall> X86LinuxCalls::callback(
     const BinaryImage &Image, const LowFunc &Func, const LowBlock &Block,
     size_t Index, const NdVar &Target, size_t &Work, UnchangedGPRs &Unchanged,
@@ -5423,6 +5670,17 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     return std::nullopt;
   const auto Layout =
       getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  if (Image.Arch == Arch::X64 && !Image.IsRelocatable &&
+      Func.Name == "unlzma" &&
+      Callbacks->lookup(Image, Func.Entry) == Func.Name &&
+      reloadsErrorCallback(Func, Block, Index, Target, Work)) {
+    const auto Error = types::btfIntegerCallback(
+        *Callbacks->Types, Func.Name, Layout.Registers.size(), {},
+        limits::ir::kMaxSourceABIParameters);
+    if (Error && !Error->ResultBytes && Error->Widths.size() == 1 &&
+        Error->Widths.front() == 8)
+      return callbackABI(Error, Layout.Registers);
+  }
   // Packet taps come from a list rather than an incoming parameter.
   // dev_add_pack supplies the record type. Only the delivery method
   // receives that same object as its third argument; id_match does not.
@@ -5663,6 +5921,19 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       Read = &S;
     else if (S.Name == "is_ISA_range")
       Range = S.Addr;
+    // Unlike a C long long result, this load also returns a separate
+    // status. The checked and unchecked helpers have distinct fault paths.
+    if (S.IsFunc &&
+        (S.Name == "__get_user_8" || S.Name == "__get_user_nocheck_8")) {
+      if (S.Size && Image.isCodeRange(S.Addr, S.Size) &&
+          !Image.functionHasBytePatch(S.Addr) &&
+          Selected.try_emplace(S.Addr, &S).second) {
+        auto &Target = S.Name == "__get_user_8" ? Calls->GetUser64
+                                                : Calls->GetUser64NoCheck;
+        Target = S.Addr;
+      }
+      continue;
+    }
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
     auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, WidePte, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||
@@ -5732,7 +6003,61 @@ X86LinuxCalls::forwardedSlotArguments(const BinaryImage &Image, va_t Wrapper,
   return &It->second.Arguments;
 }
 
-void X86LinuxCalls::refineXenArguments(MedFunc &Func) const {
+// A cold diagnostic can re-enter the same hypercall loop. Its selector
+// and the address of its payload were set up once in the parent, not by
+// the C logger. Use the store's actual SSA address, not a second frame.
+static std::optional<uint32_t>
+inheritedXenSelector(const BinaryImage &Image, const X86LinuxCalls &Calls,
+                     MedFunc &Func, const MedBlock &Block, MedOp &Call,
+                     MedDefSiteIndex &Defs) {
+  if (!x86LinuxColdPart(Image, Func.Entry) || Func.SourceTypeHint ||
+      !Image.BytePatchRanges.empty())
+    return {};
+  const auto D = Defs.find(Call.Inputs[1]);
+  if (!D.Op || D.Ambiguous || D.Op->Opcode != NdOp::INT_ZEXT ||
+      D.Op->Inputs[0].Size != 4)
+    return {};
+  const auto &Number = D.Op->Inputs[0], &Address = Call.Inputs[3];
+  const auto Preserved = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.SSAVer == 0 &&
+           getTargetRegInfo(Arch::X64).isCallPreserved(V.RegOff, 8,
+                                                       Image.abiFormat());
+  };
+  if (!Preserved(Number) || !Preserved(Address) || Address.Size != 8 ||
+      Number.RegOff == Address.RegOff)
+    return {};
+  ColdDefinitions Flow(Number.RegOff, Address.RegOff);
+  const auto Depth = walkColdFrame(Image, Func, &Calls, &Flow);
+  if (!Depth)
+    return {};
+  const auto Selector = Flow.incoming(Func.Entry, Number.RegOff,
+                                      &ColdDefinitions::Node::Selector);
+  const auto Pointer = Flow.incoming(Func.Entry, Address.RegOff,
+                                     &ColdDefinitions::Node::FrameAddress);
+  if (!Selector || !Pointer || *Pointer < -*Depth ||
+      xenPayloadWords(*Selector) != 2)
+    return {};
+  for (const auto &Op : Block.Ops) {
+    if (&Op == &Call)
+      break;
+    if (Op.Dead || Op.Opcode != NdOp::STORE)
+      continue;
+    const auto Site = Defs.find(Op.Inputs[0]);
+    const auto *Add = Site.Op;
+    if (!Add || Site.Ambiguous || Add->Opcode != NdOp::INT_ADD ||
+        Add->Inputs[0].Kind != MedVar::Reg || Add->Inputs[0].RegOff != RSP ||
+        Add->Inputs[0].SSAVer || !Add->Inputs[1].isConst() ||
+        Add->Inputs[1].ConstVal != uint64_t(*Depth + *Pointer))
+      continue;
+    Call.Inputs[1] = MedVar::makeConst(*Selector, 8);
+    Call.Inputs[3] = Op.Inputs[0];
+    return Selector;
+  }
+  return {};
+}
+
+void X86LinuxCalls::refineXenArguments(MedFunc &Func,
+                                       const BinaryImage *Image) const {
   // Only revisit the conservative six-register binding of our verified
   // trampoline. Keep the full clobber set even for a shorter operation.
   // Propagation intentionally preserves register views at calls. Follow
@@ -5772,7 +6097,9 @@ void X86LinuxCalls::refineXenArguments(MedFunc &Func) const {
           !Op.IntegerCallSignature || Op.SourceCallHint ||
           Op.CalleeRegisterArgs != int(std::size(XenRegisters)))
         continue;
-      const auto Selector = Number(Op.Inputs[1]);
+      auto Selector = Number(Op.Inputs[1]);
+      if (!Selector && Image)
+        Selector = inheritedXenSelector(*Image, *this, Func, Block, Op, Defs);
       if (!Selector)
         continue;
       const auto Command =

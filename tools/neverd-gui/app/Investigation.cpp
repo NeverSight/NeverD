@@ -124,12 +124,16 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
           return answer(peer, "rejected", stale);
         if (kind == "location") {
           const auto link = parseDeepLink(request["uri"].toString()).link;
-          if (!link || !link->rva || link->sha256 != inputSha256() ||
-              !link->address(*imageBase()) ||
+          const auto target = link ? link->address(*imageBase()) : std::nullopt;
+          const auto refs = request.value("references");
+          if (!link || !link->rva || link->sha256 != inputSha256() || !target ||
+              (!refs.isUndefined() &&
+               ((refs != "to" && refs != "from") ||
+                link->shownView() != LinkView::Disasm)) ||
               request["destination"].toString().isEmpty() ||
               request["evidence"].toString().isEmpty())
             return answer(peer, "rejected", stale);
-          openLink(*link, [this, peer, current, request,
+          openLink(*link, [this, peer, current, request, target, refs,
                            stale](const QString &error) {
             if (!current() || !error.isEmpty())
               return answer(peer, "rejected", error.isEmpty() ? stale : error);
@@ -139,6 +143,10 @@ void MainWindow::handleHandoff(QLocalSocket *socket,
             destination_ = request;
             raise();
             activateWindow();
+            // Use the verified, rebased destination. X normally resolves the
+            // focused operand, which may belong to another tab or cursor.
+            if (!refs.isUndefined())
+              showReferencesDialog(target, refs == "to", nullptr);
             answer(peer, "linked");
           });
           return;

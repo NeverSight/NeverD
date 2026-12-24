@@ -10,7 +10,26 @@
 #include "neverd/backend/X86/X86LinuxSites.h"
 #include "neverd/backend/c/render/CTypeFormat.h"
 
+#include <array>
+
 namespace neverd::x86_linux {
+
+// Keep all three results tied to the same instruction. A second asm
+// reading ECX after an ordinary C call can observe compiler scratch.
+inline std::string getUser64C(bool NoCheck, const std::string &Address,
+                              const std::array<std::string, 3> &Results) {
+  const auto Call = NoCheck ? GetUser64NoCheckAsm : GetUser64Asm;
+  std::string Text = "{ uint32_t __status, __lo, __hi; __asm__ volatile(\"" +
+                     Call.str() +
+                     "\" : \"=a\"(__status), \"=d\"(__lo), \"=c\"(__hi) : "
+                     "\"0\"((uintptr_t)(" +
+                     Address + ")) : \"memory\", \"cc\");";
+  constexpr const char *Words[] = {"__status", "__lo", "__hi"};
+  for (unsigned I = 0; I < Results.size(); ++I)
+    if (!Results[I].empty())
+      Text += " " + Results[I] + " = " + Words[I] + ";";
+  return Text + " }\n";
+}
 
 inline std::string vaListC(const std::string &Address,
                            const std::string &LastNamed) {

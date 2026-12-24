@@ -963,7 +963,7 @@ private:
   bool isTypeName(const Token &T) const {
     const auto Word = T.Text;
     return T.Word.builtin() || exactLongDoubleBytes(Word) ||
-           findTypeName(Word) || Word == "size_t" || Word == "ptrdiff_t" ||
+           findTypeWord(Word) || Word == "size_t" || Word == "ptrdiff_t" ||
            Word == "intptr_t" || Word == "uintptr_t" || Word == "ssize_t" ||
            (vaListWord(Word) && !Library.find(Word));
   }
@@ -1673,7 +1673,7 @@ private:
             return false;
           }
           Spec.Type = builtinReference(Builtin::LongDouble);
-        } else if (const LocalType *Named = findTypeName(W)) {
+        } else if (const LocalType *Named = findTypeWord(W)) {
           // A typedef the declarations made, such as glibc's size_t, keeps
           // its name, including va_list when the header defines it.
           Spec.Type = namedReference(*Named);
@@ -1768,6 +1768,12 @@ private:
     return makeNamed(Name.str(), Type ? Type->Kind : TypeKind::Typedef);
   }
 
+  // A single lexer word cannot contain a scope or template delimiter. It
+  // still sees typedefs at this point in the input and any projected names.
+  const LocalType *findTypeWord(llvm::StringRef Word) const {
+    return Options.TypeNames ? findTypeName(Word) : Library.find(Word);
+  }
+
   const LocalType *findTypeName(llvm::StringRef Name) const {
     if (Options.TypeNames)
       if (const auto It = Options.TypeNames->find(Name);
@@ -1779,6 +1785,11 @@ private:
   /// Read a qualified-id, including opaque template arguments. Only an
   /// existing catalog entry can give those arguments meaning or a layout.
   std::string typeName() {
+    // Only a projection or a qualified spelling can change a tag's name.
+    // The caller will look up or define the tag itself.
+    if (!Options.TypeNames && peek().Kind == TokenKind::Word &&
+        !isPunct("::", 1) && !isPunct("<", 1))
+      return take().Text.str();
     std::string Name;
     auto Append = [&] {
       const Token T = take();
@@ -2052,7 +2063,7 @@ private:
         defineType(std::move(Declared));
         noteType(Name);
       }
-      return makeNamed(Name, Kind);
+      return makeNamed(std::move(Name), Kind);
     }
     const Token Open = take();
     Defines = true;
@@ -2099,7 +2110,7 @@ private:
     Local.Record = std::move(Def);
     defineType(std::move(Local));
     noteType(Name);
-    return makeNamed(Name, Kind);
+    return makeNamed(std::move(Name), Kind);
   }
 
   /// A record's members up to its closing brace.
@@ -2266,7 +2277,7 @@ private:
         if (Fixed)
           noteType(Name);
       }
-      return makeNamed(Name, TypeKind::Enum);
+      return makeNamed(std::move(Name), TypeKind::Enum);
     }
     Defines = true;
     auto Def = std::make_shared<EnumDef>();
@@ -2326,7 +2337,7 @@ private:
     Local.Enum = std::move(Def);
     defineType(std::move(Local));
     noteType(Name);
-    return makeNamed(Name, TypeKind::Enum);
+    return makeNamed(std::move(Name), TypeKind::Enum);
   }
 
   struct DeclaratorPointer {
@@ -2362,6 +2373,20 @@ private:
   TypeExprRef declarator(TypeExprRef Base, std::string &Name, Token &NameToken,
                          bool Abstract) {
     Declared = Attributes();
+    // A bare name at the end of a field, parameter or typedef has no
+    // modifiers to collect or apply. Leave the delimiter to its owner.
+    const Token &First = peek();
+    if (First.Kind == TokenKind::Word &&
+        (First.Word.Kind == WordKind::Other ||
+         First.Word.Kind == WordKind::Alias) &&
+        !reservedWord(First) &&
+        (isPunct(";", 1) || isPunct(",", 1) || isPunct(")", 1) ||
+         isPunct(":", 1))) {
+      NameToken = take();
+      Name = NameToken.Text;
+      PendingConvention.reset();
+      return Base;
+    }
     llvm::SmallVector<DeclaratorPart> Parts;
     parseDeclarator(Name, NameToken, Parts);
     PendingConvention.reset();

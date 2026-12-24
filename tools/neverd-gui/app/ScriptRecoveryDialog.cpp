@@ -10,6 +10,7 @@
 
 #include "ScriptRecoveryDialog.h"
 
+#include "DiagnosticText.h"
 #include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "Icons.h"
@@ -368,9 +369,8 @@ void ScriptRecoveryDialog::receive(const QJsonObject &M) {
   }
   Active.clear();
   if (M["status"] != "ok") {
-    Status->setText(M["status"] == "cancelled"
-                        ? tr("Cancelled")
-                        : M["error"].toObject()["message"].toString());
+    Status->setText(M["status"] == "cancelled" ? tr("Cancelled")
+                                               : workerFailureText(M));
     updateActions();
     return;
   }

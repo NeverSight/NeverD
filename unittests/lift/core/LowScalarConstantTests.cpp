@@ -78,6 +78,87 @@ TEST(ScalarEntryValues, JoinsLoopsAndBlockOrderKeepEveryIncomingValue) {
     }
 }
 
+TEST(ScalarEntryValues, ProductsReadBothInputsBeforeAliasingWrite) {
+  auto F = entryValueJoin();
+  F.Blocks[2].Ops.front().Inputs[0].Offset = 0x4020;
+  auto &Join = F.Blocks[3];
+  Join.Preds = {1, 2};
+  Join.Succs = {4};
+  LowOp Xor;
+  Xor.Addr = Join.StartAddr;
+  Xor.Opcode = NdOp::INT_XOR;
+  Xor.Output = NdVar::reg(160, 8);
+  Xor.addInput(Xor.Output);
+  Xor.addInput(Xor.Output);
+  Join.Ops.push_back(Xor);
+  auto &Exit = F.Blocks.emplace_back();
+  Exit.Id = 4;
+  Exit.StartAddr = 0x1040;
+  Exit.Preds = {3};
+  const LowScalarEntryQueries Queries{
+      {&Exit, {Xor.Output, NdVar::reg(160, 1), NdVar::reg(161, 1)}}};
+
+  // The scalar cover forms the independent product even when both operands
+  // name the same register. Only the high-byte slice collapses to one value.
+  const auto Exact = finiteScalarBlockEntryValues(F, Queries);
+  ASSERT_TRUE(Exact && Exact->contains(&Exit));
+  const auto &Rows = Exact->at(&Exit);
+  ASSERT_EQ(Rows.size(), 3u);
+  EXPECT_EQ(Rows[0].second, (std::vector<uint64_t>{0, 0x20}));
+  EXPECT_EQ(Rows[1].second, Rows[0].second);
+  EXPECT_EQ(Rows[2].second, (std::vector<uint64_t>{0}));
+  const auto Candidates = conditionalScalarEntryCandidates(F, Queries);
+  ASSERT_TRUE(Candidates);
+  EXPECT_EQ(Candidates->Entries, *Exact);
+
+  // Layout and roots cost 10, the four transfers and exit cost 34,
+  // and the entry scan and requested slices cost 13. Charge all four
+  // input pairs, not just the two distinct outputs.
+  size_t Work = 57;
+  EXPECT_EQ(finiteScalarBlockEntryValues(F, Queries, &Work), Exact);
+  EXPECT_EQ(Work, 0u);
+  Work = 56;
+  EXPECT_FALSE(finiteScalarBlockEntryValues(F, Queries, &Work));
+  EXPECT_EQ(Work, 0u);
+}
+
+TEST(ScalarEntryValues, JoinedSubmasksKeepOnlyCompleteSlices) {
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    auto F = entryValueJoin();
+    if (Reverse)
+      std::reverse(F.Blocks[0].Succs.begin(), F.Blocks[0].Succs.end());
+    // Both paths supply bounded covers for the first two registers. The
+    // third is known on just one path and cannot survive the join.
+    for (int I : {1, 2}) {
+      auto &Arm = F.Blocks[I];
+      Arm.Ops.clear();
+      for (unsigned N = 0; N != (I == 1 ? 3u : 2u); ++N) {
+        LowOp Op;
+        Op.Addr = Arm.StartAddr;
+        Op.Opcode = NdOp::INT_AND;
+        Op.Output = NdVar::reg(160 + 8 * N, 8);
+        Op.addInput(NdVar::reg(80, 8));
+        const unsigned Mask = I == 1 ? 31 : (N == 0 ? 3 : 32);
+        Op.addInput(NdVar::cst(Mask, 8));
+        Arm.Ops.push_back(Op);
+      }
+    }
+    const auto &Join = F.Blocks[3];
+    const LowScalarEntryQueries Queries{
+        {&Join, {NdVar::reg(160, 8), NdVar::reg(168, 8), NdVar::reg(176, 8)}}};
+    const auto Result = finiteScalarBlockEntryValues(F, Queries);
+    ASSERT_TRUE(Result && Result->contains(&Join));
+    const auto &Rows = Result->at(&Join);
+    // The second union contains 33 values: drop it, never truncate it.
+    ASSERT_EQ(Rows.size(), 1u);
+    EXPECT_EQ(Rows.front().first, NdVar::reg(160, 8));
+    ASSERT_EQ(Rows.front().second.size(), 32u);
+    for (unsigned I = 0; I != 32; ++I)
+      EXPECT_EQ(Rows.front().second[I], I);
+  }
+}
+
 TEST(ScalarEntryValues, UnknownPathsRootsAndClobbersSupplyNoEntryValue) {
   for (unsigned Kind = 0; Kind < 8; ++Kind) {
     SCOPED_TRACE(Kind);
@@ -240,6 +321,27 @@ LowOp unary(NdOp Opcode, uint16_t Width, uint64_t Value, uint16_t OutputWidth) {
   Op.NumInputs = 1;
   Op.Inputs[0] = NdVar::cst(Value, Width);
   return Op;
+}
+
+TEST(LowScalarConstant, OnlyNarrowLiteralsAreCoerced) {
+  LowOp Add;
+  Add.Opcode = NdOp::INT_ADD;
+  Add.Output = NdVar::reg(0, 8);
+  Add.addInput(NdVar::cst(0x101, 1));
+  Add.addInput(NdVar::cst(0x10002, 2));
+  EXPECT_EQ(lowScalarConstantResult(Add, constant), 3u);
+  for (unsigned I : {0u, 1u}) {
+    auto Mixed = Add;
+    Mixed.Inputs[I] = NdVar::reg(8, 8);
+    const auto Read = [](const NdVar &V) -> std::optional<uint64_t> {
+      if (V.Size != 8)
+        return std::nullopt;
+      return V.isReg() ? 42 : V.Offset;
+    };
+    EXPECT_EQ(lowScalarConstantResult(Mixed, Read), I == 0 ? 44u : 43u);
+    Mixed.Inputs[I].Size = 1;
+    EXPECT_FALSE(lowScalarConstantResult(Mixed, Read));
+  }
 }
 
 TEST(LowScalarConstant, SelectReadsOnlyTheChosenWord) {

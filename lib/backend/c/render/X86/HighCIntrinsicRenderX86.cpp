@@ -46,6 +46,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <limits>
 #include <optional>
@@ -2316,6 +2317,18 @@ renderX86MultiOutput(Intrinsic IID, const std::vector<MedVar> &Outputs,
     throw std::invalid_argument(Reason);
   using I = Intrinsic;
   switch (IID) {
+  case I::X86LinuxGetUser64: {
+    if (Outputs.size() != 3 || Operands.size() != 2 || !Operands[0] ||
+        !Operands[1] || Operands[1]->Kind != ExprKind::Const ||
+        Operands[1]->ConstVal > 1)
+      throw std::invalid_argument("invalid i386 get_user results");
+    std::array<std::string, 3> Words;
+    for (unsigned N = 0; N < Words.size(); ++N)
+      if (isAlive(Outputs[N], IsAlive))
+        Words[N] = VarFn(Outputs[N]);
+    return x86_linux::getUser64C(Operands[1]->ConstVal, ExprFn(*Operands[0]),
+                                 Words);
+  }
   case I::Cpuid:
     return renderCpuid(Outputs, Operands, ExprFn, VarFn, IsAlive, GnuToolchain);
   case I::Xgetbv:

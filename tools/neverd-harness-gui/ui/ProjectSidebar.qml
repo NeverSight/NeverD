@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
+import "ConversationTitles.js" as Titles
 
 // The side list: the application's name on the strip that moves the window,
 // the two ways to begin, the projects with their objects and conversations, and the
@@ -28,9 +29,6 @@ Surface {
     // The workspace model is replaced when a title, run or object changes.
     // Keep disclosure state outside its delegates, keyed by project.
     property var folded: []
-    function sessionTitle(session, count) {
-        return session.title || (qsTr("New conversation") + (count > 1 ? " " + session.number : ""))
-    }
     readonly property var pending: new Set(backend.analysisObjectApprovals.map(
         request => request.projectId + "/" + request.sessionId))
     // Snapshot only the visible session metadata, in sidebar order. A
@@ -38,24 +36,16 @@ Surface {
     function conversationChoices() {
         const choices = []
         for (const project of backend.projects) {
-            const sessions = project.sessions
-            const byTitle = new Map()
-            for (const session of sessions) {
-                const title = sessionTitle(session, sessions.length)
+            for (const choice of Titles.choices(project.sessions)) {
+                const session = choice.session
                 const entry = {projectId: project.id, sessionId: session.id, project: project.name,
-                               title: title, lastMessageAt: session.lastMessageAt, number: session.number,
+                               title: choice.title, qualifier: choice.qualifier,
+                               lastMessageAt: session.lastMessageAt, number: session.number,
                                hasDraft: project.id === backend.activeId && session.id === backend.activeProject.sessionId
                                    ? !!backend.draft || !!backend.draftContext?.length || backend.stashedCursor >= 0
                                    : !!session.hasDraft,
                                pinned: session.pinned, status: pending.has(project.id + "/" + session.id)
                                    ? "waiting" : session.running ? "running" : ""}
-                // Only qualify collisions. Never bake a display number into
-                // the stored title, query or session identity.
-                const first = byTitle.get(title)
-                if (first) {
-                    first.qualifier = "  ·  #" + first.number
-                    entry.qualifier = "  ·  #" + entry.number
-                } else byTitle.set(title, entry)
                 choices.push(entry)
             }
         }
@@ -313,6 +303,7 @@ Surface {
                                 required property var modelData
                                 readonly property bool awaitingApproval: sidebar.pending.has(projectNode.projectId + "/" + modelData.id)
                                 objectName: "session:" + modelData.id
+                                labelPointSize: Theme.basePointSize
                                 Layout.fillWidth: true
                                 viewport: tree.contentItem
                                 indent: 28
@@ -320,7 +311,7 @@ Surface {
                                 glyph: modelData.pinned ? "pin" : unsent ? "edit" : "comment"
                                 glyphColor: unsent && !modelData.pinned ? Theme.draftInk
                                           : Theme.chatRowInk
-                                text: sidebar.sessionTitle(modelData, sessionsHeader.count)
+                                text: Titles.title(modelData, sessionsHeader.count)
                                 selected: projectNode.open && sidebar.backend.activeProject.sessionId === modelData.id
                                 marked: awaitingApproval
                                 running: !!modelData.running
@@ -372,7 +363,7 @@ Surface {
             Layout.preferredHeight: 1
             Layout.leftMargin: Theme.spaceMedium
             Layout.rightMargin: Theme.spaceMedium
-            color: Theme.softLine
+            color: Theme.sectionLine
         }
         RowLayout {
             Layout.fillWidth: true

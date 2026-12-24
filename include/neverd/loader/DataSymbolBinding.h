@@ -33,6 +33,12 @@ struct DataSymbolBinding {
   /// The slot is the function's import storage too, which a call through it
   /// calls (elf_loader::recordBoundFunctionImports).
   bool Function = false;
+  /// The binding is of an ordinary data word, which an absolute relocation
+  /// starts at the address of a symbol the image leaves undefined: a
+  /// variable's initializer (`int *p = &shared;`), a table's entry, the
+  /// virtual table pointer a type_info begins with. A slot of its own
+  /// otherwise, as a GOT cell is, which exists to hold the address.
+  bool Word = false;
   bool operator==(const DataSymbolBinding &) const = default;
 };
 
@@ -42,6 +48,11 @@ struct DataSymbolBinding {
 /// data symbols. Conflicting bindings fail clearly.
 std::map<va_t, DataSymbolBinding>
 collectDataSymbolBindings(const BinaryImage &Image);
+
+/// Record \p Image's BoundObjectCells: each slot collectDataSymbolBindings
+/// binds, read-only once relocated, to an object the image defines, with no
+/// addend. An image whose bindings conflict records none.
+void recordBoundObjectCells(BinaryImage &Image);
 
 /// Objects whose storage is in the executable but whose initial contents
 /// come from another module through an admitted dynamic COPY relocation.

@@ -503,7 +503,7 @@ SheetDialog {
                         ActionButton { text: qsTr("Cancel"); onClicked: dialog.removing = "" }
                         ActionButton { text: qsTr("Remove"); onClicked: dialog.manage(["remove", row.source.id]) }
                     }
-                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.border; visible: row.index + 1 < sources.count }
+                    Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine; visible: row.index + 1 < sources.count }
                 }
             }
         }

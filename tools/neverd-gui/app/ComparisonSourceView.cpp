@@ -11,6 +11,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "DiagnosticText.h"
 #include "ElidedLabel.h"
 #include "FlowLayout.h"
 #include "Icons.h"
@@ -469,7 +470,7 @@ void ComparisonSourceView::load(int Side, int Offset) {
           return;
         }
         if (Reply["status"] != QJsonValue("ok")) {
-          P.Status->setText(Reply["error"].toObject()["message"].toString());
+          P.Status->setText(workerFailureText(Reply));
           updateControls(Side);
           return;
         }
@@ -575,10 +576,9 @@ void ComparisonSourceView::loadDifference(int Offset) {
         if (Reply.value("status") != QJsonValue("ok") ||
             Result.value("availability") != QJsonValue("available")) {
           const auto State = Result.value("state").toString();
-          const auto Reason =
-              Reply.value("status") != QJsonValue("ok")
-                  ? Reply.value("error").toObject().value("message").toString()
-                  : Result.value("reason").toString();
+          const auto Reason = Reply.value("status") != QJsonValue("ok")
+                                  ? workerFailureText(Reply)
+                                  : Result.value("reason").toString();
           const auto Message =
               State == "resource_limited"
                   ? tr("Source alignment exceeds its allowance. Adjust Options "

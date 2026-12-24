@@ -47,6 +47,7 @@
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86/X86GetPcThunk.h"
@@ -452,28 +453,40 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   auto *LLVMFunc = Declare();
   if (Img && PreserveUnknownSourceValues && !Func.SourceTypeHint &&
-      !Func.AnalystStackFrame)
-    if (const auto Frame = x64DispatchFrame(*Img, Func.Entry)) {
-      // Source inspection keeps this physical interface intact. In particular,
-      // an inferred argument count cannot replace the dispatcher's live bank.
-      // Native reconstruction retains its independent admission rules.
+      !Func.AnalystStackFrame) {
+    const auto Dispatch = x64DispatchFrame(*Img, Func.Entry);
+    const auto Assembly =
+        Dispatch ? x64DispatchFrameAssembly(*Dispatch)
+                 : x86LinuxNativeFrame(*Img, Func.Entry, Func.Name);
+    if (!Assembly.empty()) {
+      // Source inspection keeps the physical interface intact. In particular,
+      // a C prologue cannot run on the guest's interrupted or changing stack.
       LLVMFunc->addFnAttr(llvm::Attribute::Naked);
       LLVMFunc->addFnAttr(llvm::Attribute::NoInline);
-      LLVMFunc->setCallingConv(llvm::CallingConv::Win64);
-      LLVMFunc->addFnAttr("neverd.x64_dispatch_frame",
-                          x64DispatchFrameAssembly(*Frame));
+      if (Dispatch)
+        LLVMFunc->setCallingConv(llvm::CallingConv::Win64);
+      LLVMFunc->addFnAttr(Dispatch ? "neverd.x64_dispatch_frame"
+                                   : "neverd.x86_linux_frame",
+                          Assembly);
       auto *Entry = LLVMFunc->empty()
                         ? llvm::BasicBlock::Create(*Ctx, "entry", LLVMFunc)
                         : &LLVMFunc->getEntryBlock();
       llvm::IRBuilder<> Builder(Entry);
       auto *Type = llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), false);
-      Builder.CreateCall(llvm::InlineAsm::get(
-          Type, x64DispatchFrameAssembly(*Frame, true), "~{memory}", true));
+      std::string Escaped;
+      for (char C : Assembly) {
+        Escaped += C;
+        if (C == '$')
+          Escaped += C;
+      }
+      Builder.CreateCall(
+          llvm::InlineAsm::get(Type, Escaped, "~{memory}", true));
       Builder.CreateUnreachable();
       if (SourceMap)
         SourceMap->Functions[Func.Entry] = LLVMFunc;
       return LLVMFunc;
     }
+  }
   if (Img)
     if (auto Reg = x86GetPcThunkRegister(*Img, Func.Entry)) {
       // These helpers return in a selected machine register, including

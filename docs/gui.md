@@ -150,7 +150,10 @@ from the desktop's interface font size. The Windows workbench uses at least
 13 logical pixels, Noto Sans SemiBold for Latin interface text and JetBrains
 Mono NL Bold for code. Qt builds with FreeType use grayscale rendering on
 Windows. An explicit Qt platform selection takes precedence.
-Qt applies the screen's high-DPI scaling once.
+Qt applies the screen's high-DPI scaling once. For Simplified Chinese,
+Traditional Chinese, Japanese and Korean, the interface language selects
+the bundled letterforms and punctuation. Dates and numbers still follow
+the desktop locale.
 
 A saved code font overrides the default. Start `neverd-gui --default-code-font`
 to try the bundled face for one session without changing your saved choice.
@@ -263,9 +266,12 @@ includes missing entries. Select a file marked **Missing** to reveal
 **Choose file…** (an open folder when space is tight). Activating a path that
 is still missing also opens the file picker. Cancel keeps the selection; choosing
 another file opens it as **New** without rewriting the old entry. Delete or
-**Remove from list** forgets a path without deleting the file. Right-click
-an entry and choose **Clear history** to remove all recent paths and opening
-times after confirmation. Cancel is the default. No files are deleted.
+**Remove from list** forgets a single path. To clear the list, right-click
+a file, empty space in the list, the **Recent files** heading or **Previous**,
+then choose **Clear history**. Only a file row offers actions on that file.
+Confirm to forget recent paths and opening times. **Cancel** is the default:
+pressing Enter or Esc when the question opens keeps the list. Files on disk
+and the separate jump history are unaffected.
 When the list is empty, **New** is the default. A file dragged over the dialog shows that a
 drop opens it. **Display at startup** decides whether the next
 start shows it again; **File → Quick start** shows it any time, over the
@@ -377,6 +383,11 @@ high contrast, a line across the top identifies each group's current tab.
 A tab shows its close button while it is
 current or under the pointer. Docking tabs use the same workbench style and
 close-button dimensions on every desktop.
+Double-click a tab to float it. In **Strings**, double-click a row instead
+to jump to its address. Restoring a layout keeps floating sizes independent
+of the main window. If an old size exceeds the desktop, the pane opens at
+a usable size without resetting your other panes.
+
 Floating windows keep an inner title bar: drag it onto a docking target,
 double-click it or click its dock button to return. A floating tab also
 offers **Dock back into
@@ -1020,6 +1031,10 @@ the fields that no longer fit. Widen the pane to bring them back. **Copy**
 still includes every column. Strings and String references center the
 encoding under **Type** so that a `C` reads separately from a hex length.
 
+If you drag an address or hexadecimal length column narrower, the list
+keeps the low digits visible. Addresses with a segment name shorten in
+the middle. Copying still gives you the full value.
+
 **Hex View-1** follows the disassembly cursor; while it is the active view, a
 jump (G or `g` on the command line) moves it and keeps it in front. Its
 context menu's **Text encoding** reads the text column as ASCII, UTF-8,
@@ -1292,6 +1307,12 @@ it and Return does not press it from elsewhere. A dialog that states a
 correction (Change stack pointer, Stack variables, Set call type) applies it on
 Return; **Reset** always takes a click.
 
+In **x87 support**, filter by instruction, operand, a translated support
+level or its original report value. Use Up, Down, Page Up and Page Down
+to browse matches without leaving the filter. The details follow the
+selected instruction. Hover over a support level or a profile selector
+for its original value.
+
 In a command row, secondary actions such as **Open folder** in Plugin manager
 show an icon and a label. Point at one to highlight it, or use Tab to move the
 focus frame. **Copy** and **Copy JSON** in Instruction inspector, **Copy** in
@@ -1419,7 +1440,9 @@ list Ctrl+E edits the selected function; in Local Types it edits the selected
 type. These list commands take priority over the workbench's Ctrl+E.
 A dash in the **Shortcut** column means **Unassigned**. Hover over it
 for the label, or type that label in the filter to find these commands.
-Choose **Assigned only** to hide them without clearing the filter. The
+Choose **Assigned only** to hide them without clearing the filter.
+Drag the column dividers to make room for a longer action or shortcut.
+Filtering and clearing the filter keep the widths you chose. The
 footer shows how many entries match out of the total beside **Close**.
 In a narrow window, the reminder about list commands moves above them.
 
@@ -1433,6 +1456,11 @@ position in the history (for example, **2 / 4**). When you type a name
 instead, the count is the number of matches. Hover over the input for
 the keyboard reminder. In a narrow window the preview moves below the
 list so both can use the full width.
+
+To clear recent jumps, leave the field empty, right-click a jump or the
+blank area of the list, and choose **Clear jump history**. The preview
+clears and focus returns to the field. Recent files and Back/Forward
+navigation are unaffected.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports
@@ -2349,6 +2377,12 @@ reason in Output. No missing argument is filled with an invented value.
 The UI starts in English and bundles all 11 project languages; **Options →
 Language** switches immediately without reloading the analysis, and Arabic
 mirrors the window chrome while code and addresses stay left to right.
+The workbench displays known diagnostics in the interface language when
+opening files, restoring history, comparing versions and editing types,
+operands or patches. Switching languages updates an open patch preview
+without requesting another preview. Addresses, paths, tool output and
+unrecognized messages stay as received. Previously logged lines are not
+rewritten.
 
 **Options → General** groups the theme and listing columns under **Appearance**.
 **Pseudocode** and **Opening files** group the defaults for those tasks.

@@ -535,9 +535,72 @@ static bool removeUnreachableCode(std::vector<HighStmt> &Stmts,
   return HasEntries;
 }
 
+// Folding a branch can leave a structured region after an unconditional
+// jump. A backedge wholly inside that region cannot enter it. Conversely,
+// one branch from a sibling into *any* nested statement keeps the whole
+// region. Work only on the outer sequence: no implicit switch fallthrough
+// or loop entry, and no dispatcher roots.
+static void removeClosedBranches(std::vector<HighStmt> &Stmts) {
+  const auto Candidate = [&](size_t I) {
+    return I && Stmts[I - 1].Kind == StmtKind::Goto &&
+           (Stmts[I].Kind == StmtKind::If || Stmts[I].Kind == StmtKind::IfElse);
+  };
+  size_t First = 1;
+  while (First < Stmts.size() && !Candidate(First))
+    ++First;
+  if (First >= Stmts.size())
+    return;
+
+  llvm::DenseMap<va_t, const HighStmt *> Owner;
+  for (auto &Root : Stmts) {
+    bool OtherEntry = false;
+    walkStmt(Root, [&](const HighStmt &S) {
+      if (!S.EHClauses.empty() || !S.CxxContinuationReturnTargets.empty() ||
+          S.Kind == StmtKind::SEHTry || S.Kind == StmtKind::CxxTry)
+        OtherEntry = true;
+      if (S.Kind != StmtKind::Goto)
+        return;
+      if (!S.GotoTarget || S.GotoTarget == InvalidVA) {
+        OtherEntry = true;
+        return;
+      }
+      auto [It, New] = Owner.try_emplace(S.GotoTarget, &Root);
+      if (!New && It->second != &Root)
+        It->second = nullptr;
+    });
+    if (OtherEntry)
+      return;
+  }
+  // Do not move any root while the index borrows its identity.
+  llvm::SmallVector<size_t, 2> Closed;
+  for (size_t I = First; I < Stmts.size(); ++I) {
+    if (!Candidate(I))
+      continue;
+    auto &Root = Stmts[I];
+    bool External = false;
+    walkStmt(Root, [&](const HighStmt &S) {
+      auto It = Owner.find(S.Addr);
+      External |= It != Owner.end() && It->second != &Root;
+    });
+    if (!External)
+      Closed.push_back(I);
+  }
+  if (!Closed.empty()) {
+    auto Next = Closed.begin();
+    size_t Kept = Closed.front();
+    for (size_t I = Kept; I < Stmts.size(); ++I)
+      if (Next != Closed.end() && I == *Next)
+        ++Next;
+      else
+        Stmts[Kept++] = std::move(Stmts[I]);
+    Stmts.resize(Kept);
+  }
+}
+
 void removeUnreachableCode(std::vector<HighStmt> &Stmts) {
   const auto Entries = referencedStatementEntries(Stmts);
   removeUnreachableCode(Stmts, Entries);
+  removeClosedBranches(Stmts);
 }
 
 //===----------------------------------------------------------------------===//
@@ -845,6 +908,7 @@ void MedToHighConverter::eliminateDeadStmts(
   breakStmtCycles(Func.Body);
   coalesceBranchEntryStatements(Func.Body);
   auto Entries = referencedStatementEntries(Func.Body);
+  bool HasAlternateEntry = false;
   // A block no branch reaches is still entered from outside the CFG: an
   // __except handler or landing pad runs from the exception dispatcher.  It
   // sits after the function's return, so it must count as an entry or it
@@ -860,6 +924,7 @@ void MedToHighConverter::eliminateDeadStmts(
       if (!Block.Preds.empty() || Block.StartAddr == 0 ||
           Block.StartAddr == InvalidVA || Block.EndAddr <= Block.StartAddr)
         continue;
+      HasAlternateEntry = true;
       Entries.insert(Block.StartAddr);
       // DCE runs repeatedly; an anchor from an earlier round, possibly
       // wrapped since, already carries the address.
@@ -890,6 +955,8 @@ void MedToHighConverter::eliminateDeadStmts(
   LLVM_DEBUG(llvm::dbgs() << "    dce phase 0: unreachable (" << Func.Name
                           << ", " << Func.Body.size() << " stmts)\n");
   removeUnreachableCode(Func.Body, Entries);
+  if (!HasAlternateEntry)
+    removeClosedBranches(Func.Body);
 
   preDCE(Func.Body, Entries,
          Func.SwiftErrorEntry ? &Func.SwiftErrorEntry->Input : nullptr, &Func);

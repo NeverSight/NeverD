@@ -79,9 +79,9 @@ checker.
 
 | Proof | Count | Evidence and scope |
 | --- | ---: | --- |
-| `selected_route` | 2,935 | Search backwards for producers, then replay from unknown inputs with the frame pointer. Verify branches with known outcomes, exact guest entries and matched returns. A passed-over call must return normally. |
+| `selected_route` | 2,930 | Search backwards for producers, then replay from unknown inputs with the frame pointer. Verify branches with known outcomes, exact guest entries and matched returns. A passed-over call must return normally. |
 | `formatter_binding` | 3,529 | Select a constructed argument and installed writer, follow actual data/table loads, moves, spills, constructors and method offsets. The binding itself is a premise. |
-| `formatting_receiver` | 169 | Bind a materialized receiver to a writer layout established by two paired method uses. No incoming edge to the method is inferred. |
+| `formatting_receiver` | 174 | Bind a materialized receiver to a writer layout established by two paired method uses. No incoming edge to the method is inferred. |
 | `payload_binding` | 51 | Recheck a producer's drop route, borrow the pre-drop table, then require the matching representation, tag test, data argument and method load in a decoder. |
 | `relocated_closure`, `entry_closure` | 420, 32 | Use the existing closed inventories, in that order. Open entry transfers do not authorize entry exclusions. |
 | `borrowed_dispatch`, `projected_dispatch` | 84, 69 | Recompute reachable entries with checked adapter uses or method-field demand. Keep independent and packed address sources. |
@@ -96,14 +96,23 @@ imports the previous machine. [Path replay](../lib/sbf/analysis/SBFCallXPath.cpp
 checks the complete candidate again, including any earlier indirect call
 entered along the way. The private
 [transfer](../lib/sbf/analysis/SBFCallXRouteFacts.cpp) is enabled only for
-qualification. If several routes work, the report selects one witness; it
-does not claim to enumerate every target. Unknown branch outcomes are
-conditions on that witness, not solver-proved feasibility.
+qualification. A branch that skips the initial producer is included when
+it is the producer's only incoming edge and the producer is not itself
+an entry. If two guards contradict each other, search may revisit an
+earlier choice. It must replay the replacement from the beginning.
+
+To pass over a call to a known indirect method, that method must have a
+control-flow path to an EXIT in the same invocation. This is necessary,
+not sufficient, for a normal return. A diverging method can still be the
+**final** target. When ranking checked candidates for a caller with a
+continuation to EXIT, search prefers a method with an exit path before
+comparing route lengths. The report selects one witness, not every target.
+Unknown comparisons and opaque returns remain conditions on the witness.
 
 The route search avoids calls already ruled out by the guard checks,
 including on return paths through helpers. If a later proof rules out
 an intermediate call, the conflicting route is withdrawn, not counted as
-an exclusion. In the 72 images, none of the 2,935 selected routes crosses
+an exclusion. In the 72 images, none of the 2,930 selected routes crosses
 an excluded CALLX. This consistency check does not establish that every
 route is executable from the loader entry.
 
@@ -162,9 +171,25 @@ break down as follows:
 
 Independent saved register traces were used only for a post-run check.
 Across 5,893 traces (37,691,431 rows), 74,891 CALLX observations covered
-2,301 distinct sites. None was excluded. All 107 events with an identical
-complete selected instruction sequence agreed on the target. At 2,172
-observed sites the selected target occurred in the traces; at the other
-129 it was **not observed** for that site. These 129 are conditional
-results, not dynamically corroborated targets. Neither absence from a
-trace nor agreement elsewhere proves a binding or reachability.
+2,301 distinct sites. None was excluded. All 379 events with an identical
+complete selected instruction sequence agreed on the target. Allowing
+a passed-over call to stand for an observed callee execution with a
+matching return gave 2,912 matches at 1,043 sites (including the 379),
+again with no target mismatch. Counting only the final edge, the selected
+target occurred at 2,174 observed sites in this **fixed** trace set; at
+the other 127 it did not.
+
+The previous run had 129 such gaps. Of those, 127 targets were retained.
+Two changed in the same Moonit caller: slot 20054 now selects 9173 instead
+of 8923, and 20064 selects 9276 instead of 8940. The old routes required
+incompatible unsigned cursor guards. In addition, the second assumed a
+normal return through a method without an exit path. An entry replay
+observed both revised calls in order, including the intervening return.
+
+Additional offline checks distinguish an execution from the loader entry
+from a replay that starts inside the guest. In particular, a formatter
+constructor and a separately invoked writer can exercise a binding without
+showing that an entry path connects them. A matching target through a
+different arm corroborates the edge, not the selected sequence. Neither
+these checks nor absence from the fixed trace set changes the premises
+of a qualification result.

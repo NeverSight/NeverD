@@ -110,6 +110,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/ir/low/X86/X86LinuxRetpoline.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/libc/LibCCallDeclaration.h"
 #include "neverd/libc/LibCFixedIntegerArguments.h"
 #include "neverd/libc/LibCFloatingArguments.h"
@@ -1426,6 +1427,11 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
          (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
           functionNeedsAnalysisOnlyEHWrap(Fn))))
       Headers.insert("excpt.h");
+    // A native physical frame is one basic asm body, not a single
+    // system-register intrinsic. The function writer checks its complete
+    // instruction sequence against the linked image before emitting it.
+    if (Fn.hasFnAttribute("neverd.x86_linux_frame"))
+      continue;
     for (auto &BB : Fn) {
       for (auto &Inst : BB) {
         if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
@@ -3570,6 +3576,16 @@ static bool win32SSE2MathCalls(const llvm::Function &Fn,
   return true;
 }
 
+bool LLVMCWriter::isLinuxVerwObject(const llvm::Function &Fn) const {
+  if (Fn.getName() != "x86_verw_sel" || !EmitFunctionWrapper || !Img ||
+      Fn.isDeclaration() || !Fn.use_empty())
+    return false;
+  auto Address = rewrite_source::getOriginalVA(Fn);
+  if (!Address)
+    throw std::invalid_argument(llvm::toString(Address.takeError()));
+  return *Address && x86LinuxVerwSelector(*Img, **Address, Fn.getName());
+}
+
 void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
   const c_library::ImportPops StdcallPops =
       Img ? c_library::stdcallImportPops(*Img) : c_library::ImportPops();
@@ -3599,6 +3615,8 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     return Spelled;
   };
   for (auto &Fn : Mod) {
+    if (isLinuxVerwObject(Fn))
+      continue;
     if (OnlyFunction) {
       // Selected fragments need declarations for their referenced providers,
       // including scalar calls and definitions whose bodies are not emitted.

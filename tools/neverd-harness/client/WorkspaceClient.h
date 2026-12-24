@@ -113,6 +113,10 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString previewText READ previewText NOTIFY previewChanged)
   Q_PROPERTY(
       QVariantMap modelSettings READ modelSettings NOTIFY settingsChanged)
+  Q_PROPERTY(
+      QVariantMap sessionModel READ sessionModel NOTIFY sessionModelChanged)
+  Q_PROPERTY(QVariantMap sideSessionModel READ sideSessionModel NOTIFY
+                 sessionModelChanged)
   Q_PROPERTY(QVariantMap expertLimits READ expertLimits NOTIFY settingsChanged)
   Q_PROPERTY(QString mcpPath READ mcpPath NOTIFY settingsChanged)
   Q_PROPERTY(bool modelConfigured READ modelConfigured NOTIFY settingsChanged)
@@ -222,6 +226,10 @@ public:
   Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
   Q_INVOKABLE bool updateToolAccess(const QString &mode);
   Q_INVOKABLE bool updateAdditionalInstructions(const QString &text);
+  Q_INVOKABLE bool updateSessionModel(const QVariantMap &changes);
+  Q_INVOKABLE QVariantMap promptSettings();
+  Q_INVOKABLE QVariantMap promptSettingsFor(const QVariantMap &target);
+  Q_INVOKABLE bool updatePromptSettings(const QVariantMap &changes);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);
@@ -327,6 +335,7 @@ signals:
   void conversationChanged();
   void filesChanged();
   void settingsChanged();
+  void sessionModelChanged();
   void analysisObjectApprovalsChanged();
   void memoryChanged();
   void busyChanged();

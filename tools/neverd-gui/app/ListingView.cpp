@@ -13,6 +13,7 @@
 #include "../ResourceLimits.h"
 #include "AddressSpace.h"
 #include "DevicePixels.h"
+#include "DiagnosticText.h"
 #include "HighlightLocks.h"
 #include "Session.h"
 #include "Theme.h"
@@ -414,7 +415,7 @@ void ListingView::request(Fetch kind, Address address, int sub, int before,
           fetchingBefore_ = false;
         else if (kind == Fetch::After)
           fetchingAfter_ = false;
-        emit session_.message(message, 1);
+        emit session_.message(workerDiagnostic(message), 1);
       },
       kind == Fetch::Jump || kind == Fetch::Refresh
           ? QueryService::QuerySpec::Visible

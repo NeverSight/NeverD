@@ -37,6 +37,7 @@
 #include "llvm/Support/AtomicOrdering.h"
 #include "llvm/Support/ModRef.h"
 
+#include <array>
 #include <cstring>
 #include <stdexcept>
 #include <utility>
@@ -624,7 +625,9 @@ renderX86LinuxStackTransfer(Arch TheArch, const llvm::CallBase &Call,
     return std::nullopt;
   const llvm::StringRef Text = Asm->getAsmString();
   const bool Read = Text == x86_linux::StackReadAsm;
-  if (!Read && Text != x86_linux::StackCallAsm &&
+  const bool User =
+      Text == x86_linux::GetUser64Asm || Text == x86_linux::GetUser64NoCheckAsm;
+  if (!Read && !User && Text != x86_linux::StackCallAsm &&
       Text != x86_linux::IRQStackAsm)
     return std::nullopt;
   if (Call.arg_size() != Args.size() || Call.getFunctionType()->isVarArg() ||
@@ -652,6 +655,25 @@ renderX86LinuxStackTransfer(Arch TheArch, const llvm::CallBase &Call,
     return InlineAsmRender{(Call.use_empty() ? "" : Name + " = ") +
                                x86_linux::stackPointerC() + ";\n",
                            false};
+  }
+  if (User) {
+    const auto *Ret = llvm::dyn_cast<llvm::StructType>(Call.getType());
+    if (!Ret || Ret->isPacked() || Ret->getNumElements() != 3 ||
+        Args.size() != 1 ||
+        !Call.getArgOperand(0)->getType()->isIntegerTy(32) ||
+        Asm->getConstraintString() != x86_linux::GetUser64Constraints ||
+        (!Call.use_empty() && Name.empty()) ||
+        llvm::any_of(Ret->elements(),
+                     [](llvm::Type *T) { return !T->isIntegerTy(32); }))
+      throw std::invalid_argument("invalid i386 get_user results");
+    std::array<std::string, 3> Words;
+    if (!Call.use_empty())
+      for (unsigned I = 0; I < Words.size(); ++I)
+        Words[I] = Name + ".field_" + std::to_string(I);
+    return InlineAsmRender{
+        x86_linux::getUser64C(Text == x86_linux::GetUser64NoCheckAsm, Args[0],
+                              Words),
+        false};
   }
   // The four tied outputs express clobbers, not a C return value.
   const auto *Ret = llvm::dyn_cast<llvm::StructType>(Call.getType());

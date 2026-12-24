@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "DeclareTypesDialog.h"
+#include "DiagnosticText.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -893,7 +894,8 @@ void LocalTypesView::requestList(qint64 offset, const QString &locate) {
       },
       [this, serial](const QString &, const QString &message) {
         if (serial == listSerial_)
-          summary_->setText(tr("Cannot read the types: %1").arg(message));
+          summary_->setText(
+              tr("Cannot read the types: %1").arg(workerDiagnostic(message)));
       });
 }
 
@@ -1176,7 +1178,8 @@ void LocalTypesView::requestLayout() {
       },
       [this, serial](const QString &, const QString &message) {
         if (serial == layoutSerial_)
-          heading_->setText(tr("Cannot lay the type out: %1").arg(message));
+          heading_->setText(
+              tr("Cannot lay the type out: %1").arg(workerDiagnostic(message)));
       });
 }
 
@@ -1205,8 +1208,8 @@ void LocalTypesView::requestSource() {
       },
       [this, serial](const QString &, const QString &message) {
         if (serial == sourceSerial_)
-          source_->setPlainText(
-              tr("// Cannot render the type: %1").arg(message));
+          source_->setPlainText(tr("// Cannot render the type: %1")
+                                    .arg(workerDiagnostic(message)));
       });
 }
 
@@ -1593,7 +1596,8 @@ void LocalTypesView::exportTypes(const QStringList &names) {
           summary_->setText(tr("Exported to %1").arg(path));
       },
       [this](const QString &, const QString &message) {
-        summary_->setText(tr("Cannot export the types: %1").arg(message));
+        summary_->setText(
+            tr("Cannot export the types: %1").arg(workerDiagnostic(message)));
       });
 }
 
@@ -1664,7 +1668,8 @@ void LocalTypesView::run(TypesCommand command) {
               Qt::QueuedConnection);
         },
         [this](const QString &, const QString &message) {
-          summary_->setText(tr("Cannot read the type: %1").arg(message));
+          summary_->setText(
+              tr("Cannot read the type: %1").arg(workerDiagnostic(message)));
         });
     return;
   }
@@ -1736,7 +1741,8 @@ void LocalTypesView::deleteTypes(const QStringList &names) {
         reload();
       },
       [this](const QString &, const QString &message) {
-        summary_->setText(tr("Cannot delete the types: %1").arg(message));
+        summary_->setText(
+            tr("Cannot delete the types: %1").arg(workerDiagnostic(message)));
       });
 }
 

@@ -3475,6 +3475,15 @@ joins include every reaching definition, partial writes invalidate overlapping
 register facts, and calls or opaque effects discard facts. The CFG owner checks
 every target and repeats the proof after target exploration. Proof loss
 withdraws the entire dispatch and prevents ordinary tail-call conversion.
+
+Finite scalar covers are sorted, unique and masked to the stored width.
+An operation can read a complete slot in place until it writes its result.
+A narrower slice is normalized separately. Even identical input slots supply
+independent alternatives to the scalar evaluator. Joins union only matching
+slices, discarding an oversized union rather than truncating it. Bounded
+callers pay for the same operand pairs and incoming values even on a stable
+backedge.
+
 This path reads no guest memory and runs no emulator. Overlapping instruction
 streams retain their separate instruction-end fallthroughs. Exact block entries
 take precedence over byte containment when querying overlapping streams.
@@ -5183,6 +5192,11 @@ record ABI does (`TypeLayout.h`):
   bitfields, and Go's unions, unaligned members and flexible arrays come
   back from their accessor methods.
 
+Record layout tracks the alignment implied by retained members as it places
+them. An unnamed bit-field can affect placement without leaving a member.
+Only the retained members contribute to the implied alignment, capped by
+the pack. Required alignment still propagates to containing records.
+
 C/C++ tokens borrow ordinary spellings from the input. A parse-local arena
 holds spliced directive lines and decoded literals, shared by nested macro
 lexers. It outlives the parser, including tokens expanded before a macro is
@@ -5194,6 +5208,10 @@ with the macro lookup. Macro expansion carries the replacement tokens' roles,
 not the invocation's. Only fixed spellings have lexical roles. The parser
 still resolves typedefs in the current library and decides whether a builtin
 alias can name a declarator at that position.
+A single word needs no C++ spelling lookup unless a projected name can
+redirect it. A bare declarator ending at a field or parameter delimiter
+has no modifiers to apply. Qualified names, pointers, attributes, arrays
+and function declarators still use the full grammar.
 
 A library's record ABI (`RecordABIs.def`) says what its data model does not:
 whether bit-fields go as Microsoft's compilers or the Itanium ABI place them,
@@ -14970,6 +14988,20 @@ with the data-slot role has a symbol-value policy, which
 `DataSymbolBinding.cpp` asserts when it is compiled: `R_PPC_GLOB_DAT` and
 `R_PPC64_GLOB_DAT` had none, and one GOT slot of a GNU-linked PowerPC image
 refused every function of it.
+An absolute relocation binds an ordinary data word the same way where the
+image leaves its symbol undefined, marked `DataSymbolBinding::Word`: a
+variable's initializer (`int *p = &shared;`), a table's entry, a record's
+member, and the virtual table pointer every type_info begins with (`vtable
+for __cxxabiv1::__class_type_info + 16`). The file holds zero there, or a
+REL record's addend, and HighC defined the object from those bytes: a
+rebuilt read through the variable dereferenced null, and `dynamic_cast` on a
+class of an anonymous namespace called a method of a null table. The word
+keeps the name the listing gives it, where a slot that exists to hold a
+symbol's address is `got_<symbol>`. A field of an instruction, a word the
+image's own relocation resolved and a word two relocations name differently
+bind nothing, and none refuses the image. LLVM emission keeps a strong
+function's zero-addend word as the callable storage
+`collectExternalFunctionPointers` lists, so a word has one owner there.
 A call whose target is loaded through such a slot names the symbol as well.
 Position-independent code reaches a library's exported function pointer, or
 a table of them, through the GOT, and HighC's call-target printer reads the
@@ -14978,6 +15010,19 @@ slot as every other load of it is read (`immutableSlotAddress`):
 before, a number of the original image that no rebuilt program has,
 `(**(void ***)(0x3FD8))()`, for each call of a hook or of a method table's
 member a library exports.
+The call's arguments take the same route. The walk from a call to the
+function-pointer variable it goes through has to pass that first load, of the
+variable's address: the loader records the slots it binds to the image's own
+objects (`BinaryImage::BoundObjectCells`), `loadedCallSlot` follows one
+before SSA, and `resolveMedCallTarget` after it, where ARM's PC-relative slot
+address is first a constant. Before, such a call took nothing from the
+routine the variable starts at, and a caller that only passes its own
+arguments on became `int call_hook(void)`. That routine is not the only one
+the call reaches, since the program may store another in the variable. An
+argument position it ignores therefore passes the register the caller set
+for it, where a direct call's ignored position carries zero: an application
+stores its own `rl_filename_quoting_function`, which reads the match type
+that readline's routine ignores.
 ELF string-table reads share `getLinkedStringTable` for original and reconstructed
 headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol
@@ -16802,7 +16847,19 @@ blockaddress(...)` for an address inside a function's code). So is one whose
 source requirements, checked before any rendering, fail (`c-emission-failed;
 immediate original memory requires a runtime GPR value or a complete
 occurrence-bound image span`): no rendering reads it, and its callers call it
-as a function outside the unit. So is one whose IR fails verification, as
+as a function outside the unit. So is one whose calls disagree with the
+unit's other definitions about a callee they share. A HighC unit declares
+each callee once, from every definition's calls, and callers can read the two
+registers a callee returns in as one integer of both or as a record of
+narrower fields, as the callers of a Rust function that returns a pair do.
+The definitions that read it another way than most are left out
+(`c-emission-failed; HighC external calls disagree on register return fields:
+make returns an integer of both registers to 3 of its callers and struct
+nd_record_r2_u8_u32_e here`), and the unit is written again without them
+(`HighCDefinitionsRefused`). One such disagreement failed the whole unit
+before, every function of a Rust program's with it, and readings of
+different kinds went unnoticed into C that does not compile. So is one whose
+IR fails verification, as
 given or after the C source passes (`c-emission-failed; IR verification
 failed: PHI node has multiple entries for the same basic block with different
 incoming values!`): a private copy of the module declares it, and the unit is
@@ -19712,10 +19769,41 @@ The x86 register contract distinguishes preserved registers from a
 second result. The Linux software population-count helpers save and
 restore their scratch registers. In contrast, amd64 `__get_user_*` takes
 its pointer in RAX and returns status in RAX and data in RDX. Reading DL
-does not shorten the helper's return type. On i386 the Linux atomic64
-set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
+does not shorten the helper's return type. On i386, the eight-byte
+get-user helpers consume EAX and define status in EAX and data in ECX:EDX.
+Bind all three before SSA. Both C views read them from one tied call,
+not a C scalar return followed by an independent register read.
+The i386 Linux atomic64 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
+A synthetic continuation to an inner i386 register jump forwards the
+physical jump register without moving the caller's regparm arguments.
+Some assembly entries cannot use a C prologue at all. In the source
+views, a linked, unpatched control page retains both page swaps, the
+peer call, and the return to virtual mapping. Its CALL/POP base uses the
+new local label distance. The amd64 stack jump consumes incoming RSP;
+the ftrace inner labels share a save area and the conditional restore
+consumes the incoming flags. These projections require matching symbol
+boundaries and instruction transfers. They do not change native rewrite
+eligibility or turn arbitrary unsupported instructions into assembly.
+
+For linked amd64 Linux entry assembly, the owner symbol and its internal
+labels determine the span, not the set of functions selected for output.
+A switch to the safe stack transfers to its named continuation. Keep both
+saved-CS paths in an exception vector and the shared IRETQ suffix of an NMI.
+Bind per-CPU accesses and suspend state to symbols, including the relocated
+resume PC. Reject a branch into the middle of an instruction, an unexpected
+external target or a patched interval. An intact VERW selector word and
+its alignment padding in entry text describe an object, not a C function.
+
+A selected Xen static-call trampoline accepts the selector and the payload
+words at the source interface. Its bridge restores the Xen register order.
+A cold continuation can inherit a selector and a parent stack address only
+when the reaching writes agree and the frame store identifies that address.
+A shared variadic printer exit needs agreement across the incoming format
+strings; a spilled error callback needs its declared type and stack origin.
+Neither a large live register number nor a stale register is an argument.
+
 For an omitted SysV x86-64 callee, a full pair read can propose a common
 carrier for narrower uses. An EAX and RDX observation can also propose it
 when an independent call leaves an RDX value that its caller reads.

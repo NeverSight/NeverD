@@ -184,6 +184,10 @@ QVariantMap HarnessController::manageTools(const QStringList &args) {
 
 HarnessController::HarnessController(QString directory, QObject *parent)
     : QObject(parent), DataDirectory(std::move(directory)) {
+  for (auto signal : {&HarnessController::workspaceChanged,
+                      &HarnessController::sideChatChanged,
+                      &HarnessController::settingsChanged})
+    connect(this, signal, this, &HarnessController::sessionModelChanged);
   connect(this, &HarnessController::conversationChanged, this,
           &HarnessController::messagesChanged);
   // Also emitted when the main conversation or project changes.
@@ -242,26 +246,45 @@ HarnessController::HarnessController(QString directory, QObject *parent)
           });
 }
 
-bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
+// A model preview or refresh must agree with initial loading about the
+// configuration format. Do not apply any workspace settings or open the
+// credential store just to read the model.
+std::optional<ModelProfile>
+HarnessController::readConfiguredModel(QJsonObject &config,
+                                       QString &error) const {
   const QString path = QDir(DataDirectory).filePath("config.json");
   if (!ProjectStore::readJson(path, config, error, true))
+    return std::nullopt;
+  if (config.isEmpty() && !QFileInfo::exists(path))
+    return ModelProfile{};
+  if (config.value("version").toInt(-1) != kStorageVersion ||
+      !config.value("projects").isArray()) {
+    error = tr("The global configuration is invalid. Check %1.").arg(path);
+    return std::nullopt;
+  }
+  if (!config.contains("model"))
+    return ModelProfile{};
+  return ModelProfile::fromJson(config["model"].toObject(), error);
+}
+
+bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
+  const auto profile = readConfiguredModel(config, error);
+  if (!profile)
     return false;
-  if (QFileInfo::exists(path)) {
-    // Version and projects are required; settings a configuration predates
-    // or omits take their defaults. The theme follows the workbench, so
+  if (!config.isEmpty()) {
+    const QString path = QDir(DataDirectory).filePath("config.json");
+    // Omitted settings take their defaults. The theme follows the workbench, so
     // "lightTheme" is kept only for older Harness builds.
     const auto optional = [&config](const char *field,
                                     bool (QJsonValue::*is)() const) {
       return !config.contains(field) || (config.value(field).*is)();
     };
-    if (config.value("version").toInt(-1) != kStorageVersion ||
-        !config.value("projects").isArray() ||
-        (config.contains("toolAccess") &&
+    if ((config.contains("toolAccess") &&
          !accessModes().contains(config.value("toolAccess").toString())) ||
         !optional("sharing", &QJsonValue::isBool) ||
         !optional("lightTheme", &QJsonValue::isBool) ||
         !optional("guiPath", &QJsonValue::isString) ||
-        !optional("additionalInstructions", &QJsonValue::isString) ||
+        !loadPromptSettings(config) ||
         !optional("mcpPath", &QJsonValue::isString)) {
       error = tr("The global configuration is invalid. Check %1.").arg(path);
       return false;
@@ -284,16 +307,9 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     AutoAddAnalysisObjects = config["autoAddAnalysisObjects"].toBool();
     LightTheme = config.value("lightTheme").toBool();
     GuiPath = config.value("guiPath").toString();
-    AdditionalInstructions =
-        config.value("additionalInstructions").toString().trimmed();
     McpPath = config.value("mcpPath").toString();
-    if (config.contains("model")) {
-      const auto profile =
-          ModelProfile::fromJson(config["model"].toObject(), error);
-      if (!profile)
-        return false;
+    if (config.contains("model"))
       Profile = *profile;
-    }
   }
   return true;
 }
@@ -424,8 +440,12 @@ bool HarnessController::loadSession(const Project &project, const QString &id,
   }
   GoalState goal;
   if (!GoalState::load(project, goal, error, id) ||
-      !loadSideChats(project, session, error))
+      !loadSideChats(project, session, error) ||
+      !loadSessionModel(project, id, error))
     return false;
+  for (const auto &side : SideChatIds.value(session))
+    if (!loadSessionModel(project, side, error))
+      return false;
   if (QFileInfo::exists(QDir(ProjectStore::sessionDirectory(project, id))
                             .filePath("router/experts.json"))) {
     if (!ensureRuntime(session)->openConversation(project, id, error)) {
@@ -612,7 +632,7 @@ bool HarnessController::prepareClose() {
 }
 
 bool HarnessController::saveSettings(QString &error) {
-  if (!WorkbenchAttachment.isEmpty())
+  if (WorkbenchClient)
     return true; // The workbench reads the desktop model settings as a client.
   return ProjectStore::writeJson(
       QDir(DataDirectory).filePath("config.json"),
@@ -626,7 +646,9 @@ bool HarnessController::saveSettings(QString &error) {
        {"toolAccess", toolAccess()},
        {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
        {"guiPath", GuiPath},
-       {"additionalInstructions", AdditionalInstructions},
+       {"additionalInstructions", GlobalPrompt.Text},
+       {"replaceSystemPrompt", GlobalPrompt.Replace},
+       {"projectPrompts", ProjectPrompts},
        {"mcpPath", McpPath},
        {"model", Profile.toJson()}},
       error);
@@ -709,8 +731,11 @@ void HarnessController::releaseSessions(const QString &projectId) {
 
 void HarnessController::releaseSession(const SessionKey &session) {
   delete Runtimes.take(session);
-  for (const auto &chat : SideChatIds.take(session))
+  SessionModels.remove(session);
+  for (const auto &chat : SideChatIds.take(session)) {
+    SessionModels.remove({session.ProjectId, chat});
     delete SideChats.take(session.ProjectId + '/' + chat);
+  }
   ActiveSideIds.remove(session);
   Goals.remove(session);
   GoalBudgets.remove(session);
@@ -779,6 +804,9 @@ bool HarnessController::removeProject(const QString &directory,
       }
       deleted = ProjectStore::deleteState(folder);
     }
+    for (const auto &entry : std::as_const(KnownDirectories))
+      if (listed(entry))
+        ProjectPrompts.remove(entry);
     KnownDirectories.removeIf(listed);
     Unavailable.removeIf(unavailable);
     if (!saveSettings(error))
@@ -811,6 +839,7 @@ bool HarnessController::removeProject(const QString &directory,
     }
     // Its lock goes with it, so nothing here holds the records still.
     releaseProject(index);
+    ProjectPrompts.remove(project.Directory);
     if (deleteRecords)
       deleted = ProjectStore::deleteState(project.Directory);
     KnownDirectories.removeIf([&](const QString &entry) {
@@ -915,7 +944,9 @@ bool HarnessController::renameSession(const QString &projectId,
   // The picker can name a background session. Never infer the target from
   // the current project, a row number or a possibly duplicated title.
   const SessionKey session{projectId, sessionId};
-  if (!WorkbenchAttachment.isEmpty() || !Conversations.contains(session) ||
+  if ((WorkbenchClient &&
+       (session != activeSession() || !sideChatId.isEmpty())) ||
+      !Conversations.contains(session) ||
       !SessionIndexes.value(projectId).visible(sessionId) ||
       (!sideChatId.isEmpty() &&
        !SideChatIds.value(session).contains(sideChatId))) {
@@ -946,7 +977,9 @@ bool HarnessController::setSessionPinned(const QString &projectId,
                                          const QString &id, bool pinned) {
   const auto *project = findProject(projectId);
   auto index = SessionIndexes.value(projectId);
-  if (!project || !WorkbenchAttachment.isEmpty() || !index.visible(id)) {
+  if (!project ||
+      (WorkbenchClient && activeSession() != SessionKey{projectId, id}) ||
+      !index.visible(id)) {
     emit operationError(tr("This conversation is no longer available."));
     return false;
   }
@@ -1027,6 +1060,15 @@ bool HarnessController::changeSession(const SessionKey &session,
     index.Ids.removeOne(session.Id);
   }
 
+  return commitSessionIndex(*project, std::move(index),
+                            action == SessionAction::Delete
+                                ? QStringList{session.Id}
+                                : QStringList{});
+}
+
+bool HarnessController::commitSessionIndex(const Project &project,
+                                           SessionIndex index,
+                                           const QStringList &removed) {
   QString error;
   if (!flush(error)) {
     emit operationError(error);
@@ -1044,7 +1086,7 @@ bool HarnessController::changeSession(const SessionKey &session,
     } else {
       index.Active = QUuid::createUuid().toString(QUuid::WithoutBraces);
       index.Ids.append(index.Active);
-      if (!ProjectStore::readConversation(*project, blank, error,
+      if (!ProjectStore::readConversation(project, blank, error,
                                           index.Active)) {
         emit operationError(error);
         return false;
@@ -1052,26 +1094,36 @@ bool HarnessController::changeSession(const SessionKey &session,
     }
   }
 
-  const bool saved =
-      action == SessionAction::Delete
-          ? index.saveAfterDeletion(*project, session.Id,
-                                    SideChatIds.value(session), error)
-          : index.save(*project, error);
+  // Stage all the conversations before a single atomic index write.
+  // In particular, a failed clear must not leave half a history.
+  QStringList targets;
+  for (const auto &id : removed) {
+    targets.append(SideChatIds.value({project.Id, id}));
+    targets.append(id);
+  }
+  const bool saved = targets.isEmpty()
+                         ? index.save(project, error)
+                         : index.saveAfterDeletion(project, targets, error);
   if (!saved) {
     emit operationError(error);
     return false;
   }
-  const bool switched = activeSession() == session;
+  const bool switched =
+      ActiveId == project.Id && activeSession().Id != index.Active;
   if (!blank.isEmpty()) {
-    const SessionKey created{project->Id, index.Active};
+    const SessionKey created{project.Id, index.Active};
     Conversations.insert(created, blank);
     Goals.insert(created, {});
   }
-  SessionIndexes[project->Id] = std::move(index);
-  if (action == SessionAction::Delete)
-    releaseSession(session);
+  SessionIndexes[project.Id] = std::move(index);
+  for (const auto &target : targets)
+    forgetSessionModel(project, target);
+  for (const auto &id : removed) {
+    forgetSessionPrompt(project, id);
+    releaseSession({project.Id, id});
+  }
   if (switched)
-    showSession(*project);
+    showSession(project);
   else
     emit workspaceChanged();
   if (!error.isEmpty())
@@ -1088,7 +1140,11 @@ bool HarnessController::createSessionWithHistory(const QString &projectId,
                                                  const QJsonObject &context,
                                                  QString *detachedId) {
   const auto *project = findProject(projectId);
-  if (!project || !WorkbenchAttachment.isEmpty())
+  // The plugin may start an empty sibling, never seed a branch or
+  // create a session in another project.
+  if (!project ||
+      (WorkbenchClient && (projectId != ActiveId || !seed.isEmpty() ||
+                           !context.isEmpty() || detachedId)))
     return false;
   auto index = SessionIndexes.value(projectId);
   const SessionKey session{projectId,
@@ -1968,18 +2024,6 @@ bool HarnessController::updateToolAccess(const QString &mode) {
   for (auto *chat : std::as_const(SideChats))
     chat->chatRuntime()->clearExpertChecks();
   emit runChanged();
-  emit settingsChanged();
-  return true;
-}
-
-bool HarnessController::updateAdditionalInstructions(const QString &text) {
-  const auto previous = std::exchange(AdditionalInstructions, text.trimmed());
-  QString error;
-  if (!saveSettings(error)) {
-    AdditionalInstructions = previous;
-    emit operationError(error);
-    return false;
-  }
   emit settingsChanged();
   return true;
 }

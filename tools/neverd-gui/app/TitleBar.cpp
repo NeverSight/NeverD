@@ -28,8 +28,8 @@ constexpr double InactiveOpacity = 0.8;
 constexpr char ActiveProperty[] = "active";
 
 /// The window controls a window of \p flags offers.  Without
-/// CustomizeWindowHint a dialog offers Close and other windows all three, as
-/// window managers do.
+/// CustomizeWindowHint dialogs and sheets offer Close, ordinary windows
+/// all three. Qt can turn a window-modal message box into a sheet on macOS.
 struct Controls {
   bool minimize;
   bool maximize;
@@ -39,7 +39,8 @@ struct Controls {
 Controls controlsFor(Qt::WindowFlags flags) {
   if (!(flags & Qt::CustomizeWindowHint)) {
     const Qt::WindowFlags type = flags & Qt::WindowType_Mask;
-    const bool window = type != Qt::Dialog && type != Qt::Tool;
+    const bool window =
+        type != Qt::Dialog && type != Qt::Sheet && type != Qt::Tool;
     return {window || bool(flags & Qt::WindowMinimizeButtonHint),
             window || bool(flags & Qt::WindowMaximizeButtonHint), true};
   }

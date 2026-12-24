@@ -1149,7 +1149,12 @@ bool HarnessLoop::acceptReadAnswer(ModelTurn &turn) {
   // key. A paid correction still has to satisfy the original strict check.
   if (clean && !interpreted) {
     if (ReadConclusions && !RecheckingRead) {
-      comparison = LocalRead->conclusion(turn.Text);
+      const bool bind = ReadBinding &&
+                        Prompt.size() + turn.Text.size() <=
+                            model_limits::kEffortJudgeCharacters &&
+                        !Budget->Turn.Incomplete && !Budget->Turn.Estimated &&
+                        !turn.ReportedModelChanged;
+      comparison = LocalRead->conclusion(turn.Text, bind);
       if (Reader != ReadReader::Off &&
           comparison.Status == ReadCheck::Verdict::Unknown &&
           comparison.Clauses > 1 && startReadJudge(turn, comparison.Form))

@@ -50,18 +50,25 @@ constexpr RelocationRole kSymbolValues[] = {
   {Arch::ISA, llvm::ELF::Reloc},
 #include "ELF/ELFDynamicRelocations.def"
 };
-constexpr bool everyDataSlotValuesItsSymbol() {
-  for (const RelocationRole &Slot : kDataSlots) {
+constexpr RelocationRole kAbsoluteSymbols[] = {
+#define NEVERD_ELF_ABSOLUTE_SYMBOL(ISA, Reloc) {Arch::ISA, llvm::ELF::Reloc},
+#include "ELF/ELFDynamicRelocations.def"
+};
+template <size_t N>
+constexpr bool everyOneValuesItsSymbol(const RelocationRole (&Roles)[N]) {
+  for (const RelocationRole &Role : Roles) {
     bool Valued = false;
     for (const RelocationRole &Value : kSymbolValues)
-      Valued |= Slot.Target == Value.Target && Slot.Type == Value.Type;
+      Valued |= Role.Target == Value.Target && Role.Type == Value.Type;
     if (!Valued)
       return false;
   }
   return true;
 }
-static_assert(everyDataSlotValuesItsSymbol(),
+static_assert(everyOneValuesItsSymbol(kDataSlots),
               "a data slot relocation has no symbol-value policy");
+static_assert(everyOneValuesItsSymbol(kAbsoluteSymbols),
+              "an absolute symbol relocation has no symbol-value policy");
 
 bool immutableSlot(const BinaryImage &Image, va_t Slot) {
   const unsigned Width = Image.getPointerSize();
@@ -189,15 +196,30 @@ collectDataSymbolBindings(const BinaryImage &Image) {
       Binding.Weak = Object.Weak;
       Binding.Immutable = immutableSlot(Image, Object.Slot);
     }
+  // The words two absolute relocations bind differently: neither binding
+  // is the word's, and the rest of the image keeps its own.
+  std::set<va_t> Ambiguous;
+  const unsigned PointerBytes = Image.getPointerSize();
   for (const auto &Relocation : Image.Relocations) {
     if (!Relocation.ELF || !Relocation.ELF->Symbol)
       continue;
     const bool MIPSRelative =
         Image.MIPS && elf_loader::isMIPSRuntimeSymbolPointer(
                           Relocation, Image.getPointerSize());
-    if (!MIPSRelative && !isDataSlot(Image.Arch, Relocation.Type))
-      continue;
     const auto &Symbol = *Relocation.ELF->Symbol;
+    // An ordinary data word an absolute relocation starts at the address
+    // of a symbol another module defines: `int *p = &shared;`, a table's
+    // entry, the virtual table pointer a type_info begins with. One in
+    // code is a field of an instruction, and one the image's own
+    // relocation resolved is its pointer already.
+    const bool Word =
+        !MIPSRelative && !isDataSlot(Image.Arch, Relocation.Type) &&
+        elf_loader::isAbsoluteSymbolRelocation(Image.Arch, Relocation.Type) &&
+        !Symbol.isDefined() && !Image.isCodeAddress(Relocation.Address) &&
+        !Image.CodePtrRelocSlots.count(Relocation.Address) &&
+        !Image.DataPtrRelocSlots.count(Relocation.Address);
+    if (!MIPSRelative && !Word && !isDataSlot(Image.Arch, Relocation.Type))
+      continue;
     // A function another module defines binds as an object does: its slot
     // holds its address. One the image defines is code the image owns, and
     // a MIPS symbolic REL32 of one starts a pointer variable
@@ -212,6 +234,7 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     DataSymbolBinding Binding;
     Binding.Name = *Symbol.Name;
     Binding.Function = ExternalFunction;
+    Binding.Word = Word;
     Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK &&
                    (!MIPSRelative || !Symbol.isDefined());
     Binding.Immutable = immutableSlot(Image, Relocation.Address);
@@ -232,16 +255,51 @@ collectDataSymbolBindings(const BinaryImage &Image) {
              !UsesAddend)
       throw std::invalid_argument("data relocation has no symbol-value policy");
     else if (*UsesAddend != 0) {
-      if (!Relocation.HasExplicitAddend)
+      if (Relocation.HasExplicitAddend) {
+        Binding.Addend = Relocation.Addend;
+      } else if (Word && PointerBytes && PointerBytes <= sizeof(uint64_t)) {
+        // A REL record's addend is the word's own bytes, which no loader
+        // write has changed: the symbol is another module's. The word is
+        // as wide as an address, whose sign it carries.
+        const uint8_t *Bytes = Image.readVA(Relocation.Address, PointerBytes);
+        const uint64_t Stored = readPtr(Bytes, PointerBytes == sizeof(uint64_t),
+                                        archLittleEndian(Image.Arch));
+        Binding.Addend = PointerBytes == sizeof(uint64_t)
+                             ? static_cast<int64_t>(Stored)
+                             : static_cast<int32_t>(Stored);
+      } else {
         continue;
-      Binding.Addend = Relocation.Addend;
+      }
     }
     auto [It, Inserted] = Bindings.emplace(Relocation.Address, Binding);
-    if (!Inserted && It->second != Binding)
+    if (Inserted || It->second == Binding)
+      continue;
+    // Two relocations that bind a GOT cell differently are a malformed
+    // image, which fails clearly. A data word they disagree on is one word
+    // the image leaves unbound.
+    if (!Word && !It->second.Word)
       throw std::invalid_argument(
           "conflicting data symbol relocation bindings");
+    Ambiguous.insert(Relocation.Address);
   }
+  for (const va_t Slot : Ambiguous)
+    Bindings.erase(Slot);
   return Bindings;
+}
+
+void recordBoundObjectCells(BinaryImage &Image) {
+  Image.BoundObjectCells.clear();
+  std::map<va_t, DataSymbolBinding> Bindings;
+  // Bindings that conflict name no cell here; the emitter that needs them
+  // reports the conflict.
+  try {
+    Bindings = collectDataSymbolBindings(Image);
+  } catch (const std::invalid_argument &) {
+    return;
+  }
+  for (const auto &[Cell, Binding] : Bindings)
+    if (Binding.Immutable && Binding.Definition && !Binding.Addend)
+      Image.BoundObjectCells.emplace(Cell, *Binding.Definition);
 }
 
 std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image) {
