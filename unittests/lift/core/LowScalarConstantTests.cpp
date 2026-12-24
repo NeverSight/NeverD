@@ -122,6 +122,43 @@ TEST(ScalarEntryValues, ProductsReadBothInputsBeforeAliasingWrite) {
   EXPECT_EQ(Work, 0u);
 }
 
+TEST(ScalarEntryValues, JoinedSubmasksKeepOnlyCompleteSlices) {
+  for (bool Reverse : {false, true}) {
+    SCOPED_TRACE(Reverse);
+    auto F = entryValueJoin();
+    if (Reverse)
+      std::reverse(F.Blocks[0].Succs.begin(), F.Blocks[0].Succs.end());
+    // Both paths supply bounded covers for the first two registers. The
+    // third is known on just one path and cannot survive the join.
+    for (int I : {1, 2}) {
+      auto &Arm = F.Blocks[I];
+      Arm.Ops.clear();
+      for (unsigned N = 0; N != (I == 1 ? 3u : 2u); ++N) {
+        LowOp Op;
+        Op.Addr = Arm.StartAddr;
+        Op.Opcode = NdOp::INT_AND;
+        Op.Output = NdVar::reg(160 + 8 * N, 8);
+        Op.addInput(NdVar::reg(80, 8));
+        const unsigned Mask = I == 1 ? 31 : (N == 0 ? 3 : 32);
+        Op.addInput(NdVar::cst(Mask, 8));
+        Arm.Ops.push_back(Op);
+      }
+    }
+    const auto &Join = F.Blocks[3];
+    const LowScalarEntryQueries Queries{
+        {&Join, {NdVar::reg(160, 8), NdVar::reg(168, 8), NdVar::reg(176, 8)}}};
+    const auto Result = finiteScalarBlockEntryValues(F, Queries);
+    ASSERT_TRUE(Result && Result->contains(&Join));
+    const auto &Rows = Result->at(&Join);
+    // The second union contains 33 values: drop it, never truncate it.
+    ASSERT_EQ(Rows.size(), 1u);
+    EXPECT_EQ(Rows.front().first, NdVar::reg(160, 8));
+    ASSERT_EQ(Rows.front().second.size(), 32u);
+    for (unsigned I = 0; I != 32; ++I)
+      EXPECT_EQ(Rows.front().second[I], I);
+  }
+}
+
 TEST(ScalarEntryValues, UnknownPathsRootsAndClobbersSupplyNoEntryValue) {
   for (unsigned Kind = 0; Kind < 8; ++Kind) {
     SCOPED_TRACE(Kind);

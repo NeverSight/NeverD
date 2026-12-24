@@ -21,6 +21,7 @@
 #include <bit>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -294,25 +295,39 @@ std::optional<ScalarValues> finiteOperandValues(
         Queue(Found->second);
         continue;
       }
-      State Joined;
-      for (const auto &[Key, V] : *Entry) {
-        // Meet exact slices symmetrically. A narrow incoming fact must not
-        // produce a different join merely because it was visited first.
-        const auto At = Registers.find(Key);
-        if (At == Registers.end())
+      // Meet exact slices symmetrically. An existing entry can only lose
+      // a slot or gain values. Leave unchanged covers in place on backedges.
+      bool Changed = false;
+      for (auto I = Entry->begin(); I != Entry->end();) {
+        const auto At = Registers.find(I->first);
+        if (At == Registers.end()) {
+          I = Entry->erase(I);
+          Changed = true;
           continue;
-        Values Other = At->second;
-        if (!Spend(V.size() + Other.size()))
+        }
+        Values &Known = I->second;
+        const Values &Incoming = At->second;
+        if (!Spend(Known.size() + Incoming.size()))
           return {};
-        Other.insert(Other.end(), V.begin(), V.end());
-        canonicalize(Other);
-        if (Other.size() <= MaxValues)
-          Joined.emplace(Key, std::move(Other));
+        if (std::includes(Known.begin(), Known.end(), Incoming.begin(),
+                          Incoming.end())) {
+          ++I;
+          continue;
+        }
+        Values Merged;
+        Merged.reserve(Known.size() + Incoming.size());
+        std::set_union(Known.begin(), Known.end(), Incoming.begin(),
+                       Incoming.end(), std::back_inserter(Merged));
+        Changed = true;
+        if (Merged.size() > MaxValues)
+          I = Entry->erase(I);
+        else {
+          Known = std::move(Merged);
+          ++I;
+        }
       }
-      if (Joined != *Entry) {
-        Entry = std::move(Joined);
+      if (Changed)
         Queue(Found->second);
-      }
     }
   }
   if (!EntryQueries.empty())

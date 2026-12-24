@@ -3479,7 +3479,10 @@ withdraws the entire dispatch and prevents ordinary tail-call conversion.
 Finite scalar covers are sorted, unique and masked to the stored width.
 An operation can read a complete slot in place until it writes its result.
 A narrower slice is normalized separately. Even identical input slots supply
-independent alternatives to the scalar evaluator.
+independent alternatives to the scalar evaluator. Joins union only matching
+slices, discarding an oversized union rather than truncating it. Bounded
+callers pay for the same operand pairs and incoming values even on a stable
+backedge.
 
 This path reads no guest memory and runs no emulator. Overlapping instruction
 streams retain their separate instruction-end fallthroughs. Exact block entries
