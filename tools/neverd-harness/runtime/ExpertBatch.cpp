@@ -19,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLockFile>
+#include <QTimer>
 #include <QUuid>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -121,7 +122,8 @@ bool ResearchRuntime::loadBatch(const QString &directory,
 bool ResearchRuntime::startBatch(const Project &project,
                                  const ModelProfile &profile,
                                  const QString &key,
-                                 const QJsonObject &settings, QString &error) {
+                                 const QJsonObject &settings, QString &error,
+                                 SeriesChannel *channel) {
   if (ActiveBatch) {
     error = "A batch is already running in this conversation.";
     return false;
@@ -141,7 +143,7 @@ bool ResearchRuntime::startBatch(const Project &project,
     }
   }
   auto *batch = new ExpertBatch(*this, std::move(plan), project, profile, key);
-  if (!batch->start(settings, error)) {
+  if (!batch->start(settings, error, channel)) {
     delete batch;
     return false;
   }
@@ -167,7 +169,9 @@ bool ExpertBatch::save(const QJsonObject &state, QString &error) {
                                  error);
 }
 
-bool ExpertBatch::start(const QJsonObject &settings, QString &error) {
+bool ExpertBatch::start(const QJsonObject &settings, QString &error,
+                        SeriesChannel *channel) {
+  Channel = channel;
   if (!Limits.read(settings, error))
     return false;
   if (settings.contains("repairReserveTokens")) {
@@ -184,11 +188,13 @@ bool ExpertBatch::start(const QJsonObject &settings, QString &error) {
   }
   PauseBeforeRepair = settings["pauseBeforeRepair"].toBool();
   if (Plan.Batches.isEmpty() &&
-      (PauseBeforeRepair || settings.contains("resumeSeries"))) {
+      (Channel || PauseBeforeRepair || settings.contains("resumeSeries"))) {
     error = "Only a version 2 batch series can pause or resume.";
     return false;
   }
   Clock.start();
+  if (Channel)
+    return supervisedStart(error);
   if (settings.contains("resumeSeries"))
     return resume(settings["resumeSeries"].toString(), error);
   return prepare(error);
@@ -242,6 +248,8 @@ bool ExpertBatch::prepare(QString &error, const QJsonObject &published) {
     initial["tokens"] = Tokens;
     if (Resumptions)
       initial["resumptions"] = Resumptions;
+    if (Channel)
+      initial["crash_recoveries"] = Recoveries;
     initial["attempt_limit_per_item"] = Limits.Attempts;
     initial["token_budget_per_item"] = Limits.TokenBudget;
     if (Step)
@@ -308,17 +316,9 @@ QString ExpertBatch::chain() const { return RoundDir + "/toolchain"; }
 
 BatchTrial ExpertBatch::trial(qsizetype index, const QString &output,
                               const QString &proposal) const {
-  return {Plan.Items[index].Input,
-          Items[index].InputHash,
-          chain(),
-          ChainHash,
-          output,
-          proposal,
-          Plan.Items[index].Checks,
-          proposal.isEmpty() || Items[index].RequireReplay
-              ? Plan.Items[index].ReplayChecks
-              : QJsonObject{},
-          Limits.TimeoutMs};
+  return BatchTrial::forItem(Plan.Items[index], Items[index].InputHash, chain(),
+                             ChainHash, output, proposal,
+                             Items[index].RequireReplay, Limits.TimeoutMs);
 }
 
 void ExpertBatch::scan() {
@@ -345,51 +345,66 @@ void ExpertBatch::scan() {
   const auto index = Cursor;
   const auto &item = Plan.Items[index];
   progress(Round == 1 ? "scanning" : "replaying", item.output());
+  if (Channel) {
+    // The CLI scheduler yields to the event loop between leased trials.
+    QTimer::singleShot(0, this, [this, index] {
+      if (!Settled)
+        scanned(index, exchange("scan", index));
+    });
+    return;
+  }
   auto work = trial(index, RoundDir + "/outputs/" + item.output());
   StopCommand = work.run(this, Plan, [this, index](QJsonObject result) {
-    StopCommand = {};
-    if (!StopReason.isEmpty())
-      return finish(StopReason, Issue);
-    if (result.contains("error"))
-      return stop("blocked", result["error"].toString());
-    // Cursor counts completed checks. Do not report unvisited inputs or
-    // a cancelled command as failed conversions.
-    ++Cursor;
-    auto &record = Items[index];
-    record.Passed = result["exit_code"] == 0;
-    if (record.Passed) {
-      record.OutputHash = result["files_sha256"].toString();
-      ++Passed;
-    } else {
-      auto &fix = Repairs[Plan.Items[index].Id];
-      if (fix.Selected < 0) {
-        // One correction per logical item in an updater invocation. A
-        // second failure of that item must pass the full replay too.
-        fix.Selected = index;
-        Backlog.enqueue(index);
-      }
-      record.Failure = diagnostic(result);
-      record.Failure["round"] = Round;
-      record.Failure["toolchain_sha256"] = ChainHash;
-      // A rejected qualification is required on subsequent proposals too.
-      // Never promote the same partial fix through a cheaper trial again.
-      record.RequireReplay |= result["suite"] == "replay";
-      if (!fix.StagedRun.isEmpty()) {
-        record.Failure["prior_job_id"] = fix.JobId;
-        record.Failure["prior_run_id"] = fix.StagedRun;
-        record.Failure["prior_candidate_sha256"] = fix.StagedHash;
-      }
-      record.OutputHash.clear();
-    }
-    scan();
+    scanned(index, result);
   });
+}
+
+void ExpertBatch::scanned(qsizetype index, const QJsonObject &result) {
+  StopCommand = {};
+  if (!StopReason.isEmpty())
+    return finish(StopReason, Issue);
+  if (result.contains("error"))
+    return stop("blocked", result["error"].toString());
+  // Cursor counts completed checks. Do not report unvisited inputs or
+  // a cancelled command as failed conversions.
+  ++Cursor;
+  auto &record = Items[index];
+  record.Passed = result["exit_code"] == 0;
+  if (record.Passed) {
+    record.OutputHash = result["files_sha256"].toString();
+    ++Passed;
+  } else {
+    auto &fix = Repairs[Plan.Items[index].Id];
+    if (fix.Selected < 0) {
+      // One correction per logical item in an updater invocation. A
+      // second failure of that item must pass the full replay too.
+      fix.Selected = index;
+      Backlog.enqueue(index);
+    }
+    record.Failure = diagnostic(result);
+    record.Failure["round"] = Round;
+    record.Failure["toolchain_sha256"] = ChainHash;
+    // A rejected qualification is required on subsequent proposals too.
+    // Never promote the same partial fix through a cheaper trial again.
+    record.RequireReplay |= result["suite"] == "replay";
+    if (!fix.StagedRun.isEmpty()) {
+      record.Failure["prior_job_id"] = fix.JobId;
+      record.Failure["prior_run_id"] = fix.StagedRun;
+      record.Failure["prior_candidate_sha256"] = fix.StagedHash;
+    }
+    record.OutputHash.clear();
+  }
+  scan();
 }
 
 void ExpertBatch::repair() {
   // Retain just indices for a large failed batch. Do not allocate a
   // runtime, persist a queued worker or send an inbox row for every item
   // at once. The shared scheduler still reserves the foreground slot.
-  while (!Backlog.isEmpty() && Pending.size() < Profile.MaxAgents - 1) {
+  // The opt-in supervisor owns one operation at a time. Do not admit
+  // peers whose outstanding requests could not be reconciled on restart.
+  const int slotsAvailable = Channel ? 1 : Profile.MaxAgents - 1;
+  while (!Backlog.isEmpty() && Pending.size() < slotsAvailable) {
     const auto i = Backlog.dequeue();
     auto &record = Items[i];
     const auto &item = Plan.Items[i];
@@ -455,6 +470,10 @@ void ExpertBatch::repair() {
     check->Batch = this;
     check->Item = i;
     check->Candidate = fix.Proposal;
+    if (!RecoveredJob.isEmpty()) {
+      check->Checking = std::exchange(RecoveredJob, {});
+      check->PreviousRead = check->Checking["previous_repair_read"].toBool();
+    }
     check->Limits = Limits;
     if (Limits.Attempts)
       check->Limits.Attempts -= fix.Attempts;
@@ -484,6 +503,12 @@ builtin::Cancel ExpertBatch::testRepair(QObject *owner, qsizetype index,
     return {};
   }
   Repairs[Plan.Items[index].Id].Proposal = proposal;
+  if (Channel) {
+    QTimer::singleShot(0, owner, [this, index, done = std::move(done)] {
+      done(exchange("candidate", index));
+    });
+    return {};
+  }
   const auto out =
       QDir::cleanPath(QFileInfo(path).dir().absoluteFilePath("../trial"));
   return trial(index, out, path).run(owner, Plan, std::move(done));
@@ -570,50 +595,55 @@ void ExpertBatch::update() {
       !createFreshBatchDirectory(nextChain, error))
     return stop("blocked", error);
   progress("updating");
-  auto argv = Plan.Updater.Command;
-  argv.append(chain());
-  argv.append(file);
-  argv.append(nextChain);
-  StopCommand = builtin::runCommand(
-      this, Plan.ProjectRoot, argv, Limits.TimeoutMs,
-      [this, next, nextChain](QJsonObject result) {
-        StopCommand = {};
-        if (!StopReason.isEmpty())
-          return finish(StopReason, Issue);
-        if (result.contains("error") || result["exit_code"] != 0) {
-          Owner.LastBatch["updater"] = diagnostic(result);
-          return stop("blocked", "The updater did not produce a release. " +
-                                     result["error"].toString() +
-                                     result["stderr"].toString().left(
-                                         kExpertNoteCharacters));
-        }
-        QtConcurrent::run([nextChain, base = chain(), hash = ChainHash] {
-          if (batchTree(base).Digest != hash)
-            return BatchTree{{}, "The updater changed its input toolchain."};
-          return batchTree(nextChain);
-        }).then(this, [this, next](const BatchTree &data) {
-          if (Settled)
-            return;
-          if (!data.Error.isEmpty())
-            return stop("blocked", data.Error);
-          if (!data.Files)
-            return stop("blocked", "The updater returned an empty toolchain.");
-          if (data.Digest == ChainHash)
-            return stop("blocked",
-                        "The updater returned an unchanged toolchain.");
-          // Never accept the previous trial files as a regression result.
-          // Re-run every item, including all former successes, without a patch.
-          ++Round;
-          RoundDir = next;
-          ChainHash = data.Digest;
-          Passed = Cursor = 0;
-          for (auto &record : Items) {
-            record.Passed = false;
-            record.OutputHash.clear();
-          }
-          scan();
-        });
-      });
+  if (Channel)
+    return updated(exchange("update"));
+  const auto argv = Plan.updateCommand(chain(), file, nextChain);
+  StopCommand =
+      builtin::runCommand(this, Plan.ProjectRoot, argv, Limits.TimeoutMs,
+                          [this](QJsonObject result) { updated(result); });
+}
+
+void ExpertBatch::updated(const QJsonObject &result) {
+  const auto next = Root + "/round-" + QString::number(Round + 1);
+  const auto nextChain = next + "/toolchain";
+  StopCommand = {};
+  if (!StopReason.isEmpty())
+    return finish(StopReason, Issue);
+  if (result.contains("error") || result["exit_code"] != 0) {
+    Owner.LastBatch["updater"] = diagnostic(result);
+    return stop("blocked",
+                "The updater did not produce a release. " +
+                    result["error"].toString() +
+                    result["stderr"].toString().left(kExpertNoteCharacters));
+  }
+  const auto expected = result["toolchain_sha256"].toString();
+  QtConcurrent::run([nextChain, base = chain(), hash = ChainHash] {
+    if (batchTree(base).Digest != hash)
+      return BatchTree{{}, "The updater changed its input toolchain."};
+    return batchTree(nextChain);
+  }).then(this, [this, next, expected](const BatchTree &data) {
+    if (Settled)
+      return;
+    if (!data.Error.isEmpty())
+      return stop("blocked", data.Error);
+    if (!data.Files)
+      return stop("blocked", "The updater returned an empty toolchain.");
+    if (Channel && data.Digest != expected)
+      return stop("blocked", "The completed update changed before adoption.");
+    if (data.Digest == ChainHash)
+      return stop("blocked", "The updater returned an unchanged toolchain.");
+    // Never accept the previous trial files as a regression result.
+    // Re-run every item, including all former successes, without a patch.
+    ++Round;
+    RoundDir = next;
+    ChainHash = data.Digest;
+    Passed = Cursor = 0;
+    for (auto &record : Items) {
+      record.Passed = false;
+      record.OutputHash.clear();
+    }
+    scan();
+  });
 }
 
 void ExpertBatch::publish() {

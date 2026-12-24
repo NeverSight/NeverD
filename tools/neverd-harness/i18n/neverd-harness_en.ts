@@ -4252,6 +4252,10 @@ Notes, scripts and reports appear here.</translation>
         <translation>Cannot start the expert. Check the model, tool access and agent limits.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Restart the series worker up to this many times during supervised local checks or updates.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Pause a series before the next repair after a completed repair round.</translation>
     </message>

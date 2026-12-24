@@ -1998,12 +1998,16 @@ void ResearchRuntime::drainSubtasks() {
 
 QString ResearchRuntime::validateMember(Task &task, bool autoResume,
                                         bool batch) const {
-  task.Path = ProjectStore::subagentPath(ContextDirectory, task.Name);
-  if (task.Path.isEmpty())
-    return "Use a valid non-empty task_name.";
   if (BusySubagents.contains(task.Name) || Experts.contains(task.Name) ||
       (!batch && BatchNames.contains(task.Name)))
     return "That subagent is already queued or running.";
+  return memberStorage(task, autoResume);
+}
+
+QString ResearchRuntime::memberStorage(Task &task, bool autoResume) const {
+  task.Path = ProjectStore::subagentPath(ContextDirectory, task.Name);
+  if (task.Path.isEmpty())
+    return "Use a valid non-empty task_name.";
   const QFileInfo file(task.Path), router(file.absolutePath());
   if (router.isSymLink() || router.isJunction() || file.isSymLink() ||
       file.isJunction() || (file.exists() && !file.isFile()))

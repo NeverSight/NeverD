@@ -4252,6 +4252,10 @@ Notes, scripts and reports appear here.</source>
         <translation>전문가를 시작할 수 없습니다. 모델, 도구 권한 및 에이전트 한도를 확인하세요.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>감독 중인 로컬 검사 또는 업데이트에서 지정한 횟수만큼 시리즈 작업자를 다시 시작합니다.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>한 차례 수정을 마치면 다음 수정 전에 일괄 처리 시리즈를 일시 중지합니다.</translation>
     </message>

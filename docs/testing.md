@@ -17183,7 +17183,7 @@ intermediate. The opt-in tests check Clang IR as well as machine results:
 an emulator may accept a misaligned access that the instruction forbids.
 
 For the Harness orchestration itself, run `ctest --test-dir build-harness
--C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
+-C Release -R '^NeverDHarness\.(expert_batch|expert_series|expert_crash|Appearance)$'
 --no-tests=error --output-on-failure`. The series test runs the
 [series fixture](../tools/neverd-harness/examples/batch/series.json)
 with a local test provider and real project scripts. It checks per-expert
@@ -17194,6 +17194,10 @@ It also restarts the CLI between repairs, compares the provider's actual
 message sequence with the persisted native calls and results, checks that
 the supervisor carries the budget forward and refuses changed checkpoints,
 inputs, profiles, ledgers or transcripts. A consumed digest cannot run twice.
+The crash test kills the worker during a scan, a rejected candidate replay,
+an update after it writes the new tree, and the final replay. It checks
+script order, provider history and charges, and stops on changed evidence,
+an unconfirmed request or an exhausted restart allowance.
 These are scheduler tests, not evidence of target-code equivalence.
 
 The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)

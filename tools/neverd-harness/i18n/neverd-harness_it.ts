@@ -4252,6 +4252,10 @@ Qui compaiono note, script e rapporti.</translation>
         <translation>Impossibile avviare l’esperto. Controlla modello, accesso agli strumenti e limiti degli agenti.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Riavvia il processo della serie al massimo questo numero di volte durante le verifiche o gli aggiornamenti locali supervisionati.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Dopo un ciclo di correzioni, sospendi la serie prima della correzione successiva.</translation>
     </message>

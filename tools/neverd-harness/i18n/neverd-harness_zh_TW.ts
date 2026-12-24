@@ -4252,6 +4252,10 @@ Notes, scripts and reports appear here.</source>
         <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>在受監督的本機檢查或更新期間，最多依指定次數重新啟動批次序列的工作行程。</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>完成一輪修復後，在下次修復前暫停批次序列。</translation>
     </message>

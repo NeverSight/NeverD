@@ -108,7 +108,8 @@ if(MSVC)
   target_compile_options(neverd-harness-objects PRIVATE /utf-8 /W4)
 endif()
 qt_add_executable(neverd-harness HarnessCli.cpp bridge/HarnessWorkbench.cpp
-  bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp gateway/Gateway.cpp)
+  bridge/HarnessWorkspace.cpp platform/JsonStdio.cpp platform/SeriesSupervisor.cpp
+  gateway/Gateway.cpp)
 target_link_libraries(neverd-harness PRIVATE neverd-harness-objects)
 qt_add_resources(neverd-harness harness_client_probes
   PREFIX "/harness" FILES gateway/omp.mjs gateway/opencode.mjs gateway/gemini.mjs
@@ -175,7 +176,7 @@ if(BUILD_TESTING)
   endif()
   set_tests_properties(NeverDHarness.Backups PROPERTIES LABELS "NeverDHarness")
   foreach(test gateway_protocol tool_hub client_registration host_access
-          subagent_threads expert_team expert_batch expert_series fork_thread)
+          subagent_threads expert_team expert_batch expert_series expert_crash fork_thread)
     add_test(NAME NeverDHarness.${test} COMMAND "${Python3_EXECUTABLE}" -I -B
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/${test}.py" "$<TARGET_FILE:neverd-harness>")
     set_tests_properties(NeverDHarness.${test} PROPERTIES LABELS "NeverDHarness" TIMEOUT 90)

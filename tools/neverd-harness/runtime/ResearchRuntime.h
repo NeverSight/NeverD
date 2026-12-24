@@ -27,6 +27,7 @@
 namespace neverd::harness {
 class ExpertCheck;
 class ExpertBatch;
+class SeriesChannel;
 struct ObjectImportHost {
   QPointer<HarnessLoop> Loop;
   QString Scope;
@@ -104,7 +105,7 @@ public:
   bool hasExperts() const { return ActiveBatch || !Experts.isEmpty(); }
   bool startBatch(const Project &project, const ModelProfile &profile,
                   const QString &key, const QJsonObject &settings,
-                  QString &error);
+                  QString &error, SeriesChannel *channel = nullptr);
   QVariantMap expertBatch() const { return LastBatch.toVariantMap(); }
   bool acceptsExpert() const {
     return AsyncAllowed && !Cancelling && !compactOnly() && !reviewPending();
@@ -179,6 +180,7 @@ private:
   bool openRun(QString &error);
   QString validateMember(Task &task, bool autoResume = false,
                          bool batch = false) const;
+  QString memberStorage(Task &task, bool autoResume) const;
   bool prepareSubtask(Task &task, QString &error);
   // An expert owns a private runtime and audit. Only per-chat admission,
   // usage and the result inbox live across foreground turns.
