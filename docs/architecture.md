@@ -16867,7 +16867,9 @@ the record it reads from that pair (`HighCWriter::registerPairRecord`). The
 callee had taken one caller's record as its return type before, and a C
 record of two narrow members is one a compiler returns in the first register
 alone, or through a pointer: the caller that read it so took its second
-member from the wrong place. Win64 returns `__int128` through a pointer and
+member from the wrong place. A caller that reads only the first register
+reads the low half of the pair, where the record its other callers read gave
+an integer nothing to convert from. Win64 returns `__int128` through a pointer and
 Go code returns a list of values in registers of its own, so their callees
 keep one record. So is one whose
 IR fails verification, as

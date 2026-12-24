@@ -1304,6 +1304,86 @@ TEST_F(DataSymbolBindingTest, CallersBuildTheirRecordsFromTheRegisterPair) {
     EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
 }
 
+// A caller that reads only the first register of a callee's result reads the
+// low half of the pair. The callee had kept the record its other callers
+// read, which no integer converts from: the caller did not compile.
+TEST_F(DataSymbolBindingTest, ACallerOfOneRegisterReadsTheLowHalfOfThePair) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const char *Target = "x86_64-linux-gnu";
+  const char *Callee = "struct tagged { long tag; long value; };\n"
+                       "struct tagged make(long v) {\n"
+                       "  struct tagged t = {v & 1, v + 7};\n"
+                       "  return t;\n"
+                       "}\n";
+  const auto Library = sharedLibrary(Target, "tagged", Callee);
+  auto Loaded = loadBinary(sharedLibrary(
+      Target, "tagreaders",
+      "struct tagged { long tag; long value; };\n"
+      "struct tagged make(long);\n"
+      "long both(long v) {\n"
+      "  struct tagged t = make(v + 1);\n"
+      "  return (signed char)t.tag ? t.value : -t.value;\n"
+      "}\n"
+      "long first(long v) { return make(v + 3).tag * 5; }\n"
+      "void *firstp(long v) { return (void *)make(v + 4).tag; }\n",
+      {Library.string()}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  for (const char *Name : {"both", "first", "firstp"}) {
+    const auto *Symbol = Loaded->findSymbol(Name);
+    ASSERT_NE(Symbol, nullptr) << Name;
+    Options.OnlyFunctionEntries.insert(Symbol->Addr);
+  }
+  auto Result = Pipeline().run(*Loaded, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  ASSERT_EQ(Result.HighFuncs.size(), 3u);
+  CEmitterOptions Emit;
+  Emit.TheArch = Loaded->Arch;
+  Emit.Format = Loaded->Format;
+  Emit.Image = &*Loaded;
+  Emit.EmitIncludes = true;
+  Emit.StructuredExceptionSyntax = false;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  Emit.RefusedDefinitions = &Refused;
+  std::string C;
+  llvm::raw_string_ostream OS(C);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+  EXPECT_TRUE(Refused.empty()) << C;
+  // The one record its callers read fills the pair as C returns it, and
+  // would have stayed the callee's had no caller read one register.
+  EXPECT_NE(C.find("nd_record_r2_u8_u64_e"), std::string::npos) << C;
+  EXPECT_NE(C.find("extern unsigned __int128 make("), std::string::npos) << C;
+  const auto Output = tmpFile("tagreaders.c");
+  std::ofstream(Output) << C;
+  const auto Program = tmpFile("tagreaders");
+  std::vector<std::string> Args = {"-O2", "-fno-strict-aliasing",
+                                   Output.string()};
+  if (CanRunX64ELF) {
+    const auto Harness = tmpFile("tagreaders-main.c");
+    std::ofstream(Harness)
+        << Callee
+        << "long both(long); long first(long); void *firstp(long);\n"
+           "int main(void) {\n"
+           "  return both(2) != 10 || both(3) != -11 || first(0) != 5 ||\n"
+           "         first(1) != 0 || firstp(1) != (void *)1;\n"
+           "}\n";
+    Args.push_back(Harness.string());
+  } else {
+    Args.push_back("--target=" + std::string(Target));
+    Args.push_back("-ffreestanding");
+    Args.push_back("-c");
+  }
+  Args.push_back("-o");
+  Args.push_back(Program.string());
+  const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+  EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+  if (CanRunX64ELF && Compile.ok())
+    EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+}
+
 // The record a call reads of a register pair is built from the pair at the
 // width of the target's registers, on every target whose C returns a double
 // word in its two result registers. The one record every caller reads stays

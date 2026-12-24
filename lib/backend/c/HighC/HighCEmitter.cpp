@@ -2397,6 +2397,9 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
   // what Go code returns, which is a list of values in registers of its
   // own and no double word.
   std::set<std::string> OtherThanPair;
+  // The callees some caller reads one register of: the low half of a pair,
+  // which a record's declaration gives an integer no way to read.
+  std::set<std::string> ReadAsOneRegister;
   const auto GoCall = [&](const HighFunc &Caller, const HighExpr &Call) {
     return Opts.Image && (isGoCode(*Opts.Image, Caller.Entry) ||
                           (Call.CallAddr && Call.CallAddr != InvalidVA &&
@@ -2488,6 +2491,18 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                     "HighC external calls disagree on floating record ABI: " +
                     Name);
             }
+          }
+          // A caller that uses the result as an integer or a pointer of up
+          // to a register reads the first register. One that reads any
+          // other value, as a floating one, reads another register.
+          if (!E.IsIndirectCall && E.Type && !E.Type->RegisterReturnRecord &&
+              (&E != Top || S.Kind != StmtKind::Call)) {
+            const bool Word = E.Type->Kind == NdTypeKind::Int ||
+                              E.Type->Kind == NdTypeKind::Ptr;
+            if (Word && E.Type->Size <= RegisterBytes)
+              ReadAsOneRegister.insert(Name);
+            else if (!Word || E.Type->Size != 2 * RegisterBytes)
+              OtherThanPair.insert(Name);
           }
           // A recovered register-pair result is wider than one machine word.
           // Its call type supplies the width; a wider destination alone only
@@ -3207,13 +3222,15 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
         // both does: each call builds its own record from it. A record of
         // two narrow members is one C returns in the first register alone,
         // or through a pointer. The one record every caller reads stays the
-        // callee's where C returns it in the pair as it is.
+        // callee's where C returns it in the pair as it is; a caller that
+        // reads only the first register reads the low half of the pair.
         const auto Readings = RecordReadings.find(Name);
         const bool Pair = Record != RegisterRecordResults.end() &&
                           returnsRegisterPairs() &&
                           !OtherThanPair.count(Name) &&
                           ((Readings != RecordReadings.end() &&
                             Readings->second.size() > 1) ||
+                           ReadAsOneRegister.count(Name) ||
                            !recordFillsRegisterPair(Record->second));
         if (Pair)
           RegisterPairCallees.insert(Name);
