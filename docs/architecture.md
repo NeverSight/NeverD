@@ -20189,11 +20189,22 @@ consumer even if the logger itself never returns. For Linux
 `vscnprintf` with a positive size at most `INT_MAX`, a byte access at
 `buf[result - 1]` has a bounded range. The amd64 frame proof checks
 that range including `buf - 1`; `vsnprintf` does not give this bound.
+On a linked image, keep the destination and the proven indexed accesses
+relative to the same relocated buffer. For `atomic_notifier_call_chain`,
+a stated head object is a pointer, but an equal event number is not. The
+opaque data slot needs separate evidence, such as the formatter destination.
 On i386 the variadic entry uses the stack even in a regparm kernel.
 The first stack argument to the regparm formatter is the value
 initialized by `va_start`, not an address in the reconstructed frame.
 Preserve the buffer as the base of a last-byte access after relocation,
 rather than naming an object that happened to precede the buffer.
+
+In `trace_check_vprintf`, the copied string conversion and its star guard
+distinguish the one-word and two-word dynamic `trace_seq_printf` suffixes.
+Check the iterator fields, terminator, incoming paths and actual argument
+setup. The unsafe-string fallback writes a new `%s` format; only its
+constant string input to the join is a relocation. Do not infer a count
+from a runtime format load or discard the saved parser index stores.
 
 Direct image accesses and field updates on an independent allocation in
 a device factory need not alias the private save area. Continue to check

@@ -419,6 +419,19 @@ X86LinuxCall rawPciCall(Arch A, llvm::StringRef Name) {
   return Call;
 }
 
+// kernel/notifier.c: head, unsigned long event and opaque data all
+// occupy full machine words. The result is an int on both ABIs.
+X86LinuxCall atomicNotifierCall(Arch A) {
+  if (A == Arch::X86)
+    return registers({RAX, RDX, RCX}, RAX, Volatile);
+  X86LinuxCall Call;
+  Call.Result = RAX;
+  for (const auto Reg : {RDI, RSI, RDX})
+    Call.Arguments.Parameters.push_back(
+        {SourceABICarrierKind::IntegerRegister, Reg, 0, 8});
+  return Call;
+}
+
 // arch/x86/kernel/acpi/boot.c: the device pointer and three dwords
 // are passed unchanged to the registered implementation. The fourth
 // argument is on the stack only in the regparm kernel.
@@ -824,6 +837,8 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
       Call.BindDefinition = true;
       return Call;
     }
+    if (Name == "atomic_notifier_call_chain")
+      return atomicNotifierCall(Image.Arch);
     if (bitmapSearch(Name))
       return registers({RAX, RDX, RCX}, RAX, Volatile);
     if (rawPciAccess(Name))
@@ -1803,6 +1818,13 @@ void indexAmd64Calls(const BinaryImage &Image, X86LinuxCalls &Calls) {
       }
       continue;
     }
+    if (S.IsFunc && S.Name == "atomic_notifier_call_chain" && S.Size &&
+        Image.isCodeRange(S.Addr, S.Size) &&
+        !Image.functionHasBytePatch(S.Addr)) {
+      if (Selected.try_emplace(S.Addr, &S).second)
+        Calls.Direct.try_emplace(S.Addr, atomicNotifierCall(Image.Arch));
+      continue;
+    }
     if (S.IsFunc && rawPciAccess(S.Name) && S.Size &&
         Image.isCodeRange(S.Addr, S.Size) &&
         !Image.functionHasBytePatch(S.Addr)) {
@@ -2656,21 +2678,6 @@ void bindBitmapAddress(const BinaryImage &Image, MedVar &V) {
     V.Provenance = ConstantAddressProvenance::DataAddress;
 }
 
-// lib/find_bit.c: bitmap, bit count, start. Only the first is an
-// address, including when another argument has the same numeric value.
-void bindBitmapSearch(const BinaryImage &Image, MedOp &Op,
-                      MedCallInfo *CI = nullptr) {
-  if (Image.Arch != Arch::X86 || !Op.IntegerCallSignature ||
-      Op.NumInputs != 4 || !Op.Inputs[0].isConst() || !Op.Inputs[1].isConst() ||
-      Op.SourceCallHint || Image.IsRelocatable || !Image.LoadsAtLinkAddress ||
-      (CI && (CI->Args.size() != 3 || CI->Args.front() != Op.Inputs[1])) ||
-      !bitmapSearch(helperName(Image, Op.Inputs[0].ConstVal)))
-    return;
-  bindBitmapAddress(Image, Op.Inputs[1]);
-  if (CI)
-    CI->Args.front() = Op.Inputs[1];
-}
-
 // Only the first two arguments of this SMP call are callbacks. A
 // machine word in the data slot is not evidence for a code relocation.
 void bindSmpOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
@@ -2756,37 +2763,71 @@ void bindTextWords(const BinaryImage &Image, MedOp &Op,
   }
 }
 
-// The symbol list is unsorted. Repeated acquisitions and releases in
-// this module should not have to look the same helper or object up again.
-struct LockBindings {
-  enum class Kind { Other, Sleeping, Spin };
+// The symbol list is unsorted. Classify each helper once and match
+// object uses in one pass, including aliases behind a zero-sized label.
+struct ObjectBindings {
+  enum class Kind { Other, Sleeping, Spin, Notifier, Bitmap };
   llvm::SmallDenseMap<va_t, Kind, 8> Helpers;
   struct Use {
     MedFunc *Owner;
     const MedVar *Value;
     MedVar *Arg;
     MedVar *Input;
-    bool Spin;
+    Kind Role;
   };
   llvm::SmallVector<Use, 8> Uses;
 
-  void collect(const BinaryImage &Image, MedFunc &F, const MedBlock &B,
-               va_t Target, MedVar &Arg, MedVar *Input = nullptr) {
+  Kind classify(const BinaryImage &Image, va_t Target) {
+    auto [It, Inserted] = Helpers.try_emplace(Target, Kind::Other);
+    if (Inserted) {
+      const auto Name = helperName(Image, Target);
+      if (Name == "atomic_notifier_call_chain")
+        It->second = Kind::Notifier;
+      else if (Image.Arch == Arch::X86 && bitmapSearch(Name))
+        It->second = Kind::Bitmap;
+      else if (lockHelper(Name))
+        It->second =
+            Name.starts_with("_raw_spin_") ? Kind::Spin : Kind::Sleeping;
+    }
+    return It->second;
+  }
+
+  // Both interfaces take an object in slot zero. The event number or
+  // bit count can have exactly the same bits; neither is a pointer.
+  void collectHead(const BinaryImage &Image, MedFunc &F, MedOp &Op,
+                   MedCallInfo *CI = nullptr) {
+    if (!Op.IntegerCallSignature || Op.NumInputs != 4 ||
+        !Op.Inputs[0].isConst() || Op.SourceCallHint || Image.IsRelocatable ||
+        !Image.LoadsAtLinkAddress)
+      return;
+    auto &Head = Op.Inputs[1];
+    if (!Head.isConst() || Head.Size != Image.getPointerSize() ||
+        (Head.Provenance != ConstantAddressProvenance::Unknown &&
+         Head.Provenance != ConstantAddressProvenance::Scalar) ||
+        (CI && (CI->Args.size() != 3 || CI->Args.front() != Head)) ||
+        !Image.isDataAddress(Head.ConstVal))
+      return;
+    const auto Role = classify(Image, Op.Inputs[0].ConstVal);
+    if (Role == Kind::Bitmap) {
+      bindBitmapAddress(Image, Head);
+      if (CI)
+        CI->Args.front() = Head;
+    } else if (Role == Kind::Notifier && !Image.functionHasBytePatch(F.Entry))
+      Uses.push_back(
+          {&F, &Head, &Head, CI ? &CI->Args.front() : nullptr, Role});
+  }
+
+  void collectLock(const BinaryImage &Image, MedFunc &F, const MedBlock &B,
+                   va_t Target, MedVar &Arg, MedVar *Input = nullptr) {
     const auto *V = lockConstant(B, Arg);
     if (!V || V->Provenance != ConstantAddressProvenance::Unknown ||
         !Image.isDataAddress(V->ConstVal) ||
         isLinkedPerCpuOffset(Image, V->ConstVal) ||
         Image.functionHasBytePatch(F.Entry))
       return;
-    auto [Helper, NewHelper] = Helpers.try_emplace(Target, Kind::Other);
-    if (NewHelper) {
-      const auto Name = helperName(Image, Target);
-      if (lockHelper(Name))
-        Helper->second =
-            Name.starts_with("_raw_spin_") ? Kind::Spin : Kind::Sleeping;
-    }
-    if (Helper->second != Kind::Other)
-      Uses.push_back({&F, V, &Arg, Input, Helper->second == Kind::Spin});
+    const auto Role = classify(Image, Target);
+    if (Role == Kind::Spin || Role == Kind::Sleeping)
+      Uses.push_back({&F, V, &Arg, Input, Role});
   }
 
   void bind(const BinaryImage &Image) {
@@ -2820,12 +2861,15 @@ struct LockBindings {
            ++It) {
         if (!It->Arg || (!Section && It->Value->ConstVal != S.Addr))
           continue;
+        if (It->Role == Kind::Notifier && (It->Value->ConstVal != S.Addr ||
+                                           S.Size < 2 * Image.getPointerSize()))
+          continue;
         if (It->Value != It->Arg)
           *It->Arg = *It->Value;
         It->Arg->Provenance = ConstantAddressProvenance::DataAddress;
         if (It->Input)
           *It->Input = *It->Arg;
-        if (It->Spin && S.Size == 2 * Word &&
+        if (It->Role == Kind::Spin && S.Size == 2 * Word &&
             It->Value->ConstVal - S.Addr == Word)
           Counters[It->Owner].insert(S.Addr);
         It->Arg = nullptr;
@@ -2859,7 +2903,7 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
                                 llvm::MutableArrayRef<MedFunc> Functions) {
   if (!Image.LoadsAtLinkAddress || Image.IsRelocatable)
     return;
-  LockBindings Locks;
+  ObjectBindings Objects;
   for (auto &F : Functions) {
     bindMachineLogHandle(Image, F);
     for (auto &B : F.Blocks)
@@ -2871,15 +2915,15 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
         else if (Op.IntegerCallSignature && Op.NumInputs == 6)
           bindSmpOperands(Image, B, Op);
         else if (Op.IntegerCallSignature && Op.NumInputs == 4)
-          bindBitmapSearch(Image, Op);
+          Objects.collectHead(Image, F, Op);
         if (Op.NumInputs == 2 && !Op.SourceCallHint &&
             !Op.ScalarCallSignature && Op.Inputs[0].isConst() &&
             Op.Inputs[1].Size == Image.getPointerSize() &&
             (Op.Inputs[1].isConst() || !F.SkippedSSA))
-          Locks.collect(Image, F, B, Op.Inputs[0].ConstVal, Op.Inputs[1]);
+          Objects.collectLock(Image, F, B, Op.Inputs[0].ConstVal, Op.Inputs[1]);
       }
   }
-  Locks.bind(Image);
+  Objects.bind(Image);
 }
 
 void bindX86LinuxCallContracts(const BinaryImage &Image,
@@ -2897,7 +2941,7 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
   // scalar arguments need six slots, as does the warning helper.
   std::array<TypeRef, 7> Signatures;
   TypeRef VectorHandler;
-  LockBindings Locks;
+  ObjectBindings Objects;
   for (MedFunc &F : Functions) {
     bindMachineLogHandle(Image, F);
     std::optional<MedBlockIdIndex> Blocks;
@@ -2928,12 +2972,12 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
       if (Lock && (CI.Args.front().isConst() || !F.SkippedSSA) &&
           (!Op.IntegerCallSignature ||
            (Op.NumInputs == 2 && Op.Inputs[1] == CI.Args.front())))
-        Locks.collect(Image, F, *B, CI.TargetAddr, CI.Args.front(),
-                      Op.IntegerCallSignature ? &Op.Inputs[1] : nullptr);
+        Objects.collectLock(Image, F, *B, CI.TargetAddr, CI.Args.front(),
+                            Op.IntegerCallSignature ? &Op.Inputs[1] : nullptr);
       if (!BindResult)
         continue;
       if (!CI.IsIndirect && CI.Args.size() == 3)
-        bindBitmapSearch(Image, Op, &CI);
+        Objects.collectHead(Image, F, Op, &CI);
       if (Op.Output.Size || !Op.IntegerCallSignature ||
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)
@@ -3038,7 +3082,7 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
       CI.SourceCalleeType = Signature;
     }
   }
-  Locks.bind(Image);
+  Objects.bind(Image);
 }
 
 // Resolve names once for all the callback sites in the module. Most

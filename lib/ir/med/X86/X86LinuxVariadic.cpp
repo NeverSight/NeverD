@@ -55,7 +55,8 @@ struct KernelVaList {
 // to exclude an empty message. vsnprintf would not give this bound.
 bool formattedImageByte(const MedVar &Address, const KernelVaList &List,
                         MedDefSiteIndex &Defs, EntryStackOffsetProof &Offsets,
-                        const BinaryImage &Image) {
+                        const BinaryImage &Image,
+                        llvm::SmallVectorImpl<MedDefSite> &Bases) {
   const auto *Call = List.Consumer;
   if (!Call || Call->Opcode != NdOp::CALL || Call->NumInputs != 5 ||
       !Call->Inputs[0].isConst() || !Call->Inputs[1].isConst() ||
@@ -77,8 +78,10 @@ bool formattedImageByte(const MedVar &Address, const KernelVaList &List,
   if (!Last || !Last->Inputs[1].isConst() ||
       Last->Inputs[1].ConstVal != UINT64_MAX)
     return false;
-  const auto *End = Definition(Last->Inputs[0], NdOp::INT_ADD);
-  if (!End || !End->Inputs[0].isConst() || End->Inputs[0].ConstVal != Buffer)
+  const auto Site = Defs.find(Last->Inputs[0]);
+  const auto *End = Site.Op;
+  if (!End || End->Dead || End->Opcode != NdOp::INT_ADD ||
+      !End->Inputs[0].isConst() || End->Inputs[0].ConstVal != Buffer)
     return false;
   const auto *Length = Definition(End->Inputs[1], NdOp::INT_SEXT);
   if (!Length || Length->Inputs[0].Size != 4)
@@ -89,10 +92,16 @@ bool formattedImageByte(const MedVar &Address, const KernelVaList &List,
     return false;
   const auto Target = Call->Inputs[0].ConstVal;
   const auto *Data = Image.getSectionFor(Buffer - 1);
-  return Data && Data->isReadable() && Data->isWritable() &&
-         !Data->isExecutable() && Count <= Data->Size - (Buffer - Data->VA) &&
-         Image.statedFunctionNameAt(Target) == "vscnprintf" &&
-         !Image.functionHasBytePatch(Target);
+  if (!Data || !Data->isReadable() || !Data->isWritable() ||
+      Data->isExecutable() || Count > Data->Size - (Buffer - Data->VA) ||
+      Image.statedFunctionNameAt(Target) != "vscnprintf" ||
+      Image.functionHasBytePatch(Target))
+    return false;
+  // Arithmetic normally consumes a scalar immediate. Here the same
+  // constant is the destination of the call that supplies the index.
+  if (Image.LoadsAtLinkAddress && !Image.IsRelocatable)
+    Bases.push_back(Site);
+  return true;
 }
 
 bool clearsOffsetWord(const MedOp &Op) {
@@ -355,14 +364,13 @@ static bool bindMessageBuffer(MedFunc &F, MedCallInfo &Use,
         if ((Op.ExactPointerInputs & (uint64_t{1} << K)) &&
             C.Args[K] == Original && Op.Inputs[K + 1] == Original)
           Op.Inputs[K + 1] = C.Args[K] = Buffer;
-    } else if (Op.NumInputs == 1 && C.Args.size() == 3 &&
-               C.Args.back() == Original &&
+    } else if (Op.NumInputs == 4 && C.Args.size() == 3 &&
+               C.Args.back() == Original && Op.Inputs[3] == Original &&
                Image.statedFunctionNameAt(C.TargetAddr) ==
                    "atomic_notifier_call_chain" &&
                !Image.functionHasBytePatch(C.TargetAddr)) {
-      // The chain head and message are pointers. The event is a scalar.
-      BindObject(C.Args.front());
-      C.Args.back() = Buffer;
+      // Only the proven message gives the opaque payload an object.
+      Op.Inputs[3] = C.Args.back() = Buffer;
     }
   }
 
@@ -955,6 +963,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
     return true;
   };
+  llvm::SmallVector<MedDefSite, 2> MessageBases;
   bool HasExit = false;
   for (auto &B : F.Blocks) {
     if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
@@ -1042,7 +1051,8 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
             !ImageAccess(Op, Bytes) &&
             !(Guarded && Bytes == 1 &&
               Op.MemoryOrdering == NdMemoryOrdering::None &&
-              formattedImageByte(Op.Inputs[0], *V, Defs, Offsets, Image)) &&
+              formattedImageByte(Op.Inputs[0], *V, Defs, Offsets, Image,
+                                 MessageBases)) &&
             !((WalkCursor || Repeated || Form == Prefix::Clock ||
                Form == Prefix::Factory ||
                (Guarded && Op.Opcode == NdOp::LOAD)) &&
@@ -1147,6 +1157,12 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (!Spills[I])
       return;
 
+  // Commit only after the complete frame proof, before compaction.
+  for (const auto &Site : MessageBases) {
+    auto &B = F.Blocks[Site.Block - F.Blocks.data()];
+    auto &Base = B.Ops[Site.Op - B.Ops.data()].Inputs[0];
+    Base.Provenance = ConstantAddressProvenance::DataAddress;
+  }
   const auto List = V->GP->Inputs[0];
   // DCE must keep stores. Replace the entire proved prologue now,
   // before the two C paths diverge, and retain every call's position.
@@ -1169,6 +1185,14 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   llvm::SmallDenseMap<Key, MedCallInfo *, 8> Calls;
   for (auto &CI : F.CallInfos)
     Calls.try_emplace(Key{CI.BlockId, CI.OpIdx}, &CI);
+  if (!MessageBases.empty()) {
+    auto &Buffer = V->Consumer->Inputs[1];
+    const int OpIdx = V->Consumer - V->Init->Ops.data();
+    if (auto *CI = Calls.lookup({V->Init->Id, OpIdx});
+        CI && !CI->Args.empty() && CI->Args.front() == Buffer)
+      CI->Args.front().Provenance = ConstantAddressProvenance::DataAddress;
+    Buffer.Provenance = ConstantAddressProvenance::DataAddress;
+  }
   for (auto *B : Touched) {
     size_t Out = 0;
     auto &Ops = B->Ops;

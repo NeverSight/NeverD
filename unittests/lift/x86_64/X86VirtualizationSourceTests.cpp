@@ -8382,11 +8382,26 @@ TEST(X86LinuxKernelSource, ScopedVaListEndsBeforeTheBoundedMessageIsTrimmed) {
     Rodata.FileSz = Rodata.Size = Rodata.Data.size();
     std::copy_n(Text, sizeof(Text), Rodata.Data.begin());
     I.Segments.push_back(std::move(Data));
+    I.LoadsAtLinkAddress = true;
+    I.addSymbol("message", SiteData + 1, 15, false).Origin = NameOrigin::Stated;
     readX86LinuxPatchSites(I);
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
       EXPECT_EQ(F.NativeIntegerVaList, K == Bounded) << C.str();
       EXPECT_EQ(C.contains("__builtin_va_start("), K == Bounded);
       EXPECT_EQ(C.contains("__builtin_va_end("), K == Bounded);
+      if (K == Bounded) {
+        bool Found = false;
+        for (const auto &B : F.Blocks)
+          for (const auto &Op : B.Ops)
+            if (!Op.Dead && Op.Opcode == NdOp::INT_ADD &&
+                Op.Inputs[0].isConst() &&
+                Op.Inputs[0].ConstVal == SiteData + 1) {
+              Found = true;
+              EXPECT_EQ(Op.Inputs[0].Provenance,
+                        ConstantAddressProvenance::DataAddress);
+            }
+        EXPECT_TRUE(Found) << C.str();
+      }
     });
     if (K != Bounded)
       continue;
@@ -11862,6 +11877,52 @@ TEST(X86LinuxKernelSource, I386BitmapSearchRelocatesOnlyTheBuffer) {
   }
 }
 
+TEST(X86LinuxKernelSource, AtomicNotifierHeadIsNotTheEvent) {
+  for (auto A : {Arch::X86, Arch::X64}) {
+    // Pass identical bits for the chain pointer and the event number.
+    const bool Wide = A == Arch::X64;
+    // clang-format off
+    std::vector<uint8_t> Code{
+        uint8_t(Wide ? 0xbf : 0xb8), 0, 0, 0, 0,
+        uint8_t(Wide ? 0xbe : 0xba), 0, 0, 0, 0,
+        0x31, uint8_t(Wide ? 0xd2 : 0xc9), 0xe8, 1, 0, 0, 0, 0xc3};
+    // clang-format on
+    llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    llvm::support::endian::write32le(Code.data() + 6, SiteData);
+    const auto Target = Entry + Code.size();
+    if (Wide)
+      Code.insert(Code.end(),
+                  {0x48, 0x8b, 0x07, 0x48, 0x01, 0xf0, 0x48, 0x01, 0xd0, 0xc3});
+    else
+      Code.insert(Code.end(), {0x8b, 0x00, 0x01, 0xd0, 0x01, 0xc8, 0xc3});
+    const auto Size = Entry + Code.size() - Target;
+    auto I = linkedSiteImage(A, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Size = Target - Entry;
+    I.addSymbol("atomic_notifier_call_chain", Target, Size, true).Origin =
+        NameOrigin::Stated;
+    // A zero-sized alias may precede the actual head in the symbol table.
+    I.addSymbol("key", SiteData, 0, false).Origin = NameOrigin::Stated;
+    I.addSymbol("chain", SiteData, 16, false).Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Found = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (!Op.Dead && Op.Opcode == NdOp::CALL) {
+            Found = true;
+            ASSERT_EQ(Op.NumInputs, 4u) << C.str();
+            EXPECT_EQ(Op.Inputs[1].Provenance,
+                      ConstantAddressProvenance::DataAddress)
+                << C.str();
+            EXPECT_NE(Op.Inputs[2].Provenance,
+                      ConstantAddressProvenance::DataAddress);
+          }
+      EXPECT_TRUE(Found) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386SmpCleanupDoesNotReturnWait) {
   // The caller discards wait and mask with pop eax; pop edx. This is
   // not a result of the Xen hooks. Do not guess for an untyped caller.
@@ -13185,6 +13246,82 @@ TEST(X86LinuxKernelSource, NonliteralKernelFormatUsesOnlyAvailableWords) {
       EXPECT_TRUE(Call.contains("0x2345") || Call.contains("9029")) << C.str();
       EXPECT_FALSE(C.contains("no recovered")) << C.str();
       EXPECT_EQ(C.contains("0x4567") || C.contains("17767"), Extra) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, TraceStringNeedsBothIncomingFormats) {
+  enum Case { Plain, DifferentConversion, ExtraArgument, ReversedGuard };
+  for (auto K : {Plain, DifferentConversion, ExtraArgument, ReversedGuard}) {
+    SCOPED_TRACE(K);
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x55, 0x48, 0x89, 0xfd,               // save iterator in rbp
+        0x85, 0xf6, 0x74, 0,                  // jz fallback
+        0x48, 0x8b, 0x7d, 8,                  // rdi = iter->fmt
+        0xba, 2, 0, 0, 0, 0xe8, 0, 0, 0, 0}; // strncpy(fmt, src, 2)
+    const auto Copied = Code.size();
+    Code.insert(Code.end(), {
+        0x48, 0x8b, 0x45, 8, 0x4c, 0x8b, 0x55, 16, // fmt and str
+        0x0f, 0xb6, 0x4d, 24, 0x84, 0xc9,          // test star
+        0xc6, 0x40, 2, 0,                          // fmt[2] = 0
+        uint8_t(K == ReversedGuard ? 0x74 : 0x75), 0});
+    const auto PlainCall = Code.size();
+    Code.insert(Code.end(), {
+        0x48, 0x8b, 0x75, 8, 0x4c, 0x89, 0xd2, // rsi = fmt; rdx = str
+        0x48, 0x8d, 0x7d, 32});                // rdi = &iter->seq
+    if (K == ExtraArgument)
+      Code.insert(Code.end(), {0x48, 0x89, 0xe9}); // rcx = rbp
+    Code.insert(Code.end(), {0xe8, 0, 0, 0, 0});
+    const auto Done = Code.size();
+    Code.insert(Code.end(), {0x5d, 0xc3});
+    const auto Fallback = Code.size();
+    Code.insert(Code.end(), {
+        0x48, 0x8b, 0x45, 8, 0x41, 0xba, 0, 0, 0, 0, // replacement str
+        0x48, 0x8b, 0x4d, 40,                       // scratch rcx
+        0x66, 0xc7, 0, '%', uint8_t(K == DifferentConversion ? 'x' : 's'),
+        0xc6, 0x40, 2, 0, 0xeb, 0});
+    const auto Copy = Code.size();
+    Code.insert(Code.end(), {0x48, 0x89, 0xf8, 0x48, 0x01, 0xf0, 0x48,
+                             0x01, 0xd0, 0xc3});
+    const auto Log = Code.size();
+    Code.insert(Code.end(), {0x48,0x89,0xf8,0x48,0x01,0xf0,
+        0x48,0x89,0x54,0x24,0xf8,0x48,0x89,0x4c,0x24,0xf0,
+        0x4c,0x89,0x44,0x24,0xe8,0x4c,0x89,0x4c,0x24,0xe0,0xc3});
+    // clang-format on
+    Code[7] = Fallback - 8;
+    Code[PlainCall - 1] = Done - PlainCall;
+    Code[Copy - 1] = uint8_t(PlainCall - Copy);
+    using llvm::support::endian::write32le;
+    write32le(Code.data() + Copied - 4, Copy - Copied);
+    write32le(Code.data() + Done - 4, Log - Done);
+    write32le(Code.data() + Fallback + 6, SiteTable);
+    const auto Size = Code.size() - Log;
+    auto I = linkedSiteImage(Arch::X64, std::move(Code), ".rodata", 8);
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Name = "trace_check_vprintf";
+    I.Symbols.front().Size = Copy;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("strncpy", Entry + Copy, Log - Copy, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("trace_seq_printf", Entry + Log, Size, true).Origin =
+        NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    std::copy_n("unsafe", 7, I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 2u) << C.str();
+      auto It = llvm::find_if(F.CallInfos, [&](const auto &Call) {
+        return Call.TargetAddr == Entry + Log;
+      });
+      ASSERT_NE(It, F.CallInfos.end());
+      if (K == Plain)
+        EXPECT_EQ(It->Args.size(), 3u) << C.str();
+      else
+        EXPECT_GE(It->Args.size(), 4u) << C.str();
     });
   }
 }
