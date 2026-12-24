@@ -17063,6 +17063,110 @@ TEST(X86LinuxKernelSource, I386VariadicPrinterKeepsAllWordsOnStack) {
   }
 }
 
+TEST(X86LinuxKernelSource, ColdXenPayloadMustAgreeAcrossParentPaths) {
+  for (unsigned Variant : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Variant);
+    // The two entry paths agree on the depth, but may disagree on
+    // the selector or the frame pointer. Neither word is a C argument.
+    const uint8_t Selector = Variant == 1 ? 32 : 33;
+    const uint8_t Offset = Variant == 2 ? 16 : 8;
+    // clang-format off
+    std::vector<uint8_t> B{
+        0x48, 0x83, 0xec, 24,              // sub rsp,24
+        0x41, 0xbe, 33, 0, 0, 0,           // mov r14d,33
+        0x48, 0x8d, 0x6c, 0x24, 8,         // lea rbp,[rsp+8]
+        0x85, 0xc9, 0x74, 13,              // test ecx,ecx; jz cold
+        0x41, 0xbe, Selector, 0, 0, 0,     // mov r14d,selector
+        0x48, 0x8d, 0x6c, 0x24, Offset,    // lea rbp,[rsp+offset]
+        0xeb, 0};                          // jmp cold
+    const auto Cold = B.size();
+    B.insert(B.end(), {
+        0xbf, 24, 0, 0, 0,                 // mov edi,24
+        0x48, 0x89, 0xee,                  // mov rsi,rbp
+        0x48, 0x89, 0x54, 0x24, 8,         // mov [rsp+8],rdx
+        0x44, 0x89, 0xf0,                  // mov eax,r14d
+        0xe8, 5, 0, 0, 0,                  // call trampoline
+        0x48, 0x83, 0xc4, 24, 0xc3});      // add rsp,24; ret
+    // clang-format on
+    const auto Thunk = B.size();
+    B.insert(B.end(), {0xe9, 3, 0, 0, 0, 0x0f, 0xb9, 0xcc, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".data", 4);
+    I.Symbols.front().Name = "notify";
+    I.Symbols.front().Size = Cold;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Entry = Entry + Cold;
+    I.addSymbol("notify.cold", I.Entry, Thunk - Cold, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__SCT__xen_hypercall", Entry + Thunk, 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("xen_hypercall_hvm", Entry + Thunk + 8, 1, true).Origin =
+        NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(x86LinuxColdPart(I, I.Entry));
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      // The fixed register contract is on the call itself, including
+      // when the source pipeline no longer retains a CallInfo.
+      const unsigned Count = Variant ? 6 : 3;
+      unsigned Found = 0;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL)
+            continue;
+          ++Found;
+          ASSERT_TRUE(Op.IntegerCallSignature);
+          EXPECT_EQ(Op.IntegerCallSignature->Parameters.size(), Count);
+          ASSERT_EQ(Op.NumInputs, Count + 1);
+          if (!Variant) {
+            ASSERT_TRUE(Op.Inputs[1].isConst());
+            EXPECT_EQ(Op.Inputs[1].ConstVal, 33u);
+            EXPECT_TRUE(llvm::any_of(Block.Ops, [&](const MedOp &Store) {
+              return Store.Opcode == NdOp::STORE && !Store.Dead &&
+                     Store.Inputs[0] == Op.Inputs[3];
+            })) << C.str();
+          }
+        }
+      EXPECT_EQ(Found, 1u) << C.str();
+      llvm::SmallVector<llvm::StringRef> Lines;
+      C.split(Lines, '\n');
+      const auto Call = llvm::find_if(Lines, [](llvm::StringRef L) {
+        return L.starts_with(" ") && L.contains("__SCT__xen_hypercall(");
+      });
+      ASSERT_NE(Call, Lines.end()) << C.str();
+      EXPECT_EQ(Call->count(','), Count - 1) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PrivateDataProofChecksTheReachingSpill) {
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    std::vector<uint8_t> B{0x8b, 0x08,           // mov ecx,[eax]
+                           0x83, 0xec, 8,        // sub esp,8
+                           0x8b, 0x50, 12,       // mov edx,[eax+12]
+                           0x89, 0x54, 0x24, 4}; // mov [esp+4],edx
+    if (Overlap)
+      B.insert(B.end(), {0xc6, 0x44, 0x24, 5, 0});
+    B.insert(B.end(), {0x6a, 7, 0x68, 0, 0, 0, 0});
+    llvm::support::endian::write32le(B.data() + B.size() - 4, SiteTable);
+    B.insert(B.end(), {0xff, 0x74, 0x24, 12, // push [esp+12]
+                       0xff, 0xd1, 0x83, 0xc4, 20, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(B), ".rodata", 8);
+    I.Symbols.front().Name = "print_bpf_insn";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &Sec : I.Sections)
+      if (Sec.Name == ".rodata")
+        Sec.Flags = SegmentFlags::Readable;
+    std::memcpy(I.Segments.back().Data.data(), "%02x", 5);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      EXPECT_EQ(F.CallInfos.front().VarArgFixedCount, Overlap ? -1 : 2)
+          << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, LinkedBTFSpilledDecompressorErrorIsUnary) {
   for (unsigned Kind : {0u, 1u, 2u, 3u}) {
     std::vector<uint8_t> B{0x48,
