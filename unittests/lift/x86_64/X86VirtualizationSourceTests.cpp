@@ -9804,8 +9804,10 @@ TEST(X86LinuxKernelSource, BalancedNestedJoinsReadIncomingStackWords) {
 
 TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
   // A conditional arm below RET pushes three words on the existing
-  // 72-byte frame, then rejoins the loop. The third push needs 96 bytes.
-  // Restoring four words instead leaves the backedge offset unknown.
+  // 72-byte frame, then rejoins the loop. The third push needs 96 bytes
+  // on the first pass, whatever the arm restores. Restoring four words
+  // instead leaves the backedge offset unknown: the word read above the
+  // pushes is then no stack parameter.
   for (bool Balanced : {false, true}) {
     SCOPED_TRACE(Balanced);
     auto I = image(Arch::X64, BinaryFormat::ELF,
@@ -9817,11 +9819,10 @@ TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
                     0x24, 104,  0x48, 0x83, 0xc4, uint8_t(Balanced ? 24 : 32),
                     0xeb, 0xe9});
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-      EXPECT_EQ(F.FrameSize >= 96, Balanced) << C.str();
-      if (Balanced) {
-        EXPECT_EQ(F.Params.size(), 7u) << C.str();
+      EXPECT_GE(F.FrameSize, 96) << C.str();
+      EXPECT_EQ(F.Params.size(), Balanced ? 7u : 6u) << C.str();
+      if (Balanced)
         EXPECT_FALSE(C.contains("no recovered")) << C.str();
-      }
     });
   }
 }
