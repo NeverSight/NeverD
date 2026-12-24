@@ -102,12 +102,20 @@ Error inspectISO9660(StringRef File, Report &Out) {
                                 {"data_offset", Disc->dataOffset(E.Extent)}};
     if (E.XAAttributes)
       Row.Evidence["xa_attributes"] = hex(*E.XAAttributes);
-    if (E.Directory)
+    if (E.Directory) {
       Row.Status = "directory";
-    else if (Error Why = Disc->readable(E))
-      Row.Evidence["extract_refused"] = toString(std::move(Why));
-    else
+    } else if (Error Why = Disc->readable(E)) {
+      // A stream of CD-ROM XA sectors is kept as their bodies.
+      consumeError(std::move(Why));
+      if (Error Sectors = Disc->sectorsReadable(E)) {
+        Row.Evidence["extract_refused"] = toString(std::move(Sectors));
+      } else {
+        Row.Evidence["extract_member"] = Item.Path;
+        Row.Evidence["extract_format"] = "sector bodies of 2336 bytes";
+      }
+    } else {
       Row.Evidence["extract_member"] = Item.Path;
+    }
     if (std::optional<ArrayRef<uint8_t>> Data = Disc->span(E);
         Data && !E.Directory)
       Row.Encoding = Out.fileSpan(Data->data(), Data->size());
@@ -139,8 +147,16 @@ Expected<StringRef> extractISO9660File(StringRef File,
     return failed("Choose a disc image's file by its path or its index in "
                   "the files table");
   }
-  if (Error Why = Disc->readable(Chosen))
-    return std::move(Why);
+  if (Error Why = Disc->readable(Chosen)) {
+    // A stream of CD-ROM XA sectors is kept as their bodies.
+    consumeError(std::move(Why));
+    Expected<std::vector<uint8_t>> Sectors =
+        Disc->readSectors(Chosen, limits::loader::kMaxDiscFileBytes);
+    if (!Sectors)
+      return Sectors.takeError();
+    Copy = std::move(*Sectors);
+    return toStringRef(Copy);
+  }
   if (std::optional<ArrayRef<uint8_t>> Data = Disc->span(Chosen))
     return toStringRef(*Data);
   Expected<std::vector<uint8_t>> Read =

@@ -944,6 +944,11 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
       return failure("malformed", toString(std::move(Issue)));
     return Out.finish();
   }
+  if (isXAStream(File)) {
+    if (auto Issue = inspectXAStream(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   if (isPlayStationMedia(File)) {
     if (auto Issue = inspectPlayStationMedia(File, Out))
       return failure("malformed", toString(std::move(Issue)));

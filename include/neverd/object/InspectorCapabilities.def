@@ -108,6 +108,9 @@ NEVERD_OBJECT_PROFILE("native", "ps-tim", "4bpp,8bpp,16bpp,24bpp,mixed", "",
                       "Pixels and palettes; each palette's picture as PNG")
 NEVERD_OBJECT_PROFILE("native", "ps-vag", "vagp", "", "sound", true, true,
                       false, false, "SPU ADPCM blocks; the sound as WAV")
+NEVERD_OBJECT_PROFILE("native", "xa-audio", "bodies-2336,raw-2352", "",
+                      "sound", true, true, false, false,
+                      "Audio channels of CD-ROM XA sectors, each as WAV")
 NEVERD_OBJECT_PROFILE("native", "media-scan", "tim,vag", "", "scan", true,
                       true, false, false,
                       "TIM pictures and VAG sounds within any file, each as "

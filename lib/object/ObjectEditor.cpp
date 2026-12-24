@@ -679,6 +679,17 @@ json::Object extractNative(const std::filesystem::path &Path,
     return publishExtracted(toStringRef(*Data),
                             Request.getString("output").value_or(""), Stop);
   }
+  if (isXAStream(Image)) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose an audio channel by its index");
+    Expected<std::vector<uint8_t>> Data = decodeXAChannel(Image, *Member);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(toStringRef(*Data),
+                            Request.getString("output").value_or(""), Stop);
+  }
   if (isPlayStationPackage(Image)) {
     const json::Value *Member = Request.get("member");
     if (!Member)

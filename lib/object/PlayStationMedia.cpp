@@ -433,6 +433,153 @@ Expected<std::vector<uint8_t>> decoded(StringRef File, const Found &Item,
   return wav(*Samples, 1, Item.Sound->Rate);
 }
 
+// --- CD-ROM XA audio
+// -----------------------------------------------------------
+
+// A Form 2 sector as a stream of sector bodies holds it: its subheader
+// (file, channel, submode and coding, then the same four again) and 2328
+// bytes; a raw sector has the sync pattern, its address and mode first.
+constexpr unsigned kBodyBytes = 2336, kRawBytes = 2352, kRawBodyAt = 16;
+constexpr uint8_t kSync[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+                               0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+constexpr uint8_t kAudio = 0x04, kForm2 = 0x20;
+constexpr unsigned kGroups = 18, kGroupBytes = 128, kUnitSamples = 28;
+
+struct XASector {
+  uint8_t File = 0, Channel = 0, Submode = 0, Coding = 0;
+  // The sector's 2304 bytes of sound groups.
+  const uint8_t *Groups = nullptr;
+  bool audio() const { return (Submode & kAudio) && (Submode & kForm2); }
+};
+
+// The sectors of a stream of sector bodies or of raw sectors; none when
+// the file is neither, every sector's subheader given twice alike.
+std::optional<std::vector<XASector>> xaSectors(StringRef File) {
+  const auto Read = [&](unsigned Stride,
+                        unsigned Body) -> std::optional<std::vector<XASector>> {
+    if (File.empty() || File.size() % Stride)
+      return std::nullopt;
+    std::vector<XASector> Sectors;
+    bool Audio = false;
+    for (uint64_t At = 0; At < File.size(); At += Stride) {
+      const auto *S = reinterpret_cast<const uint8_t *>(File.data() + At);
+      if (Body && (std::memcmp(S, kSync, sizeof kSync) || S[15] != 2))
+        return std::nullopt;
+      const uint8_t *H = S + Body;
+      // A channel's number takes five bits.
+      if (std::memcmp(H, H + 4, 4) || (H[1] & 0xE0) != 0)
+        return std::nullopt;
+      XASector X{H[0], H[1], H[2], H[3], H + 8};
+      Audio |= X.audio();
+      Sectors.push_back(X);
+    }
+    if (!Audio)
+      return std::nullopt;
+    return Sectors;
+  };
+  if (auto Sectors = Read(kBodyBytes, 0))
+    return Sectors;
+  return Read(kRawBytes, kRawBodyAt);
+}
+
+struct XAChannel {
+  uint8_t File = 0, Channel = 0, Coding = 0;
+  uint32_t Sectors = 0;
+  bool Mixed = false; // its sectors give more than one coding
+};
+
+std::vector<XAChannel> xaChannels(const std::vector<XASector> &Sectors) {
+  std::vector<XAChannel> Out;
+  for (const XASector &S : Sectors) {
+    if (!S.audio())
+      continue;
+    auto Found = find_if(Out, [&](const XAChannel &C) {
+      return C.File == S.File && C.Channel == S.Channel;
+    });
+    if (Found == Out.end()) {
+      Out.push_back({S.File, S.Channel, S.Coding, 0, false});
+      Found = Out.end() - 1;
+    }
+    Found->Mixed |= Found->Coding != S.Coding;
+    ++Found->Sectors;
+  }
+  return Out;
+}
+
+bool xaStereo(uint8_t Coding) { return (Coding & 3) == 1; }
+uint32_t xaRate(uint8_t Coding) { return Coding & 4 ? 18900 : 37800; }
+
+std::string xaText(const XAChannel &C) {
+  return std::to_string(C.Sectors) + " sectors, " +
+         (xaStereo(C.Coding) ? "stereo" : "mono") + ", " +
+         std::to_string(xaRate(C.Coding)) + " Hz, " +
+         ((C.Coding >> 4) & 3 ? "8-bit" : "4-bit") + " ADPCM";
+}
+
+// Why the channel cannot be decoded, or success.
+Error xaDecodable(const XAChannel &C) {
+  if (C.Mixed)
+    return failed("the channel's sectors give more than one coding");
+  if ((C.Coding & 3) > 1 || ((C.Coding >> 4) & 3) > 1)
+    return failed("the channel's coding " + hex(C.Coding) +
+                  " names a reserved form");
+  if ((C.Coding >> 4) & 3)
+    return failed("the channel holds 8-bit ADPCM, whose sound unit layout "
+                  "the public descriptions leave open");
+  if (C.Coding & 0x40)
+    return failed("the channel's coding asks for emphasis, whose filter the "
+                  "public descriptions do not give");
+  return Error::success();
+}
+
+// The channel's samples, the two channels of stereo interleaved: each of a
+// sound group's eight units holds 28 samples in one nibble of four of its
+// words, units of even index the left channel in stereo.
+std::vector<int16_t> xaSamples(const std::vector<XASector> &Sectors,
+                               const XAChannel &C) {
+  const bool Stereo = xaStereo(C.Coding);
+  std::vector<int16_t> Out;
+  int Old[2] = {0, 0}, Older[2] = {0, 0};
+  for (const XASector &S : Sectors) {
+    if (!S.audio() || S.File != C.File || S.Channel != C.Channel)
+      continue;
+    for (unsigned G = 0; G < kGroups; ++G) {
+      const uint8_t *Group = S.Groups + G * kGroupBytes;
+      int16_t Units[8][kUnitSamples];
+      for (unsigned U = 0; U < 8; ++U) {
+        const uint8_t Header = Group[4 + U];
+        unsigned Range = Header & 0xF;
+        // A range of 13 to 15 acts as 9.
+        if (Range > 12)
+          Range = 9;
+        const unsigned Filter = (Header >> 4) & 3;
+        const unsigned Side = Stereo ? U & 1 : 0;
+        for (unsigned K = 0; K < kUnitSamples; ++K) {
+          const int Nibble = (Group[16 + 4 * K + U / 2] >> ((U & 1) * 4)) & 0xF;
+          const int T = int16_t(uint16_t(Nibble << 12)) >> Range;
+          int Sample = T + ((Old[Side] * kPositive[Filter] +
+                             Older[Side] * kNegative[Filter] + 32) >>
+                            6);
+          Sample = std::clamp(Sample, -0x8000, 0x7FFF);
+          Older[Side] = Old[Side];
+          Old[Side] = Sample;
+          Units[U][K] = int16_t(Sample);
+        }
+      }
+      if (Stereo) {
+        for (unsigned Pair = 0; Pair < 4; ++Pair)
+          for (unsigned K = 0; K < kUnitSamples; ++K) {
+            Out.push_back(Units[2 * Pair][K]);
+            Out.push_back(Units[2 * Pair + 1][K]);
+          }
+      } else {
+        for (unsigned U = 0; U < 8; ++U)
+          Out.insert(Out.end(), Units[U], Units[U] + kUnitSamples);
+      }
+    }
+  }
+  return Out;
+}
 } // namespace
 
 bool isPlayStationMedia(StringRef File) {
@@ -568,6 +715,55 @@ Expected<std::vector<uint8_t>> decodePlayStationMedia(StringRef File,
     Item.Picture = *Picture;
   }
   return decoded(File, Item, unsigned(*Index));
+}
+
+bool isXAStream(StringRef File) { return xaSectors(File).has_value(); }
+
+Error inspectXAStream(StringRef File, Report &Out) {
+  const std::optional<std::vector<XASector>> Sectors = xaSectors(File);
+  if (!Sectors)
+    return failed("no CD-ROM XA sectors");
+  Out.Summary["format"] = "xa-audio";
+  Out.Summary["profile"] =
+      File.size() % kBodyBytes == 0 ? "bodies-2336" : "raw-2352";
+  Out.Summary["file_kind"] = "sound";
+  Out.Summary["sectors"] = uint64_t(Sectors->size());
+  Out.tables({{"channels", "Audio Channels"}});
+  if (!Out.wants("channels"))
+    return Error::success();
+  uint64_t Index = 0;
+  for (const XAChannel &C : xaChannels(*Sectors)) {
+    Field Row{"xa.channel." + std::to_string(Index),
+              "file " + std::to_string(C.File) + ", channel " +
+                  std::to_string(C.Channel),
+              std::to_string(xaRate(C.Coding)), xaText(C)};
+    Row.Evidence = json::Object{
+        {"index", Index}, {"coding", hex(C.Coding)}, {"format", "wav"}};
+    if (Error Why = xaDecodable(C))
+      Row.Evidence["extract_refused"] = toString(std::move(Why));
+    else
+      Row.Evidence["extract_member"] = Index;
+    ++Index;
+    Out.add(std::move(Row));
+  }
+  return Error::success();
+}
+
+Expected<std::vector<uint8_t>> decodeXAChannel(StringRef File,
+                                               const json::Value &Member) {
+  const std::optional<std::vector<XASector>> Sectors = xaSectors(File);
+  if (!Sectors)
+    return failed("no CD-ROM XA sectors");
+  const std::vector<XAChannel> Channels = xaChannels(*Sectors);
+  const std::optional<int64_t> Index = Member.getAsInteger();
+  if (!Index || *Index < 0 || uint64_t(*Index) >= Channels.size())
+    return failed("Choose an audio channel by its index in the channels "
+                  "table");
+  const XAChannel &C = Channels[*Index];
+  if (Error Why = xaDecodable(C))
+    return std::move(Why);
+  return wav(xaSamples(*Sectors, C), xaStereo(C.Coding) ? 2 : 1,
+             xaRate(C.Coding));
 }
 
 } // namespace neverd::object

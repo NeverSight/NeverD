@@ -100,6 +100,16 @@ public:
                                             uint64_t MaxBytes) const;
   /// Why \p File cannot be read as one run of data sectors, or success.
   llvm::Error readable(const Entry &File) const;
+  /// The sector bodies of \p File, at most \p MaxBytes of them: 2336 bytes
+  /// of each raw sector past its address and mode, the subheader first, as
+  /// a stream of CD-ROM XA sectors (audio, video) is kept apart from its
+  /// disc. An error for a file \c readable reads, for a directory, a CD-DA
+  /// track or a file in more than one record, and for an image that keeps
+  /// no raw sectors of Mode 2.
+  llvm::Expected<std::vector<uint8_t>> readSectors(const Entry &File,
+                                                   uint64_t MaxBytes) const;
+  /// Why \p File cannot be read as sector bodies, or success.
+  llvm::Error sectorsReadable(const Entry &File) const;
   /// The bytes of \p File where the image holds them in one run, as a
   /// cooked image does; none for a raw image.
   std::optional<llvm::ArrayRef<uint8_t>> span(const Entry &File) const;

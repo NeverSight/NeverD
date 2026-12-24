@@ -294,6 +294,60 @@ llvm::Error Disc::readable(const Entry &File) const {
   return llvm::Error::success();
 }
 
+llvm::Error Disc::sectorsReadable(const Entry &File) const {
+  if (File.Directory)
+    return failure(File.Name + " is a directory");
+  if (File.MoreExtents)
+    return failure(File.Name +
+                   " goes on in another record of its directory, which this "
+                   "reader does not join");
+  const uint16_t Attributes = File.XAAttributes.value_or(0);
+  if (Attributes & xa::Audio)
+    return failure(File.Name + " is a CD-DA audio track, which holds no data "
+                               "sectors");
+  if (!(Attributes & (xa::Form2 | xa::Interleaved)) && !File.Interleaved)
+    return failure(File.Name + " is a run of data sectors, which is read as "
+                               "its data");
+  if (SectorLayout != Layout::RawMode2)
+    return failure(File.Name +
+                   " is held in CD-ROM XA sectors (audio or video), whose "
+                   "subheaders an image of 2048-byte sectors or of Mode 1 "
+                   "does not keep");
+  return llvm::Error::success();
+}
+
+llvm::Expected<std::vector<uint8_t>>
+Disc::readSectors(const Entry &File, uint64_t MaxBytes) const {
+  if (llvm::Error Refused = sectorsReadable(File))
+    return std::move(Refused);
+  const uint64_t Count =
+      (uint64_t(File.Size) + kCookedBytes - 1) / kCookedBytes;
+  constexpr uint64_t kBodyBytes = kRawBytes - 16;
+  if (Count * kBodyBytes > MaxBytes)
+    return failure(File.Name + "'s " + llvm::Twine(Count) +
+                   " sectors are more than " + llvm::Twine(MaxBytes) +
+                   " bytes");
+  std::vector<uint8_t> Out;
+  Out.reserve(Count * kBodyBytes);
+  for (uint64_t K = 0; K < Count; ++K) {
+    const uint32_t Sector = File.Extent + uint32_t(K);
+    const uint64_t At = uint64_t(Sector) * kRawBytes;
+    if (Bytes.size() < At + kRawBytes)
+      return failure("sector " + llvm::Twine(Sector) +
+                     " lies past the end of the image");
+    const llvm::ArrayRef<uint8_t> Raw = Bytes.slice(At, kRawBytes);
+    const uint32_t Address = Sector + kLeadIn;
+    if (std::memcmp(Raw.data(), kSync, sizeof kSync) != 0 ||
+        Raw[12] != bcd(Address / (75 * 60)) ||
+        Raw[13] != bcd(Address / 75 % 60) || Raw[14] != bcd(Address % 75) ||
+        Raw[kModeAt] != 2)
+      return failure("sector " + llvm::Twine(Sector) +
+                     " is no raw sector of Mode 2 at its address");
+    Out.insert(Out.end(), Raw.begin() + 16, Raw.end());
+  }
+  return Out;
+}
+
 std::optional<llvm::ArrayRef<uint8_t>> Disc::span(const Entry &File) const {
   if (SectorLayout != Layout::Cooked)
     return std::nullopt;

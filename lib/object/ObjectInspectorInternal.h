@@ -178,6 +178,13 @@ llvm::Error inspectPlayStationMediaScan(llvm::StringRef File, Report &);
 llvm::Expected<std::vector<uint8_t>>
 decodePlayStationMedia(llvm::StringRef File, const llvm::json::Value &Member,
                        bool WithinFile);
+/// A stream of CD-ROM XA sectors, as sector bodies of 2336 bytes or raw
+/// sectors of 2352, by every subheader; its audio channels; and the WAV
+/// file one decodes to, by its index in the channels table.
+bool isXAStream(llvm::StringRef File);
+llvm::Error inspectXAStream(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
 /// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
 llvm::Error inspectISO9660(llvm::StringRef File, Report &);
 llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);

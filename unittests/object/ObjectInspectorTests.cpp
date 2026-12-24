@@ -1152,13 +1152,30 @@ TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
       ASSERT_TRUE(Written);
       EXPECT_EQ((*Written)->getBuffer(), toStringRef(Boot)) << Name.str();
     }
-    // What is no run of data sectors is refused by name.
+    // What is no run of data sectors is refused by name; a stream of CD-ROM
+    // XA sectors only where the image keeps them raw.
+    if (Name == "disc.bin") {
+      const auto Done =
+          query(Name, json::Object{{"action", "extract"},
+                                   {"member", "/MOVIES/INTRO.STR"},
+                                   {"output", path("intro.xa")}});
+      ASSERT_EQ(Done.getString("status"), "ok");
+      auto Written = MemoryBuffer::getFile(path("intro.xa"));
+      ASSERT_TRUE(Written);
+      const auto Raw = rawImage(Cooked);
+      EXPECT_EQ((*Written)->getBuffer(),
+                toStringRef(ArrayRef(Raw).slice(23 * 2352 + 16, 2336)));
+    }
     for (auto [Member, Why] :
-         {std::pair<StringRef, StringRef>{"/MOVIES/INTRO.STR", "Form 2"},
+         {std::pair<StringRef, StringRef>{
+              "/MOVIES/INTRO.STR",
+              Name == "disc.iso" ? "CD-ROM XA sectors" : ""},
           {"/MOVIES/TRACK.DA", "CD-DA audio track"},
           {"/MOVIES/PART.BIN", "goes on in another record"},
           {"/MOVIES", "is a directory"},
           {"/MOVIES/NONE.BIN", "no NONE.BIN"}}) {
+      if (Why.empty())
+        continue;
       const auto Refused =
           query(Name, json::Object{{"action", "extract"},
                                    {"member", Member},
@@ -1655,6 +1672,125 @@ TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
   EXPECT_EQ(Media, (std::vector<std::pair<std::string, std::string>>{
                        {"0x100", "TIM"}, {"0x400", "VAG"}}));
   EXPECT_EQ(Decode("archive.bin", 1, json::Object{{"table", "media"}}), Wave);
+}
+
+// The body of a Form 2 sector of CD-ROM XA audio: its subheader twice and
+// eighteen sound groups whose unit headers are \p Headers (range 0, filter
+// 0 unless given) and whose nibbles follow \p Nibble.
+std::string xaBody(uint8_t File, uint8_t Channel, uint8_t Submode,
+                   uint8_t Coding,
+                   function_ref<uint8_t(unsigned, unsigned, unsigned)> Nibble,
+                   function_ref<uint8_t(unsigned, unsigned)> Header) {
+  std::string B;
+  for (unsigned Copy = 0; Copy < 2; ++Copy)
+    B += {char(File), char(Channel), char(Submode), char(Coding)};
+  for (unsigned G = 0; G < 18; ++G) {
+    std::string Group(128, '\0');
+    for (unsigned U = 0; U < 8; ++U)
+      Group[4 + U] = char(Header(G, U));
+    for (unsigned K = 0; K < 28; ++K)
+      for (unsigned Byte = 0; Byte < 4; ++Byte)
+        Group[16 + 4 * K + Byte] =
+            char(Nibble(G, 2 * Byte, K) | Nibble(G, 2 * Byte + 1, K) << 4);
+    B += Group;
+  }
+  B.resize(2336, '\0');
+  return B;
+}
+
+TEST_F(ObjectInspector, XAAudioChannelsDecode) {
+  // Unit u of a group holds the nibbles (k + u/2 + u%2) % 8 of sample k;
+  // the second group's unit 0 is silent under filter 1, carrying the left
+  // channel's last sample on.
+  const auto Nibble = [](unsigned G, unsigned U, unsigned K) -> uint8_t {
+    return G == 1 && U == 0 ? 0 : (K + U / 2 + U % 2) % 8;
+  };
+  const auto Header = [](unsigned G, unsigned U) -> uint8_t {
+    return G == 1 && U == 0 ? 0x10 : 0x00;
+  };
+  const auto Plain = [](unsigned, unsigned) -> uint8_t { return 0; };
+  std::string Stream = xaBody(1, 0, 0x64, 0x01, Nibble, Header);
+  Stream += xaBody(1, 1, 0x64, 0x04, Nibble, Plain);
+  Stream += xaBody(1, 0, 0x62, 0x00, Nibble, Plain); // video, no audio
+  Stream += xaBody(1, 2, 0x64, 0x11, Nibble, Plain); // 8-bit
+  write("movie.xa", Stream);
+  const auto Report = query("movie.xa", json::Object{{"table", "channels"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  EXPECT_EQ(Report.getObject("summary")->getString("format"), "xa-audio");
+  std::vector<std::pair<std::string, std::string>> Rows;
+  for (const auto &R : *Report.getArray("rows"))
+    Rows.push_back(
+        {R.getAsObject()->getString("name").value_or("").str(),
+         R.getAsObject()->getString("description").value_or("").str()});
+  EXPECT_EQ(
+      Rows,
+      (std::vector<std::pair<std::string, std::string>>{
+          {"file 1, channel 0", "1 sectors, stereo, 37800 Hz, 4-bit ADPCM"},
+          {"file 1, channel 1", "1 sectors, mono, 18900 Hz, 4-bit ADPCM"},
+          {"file 1, channel 2", "1 sectors, stereo, 37800 Hz, 8-bit ADPCM"}}));
+  const auto Samples = [&](StringRef Name, int Channel, unsigned &Channels,
+                           uint32_t &Rate) {
+    const std::string Output = path((Name + ".wav").str());
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", Channel},
+                                               {"output", Output}});
+    EXPECT_EQ(Done.getString("status"), "ok");
+    std::vector<int16_t> Out;
+    auto Written = MemoryBuffer::getFile(Output);
+    if (!Written)
+      return Out;
+    const StringRef W = (*Written)->getBuffer();
+    Channels = support::endian::read16le(W.data() + 22);
+    Rate = support::endian::read32le(W.data() + 24);
+    for (size_t At = 44; At + 2 <= W.size(); At += 2)
+      Out.push_back(int16_t(support::endian::read16le(W.data() + At)));
+    sys::fs::remove(Output);
+    return Out;
+  };
+  unsigned Channels = 0;
+  uint32_t Rate = 0;
+  // Stereo: units 0, 2, 4 and 6 are the left channel, 1, 3, 5, 7 the right.
+  auto Stereo = Samples("movie.xa", 0, Channels, Rate);
+  EXPECT_EQ(Channels, 2u);
+  EXPECT_EQ(Rate, 37800u);
+  ASSERT_EQ(Stereo.size(), 18u * 8 * 28);
+  for (unsigned Pair = 0; Pair < 4; ++Pair)
+    for (unsigned K = 0; K < 28; ++K) {
+      const size_t Frame = Pair * 28 + K;
+      EXPECT_EQ(Stereo[2 * Frame], int16_t(Nibble(0, 2 * Pair, K) << 12));
+      EXPECT_EQ(Stereo[2 * Frame + 1],
+                int16_t(Nibble(0, 2 * Pair + 1, K) << 12));
+    }
+  int Old = Stereo[2 * 111], Older = Stereo[2 * 110];
+  for (unsigned K = 0; K < 28; ++K) {
+    const int Sample = (Old * 60 + 32) >> 6;
+    Older = Old;
+    Old = Sample;
+    EXPECT_EQ(Stereo[2 * (112 + K)], Sample) << K;
+  }
+  (void)Older;
+  auto Mono = Samples("movie.xa", 1, Channels, Rate);
+  EXPECT_EQ(Channels, 1u);
+  EXPECT_EQ(Rate, 18900u);
+  ASSERT_EQ(Mono.size(), 18u * 8 * 28);
+  for (unsigned U = 0; U < 8; ++U)
+    for (unsigned K = 0; K < 28; ++K)
+      EXPECT_EQ(Mono[U * 28 + K], int16_t(Nibble(0, U, K) << 12));
+  EXPECT_EQ(code(query("movie.xa", json::Object{{"action", "extract"},
+                                                {"member", 2},
+                                                {"output", path("8.wav")}})),
+            "invalid_selection");
+  // A raw disc's stream, kept as its sector bodies, reads the same.
+  auto Raw = rawImage(playStationImage());
+  const std::string Body = xaBody(1, 1, 0x64, 0x04, Nibble, Plain);
+  std::copy(Body.begin(), Body.end(), Raw.begin() + 23 * 2352 + 16);
+  write("movie.bin", toStringRef(Raw));
+  ASSERT_EQ(query("movie.bin", json::Object{{"action", "extract"},
+                                            {"member", "/MOVIES/INTRO.STR"},
+                                            {"output", path("intro2.xa")}})
+                .getString("status"),
+            "ok");
+  EXPECT_EQ(Samples("intro2.xa", 0, Channels, Rate), Mono);
 }
 
 } // namespace
