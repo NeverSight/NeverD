@@ -55,6 +55,13 @@ void RouteFacts::skip(size_t Step, const MedInstruction &I,
     Calls.push_back({Step, *Target, M.Registers});
 }
 
+size_t privateFrameSize(const Graph &G) {
+  if (!G.Options.PrivateFrames ||
+      versionHasFeature(G.P.Low.TheVersion, VersionFeature::ManualStackFrames))
+    return 0;
+  return G.P.Config.StackFrameSize;
+}
+
 bool RouteFacts::preserve(const MedInstruction &I, MachineState &M) {
   auto &V = M.Scratch.Values;
   if (!G.Options.PrivateFrames || V.empty())

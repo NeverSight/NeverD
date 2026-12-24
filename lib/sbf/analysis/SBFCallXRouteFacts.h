@@ -32,6 +32,10 @@ namespace callx {
 
 class Graph;
 
+/// Extent of the route's first automatic frame, or zero when its
+/// spills may alias the checked input.
+size_t privateFrameSize(const Graph &G);
+
 class RouteFacts {
 public:
   RouteFacts(const Graph &G, CallXProof &Proof);

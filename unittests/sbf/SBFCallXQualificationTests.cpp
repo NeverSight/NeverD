@@ -639,6 +639,100 @@ TEST(SBFCallXQualification, PreferAnAvailableNormalContinuation) {
   check(Code, 5, CallXProofKind::SelectedRoute, {}, Data, 18);
 }
 
+TEST(SBFCallXQualification, RecheckTheInputBeforeChoosingAConstructor) {
+  // A checked input is returned through a private out parameter. Only
+  // values other than five can enter the constructor. The argument is
+  // read again from the original base, not from that out parameter.
+  Text Code{encode(Opcode::MOV64_REG, 7, 2),
+            encode(Opcode::ADD64_IMM, 2, 0, 0, 8),
+            encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -48),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 15), // 4 -> 20
+            encode(Opcode::LD_DW_REG, 6, 10, -48),
+            encode(Opcode::JNE64_IMM, 6, 0, 12, 1),
+            encode(Opcode::LD_B_REG, 1, 10, -40),
+            encode(Opcode::JNE64_IMM, 1, 0, 1, 5),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_B_REG, 5, 7, 11),
+            encode(Opcode::ST_DW_REG, 10, 5, -64),
+            encode(Opcode::MOV64_REG, 3, 10),
+            encode(Opcode::MOV64_REG, 1, 10),
+            encode(Opcode::ADD64_IMM, 1, 0, 0, -80),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 14), // 15 -> 30
+            encode(Opcode::LD_DW_REG, 2, 10, -72),
+            encode(Opcode::LD_DW_REG, 3, 2, 24),
+            encode(Opcode::CALL_REG, 3),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_REG, 6, 1),
+            encode(Opcode::LD_B_REG, 1, 2, 3),
+            encode(Opcode::JGE64_IMM, 1, 0, 3, 6),
+            encode(Opcode::ST_B_REG, 6, 1, 8),
+            encode(Opcode::ST_DW_IMM, 6, 0, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_IMM, 2, 0, 0, 3),
+            encode(Opcode::ST_DW_REG, 6, 2),
+            encode(Opcode::MOV64_IMM, 0),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 4, 3, -64),
+            encode(Opcode::AND64_IMM, 4, 0, 0, 255),
+            encode(Opcode::JEQ64_IMM, 4, 0, 5, 5)};
+  llvm::append_range(Code, test::loadImm64(5, 0x192a0));
+  llvm::append_range(Code, Text{encode(Opcode::MOV64_IMM, 0),
+                                encode(Opcode::ST_DW_REG, 1, 5, 8),
+                                encode(Opcode::EXIT)});
+  llvm::append_range(Code, test::loadImm64(5, 0x19280));
+  llvm::append_range(Code, Text{encode(Opcode::ST_DW_REG, 1, 5, 8),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  std::array<uint8_t, 64> Data{};
+  llvm::copy(table(42, 43), Data.begin());
+  llvm::copy(table(42, 44), Data.begin() + 32);
+  check(Code, 18, CallXProofKind::SelectedRoute, {}, Data, 44,
+        {0,  1,  2,  3,  4,  20, 21, 22, 23, 24, 25, 5,  6,  7,  8, 10,
+         11, 12, 13, 14, 15, 30, 31, 32, 33, 35, 36, 37, 16, 17, 18});
+  // Ordinary replay cannot use the private-frame premise. Even with
+  // the validator listed, do not reject the other arm as contradictory.
+  auto Plain = Code;
+  Plain[18] = encode(Opcode::CALL_REG, 9);
+  checkRoute(Plain,
+             {0,  1,  2,  3,  4,  20, 21, 22, 23, 24, 25, 5,  6,  7,  8,
+              10, 11, 12, 13, 14, 15, 30, 31, 32, 38, 40, 41, 16, 17, 18});
+  // Without a private out parameter the shorter, conditional arm is
+  // still possible. The same is true of a different input or field.
+  CallXQualificationOptions Options;
+  Options.PrivateFrames = false;
+  check(Code, 18, CallXProofKind::SelectedRoute, Options, Data, 43);
+  auto Other = Code;
+  Other[10] = encode(Opcode::LD_B_REG, 5, 7, 12);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 43);
+  Other = Code;
+  Other[0] = encode(Opcode::MOV64_REG, 7, 3);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 43);
+  // An overlapping store destroys the private copy. A possible write
+  // to the incoming field invalidates it even if the result survives.
+  Other = Code;
+  Other[5] = encode(Opcode::ST_B_IMM, 10, 0, -40, 0);
+  Other[6] = encode(Opcode::MOV64_IMM, 6);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 43);
+  Other[5] = encode(Opcode::ST_B_IMM, 7, 0, 11, 5);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 43);
+  // The same check works on a halfword and with a different stack slot.
+  Other = Code;
+  Other[7] = encode(Opcode::LD_H_REG, 1, 10, -38);
+  Other[10] = encode(Opcode::LD_H_REG, 5, 7, 11);
+  Other[21] = encode(Opcode::LD_H_REG, 1, 2, 3);
+  Other[23] = encode(Opcode::ST_H_REG, 6, 1, 10);
+  Other[31] = encode(Opcode::AND64_IMM, 4, 0, 0, 65535);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 44);
+  // A mask preserving only some of the bits can turn 133 into five.
+  Other = Code;
+  Other[22] = encode(Opcode::JGE64_IMM, 1, 0, 3, 200);
+  Other[8] = encode(Opcode::JEQ64_IMM, 1, 0, 1, 133);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 44);
+  Other[31] = encode(Opcode::AND64_IMM, 4, 0, 0, 127);
+  check(Other, 18, CallXProofKind::SelectedRoute, {}, Data, 43);
+}
+
 TEST(SBFCallXQualification, RevisitTheGuardBehindAConjunction) {
   // The first conjunction must be false and the second true. Both
   // include the same live operand: bypass its clear in both arms.

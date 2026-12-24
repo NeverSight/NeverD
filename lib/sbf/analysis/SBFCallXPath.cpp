@@ -87,6 +87,21 @@ class PathConditions {
   // is needed: even an unknown store ends this interval.
   llvm::SmallDenseMap<int, View, 4> Loads;
 
+  // A validator can return a narrow field via a caller spill. Its
+  // consumer may reload the same field through a displaced copy of the
+  // input pointer instead of using that spill. Track one input identity
+  // and one private frame copy. This is not a memory value for CALLX.
+  struct CheckedField {
+    size_t Base;
+    uint64_t Offset;
+    unsigned Width;
+    View Scalar;
+    uint64_t Spill = 0;
+    unsigned Bytes = 0;
+  };
+  std::optional<CheckedField> Field;
+  const size_t PrivateBytes;
+
   struct Comparison {
     size_t Left;
     size_t Right;
@@ -128,6 +143,8 @@ class PathConditions {
         F(V);
     };
     llvm::for_each(Views, Apply);
+    if (Field)
+      Apply(Field->Scalar);
     for (auto &Frame : Callers)
       llvm::for_each(Frame, Apply);
     for (auto &Load : Loads)
@@ -192,6 +209,8 @@ class PathConditions {
   }
 
 public:
+  explicit PathConditions(size_t PrivateBytes) : PrivateBytes(PrivateBytes) {}
+
   std::optional<size_t> Reconsider;
 
   // Save the identities, not a snapshot of what we knew at entry. A
@@ -205,9 +224,72 @@ public:
   }
 
   void leave() {
+    if (Field && !Field->Bytes)
+      forgetField();
     Views = {};
     llvm::copy(Callers.pop_back_val(),
                Views.begin() + kFirstCalleeSavedRegister);
+  }
+
+  void forgetField() { Field.reset(); }
+
+  void store(const MedInstruction &I, const MachineState &Before) {
+    Loads.clear();
+    if (!Field)
+      return;
+    auto A = memoryAddress(Before[I.Dst], I.Offset);
+    const unsigned Bytes = I.Semantics.MemoryWidth / kBitsPerByte;
+    // Graph::initial uses the first automatic frame as the origin.
+    // Do not retain a spill from a frame that can return and be reused.
+    if (!A || A->ValueKind != Kind::StackAddress || A->Value < kStackStart ||
+        Bytes > PrivateBytes || A->Value - kStackStart > PrivateBytes - Bytes) {
+      forgetField();
+      return;
+    }
+    auto &F = *Field;
+    if (I.Form == OperandForm::StoreReg && Views[I.Src].sameValue(F.Scalar) &&
+        I.Semantics.MemoryWidth >= F.Width) {
+      F.Spill = A->Value;
+      F.Bytes = Bytes;
+    } else if (F.Bytes && A->Value < F.Spill + F.Bytes &&
+               F.Spill < A->Value + Bytes) {
+      F.Bytes = 0;
+    }
+  }
+
+  // Only the qualification query's private-frame premise separates
+  // incoming data from the validator's writes to local result storage.
+  // The ordinary path API must not make this assumption.
+  bool fieldLoad(const MedInstruction &I, const MachineState &Before) {
+    const unsigned Width = I.Semantics.MemoryWidth;
+    const auto &Base = Before[I.Src];
+    if (Base.ValueKind == Kind::StackAddress) {
+      if (!Field || Width != Field->Bytes * kBitsPerByte)
+        return false;
+      auto A = memoryAddress(Base, I.Offset);
+      if (!A || A->Value != Field->Spill)
+        return false;
+    } else {
+      if (Base.ValueKind != Kind::Unknown || Width >= kDoubleWordBitWidth)
+        return false;
+      const auto &B = view(I.Src);
+      const uint64_t Offset = B.Offset + I.Offset;
+      if (!Field) {
+        // The input has to survive this call in a saved register. A
+        // displacement on either copy belongs to the field's address.
+        if (Callers.size() != 1 ||
+            !llvm::any_of(Callers.front(),
+                          [&](const View &V) { return V.Origin == B.Origin; }))
+          return false;
+        View V;
+        V.Origin = Next++;
+        Field = CheckedField{B.Origin, Offset, Width, V};
+      } else if (!Field->Bytes || Field->Base != B.Origin ||
+                 Field->Offset != Offset || Field->Width != Width)
+        return false;
+    }
+    Views[I.Dst] = Field->Scalar;
+    return true;
   }
 
   void forgetLoads() { Loads.clear(); }
@@ -281,8 +363,11 @@ public:
   void transfer(const MedInstruction &I, const MachineState &Before) {
     if (!I.Semantics.WritesDestination)
       return;
-    if (I.Dst == kFramePointerRegister)
+    if (I.Dst == kFramePointerRegister) {
       forgetLoads();
+      forgetField();
+    } else if (PrivateBytes && I.Op == Operation::Load && fieldLoad(I, Before))
+      return;
     if (I.Op == Operation::Load && I.Src == kFramePointerRegister &&
         I.Dst != kFramePointerRegister &&
         I.Semantics.MemoryWidth == kDoubleWordBitWidth) {
@@ -329,6 +414,12 @@ public:
           V.ZeroIf = 0;
           return;
         }
+        // Loads zero-extend. A mask that keeps every bit of the
+        // original field cannot change its value, even after widening.
+        if (I.Op == Operation::And && Field &&
+            Views[I.Dst].sameValue(Field->Scalar) &&
+            ((~Amount) & ((uint64_t{1} << Field->Width) - 1)) == 0)
+          return;
         if (I.Op == Operation::RSh) {
           // A logical shift cannot leave any high bits set. A zero
           // shift preserves the original identity and all its guards.
@@ -552,7 +643,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
         "callback step must precede the final CALLX");
-  PathConditions Predicates;
+  PathConditions Predicates(Conditions ? callx::privateFrameSize(Conditions->G)
+                                       : 0);
   std::optional<FrameDiscipline> Frames;
   if (AssumeFrameDiscipline) {
     // The premise is checked on traces of programs whose automatic frames
@@ -669,6 +761,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                      : std::nullopt;
       }
       if (Next == Fallthrough) {
+        Predicates.forgetField();
         if (Conditions)
           Conditions->skip(Step, *It, Target, State);
         if (Target == Fallthrough)
@@ -713,6 +806,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         if (It->Dispatch == CallDispatchPolicy::LegacyRuntimeThenFunction &&
             Program.isSyscallRegistered(static_cast<uint32_t>(It->Immediate))) {
           State = {};
+          Predicates.forgetField();
           for (unsigned R = 0; R < kRegisterCount; ++R)
             Predicates.forget(R);
         }
@@ -776,7 +870,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
           "inconsistent path successor after slot %zu", Slot);
     }
     if (It->Op == Operation::Store)
-      Predicates.forgetLoads();
+      Predicates.store(*It, State);
     if (Frames) {
       Frames->transfer(*It, State);
       if (It->Op == Operation::Store &&

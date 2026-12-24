@@ -101,6 +101,14 @@ it is the producer's only incoming edge and the producer is not itself
 an entry. If two guards contradict each other, search may revisit an
 earlier choice. It must replay the replacement from the beginning.
 
+A constructor may reload an input field already checked via a helper's
+out parameter. When a unique caller prefix includes that guard, search can
+include a short return path through the helper. Replay compares the input
+base, byte displacement and load width. An unchanged private spill can
+carry the check to the caller and a widened copy to the constructor. A mask
+preserves this identity only if it keeps every bit of the original field.
+This checks the chosen return, not all possible returns from the helper.
+
 To pass over a call to a known indirect method, that method must have a
 control-flow path to an EXIT in the same invocation. This is necessary,
 not sufficient, for a normal return. A diverging method can still be the
@@ -145,8 +153,11 @@ In addition to the [relocated-address contract](sbf.md#conditional-callx-caller-
   keeps all method offsets in play.
 - `private_frames` requires the identified private spills, references
   and header facts to survive opaque effects. This is stronger than
-  ordinary route frame discipline. Known overlapping stores are not
-  covered by the premise.
+  ordinary route frame discipline. For a checked input, the private
+  cells of the route's first automatic frame must be disjoint from the
+  input field. A known overlapping store invalidates the spill. Passing
+  over a call or writing outside that frame ends input tracking. Ordinary
+  `callx-route` replay does not use this premise.
 - `fresh_allocations` treats successful bump commits as fresh aligned
   objects. `borrowed_payloads` permits borrowing a pre-drop payload in a
   decoder of the same representation. Neither supplies a method address.
@@ -176,15 +187,23 @@ complete selected instruction sequence agreed on the target. Allowing
 a passed-over call to stand for an observed callee execution with a
 matching return gave 2,912 matches at 1,043 sites (including the 379),
 again with no target mismatch. Counting only the final edge, the selected
-target occurred at 2,174 observed sites in this **fixed** trace set; at
-the other 127 it did not.
+target occurred at 2,175 observed sites in this **fixed** trace set; at
+the other 126 it did not.
 
-The previous run had 129 such gaps. Of those, 127 targets were retained.
-Two changed in the same Moonit caller: slot 20054 now selects 9173 instead
+Of the original 129 gaps, 126 retained their targets. Two targets changed
+in the same Moonit caller: slot 20054 now selects 9173 instead
 of 8923, and 20064 selects 9276 instead of 8940. The old routes required
 incompatible unsigned cursor guards. In addition, the second assumed a
 normal return through a method without an exit path. An entry replay
 observed both revised calls in order, including the intervening return.
+
+The third change was Meteora DBC slot 82135, from 76861 to 74820.
+The old suffix alone could select mode 2. The preceding validator returns
+a copy of the mode byte to the caller, which rejects that mode before
+the constructor reloads it. Offline entry executions with modes 0 and 1
+both observed 74820 before a later guest error; mode 2 stopped earlier.
+The entry executions took a different allocation branch than the selected
+route. Separate local executions reproduced the whole selected route.
 
 Additional offline checks distinguish an execution from the loader entry
 from a replay that starts inside the guest. In particular, a formatter

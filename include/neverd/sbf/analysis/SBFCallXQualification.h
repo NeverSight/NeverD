@@ -84,7 +84,8 @@ struct CallXQualificationOptions {
   bool FormattingReceivers = true;
   /// Insert-only table: growth remaining plus items covers capacity.
   bool ValidTableHeaders = true;
-  /// Opaque effects leave the identified private cells intact.
+  /// Opaque effects leave the identified private cells intact. Private
+  /// frame cells do not overlap a checked input field.
   bool PrivateFrames = true;
   /// Successful bump commits create disjoint, aligned objects.
   bool FreshAllocations = true;

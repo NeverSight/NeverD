@@ -106,6 +106,8 @@ class Search {
   bool Feedback = false;
   const Route &setup(size_t Start);
   std::map<size_t, Route> Prologues;
+  void includeValidator(llvm::ArrayRef<size_t> Setup, size_t Begin,
+                        Route &R) const;
   bool inbound(size_t PC);
   bool dispatch(size_t PC);
   bool join(size_t PC, Route R);
@@ -168,8 +170,9 @@ class Search {
     return G.target(R[Load.Dst]).has_value();
   }
 
-  void returns(size_t PC, Route &R) const {
-    while (G.canReturn(PC) && R.size() <= kCallXQualificationRouteSteps) {
+  void returns(size_t PC, Route &R,
+               size_t Limit = kCallXQualificationRouteSteps) const {
+    while (G.canReturn(PC) && R.size() <= Limit) {
       R.push_back(PC);
       if (G.ExitNext[PC] == PC)
         return;
@@ -1054,6 +1057,51 @@ const Route &Search::setup(size_t Start) {
   return R;
 }
 
+// A constructor can reload a narrow argument that a preceding
+// validator has just returned to its caller. A route beginning after
+// the guard cannot check that the chosen arm admits that input. Include
+// the unique caller prefix and a short explicit return through the
+// validator. This is a candidate, not a summary of all its returns.
+void Search::includeValidator(llvm::ArrayRef<size_t> Setup, size_t Begin,
+                              Route &R) const {
+  const auto Prefix = Setup.take_front(Begin);
+  if (Prefix.size() < 2 || !privateFrameSize(G) || !G.entry(Prefix.front()))
+    return;
+  auto &Guard = *G.Index.find(Prefix.back());
+  auto &Read = *G.Index.find(Prefix.drop_back().back());
+  if (Guard.Form != OperandForm::BranchImm ||
+      Guard.Width != kDoubleWordBitWidth || Read.Op != Operation::Load ||
+      Read.Dst != Guard.Dst || Read.Src != kFramePointerRegister ||
+      Read.Semantics.MemoryWidth >= kDoubleWordBitWidth)
+    return;
+  // Look for a possible second read in the argument setup. The replay
+  // checks the actual input identity, displacement and spill contents.
+  if (!llvm::any_of(Setup.drop_front(Begin), [&](size_t PC) {
+        const auto &I = *G.Index.find(PC);
+        return I.Op == Operation::Load && I.Src != kFramePointerRegister &&
+               I.Semantics.MemoryWidth == Read.Semantics.MemoryWidth;
+      }))
+    return;
+  for (size_t J = Prefix.size() - 2; J; --J) {
+    auto &Call = *G.Index.find(Prefix[J - 1]);
+    if (Call.Call == CallKind::None)
+      continue;
+    if (!G.guest(Call) || !G.canReturn(*Call.CallTarget))
+      return;
+    Route Body;
+    returns(*Call.CallTarget, Body, kCallXQualificationPrefix);
+    if (Body.size() > kCallXQualificationPrefix ||
+        llvm::any_of(Body, [&](unsigned PC) {
+          return G.Index.find(PC)->Call != CallKind::None;
+        }))
+      return;
+    llvm::append_range(R, Prefix.take_front(J));
+    llvm::append_range(R, Body);
+    llvm::append_range(R, Prefix.drop_front(J));
+    return;
+  }
+}
+
 bool Search::propose(size_t Start, const Route &Interior) {
   Route R;
   if (Initialize) {
@@ -1069,6 +1117,7 @@ bool Search::propose(size_t Start, const Route &Interior) {
         break;
       --Begin;
     }
+    includeValidator(Setup, Begin - Setup.begin(), R);
     R.append(Begin, Setup.end());
   }
   R.push_back(Start);
