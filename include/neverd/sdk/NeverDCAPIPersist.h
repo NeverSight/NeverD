@@ -137,6 +137,26 @@ NEVERD_API const char *neverd_interop_import_json(neverd_session_t Sess,
                                                   const char *Path,
                                                   const char *OptionsJSON);
 
+/// The functions, names and comments NeverD has for the loaded image, in a
+/// format another tool reads, as \p OptionsJSON (may be null) asks:
+/// {"format": "idc" (an IDC script), "idapython" (a script for IDA 7.4 and
+/// later), "ghidra-xml" (Ghidra's XML program format, which its XML importer
+/// and neverd_interop_import_json read), "ghidra-java" (a GhidraScript,
+/// class NeverDNames), "map" (a map of segment:offset publics, as IDA and
+/// link.exe write it and NeverD's MAP reader reads), "nm" or "csv";
+/// "functions", "names", "comments": true (default) or false;
+/// "discovered": true (default; the functions discovery finds and their
+/// names, but those made up from an address) or false (the user's alone)}.
+/// The user's function edits (neverd_func_create, neverd_func_edit: its
+/// declaration and noreturn), names (neverd_rename_addr) and annotations
+/// are written over what discovery finds. Returns {"format","text",
+/// "functions","names","comments","dropped"}, "dropped" counting what the
+/// format has no place for (a comment in nm or a map, a name a map places in
+/// no section), or NULL with neverd_last_error.  Free with
+/// neverd_free_string.
+NEVERD_API const char *neverd_interop_export_json(neverd_session_t Sess,
+                                                  const char *OptionsJSON);
+
 // ===--------------------------------------------------------------------===//
 // Symbol renaming (persisted to JSON sidecar file)
 // ===--------------------------------------------------------------------===//

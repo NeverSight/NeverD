@@ -2099,7 +2099,18 @@ cl::opt<ExportFormat> ExportFmt(
             FmtObjCMethodsSummary, "objc-methods-summary",
             "Objective-C coverage and diagnostics without source text (JSON)"),
         clEnumValN(FmtSwiftMethods, "swift-methods",
-                   "Mach-O Swift method source and coverage (JSON)")),
+                   "Mach-O Swift method source and coverage (JSON)"),
+        clEnumValN(FmtIDC, "idc",
+                   "Functions, names and comments as an IDC script"),
+        clEnumValN(FmtIDAPython, "idapython",
+                   "Functions, names and comments as an IDAPython script"),
+        clEnumValN(FmtGhidraXML, "ghidra-xml",
+                   "Functions, names and comments as Ghidra's XML"),
+        clEnumValN(FmtGhidraJava, "ghidra-java",
+                   "Functions, names and comments as a Ghidra script"),
+        clEnumValN(FmtMap, "map", "Names as a segment:offset map"),
+        clEnumValN(FmtNm, "nm", "Names as an nm symbol list"),
+        clEnumValN(FmtCSV, "csv", "Names and comments as CSV")),
     cl::sub(ExportCmd));
 
 cl::opt<std::string> ExportSourceSignatures(

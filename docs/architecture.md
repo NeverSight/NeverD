@@ -4790,6 +4790,21 @@ not read refused with the reason. No such text names the build it
 describes, so a file most of whose addresses lie where the image maps
 nothing is refused as another build's or a rebased one's.
 
+`neverd_interop_export_json` (and `neverd export --format idc`, `idapython`,
+`ghidra-xml`, `ghidra-java`, `map`, `nm` or `csv`) writes the other way
+(`interop::write`): the functions discovery finds and their names but those
+made up from an address, with the user's function edits (declaration and
+noreturn), names and annotations over them. An IDC script and an IDAPython
+script state each function, its noreturn as the function's own flags with
+FUNC_NORET added, its declaration through `parse_decl`, each name and each
+comment; Ghidra's XML holds the same as the XML importer reads it; a
+GhidraScript in Java makes the functions, labels and comments; a map gives
+segment:offset publics after its segment table, each offset from its
+section for a PE image and the address itself for a flat one, as NeverD's
+MAP reader reads it. What a format has no place for, a comment in nm or a
+map, is counted as dropped. Every format the import reads reads back what
+the export wrote.
+
 ## Local types boundary
 
 `lib/types` (NeverDTypes) owns a program's named types as a reader sees and
