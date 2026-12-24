@@ -3868,8 +3868,15 @@ void recoverCallAbi(
 
       // Preserve an established absolute relation, including negative offsets
       // and overflow. Only a missing absolute relation may use the call-SP map.
+      // An open variadic tail has no end of its own: its position alone does
+      // not give it the frame local stored beside the last push.
+      const bool OpenKernelTail = KernelRegparm && !CI.IsIndirect &&
+                                  (HeaderVariadic || OpenVariadicArity);
       auto CallRelativeStackOffset =
           [&](const MedVar &Address) -> std::optional<int64_t> {
+        if (OpenKernelTail &&
+            addressedBelowItsStackPointer(Func, TRI, Address, &DefSites))
+          return std::nullopt;
         if (HaveCallSpDelta)
           if (auto Delta = StackDeltas.query(Address))
             return safety::detail::checkedStackOffset(*Delta, CallSpDelta,

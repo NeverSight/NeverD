@@ -19643,11 +19643,15 @@ tail the same proof can place the call SP after a shared push suffix.
 Use the resulting delta to check intervening frame spills byte for byte.
 An unknown or overlapping write still blocks the earlier argument.
 Do not extend an open variadic list this way: an adjacent frame local
-is not evidence of an extra argument. In a Linux kernel image a bound
-call takes a stack operand from a store only through the very stack
-pointer value its load reads. A word pushed before that value keeps its
-load: the kernel call binders match that load after ABI recovery and
-bind the stored word.
+is not evidence of an extra argument. Whether or not the call's stack
+pointer has a proved offset, such a list never takes a word the caller
+addresses below the stack pointer value its address starts from, as it
+does a local below the frame pointer. A push stores at the stack pointer
+it has just defined, and an outgoing slot lies at or above the current
+one. In a Linux kernel image a bound call takes a stack operand from a
+store only through the very stack pointer value its load reads. A word
+pushed before that value keeps its load: the kernel call binders match
+that load after ABI recovery and bind the stored word.
 
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming

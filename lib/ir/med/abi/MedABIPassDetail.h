@@ -455,6 +455,14 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
                                    const std::map<SpOffsetKey, int64_t> &Map,
                                    int Depth, MedDefSiteIndex *Defs = nullptr);
 
+/// Whether \p Address lies below the stack pointer value it is formed from,
+/// as a local below a frame pointer that copies an earlier stack pointer
+/// ([ebp-8]).  A push stores at the stack pointer it has just defined and an
+/// outgoing slot is addressed at or above the current one.
+bool addressedBelowItsStackPointer(const MedFunc &Func,
+                                   const TargetRegInfo &TRI, MedVar Address,
+                                   MedDefSiteIndex *Defs = nullptr);
+
 //===----------------------------------------------------------------------===//
 // Argument-register recovery
 //===----------------------------------------------------------------------===//
