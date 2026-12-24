@@ -20,6 +20,10 @@ are not all new relative to the earlier report. Across all classes 1,988
 dispositions are exclusions, including 91 loader exclusions. Two distinct
 entry addresses remain distinct even if their code is identical.
 
+A [separate conditional supplement](sbf-callx-conditional-supplement.md)
+accounts for the 36 remaining keys. It neither changes this snapshot nor
+revalidates the historical analyses below.
+
 ## Keep the measurements separate
 
 - The original-budget worker run measured 1,491/7,574 sites with target
