@@ -134,7 +134,7 @@ ColumnLayout {
             Layout.preferredWidth: 320
             Layout.fillWidth: true
         }
-        Rectangle { Layout.columnSpan: 2; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.columnSpan: 2; Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         Caption { id: interfaceLabel; text: qsTr("Interface font size") }
         SizeField { id: interfaceSize; setting: "interfacePx"; Accessible.name: interfaceLabel.text }
         Caption { id: conversationLabel; text: qsTr("Conversation font size") }

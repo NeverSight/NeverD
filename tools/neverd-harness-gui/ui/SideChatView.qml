@@ -12,6 +12,7 @@ ColumnLayout {
     signal contextRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
+    signal chatModelRequested()
     signal exportRequested(string sideChatId)
     signal renameRequested(string sideChatId, string title, string suggestion)
     readonly property var chat: backend.sideChat
@@ -251,8 +252,18 @@ ColumnLayout {
                             onClicked: composer.browseQuestions()
                         }
                     }
+                    ActionButton {
+                        id: chatModel
+                        objectName: "sideComposerModel"
+                        glyph: "options"
+                        groupedTool: true
+                        hint: qsTranslate("Conversation", "Model settings… · %1").arg(
+                                  view.backend.sideSessionModel?.model || qsTranslate("Conversation", "Not configured"))
+                        onClicked: view.chatModelRequested()
+                    }
                     ReasoningChoice {
                         id: effortMenu
+                        side: true
                         objectName: "sideQuickEffort"
                         editor: composer
                         backend: view.backend

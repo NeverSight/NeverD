@@ -38,6 +38,7 @@ ApplicationWindow {
     palette.link: Theme.chrome("Link")
     palette.accent: Theme.chrome("Accent")
 
+    readonly property bool compactColumns: width < 1100
     property bool projectsVisible: true
     property bool sideOpen: false
     onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
@@ -94,6 +95,25 @@ ApplicationWindow {
         if (sideOpen) sideOpen = false
         else if (sideViews.length) sideOpen = true
         else popupAt(viewMenu, panelToggle)
+    }
+    // The client updates its selection before it notifies QML. When a menu
+    // command selects a project and opens a panel in one action, clear the
+    // previous chat's tabs first, not after opening the requested view.
+    function syncConversation(requestedView = "") {
+        const session = backend.activeProject.sessionId || ""
+        const changedProject = lastProject !== backend.activeId
+        if (changedProject || lastSession !== session) {
+            chatSwitcher.close()
+            filePicker.close()
+            lastProject = backend.activeId
+            lastSession = session
+            rememberConversation(lastProject, lastSession)
+            sideViews = []
+            sideIndex = 0
+            if (!backend.activeId || !changedProject) sideOpen = false
+            else if (sideOpen && !requestedView) requestedView = "files"
+        }
+        if (requestedView) openSide(requestedView, "")
     }
     function openSide(kind, objectId) {
         if (!backend.activeId) return
@@ -166,7 +186,10 @@ ApplicationWindow {
     }
     function showContext(projectId, objectId, origin) {
         const point = origin.mapToItem(Overlay.overlay, 0, origin.height)
-        if (!backend.selectProject(projectId)) return
+        // Inspecting a project's menu (including its prompt) is not a visit.
+        // Object commands still depend on the workbench selection.
+        if (objectId && !backend.selectProject(projectId)) return
+        contextMenu.projectId = projectId
         menuObject = objectId
         if (objectId) backend.selectObject(objectId)
         contextMenu.fit()
@@ -465,7 +488,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: 1
             z: 1
-            color: Theme.softLine
+            color: Theme.navigationLine
             readonly property int sidebarWidth: grip.panelWidth
             SidebarGrip {
                 id: grip
@@ -474,7 +497,7 @@ ApplicationWindow {
                 height: parent.height
                 preference: "sidebarWidth"
                 panelOnLeft: projectSidebar.x < splitter.x
-                automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+                automaticWidth: window.compactColumns ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
                 minimum: Theme.sidebarMinimumWidth
                 maximum: Math.min(Theme.sidebarMaximumWidth,
                     shell.width - splitter.width - Theme.conversationMinimumWidth
@@ -704,7 +727,8 @@ ApplicationWindow {
                             onFilesRequested: window.openSide("files", "")
                             onEditRequested: (path, location) => window.beginEditing(path, location, false)
                             onModelSettingsRequested: window.showModelSettings()
-                            onEffortRequested: modelSettingsDialog.openEffort()
+                            onEffortRequested: sessionModelDialog.showFor(false, true)
+                            onChatModelRequested: sessionModelDialog.showFor(false)
                             onRenameRequested: suggestion => nameDialog.begin(backend.activeId, backend.activeProject.sessionId, "",
                                                                              backend.activeProject.sessionTitle, suggestion)
                             onResumeRequested: query => {
@@ -761,7 +785,7 @@ ApplicationWindow {
                     }
                     Item {
                         id: sideSlot
-                        visible: window.sideOpen && window.width >= 1100
+                        visible: window.sideOpen && !details.floating
                         Layout.preferredWidth: detailsGrip.panelWidth + Theme.spaceSmall
                         Layout.fillHeight: true
                     }
@@ -792,8 +816,11 @@ ApplicationWindow {
         // below the popup and its dimmer regardless of insertion order.
         z: floating ? -1 : 0
         visible: window.sideOpen && !window.editingFiles
-        floating: window.width < 1100
-        parent: window.width >= 1100 ? sideSlot : Overlay.overlay
+        // Measure the compact layout, not the saved widths: docking itself
+        // constrains both grips. Hiding projects gives that room back.
+        floating: shell.width < Theme.conversationMinimumWidth + Theme.spaceSmall + Theme.detailsCompactWidth
+                               + (window.projectsVisible ? Theme.sidebarNarrowWidth + 1 : 0)
+        parent: floating ? Overlay.overlay : sideSlot
         objectName: "detailsPanel"
         width: floating ? detailsGrip.panelWidth : parent.width - Theme.spaceSmall
         height: floating ? window.height - Theme.topBarHeight - 2 * windowFrame.shadowMargin - 16
@@ -811,7 +838,7 @@ ApplicationWindow {
             height: details.height - 2 * details.radius
             y: details.radius
             z: 2
-            automaticWidth: details.floating ? 350
+            automaticWidth: window.compactColumns ? Theme.detailsCompactWidth
                           : ["evidence", "review", "research"].includes(details.activeView.kind) ? 520
                           : details.activeView.kind === "chat" ? 380 : 324
             minimum: Theme.detailsMinimumWidth
@@ -826,7 +853,8 @@ ApplicationWindow {
         onEditorRequested: (git, reason) => window.beginEditing(git ? "" : backend.previewPath, 1, git, reason)
         onContextRequested: window.showContextPicker(true)
         onAddObjectRequested: objectFileDialog.open()
-        onEffortRequested: modelSettingsDialog.openEffort()
+        onEffortRequested: sessionModelDialog.showFor(true, true)
+        onChatModelRequested: sessionModelDialog.showFor(true)
         onExportRequested: sideChatId => exportDialog.showFor(backend.activeId, backend.activeProject.sessionId, sideChatId)
         onRenameRequested: (id, title, suggestion) => nameDialog.begin(backend.activeId, backend.activeProject.sessionId,
                                                                         id, title, suggestion)
@@ -865,6 +893,11 @@ ApplicationWindow {
     component ViewMenuItem: WorkspaceMenuItem {
         objectName: "sideView-" + glyph
     }
+    component PromptMenuItem: WorkspaceMenuItem {
+        glyph: "quote"
+        ink: Theme.chrome("RowIconList")
+        text: qsTr("Edit system prompt…")
+    }
     ThemedMenu {
         id: sessionMenu
         objectName: "sessionContextMenu"
@@ -884,6 +917,10 @@ ApplicationWindow {
             glyph: "edit"
             text: qsTr("Rename conversation") + "…"
             onTriggered: nameDialog.begin(sessionMenu.projectId, sessionMenu.sessionId, "", sessionMenu.sessionTitle)
+        }
+        PromptMenuItem {
+            objectName: "editSessionPrompt"
+            onTriggered: settingsDialog.openPrompt(sessionMenu.projectId, sessionMenu.sessionId)
         }
         WorkspaceMenuItem {
             objectName: "exportSession"
@@ -919,6 +956,7 @@ ApplicationWindow {
     ThemedMenu {
         id: contextMenu
         objectName: "projectContextMenu"
+        property string projectId
         WorkspaceMenuItem { glyph: "float"; text: qsTr("Open in the NeverD workbench"); visible: window.menuObject.length > 0; onTriggered: backend.openInGui(window.menuObject) }
         WorkspaceMenuItem {
             glyph: "open"
@@ -942,15 +980,37 @@ ApplicationWindow {
         }
         WorkspaceMenuItem { glyph: "sync"; text: qsTr("Show analysis progress in the sidebar"); visible: window.menuObject.length > 0; onTriggered: window.openSide("progress", window.menuObject) }
         WorkspaceMenuItem { glyph: "bookmark"; text: qsTr("View object memory"); visible: window.menuObject.length > 0; onTriggered: window.openSide("memory", window.menuObject) }
-        WorkspaceMenuItem { glyph: "folder"; text: qsTr("Show project files in the sidebar"); visible: !window.menuObject; onTriggered: window.openSide("files", "") }
-        WorkspaceMenuItem { glyph: "comment"; text: qsTr("Open side chat"); onTriggered: window.openSide("chat", "") }
-        WorkspaceMenuItem { glyph: "file_load"; text: qsTr("Add analysis object…"); visible: !window.menuObject; onTriggered: objectFileDialog.open() }
+        WorkspaceMenuItem {
+            glyph: "folder"
+            text: qsTr("Show project files in the sidebar")
+            visible: !window.menuObject
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) window.syncConversation("files")
+        }
+        WorkspaceMenuItem {
+            glyph: "comment"
+            text: qsTr("Open side chat")
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) window.syncConversation("chat")
+        }
+        PromptMenuItem {
+            objectName: "editProjectPrompt"
+            visible: !window.menuObject
+            onTriggered: settingsDialog.openPrompt(contextMenu.projectId)
+        }
+        WorkspaceMenuItem {
+            glyph: "file_load"
+            text: qsTr("Add analysis object…")
+            visible: !window.menuObject
+            onTriggered: if (backend.selectProject(contextMenu.projectId)) objectFileDialog.open()
+        }
         ThemedSeparator { visible: !window.menuObject }
         WorkspaceMenuItem {
             glyph: "list_remove"
             text: qsTr("Remove project…")
             visible: !window.menuObject
-            onTriggered: window.confirmRemove(backend.activeProject.name, backend.activeProject.directory, true)
+            onTriggered: {
+                const target = backend.projects.find(project => project.id === contextMenu.projectId)
+                if (target) window.confirmRemove(target.name, target.directory, true)
+            }
         }
     }
     ThemedMenu {
@@ -1342,9 +1402,16 @@ ApplicationWindow {
     }
     ToolCenter { id: toolCenter; backend: controller; parent: Overlay.overlay }
     ModelSettings { id: modelSettingsDialog; backend: controller; parent: Overlay.overlay }
+    SessionModelDialog {
+        id: sessionModelDialog
+        backend: controller
+        parent: Overlay.overlay
+        onGlobalRequested: window.showModelSettings()
+    }
     GoalEditor { id: goalEditor; objectName: "goalEditor"; backend: controller; parent: Overlay.overlay }
     Sheet {
         id: memoryDialog
+        onOpened: memoryText.forceActiveFocus()
         glyph: window.memoryRecordId ? "edit" : "plus"
         ink: Theme.workspaceInk(glyph)
         title: window.memoryRecordId ? qsTr("Edit and confirm memory") : window.memoryObject ? qsTr("Add object memory") : qsTr("Add project memory")
@@ -1356,6 +1423,12 @@ ApplicationWindow {
                 Layout.preferredHeight: 220
                 TextArea {
                     id: memoryText
+                    objectName: "memoryEditor"
+                    Accessible.name: memoryDialog.title
+                    textFormat: TextEdit.PlainText
+                    padding: Theme.spaceSmall + Theme.spaceTiny
+                    selectionColor: Theme.passageSelection
+                    selectedTextColor: Theme.passageSelectionText
                     ContextMenu.menu: EditMenu { editor: memoryText }
                     color: Theme.text
                     placeholderTextColor: Theme.quiet
@@ -1370,7 +1443,10 @@ ApplicationWindow {
                 ActionButton { compactFace: true; text: qsTr("Cancel"); onClicked: memoryDialog.close() }
                 ActionButton {
                     compactFace: true
-                    text: qsTr("Save memory"); primary: true; enabled: memoryText.text.trim().length > 0
+                    objectName: "memorySave"
+                    text: qsTr("Save memory")
+                    primary: true
+                    enabled: !memoryText.inputMethodComposing && memoryText.text.trim().length > 0
                     onClicked: {
                         const ok = window.memoryRecordId ? backend.editMemory(window.memoryObject, window.memoryRecordId, memoryText.text) : backend.addMemory(window.memoryObject, memoryText.text)
                         if (ok) memoryDialog.close()
@@ -1413,21 +1489,6 @@ ApplicationWindow {
         function onSideChatOpened() { window.openSide("chat", "") }
         function onNotice(message) { window.noticeText = message; noticeTimer.restart() }
         function onOperationError(message) { failureText.text = message; failureDialog.open() }
-        function onWorkspaceChanged() {
-            const session = backend.activeProject.sessionId || ""
-            const changedProject = window.lastProject !== backend.activeId
-            if (changedProject || window.lastSession !== session) {
-                chatSwitcher.close()
-                filePicker.close()
-                window.lastProject = backend.activeId
-                window.lastSession = session
-                window.rememberConversation(backend.activeId, session)
-                window.sideViews = []
-                window.sideIndex = 0
-                // The panel shows a project's views; with none open it closes.
-                if (!backend.activeId || !changedProject) window.sideOpen = false
-                else if (window.sideOpen) window.openSide("files", "")
-            }
-        }
+        function onWorkspaceChanged() { window.syncConversation() }
     }
 }

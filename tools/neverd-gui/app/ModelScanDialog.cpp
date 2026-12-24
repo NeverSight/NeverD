@@ -9,6 +9,7 @@
 
 #include "ModelScanDialog.h"
 
+#include "DiagnosticText.h"
 #include "FilePathEdit.h"
 #include "FlowLayout.h"
 #include "Icons.h"
@@ -345,9 +346,8 @@ void ModelScanDialog::receive(const QJsonObject &M) {
     Status->setText(
         Report.value("error").toString(Report.value("status").toString()));
   } else
-    Status->setText(M["status"] == "cancelled"
-                        ? tr("Cancelled")
-                        : M["error"].toObject()["message"].toString());
+    Status->setText(M["status"] == "cancelled" ? tr("Cancelled")
+                                               : workerFailureText(M));
   showReport();
   updateActions();
 }

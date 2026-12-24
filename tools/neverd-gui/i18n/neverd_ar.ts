@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>لا يحتفظ هذا المحرك بتنسيقات المعاملات.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>احفظ التعليقات المعلّقة أو أعد تحميلها قبل تنسيق المعامل.</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>لا تظهر أنواع المعاملات إلا لتعليمات x86 وARM وAArch64 وSBF وEVM.</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>لا يعرض هذا المحرك إزاحات البُنى للأنواع المحلية.</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>ليس لإزاحة البنية إشارة أو بتات خاصة بها يمكن تغييرها.</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>لا يمكن تطبيق سوى إزاحة البنية على تعليمات أخرى.</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>حدّد معاملًا فوريًا فُكّ ترميزه فعلًا.</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>يجب أن يكون فهرس المعامل بين 0 و7.</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>يتطلب معامل التعداد نوعًا، ووضع الأعلام اختياري.</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>لا يدعم وضع الأعلام إلا معامل التعداد.</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>إزاحة البنية وحدها تحدد النوع وقيمة الفرق معًا.</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>تتطلب إزاحة البنية نوعًا محليًا وفرقًا صحيحًا، ولا تسمح بتغيير الإشارة أو عكس البتات.</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>لا يستطيع هذا المحرك مطابقة الأنواع المحلية مع الشيفرة.</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>يجب أن تكون accesses قائمة لا تضمّ أكثر من 4096 عملية وصول.</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>يمكن عند مطابقة النوع تتبّع مؤشّر في تعليمة أو مُعامِل دالة، وليس كليهما.</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>لم يُمرّر الوسيط عبر سجل أعداد صحيحة، حيث يتتبّع NeverD عمليات الوصول عبر المؤشّر.</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>تعذّر تحليل الدالة.</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>لم يُعثر على بنية أو اتحاد بالاسم %1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>لا تبدأ أي تعليمة عند العنوان %1.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>لا تتضمن التعليمة عند %1 عددًا أو إزاحة نسبةً إلى سجل يمكن عرضها كإزاحة في بنية.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>لا تتضمن التعليمة عند %1 أي عدد لتنسيقه.</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>العنوان %1 غير موجود في الصورة.</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>العنوان %1 ليس ضمن شيفرة قابلة للتنفيذ.</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>لا تبدأ أي دالة عند العنوان %1.</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>لا تصل التعليمة عند %1 إلى الذاكرة عبر مؤشّر.</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>يمكن أن يتضمن الحقل also ما لا يزيد على %1 من التعليمات.</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>لا تتجاوز قيمة التعداد 64 بت، أما تعليمة PUSH هذه فتحمل %1 بت.</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>يجب أن تكون قيمة delta عددًا صحيحًا.</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>يجب أن يتضمن الحقل also عناوين التعليمات.</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>يجب أن يكون تنسيق المعامل كائن JSON.</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>يجب أن تكون قيمة base للمعامل إحدى القيم number أو hex أو decimal أو binary أو char أو offset أو struct أو enum.</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>يجب أن تكون قيمة action تنسيقًا أساسيًا من OperandFormats.def أو negate أو invert.</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>تتجاوز القيمة عرض المعامل المنطقي بالبتات.</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>لا تدعم هذه المعمارية تصحيحات NOP.</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>لا يتّسع النطاق لعدد صحيح من تعليمات NOP لهذه المعمارية.</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>لا توجد في الصورة بايتات تقابل عنوان التصحيح.</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>يتعذر فك ترميز محتوى هذا العنوان بوضع تعليمات الصورة.</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>تتطلب التعديلات المهيكلة داخل كتلة Thumb IT إثباتًا للتنفيذ المشروط.</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>لا يستوفي عنوان التعليمة متطلبات المحاذاة لهذه المعمارية.</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>هذه ليست تعليمة استدعاء.</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>ترميز التفرع الشرطي هذا غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>حجم الحشو بتعليمات NOP غير صالح.</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>هدف التفرع غير المشروط خارج النطاق.</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>طول تعليمة الاستدعاء لا يكفي لقيمة الإرجاع.</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>لا تحتوي التعليمة على حقل قيمة فورية مدعوم ووحيد.</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>الثابت يتجاوز نطاق ترميز حقل القيمة الفورية.</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>يتعذر فك ترميز القيمة الفورية المعدّلة.</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>يغيّر تمديد الإشارة في ترميز القيمة الفورية القيمة المطلوبة.</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>عملية التصحيح هذه غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>يتداخل الترميز مع التعليمات التالية. راجع النطاق قبل تفعيل allow_overlap.</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>يتطلب الحفاظ على الحد الأصلي للتعليمة الأقصر تفعيل fill_nops.</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>لا يطابق نطاق التصحيح تسلسلاً محدد الحدود من التعليمات المفكوك ترميزها.</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>يحتوي نطاق التصحيح على كتل Thumb IT متداخلة.</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>قناع الشرط لـ Thumb IT غير صالح.</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>سيغيّر التصحيح شروط تنفيذ تعليمات Thumb خارج النطاق. ضمّن كتلة IT كاملة.</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>سيترك التصحيح تعليمة غير مكتملة في نهاية النطاق.</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>يستبدل هذا التصحيح تعليمات إضافية.</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>عدد بايتات التصحيح خارج النطاق المسموح به لعملية تطبيق واحدة.</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>تعذّر فك ترميز جميع بايتات التصحيح.</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>لا تشكّل البايتات المعدّلة تسلسلاً كاملاً من التعليمات.</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>يتطلب تجميع Thumb IT التحقق من التعليمات الشرطية التالية.</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>اقتُطعت معاينة التعليمات. راجع نطاق البايتات بالكامل.</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>يُقبل تجميع تعليمة واحدة فقط دون تسميات أو توجيهات.</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>علامتا offset وshort خاصتان بالعرض وليستا معاملين في لغة التجميع.</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>يتطلب التجميع لمعمارية ARM تحديد وضع ARM أو Thumb صراحةً.</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>التجميع غير مدعوم لهذه المعمارية.</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>رموز المجمّع كثيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>اسم رمز المجمّع غير صالح.</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>يجب تحديد أهداف التفرّع صراحةً كعناوين مطلقة غير موقّعة.</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>فشل التجميع.</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>تعذّر حلّ إعادة تموضع التجميع.</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>رمز التجميع غير محلول أو ملتبس.</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>إعادة تموضع التفرّع هذه غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>هدف التفرّع خارج النطاق القابل للترميز.</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>إعادة التموضع هذه في تجميع AArch64 غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>هدف تفرّع AArch64 غير محاذى أو خارج النطاق.</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>هدف تفرّع ARM غير محاذى أو خارج النطاق أو يغيّر وضع التعليمات.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>هدف تفرّع Thumb غير محاذى لحدّ نصف كلمة.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>هدف تفرّع Thumb خارج النطاق.</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>هدف تفرّع Thumb-2 خارج النطاق.</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>يتطلب تفرّع Thumb بين الأوضاع التحقق من وضع الهدف.</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>إعادة تموضع تفرّع Thumb هذه غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>إعادة تموضع تفرّع ARM هذه غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>إعادة تموضع التفرّعات غير مدعومة لهذه المعمارية.</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>لم يحتفظ المجمّع بهدف التفرّع المطلوب.</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>يجب أن ينتج عن فك ترميز التجميع تعليمة واحدة بالضبط.</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>يختلف هدف التفرّع بعد فك الترميز عن العنوان المطلوب.</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>ترتيب البايتات هذا غير مدعوم عند تصدير تصحيحات Mach-O.</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>توقيعات شيفرة Mach-O مكرّرة.</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>ملف الإدخال موقّع. يتطلب تصدير نسخة غير موقّعة تفعيل allow_unsigned صراحةً.</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>لا تطابق بايتات التصحيح الأصلية مدخلات التصدير.</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>يتداخل التصحيح مع بيانات المجموع الاختباري أو التوقيع التي يديرها التصدير.</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>نطاق أمر توقيع Mach-O غير صالح.</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>تعذّر حساب المجموع الاختباري لملف PE.</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>يتطلب كل بايت رقمين سداسيين عشريين دون تجاوز حدّ البايتات.</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>بايت سداسي عشري غير صالح.</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>يجب أن يكون سجل التصحيح كائنًا.</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>حقول سجل التصحيح غير صالحة.</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>لا يطابق مفتاح سجل التصحيح إزاحة الملف.</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>لا يطابق حجم سجل التصحيح عدد البايتات الفعلي.</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>يجب أن يحتوي patches.json على مصفوفة ضمن حدّ الحجم المسموح به.</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>يتجاوز ملف patches.json حدّ الحجم المسموح به.</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>تمتد صورة ذاكرة dyld المخبئية المشتركة عبر عدة ملفات، ولا يمكن تعديل بايتاتها في مكانها.</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>تعذّرت قراءة ملف الإدخال: %1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>يتجاوز الإدخال حدّ حجم لقطة التصحيح التفاعلي.</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>تغيّر الإدخال أثناء إنشاء لقطة التصحيح.</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>تغيّر الإدخال منذ تحميله.</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>لا يمكن تصحيح صورة منفردة في مجموعة ملفات Mach-O، إذ تحتفظ المجموعة بمقاطعها وتصحيحات العناوين.</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>لم تعد المكتبة الساكنة تحتوي على العنصر الذي قرأه المحمّل.</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>لم تعد الصيغة الثنائية للإدخال تطابق الصيغة عند التحميل.</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>لا يحتوي الملف الثنائي الشامل على شريحة يستطيع المحمّل قراءتها.</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>لم يعد الملف الثنائي الشامل يحتوي على الشريحة التي قرأها المحمّل.</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>يحتوي ملف الإدخال على %1 بايت، ولا يغطّي النطاق %2..+%3.</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>إعادة تموضع مؤشر شيفرة</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>إعادة تموضع مؤشر بيانات</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>إعادة تموضع نسبية للشيفرة</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>إعادة تموضع نسبية للبيانات</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>تصحيح مؤشر موثّق</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>خانة استيراد %1</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>خانة ربط %1</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>إعادة تموضع العنوان الأساسي</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>إعادة تموضع</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>إعادة تموضع تشير إلى %1</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>يجب أن يغيّر التصحيح بايتًا واحدًا على الأقل.</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>يمكن للتصحيح تغيير %1 بايت كحد أقصى في المرة الواحدة.</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>يتجاوز التصحيح نهاية مساحة العناوين.</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>لا يقع العنوان %1 في أي مقطع من الصورة.</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>لا تقابل %1..+%2 بايتات في الملف. يحتوي %3 على %4 بايت من الملف بدءًا من %5، ولا يوجد في الذاكرة التي يملؤها المحمّل بالأصفار بايت إدخال لتعديله.</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>المقطع المعني</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>عند %2 يتداخل %1 مع التصحيح. يكتب المحمّل في هذا الحقل عند تحميل الصورة فيستبدل التصحيح.</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>تجاوزت إزاحة التصحيح في الملف مجال القيم.</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>يتداخل التصحيح مع ترويسات تحميل الملف الثنائي.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>يتداخل التصحيح مع ترويسات تحميل ELF.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>يتداخل التصحيح مع بيانات وصفية لمفسّر ELF أو المحمّل الديناميكي.</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>تعيين بايتات التصحيح للمقاطع ملتبس.</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>يختلف بايت الصورة عند %1 (%2) عن بايت ملف الإدخال (%3 عند الإزاحة %4). أعاد المحمّل كتابته كما في إعادة التموضع، فلم يعد هناك بايت إدخال لاستعادته.</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>يتجاوز طلب التصحيح حدّ البايتات لكل عملية تطبيق.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>لا يمكن أن يتجاوز عدد البايتات المعدّلة في المشروع %1.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>الحد الأقصى للتصحيحات المنفصلة في المشروع هو %1.</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>لا يوجد تصحيح عند العنوان %1.</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>يتجاوز النطاق نهاية مساحة العناوين.</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>لا يوجد تصحيح في النطاق %1..+%2.</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>ستتجاوز استعادة هذا النطاق الحدّ الأقصى لسجلات التصحيح.</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1 (السجل عند %2)</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>يجب أن تكون البايتات الأصلية والحالية لسجل التصحيح متساوية الطول وغير فارغة.</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>يقابل عنوان السجل الإزاحة %1 لا %2. تنتمي التصحيحات إلى إصدار أو شريحة أخرى من ملف الإدخال.</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>لا تطابق بايتات ملف الإدخال البايتات الأصلية للسجل. تغيّر الملف بعد إنشاء التصحيح.</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>تتداخل نطاقات سجلات التصحيح.</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>يتجاوز عدد سجلات التصحيح بعد التطبيع الحدّ المسموح به.</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>يتجاوز نص التصحيح حدّ الحجم.</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>يجب أن تكون رموز التجميع كائنًا محدود الحجم من أعداد صحيحة موقّعة.</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>يجب أن تكون قيمة رمز التجميع عددًا صحيحًا موقّعًا.</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>يتطلب تصحيح البايتات جلسة محمّلة تستند إلى ملف.</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>خيارات تصحيح البايتات مبتورة.</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>نوع التصحيح أو اللهجة أو العلامات غير صالحة.</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>معاينة التصحيح قديمة. أعد معاينة البايتات الحالية.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>تتطلب لقطة تصحيح البايتات جلسة محمّلة.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>تعذّر إنشاء لقطة تصحيح البايتات: %1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>تتطلب لقطة نطاق تصحيح البايتات جلسة محمّلة.</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>تعذّر إنشاء لقطة نطاق تصحيح البايتات: %1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>لا تقابل هذا العنوان أي بايتات.</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>أداة كتابة المشروع غير متاحة: %1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>تغيّر patches.json خارج هذه الجلسة. أعد تحميله قبل الحفظ.</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>تعذّرت قراءة patches.json ضمن حدّ الحجم.</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>خيارات تصدير التصحيح غير صالحة.</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>خيارات التجميع غير صالحة.</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>لا يتوافق وضع التجميع مع بيانات الصورة.</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>لا يمكن فك ترميز التعليمة المجمّعة في وضع الصورة.</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>يتطلب التحقق من تصحيح البايتات تمثيلًا مطابقًا بلغة C أو من LLVM إلى C.</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>لا يوجد تعيين دقيق للشيفرة المصدرية المولّدة.</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>يقع سطر المصدر خارج الدالة المولّدة.</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>فهرس القيمة الحرفية في المصدر غير صالح.</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>يحتوي السطر على عدة قيم حرفية، فلا يمكن تحديد المعامل المراد تعديله.</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>لا توجد قيمة صحيحة دقيقة للقيمة الحرفية في المصدر.</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>لا يتوفر تمثيل LowIR القياسي للتحقق من المصدر.</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>لا يقابل هذا الموضع في المصدر تعليمة قياسية.</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>لا تُسند القيمة الحرفية مباشرةً إلى قيمة قياسية ولا تُعاد مباشرةً.</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>يلزم ربط الموضع المستهدف بتعليمة واحدة متحقق منها، لكن التعيين مفقود أو ملتبس.</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>لا يمكن فك ترميز الهدف المقابل للمصدر في وضع الصورة.</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>يتطلب التحقق من ثابت المصدر حاليًا قيمة فورية مباشرة لتعليمة MOV.</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>تعذّر تحديد معامل فوري واحد يطابق القيمة الحرفية في المصدر.</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>تفتقر عبارة المصدر إلى بيانات المنشأ الكاملة لتأثيرات التعليمات اللازمة لهذا التعديل.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>صدّر الملف الثنائي بعد تصحيح بايتاته وافتحه قبل إعادة كتابة دالة.</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>التصحيح الثنائي غير مدعوم لمدخلات الآلات الافتراضية.</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>مؤشر نص IR فارغ.</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>لا تدعم هذه الصيغة إعادة الكتابة في المكان نفسه.</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>لا تدعم هذه الصيغة تصحيح الأقسام.</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>فشل التصحيح.</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>لم تُنشأ وحدة LLVM.</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>لا يمكن تطبيق التصحيحات على هذه الصيغة الثنائية.</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>لا تدعم هذه الصيغة إعادة الكتابة في المكان نفسه.</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>لا يدعم هذا المحرّك استبدال الشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>صدّر الملف الثنائي بعد تصحيح بايتاته وافتحه قبل إعادة كتابة دالة.</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>المُصرّف غير معروف.</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>ارتباطات الشيفرة المصدرية غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>نوع ارتباط الشيفرة المصدرية غير معروف.</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>لا يمكن لهذا المحرّك التحقق من تصحيح الشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>لا يدعم هذا المحرّك تصحيح البايتات.</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>تغيّرت الشيفرة المصدرية. أعد فتح قائمة التصحيحات.</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>لا يمكن التحقق من التعديل المطلوب استنادًا إلى الموضع المستهدف في المصدر.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل تطبيق التصحيح.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>يجب تقديم رموز التجميع في كائن.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>يتجاوز نص رموز التجميع الحد المسموح به.</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>لهجة لغة التجميع غير معروفة.</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>لا يتيح هذا المحرّك معاينة الشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>نطاق التصحيح المحدّد غير صالح.</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>يتجاوز سجل التصحيحات حدّ النقل للعملية العاملة. استخدم SDK للتراكبات الأكبر.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>صدّر الملف الثنائي بعد تصحيح بايتاته وافتحه قبل استبدال الشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>يجب أن يتراوح حجم المصدر بين بايت واحد و%1 MiB.</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>تتطلب خيارات تصحيح المصدر بنية v1 الكاملة.</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>قيمة خيار تصحيح المصدر غير معروفة.</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>يتطلب استبدال المصدر حاليًا التثبيت في قسم.</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>خيارات تصحيح المصدر غير صالحة أو كثيرة جدًا.</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>إحدى وسائط المُصرّف فارغة.</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>ارتباط المرجع الأصلي غير صالح.</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>طلب التبعية الجديدة غير صالح.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>لا يسمح DynCode المستضاف بتبعيات إضافية للمحمّل.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>يتطلب DynCode المستضاف المصدر وملفًا جانبيًا موثّقًا من المنتج.</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>يحتوي نص المصدر أو LLVM IR على بايت NUL مضمّن.</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>لا يتوافق نوع الإدخال مع ملف تعريف الناتج.</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>تتعارض إحدى التبعيات مع ارتباط أصلي.</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>لا تنطبق تحويلات LLVM IR للجلسة على ملفات الكائنات الأصلية.</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>تعذّر إنشاء ملف كائن أصلي لتخطيط التوزيع.</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>فشل تصحيح المصدر: %1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>فشل تصحيح المصدر بسبب استثناء غير معروف.</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>مُصرّف المصدر: %1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>تعذّرت إعادة ضبط ملف التشخيص: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>تعذّر إكمال إعادة ضبط ملف التشخيص.</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>فشلت العملية (%1): %2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>ملفات الاستجابة غير مدعومة في وسائط المُصرّف.</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>القيمة مفقودة بعد %1.</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>تتطلب حشوة نقطة دخول شيفرة الآلة ملف تعريف الكائن الأصلي.</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>حشوة نقطة دخول شيفرة الآلة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>خيار مصدر غير مدعوم: %1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>يقبل NeverC شيفرة C فقط. اختر Clang أو GCC لشيفرة C++.</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>يتطلب GCC ملف تعريف ناتج الكائن الأصلي.</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>لا يولّد NeverC الشيفرة إلا لمعمارية x64 أو ARM64.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>يتطلب DynCode المستضاف استخدام NeverC وكائن أصلي ونقطة دخول صريحة واحدة دون ارتباطات أصلية.</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>لم يُعثر على الملف التنفيذي المحدّد: %1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>تعذّر إنشاء مجلد مؤقت: %1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>لا يطابق الملف التنفيذي المُصرّف المحدّد.</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>تعذّرت كتابة المصدر: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>تعذّر إكمال كتابة المصدر.</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>يجب أن يتوافق GCC المحدّد مع معمارية ملف ELF المحمّل وواجهة ABI الخاصة به. استخدم مشغّل التصريف المتقاطع المناسب.</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>لم ينتج المُصرّف الناتج المطلوب.</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>لم يُنشئ NeverC حمولة DynCode المستضاف أو سجل تدقيقه.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>ترميز غير مدعوم</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>حدد مسار الملف الثنائي ومعرّفه.</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>هناك جلسة مفتوحة بالفعل لأداة الملفات الثنائية.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>يتجاوز سطر من الشفرة حد الصفحة البالغ 2 MiB.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>يتجاوز سطر من الشفرة حد البايتات للصفحة.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>تغير أحد مدخلات المقارنة أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>تغير أحد المدخلات. أعد تحميل المقارنة.</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>حدد مسار الإدخال أو الإخراج للمقارنة.</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>يجب تحديد سمة واحدة على الأقل عند تعديل دالة.</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>يستخدم عرض محفوظ اسمًا تغير لاحقًا.</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>حدد مسار ملف رسم الإصدارات.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>تغير أحد ملفات تصحيح الأخطاء المحمّلة. أعد تحميله.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>تغير ملف تصحيح أخطاء محمّل. أعد استعادة التحليل.</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>يجب أن يكون الاسم المحلي معرّفًا.</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>يجب أن يحتوي البيان على ما بين 1 و32 من عناصر الاستعلام.</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>لا يجوز أن يكون الاسم فارغًا أو أن يحتوي على مسافات أو محارف تحكم.</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>يجب أن تكون قيمة request_id سلسلة نصية غير فارغة.</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>يتطلب استرداد معاملة تعديلات المستخدم المعلّقة عملية تملك إذن الكتابة.</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>يتطلب الاستعلام مالكًا على مسار التنفيذ نفسه.</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>لا يمكن للقراءة اللاحقة طلب سوى نتائج فك الترجمة لصفحة محددة أو الأسطر المعروضة في القائمة.</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>يجب تحديد الصفحة في القراءة اللاحقة باستخدام if_none_match.</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>نهاية النطاق غير صالحة.</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>يجب أن يكون غلاف الرد كائنًا.</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>يجب تحديد نمط البحث والحد الأقصى.</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>حجم المقطع غير صالح.</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>حدّد مسار التوقيعات والوضع (file أو auto).</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>يتطلب نوع الشيفرة المصدرية معرّف صورة الإدخال المرتبطة به.</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>يتجاوز حجم ملف حالة المستخدم 16 MiB.</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>حدد مسارًا صالحًا للملف الناتج وملف تعريف صالحًا.</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>يجب أن يكون حجم القيمة 1 أو 2 أو 4 أو 8 بايتات.</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>يلزم مُحمّل صور أصلية لاستخدام أوضاع دوال ARM.</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>يقع العنوان خارج نطاق الصورة المعيّنة.</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>العنوان خارج نطاق الأعداد غير الموقعة من 64 بت أو يحتوي على أرقام غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>يجب أن يكون العنوان سلسلة ست عشرية من 64 بت تبدأ بالبادئة 0x.</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>يتطلب التحديد بالعنوان قيمة موجبة للحقل limit دون تحديد مؤشر.</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>يجب أن تكون المحاذاة قوة للعدد اثنين.</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>يجب استرداد التعديل المنقطع قبل الحفظ مجددًا.</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>حدد operation كسلسلة نصية.</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>يجب تمثيل كل بايت للتحليل برقمين سداسيي العشر.</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>تغير التحليل. استعد نسخة جديدة.</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>تتطلب استعادة التحليل عملية جديدة ولقطة.</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>تغير ملف أقسام التحليل أو تعذرت قراءته.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>تغير الملف المرافق لأقسام التحليل أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>تجاوز الملف المرافق لأقسام التحليل الحد الأقصى للبايتات.</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>عملية التحليل غير متاحة.</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>قيمة سجل التعليقات غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>نص التعليق مفقود.</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>تتطلب الإضافة رسمًا موجودًا دون تحديد مسار لإعادة الفتح.</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>يتجاوز حجم المصفوفة 64 MiB.</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>يمكن تحديد 32 تصريحًا لمواضع الاستدعاء على الأكثر لكل دالة.</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>الكتلة غير موجودة في رسم المقارنة.</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>لا يمكن إزالة عناصر الاستعلام المضمّنة.</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>يتجاوز نطاق البايتات مساحة العناوين.</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>تتطلب تصريحات مواضع الاستدعاء الشفرة شبه البرمجية أو LLVM C.</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>تعذر تخصيص مقبض لرسم الإصدارات.</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>تعذر استبدال الملف المرافق في عملية واحدة غير قابلة للتجزئة.</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>تعذر تنظيف السجل المسترد.</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>تعذر إنشاء جلسة NeverD.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>تعذر إنشاء مقبض المقارنة.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>تعذر إنشاء جلسة المقارنة.</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>تعذر إنشاء ملف مرافق مؤقت.</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>تعذرت إعادة تصريح الدالة إلى حالته السابقة. استعد نسخة جديدة.</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>تعذر فتح ملف حالة المستخدم.</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>تعذر نشر حالة الاكتشاف.</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>تعذرت قراءة الملف المرافق لأقسام التحليل.</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>تعذرت قراءة ملف المقارنة ضمن الحدود المحددة.</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>تعذرت قراءة ملف تعديلات الشفرة المرافق.</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>تعذرت قراءة ملف المقارنة.</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>تعذرت قراءة معرّف ذاكرة المشروع المؤقتة.</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>تعذرت قراءة الملف المرافق للأنواع المحلية.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>تعذرت إعادة قراءة تنسيقات المشروع.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>تعذرت إعادة قراءة دوال المشروع.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>تعذرت إعادة قراءة عناصر المشروع.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>تعذرت إعادة قراءة أسماء المشروع.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>تعذرت إعادة قراءة أنواع المشروع.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>تعذرت قراءة النطاق المطلوب من الملف الأصلي.</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>تعذرت قراءة ملف مكتبات الأنواع.</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>تعذرت قراءة ملف حالة المستخدم.</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>تعذرت استعادة إضافات المالك إلى صورة التحليل.</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>اختر ملفًا أو بايتات مضمّنة، وليس كليهما.</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>تنتمي الشفرة إلى دالة. لتعريف بايتاتها كبيانات، احذف الدالة أولًا.</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>يتجاوز تعريف الشفرة 256 تعليمة.</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>يتجاوز ملف تعديلات الشفرة المرافق 16 MiB.</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>يتطلب تحرير الشيفرة تمثيلًا للشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>تجاوزت إدخالات تحرير الشيفرة الحد المسموح.</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>تغير ملف المقارنة أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>تغير تعيين المقارنة. حدّث العرض ثم أعد المحاولة.</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>يجب أن يكون محتوى طلب المقارنة كائنًا.</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>يجب أن يكون طرف المقارنة أساسيًا أو ثانويًا.</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>توقفت المقارنة قبل تحميل ملف الإدخال.</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>أُعيد ضبط تحليل السلاسل النصية المحسوبة. أعد الفحص.</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>تتطلّب السلاسل النصية المحسوبة معمارية x64 أو AArch64.</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>معرّف عنصر الاستعلام (ID) غير مسجّل.</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>يجب أن تكون معرّفات عناصر الاستعلام فريدة وأن تبدأ باسم النطاق الخاص بها.</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>لا يقبل تنفيذ عنصر الاستعلام سوى المعاملين id وaddress.</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>يجب أن يكون نوع عنصر الاستعلام إما command أو panel أو table.</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>نطاق أسماء عنصر الاستعلام غير مسجّل.</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>يقتصر السجل على 16 نطاق أسماء و128 عنصرًا.</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>عنوان عنصر الاستعلام مفقود.</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>لا يمكن لعناصر الاستعلام استخدام سوى قوالب الاستعلام المخصصة للقراءة فقط والمدرجة في قائمة السماح.</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>تعذرت قراءة البيانات الوصفية للصورة المرفقة.</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>تعذرت قراءة البيانات الوصفية للمدخل.</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>تعذرت إعادة تحميل الملف المرافق للتعليقات أو تغييرات الأسماء أو تعديلات الدوال أو عناصر البيانات أو تنسيقات المعاملات.</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>اختر {"mode":"none"} أو ملفًا من أجل DWARF.</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>حجم عنصر البيانات غير صالح.</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>لم يتم الانتقال إلى الصفحة التالية من رموز البيانات.</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>المجلد غير موجود أو تتعذر قراءته.</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>تتطلب ملفات PDB المنزّلة تحققًا صارمًا.</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>دالة مكررة في جدول تعديلات الشفرة.</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>معرّف عقدة مكرر في الرسم.</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>تتطلب كل وسيطة متغيرة فعلية نوعًا محدود الحجم.</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>يتطلب كل عنصر استعلامًا للقراءة فقط.</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>يحتوي الملف المرافق لأقسام التحليل على محرف NUL مضمّن.</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>صف التصحيح فارغ.</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>تتجاوز بيانات JSON المرمّزة حد الإخراج.</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>لم يقدم المحرك قيمة SHA-256 صالحة للمصدر.</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>يفتقر الرسم الذي أعاده المحرك إلى مصفوفة العقد أو الحواف.</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>لم يحتفظ المحرك بأي تصريح.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>تجاوزت نتيجة المحرك حد المحوّل البالغ 32 MiB.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>تتجاوز نتيجة المحرك الحد المسموح للمحوّل.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>أعاد المحرك بيانات JSON غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>أعاد المحرك تعديلات دوال بتنسيق غير صحيح.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>أعاد المحرك خلايا نصية بتنسيق غير صالح.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>أعاد المحرك تصريحات أنواع غير سليمة.</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>يجب أن يكون حجم الإطار بين 1 بايت و8 MiB.</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>سمة الدالة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>لون الدالة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>تصريح الدالة فارغ.</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>تعديل الدالة فارغ.</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>حالة تعديل الدالة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>رتّب الدوال حسب العنوان للتنقل بينها.</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>حدد stdin أو stdin_hex فقط، وليس كليهما.</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>تجاوز الرسم البياني حد المعاينة البالغ 500 عقدة أو 2000 حافة. لم يُنشر رسم جزئي.</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>يجب أن تكون معرّفات الرسم سلاسل نصية أو أعدادًا صحيحة.</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>تغير تخطيط الرسم. اطلب cfg_summary مجددًا.</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>يتطلب تقسيم الرسم البياني إلى صفحات تخطيطه الأصلي.</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>لم تعد منطقة عرض الرسم البياني تطابق ملخصه.</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>تغير السجل بعد انقطاع المعاملة. رُفض الاسترداد التلقائي.</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>عدد أوامر السجل غير صالح.</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>أمر السجل غير مكتمل.</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>صفوف أمر السجل غير صالحة.</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>مستند السجل غير مكتمل.</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>حُفظت عملية السجل لكن تعذرت إعادة تحميلها.</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>يلزم قفل الكتابة من أجل حفظ السجل.</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>يلزم قفل الكتابة من أجل إعادة ضبط السجل.</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>لا يتطابق عنوان صف السجل مع أمره.</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>قيمة صف السجل غير صالحة.</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>أُعيد ضبط السجل لكن تعذرت إعادة تحميل حالة المستخدم.</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>تغيرت المدخلات أثناء التحميل. أعد المحاولة بعد اكتمال الكتابة.</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>تغيرت المدخلات أثناء الجلسة. أعد فتحها قبل التعديل.</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>أُغلق الإدخال أثناء قراءة إطار البروتوكول.</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>المدخل ليس ملفًا عاديًا يمكن الوصول إليه.</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>لم تُرجع استعادة المفسر تقريرًا.</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>نتيجة فحص MAP غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>نتيجة فحص PDB غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>معرّف مكوّن Python (ID) غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>نوع الوسيط الفعلي المتغير غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>أنواع الوسائط الفعلية المتغيرة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>أنواع الوسائط المتغيرة الفعلية غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>عدد بايتات قسم التحليل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>صفحة عرض IR المحدود غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>حالة تحرير الشيفرة ضمن الحدود غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>تصريح موضع الاستدعاء غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>معرّف موضع الاستدعاء غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>جدول تعديلات الشفرة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>نقطة ارتساء تعليق الشيفرة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>دليل كتلة المقارنة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>استجابة العرض السريع غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>ذاكرة التخزين المؤقت لفهرس الدوال غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>نوع الكائن العام غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>معرّف الرسم غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>حجم التعليمة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>مسار الملف الناتج المحلي غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>مسار النموذج المحلي غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>مستند ذاكرة التخزين المؤقت للبيانات الوصفية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>مسار إخراج ملف GGUF الجديد غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>تنسيق العدد غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>تنسيقات الأعداد غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>نقطة ارتساء تنسيق العدد غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>جدول تصريحات مواضع الاستدعاء غير صالح أو يتجاوز الحد المسموح.</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>بايتات التصحيح غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>عملية الاستعلام أو سياسة المراجعة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>مؤشر التعليمات المستعادة غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>صفحة التعليمات المستعادة غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>معرّف نوع متغير الشيفرة المصدرية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>جدول أنواع متغيرات الشيفرة المصدرية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>عرض نوع متغير الشيفرة المصدرية غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>قيمة source_options لهذا التمثيل غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>جدول إطارات المكدس غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>عمود الجدول غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>معرّف ارتباط المتغير غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>نوع ارتباط المتغير غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>جدول ارتباطات المتغيرات غير صالح.</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>اتجاه الإحالة المرجعية غير صالح.</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>يجب تقديم خيارات JVM في كائن.</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>يجب أن يحتوي ملف رسم الإصدارات على مصفوفة reports.</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>يتجاوز الحجم الإجمالي لملفات إدخال رسم الإصدارات الحد المسموح.</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>أُلغيت العملية على رسم الإصدارات.</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>يجب أن يكون محتوى طلب رسم الإصدارات كائنًا.</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>يجب أن يكون استعلام رسم الإصدارات كائنًا.</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>تغير ملف PDB المحمّل. أعد تحميله.</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>تغيرت التوقيعات المحمّلة. أعد تحميلها.</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>يجب أن تكون الأسماء المحلية معرّفات مختلفة.</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>يتجاوز الملف المرافق للأنواع المحلية 4 MiB.</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>يجب أن يكون وضع MAP هو checked أو unchecked.</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>اختر {"mode":"none"} أو ملفًا من أجل MAP.</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>تغير ملف البيان أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>يجب أن يكون مكوّن ملف البيان كائنًا.</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>لبعض حقول البيان أنواع غير صالحة أو قيم مفقودة.</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>يجب أن يكون البيان ملف JSON يمكن الوصول إليه ولا يتجاوز حجمه 64 KiB.</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>حدد مسار ملف البيان.</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>إصدار ملف البيان مفقود.</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>الحد الأدنى لحجم الدالة أكبر من الحد الأقصى.</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>صفحة التعليمات المستعادة مفقودة.</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>يجب تقديم خيارات النموذج في كائن.</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>لم يُرجع فحص النموذج أي تقرير.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>فتح ND ملفًا ثنائيًا بمعرّف مختلف.</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>حدّد أسماء الأنواع المطلوب إزالتها في قائمة.</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>يجب أن يكون اسم النطاق معرّفًا غير محجوز بأحرف صغيرة.</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>تصدير المكونات الأصلية غير متاح.</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>يتطلب التصدير بالتنسيق الأصلي مكوّنًا وقيمة تجزئة ومسار ملف جديد.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>لم يُعثر على دالة أو اسم يطابق هذا الرمز.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>لم يُعثر على دالة أو اسم يطابق هذا الرمز. يبدأ العنوان بالبادئة 0x.</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>لا تبدأ أي دالة مدرجة عند هذا العنوان.</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>لا توجد لقطة رسم بياني مطابقة. اطلب cfg_summary أولًا.</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>لم تحتفظ أي جلسة بهذا الرسم البياني.</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>لم تحتفظ أي جلسة بهذا العرض.</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>لم يتم تحميل رسم للإصدارات.</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>يجب أن يكون كل سطر من تفكيك تعليمات العقدة سلسلة نصية.</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>يجب أن تكون نتيجة تفكيك تعليمات العقدة مصفوفة.</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>لم يُرجع فاحص الكائنات أي تقرير.</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>لا يمكن تجهيز سوى اسم محلي.</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>لا يمكن تحديث الأسماء إلا من نسخة تحليل مستعادة.</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>لا يُدعم سوى الإصدار 1 من مخطط عناصر الاستعلام.</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>لا يمكن تعريف الأعمدة إلا في الجداول، بحد أقصى 16 عمودًا.</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>افتح ملفًا ثنائيًا أولًا.</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>افتح جلسة لأداة الملفات الثنائية أولًا.</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>علامة تنسيق المعامل غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>تنسيقات المعاملات غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>فهرس المعامل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>فرق بنية المعامل غير صالح.</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>تحليل الاستدعاءات الأصلية غير متاح.</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>تتداخل نطاقات الأسماء في الشيفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>يجب أن يكون وضع PDB هو verified أو analysis أو display.</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>يجب أن يكون اختيار PDB كائنًا.</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>لا يتطابق مفتاح سجل التصحيحات مع إزاحة الملف.</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>صف سجل التصحيحات مفقود.</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>يتجاوز حجم سجل المستخدم المحفوظ 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>تغيرت تعديلات المشروع أثناء فتح التحليل.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>تغيرت تعديلات المشروع أثناء تحديث التحليل.</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>يلزم استرداد المعاملة لتعديل المشروع.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>تغيرت مراجعة المشروع. حدّث العرض ثم أعد المحاولة.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>تغيّرت مراجعة المشروع. حدّث العرض قبل إعادة المحاولة.</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>أُلغي استرداد Python.</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>يجب أن يكون حد الاستعلام موجبًا.</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>استعد المعاملة المعلّقة قبل إعادة ضبط السجل.</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>تعذرت إعادة تحميل الملفات المستعادة في الجلسة.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>تغيرت صفحة التعليمات المستعادة.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>صفحة التعليمات المستعادة غير متاحة.</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>لا يتطابق سجل الاسترداد مع الحالة المستهدفة.</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>يتجاوز سجل الاسترداد الحد الأقصى للأوامر أو البايتات.</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>لا يتطابق سجل الاسترداد مع هذه المدخلات. لم يُستبدل أي ملف مرافق.</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>يتجاوز حجم سجل الاسترداد 24 MiB.</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>سجل الاسترداد غير مكتمل.</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>يتطلب تحديث الدالة إجراء تحليل.</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>يجب أن يكون تعديل الإصدار كائنًا.</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>الاسم الجديد مفقود.</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>حُفظ الاسم الجديد لكن تعذرت إعادة تحميله.</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>يجب أن يكون مسار التقرير سلسلة نصية.</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>يجب تقديم مسارات التقارير في مصفوفة.</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>يجب أن يكون الطلب كائنًا.</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>يشير الطلب إلى مشروع آخر.</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>أعد ضبط الارتباط قبل إضافة أكثر من 64 تعديلًا.</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>يتجاوز الرد حد النقل البالغ 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>تتطلب المراجعة عدم وجود تغييرات معلقة في التعليقات.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل التصريح بالأنواع.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل تعريف البيانات.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل تعديل دالة.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل تغيير الاسم.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل إعادة ضبط السجل.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>احفظ التعليقات المرحلية أو أعد تحميلها قبل التراجع عن تغيير اسم أو تعديل دالة.</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>احفظ التعليقات المرحلية قبل تعديل الشفرة.</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>يختلف عدد البايتات في أقسام التحليل المحفوظة.</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>لا تتطابق أقسام التحليل المحفوظة مع المدخلات المحمّلة.</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>يجب أن تتضمن كل من المقارنة المحفوظة والطلب كائن إعدادات.</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>أُلغي استرجاع المقارنة المحفوظة.</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>لم يُرجع استرداد البرنامج النصي أي تقرير.</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>يجب أن يكون نوع البحث bytes أو text أو immediate.</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>اختر ملف DWARF أولًا.</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>اختر ملف MAP أولًا.</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>اختر ملف PDB أولًا.</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>اختر متغيرًا محليًا يمكن تمييزه بوضوح في المصدر الحالي.</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>توقفت عملية تنفيذ الجلسة.</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>تغيرت الملفات المرافقة أو السجل خارج هذه العملية. أعد تحميلها وافحصها قبل التعديل.</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>تغيرت التوقيعات أثناء استعادة التحليل.</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>يجب أن يكون الحجم موجبًا وأن تقع إزاحة الملف ضمن نطاق الإدخال.</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>تتطلب خيارات الشفرة المصدرية عرضًا للمصدر.</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>ابدأ المقارنة أولًا.</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>تتطلب معاينة السلاسل النصية قيمة موجبة للحقل text_limit.</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>تشير المراجع إلى سلسلة نصية لا تظهر في القائمة.</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>اختر {"mode":"none"} لجدول الرموز.</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>أُلغي استعلام الجدول.</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>يخص ملف MAP بناءً آخر. أكّد تحميله من دون تحقق.</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>لا يحتوي ملف PE على معرّف PDB. أكّد استخدام ملف PDB هذا للتحليل.</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>لا تتطابق مدخلات التحليل مع المشروع المفتوح.</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>تغير مشروع جلسة أداة الملفات الثنائية.</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>يتعذر على هذا المحرك التحقق من أنواع متغيرات الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>تعذّر على المحرك فك ترميز النص.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>يتعذر على هذا المحرك تحديد موضع الاستدعاء الأصلي هذا.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>يتعذر على هذا المحرك تحديد هذا المتغير دون التباس.</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>يتعذر على هذا المحرك فحص أنواع الكائنات العامة.</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>يتعذر على هذا المحرك تحميل أقسام التحليل المحفوظة.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>هذا المحرك لا يوفر عناصر قابلة للتحرير في الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>هذا المحرك لا يوفر مواضع الاستدعاءات الأصلية.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>هذا المحرك لا يوفر متغيرات الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>هذا المحرك لا يدعم أقسام التحليل.</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>لا يعثر هذا المحرّك إلا على سلاسل ASCII.</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>لم يُرجع المحرك تقرير WebAssembly.</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>لم يُرجع المحرك أي تقرير.</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>لا توفر واجهة API الحالية للمراجع المتقاطعة المراجع الخاصة بمعمارية هذه الصورة.</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>يتضمن فهرس الدوال أكثر من مليون إدخال.</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>تغيرت المعاملة المنقطعة. أعد فتح المشروع لفحص الاسترداد.</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>المحرك المحمّل لا يوفر عرض التخطيط هذا.</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>تغيرت نتائج تحليل الاستدعاء الأصلي. أعد اختيار الاستدعاء.</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>تتجاوز نتائج تحليل الاستدعاء الأصلي حد التحرير.</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>تغير الإدخال الأصلي. أعد فتحه.</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>لم تُكتب تعديلات المالك في ملفات المشروع بعد.</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>تغيرت ملفات المشروع أو السجل.</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>ليس للمشروع مجلد.</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>تغيرت ملفات المشروع لكن تعذر تحميلها.</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>استُخدم الاقتراح من قبل أو تغير أساسه.</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>تغيّر سياق الاستعلام قبل تسليم النتيجة.</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>يتجاوز الاستعلام حدّ الطلب.</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>قائمة انتظار الاستعلامات ممتلئة.</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>تغيّرت جلسة الاستعلام.</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>انتهت جلسة الاستعلام.</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>بلغ عدد المشتركين في الاستعلام الحد الأقصى.</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>اقرأ الرد على طلب القراءة هذا بشكل منفصل.</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>تغيير الاسم قيد المراجعة ليس أحدث تعديل.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>تغير ملف DWARF المحدد. اختره مجددًا.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>ملف DWARF المحدد ليس ملفًا عاديًا.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>تغير ملف MAP المحدد أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>تغير ملف MAP المحدد. اختره مجددًا.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>ملف MAP المحدد ليس ملفًا عاديًا.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>تغير ملف PDB المحدد أثناء قراءته.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>تغير ملف PDB المحدد. اختره مجددًا.</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>ملف PDB المحدد ليس ملفًا عاديًا.</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>لم يعد السطر المحدد ضمن عرض الشيفرة المصدرية هذا.</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>لم يعد العدد المحدد ضمن عرض الشيفرة المصدرية هذا.</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>لم يعد المتغير المحدد ضمن عرض الشيفرة المصدرية هذا.</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>تغيرت نتائج تحليل الشيفرة المصدرية. أعد اختيار المتغير.</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>يتجاوز ملف مكتبات الأنواع 4 MiB.</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>يجب أن يحدد طلب النوع عنوان الكائن العام.</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>تتطلّب صفحة FAST هذه عملية التحليل الكاملة.</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>يتعذر على هذا المحرك اختيار محمّل للملف.</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>يتعذر على هذا المحرك تصحيح إطارات المكدس.</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>يتعذر على هذا المحرك إعلان الأنواع المحلية.</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>يتعذر على هذا المحرك تعريف الشفرة الأصلية.</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>يتعذر على هذا المحرك تعطيل معلومات تصحيح الأخطاء.</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>يتعذر على هذا المحرك تحرير البيانات الوصفية للإصدار.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>يتعذر على هذا المحرك البحث عن معلومات تصحيح الأخطاء DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>يتعذر على هذا المحرك البحث عن ملفات MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>يتعذر على هذا المحرك البحث عن ملفات PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>يتعذر على هذا المحرك البحث عن جداول الرموز.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>يتعذر على هذا المحرك التعرف على الملفات.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>يتعذر على هذا المحرك التعرف على السجل المحفوظ.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>يتعذر على هذا المحرك فحص LowIR للتعليمة.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>يتعذر على هذا المحرك فحص إطارات المكدس.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>يتعذر على هذا المحرك تحميل ملف DWARF المحدد.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>يتعذر على هذا المحرك تحميل ملف MAP المحدد.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>يتعذر على هذا المحرك تحميل ملف PDB المحدد.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>يتعذر على هذا المحرك فتح ملف PE دون ملف PDB الخاص به.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>يتعذر على هذا المحرك فتح صورة من دون بيانات DWARF الخاصة بها.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>يتعذر على هذا المحرك فتح صورة من دون ملف MAP الخاص بها.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>يتعذر على هذا المحرك فتح صورة من دون جدول الرموز الخاص بها.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>يتعذر على هذا المحرك إعداد ملخصات الاستدعاءات.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>يتعذر على هذا المحرك إعداد عروض الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>يتعذر على هذا المحرك الاستعلام عن تدفق السجلات.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>يتعذر على هذا المحرك قراءة الشفرة البايتية للغة Python.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>يتعذر على هذا المحرك قراءة وحدات WebAssembly.</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>يتعذر على هذا المحرك تحديث تحليل الدالة.</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>يتعذر على هذا المحرك استخدام ملف PDB غير متحقق منه للتحليل.</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>يتعذر على هذا المحرك اختيار مكتبات الأنواع.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>هذا المحرك لا يوفر مكتبة دعم C.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>هذا المحرك لا يوفر مرجع IR.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>هذا المحرك لا يوفر مرجع التعليمات.</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>لا يسرد هذا المحرك مراجع السلاسل النصية.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>هذا المحرك لا يوفر استعادة JVM.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>هذا المحرك لا يوفر استعادة Lua.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>هذا المحرك لا يوفر أداة فحص الكائنات.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>هذا المحرك لا يوفر استعادة Python.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>هذا المحرك لا يوفر فحص النماذج.</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>هذا المحرك لا يوفر مسارات الاستدعاءات.</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>يتعذر على هذا المحرك قراءة معلومات الأنواع في وقت تشغيل C++.</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>لا يوفّر هذا المحرّك السلاسل النصية المحسوبة.</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>لا يوفّر هذا المحرّك تقريرًا عن دعم x87.</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>لا يعرض هذا المحرك الوسائط التي يمررها المستدعون إلى الدالة.</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>هذا المحرك لا يدعم البحث باستخدام المؤشر.</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>هذا المحرك لا يدعم استعادة الشفرة المصدرية للمفسر.</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>هذا المحرك لا يدعم فحص سلامة الذاكرة.</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>هذا المحرك لا يدعم خيارات الشفرة المصدرية.</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>هذا المحرك لا يوفر عرضًا للمصدر في المقارنة.</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>هذا المحرك لا يوفر شفرة شبه برمجية سريعة.</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>هذا المحرك لا يوفر أنواعًا محلية.</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>هذا المحرك لا يوفر واجهة C API للمقارنة الأصلية.</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>هذا المحرك لا يوفر واجهة API دون اتصال لرسم الإصدارات.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>هذا المحرك لا يحفظ عناصر البيانات.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>هذا المحرك لا يحفظ سمات الدوال.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>هذا المحرك لا يحفظ تصريحات الدوال.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>هذا المحرك لا يحفظ تعديلات الدوال.</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>يتطلب هذا المحرك قارئ FAST المعتاد.</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>يتعذر تسمية هذا الإطار في كلتا طريقتي عرض C.</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>هذا الاسم مستخدم بالفعل في الدالة.</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>لا يسمح نوع هذا العدد بكتابته بالأساس المحدد.</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>هذه الجلسة للقراءة فقط.</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>لم يعد تنزيل الرموز هذا ينطبق على الملف المحمّل.</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>لم يعد ارتباط المتغير هذا موجودًا.</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>تتطلب هذه العملية العاملة الإصدار الرئيسي 1 من البروتوكول.</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>صف مبتور في ذاكرة التخزين المؤقت للبيانات الوصفية.</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>تتطلب المقارنة مُدخلين.</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>تصريح النوع غير مكتمل.</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>عملية إزالة النوع غير صالحة.</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>استعلام تحليل غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>طريقة عرض تخطيط الملف الثنائي غير معروفة.</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>نوع تعديل الشيفرة غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>صيغة تمثيل للشفرة غير معروفة.</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>عملية مقارنة غير معروفة.</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>حقل فرز السلاسل النصية المحسوبة غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>فئة الدالة غير معروفة.</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>عملية غير معروفة على رسم الإصدارات.</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>أساس العدد غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>ترميز سلسلة غير معروف: %1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>حقل فرز السلاسل النصية غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>ترميز نص غير معروف: %1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>إجراء ربط المتغيرات غير معروف.</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>عملية غير معروفة في عملية المعالجة: %1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>نوع أمر السجل غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>مخطط السجل غير مدعوم.</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>صيغة تمثيل غير مدعومة في قالب الاستعلام.</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>حُفظت التعديلات لكن تعذر تنظيف سجل المعاملات. أعد الحفظ للاسترداد.</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>يحتوي سجل المستخدم على قيمة ليست بتنسيق JSON.</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>يحتوي سجل المستخدم على نص JSON غير صالح.</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>تغيرت ملفات المستخدم المرافقة بعد انقطاع المعاملة. رُفض الاسترداد التلقائي.</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>تغيرت حالة المستخدم أثناء قراءتها.</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>تحتوي حالة المستخدم على عناوين مكررة.</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>يتجاوز ملف حالة المستخدم حد القراءة.</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>ملف حالة المستخدم ليس بتنسيق JSON صالح أو يتجاوز الحدود.</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>يجب أن يكون عنصر حالة المستخدم كائنًا.</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>يجب أن تكون حالة المستخدم كائنًا.</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>توجد فجوة بين صفوف حالة المستخدم المرتّبة.</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>جدول حالة المستخدم مفقود.</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>لم يبقَ أي صف في جدول حالة المستخدم.</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>يتطلب ربط المتغيرات الشفرة شبه البرمجية أو LLVM C.</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>تغير رسم الإصدارات. حدّث العرض ثم أعد المحاولة.</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>يجب أن تكون البيانات الوصفية للإصدار مصفوفة.</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>يتطلب تحديث الإصدارات مصفوفة مستقلة للبيانات الوصفية.</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>لا يتطابق محتوى الصفحة مع ما تسجل الرقعة أنها كتبته.</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>أشارت العملية العاملة إلى صفحة لا يحتفظ بها هذا العميل.</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>بلغ طابور العملية العاملة الحد الأقصى لعدد الطلبات أو البايتات.</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>ينتمي ردّ العملية العاملة إلى سياق استعلام مختلف.</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>لا يتضمّن ردّ العملية العاملة حالة نهائية.</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>العملية في ردّ العملية العاملة لا تطابق الطلب.</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>أعادت العملية العاملة لقطة رسم بياني غير مرتبطة بالطلب.</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>يجب أن تكون action هي "code" أو "data" أو "string" أو "undefine".</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>يجب أن تكون قيمة analyzer هي both أو audit أو hunt.</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>يحدد archive_member اسم العضو أو id الخاص به أو موضعه.</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>يلزم مُحمّل صور أصلية لاستخدام archive_member.</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>تتطلب عملية cancel تحديد payload.request_id.</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>يجب أن تكون قيمة commit_staged منطقية.</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>يجب أن تكون قيمة complete_anchor_item منطقية.</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>لا تقبل computed_strings_step أي معلمات.</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>يجب أن تكون قيمة direction هي to أو from.</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>يجب أن تكون encodings مصفوفة غير فارغة من أسماء الترميزات.</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>يحدد hybrid_view العرض المطلوب قراءته من صورة PE الهجينة: x64.</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>يلزم مُحمّل صور أصلية لاستخدام hybrid_view.</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>تتطلب instruction_help رمز التعليمة.</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>يجب أن يكون instruction_help كائنًا.</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>يجب أن يكون ir_help كائنًا.</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>يجب ألا يقل الحد عن 1.</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>يجب أن تكون قيمة listed_entry_only إما true أو false.</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>يجب أن يكون load_options كائنًا.</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>حدّد "binary" أو "evm" لقيمة loader أو احذف الحقل.</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>يجب ألا تقل قيمة max_callers عن 1.</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>تقبل memory_safety_scan المعامل الاختياري analyzer.</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>يجب أن تكون min_length عددًا صحيحًا بين 1 و%1.</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>لم يُحمّل أي ملف ثنائي.</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>يجب تحديد path.</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>يجب أن يكون payload كائنًا.</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>يجب أن تحدّد preferred صفحة رموز قديمة.</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>لا تقبل prepare_call_summaries أي معاملات.</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>أدخل استعلامًا.</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>يجب أن تكون قيمة refresh إما true أو false.</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>يتطلب refresh الصفحة الأولى من المصدر.</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>يجب أن تكون قيمة render_store إما read أو write.</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>يوجد طلب معلّق بالقيمة نفسها للحقل request_id.</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>يجب ألا تقل قيمة size عن 1.</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>يجب أن تكون قيمة sort إما address أو text أو function أو type.</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>يجب أن يكون source_options كائنًا ضمن حد الحجم.</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>ينطبق stdin وunix_time على الأنظمة الضيفة من نوع linux-elf64-v1 فقط.</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>تقبل support_files أسماء الملفات.</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>تقبل support_files أسماء الملفات.</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>يجب أن تكون types مصفوفة أسماء.</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>يجب أن تكون قيمة write_behind منطقية.</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>لا تقبل x87_capabilities أي معلمات.</translation>
     </message>
 </context>
 <context>
@@ -2871,6 +5876,10 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Jump</source>
         <translation>انتقال</translation>
+    </message>
+    <message>
+        <source>Clear jump history</source>
+        <translation>مسح سجل الانتقال</translation>
     </message>
     <message>
         <source>No recent jumps</source>
@@ -8747,6 +11756,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الإدخال الثانوي</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>لا توجد عناصر لهذا التحديد</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>الاستدعاء المحدد</translation>
     </message>
@@ -8896,6 +11909,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الدالة المستدعية</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>إصلاح مرشح</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>الحالة</translation>
     </message>
@@ -9018,6 +12035,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>تغطية غير مكتملة للشيفرة الأصلية</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>غير حاسم</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>الإدخالات</translation>
     </message>
@@ -9032,6 +12053,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>دالة داخلية مستدعاة؛ راجع جسمها</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>قيد التحقيق</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -9104,6 +12129,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>الاقتران</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>تصحيح جزئي</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>التصحيح غائب</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>التصحيح موجود</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>الأساسي</translation>
     </message>
@@ -9174,8 +12211,16 @@ Heuristic explanations, not validated behavior.
         <translation>الوسائط المستعادة غير متاحة</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>تغيير ذو صلة</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>بذرة متكررة</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>تصحيح متراجع عنه</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9276,6 +12321,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>غير مقترن</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>تغيير غير ذي صلة</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9604,8 +12653,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>المؤلف</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>إصلاح مرشح</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>المؤلف (بحسب إفادته): %1
+التقييم: %2
+الزوج: %3 ↔ %4
+ربط الزوج: %5 · تقييم %6
+المرجع: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9616,28 +12673,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>مرشح الحالات</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>الحالة: %1
-المؤلف (بحسب إفادته): %2
-التقييم: %3
-الزوج: %4 ↔ %5
-ربط الزوج: %6 · تقييم %7
-المرجع: %8
-
-%9
-
-الحدث: %10
-يحل محل: %11</translation>
+        <source>Case: %1</source>
+        <translation>الحالة: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9648,16 +12685,14 @@ Supersedes: %11</source>
         <translation>تم الاحتفاظ بمسودة %1 ↔ %2 على إدخالاتها الأصلية. اختر مسودة جديدة لاستخدام الزوج المحدد.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>الحدث: %1
+يحل محل: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>معرّف الحالة الدقيق (فارغ: كل الحالات)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>غير حاسم</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>قيد التحقيق</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9680,16 +12715,12 @@ Supersedes: %11</source>
         <translation>مسودة جديدة للزوج المحدد</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>تصحيح جزئي</translation>
+        <source>No assessments yet</source>
+        <translation>لا توجد تقييمات بعد</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>التصحيح غائب</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>التصحيح موجود</translation>
+        <source>No matching assessments</source>
+        <translation>لا توجد تقييمات مطابقة</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9704,14 +12735,6 @@ Supersedes: %11</source>
         <translation>تحديث السجل</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>تغيير ذو صلة</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>تصحيح متراجع عنه</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>حفظ المقارنة…</translation>
     </message>
@@ -9722,10 +12745,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>السجل المحدد</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>تغيير غير ذي صلة</translation>
     </message>
     <message>
         <source>accepted</source>
@@ -10297,6 +13316,222 @@ SHA-256 الثانوي: %3
     <message>
         <source>unsupported</source>
         <translation>غير مدعوم</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>هذه المجموعة الفرعية من التعليمات المحمولة مدعومة. تُرفض العمليات ذات الآثار المستبعدة.</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>يتطلّب التحليل ضبط الواجهة الخلفية على none.</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80؛ الحشو حسب ABI</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>لم يُتحقق من النموذج الصوري الكامل لـ x87.</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>يلزم محرّك خلفي للتنفيذ الفعلي.</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>غير معلوم احتياطًا</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>لا تتوفّر على المنصّة المستهدفة بيئة تشغيل x87 جرى التحقّق منها.</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>لا يعني توليد الشيفرة أنّ الحالة الكاملة أو سلوك الاستثناءات خضع للتحقّق.</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>تُقبل النتائج الدقيقة فقط افتراضيًا. لا يثبت تقريب المرجع الأصلي الدقة أو التكافؤ المتحقّق منه.</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>تحديد TranslationRuntimeProfileV1::PortableX87 صراحةً في C++؛ ملف ELF أصلي لنظام Linux AArch64؛ حالة x64 خاصة مع امتداد neverd.x87.portable-v1 مُصادَق عليه؛ بيئة تشغيل مطابقة للإصدار؛ التحقّق من ربط الكائن والسجل وبيانات الاعتماد؛ نطاق ذاكرة دقيق. يحافظ النقل الخام على الترميزات. يُستخدم RejectExecutableWrites أو InvalidateOnExecutableWrite، ويتطلّب الأول عدم وجود تعيينات تنفيذية قابلة للكتابة. يقتصر النطاق على معاملات منتهية واستثناءات محجوبة، ويستبعد صيغ x87 التي تستخدم أعلام الأعداد الصحيحة وواجهة ABI لاستدعاء الفاصلة العائمة وعمليات بيانات MMX وعمليات البيئة العامة. تبقى تأثيرات FNOP/EMMS/FEMMS على الحالة. تظلّ واجهات كائنات الترجمة القديمة في C/Python/CLI مقتصرة على القيم المفردة.</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>تحديد preparePortableX87Function/emitPortableX87 صراحةً في C++؛ نظام Linux بترتيب البايت الأقل أهمية أولًا على x64/AArch64، وLLVM/Clang 23؛ واجهة ABI المستعادة الخاصة بأعداد x64 الصحيحة مع وسائط رقمية للضيف وسياق ومؤشّر صريحين لنتيجة المصدر وحالة إرجاع uint32؛ إصدار مطابق من neverd_x87_runtime؛ حالة مُصادَق عليها ونطاق ذاكرة دقيق. يقتصر النطاق على معاملات منتهية واستثناءات محجوبة. يحافظ النقل الخام على الترميزات. لا يشمل صيغ x87 ذات أعلام الأعداد الصحيحة أو ABI الفاصلة العائمة والاستدعاء، ولا عمليات ذاكرة الضيف العادية أو بيانات MMX أو التسليم العام للبيئة. تبقى تأثيرات FNOP/EMMS/FEMMS على الحالة. عند الإخفاق يُحفظ الجزء الأول المكتمل ولا تُنشر نتيجة المصدر.</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>حالة إدخال صريحة مع التحقّق من الترميز والذاكرة وعقد مخطّط تدفّق التحكّم والاستدعاء.</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>تحديد setX87PortableMode(true) صراحةً؛ حالة x64 خاصة؛ قيم CW/SW وبيانات القراءة معروفة؛ ذاكرة عادية مُصادَق عليها؛ لا استثناء انتظار معلّق ولا خطأ مكدّس. تتطلّب تعليمات البيانات حجب جميع الاستثناءات، ولا تقبل FLDCW إلا مدخلات حُجبت فيها جميع الاستثناءات. تتطلّب الحسابات والمقارنات وتخزين الأعداد الصحيحة معاملات منتهية بصيغة قياسية. تحتفظ عمليات النقل الخام بين m80 والسجلات بالترميزات. تحتفظ FNOP برموز الشروط غير المحدّدة، وتحفظ EMMS معلومات منشأ البيانات وتُلغي FEMMS صلاحيتها. لا تثبت قيم C0/C2/C3/FOP وFDP الخاصة بالسجلات غير المحدّدة التطابق مع المعالج.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>اختيرت واجهة توليد الشيفرة المحمولة صراحةً. لا يتغيّر التوليد المعتاد.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>اختيرت ترجمة x87 المحمولة بالإصدار 1 صراحةً. تُرفض العمليات ذات الآثار المستبعدة.</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>تقريب صريح</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>لم يُتحقق من بيئة تشغيل x87 للشيفرة المولّدة.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>التعليمة خارج نطاق ملف التعريف المحمول.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>التعليمة خارج نطاق ملف تعريف بيئة التشغيل المحمولة.</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>رفض المكدّس ذو الأنواع المحدّدة هذه التعليمة.</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>استعلام غير صالح.</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>بُعد الاستعلام غير صالح.</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>تُربط forms.coverage_class مع coverage. تسجّل source_paths عقود ABI الفعلية. تغطية مسارات الحالة الصريحة مستقلة عن ABI. الأبعاد والترميزات غير المدرجة غير مدعومة.</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>يتطلّب السياق الأصلي مضيف x86-64.</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>لا تُعدّ النتيجة الأصلية دليلًا على قابلية النقل أو برهانًا صوريًا.</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>لا يوجد</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>يتطلّب السياق الخاص مصدرًا بمعمارية x86-64.</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>لم يُتحقق من ملف التعريف المحمول على مضيفات 32 بت.</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>يتطلّب توليد شيفرة محمولة حالة x64 خاصة.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>تتطلّب الترجمة المحمولة نظام Linux على AArch64.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>تتطلّب الترجمة المحمولة حالة x64 خاصة.</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>مكدّس خاص؛ يجب تصدير الحالة الخارجية وتحديثها. لا يثبت تجاوز الإعداد صلاحية واجهة ABI لإرجاع نتائج x87.</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>تتطلّب العملية المعتمدة على المعالج محرّكًا مرجعيًا أصليًا.</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>إمكانية تمثيل التعليمة لا تعني أن تنفيذها قد خضع للتحقّق.</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>دعم دقيق</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>يشير test_sources إلى مصادر اختبارات الانحدار فقط، ولا يعني نجاح الاختبارات أو تأهيل المعالج ولا يُعدّ مستند إثبات قابلًا لإعادة الاستخدام.</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>تتطلّب الترجمة تحديد بيئة التشغيل المحمولة صراحةً.</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>مكدّس محدّد الأنواع؛ يجب إثبات المعلمات ونتائج ST0 والتأثيرات على المكدّس بشكل مستقل. لا تثبت ABI صحة البيانات المنقولة.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>لم يُتحقق من سلوك التعليمة بالكامل في التنفيذ الفعلي المحدّد الأنواع.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>يستخدم التنفيذ الفعلي المحدّد الأنواع إسقاط القيم.</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>الترميز غير مدعوم أو به خطأ في التنسيق.</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>تجميع GNU باستخدام GCC/Clang على x86 مع x87 على الهدف، وواجهة ABI الفعلية للمصدر والهدف وتخطيط long double. تتطلّب FBLD أرقامًا عشرية من 0 إلى 9. تحتاج فحوص BCD المحدّدة الأنواع إلى CW صالح وحجب جميع الاستثناءات، والمدخلات الخارجة عن النطاق تسبّب توقفًا استثنائيًا قبل التحويل. تتطلّب أزواج FPTAN/FSINCOS/FXTRACT المحدّدة الأنواع وسوم مصدر ووجهة مثبتة ومدخلًا قياسيًا منتهيًا وCW صالحًا مع حجب جميع الاستثناءات. تتطلّب FPTAN/FSINCOS أن يكون abs(input) &lt; 2^63. وتسبّب المدخلات الأخرى للأزواج توقفًا استثنائيًا قبل التنفيذ. تتطلّب دوال HighC المساعدة لأخذ عيّنات الحالة تهيئة TLS. وتحتاج عمليات قيم C المحدّدة الأنواع إلى long double بجزء دالّ من 64 بت. يجب استيفاء الشروط المسبقة لمخطّط تدفّق التحكّم والوسوم والتحكّم والاستدعاء.</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>GCC/Clang على x86-64؛ FXSAVE/FXRSTOR؛ SSE3 للتعليمة FISTTP؛ قيم CW/SW والوسوم والبيانات المطلوبة معروفة؛ قيم PC/RC صالحة؛ لا استثناءات معلّقة غير محجوبة عند حدود الانتظار؛ ذاكرة عادية مُصادَق عليها. تتطلّب FBLD أرقامًا عشرية من 0 إلى 9 (الأرقام غير المحدّدة لا تُقبل مدخلات للمرجع الأصلي). تتطلّب العمليات المعتمدة على المعالج اختيار الوضع المرجعي الأصلي غير الصارم صراحةً.</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>التحقّق من التنقيح</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>تنفيذ فعلي</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>تحليل التمثيل الوسيط</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>رفع التعليمات</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>مرجع أصلي</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>x86 أصلي</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>سياق خاص</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>محمول</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>تنفيذ رمزي</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>ترجمة ثنائية</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>مكدّس محدّد الأنواع</translation>
     </message>
 </context>
 <context>

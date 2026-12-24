@@ -80,6 +80,11 @@ literal.
   code: the desktop decides. Judge a layout at the desktop's size, not at a
   headless platform's smaller default ("Judging a look", "Auditing every
   window").
+- Compare regional punctuation and Han glyphs, not just the resolved family.
+  Try SC on a TC desktop and the reverse, including a code field. Let the
+  chosen regional face supply its own shapes without changing the process
+  locale. In appearance tests check resolved pixels as well as points;
+  `QTEST_MAIN` forces 96 DPI for fonts even on a different logical screen.
 - Quiet secondary text with color, not with a smaller size: `SecondaryText`,
   and a view's status line from `makeStatusLine()` ("Workbench chrome").
 
@@ -619,8 +624,26 @@ foreground. Disabled items, checkmarks and other menus retain their roles.
 
 In the Harness workspace settings rail, keep each section's row icon color
 through hover, press and selection in all four themes. Change the plate and
-label instead. Check the rendered icon, not only the color assigned to its
-button. Primary and disabled controls still own their foreground.
+label instead. In graphite, use three neutral steps for reading paper,
+navigation and selection, in that order. Use a brighter selected title and
+a modest weight change without resizing the row. Reserve saturated color for
+semantic marks. Keep the contrast themes' paired foregrounds. Check the
+rendered icon, not only the color assigned to its button. Primary and
+disabled controls still own their foreground.
+
+Use `Theme.navigationLine` between Harness panes. It is opaque, mixed
+against the reading surface so the same split does not brighten above
+a different window background. Keep the one-pixel line separate from the
+11 px resize target and its short hover grip. Within one surface use
+`Theme.sectionLine` for group and footer rules. Leave toolbar marks, table
+rows and focus cues distinct. Check both scales (1× and 2×) in light and
+dark, and preserve the theme separator in both high-contrast modes.
+
+Align the selected settings row with the search field on both sides. For
+these single-line rows, reserve a scrollbar gutter only on overflow; keep
+a stable gutter for wrapping text. Resize through the compact breakpoint
+in both directions. Check the German title and archive label at minimum
+width and the trailing gutter in Arabic.
 See [Fluent's icon families](https://fluent2.microsoft.design/iconography)
 and [VS Code's icon roles](https://code.visualstudio.com/api/references/theme-color).
 
@@ -657,10 +680,13 @@ its caption first. Use the same soft gold open folder (`open`,
 for the question mark and Missing text, not the whole row. Keep amber for
 project badges. High contrast selection keeps its reversed foreground.
 Keep the accessible name and tooltip. Reserve the slot when the file exists.
-Restore the caption on widening. Keep Clear history in the context menu,
-separate from Delete for one entry. Test both Escape and confirmation with
-one missing and one present file. Never remove either file. With no
-history, center the clock and both wrapped labels as a group, measuring the
+Restore the caption on widening. Right-click a file for its actions and
+Clear history. The heading, empty space and Previous offer only Clear
+history, never an action on a selection elsewhere. Test the actual event
+on each surface with a missing file selected and a present file in the
+list. Escape keeps the selection. Confirmation forgets paths and times,
+not files or recent jumps. With no entries, offer no menu. Center the
+clock and both wrapped labels as a group, measuring the
 actual translation. Compare a short Chinese hint to a long German one.
 
 For combo boxes, use `ComboBoxSelection` in both the view palette and the
@@ -679,6 +705,10 @@ looked unfinished to the user once pointed out.
   Qt's own text margin insets the text. A rule that makes every state drawable
   (a border or background on `::item`) also stops the base style painting
   `Qt::BackgroundRole`, which the thunk and library rows use.
+- Where row and column headings meet, continue the header fill and its
+  trailing and bottom rules through the select-all button. In narrow lists
+  keep the low digits of plain addresses and hex lengths. For a segmented
+  address keep the segment as well. Copy still gets the whole value.
 - Draw nothing where two scroll bars meet. Fusion's corner panel left an
   L-shaped outline beside every list with both bars;
   `QAbstractScrollArea::corner` is transparent, so the view shows through as
@@ -1404,6 +1434,10 @@ the pseudocode window's bar keeps the spacing the user settled on 12-01.
   than shortening the command. Test a search by key alone and a narrow
   RTL column. In Shortcuts, clear a filter that left a match near the
   end: retain its identity and bring it back into view if necessary.
+  Measure shortcuts and scopes before filtering. Reserve the scrollbar's
+  space so a single result does not move the key column. Drag each divider,
+  then clear the filter. In Qt Widgets a stretched column disables its grip;
+  use `TableTextWidths` for action names until the first manual resize.
 - Bound the File menu by eliding **display** paths on the left, escaping
   mnemonics after elision and keeping the full path available on hover.
   The original path belongs in action data, never reconstructed from text.
@@ -1650,6 +1684,13 @@ replacement and deletion with Cancel as the default.
 
 ### Filtered lists and previews
 
+- In a report with a filter and a detail pane, let Up, Down and page keys
+  browse without leaving the filter. Show matches out of the total while
+  narrowing. Clear stale details on no matches; restore a real selection
+  when rows return. Losing the provider is not an empty search. Size
+  leading columns on first load, then respect a width the reader dragged
+  through filtering, reloads and palette changes. Check a long final field
+  in a narrow pane and one complete selection outline in high contrast.
 - Use `makeFilterEdit` for a dedicated list filter. It shares the command
   center's 12 px lens and 6 px gap. The lens is painted, not a leading
   action: no click interception, tab stop or new shortcut. Mirror the text
@@ -1662,7 +1703,10 @@ replacement and deletion with Cancel as the default.
   manufacture a default action. In Shortcuts, the command palette and Plugin
   manager, paint a single themed glyph above the empty message only when
   there is room. Shrink to one line: the glyph must disappear before the
-  text moves or clips. Clear the filter and verify the rows return.
+  text moves or clips. In a table or tree, drag the splitter all the
+  way with the horizontal scroll bar visible. Reserve a line between
+  the header and scroll bar even before a filter returns no results;
+  check taller fallback fonts. Clear the filter and verify the rows return.
   Give search fields a clear button, including
   comparison, version history and model search. Do not apply it to every
   form field. Clearing the model search must not start a scan.
@@ -1716,7 +1760,10 @@ replacement and deletion with Cancel as the default.
   Do not repeat it below a history list. Keep the full key help on the field
   (tooltip and accessible description) and in the footer when history is
   empty. On selection show the recent position / total, not the instructions.
-  Clear it when stepping back. A typed filter still shows the search total,
+  Clear it when stepping back. Offer **Clear jump history** on a recent
+  row or the list's blank space, never on name matches. Escape leaves the
+  list intact. Clearing also retires the preview and returns focus to the field.
+  A typed filter still shows the search total,
   not the number of rows fetched. Keep the address and count together above
   the button pair when they cannot all share a row.
   A preview reduced to its gutter is not usable. When two list widths
@@ -1826,6 +1873,8 @@ replacement and deletion with Cancel as the default.
   including when the user has moved focus away from the initial default.
   Let the dialog decide which answer is primary. A non-default Yes, No
   or Close gets the same quiet face as Cancel in ordinary palettes.
+  Compare the painted top, bottom and corners with the primary answer at
+  1× and 2×. A transparent pen still insets the fill; use zero width.
 
 ### Resizable forms and translated actions
 
@@ -1867,6 +1916,11 @@ replacement and deletion with Cancel as the default.
   Keep Qt's question, information, warning and error roles and the theme's
   own icons. Center the glyph on the first line, not the paragraph, even
   with large fonts. Do not resize artwork or add a glyph to plain text.
+- In Quick Start, compare the window controls on the main window and the
+  Clear history question. On macOS a window-modal question can become a
+  `Qt::Sheet`. Like a dialog it gets only Close unless it requests more.
+  Give the secondary answer the standard Yes role with the action's name.
+  Return and Escape both cancel when the question opens.
 - Leave a replace or delete question open while switching themes. Compare
   with a fresh dialog in the destination theme: check the entire sentence
   below the title bar, the bottom buttons inside the frame and the default
@@ -1914,6 +1968,9 @@ version and the current one with a version that accents only the things
 a reader needs to find. Check what stands out first in each. Avoid both
 a different hue for each position and a gray row of unrelated commands.
 
+- In the same strip, distinguish going to one function or name from
+  opening its list. Keep the cube or tag recognizable and give only
+  the jump an arrow. Compare both alpha masks at 16 px.
 - Give destinations a stable identity. Blue carries navigation, sea green
   carries Git and collections, and wheat identifies folders. Use the
   quieter row ink for repeated objects. Keep file type marks distinct.
@@ -2266,8 +2323,22 @@ in every language and compared every text of the main window across them.
   `KDDockWidgets::Core::TitleBar`. Qt's own dialogs and key names use the
   `qtbase_<language>.qm` Qt ships. `LanguageSwitchTests` checks a few
   strings of each such source.
-- Known limit: messages the analysis engine sends, such as why an operand has
-  no structure offset, are English in every language.
+- The worker and the screen serve different readers. Translate a known
+  refusal at its display site, including disabled menu rows, preview text
+  and the output window. An English error arriving as data is invisible
+  to `lupdate` without an explicit key. Match the complete message for
+  the operation, bind addresses, counts and paths as values and leave
+  unfamiliar diagnostics and compiler output alone. Never drive an action
+  from the translation. Switch languages with a refusal visible: the
+  explanation should change without another request or enabling Apply.
+  Check both the worker's output line and the child window's own failure
+  callback. A view with its own status label can bypass Output. Keep the
+  raw reply available to clients, and test a known message, a longer
+  message that starts the same way and an unknown path in the same locale.
+- Show support levels and report explanations in the interface language.
+  Keep the original value available on hover and searchable alongside the
+  translation. Leave profile names, instruction IDs and test paths literal.
+  Changing language must not alter the report or its selected dimensions.
 
 ## Plugin views and the Agent
 
@@ -2284,10 +2355,9 @@ the workbench.
   gone. That gap crashed the workbench when a file opened while its window
   was still taking its size.
 - The workbench's **Ask Harness** launcher has one surface. In the
-  everyday themes use a restrained, opaque tint from the menu and link
-  roles. Do not trace a floating-window border around the button or put a
-  second blue disc behind the glyph. Use the same 16-unit Microsoft
-  `comment` as the standalone chat, 8 pixels before the label. Keep a
+  everyday themes mix the neutral menu and text roles. Reserve navigation
+  ink for the same 16-unit Microsoft `comment` as the standalone chat.
+  Leave 7 pixels before the label. No blue plate or nested disc. Keep a
   44-pixel or taller target even when the face is slimmer. The docked form
   keeps just the glyph; a progress arc and unread dot must still fit.
 - Hover and press change the fill, not the geometry. The open button is a
@@ -2297,6 +2367,46 @@ the workbench.
   `ToolButtonChecked` face. Check normal, hover, open, Tab, dock, reset,
   hide and shortcut access. Inspect the actual mixed Chinese/Latin label
   at desktop and Retina scale.
+- Give the compact chat a real window escape, not just a draggable
+  overlay clamped to the workbench. Test a full-size card, pull past
+  the host edge, move across the desktop, close/reopen, lend the view to
+  focus mode, return and reset. Keep the same draft, process and stream.
+  Leave the title grabbable between its grip and four quiet commands.
+- Preserve the chat's opaque reading surface when it becomes a tool
+  window. Don't turn on `WA_TranslucentBackground` as a mounted card
+  changes roles: its styled fill can vanish and stay missing on return.
+  Grab the card itself and check alpha and the theme's `Base` at the
+  title, empty body edges and footer, not just the solid input. Check a
+  saved detached launch, resizing, focus mode and docking in each theme.
+- New chat is a new conversation, not an empty transcript. Keep unsent
+  text with its chat. Editing and searching need local Escape behavior;
+  distinguish Save from Send by shape and wording. Test both actions
+  against a mock provider and check that edits never call it.
+- Distinguish reading saved evidence from opening a live window. Show
+  cross-reference rows as selectable text with the address, kind and
+  location in a narrow rail. Keep raw data accessible. A local X must
+  not steal the x in 0x or an editor shortcut. Verify the workbench
+  destination against the saved record, never an unsent address field.
+- In the workbench composer, the selection is not permission to send or
+  transfer. Keep transfer distinct from the up arrow. Use the standalone
+  model settings dialog; no second connection form. Show only the model
+  name and choices the runtime advertises. Label unknown effort as a
+  command, not an assertion that Auto is selected. Test the actual next
+  request against a local fixture and verify the workspace file did not
+  change. A context ring needs actual usage and a readable text equivalent.
+- For scoped prompts, use the editor heading as the picker. Leave a sole
+  name as text. When there are choices, use a quiet chevron and a searchable
+  menu. In Conversation, put the project before the title and use the
+  switcher's numbering for duplicate titles. Preview both the inheritance
+  chain and the selected destination, not a copy of the parent's text in
+  the child. Append by default; make replacement explicit and reset only
+  the selected layer. Test cancel and undo, including the switch.
+- A prompt target is not a chat visit. Right-click an inactive project
+  or its original conversation (empty ID) and enter the same editor
+  directly. Neither opening the menu nor saving may switch chats or
+  disturb the composer. Change two targets, switch back, and check
+  that Save includes both while Cancel discards both. Archive one
+  before saving: the other edit must not be partially applied.
 - Let a floating entry button take focus by Tab only (`Qt::TabFocus`). A
   click that moved focus onto it made the panel record the button as the
   view to return to, so Escape left the keyboard on the button instead of
@@ -2429,6 +2539,11 @@ the workbench.
   press and keyboard ring together. Keep 24 px faces for regular icon tools
   such as Project files. Don't shrink list rows, chips, Send or Jump to latest.
   Check dragging bare title space, edge resizing, both contrast themes and RTL.
+- Fit the compact side panel beside the conversation before floating it.
+  Count the divider and the projects pane only while visible. Never use
+  the current drag widths to decide whether to dock: docking constrains
+  those widths. At 980 px check both Send buttons, then hide and restore
+  projects at 900 px and widen the window to check saved widths.
 - Keep the projects switch in the same leading corner when its pane folds.
   Hide the divider with the list. Preserve the resized width, disclosure
   state, draft and the opposite pane. Check pointer and keyboard toggling
@@ -2853,8 +2968,13 @@ the workbench.
   can reset delegate x after positioning the first row. For rows measured
   minus the scrollbar, use the shared row offset. Check several mapped
   rectangles, not just the first delegate or a raw x binding.
-  In the cost sheet compare the date and rate columns at equal widths,
-  and keep unknown amounts distinct from zero.
+  In the cost sheet keep captions above equally sized date and rate fields.
+  Reflow four fields to two or one before shortening a date. Keep blank
+  prices distinct from zero, and the last refreshed total distinct from
+  unsaved edits. Use one scrolling surface for fields and receipts, with
+  validation and actions still visible. At a short height, Tab back to the
+  first field and press End from a footer action. Check the bottom of the
+  last wrapped receipt, not just whether its delegate exists.
 - In **Quote in a new chat**, pair the title with the same quote glyph
   and ink as the entry point. Use the measured width of the longer
   speaker label. Keep one line per choice and a quiet selected face.
@@ -2912,6 +3032,22 @@ the workbench.
   the focused field with its mapped window pixel after scrolling
   (`NeverDHarness.ScaledForm`). After Escape, check that the reusable
   form releases its window and can reopen.
+- Treat a memory source as a disclosure, not a primary button. Keep
+  its chevron, label and keyboard focus together. Reserve the longer
+  translated label in both states. If the category would break into a
+  stack of letters, give it its own line above the tools. Measure a long
+  reference and shared project name inside the rail, not just the panel.
+  Check the toggle and first line of the quote after wrapping settles,
+  then fold with Space. Only the paper may ease in. Never fade the text,
+  delay a click, animate the layout or override reduced motion.
+  In a form, let `Icon` clip glyphs at the viewport edge. A second
+  software layer can leave a working button blank. Inspect actual ink
+  inside Edit and Forget at fractional scaling and 2x, not just hit areas.
+  Check two real, untitled manual entries as well as a named fixture.
+  Show the body first, not a repeated heading that says the same as the
+  manual-entry caption. Keep conflict and supersession labels visible.
+  Open Add and Edit, type immediately, then press Escape. The conversation
+  draft and the original note must survive.
 - In the evidence rail, let the form and article share a viewport.
   Show matching workbench choices when they arrive, without choosing
   one or stealing keyboard focus. Page through the same record with an
@@ -2944,9 +3080,15 @@ the workbench.
   composer value to **Default**, using the workbench translation for each
   locale. Put a known server level in the tooltip and accessible description,
   not the label. Default means no explicit effort, not a guessed level.
-  A direct choice updates the saved profile for future requests; the
-  form stages changes until Save. Verify failed
-  writes, unrelated fields, credentials, side chat and large text.
+  In the composer, a direct choice affects this chat only. Separate model
+  from effort and distinguish Auto from Follow global. The sheet stages
+  changes until Save. Keep connection and credential edits in the global
+  form. Check the model actually sent in two chats, a side chat and a queued
+  turn after switching. Verify restarts, failed writes and large RTL text.
+- In workbench history, right-clicking an inactive chat must not activate
+  it. Confirm the named target or the full visible set including pinned
+  chats, with Cancel as the default. Verify that cancel preserves drafts,
+  clearing leaves one empty chat, and other files are unchanged.
   Use a single column of localized names. Reserve a trailing check for
   the selected value, mirrored in RTL. Separate **Default** from explicit
   levels with an inset rule. Fit the longest translation, not a second
@@ -3090,6 +3232,11 @@ the workbench.
   an empty composer. Search by translated action, group, native key glyphs
   or portable key text. Page through results without moving the transcript.
   Enter must not run an action. Escape returns to the original selection.
+  Use one mark per group, not per binding. Keep a literal slash in
+  Ctrl+/; separate native alternatives into adjacent keycaps of the same
+  height, stacking before a chord breaks. A quiet hover fill should guide
+  the eye from action to keys without grabbing focus. Check reduced motion,
+  high contrast and a large font with a group icon on the viewport edge.
 - Align native key hints on the trailing edge of menus. Give action names
   the remaining space and expose clipped text on hover. On macOS distinguish
   Command from physical Control. Test the bindings, not only the key names.
@@ -3533,6 +3680,9 @@ dense tool window; a window that holds a conversation takes these instead
   preview agrees with the rendered text. Preserve fractional desktop sizes.
   Keep ordinary Markdown at regular weight so bold, links, code and headings
   remain distinct. Try a short prompt near a line break in English and CJK.
+  If the reasoning support note won't fit beside the summary, start it
+  on a new line as a unit. Measure at the note's own size and subtract
+  any actions on that row. Return to one line when space permits.
 - Scale notes, sheet headings and the welcome title relative to the interface
   (roughly 13, 16 and 22 at a 14 px base). Keep settings actions aligned with
   the form on both wide and narrow windows, including RTL.
@@ -3594,6 +3744,13 @@ dense tool window; a window that holds a conversation takes these instead
   Check RTL, IME composition and a width too narrow for the clear glyph.
   In settings, Ctrl/⌘F and ↑/↓ should find and visit matching groups
   without starting a chat search or saving anything.
+- Keep the scope of a workspace instruction above the writing surface.
+  Put its label and **Restore defaults** inside the surface, apart from
+  the page's **Cancel** and **Save**. Hide Restore on an empty draft
+  without moving the first line. Restore edits the draft and can be
+  undone. Leave the safety note outside the scrolling text. Check that
+  visiting a search result keeps focus in search, entering it focuses the
+  editor, and larger text still leaves the note and Save reachable.
 - Preview a long or multiline question before recall, jump or rewind.
   Reserve the result rows first. Grow the preview away from the draft,
   keep the query and results still when changing rows, and scroll the
@@ -3768,6 +3925,19 @@ instead of locking the whole dialog with `setFixedSize`.
   source columns down to the last control: a six-line editor can still
   have a status line or spin box painted over it. Test their actual bounds
   after switching tabs, narrowing the splitter and enlarging the font.
+- Carry that row rhythm into comparison subwindows. Put the extra
+  width into the note or paired text, not the last short status. Check
+  both a heading drag and a resize. Use distinct tab symbols, not a
+  colored decoration on every cell. A selected record should copy as
+  one plain document. Keep the title, literal body and quieter metadata
+  separate during formatting: try %1, %2, blank lines and literal tags
+  in the body, select text and switch themes. Test both empty history and
+  a filter miss. Clear with the mouse and keyboard; keep other filters,
+  scope and any draft. A clear affordance is not a command to reset all.
+  Hover the same area that a click selects. For a whole row, cross
+  a column boundary without a flicker. Keep the selected fill and
+  high-contrast outline intact. When a new filter invalidates a detail
+  tab, return to the list and clear the old detail before results arrive.
 - In IR reference, use navigation ink on the categories. Give operations
   the code font, not a column of syntax color. Shrink the window with the
   selected entry at the bottom, then repeat after scrolling away from it.

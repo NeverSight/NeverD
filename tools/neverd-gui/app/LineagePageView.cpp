@@ -12,6 +12,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonModel.h"
+#include "DiagnosticText.h"
 #include "FlowLayout.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -54,7 +55,7 @@ protected:
     const bool Visible = Before.isValid() && Before.top() >= 0 &&
                          Before.bottom() < Event->oldSize().height();
     QTableView::resizeEvent(Event);
-    Text.fit(*this);
+    Text.fit(*horizontalHeader(), viewport()->width());
     const auto After = visualRect(currentIndex());
     if (Visible &&
         (After.top() < 0 || After.bottom() >= viewport()->height())) {
@@ -348,7 +349,7 @@ void LineagePageView::page(qint64 First) {
         }
         if (Reply["status"] != QJsonValue("ok")) {
           const auto Failure = Reply["error"].toObject();
-          auto Error = Failure["message"].toString();
+          auto Error = workerDiagnostic(Failure["message"].toString());
           if (Failure["code"] == QJsonValue("resource_limited"))
             Error += tr(" Try fewer rows or adjust Resource settings.");
           Status->setText(Rows.isEmpty()

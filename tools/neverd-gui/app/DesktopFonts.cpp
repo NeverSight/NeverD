@@ -51,7 +51,18 @@ QFont readingFont() {
   return font;
 }
 
-QFont withDesktopMetrics(QFont font) {
+QFont withDesktopMetrics(QFont font, const QString &language) {
+  // The bundled CJK faces already have regional glyphs. Shaping them
+  // again with the desktop's OpenType language can turn an SC comma into
+  // a TC comma, even when the chosen family is correct. Do not change
+  // QLocale: dates and numbers still belong to the desktop.
+  constexpr QFont::Tag localized("locl");
+  if (language == "zh-CN" || language == "zh-TW" || language == "ja" ||
+      language == "ko")
+    font.setFeature(localized, 0);
+  else
+    font.unsetFeature(localized);
+
   // Preserve fractional advances for the listing's fixed-column grid.
 #ifdef Q_OS_WIN
   font.setHintingPreference(QFont::PreferNoHinting);

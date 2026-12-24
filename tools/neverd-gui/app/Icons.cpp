@@ -100,6 +100,9 @@ public:
   QPixmap scaledPixmap(const QSize &size, QIcon::Mode mode, QIcon::State state,
                        qreal scale) override {
     const QSize device = size * scale;
+    // A closed file location combo requests a text-only (zero-size) icon.
+    if (device.isEmpty())
+      return {};
     const QString key = QStringLiteral("neverd-icon:%1:%2x%3:%4:%5")
                             .arg(name_)
                             .arg(device.width())

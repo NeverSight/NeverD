@@ -13,6 +13,7 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
 #include "Icons.h"
@@ -495,10 +496,11 @@ void ObjectInspectorView::receive(const QJsonObject &Message) {
   Active.clear();
   const auto Report = Message["payload"].toObject();
   if (Message["status"] != "ok" || Report["status"] != "ok") {
-    const auto Error = Message["status"] == "ok"
-                           ? Report["diagnostic"].toObject()
-                           : Message["error"].toObject();
-    Status->setText(Error["message"].toString(tr("Object inspection failed.")));
+    const auto fallback = tr("Object inspection failed.");
+    Status->setText(
+        Message["status"] == "ok"
+            ? Report["diagnostic"].toObject()["message"].toString(fallback)
+            : workerFailureText(Message, fallback));
     updateActions();
     return;
   }

@@ -122,7 +122,7 @@ FormScrollView {
             Layout.fillWidth: true
             Layout.topMargin: Theme.spaceSmall
             implicitHeight: 1
-            color: Theme.softLine
+            color: Theme.sectionLine
         }
         RowLayout {
             visible: setup.nested

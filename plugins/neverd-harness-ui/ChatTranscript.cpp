@@ -1,4 +1,5 @@
-//===- ChatTranscript.cpp - Floating Harness messages -----------------------===//
+//===- ChatTranscript.cpp - Floating Harness messages
+//-----------------------===//
 //
 // NeverD Decompiler
 //
@@ -8,6 +9,7 @@
 
 #include <QAbstractTextDocumentLayout>
 #include <QEvent>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -306,8 +308,8 @@ private:
 
 class ChatTranscript::Bubble final : public QFrame {
 public:
-  Bubble(bool user, const OpenLink &openLink, CodeFont code, QWidget *parent)
-      : QFrame(parent), User(user), Code(std::move(code)) {
+  Bubble(bool user, ChatTranscript &owner)
+      : QFrame(owner.widget()), User(user), Code(owner.Code) {
     setObjectName(User ? "NeverDHarnessUserMessage" : "NeverDHarnessReply");
     setAttribute(Qt::WA_StyledBackground);
     // Never taller than its text: a message that unwraps gives back the
@@ -319,10 +321,26 @@ public:
     Speaker = new QLabel(
         User ? ChatTranscript::tr("You") : ChatTranscript::tr("Harness"), this);
     Speaker->setObjectName("NeverDHarnessSpeaker");
-    layout->addWidget(Speaker);
+    Header = new QHBoxLayout;
+    Header->setSpacing(2);
+    Speaker->setMinimumWidth(0);
+    Speaker->setTextFormat(Qt::PlainText);
+    Header->addWidget(Speaker, 1);
+    const auto add = [this, &owner](Tool action) {
+      auto *button = owner.Button(action, this);
+      connect(button, &QToolButton::clicked, this, [this, &owner, action] {
+        owner.Trigger(action, EditKey, Source);
+      });
+      Header->addWidget(button);
+      return button;
+    };
+    Copy = add(Tool::Copy);
+    Edit = add(Tool::Edit);
+    Use = add(User ? Tool::Reuse : Tool::Quote);
+    layout->addLayout(Header);
     Body = new MessageText(this);
     layout->addWidget(Body);
-    connect(Body, &QTextBrowser::anchorClicked, this, openLink);
+    connect(Body, &QTextBrowser::anchorClicked, this, owner.Navigate);
   }
 
   bool User;
@@ -331,6 +349,11 @@ public:
                   const RequestExecution &request) {
     Running = entry.value("status") == "running";
     Source = entry.value("text").toString();
+    EditKey = entry.value("editKey").toString();
+    Edited = entry.value("edited").toBool();
+    Copy->setEnabled(!Source.isEmpty());
+    Edit->setVisible(!EditKey.isEmpty());
+    updateLabels();
     const auto id = entry.value("runId").toString();
     if (RunId != id) {
       delete Log;
@@ -348,9 +371,31 @@ public:
 
   const QString &runId() const { return RunId; }
 
+  void setCommandsEnabled(bool enabled) {
+    Edit->setEnabled(enabled);
+    Use->setEnabled(enabled && !Source.isEmpty());
+  }
+  QTextBrowser *body() const { return Body; }
+  QString markdown() const {
+    return QStringLiteral("## ") + Speaker->text() + "\n\n" + Source;
+  }
+  void updateLabels() {
+    auto name =
+        User ? ChatTranscript::tr("You") : ChatTranscript::tr("Harness");
+    if (Edited)
+      name += " · " + ChatTranscript::tr("Edited");
+    Speaker->setText(name);
+    const auto label = [](QToolButton *button, const QString &text) {
+      button->setToolTip(text);
+      button->setAccessibleName(text);
+    };
+    label(Copy, ChatTranscript::tr("Copy message"));
+    label(Edit, ChatTranscript::tr("Edit message"));
+    label(Use, User ? ChatTranscript::tr("Use as draft")
+                    : ChatTranscript::tr("Quote in reply"));
+  }
   void retranslate() {
-    Speaker->setText(User ? ChatTranscript::tr("You")
-                          : ChatTranscript::tr("Harness"));
+    updateLabels();
     Displayed.clear();
     refreshBody();
   }
@@ -386,7 +431,7 @@ public:
       probe.setDefaultFont(Body->document()->defaultFont());
       probe.setMarkdown(Source, MessageMarkdown);
       const int natural =
-          std::max(Speaker->sizeHint().width(), qCeil(probe.idealWidth()) + 1);
+          std::max(Header->sizeHint().width(), qCeil(probe.idealWidth()) + 1);
       bubbleWidth = std::min(natural + 2 * (BubblePadding + BubbleBorderWidth),
                              width * UserWidthPercent / 100);
     }
@@ -395,6 +440,12 @@ public:
 
 private:
   QLabel *Speaker = nullptr;
+  QHBoxLayout *Header = nullptr;
+  QToolButton *Copy = nullptr;
+  QToolButton *Edit = nullptr;
+  QToolButton *Use = nullptr;
+  QString EditKey;
+  bool Edited = false;
   MessageText *Body = nullptr;
   ExecutionLog *Log = nullptr;
   CodeFont Code;
@@ -403,9 +454,11 @@ private:
 };
 
 ChatTranscript::ChatTranscript(OpenLink openLink, RequestExecution request,
-                               CodeFont codeFont, QWidget *parent)
+                               CodeFont codeFont, MakeButton makeButton,
+                               Activate activate, QWidget *parent)
     : QScrollArea(parent), Navigate(std::move(openLink)),
-      RequestLog(std::move(request)), Code(std::move(codeFont)) {
+      RequestLog(std::move(request)), Code(std::move(codeFont)),
+      Button(std::move(makeButton)), Trigger(std::move(activate)) {
   setObjectName("NeverDHarnessTranscript");
   setAccessibleName(tr("Conversation"));
   setFrameShape(NoFrame);
@@ -447,8 +500,10 @@ void ChatTranscript::changeEvent(QEvent *event) {
   if (event->type() != QEvent::LanguageChange)
     return;
   setAccessibleName(tr("Conversation"));
-  for (auto *bubble : Bubbles)
+  for (auto *bubble : Bubbles) {
     bubble->retranslate();
+    bubble->fitWidth(messageWidth());
+  }
 }
 
 bool ChatTranscript::viewportEvent(QEvent *event) {
@@ -474,7 +529,7 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries) {
       bubble = nullptr;
     }
     if (!bubble) {
-      bubble = new Bubble(user, Navigate, Code, widget());
+      bubble = new Bubble(user, *this);
       if (index == Bubbles.size())
         Bubbles.append(bubble);
       else
@@ -483,8 +538,68 @@ void ChatTranscript::replaceTail(qsizetype first, const QJsonArray &entries) {
                              user ? Qt::AlignRight : Qt::AlignLeft);
     }
     bubble->setMessage(entry, Navigate, RequestLog);
+    bubble->setCommandsEnabled(CommandsEnabled);
     bubble->fitWidth(messageWidth());
   }
+}
+
+void ChatTranscript::setCommandsEnabled(bool enabled) {
+  if (std::exchange(CommandsEnabled, enabled) == enabled)
+    return;
+  for (auto *bubble : Bubbles)
+    bubble->setCommandsEnabled(enabled);
+}
+
+QString ChatTranscript::markdown() const {
+  QStringList messages;
+  for (const auto *bubble : Bubbles)
+    messages.append(bubble->markdown());
+  return messages.join("\n\n");
+}
+
+void ChatTranscript::scrollToTail() {
+  FollowingTail = true;
+  verticalScrollBar()->setValue(verticalScrollBar()->maximum());
+}
+
+bool ChatTranscript::findText(const QString &query, bool previous) {
+  const auto count = Bubbles.size();
+  const bool resume = Match >= 0 && Match < count && query == LastQuery;
+  int start = 0;
+  if (Match >= 0 && Match < count) {
+    auto *old = Bubbles.at(Match)->body();
+    auto cursor = old->textCursor();
+    start = previous ? cursor.selectionStart() : cursor.selectionEnd();
+    cursor.clearSelection();
+    old->setTextCursor(cursor);
+  }
+  LastQuery = query;
+  auto index = resume ? Match : previous ? count - 1 : 0;
+  Match = -1;
+  if (query.isEmpty())
+    return true;
+  // Search rendered text, not Markdown destinations or execution data.
+  // The extra visit to the first bubble wraps to the rest of that document.
+  for (qsizetype step = 0; step < count + (resume ? 1 : 0); ++step) {
+    auto *body = Bubbles.at(index)->body();
+    auto *document = body->document();
+    const int from = step == 0 && resume ? start
+                     : previous          ? document->characterCount() - 1
+                                         : 0;
+    const auto flags =
+        previous ? QTextDocument::FindBackward : QTextDocument::FindFlags{};
+    const auto cursor = document->find(query, from, flags);
+    if (!cursor.isNull()) {
+      Match = index;
+      body->setTextCursor(cursor);
+      const auto point =
+          body->viewport()->mapTo(widget(), body->cursorRect().center());
+      ensureVisible(point.x(), point.y());
+      return true;
+    }
+    index = previous ? (index + count - 1) % count : (index + 1) % count;
+  }
+  return false;
 }
 
 void ChatTranscript::updateExecution(const QString &runId, qsizetype first,

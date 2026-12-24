@@ -4,6 +4,7 @@
 #include "../PageBytes.h"
 #include "../ResourceLimits.h"
 #include "DevicePixels.h"
+#include "DiagnosticText.h"
 #include "HighlightLocks.h"
 #include "Icons.h"
 #include "InterpreterRecoveryDialog.h"
@@ -1113,7 +1114,7 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           request(*next, serial, false, true, boundedFast);
       },
       [this, offset, serial, refresh, wholeSource,
-       boundedFast](const QString &code, const QString &message) {
+       boundedFast](const QString &code, const QString &reason) {
         if (serial != serial_)
           return;
         if (boundedFast) {
@@ -1130,6 +1131,7 @@ void CodeText::request(int offset, quint64 serial, bool refresh,
           request(offset, serial, refresh, false, boundedFast);
           return;
         }
+        const auto message = workerDiagnostic(reason);
         // Fast pseudocode that cannot be had gives way to another view of
         // the function, as a page without its text does: for the program
         // where the engine has none.

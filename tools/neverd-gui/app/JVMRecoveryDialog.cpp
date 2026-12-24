@@ -11,6 +11,7 @@
 #include "JVMRecoveryDialog.h"
 
 #include "../Config.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "FilePathEdit.h"
 #include "FlowLayout.h"
@@ -492,8 +493,7 @@ void JVMRecoveryDialog::receive(const QJsonObject &M) {
     return;
   Active.clear();
   if (M["status"] != "ok") {
-    Status->setText(
-        M["error"].toObject()["message"].toString(M["status"].toString()));
+    Status->setText(workerFailureText(M, M["status"].toString()));
     updateActions();
     return;
   }

@@ -23,6 +23,7 @@ class QTableView;
 namespace neverd::gui {
 class ComparisonModel;
 class ComparisonSession;
+class RecordDetails;
 class ComparisonReviewDialog final : public QDialog {
   Q_OBJECT
 public:
@@ -38,8 +39,9 @@ private:
   QLineEdit *CaseFilter, *Case, *Author, *Reference;
   QComboBox *Assessment;
   QCheckBox *Latest;
-  QPlainTextEdit *Note, *Record;
-  QLabel *Summary, *Target;
+  QPlainTextEdit *Note;
+  RecordDetails *Record;
+  QLabel *Summary, *Target, *Empty;
   QPushButton *Append, *NewDraft, *Refresh, *Save;
   QString Revision, Head, PrimaryAddress, SecondaryAddress;
   QString DraftBinding, DraftPrimary, DraftSecondary;

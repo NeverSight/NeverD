@@ -11,6 +11,7 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "IconLabel.h"
 #include "Icons.h"
@@ -212,7 +213,7 @@ void ExportDataDialog::readNext() {
       },
       [this, serial](const QString &, const QString &message) {
         if (serial == Serial)
-          fail(message);
+          fail(workerDiagnostic(message));
       });
 }
 

@@ -14,6 +14,7 @@
 #include <functional>
 
 class QJsonArray;
+class QToolButton;
 class QUrl;
 class QVBoxLayout;
 
@@ -30,9 +31,17 @@ public:
   using OpenLink = std::function<void(const QUrl &)>;
   using RequestExecution = std::function<void(const QString &)>;
   using CodeFont = std::function<QFont()>;
+  enum class Tool { Copy, Edit, Reuse, Quote };
+  using MakeButton = std::function<QToolButton *(Tool, QWidget *)>;
+  using Activate = std::function<void(Tool, const QString &, const QString &)>;
 
   ChatTranscript(OpenLink openLink, RequestExecution requestExecution,
-                 CodeFont codeFont, QWidget *parent);
+                 CodeFont codeFont, MakeButton makeButton, Activate activate,
+                 QWidget *parent);
+  void setCommandsEnabled(bool enabled);
+  bool findText(const QString &query, bool previous = false);
+  void scrollToTail();
+  QString markdown() const;
   void replaceTail(qsizetype first, const QJsonArray &entries);
   void updateExecution(const QString &runId, qsizetype first,
                        const QJsonArray &records);
@@ -49,6 +58,11 @@ private:
   OpenLink Navigate;
   RequestExecution RequestLog;
   CodeFont Code;
+  MakeButton Button;
+  Activate Trigger;
+  bool CommandsEnabled = true;
+  qsizetype Match = -1;
+  QString LastQuery;
   QVBoxLayout *Messages = nullptr;
   QList<Bubble *> Bubbles;
   bool FollowingTail = true;

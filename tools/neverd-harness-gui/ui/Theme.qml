@@ -56,6 +56,7 @@ QtObject {
     readonly property int sidebarMinimumWidth: 200
     readonly property int sidebarMaximumWidth: 520
     readonly property int detailsMinimumWidth: 312
+    readonly property int detailsCompactWidth: 350
     readonly property int detailsMaximumWidth: 760
     readonly property int conversationMinimumWidth: 360
     readonly property int readingWidth: 736
@@ -87,7 +88,9 @@ QtObject {
     function tint(c, opacity) { return Qt.rgba(c.r, c.g, c.b, opacity) }
     readonly property color background: chrome("Window")
     readonly property color surface: background
-    readonly property color navigationSurface: background
+    // The rail is a single step above the reading page. Keep the active
+    // face well above both, without turning the whole sidebar into a card.
+    readonly property color navigationSurface: graphite ? ink(0.022) : background
     readonly property var reading: readingPalette(mode, light, highContrast)
     readonly property color content: reading.content
     readonly property color emphasis: chrome("TabActiveText")
@@ -199,15 +202,19 @@ QtObject {
     // an actual reply without switching the window being edited.
     function readingPalette(column, bright, contrast) {
         const role = name => appearance.chromeColor(name, column)
-        const paper = role("Base")
-        const foreground = role("Text")
+        const dark = !bright && !contrast
+        const paper = dark ? Qt.darker(role("Base"), 1.25) : role("Base")
+        const foreground = dark ? Qt.tint(role("Text"), tint(role("TabActiveText"), 0.28)) : role("Text")
         const body = appearance.themeColor("CodeDefault", column)
         const mix = amount => Qt.tint(paper, tint(role("TabActiveText"), amount))
         const token = name => Qt.tint(appearance.themeColor(name, column),
                                       tint(foreground, contrast ? 0.34 : bright ? 0.17 : 0.13))
         return {
-            content: paper, text: foreground, prose: body,
-            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.76 : 0.67),
+            content: paper, text: foreground,
+            // Long answers are brighter than controls. Keep code and
+            // inline tokens tied to their syntax palette.
+            prose: dark ? Qt.tint(body, tint(role("TabActiveText"), 0.48)) : body,
+            secondary: contrast ? role("SecondaryText") : mix(bright ? 0.76 : 0.64),
             code: contrast ? role("Window") : role("AlternateBase"),
             syntax: {
                 inlineCode: contrast ? token("CodeConstant") : Qt.tint(token("CodeConstant"), tint(body, bright ? 0.45 : 0.36)),
@@ -224,6 +231,11 @@ QtObject {
     readonly property color lineNumber: highContrast ? secondary
                                        : Qt.tint(content, tint(text, light ? 0.74 : 0.66))
     readonly property color softLine: highContrast ? border : tint(text, light ? 0.13 : 0.085)
+    // Composite long rail dividers against the reading page, not the
+    // different window or sheet backgrounds behind each split.
+    readonly property color navigationLine: highContrast ? border : ink(light ? 0.10 : 0.063)
+    // An internal rule follows the surface it divides, even on a raised sheet.
+    readonly property color sectionLine: highContrast ? border : tint(text, 0.055)
     readonly property color inputLine: highContrast ? chrome("InputBorder") : tint(emphasis, light ? 0.20 : 0.14)
     readonly property color quietFocus: highContrast ? focusBorder : tint(emphasis, light ? 0.56 : 0.43)
     readonly property color buttonFocus: highContrast ? focusBorder : Qt.tint(content, quietFocus)
@@ -235,8 +247,9 @@ QtObject {
     // Project rows and moving keyboard selections share a neutral face.
     // In a picker the title and return glyph identify the current row.
     readonly property color rowSelected: highContrast ? chrome("ToolButtonChecked")
-                                         : Qt.tint(chrome("Base"), tint(chrome("Text"), light ? 0.126 : 0.124))
-    readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : text
+                                         : graphite ? ink(0.112) : Qt.tint(content, tint(text, 0.126))
+    readonly property color rowSelectedText: highContrast ? chrome("ToolButtonCheckedText") : emphasis
+    readonly property color navigationText: highContrast ? text : Qt.tint(text, tint(navigationSurface, light ? 0.08 : 0.044))
     readonly property color pickerTitle: highContrast ? rowSelectedText : emphasis
     // Lift an open list off the rail with opaque paper, not a bright frame.
     // Hover, keyboard selection and the saved choice are separate states.

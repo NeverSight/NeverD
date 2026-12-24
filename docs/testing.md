@@ -7477,6 +7477,16 @@ ctest --test-dir build -R '^(NeverDWorkerGraph|NeverDWorkerTransport|NeverDWorke
 
 The GUI fixture uses the actual worker and isolated settings. It exercises
 pair selection, paged evidence, undo/redo, cancellation and resizable views.
+In `NeverDGuiComparison`, `reviewWindowsKeepReturnToTheirListsAndFields`
+checks the review tabs, row presentation and where extra width goes.
+`analystHistoryKeepsDraftBindingAndSurvivesMappingChanges` checks a literal
+note with percent placeholders, the translated assessment, an empty search
+and clearing it while a draft and the latest-only filter are active. Also
+try the field's clear button and a live theme change with note text selected.
+The history test samples hover and selection across columns, including
+the high-contrast outline. `callImpactPathsKeepWitnessesAndUnknownScope`
+checks that a filter change clears the old detail before the next page.
+
 For visual review, run `neverd-gui-comparison-tests` with
 `QT_QPA_PLATFORM=offscreen`, `NEVERD_DIFF_SCREENSHOTS` naming a disposable output
 directory and `QT_SCALE_FACTOR=1` or `1.5`; inspect the resulting light/dark
@@ -7632,7 +7642,9 @@ including file, font, color, message, input and Quick Start windows with the
 retired native-caption preference enabled. It injects a conflicting desktop
 icon theme, palette and font, then checks the clear button, every palette role,
 menu ownership, button ordering and bundled glyph coverage across interface
-languages. `NEVERD_APPEARANCE_CAPTURES` saves actual dialog captures. Run it
+languages. `emptyTableKeepsALineBetweenHeaderAndScrollBar` checks that a
+short table leaves space for the empty result even with a horizontal
+scroll bar. `NEVERD_APPEARANCE_CAPTURES` saves actual dialog captures. Run it
 with a native window manager at 100% and 150% scaling as well as offscreen.
 Glyph failures include the language and text offset. The UI font also carries
 the bundled fallback families for CoreText shaping; unchanged script lists
@@ -7643,6 +7655,11 @@ Try a small offscreen desktop at 175% and 200% as well as a large one:
 the native frame margins must be zero even when Quick Start cannot move
 to the center. `quickStartTextContrast` checks the version and shortcut
 letters on their actual backgrounds in all four themes.
+`quickStartClearsOnlyHistoryAfterConfirmation` sends context menu events to
+a file, blank list space, the heading and Previous. Check that only a file
+offers file actions. The confirmation offers only Close in its title bar.
+Return and Escape retain the missing entry. Clearing the list leaves the file
+on disk and no menu on the empty list.
 The shared frame tests separately exercise native edge gestures.
 `exportKeepsItsFieldsAndActionsAtMinimumSize` checks a wrapped form and
 a long action at the minimum size in both reading directions. For
@@ -7855,7 +7872,8 @@ window; report that missing native coverage separately from offscreen checks.
 Ctrl+E/P/L/S keys, filtering, Enter, cancellation and navigation history with
 the fixture worker. `shortcutsCanBeFoundByKeyAndScope` checks the shortcut
 browser's scoped Ctrl+E commands, both comment keys and unassigned actions
-using native and portable key spellings.
+using native and portable key spellings. It also filters until the scrollbar
+disappears, drags both dividers and clears the filter without resetting them.
 `shortcutsKeepTheCountAndCloseTogether` checks the filter width, the
 priority note above the actions in a narrow window, and the count beside
 Close even with no matches, in both layout directions.
@@ -7884,6 +7902,10 @@ and floating.
 reference selection. These cases also run in the native Windows/macOS checks;
 `NEVERD_SHORTCUT_CAPTURES` captures the source selection and list in both themes.
 
+`stringsDetachWithSafeDesktopGeometry` restores desktop and project layouts
+into a differently sized main window. It checks both intact and oversized
+floating bounds before double-clicking the Strings tab, painting, docking
+back and double-clicking a row to navigate.
 `floatingDocksReturnToWorkbench` checks returning through the client title bar,
 its dock button and the tab context menu in both themes. Direct dock actions
 work with the floating lock enabled; title-bar docking first unlocks it.
@@ -8855,6 +8877,9 @@ the stacked and side-by-side preview, address and action rows in both
 layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
+`AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
+recent jump and on empty space, checks Escape, then clears the history
+and checks the preview, focus, and saved settings after reopening.
 `WorkbenchTests::graphEdgesSelectAndShowTheirOtherEnd` clicks an edge of
 function_6's graph and checks that it is selected, that a hover beside its
 arrow names the branching block and one near its start names the block it
@@ -11984,8 +12009,14 @@ sessions, unchanged bytes/project revisions, malformed requests, and refusal
 by the legacy mock engine that lacks the optional symbol.
 `NeverDGuiX87Capabilities` checks factorized joins, separate numerical/state
 claims, unlisted cells, invalid schemas, cancelled/retired replies, filtering,
-keyboard navigation and the real worker through `QueryService`. No fixture
-executes an imported program. Build these targets with the normal
+keyboard navigation and the real worker through `QueryService`. It also
+checks that a language change preserves the original report, supports
+filtering by both a translated level and its original code, and does not
+request a new report. `NeverDGuiLanguages` checks the fixed worker messages
+in each language, the failure label in the type editor and an open patch
+preview across a language change. Paths, longer messages with a known prefix
+and unrecognized errors must survive intact. No fixture executes an imported
+program. Build these targets with the normal
 `scripts/build.py` wrapper; a standalone GUI build may use
 `NEVERD_ENGINE_LIBRARY` to select the matching shared engine.
 

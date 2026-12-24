@@ -3475,6 +3475,15 @@ joins include every reaching definition, partial writes invalidate overlapping
 register facts, and calls or opaque effects discard facts. The CFG owner checks
 every target and repeats the proof after target exploration. Proof loss
 withdraws the entire dispatch and prevents ordinary tail-call conversion.
+
+Finite scalar covers are sorted, unique and masked to the stored width.
+An operation can read a complete slot in place until it writes its result.
+A narrower slice is normalized separately. Even identical input slots supply
+independent alternatives to the scalar evaluator. Joins union only matching
+slices, discarding an oversized union rather than truncating it. Bounded
+callers pay for the same operand pairs and incoming values even on a stable
+backedge.
+
 This path reads no guest memory and runs no emulator. Overlapping instruction
 streams retain their separate instruction-end fallthroughs. Exact block entries
 take precedence over byte containment when querying overlapping streams.
@@ -16838,7 +16847,19 @@ blockaddress(...)` for an address inside a function's code). So is one whose
 source requirements, checked before any rendering, fail (`c-emission-failed;
 immediate original memory requires a runtime GPR value or a complete
 occurrence-bound image span`): no rendering reads it, and its callers call it
-as a function outside the unit. So is one whose IR fails verification, as
+as a function outside the unit. So is one whose calls disagree with the
+unit's other definitions about a callee they share. A HighC unit declares
+each callee once, from every definition's calls, and callers can read the two
+registers a callee returns in as one integer of both or as a record of
+narrower fields, as the callers of a Rust function that returns a pair do.
+The definitions that read it another way than most are left out
+(`c-emission-failed; HighC external calls disagree on register return fields:
+make returns an integer of both registers to 3 of its callers and struct
+nd_record_r2_u8_u32_e here`), and the unit is written again without them
+(`HighCDefinitionsRefused`). One such disagreement failed the whole unit
+before, every function of a Rust program's with it, and readings of
+different kinds went unnoticed into C that does not compile. So is one whose
+IR fails verification, as
 given or after the C source passes (`c-emission-failed; IR verification
 failed: PHI node has multiple entries for the same basic block with different
 incoming values!`): a private copy of the module declares it, and the unit is

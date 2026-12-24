@@ -54,6 +54,7 @@ Surface {
     signal modelSettingsRequested()
     property ShortcutGuide shortcutGuide
     signal effortRequested()
+    signal chatModelRequested()
     signal renameRequested(string suggestion)
     signal resumeRequested(string query)
     signal goalRequested(string objective)
@@ -561,6 +562,7 @@ Surface {
                         ActionButton {
                             id: modelAction
                             objectName: "composerModel"
+                            readonly property string currentModel: conversation.backend.sessionModel?.model || conversation.backend.modelSettings.model || ""
                             chip: text.length > 0
                             font.pointSize: Theme.smallPointSize
                             elideMode: Text.ElideMiddle
@@ -573,13 +575,13 @@ Surface {
                             // Model IDs may elide in the middle. A translated
                             // command ending in an ellipsis must fit as a whole.
                             text: conversation.backend.modelConfigured
-                                ? (composerActions.modelSpace >= composerActions.modelMinimum ? conversation.backend.modelSettings.model : "")
+                                ? (composerActions.modelSpace >= composerActions.modelMinimum ? modelAction.currentModel : "")
                                 : (configureText.advanceWidth + Theme.iconSize + 28 <= composerActions.modelSpace
                                    ? configureText.text : "")
                             glyph: "options"
-                            hint: qsTr("Model settings… · %1").arg(conversation.backend.modelSettings.model || qsTr("Not configured"))
+                            hint: qsTr("Model settings… · %1").arg(modelAction.currentModel || qsTr("Not configured"))
                             Layout.maximumWidth: text ? composerActions.modelSpace : implicitWidth
-                            onClicked: conversation.modelSettingsRequested()
+                            onClicked: conversation.chatModelRequested()
                         }
                         ReasoningChoice {
                             id: effortMenu

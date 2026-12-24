@@ -14,6 +14,7 @@
 #include "IRHelpView.h"
 
 #include "../Config.h"
+#include "DiagnosticText.h"
 #include "Language.h"
 #include "QueryService.h"
 #include "Session.h"
@@ -207,7 +208,8 @@ void IRHelpView::render() {
 }
 
 void IRHelpView::showFailure(const QString &message) {
-  showMessage(tr("Could not load the IR reference: %1").arg(message));
+  showMessage(
+      tr("Could not load the IR reference: %1").arg(workerDiagnostic(message)));
 }
 
 } // namespace neverd::gui

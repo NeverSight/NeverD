@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <span>
 
 namespace neverd::gui {
 class ComparisonSession;
@@ -54,6 +55,13 @@ public:
   static QString functionNamesText(const QJsonObject &Function);
   static QString callEffectText(const QJsonObject &Effect);
   static QString changeStateText(const QString &State);
+  // One order and set of captions for the picker and the read-only views.
+  struct AssessmentChoice {
+    const char *Title;
+    const char *Value;
+  };
+  static std::span<const AssessmentChoice> assessments();
+  static QString assessmentText(const QString &Value);
   qsizetype cachedPages() const { return Pages.size(); }
 
 signals:
