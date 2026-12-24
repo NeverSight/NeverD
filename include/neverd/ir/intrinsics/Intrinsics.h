@@ -644,6 +644,9 @@ enum class Intrinsic : uint16_t {
   // integers using the supplied NdOp, yielding a byte (zero or one).
   X86LinuxWarnCompare = 18154,
 
+  // i386 getuser.S: one EAX pointer; EAX status, EDX low, ECX high.
+  X86LinuxGetUser64 = 18155,
+
   _Count = 21000
 };
 

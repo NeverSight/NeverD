@@ -1712,6 +1712,24 @@ static std::optional<va_t> forwardedI386Pair(const MedBlock &Block) {
   return std::nullopt;
 }
 
+// Only a stated inner label whose entire transfer is jmp *%ebx, *%esi
+// or *%edi. Not a memory operand, indirect call or ordinary regparm prefix.
+static std::optional<uint64_t> i386LinuxJumpRegister(const BinaryImage &Image,
+                                                     va_t Target) {
+  const auto *Code = Image.readVA(Target, 2);
+  if (!Code || Code[0] != 0xff ||
+      (Code[1] != 0xe3 && Code[1] != 0xe6 && Code[1] != 0xe7))
+    return std::nullopt;
+  const auto *S = Image.findSymbolAt(Target);
+  if (!S || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+      S->Origin != NameOrigin::Stated || (S->Size && S->Size != 2) ||
+      !Image.isCodeRange(Target, 2) || Image.hasBytePatchIn(Target, 2))
+    return std::nullopt;
+  return Code[1] == 0xe3   ? x86reg::RBX
+         : Code[1] == 0xe6 ? x86reg::RSI
+                           : x86reg::RDI;
+}
+
 void LowToMedConverter::bindIntegerCall(
     MedBlock &Block, MedOp &MOp, const LowOp &LOp,
     const FixedIntegerCallArguments &Signature, bool TailCall) {
@@ -3589,6 +3607,65 @@ MedFunc LowToMedConverter::convertFunction(
           (!UserPrototypeCallees ||
            !UserPrototypeCallees->count(MOp.Inputs[0].ConstVal))) {
         const auto Target = MOp.Inputs[0].ConstVal;
+        // A synthetic exit to an inner assembly label can be the first
+        // use of a preserved register. Establish its live-in before SSA;
+        // the callee's private register signature alone is too late.
+        if (TheArch == Arch::X86 && Image && SourceReturnProjectionEnabled &&
+            LOp.Seq < 0 && LOp.Addr == Target && LOp.Opcode == NdOp::CALL &&
+            MOp.Opcode == NdOp::CALL && MOp.NumInputs == 1 &&
+            !MOp.IntegerCallSignature && LB.StartAddr == Target &&
+            LB.Ops.size() == 2 && LB.Ops.back().Opcode == NdOp::RETURN &&
+            (!SourceEntryTypeHints ||
+             !SourceEntryTypeHints->contains(Target))) {
+          if (const auto Reg = i386LinuxJumpRegister(*Image, Target)) {
+            FixedIntegerCallArguments Args;
+            Args.Parameters.push_back(
+                {SourceABICarrierKind::IntegerRegister, *Reg, 0, 4});
+            bindIntegerCall(MB, MOp, LOp, Args, true);
+          }
+        }
+        // arch/x86/lib/getuser.S has three simultaneous 32-bit results.
+        // Bind them before SSA; an i64 call would clobber the high data
+        // word in ECX and misidentify the status as part of the load.
+        if (TheArch == Arch::X86 && !TailCall && Target != InvalidVA &&
+            MOp.Opcode == NdOp::CALL && LOp.Opcode == NdOp::CALL &&
+            !MOp.IntegerCallSignature && !MOp.DoesNotReturn &&
+            (Target == LinuxCalls->GetUser64 ||
+             Target == LinuxCalls->GetUser64NoCheck) &&
+            (!SourceEntryTypeHints ||
+             !SourceEntryTypeHints->contains(Target))) {
+          MedOp Load;
+          Load.Opcode = NdOp::INTRINSIC;
+          Load.Addr = LOp.Addr;
+          Load.OriginSeq = LOp.Seq;
+          Load.addInput(
+              MedVar::makeConst(unsigned(Intrinsic::X86LinuxGetUser64), 2));
+          Load.addInput(ndVarToMedVar(NdVar::reg(x86reg::RAX, 4)));
+          Load.addInput(
+              MedVar::makeConst(Target == LinuxCalls->GetUser64NoCheck, 1));
+          const auto Temp = [&] {
+            MedVar V;
+            V.Kind = MedVar::Temp;
+            V.TheArch = TheArch;
+            V.Size = 4;
+            V.Id = allocVarId();
+            return V;
+          };
+          Load.Output = Temp();
+          const std::array Results{Temp(), Temp(), Temp()};
+          Load.IntrinsicOutputs.assign(Results.begin(), Results.end());
+          MB.Ops.push_back(std::move(Load));
+          unsigned Index = 0;
+          for (auto Reg : {x86reg::RAX, x86reg::RDX, x86reg::RCX}) {
+            MedOp Write;
+            Write.Opcode = NdOp::COPY;
+            Write.Addr = LOp.Addr;
+            Write.Output = ndVarToMedVar(NdVar::reg(Reg, 4));
+            Write.addInput(Results[Index++]);
+            MB.Ops.push_back(std::move(Write));
+          }
+          continue;
+        }
         const auto LinkedVoid = [&](const X86LinuxCall &ABI) {
           if (!SourceReturnProjectionEnabled || !Image || ABI.Result ||
               ABI.Preserved ||

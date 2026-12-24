@@ -80,6 +80,8 @@ struct X86LinuxCall {
 struct X86LinuxCalls {
   llvm::DenseMap<va_t, X86LinuxCall> Direct;
   llvm::DenseSet<va_t> Pairs;
+  va_t GetUser64 = InvalidVA;
+  va_t GetUser64NoCheck = InvalidVA;
   std::optional<va_t> XenTrampoline;
   std::optional<va_t> HyperVPage;
   std::optional<X86LinuxCall>

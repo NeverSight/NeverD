@@ -19712,10 +19712,24 @@ The x86 register contract distinguishes preserved registers from a
 second result. The Linux software population-count helpers save and
 restore their scratch registers. In contrast, amd64 `__get_user_*` takes
 its pointer in RAX and returns status in RAX and data in RDX. Reading DL
-does not shorten the helper's return type. On i386 the Linux atomic64
-set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
+does not shorten the helper's return type. On i386, the eight-byte
+get-user helpers consume EAX and define status in EAX and data in ECX:EDX.
+Bind all three before SSA. Both C views read them from one tied call,
+not a C scalar return followed by an independent register read.
+The i386 Linux atomic64 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
+A synthetic continuation to an inner i386 register jump forwards the
+physical jump register without moving the caller's regparm arguments.
+Some assembly entries cannot use a C prologue at all. In the source
+views, a linked, unpatched control page retains both page swaps, the
+peer call, and the return to virtual mapping. Its CALL/POP base uses the
+new local label distance. The amd64 stack jump consumes incoming RSP;
+the ftrace inner labels share a save area and the conditional restore
+consumes the incoming flags. These projections require matching symbol
+boundaries and instruction transfers. They do not change native rewrite
+eligibility or turn arbitrary unsupported instructions into assembly.
+
 For an omitted SysV x86-64 callee, a full pair read can propose a common
 carrier for narrower uses. An EAX and RDX observation can also propose it
 when an independent call leaves an RDX value that its caller reads.

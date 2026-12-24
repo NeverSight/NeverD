@@ -49,6 +49,7 @@
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/X86LinuxPatchSites.h"
 #include "neverd/pipeline/Limits.h"
@@ -6244,6 +6245,162 @@ TEST(X86LinuxKernelSource, I386FourthWordAfterSavedEBXIsOnTheStack) {
             EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
           },
           Other);
+  }
+}
+
+TEST(X86LinuxKernelSource, I386UserLoadBindsAllThreeResults) {
+  for (llvm::StringRef Name : {"__get_user_8", "__get_user_nocheck_8",
+                               "__get_user_4", "__get_user_8.part.1"}) {
+    SCOPED_TRACE(Name.str());
+    // The low and high halves are independent of the status. In particular
+    // ECX is not the incoming regparm word and is not part of EDX:EAX.
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x53, 0x89, 0xd3, // save EBX; destination in EBX
+                    0xe8, 9,    0,    0,    0,    0x89, 0x13, 0x89,
+                    0x4b, 4,    0x85, 0xc0, 0x5b, 0xc3, 0x8b, 0x10,
+                    0x8b, 0x48, 4,    0x31, 0xc0, 0xc3});
+    I.Symbols.front().Size = 17;
+    I.addSymbol(Name.str(), Entry + 17, 8, true).Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const bool Wide = Name.ends_with("_8");
+      EXPECT_EQ(C.contains("calll __get_user"), Wide) << C.str();
+      if (!Wide)
+        return;
+      EXPECT_EQ(C.count(("calll " + Name).str()), 1u) << C.str();
+      EXPECT_TRUE(C.contains("\"=a\"(__status)")) << C.str();
+      EXPECT_TRUE(C.contains("\"=d\"(__lo)")) << C.str();
+      EXPECT_TRUE(C.contains("\"=c\"(__hi)")) << C.str();
+      EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      unsigned Loads = 0;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::INTRINSIC && Op.NumInputs &&
+              Op.Inputs[0].ConstVal == unsigned(Intrinsic::X86LinuxGetUser64)) {
+            EXPECT_EQ(Op.IntrinsicOutputs.size(), 3u);
+            ++Loads;
+          }
+      EXPECT_EQ(Loads, 1u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386LoopForwardsTheInnerJumpRegister) {
+  // The successor has no CALL at all: it is a separate zero-sized
+  // assembly symbol consisting of a jump through a preserved register.
+  for (uint8_t Jump : {0xe3, 0xe6, 0xe7}) {
+    auto I = image(Arch::X86, BinaryFormat::ELF,
+                   {0x85, 0xd2, 0x74, 4, 0x8b, 0x12, 0xeb, 0xf8, 0xff, Jump});
+    I.Symbols.front().Size = 8;
+    I.addSymbol("finish_list", Entry + 8, 0, false).Origin = NameOrigin::Stated;
+    checkKernelProjection(
+        I,
+        [&](const MedFunc &F, llvm::StringRef C) {
+          EXPECT_FALSE(C.contains("no recovered")) << C.str();
+          EXPECT_TRUE(C.contains("finish_list(")) << C.str();
+          ASSERT_EQ(F.CallInfos.size(), 1u);
+          const auto &Call = F.CallInfos.front();
+          ASSERT_EQ(Call.Args.size(), 1u);
+          EXPECT_FALSE(llvm::any_of(F.Params, [&](const auto &P) {
+            return P.RegOff == Call.Args[0].RegOff;
+          })) << C.str();
+          EXPECT_EQ(Call.Args[0].RegOff, Jump == 0xe3   ? x86reg::RBX
+                                         : Jump == 0xe6 ? x86reg::RSI
+                                                        : x86reg::RDI);
+        },
+        Entry + 8);
+  }
+}
+
+TEST(X86LinuxKernelSource, TraceExitConsumesFlagsBeforeEitherPop) {
+  // Both arms pop flags and reach the return thunk. The branch can
+  // only be spelled as a local jump to the second arm, not a C test
+  // after a prologue has already changed ZF and the stack.
+  for (bool ToBoundary : {false, true}) {
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x48, 0x85, 0xc0, 0x75, uint8_t(ToBoundary ? 6 : 7), 0x9d,
+                    0xe9, 6, 0, 0, 0, 0x9d, 0xe9, 0, 0, 0, 0, 0xc3});
+    I.Symbols.front().Name = "ftrace_regs_caller";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Size = 17;
+    I.Entry = Entry + 3;
+    I.addSymbol("ftrace_regs_caller_jmp", I.Entry, 0, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("ftrace_regs_caller_end", Entry + 6, 0, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__x86_return_thunk", Entry + 17, 1, true).Origin =
+        NameOrigin::Stated;
+    if (!ToBoundary) {
+      markLinkedKernel(I);
+      EXPECT_TRUE(
+          x86LinuxNativeFrame(I, I.Entry, "ftrace_regs_caller_jmp").empty());
+      continue;
+    }
+    checkKernelProjection(I, [](const MedFunc &, llvm::StringRef C) {
+      EXPECT_TRUE(C.contains("attribute__((naked))")) << C.str();
+      EXPECT_TRUE(C.contains("jne 1f")) << C.str();
+      EXPECT_EQ(C.count("popfq"), 2u);
+      EXPECT_EQ(C.count("jmp __x86_return_thunk"), 2u);
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, StackJumpCannotUseACPrologue) {
+  for (bool ThroughStack : {true, false}) {
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0xff, uint8_t(ThroughStack ? 0xe4 : 0xe0)});
+    I.Symbols.front().Name = "__x86_indirect_its_thunk_rsp";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_EQ(C.contains("jmpq *%rsp"), ThroughStack) << C.str();
+      EXPECT_EQ(C.contains("attribute__((naked))"), ThroughStack) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386ControlPageKeepsBothStacksAndResumedPC) {
+  std::vector<uint8_t> B = {0xc3}; // preceding relocation entry
+  const auto Start = B.size();
+  B.insert(B.end(), {0x6a, 0, 0x52, 0x50, 0x53, 0xe8, 0, 0, 0, 0});
+  const auto First = B.size();
+  B.insert(B.end(), {0x83, 0xc4, 8,    0x85, 0xf6, 0x75, 2,    0xc3,
+                     0xcc, 0x5a, 0x8b, 0x67, 4,    0x83, 0xc4, 32,
+                     0xff, 0xd2, 0xe8, 0,    0,    0,    0});
+  const auto Resume = B.size();
+  B.insert(B.end(), {0x5b, 0x81, 0xeb, uint8_t(Resume), 0, 0, 0, 0x8d, 0x63, 32,
+                     0x50, 0x52, 0xe8, 0, 0, 0, 0});
+  const auto Second = B.size();
+  B.insert(B.end(), {0x83, 0xc4, 8, 0x8d, 0x67, 32, 0x89, 0xf8, 5, 0, 0, 0, 0,
+                     0x50, 0xc3, 0xcc});
+  const auto Virtual = B.size();
+  llvm::support::endian::write32le(B.data() + Virtual - 7, Virtual);
+  B.push_back(0xc3);
+  const auto Swap = B.size();
+  B.insert(B.end(), {0x8b, 0x54, 0x24, 8, 0x8b, 0x4c, 0x24, 4, 0xc3});
+  for (const auto After : {First, Second})
+    llvm::support::endian::write32le(B.data() + After - 4, Swap - After);
+  for (bool Matches : {false, true}) {
+    auto I = image(Arch::X86, BinaryFormat::ELF, B);
+    I.Symbols.clear();
+    I.Entry = Entry + Start;
+    I.addSymbol("relocate_kernel", Entry, Start, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("identity_mapped", I.Entry, Virtual - Start, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("virtual_mapped", Entry + Virtual, 1, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("swap_pages", Entry + Swap, B.size() - Swap, false).Origin =
+        NameOrigin::Stated;
+    if (!Matches)
+      ++I.Segments.front().Data[Resume + 3]; // wrong CALL/POP base
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef C) {
+      EXPECT_EQ(C.contains("attribute__((naked))"), Matches) << C.str();
+      if (!Matches)
+        return;
+      EXPECT_EQ(C.count("calll swap_pages"), 2u);
+      EXPECT_EQ(C.count("\\tint3"), 2u);
+      EXPECT_TRUE(C.contains("calll *%edx")) << C.str();
+      EXPECT_TRUE(C.contains("b-0b+")) << C.str();
+    });
   }
 }
 
