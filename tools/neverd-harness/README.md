@@ -2542,6 +2542,37 @@ attempts and token charges carry over; `resumptions` counts continuations.
 A crash during a request, update or publication is **not** a safe pause.
 Do not retry an ambiguous exit or take a digest from the project.
 
+##### Recover a worker during a check
+
+For a trusted version 2 series, start one supervised invocation instead of
+using the pause and resume options:
+
+```sh
+neverd-harness run --project "$project" --batch "$project/series.json" \
+  --attempts 4 --expert-tokens 60000 --recover-crashes 3
+```
+
+Keep this CLI running. It reports the **worker PID** on stderr. That
+Harness process owns the expert, provider requests and publication. In
+this mode only, repairs run one at a time. The parent runs the approved
+local converter and checks (including replay), or the staging updater.
+If the worker crashes during one of these operations, the parent finishes
+it **once** and gives its result to a replacement worker. No pause or
+manual resume command is needed.
+
+The replacement checks the original conversation, tool pairs, budget,
+inputs, scripts and completed work before continuing. A rejected candidate
+goes back to the same expert. Only a successful full replay can advance
+the release pointer. The final receipt includes `crash_recoveries` and
+`recovered_operations` with the old PIDs and batch IDs.
+
+The positive restart count applies to the whole invocation. Losing the
+parent, running out of restarts, changing the saved evidence or crashing
+outside an outstanding local operation stops automatic recovery. In
+particular, the CLI will not resend an unconfirmed provider request or
+repeat a publication after a lost reply. Check the release receipt before
+starting a new run. This is not power-loss recovery.
+
 ### Export a conversation
 
 Choose **⋯ → Export conversation…** to save the selected conversation as a
@@ -8123,6 +8154,8 @@ mutation detection and crash recovery in disposable projects.
 `NeverDHarness.expert_series` checks ordered cumulative releases, separate
 histories across interleaved jobs, shared limits, reply cutoffs and
 late qualification failures that return to the original expert.
+`NeverDHarness.expert_crash` kills the runtime during local operations,
+checks the exact script sequence and refuses an ambiguous provider retry.
 `NeverDHarness.fork_thread` verifies the cut, selection, isolation and
 reopening after source deletion. These tests use temporary projects and loopback
 model fixtures; no provider credentials are required.

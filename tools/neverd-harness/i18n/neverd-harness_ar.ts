@@ -4260,6 +4260,10 @@ Notes, scripts and reports appear here.</source>
         <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>الحد الأقصى لمرات إعادة تشغيل عامل السلسلة أثناء عمليات التحقق أو التحديث المحلية الخاضعة للإشراف.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>إيقاف السلسلة مؤقتًا بعد إتمام جولة إصلاح وقبل الإصلاح التالي.</translation>
     </message>

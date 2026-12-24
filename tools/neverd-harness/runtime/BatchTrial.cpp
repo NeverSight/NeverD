@@ -162,6 +162,22 @@ private:
 };
 } // namespace
 
+BatchTrial BatchTrial::forItem(const BatchItem &item, const QString &inputHash,
+                               const QString &chain, const QString &chainHash,
+                               const QString &output, const QString &proposal,
+                               bool requireReplay, int timeoutMs) {
+  return {item.Input,
+          inputHash,
+          chain,
+          chainHash,
+          output,
+          proposal,
+          item.Checks,
+          proposal.isEmpty() || requireReplay ? item.ReplayChecks
+                                              : QJsonObject{},
+          timeoutMs};
+}
+
 builtin::Cancel BatchTrial::run(QObject *owner, const BatchPlan &plan,
                                 builtin::Done done) {
   QPointer<TrialProcess> process =

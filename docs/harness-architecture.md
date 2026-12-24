@@ -28,6 +28,8 @@ Each client restores its own chat. [HarnessProcess](../tools/neverd-harness/clie
 
 The optional [CLI restart boundary](../tools/neverd-harness/README.md#restart-before-another-repair) is a completed scan with no work in flight. A fresh invocation must supply the previous process's checkpoint digest. The runtime checks the plan, working tree, original native transcripts, profile and limits before claiming the checkpoint. It restores the repair ledger and rechecks each transcript when its worker acquires a slot. It does not replay tool side effects or resume an ambiguous write.
 
+[Supervised CLI series](../tools/neverd-harness/README.md#recover-a-worker-during-a-check) instead keep one local trial or staging update alive in the caller. The worker owns the model, expert audit and publication. The caller retains the continuation and local result in memory until the worker consumes them. A replacement must match the interrupted receipt, transcript, audit and approved plan. Only the CLI can opt into this single-flight path. No outstanding operation means no automatic restart.
+
 **[Independent chat forks](../tools/neverd-harness/README.md#independent-chat-forks).** A fork copies completed public history into a new conversation without starting a model turn. Files remain shared within the project. Workers, pending commands and approvals stay with the source.
 
 **Automatic reasoning effort.** In Auto, start a chat prompt with `ultrathink` or “Think carefully” to request the highest confirmed level for this turn. A quoted phrase is not a command. Otherwise Harness checks the task, linked context and tool results locally. Multiple constraints can justify high effort without an extra request; even a long translation can use low.

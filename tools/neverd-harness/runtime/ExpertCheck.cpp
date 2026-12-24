@@ -239,7 +239,7 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
     done({{"error", error}});
     return {};
   }
-  if (!Submitted) {
+  if (!Submitted && Checking.isEmpty()) {
     done({{"missing_candidate", true},
           {"stderr", "No candidate submitted. Call write_candidate with the "
                      "complete text before finishing."}});
@@ -249,8 +249,15 @@ builtin::Cancel ExpertCheck::run(QObject *owner, const QString &runId,
   const QDir dir(QDir(ProjectStore::stateDirectory(Directory))
                      .filePath("runs/" + runId + "/delivery"));
   Stage = dir.filePath(QFileInfo(Target).fileName());
-  if (!QDir().mkpath(dir.path()) || dir.canonicalPath() != dir.absolutePath() ||
-      !createFile(Stage, Candidate, error)) {
+  if (!Checking.isEmpty()) {
+    Checking = {};
+    if (dir.canonicalPath() != dir.absolutePath() || !verifyStage(error)) {
+      done({{"error", "Cannot rejoin the original proposal: " + error}});
+      return {};
+    }
+  } else if (!QDir().mkpath(dir.path()) ||
+             dir.canonicalPath() != dir.absolutePath() ||
+             !createFile(Stage, Candidate, error)) {
     done({{"error", "Cannot stage the candidate: " + error}});
     return {};
   }
