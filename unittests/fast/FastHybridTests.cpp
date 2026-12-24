@@ -16,6 +16,10 @@
 
 #include "neverd/loader/COFF/COFFLoader.h"
 
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -65,6 +69,43 @@ TEST_F(FastHybrid, TheX64ViewReadsTheX64Function) {
   EXPECT_NE(Text.find("framed_x64("), std::string::npos) << Out;
   EXPECT_NE(Text.find("rcx"), std::string::npos) << Out;
   EXPECT_NE(Out.find("1 functions, 0 left out"), std::string::npos) << Out;
+}
+
+// The x64 view writes each thunk as a tail call of the ARM64EC function it
+// stands for, named after the thunk where a table names it, with the `#`
+// ARM64EC names its code with; the name a listing gives an unnamed thunk,
+// as the image's entry is, is no name of that function.
+TEST_F(FastHybrid, TheX64ViewsThunksCallTheirARM64ECCode) {
+  const auto Path = enteredImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  Loader.setHybridView("x64");
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const std::optional<va_t> Target = Image->hybridRedirection(Image->Entry);
+  ASSERT_TRUE(Target);
+  std::vector<std::pair<va_t, std::string>> Functions;
+  for (const Export &E : Image->Exports)
+    Functions.push_back({E.Addr, E.Name});
+  const std::string Unnamed = "sub_" + llvm::utohexstr(Image->Entry);
+  Functions.push_back({Image->Entry, Unnamed});
+  llvm::sort(Functions);
+  const std::string Out = fasttest::decompile(*Image, Functions);
+  for (const char *Name : {"add_ec", "mix_ec"}) {
+    const std::string Text = functionText(Out, Name);
+    EXPECT_NE(Text.find("return #" + std::string(Name) + "("),
+              std::string::npos)
+        << Out;
+    EXPECT_NE(Text.find("goes on in the image's ARM64EC code"),
+              std::string::npos)
+        << Out;
+  }
+  const std::string Entry = functionText(Out, Unnamed);
+  EXPECT_NE(
+      Entry.find("sub_" + llvm::utohexstr(*Target, /*LowerCase=*/true) + "("),
+      std::string::npos)
+      << Out;
+  EXPECT_EQ(Entry.find("#sub_"), std::string::npos) << Out;
 }
 
 // ARM64EC passes a variadic call's arguments in four registers and on the

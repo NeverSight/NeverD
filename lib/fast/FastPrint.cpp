@@ -146,6 +146,13 @@ unsigned naturalHeld(unsigned Size) {
   return oddBytes(Size) ? naturalBytes(Size) : Size;
 }
 
+/// Whether \p Name is the name a listing gives a function at \p Entry that
+/// no table names: `sub_` and its address.
+bool automaticName(llvm::StringRef Name, va_t Entry) {
+  return Name.consume_front("sub_") &&
+         Name.equals_insensitive(llvm::utohexstr(Entry));
+}
+
 } // namespace
 
 FunctionPrinter::FunctionPrinter(const BinaryImage &Image,
@@ -2962,11 +2969,13 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->append(*Known);
     return;
   }
-  // The ARM64EC function an x64 thunk stands for has its name, with the
-  // `#` ARM64EC names its code with.
+  // The ARM64EC function an x64 thunk stands for has the thunk's stated
+  // name, with the `#` ARM64EC names its code with; a thunk no table names
+  // lends none.
   if (Function && coff_loader::entersARM64EC(Image, S.Target) &&
       Image.hybridRedirection(Function->Entry) == S.Target)
-    if (const std::string *Thunk = Names.functionAt(Function->Entry)) {
+    if (const std::string *Thunk = Names.functionAt(Function->Entry);
+        Thunk && !automaticName(*Thunk, Function->Entry)) {
       Out->push_back('#');
       Out->append(*Thunk);
       return;
