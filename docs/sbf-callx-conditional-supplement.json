@@ -1,0 +1,341 @@
+{
+  "scope": "Supplement to a historical ledger. Conditional evidence, not default targets or fresh execution.",
+  "baseline_ledger_sha256": "a786fd6b3f9880fbe57a3ae4021c725478302b856408371f88c04d3e1c359cb1",
+  "public_worker_sha256": "43e02d1de22c06a62253e30ec61eb31bd553aab0b6a7323c0b87850362b385ee",
+  "baseline_with_evidence": 7538,
+  "public_queries_delta": 14,
+  "additional_offline_delta": 22,
+  "conditional_supplement": {
+    "conditional_exclusion": 23,
+    "conditional_target": 13
+  },
+  "including_historical_and_offline": 7574,
+  "sites": 7574,
+  "additional_execution_hits": 0,
+  "rows": [
+    {
+      "sample": "aldrin-v1",
+      "slot": 5401,
+      "sha256": "fac58719a8f020acc2ef9889cd23df4e1c93dc0be2ed0d57ca3165be7579e85d",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "4b8c9bc09959f312f99b9fe992c75b0cfa29c94ae7508792478ceda2698f6057",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "aldrin-v2",
+      "slot": 5401,
+      "sha256": "c067c6a981257b7a2550d8ff39e621375c534edee47aeb616131648d118a0df7",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "11b7f4c893dd942c6b3a0dc40b8a4fde128a3bafbb02ca2bb51a6feb330ed716",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "byreal",
+      "slot": 12963,
+      "sha256": "1dc2dd8b6fcdd01ed9818333a9fb02aac19a1eb06fb74ec1db83bdb7dd5fce16",
+      "source": "reserve_guard",
+      "target": null,
+      "receipt_sha256": "917d5a4ef3d6ec52d7935d4822304ba203c8dcc1cc65d69c13e13fd9902928d0",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "crema",
+      "slot": 38523,
+      "sha256": "5a086ad2a968c86ef6381895212b2a40f097b9a2adcd87a675a54b0410b71e3b",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "96145420dd69fae657feb6e1c3368dc2f79d30ec5067c02c6a843972e343d72f",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "cropper",
+      "slot": 11575,
+      "sha256": "600da789e452e9af90ee78bc8be1d1313220cd114f4a2f9c71bd1add47d01261",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "658b56b29579e833199e15ee70de50bcc63d087f37c6719014b14938a1100b9a",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "heaven",
+      "sha256": "0e18c5af66c10c7f8ccadfa915203303895c0fd977f11f8e57b44331cb0720f1",
+      "slot": 139288,
+      "source": "offline.borrowed_error_route",
+      "target": 142701,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "invariant",
+      "slot": 8145,
+      "sha256": "b5149b0ce7755fbd3b08bbd145fda2d5e49b954d1ff25606600dd65141c42183",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "51fc1c3805260ae5e8d3086446c18ddeed52c3ddee741ad3bb52d5dfc5f514e8",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "invariant",
+      "slot": 62830,
+      "sha256": "b5149b0ce7755fbd3b08bbd145fda2d5e49b954d1ff25606600dd65141c42183",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "51fc1c3805260ae5e8d3086446c18ddeed52c3ddee741ad3bb52d5dfc5f514e8",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "jupiter-perps",
+      "slot": 26279,
+      "sha256": "256407815a16b7a647c80962391ce8374c1230579b072ea61b37967efaf9262c",
+      "source": "release.conditional_on_call_route",
+      "target": 15785,
+      "receipt_sha256": "f39c7a5ea376f80bfacfed62bf743a87c9a1e20de2e43c41bd4ac800ffda2edb",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "jupiter-perps",
+      "slot": 26380,
+      "sha256": "256407815a16b7a647c80962391ce8374c1230579b072ea61b37967efaf9262c",
+      "source": "release.conditional_on_call_route",
+      "target": 15785,
+      "receipt_sha256": "b9f45f5350288d66a628bd759807dbab135aacfff77360458d29a5bf4ff8b693",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "jupiter-perps",
+      "slot": 279841,
+      "sha256": "256407815a16b7a647c80962391ce8374c1230579b072ea61b37967efaf9262c",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "34f570511cd957f1b37d2bbb927afa1b75dcc1289b048128af26b9d30864c61e",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "metadao-futarchy",
+      "sha256": "3784a4566a3b53f37cef18857d98820ee373c0f237b8888c1caf27cd25d06a1d",
+      "slot": 139242,
+      "source": "offline.private_vector_header",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "metadao-futarchy",
+      "sha256": "3784a4566a3b53f37cef18857d98820ee373c0f237b8888c1caf27cd25d06a1d",
+      "slot": 139809,
+      "source": "offline.private_vector_header",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "metadao-futarchy",
+      "sha256": "3784a4566a3b53f37cef18857d98820ee373c0f237b8888c1caf27cd25d06a1d",
+      "slot": 152809,
+      "source": "offline.heap_and_checked_indirect_entry_bound",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "meteora-damm-v1",
+      "slot": 12077,
+      "sha256": "f4f830919517d0d452faad436ace949507759b4bf08120709ecd71858beec6b1",
+      "source": "release.conditional_on_frame_discipline_and_call_route",
+      "target": 3735,
+      "receipt_sha256": "5082733b5e9d37b1f8953c1f5d660d1ba53f87d83504f546d49064e47b9f878d",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "meteora-damm-v1",
+      "sha256": "f4f830919517d0d452faad436ace949507759b4bf08120709ecd71858beec6b1",
+      "slot": 19661,
+      "source": "offline.private_spill_route",
+      "target": 3737,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "moonit",
+      "sha256": "0f0fda99f247fbea0dab5be3440ab06e7be768ccf07db24e83273ec248f18dcc",
+      "slot": 46342,
+      "source": "offline.private_spill_route",
+      "target": 13175,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "omnipair",
+      "sha256": "a04b47b46a84d59768f58645e1f242267a27a2de99fac11bb94cd5d7cea22298",
+      "slot": 30718,
+      "source": "offline.typed_reader_box",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "openbook-v2",
+      "sha256": "a3eb0fad20778b31a20c6b98e4e61b8e9425ccbfb27a96f8165f70c0381bafa8",
+      "slot": 108914,
+      "source": "offline.immutable_format_parts",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 1303,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "b91d606b04b7017d745ee170260c7de0fd541736de72cc30ff9030871e38361e",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 6012,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": null,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 153899,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": null,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 160088,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": null,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 169045,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169008,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 169956,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169008,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 171014,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169029,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 171038,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169029,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 171058,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": null,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 171069,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169029,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "orca-whirlpool",
+      "slot": 171076,
+      "sha256": "94da79f11a6c57646c7483cbee37dbb135d91dbe4c2a6200e3ef24f4ca776273",
+      "source": "experimental.orca-whirlpool",
+      "target": 169029,
+      "receipt_sha256": "7fde1ace9f42b09ce7603223143ac469d70d23dc6fd0ddb9a687ec77e4c3099b",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "pancakeswap",
+      "slot": 12001,
+      "sha256": "9ce4a4342cc1bf1dbc7f94da433811593ebd8bcb3ae47487c74421726c0d1978",
+      "source": "reserve_guard",
+      "target": null,
+      "receipt_sha256": "917d5a4ef3d6ec52d7935d4822304ba203c8dcc1cc65d69c13e13fd9902928d0",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "pump-swap",
+      "slot": 127278,
+      "sha256": "51a5f6a7fb5a812de7686e593ce6159f6ee59b15771a3d5d37ab661c46d64586",
+      "source": "release.conditional_on_call_route",
+      "target": 138702,
+      "receipt_sha256": "80844bd8683f3b2366a5a011ba33d63bc9f4502f8a6e497d76afffbedc7ed402",
+      "disposition": "conditional_target"
+    },
+    {
+      "sample": "saber-decimals",
+      "slot": 10607,
+      "sha256": "2d0f6e341290fba2df6f2225183e7826bd9a386c80344d0f756b24e48e7cce30",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "2581d5fbc82ac2121665f9635967ca3aa56bfc05cb1617ad2fe80a93694c7a30",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "stabble-clmm",
+      "slot": 2823,
+      "sha256": "263abe7bbb595b779e7be3be7a230758f7469740dfab31ddd985d49dccf41e82",
+      "source": "release.relocated",
+      "target": null,
+      "receipt_sha256": "87ff55ce22c6fd46f445c8078886ad36f92ae7d8594aef2dc259b48ddf38ae4e",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "stabble-clmm",
+      "slot": 10321,
+      "sha256": "263abe7bbb595b779e7be3be7a230758f7469740dfab31ddd985d49dccf41e82",
+      "source": "reserve_guard",
+      "target": null,
+      "receipt_sha256": "917d5a4ef3d6ec52d7935d4822304ba203c8dcc1cc65d69c13e13fd9902928d0",
+      "disposition": "conditional_exclusion"
+    },
+    {
+      "sample": "tessera-v",
+      "sha256": "d7709524ab16022f59521b3b44df1476572b5109afce0515ac86c1e44430763f",
+      "slot": 19603,
+      "source": "offline.typed_reader_box",
+      "target": null,
+      "receipt_sha256": "734134fd7de8eab55b3ed3346785e199eacc828308be799870cf92ffee63f093",
+      "disposition": "conditional_exclusion"
+    }
+  ]
+}
