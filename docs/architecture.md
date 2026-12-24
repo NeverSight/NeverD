@@ -3752,6 +3752,12 @@ project closure and target destruction retire the old search snapshot.
 
 Binary search matching and cursor semantics are owned by the SDK's shared
 matcher (`neverd_search_page`, also used by the legacy search entry points).
+Its instruction-sequence kind reads patterns through `InstructionPattern`
+(`decode/InstructionPattern.h`, in `lib/decode`), which owns the pattern
+language, the description of a decoded instruction's operands and the
+matching; the session supplies the decoded runs between function entries
+and the names of functions and imports
+([instruction sequences](gui-instruction-navigation.md#instruction-sequences)).
 The worker adapts those pages to the transport. The GUI owns wraparound and
 retires results and callbacks on a new search or session change.
 

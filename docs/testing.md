@@ -6242,6 +6242,20 @@ It verifies every result and checks canonical dump hashes outside the measured
 interval. Its single-thread timings exclude pipeline-owned interprocedural
 summaries and do not establish end-to-end CLI or GUI latency.
 
+`NeverDInstructionPatternTests` reads instruction patterns and matches them
+against x86-64 and AArch64 instructions decoded from their bytes: what is no
+pattern and why, globs, operand classes and immediate values within their
+operand's bits, operand text with and without x86's size prefix, the name of
+a transfer's destination or of the slot an indirect one reads, and gaps that
+take as few instructions as let the rest match. `NeverDSearchCAPITests` runs
+the same patterns through `neverd_search_page` on a flat image: pages in both
+directions, a sequence that would span two functions refused, and a failing
+pattern's reason; the worker's immediate test and the MCP protocol test ask
+for the instructions kind through their own layers. Against `objdump`'s
+listing of system binaries the single-instruction and two-instruction
+patterns compared gave the same addresses (not a test in the tree: it needs
+those binaries).
+
 `NeverDRemoteDebugTests` checks the GDB remote client against stubs the test
 serves on a local socket, on every host: a refused packet sent again, a
 reply of a wrong checksum asked for again or refused, a description in GDB's

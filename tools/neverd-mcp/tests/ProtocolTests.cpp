@@ -1953,6 +1953,38 @@ MCP_TEST(SearchesNameTheCodeTheyFind) {
           R"("columns":["address","function","instruction"],)"
           R"("rows":[["0x2bd7","main","mov edx, 0x40000000"]]})",
       "an immediate shows its instruction: " + text(Result));
+  // A sequence of instructions names its function and shows the
+  // instructions its steps took, with no listing read for them.
+  Session.Calls.clear();
+  Session.Replies = {
+      {{"status", "ok"},
+       {"revision", "4"},
+       {"payload",
+        {{"building", false},
+         {"complete", true},
+         {"next_address", nullptr},
+         {"coverage", "decoded_executable_ranges"},
+         {"items",
+          Json::array({{{"address", "0x2bd0"},
+                        {"end", "0x2bdc"},
+                        {"context", "mov rdi, 0x10; call 0x401040"}}})}}}},
+      {{"status", "ok"},
+       {"revision", "4"},
+       {"payload", {{"function_address", "0x2a90"}, {"name", "main"}}}}};
+  Result = call(Service, "search",
+                {{"kind", "instructions"},
+                 {"pattern", "mov reg64, imm; ...; call ->malloc"},
+                 {"limit", 5}});
+  require(Session.Calls.size() == 2 && Session.Calls[0].Operation == "search" &&
+              Session.Calls[0].Payload["kind"] == "instructions" &&
+              Session.Calls[1].Operation == "resolve",
+          "a sequence search, then the function of each match");
+  require(text(Result) ==
+              R"({"revision":"4","complete":true,"next_address":null,)"
+              R"("coverage":"decoded_executable_ranges","building":false,)"
+              R"("columns":["address","function","instructions"],)"
+              R"("rows":[["0x2bd0","main","mov rdi, 0x10; call 0x401040"]]})",
+          "a sequence shows its instructions: " + text(Result));
   const Json Unbounded{{"kind", "bytes"}, {"pattern", "90"}, {"limit", 513}};
   require(rpcError(Service,
                    request("tools/call", {{"name", "search"},

@@ -167,6 +167,11 @@ add_neverd_unittest(NeverDRemoteDebugTests
   LINK_COMPONENTS RemoteDebug
 )
 
+add_neverd_unittest(NeverDInstructionPatternTests
+  InstructionPatternTests.cpp
+  LINK_COMPONENTS Decode IRLow Support
+)
+
 add_neverd_unittest(NeverDSupportHostMemoryTests
   SupportHostMemoryTests.cpp
   LINK_COMPONENTS Support
