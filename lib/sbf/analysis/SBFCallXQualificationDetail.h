@@ -70,6 +70,10 @@ public:
   MedInstructionIndex Index;
   llvm::BitVector Reachable;
   llvm::BitVector External;
+  /// Completed exclusions, indexed before route discovery and refreshed
+  /// after the later guard and projection passes. Never narrow the
+  /// underlying graph used for all-predecessor proofs.
+  llvm::BitVector Excluded;
   llvm::DenseMap<size_t, size_t> BorrowedMethods;
   std::set<uint64_t> Materialized;
   std::vector<llvm::SmallVector<size_t, 1>> Pred;
@@ -94,6 +98,7 @@ public:
     return It->second;
   }
 
+  void indexExclusions();
   bool entry(size_t S) const { return External[S] || Calls.contains(S); }
   bool stops(const MedInstruction &I) const;
   bool guest(const MedInstruction &I) const;

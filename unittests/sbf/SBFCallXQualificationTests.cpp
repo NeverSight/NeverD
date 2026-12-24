@@ -967,5 +967,95 @@ TEST(SBFCallXQualification, ProjectionRespectsAliasedSpillOverwrites) {
   check(Code, 13, CallXProofKind::Unresolved, {}, Data);
 }
 
+TEST(SBFCallXQualification, LateExclusionWithdrawsAConflictingRoute) {
+  // The table is active but its only caller loads the drop, not the
+  // method. The method's first CALLX is excluded by projection, after
+  // route discovery. It cannot justify reaching the second CALLX.
+  auto Code = test::loadImm64(5, 0x19280);
+  llvm::append_range(Code, Text{encode(Opcode::LD_DW_REG, 2, 1, 7),
+                                encode(Opcode::LD_DW_REG, 4, 2, 0),
+                                encode(Opcode::CALL_REG, 4),
+                                encode(Opcode::EXIT), encode(Opcode::EXIT)});
+  llvm::append_range(Code,
+                     test::loadImm64(8, kBytecodeStart + 6 * kInstructionSize));
+  llvm::append_range(Code,
+                     Text{encode(Opcode::LD_DW_REG, 3, 1, 0),
+                          encode(Opcode::CALL_REG, 3),
+                          encode(Opcode::CALL_REG, 8), encode(Opcode::EXIT)});
+  const auto Data = table(6, 7);
+  check(Code, 10, CallXProofKind::ProjectedDispatch, {}, Data);
+  check(Code, 11, CallXProofKind::Unresolved, {}, Data);
+  // A real demand for the method makes both calls possible again.
+  Code[3] = encode(Opcode::LD_DW_REG, 4, 2, 24);
+  check(Code, 10, CallXProofKind::Unresolved, {}, Data);
+  check(Code, 11, CallXProofKind::SelectedRoute, {}, Data, 6);
+}
+
+TEST(SBFCallXQualification, SelectedRoutesAvoidExcludedCalls) {
+  // Keeping private scalar fields is a stronger rule in the guard
+  // solver than in path replay. The shorter path crosses an excluded
+  // call. Both the predecessor walk and a helper return must avoid it.
+  auto verify = [](const Text &Code, size_t Site, size_t Target,
+                   size_t Excluded, size_t Detour) {
+    SCOPED_TRACE(Site);
+    AnalyzeOptions Opts;
+    Opts.StopAfter = AnalysisStage::MedIR;
+    auto P = analyze(test::makeImage(Code, {}), Opts);
+    ASSERT_TRUE(bool(P)) << llvm::toString(P.takeError());
+    auto Q = qualifyCallX(*P);
+    ASSERT_TRUE(bool(Q)) << llvm::toString(Q.takeError());
+    auto At = [&](size_t Slot) {
+      return llvm::find_if(Q->Sites,
+                           [=](const auto &R) { return R.Slot == Slot; });
+    };
+    auto Guard = At(Excluded);
+    auto Selected = At(Site);
+    ASSERT_NE(Guard, Q->Sites.end());
+    ASSERT_NE(Selected, Q->Sites.end());
+    ASSERT_EQ(Guard->Kind, CallXProofKind::LocalGuard);
+    ASSERT_EQ(Selected->Kind, CallXProofKind::SelectedRoute);
+    EXPECT_EQ(Selected->TargetSlot, Target);
+    EXPECT_FALSE(llvm::is_contained(Selected->Witness, Excluded));
+    EXPECT_TRUE(llvm::is_contained(Selected->Witness, Detour));
+  };
+
+  Text Direct{encode(Opcode::CALL_REG, 5)};
+  llvm::append_range(
+      Direct, test::loadImm64(8, kBytecodeStart + 15 * kInstructionSize));
+  llvm::append_range(
+      Direct,
+      Text{encode(Opcode::MOV64_IMM, 1), encode(Opcode::ST_DW_REG, 10, 1, -48),
+           encode(Opcode::CALL_REG, 3), encode(Opcode::LD_DW_REG, 6, 10, -48),
+           encode(Opcode::JEQ64_IMM, 6, 0, 2), encode(Opcode::CALL_REG, 3),
+           encode(Opcode::JA, 0, 0, 3), encode(Opcode::MOV64_IMM, 1),
+           encode(Opcode::MOV64_IMM, 2), encode(Opcode::MOV64_IMM, 3),
+           encode(Opcode::CALL_REG, 8), encode(Opcode::EXIT),
+           encode(Opcode::EXIT)});
+  verify(Direct, 13, 15, 8, 10);
+  // When the detour exits, the excluded arm is not a valid fallback.
+  Direct[7] = encode(Opcode::JEQ64_IMM, 6, 0, 6);
+  check(Direct, 13, CallXProofKind::Unresolved);
+
+  Text Helper{encode(Opcode::CALL_REG, 5),
+              encode(Opcode::MOV64_REG, 1, 10),
+              encode(Opcode::ADD64_IMM, 1, 0, 0, -56),
+              encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+              encode(Opcode::LD_DW_REG, 4, 10, -48),
+              encode(Opcode::CALL_REG, 4),
+              encode(Opcode::EXIT),
+              encode(Opcode::EXIT)};
+  llvm::append_range(Helper,
+                     test::loadImm64(7, kBytecodeStart + 7 * kInstructionSize));
+  llvm::append_range(
+      Helper,
+      Text{encode(Opcode::ST_DW_REG, 1, 7, 8), encode(Opcode::MOV64_IMM, 6),
+           encode(Opcode::ST_DW_REG, 10, 6, -48), encode(Opcode::CALL_REG, 3),
+           encode(Opcode::LD_DW_REG, 6, 10, -48),
+           encode(Opcode::JEQ64_IMM, 6, 0, 2), encode(Opcode::CALL_REG, 3),
+           encode(Opcode::EXIT), encode(Opcode::MOV64_IMM, 1),
+           encode(Opcode::MOV64_IMM, 2), encode(Opcode::EXIT)});
+  verify(Helper, 5, 7, 16, 18);
+}
+
 } // namespace
 } // namespace neverd::sbf

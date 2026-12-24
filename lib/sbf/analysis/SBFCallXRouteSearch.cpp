@@ -357,7 +357,7 @@ Search::Search(Graph &G) : G(G), ExitNext(G.Pred.size(), G.Pred.size()) {
   for (size_t J = 0; J < Q.size(); ++J) {
     const auto S = Q[J];
     for (auto PC : G.Pred[S])
-      if (!canReturn(PC)) {
+      if (!G.Excluded[PC] && !canReturn(PC)) {
         ExitNext[PC] = S;
         Q.push_back(PC);
       }
@@ -414,7 +414,7 @@ bool Search::fix(Route &R, size_t Bad, std::optional<size_t> JoinBefore,
       return true;
     }
     const auto *A = G.Index.find(S);
-    if (!A)
+    if (!A || G.Excluded[S])
       continue;
     if (!G.stops(*A) && Back.try_emplace(after(*A), S).second)
       Q.push_back(after(*A));
@@ -992,7 +992,7 @@ const Route &Search::setup(size_t Start) {
       break;
     }
     for (auto P : G.Pred[S])
-      if (Next.try_emplace(P, S).second)
+      if (!G.Excluded[P] && Next.try_emplace(P, S).second)
         Q.push_back(P);
   }
   return R;
@@ -1196,7 +1196,7 @@ void Search::run(CallXProof &P, Phase Strategy) {
           if (Towards.try_emplace(Caller, PC).second)
             Q.push_back(Caller);
     auto enqueue = [&](size_t S, bool Through) {
-      if (Towards.try_emplace(S, PC).second) {
+      if (!G.Excluded[S] && Towards.try_emplace(S, PC).second) {
         Q.push_back(S);
         if (Through)
           Across.insert(S);

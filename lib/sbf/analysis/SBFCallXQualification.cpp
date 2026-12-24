@@ -89,12 +89,20 @@ std::optional<size_t> Graph::target(Value Address) const {
   return S;
 }
 
+void Graph::indexExclusions() {
+  for (const auto &P : Report.Sites)
+    if (P.Kind != CallXProofKind::Unresolved && !P.TargetSlot)
+      Excluded.set(P.Slot);
+}
+
 bool Graph::permitsCall(const MedInstruction &I, const MachineState &M,
                         bool Returns) const {
   if (Returns && stops(I))
     return false;
   if (I.Op != Operation::CallX)
     return true;
+  if (Excluded[I.Slot])
+    return false;
   const auto &Callee = M[I.CallRegister];
   if (Callee.ValueKind == Kind::StackAddress ||
       Callee.ValueKind == Kind::SymbolicAddress)
@@ -457,7 +465,7 @@ Graph::Graph(const SBFProgram &Program, const CallXRelocatedClosure &RC,
     : P(Program), Closure(RC), Sources(Origin), Options(Opts), Report(Result),
       Index(P.Med, P.Low.Instructions.size()),
       Reachable(P.Low.Instructions.size()), External(Reachable.size()),
-      Pred(Reachable.size()) {
+      Excluded(Reachable.size()), Pred(Reachable.size()) {
   for (auto [A, B] : RC.ReachableRanges)
     Reachable.set(A, B);
   if (Options.BorrowedFormatting)
@@ -530,6 +538,7 @@ qualifyCallX(const SBFProgram &Program,
     callx::proveReserveGuards(G);
   callx::proveResultGuards(G);
   callx::proveGuardedSlices(G);
+  G.indexExclusions();
   callx::proveFormatterBindings(G);
   callx::discoverRoutes(G);
   if (Options.ProjectedMethods)
@@ -541,6 +550,18 @@ qualifyCallX(const SBFProgram &Program,
   callx::proveTaggedGuards(G);
   callx::proveCapacityGuards(G);
   callx::proveCollections(G);
+
+  // Later passes can rule out an intermediate call that was still
+  // open during discovery. A contradictory route supplies neither a
+  // target nor an exclusion. Other proof kinds list locations, not paths.
+  G.indexExclusions();
+  for (auto &P : Result.Sites)
+    if (P.Kind == CallXProofKind::SelectedRoute &&
+        llvm::any_of(P.Witness, [&](size_t S) { return G.Excluded[S]; })) {
+      const size_t Slot = P.Slot;
+      P = {};
+      P.Slot = Slot;
+    }
 
   // Never truncate a witness to meet an output limit. The budget is per
   // image, and includes the non-route proof kinds and shared closure.
