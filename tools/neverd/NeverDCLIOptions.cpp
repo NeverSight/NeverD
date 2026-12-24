@@ -2088,26 +2088,53 @@ cl::opt<std::string>
 // Debug options
 //===----------------------------------------------------------------------===//
 
-cl::opt<std::string>
-    DebugConnect("connect",
-                 cl::desc("The stub: host:port, or unix:path on a POSIX host"),
-                 cl::Required, cl::value_desc("stub"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugConnect(
+    "connect",
+    cl::desc("The stub: host:port, or unix:path on a POSIX host; or give "
+             "the stub's command after --"),
+    cl::init(""), cl::value_desc("stub"), cl::sub(DebugCmd));
+cl::list<std::string> DebugCommand(
+    cl::Positional,
+    cl::desc("[-- <stub command>...]: a stub that serves the protocol on "
+             "its standard input and output (gdbserver - PROGRAM), on a "
+             "POSIX host"),
+    cl::sub(DebugCmd));
 cl::opt<std::string> DebugBinary(
     "binary",
     cl::desc("The program's file: its functions and symbols name addresses"),
     cl::init(""), cl::value_desc("file"), cl::sub(DebugCmd));
 cl::opt<std::string> DebugLoadBias(
     "load-bias",
-    cl::desc("How far past its link addresses the program's image lies"),
+    cl::desc("How far past its link addresses the file of --binary lies"),
     cl::init(""), cl::value_desc("offset"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugLoadAddress(
+    "load-address",
+    cl::desc("Where the lowest address of the file of --binary lies"),
+    cl::init(""), cl::value_desc("address"), cl::sub(DebugCmd));
+cl::opt<std::string> DebugModule(
+    "module",
+    cl::desc("The file of --binary is this shared library of the process, "
+             "by its name there or its file's name"),
+    cl::init(""), cl::value_desc("name"), cl::sub(DebugCmd));
+cl::opt<bool> DebugAdvance(
+    "advance",
+    cl::desc("With --module: run the program to its entry first where the "
+             "library is not mapped yet"),
+    cl::sub(DebugCmd));
+cl::opt<bool> DebugNoPseudocode(
+    "no-pseudocode",
+    cl::desc("Report stops without their line of the function's pseudocode"),
+    cl::sub(DebugCmd));
 cl::opt<std::string> DebugOperations(
     "do",
     cl::desc("Operations, parted by ';': features, state, regs [all], reg "
              "NAME, wreg NAME VALUE, mem ADDR SIZE, wmem ADDR HEX, break ADDR "
              "[KIND], clear ADDR [KIND], hbreak ADDR [KIND], hclear ADDR "
              "[KIND], watch|rwatch|awatch ADDR SIZE, unwatch|unrwatch|"
-             "unawatch ADDR SIZE, continue, step, threads, thread ID, detach, "
-             "kill; an address may be a function or a symbol of --binary"),
+             "unawatch ADDR SIZE, breakpoints, continue, step, go, wait, "
+             "interrupt, threads, thread ID, libraries, detach, kill; an "
+             "address is a number, link: and a number as the file links it, "
+             "or a function or a symbol of --binary"),
     cl::Required, cl::value_desc("operations"), cl::sub(DebugCmd));
 cl::opt<std::string> DebugByteOrder(
     "byte-order",

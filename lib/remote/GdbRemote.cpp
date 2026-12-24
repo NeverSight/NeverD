@@ -46,9 +46,17 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <signal.h>
+#include <spawn.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#else
+extern char **environ;
+#endif
 #endif
 
 namespace neverd::remote {
@@ -186,6 +194,49 @@ private:
   SocketHandle S;
 };
 
+#ifndef _WIN32
+/// A command whose standard input and output are one end of a socket pair;
+/// the other end is the stream.
+class CommandTransport final : public Transport {
+public:
+  CommandTransport(SocketHandle S, pid_t Command)
+      : S(S), Stream(std::make_unique<SocketTransport>(S)), Command(Command) {}
+  ~CommandTransport() override {
+    // Its input ends: the command leaves by itself, what it still writes
+    // read and dropped, or is ended with the group it leads.
+    ::shutdown(S, SHUT_WR);
+    int Status = 0;
+    bool Left = false;
+    for (unsigned Waited = 0;
+         !Left && Waited < limits::remote::kCommandExitMilliseconds;
+         Waited += 10) {
+      char Dropped[4096];
+      if (ready(S, /*Write=*/false, std::chrono::milliseconds(10)))
+        (void)::recv(S, Dropped, sizeof Dropped, 0);
+      Left = ::waitpid(Command, &Status, WNOHANG) != 0;
+    }
+    Stream.reset();
+    if (Left)
+      return;
+    ::kill(-Command, SIGKILL);
+    ::kill(Command, SIGKILL);
+    ::waitpid(Command, &Status, 0);
+  }
+
+  llvm::Error write(llvm::StringRef Bytes) override {
+    return Stream->write(Bytes);
+  }
+  llvm::Expected<std::string> read(std::chrono::milliseconds Timeout) override {
+    return Stream->read(Timeout);
+  }
+
+private:
+  SocketHandle S;
+  std::unique_ptr<SocketTransport> Stream;
+  pid_t Command;
+};
+#endif
+
 /// Connect \p S to \p Address within \p Timeout.
 bool connectWithin(SocketHandle S, const sockaddr *Address, socklen_t Size,
                    std::chrono::milliseconds Timeout) {
@@ -252,6 +303,63 @@ llvm::Error replyError(const llvm::Twine &What, llvm::StringRef Reply) {
                    Reply.drop_front() + ")");
   return failure("the stub answered " + What + " with '" +
                  Reply.take_front(64) + "'");
+}
+
+/// \p Text with XML's five named characters written out.
+std::string unescapeXML(llvm::StringRef Text) {
+  static constexpr std::pair<llvm::StringLiteral, char> Named[] = {
+      {"&amp;", '&'},
+      {"&lt;", '<'},
+      {"&gt;", '>'},
+      {"&quot;", '"'},
+      {"&apos;", '\''}};
+  std::string Out;
+  while (!Text.empty()) {
+    bool Taken = false;
+    for (const auto &[Name, Character] : Named)
+      if (Text.consume_front(Name)) {
+        Out.push_back(Character);
+        Taken = true;
+        break;
+      }
+    if (Taken)
+      continue;
+    Out.push_back(Text.front());
+    Text = Text.drop_front();
+  }
+  return Out;
+}
+
+/// Visit each tag of the XML \p Text with its element's name, the tag's
+/// text and what follows it. A comment may hold tags, as QEMU's
+/// descriptions comment registers out: none of them counts.
+llvm::Error eachTag(
+    llvm::StringRef Text,
+    llvm::function_ref<llvm::Error(llvm::StringRef Element, llvm::StringRef Tag,
+                                   llvm::StringRef After)>
+        Visit) {
+  llvm::StringRef Rest = Text;
+  while (true) {
+    const size_t Open = Rest.find('<');
+    if (Open == llvm::StringRef::npos)
+      return llvm::Error::success();
+    if (Rest.substr(Open).starts_with("<!--")) {
+      const size_t End = Rest.find("-->", Open + 4);
+      if (End == llvm::StringRef::npos)
+        return llvm::Error::success();
+      Rest = Rest.drop_front(End + 3);
+      continue;
+    }
+    const size_t Close = Rest.find('>', Open);
+    if (Close == llvm::StringRef::npos)
+      return llvm::Error::success();
+    const llvm::StringRef Tag = Rest.slice(Open + 1, Close);
+    Rest = Rest.drop_front(Close + 1);
+    if (llvm::Error E = Visit(
+            Tag.take_until([](char C) { return llvm::isSpace(C) || C == '/'; }),
+            Tag, Rest))
+      return E;
+  }
 }
 
 /// The value of attribute \p Name of the XML tag \p Tag.
@@ -337,6 +445,53 @@ Transport::connect(llvm::StringRef Spec, std::chrono::milliseconds Timeout) {
   }
   freeaddrinfo(Found);
   return failure("nothing listens at " + Spec);
+}
+
+llvm::Expected<std::unique_ptr<Transport>>
+Transport::spawn(llvm::ArrayRef<std::string> Command) {
+  if (Command.empty())
+    return failure("no stub command is given");
+#ifdef _WIN32
+  return failure("a stub command needs a POSIX host");
+#else
+  int Pair[2];
+  if (::socketpair(AF_UNIX, SOCK_STREAM, 0, Pair) != 0)
+    return failure("a socket pair does not open (" + llvm::Twine(errno) + ")");
+  // The command's input and output are one end; this end stays here.
+  ::fcntl(Pair[0], F_SETFD, FD_CLOEXEC);
+  posix_spawn_file_actions_t Actions;
+  posix_spawn_file_actions_init(&Actions);
+  posix_spawn_file_actions_adddup2(&Actions, Pair[1], STDIN_FILENO);
+  posix_spawn_file_actions_adddup2(&Actions, Pair[1], STDOUT_FILENO);
+  if (Pair[1] != STDIN_FILENO && Pair[1] != STDOUT_FILENO)
+    posix_spawn_file_actions_addclose(&Actions, Pair[1]);
+  // It leads a group of its own, which ends with it.
+  posix_spawnattr_t Attributes;
+  posix_spawnattr_init(&Attributes);
+  posix_spawnattr_setflags(&Attributes, POSIX_SPAWN_SETPGROUP);
+  posix_spawnattr_setpgroup(&Attributes, 0);
+  std::vector<char *> Arguments;
+  for (const std::string &Argument : Command)
+    Arguments.push_back(const_cast<char *>(Argument.c_str()));
+  Arguments.push_back(nullptr);
+#ifdef __APPLE__
+  char **Environment = *_NSGetEnviron();
+#else
+  char **Environment = environ;
+#endif
+  pid_t Child = 0;
+  const int Failed = ::posix_spawnp(&Child, Arguments[0], &Actions, &Attributes,
+                                    Arguments.data(), Environment);
+  posix_spawnattr_destroy(&Attributes);
+  posix_spawn_file_actions_destroy(&Actions);
+  ::close(Pair[1]);
+  if (Failed) {
+    ::close(Pair[0]);
+    return failure("the stub command " + Command.front() +
+                   " does not start: " + std::strerror(Failed));
+  }
+  return std::make_unique<CommandTransport>(Pair[0], Child);
+#endif
 }
 
 std::string frame(llvm::StringRef Data) {
@@ -561,7 +716,12 @@ SignalNumbers Session::signalNumbers() const {
 }
 
 llvm::Error Session::live() const {
-  return Ended ? failure("the program has ended") : llvm::Error::success();
+  if (Ended)
+    return failure("the program has ended");
+  if (Running)
+    return failure("the program is running: wait for its stop or interrupt "
+                   "it first");
+  return llvm::Error::success();
 }
 
 llvm::Error Session::start() {
@@ -629,77 +789,66 @@ llvm::Error Session::readDescription() {
       return Text.takeError();
     // Each tag: <architecture>, <xi:include href=...>, <vector>, <union>,
     // <reg ...>.
-    llvm::StringRef Rest = *Text;
-    while (true) {
-      const size_t Open = Rest.find('<');
-      if (Open == llvm::StringRef::npos)
-        break;
-      // A comment may hold tags, as QEMU's descriptions comment registers
-      // out: none of them counts.
-      if (Rest.substr(Open).starts_with("<!--")) {
-        const size_t End = Rest.find("-->", Open + 4);
-        if (End == llvm::StringRef::npos)
-          break;
-        Rest = Rest.drop_front(End + 3);
-        continue;
-      }
-      const size_t Close = Rest.find('>', Open);
-      if (Close == llvm::StringRef::npos)
-        break;
-      const llvm::StringRef Tag = Rest.slice(Open + 1, Close);
-      Rest = Rest.drop_front(Close + 1);
-      const llvm::StringRef Element =
-          Tag.take_until([](char C) { return llvm::isSpace(C) || C == '/'; });
-      if (Element == "architecture") {
-        Architecture =
-            Rest.take_until([](char C) { return C == '<'; }).trim().str();
-      } else if (Element == "xi:include") {
-        if (std::optional<std::string> Href = attribute(Tag, "href"))
-          if (!llvm::is_contained(Files, *Href))
-            Files.push_back(*Href);
-      } else if (Element == "vector" || Element == "union") {
-        if (std::optional<std::string> Id = attribute(Tag, "id"))
-          VectorTypes.push_back(*Id);
-      } else if (Element == "reg") {
-        std::optional<std::string> Name = attribute(Tag, "name");
-        std::optional<std::string> Bits = attribute(Tag, "bitsize");
-        Found Item;
-        if (!Name || !Bits ||
-            llvm::StringRef(*Bits).getAsInteger(10, Item.R.Bits) ||
-            !Item.R.Bits || Item.R.Bits % 8)
-          return failure("the target description holds a register without "
-                         "a name or a size of whole bytes");
-        Item.R.Name = *Name;
-        const auto Number = [&](llvm::StringRef Key,
-                                std::optional<unsigned> &To,
-                                unsigned Radix) -> llvm::Error {
-          std::optional<std::string> Text = attribute(Tag, Key);
-          if (!Text)
-            return llvm::Error::success();
-          // value_regnums lists the registers it is part of, in decimal;
-          // the first holds it.
-          llvm::StringRef First = llvm::StringRef(*Text).split(',').first;
-          unsigned Value = 0;
-          if (First.getAsInteger(Radix, Value))
-            return failure("register " + *Name + " has the " + Key + " " +
-                           *Text);
-          To = Value;
-          return llvm::Error::success();
-        };
-        if (llvm::Error E = Number("regnum", Item.Number, 10))
-          return E;
-        if (llvm::Error E = Number("offset", Item.Offset, 10))
-          return E;
-        if (llvm::Error E = Number("value_regnums", Item.Container, 10))
-          return E;
-        Item.R.Group = attribute(Tag, "group").value_or("");
-        Item.R.Type = attribute(Tag, "type")
-                          .value_or(attribute(Tag, "encoding").value_or(""));
-        Item.R.Generic = attribute(Tag, "generic").value_or("");
-        Item.R.Derived = Item.Container.has_value();
-        Listed.push_back(std::move(Item));
-      }
-    }
+    if (llvm::Error E = eachTag(
+            *Text,
+            [&](llvm::StringRef Element, llvm::StringRef Tag,
+                llvm::StringRef After) -> llvm::Error {
+              if (Element == "architecture") {
+                Architecture = After.take_until([](char C) { return C == '<'; })
+                                   .trim()
+                                   .str();
+              } else if (Element == "xi:include") {
+                if (std::optional<std::string> Href = attribute(Tag, "href"))
+                  if (!llvm::is_contained(Files, *Href))
+                    Files.push_back(*Href);
+              } else if (Element == "vector" || Element == "union") {
+                if (std::optional<std::string> Id = attribute(Tag, "id"))
+                  VectorTypes.push_back(*Id);
+              } else if (Element == "reg") {
+                std::optional<std::string> Name = attribute(Tag, "name");
+                std::optional<std::string> Bits = attribute(Tag, "bitsize");
+                Found Item;
+                if (!Name || !Bits ||
+                    llvm::StringRef(*Bits).getAsInteger(10, Item.R.Bits) ||
+                    !Item.R.Bits || Item.R.Bits % 8)
+                  return failure(
+                      "the target description holds a register without "
+                      "a name or a size of whole bytes");
+                Item.R.Name = *Name;
+                const auto Number = [&](llvm::StringRef Key,
+                                        std::optional<unsigned> &To,
+                                        unsigned Radix) -> llvm::Error {
+                  std::optional<std::string> Text = attribute(Tag, Key);
+                  if (!Text)
+                    return llvm::Error::success();
+                  // value_regnums lists the registers it is part of, in
+                  // decimal; the first holds it.
+                  llvm::StringRef First =
+                      llvm::StringRef(*Text).split(',').first;
+                  unsigned Value = 0;
+                  if (First.getAsInteger(Radix, Value))
+                    return failure("register " + *Name + " has the " + Key +
+                                   " " + *Text);
+                  To = Value;
+                  return llvm::Error::success();
+                };
+                if (llvm::Error E = Number("regnum", Item.Number, 10))
+                  return E;
+                if (llvm::Error E = Number("offset", Item.Offset, 10))
+                  return E;
+                if (llvm::Error E = Number("value_regnums", Item.Container, 10))
+                  return E;
+                Item.R.Group = attribute(Tag, "group").value_or("");
+                Item.R.Type =
+                    attribute(Tag, "type")
+                        .value_or(attribute(Tag, "encoding").value_or(""));
+                Item.R.Generic = attribute(Tag, "generic").value_or("");
+                Item.R.Derived = Item.Container.has_value();
+                Listed.push_back(std::move(Item));
+              }
+              return llvm::Error::success();
+            }))
+      return E;
   }
   if (Listed.empty())
     return failure("the target description names no registers");
@@ -801,6 +950,7 @@ llvm::Expected<StopReply> Session::stop(std::chrono::milliseconds Wait) {
     if (R->Thread)
       CurrentThread = R->Thread;
     Ended = R->Type != StopReply::Signal;
+    Running = false;
     return R;
   }
 }
@@ -997,8 +1147,7 @@ llvm::Error Session::clearPoint(unsigned Kind, uint64_t Address,
   return llvm::Error::success();
 }
 
-llvm::Expected<StopReply> Session::run(bool Step,
-                                       std::chrono::milliseconds Wait) {
+llvm::Error Session::launch(bool Step) {
   const auto Cont = Features.find("vCont");
   const bool ByCont =
       Cont != Features.end() &&
@@ -1010,24 +1159,47 @@ llvm::Expected<StopReply> Session::run(bool Step,
       Packet += ":" + llvm::utohexstr(*CurrentThread, /*LowerCase=*/true);
   }
   if (llvm::Error E = send(Packet))
-    return std::move(E);
+    return E;
+  Running = true;
+  return llvm::Error::success();
+}
+
+llvm::Expected<std::optional<StopReply>>
+Session::wait(std::chrono::milliseconds Wait) {
+  if (!Running)
+    return failure("the program is not running");
   llvm::Expected<StopReply> R = stop(Wait);
   if (R)
-    return R;
-  bool Running = false;
-  if (llvm::Error E = llvm::handleErrors(
-          R.takeError(), [&](const TimedOut &) { Running = true; }))
+    return std::optional<StopReply>(std::move(*R));
+  if (llvm::Error E =
+          llvm::handleErrors(R.takeError(), [](const TimedOut &) {}))
     return std::move(E);
-  // Still running: interrupt it, and read the stop that follows.
+  return std::nullopt;
+}
+
+llvm::Expected<StopReply> Session::interrupt() {
+  if (!Running)
+    return failure("the program is not running");
   if (llvm::Error E = Stream->write(llvm::StringRef("\x03", 1)))
     return std::move(E);
   return stop(Timeout);
 }
 
-llvm::Expected<StopReply> Session::resume(bool Step,
-                                          std::chrono::milliseconds Wait) {
-  if (llvm::Error E = live())
+llvm::Expected<StopReply> Session::run(bool Step,
+                                       std::chrono::milliseconds Wait) {
+  if (llvm::Error E = launch(Step))
     return std::move(E);
+  llvm::Expected<std::optional<StopReply>> R = wait(Wait);
+  if (!R)
+    return R.takeError();
+  if (*R)
+    return std::move(**R);
+  // Still running: interrupt it, and read the stop that follows.
+  return interrupt();
+}
+
+llvm::Expected<std::optional<StopReply>>
+Session::leaveBreakpoint(bool Step, std::chrono::milliseconds Wait) {
   // A breakpoint where the thread stands would stop it there again: lift
   // it for one step, as GDB does.
   std::vector<Point> Lifted;
@@ -1040,23 +1212,88 @@ llvm::Expected<StopReply> Session::resume(bool Step,
         if (P.Kind <= 1 && P.Address == **PC)
           Lifted.push_back(P);
   }
-  if (!Lifted.empty()) {
-    for (const Point &P : Lifted)
-      if (llvm::Error E = point(/*Set=*/false, P))
-        return std::move(E);
-    llvm::Expected<StopReply> Stepped = run(/*Step=*/true, Wait);
+  if (Lifted.empty())
+    return std::nullopt;
+  for (const Point &P : Lifted)
+    if (llvm::Error E = point(/*Set=*/false, P))
+      return std::move(E);
+  llvm::Expected<StopReply> Stepped = run(/*Step=*/true, Wait);
+  // Set again where the program still lives to take them.
+  if (!Ended)
     for (const Point &P : Lifted)
       if (llvm::Error E = point(/*Set=*/true, P)) {
         if (!Stepped)
           llvm::consumeError(Stepped.takeError());
         return std::move(E);
       }
-    // A step that ends otherwise than by its trap ends the resumption.
-    if (!Stepped || Step || Stepped->Type != StopReply::Signal ||
-        Stepped->Code != kTrapSignal)
-      return Stepped;
-  }
+  if (!Stepped)
+    return Stepped.takeError();
+  // A step that ends otherwise than by its trap ends the resumption.
+  if (Step || Stepped->Type != StopReply::Signal ||
+      Stepped->Code != kTrapSignal)
+    return std::optional<StopReply>(std::move(*Stepped));
+  return std::nullopt;
+}
+
+llvm::Expected<StopReply> Session::resume(bool Step,
+                                          std::chrono::milliseconds Wait) {
+  if (llvm::Error E = live())
+    return std::move(E);
+  llvm::Expected<std::optional<StopReply>> Left = leaveBreakpoint(Step, Wait);
+  if (!Left)
+    return Left.takeError();
+  if (*Left)
+    return std::move(**Left);
   return run(Step, Wait);
+}
+
+llvm::Expected<std::optional<StopReply>> Session::go() {
+  if (llvm::Error E = live())
+    return std::move(E);
+  llvm::Expected<std::optional<StopReply>> Left =
+      leaveBreakpoint(/*Step=*/false, Timeout);
+  if (!Left || *Left)
+    return Left;
+  if (llvm::Error E = launch(/*Step=*/false))
+    return std::move(E);
+  return std::nullopt;
+}
+
+llvm::Expected<std::vector<Session::Library>> Session::libraries() {
+  if (llvm::Error E = live())
+    return std::move(E);
+  if (auto It = Features.find("qXfer:libraries-svr4:read");
+      It == Features.end() || It->second != "+")
+    return failure("the stub lists no shared libraries "
+                   "(qXfer:libraries-svr4:read)");
+  llvm::Expected<std::string> Text = readObject("libraries-svr4", "");
+  if (!Text)
+    return Text.takeError();
+  // <library name="..." lm="..." l_addr="..." l_ld="..."/>, one a library.
+  std::vector<Library> Out;
+  if (llvm::Error E = eachTag(
+          *Text,
+          [&](llvm::StringRef Element, llvm::StringRef Tag,
+              llvm::StringRef) -> llvm::Error {
+            if (Element != "library")
+              return llvm::Error::success();
+            std::optional<std::string> Name = attribute(Tag, "name");
+            std::optional<std::string> Bias = attribute(Tag, "l_addr");
+            Library L;
+            if (!Name || !Bias ||
+                llvm::StringRef(*Bias).getAsInteger(0, L.Bias))
+              return failure("the stub lists a shared library without a "
+                             "name or its address");
+            L.Name = unescapeXML(*Name);
+            Out.push_back(std::move(L));
+            if (Out.size() > limits::remote::kMaxLibraries)
+              return failure("the stub lists more than " +
+                             llvm::Twine(limits::remote::kMaxLibraries) +
+                             " shared libraries");
+            return llvm::Error::success();
+          }))
+    return std::move(E);
+  return Out;
 }
 
 llvm::Expected<std::vector<uint64_t>> Session::threads() {

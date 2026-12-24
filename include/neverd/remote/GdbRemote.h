@@ -13,10 +13,12 @@
 /// target.xml and the files it includes), registers and memory read and
 /// written, breakpoints and watchpoints set and cleared, the program
 /// continued or stepped to its next stop, past a breakpoint where it stands,
-/// its threads, its auxiliary vector and byte order, and the session
-/// detached or the program killed. Every wait is bounded; a stub that answers
-/// no packet in time is an error, and a program that runs past its time is
-/// interrupted.
+/// or continued without waiting and its stop taken or forced later; its
+/// threads, its auxiliary vector, its shared libraries and its byte order,
+/// and the session detached or the program killed. The stub is reached
+/// where it listens, or run as a command that speaks on its standard input
+/// and output. Every wait is bounded; a stub that answers no packet in time
+/// is an error, and a program that runs past its time is interrupted.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -38,8 +40,9 @@
 
 namespace neverd::remote {
 
-/// A byte stream to a stub: a TCP connection ("host:port") or, on POSIX
-/// hosts, a Unix socket ("unix:/path").
+/// A byte stream to a stub: a TCP connection ("host:port"), or on POSIX
+/// hosts a Unix socket ("unix:/path") or the standard input and output of a
+/// command that serves the protocol there ("gdbserver - program").
 class Transport {
 public:
   virtual ~Transport() = default;
@@ -52,6 +55,11 @@ public:
 
   static llvm::Expected<std::unique_ptr<Transport>>
   connect(llvm::StringRef Spec, std::chrono::milliseconds Timeout);
+  /// Run \p Command, found on the PATH, with its standard input and output
+  /// as the stream. The command ends with the transport: it is left a
+  /// moment to end by itself once its input closes, then ended.
+  static llvm::Expected<std::unique_ptr<Transport>>
+  spawn(llvm::ArrayRef<std::string> Command);
 };
 
 /// A register the target description names.
@@ -102,6 +110,19 @@ struct StopReply {
 
 class Session {
 public:
+  /// A breakpoint or a watchpoint the session has set.
+  struct Point {
+    unsigned Kind;
+    uint64_t Address;
+    unsigned Size;
+  };
+  /// A shared library of the process: its name as the dynamic linker has
+  /// it, and how far past its link addresses it lies.
+  struct Library {
+    std::string Name;
+    uint64_t Bias = 0;
+  };
+
   explicit Session(std::unique_ptr<Transport> Stream,
                    std::chrono::milliseconds Timeout);
 
@@ -158,12 +179,28 @@ public:
   /// breakpoint instruction.
   llvm::Error setPoint(unsigned Kind, uint64_t Address, unsigned Size);
   llvm::Error clearPoint(unsigned Kind, uint64_t Address, unsigned Size);
+  llvm::ArrayRef<Point> points() const { return Points; }
 
   /// Continue, or step the current thread one instruction, and wait at most
   /// \p Run for the next stop; a program still running then is interrupted,
   /// and its stop is returned. A breakpoint where the thread stands is
   /// lifted for one step first, so that the program leaves it.
   llvm::Expected<StopReply> resume(bool Step, std::chrono::milliseconds Run);
+  /// Continue without waiting for the next stop: wait() or interrupt()
+  /// takes it. A stop is returned at once where leaving a breakpoint ended
+  /// otherwise than by its step.
+  llvm::Expected<std::optional<StopReply>> go();
+  /// Whether the program runs: until its stop is taken nothing of it is
+  /// read or written.
+  bool running() const { return Running; }
+  /// The running program's next stop, or none where it still runs after
+  /// \p Wait.
+  llvm::Expected<std::optional<StopReply>> wait(std::chrono::milliseconds Wait);
+  /// Interrupt the running program and take its stop.
+  llvm::Expected<StopReply> interrupt();
+  /// The shared libraries of the process, as the stub lists them
+  /// (qXfer:libraries-svr4).
+  llvm::Expected<std::vector<Library>> libraries();
   llvm::Expected<std::vector<uint64_t>> threads();
   /// Read registers of, and step, thread \p Thread from now on.
   llvm::Error selectThread(uint64_t Thread);
@@ -174,18 +211,18 @@ public:
   llvm::Error kill();
 
 private:
-  struct Point {
-    unsigned Kind;
-    uint64_t Address;
-    unsigned Size;
-  };
-
   llvm::Error send(llvm::StringRef Packet);
   llvm::Expected<std::string> receive(std::chrono::milliseconds Timeout);
   llvm::Expected<StopReply> stop(std::chrono::milliseconds Timeout);
   llvm::Expected<StopReply> run(bool Step, std::chrono::milliseconds Run);
+  /// Send the packet that resumes the program, or steps its current thread.
+  llvm::Error launch(bool Step);
+  /// Step the thread off a breakpoint where it stands, lifted for that
+  /// step; the stop that ends the resumption there, or none to go on.
+  llvm::Expected<std::optional<StopReply>>
+  leaveBreakpoint(bool Step, std::chrono::milliseconds Run);
   llvm::Error point(bool Set, const Point &P);
-  /// An error for a program that has ended.
+  /// An error for a program that has ended, or that runs.
   llvm::Error live() const;
   llvm::Error readDescription();
 
@@ -201,6 +238,7 @@ private:
   /// The host's system as the stub names it (lldb's ostype), or empty.
   std::string System;
   bool Ended = false;
+  bool Running = false;
   uint64_t PacketBytes = 4096;
   /// Whether the stub answers 'p', until it answers it with nothing.
   bool ReadsOneRegister = true;

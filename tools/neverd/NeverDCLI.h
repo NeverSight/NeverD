@@ -310,7 +310,9 @@ extern llvm::cl::SubCommand HeadersCmd;
 extern llvm::cl::SubCommand ObjdumpCmd, ObjeditCmd;
 extern llvm::cl::SubCommand DebugCmd;
 extern llvm::cl::opt<std::string> DebugConnect, DebugBinary, DebugLoadBias,
-    DebugOperations, DebugByteOrder;
+    DebugLoadAddress, DebugModule, DebugOperations, DebugByteOrder;
+extern llvm::cl::opt<bool> DebugAdvance, DebugNoPseudocode;
+extern llvm::cl::list<std::string> DebugCommand;
 extern llvm::cl::opt<unsigned> DebugReplyMs, DebugRunMs;
 extern llvm::cl::opt<std::string> ObjectDumpInput;
 extern llvm::cl::SubCommand EntryPointsCmd;

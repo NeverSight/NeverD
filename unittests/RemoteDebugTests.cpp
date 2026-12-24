@@ -12,11 +12,14 @@
 /// run-length data read from 'g' where the stub reads no single register,
 /// memory in chunks the packet size bounds, breakpoints, console output
 /// before a stop, a breakpoint stepped past where the thread stands, a run
-/// interrupted when it does not stop, threads, and the session detached.
+/// interrupted when it does not stop, the program resumed without waiting
+/// and its stop taken later, threads, and the session detached.
 /// The other describes them as lldb-server does: offsets in no order of
 /// their numbers, parts of registers, a register past the 'g' packet read
 /// on its own, the program counter by its role, an auxiliary vector of
-/// escaped bytes, and a reply of a wrong checksum refused.
+/// escaped bytes, the shared libraries of the process, and a reply of a
+/// wrong checksum refused. A command's standard input and output serve as
+/// the stream on POSIX hosts.
 //===----------------------------------------------------------------------===//
 
 #include "gtest/gtest.h"
@@ -248,7 +251,8 @@ private:
     if (P.rfind("qSupported", 0) == 0)
       return Kind == LLDB
                  ? "PacketSize=20000;qXfer:features:read+;QStartNoAckMode+;"
-                   "qXfer:auxv:read+;native-signals+"
+                   "qXfer:auxv:read+;native-signals+;"
+                   "qXfer:libraries-svr4:read+"
                  : "PacketSize=80;qXfer:features:read+;QStartNoAckMode+;"
                    "vContSupported+";
     if (P == "vCont?")
@@ -261,6 +265,21 @@ private:
           std::stoull(Range.substr(0, Range.find(',')), nullptr, 16);
       const std::string Text = description(File);
       // Parts of at most 40 bytes, the last marked 'l'.
+      const std::string Part =
+          Text.substr(std::min<size_t>(Offset, Text.size()), 40);
+      return (Offset + 40 >= Text.size() ? "l" : "m") + Part;
+    }
+    if (P.rfind("qXfer:libraries-svr4:read::", 0) == 0) {
+      // Two libraries, the first's name with a character XML names.
+      const std::string Text =
+          "<library-list-svr4 version=\"1.0\" main-lm=\"0x1\">"
+          "<library name=\"/lib/ld&amp;x.so\" lm=\"0x1\" "
+          "l_addr=\"0x7ffff7fc5000\" l_ld=\"0x2\"/>"
+          "<library name=\"/usr/lib/libm.so.6\" lm=\"0x3\" "
+          "l_addr=\"0x7ffff7e00000\" l_ld=\"0x4\"/>"
+          "</library-list-svr4>";
+      const uint64_t Offset =
+          std::stoull(P.substr(P.rfind(':') + 1), nullptr, 16);
       const std::string Part =
           Text.substr(std::min<size_t>(Offset, Text.size()), 40);
       return (Offset + 40 >= Text.size() ? "l" : "m") + Part;
@@ -463,6 +482,31 @@ bool inOrder(const std::vector<std::string> &Log,
   return Next == Want.size();
 }
 
+#ifndef _WIN32
+TEST(GdbRemote, ACommandServesTheStreamOnItsStandardInputAndOutput) {
+  // cat answers each byte with itself, and leaves when its input closes.
+  auto Stream = Transport::spawn({"cat"});
+  ASSERT_TRUE(bool(Stream)) << llvm::toString(Stream.takeError());
+  ASSERT_FALSE(bool((*Stream)->write("$g#67")));
+  std::string Back;
+  while (Back.size() < 5) {
+    auto More = (*Stream)->read(2000ms);
+    ASSERT_TRUE(bool(More)) << llvm::toString(More.takeError());
+    ASSERT_FALSE(More->empty());
+    Back += *More;
+  }
+  EXPECT_EQ(Back, "$g#67");
+  auto Quiet = (*Stream)->read(50ms);
+  ASSERT_TRUE(bool(Quiet));
+  EXPECT_TRUE(Quiet->empty());
+  Stream->reset();
+  auto Missing = Transport::spawn({"neverd-no-such-stub-command"});
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_NE(llvm::toString(Missing.takeError()).find("does not start"),
+            std::string::npos);
+}
+#endif
+
 TEST(GdbRemote, ASessionWithAStubThatDescribesItsRegistersAsGDBDoes) {
   FakeStub Stub(FakeStub::GDB);
   auto Stream = Transport::connect(Stub.spec(), 2000ms);
@@ -537,6 +581,35 @@ TEST(GdbRemote, ASessionWithAStubThatDescribesItsRegistersAsGDBDoes) {
   auto Step = S.resume(true, 2000ms);
   ASSERT_TRUE(bool(Step));
   EXPECT_EQ(Step->Code, 5u);
+  // On without waiting: nothing of a running program is read, a wait that
+  // runs out says it still runs, and an interrupt takes its stop.
+  EXPECT_FALSE(S.running());
+  auto NotRunning = S.wait(100ms);
+  ASSERT_FALSE(bool(NotRunning));
+  llvm::consumeError(NotRunning.takeError());
+  auto Went = S.go();
+  ASSERT_TRUE(bool(Went)) << llvm::toString(Went.takeError());
+  EXPECT_FALSE(Went->has_value());
+  EXPECT_TRUE(S.running());
+  auto WhileRunning = S.readRegisters();
+  ASSERT_FALSE(bool(WhileRunning));
+  EXPECT_NE(llvm::toString(WhileRunning.takeError()).find("is running"),
+            std::string::npos);
+  auto Still = S.wait(100ms);
+  ASSERT_TRUE(bool(Still)) << llvm::toString(Still.takeError());
+  EXPECT_FALSE(Still->has_value());
+  EXPECT_TRUE(S.running());
+  auto Taken = S.interrupt();
+  ASSERT_TRUE(bool(Taken)) << llvm::toString(Taken.takeError());
+  EXPECT_EQ(Taken->Code, 2u);
+  EXPECT_FALSE(S.running());
+  ASSERT_EQ(S.points().size(), 1u);
+  EXPECT_EQ(S.points()[0].Address, 0x1004u);
+  // This stub lists no shared libraries.
+  auto NoList = S.libraries();
+  ASSERT_FALSE(bool(NoList));
+  EXPECT_NE(llvm::toString(NoList.takeError()).find("libraries-svr4"),
+            std::string::npos);
   auto Threads = S.threads();
   ASSERT_TRUE(bool(Threads)) << llvm::toString(Threads.takeError());
   EXPECT_EQ(*Threads, (std::vector<uint64_t>{1, 2}));
@@ -603,6 +676,14 @@ TEST(GdbRemote, ASessionWithAStubThatDescribesItsRegistersAsLLDBDoes) {
   auto PC = S.programCounter();
   ASSERT_TRUE(bool(PC));
   EXPECT_EQ(*PC, 0x1234u);
+  // The shared libraries, their names as XML wrote them out.
+  auto Libraries = S.libraries();
+  ASSERT_TRUE(bool(Libraries)) << llvm::toString(Libraries.takeError());
+  ASSERT_EQ(Libraries->size(), 2u);
+  EXPECT_EQ((*Libraries)[0].Name, "/lib/ld&x.so");
+  EXPECT_EQ((*Libraries)[0].Bias, 0x7ffff7fc5000u);
+  EXPECT_EQ((*Libraries)[1].Name, "/usr/lib/libm.so.6");
+  EXPECT_EQ((*Libraries)[1].Bias, 0x7ffff7e00000u);
   // The entry address from an auxiliary vector of escaped bytes.
   auto Entry = S.entryAddress();
   ASSERT_TRUE(bool(Entry)) << llvm::toString(Entry.takeError());
