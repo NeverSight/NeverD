@@ -16845,6 +16845,372 @@ static void addCallbackBTF(BinaryImage &I, const uint32_t (&Types)[N],
   I.Sections.push_back(BTF);
 }
 
+TEST(X86LinuxKernelSource, SyscallSavesThePhysicalStackBeforeSwitching) {
+  for (bool Compat : {false, true}) {
+    std::vector<uint8_t> B{0x0f, 0x01, 0xf8};
+    if (Compat)
+      B.insert(B.end(), {0x41, 0x89, 0xe0}); // mov r8d,esp
+    else
+      B.insert(B.end(), {0x65, 0x48, 0x89, 0x24, 0x25, 0x14, 0x30, 0, 0});
+    // An alternative can make the CR3 sequence reachable.
+    B.insert(B.end(), {0xeb, 6, 0x0f, 0x20, 0xdc, 0x0f, 0x22, 0xdc, 0x65, 0x48,
+                       0x8b, 0x24, 0x25, 0, 0x40, 0, 0, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(B));
+    const std::string Owner =
+        Compat ? "entry_SYSCALL_compat" : "entry_SYSCALL_64";
+    I.Symbols.front().Name = Owner;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    const auto End = Entry + I.Symbols.front().Size - 1;
+    I.addSymbol(Owner + "_safe_stack", End, 0, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("cpu_tss_rw", 0x3000, 256, false).Origin = NameOrigin::Stated;
+    I.addSymbol("cpu_current_top_of_stack", 0x4000, 8, false).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &, llvm::StringRef Text) {
+      EXPECT_TRUE(Text.contains("attribute__((naked))")) << Text.str();
+      EXPECT_TRUE(
+          Text.contains(Compat ? "%esp, %r8d" : "%rsp, %gs:cpu_tss_rw+20"));
+      EXPECT_TRUE(Text.contains("%cr3, %rsp"));
+      EXPECT_TRUE(Text.contains("%rsp, %cr3"));
+      EXPECT_TRUE(Text.contains("%gs:cpu_current_top_of_stack, %rsp"));
+      EXPECT_TRUE(Text.contains("jmp " + Owner + "_safe_stack"));
+    });
+    I.Segments.front().Data[End - Entry - 4] = 8; // outside the per-CPU object
+    EXPECT_TRUE(x86LinuxNativeFrame(I, Entry, Owner).empty());
+  }
+}
+
+TEST(X86LinuxKernelSource, SplitVectorRetainsBothStackContracts) {
+  std::vector<uint8_t> B{0xfc, 0x6a, 0xff, 0xf6, 0x44, 0x24, 0x10, 3,    0x75,
+                         18,   0xe8, 0,    0,    0,    0,    0x48, 0x89, 0xe7,
+                         0xe8, 0,    0,    0,    0,    0xe9, 0,    0,    0,
+                         0,    0xe8, 0,    0,    0,    0,    0x48, 0x89, 0xc4,
+                         0x48, 0x89, 0xe7, 0xe8, 0,    0,    0,    0,    0xe9,
+                         0,    0,    0,    0};
+  constexpr unsigned Sites[] = {10, 18, 23, 28, 39, 44};
+  constexpr const char *Names[] = {"paranoid_entry",  "exc_debug",
+                                   "paranoid_exit",   "error_entry",
+                                   "noist_exc_debug", "error_return"};
+  const auto Size = B.size();
+  for (unsigned At : Sites) {
+    llvm::support::endian::write32le(B.data() + At + 1, B.size() - At - 5);
+    B.push_back(0xc3);
+  }
+  auto I = image(Arch::X64, BinaryFormat::ELF, std::move(B));
+  I.Symbols.front().Name = "asm_exc_debug";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.Symbols.front().Size = Size;
+  for (auto [J, Name] : llvm::enumerate(Names))
+    I.addSymbol(Name, Entry + Size + J, 1, true).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  const auto Text = x86LinuxNativeFrame(I, Entry, "asm_exc_debug");
+  for (auto Name : Names)
+    EXPECT_NE(Text.find(Name), std::string::npos) << Text;
+  EXPECT_NE(Text.find("%rax, %rsp"), std::string::npos);
+  I.Segments.front().Data[9]++; // branch into the CALL
+  EXPECT_TRUE(x86LinuxNativeFrame(I, Entry, "asm_exc_debug").empty());
+}
+
+TEST(X86LinuxKernelSource, NmiLabelsShareTheHardwareReturn) {
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0x90, 0x85, 0xdb, 0x75, 3,    0x0f, 0x01, 0xf8, 0x41, 0x5f,
+                  0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5d, 0x5b, 0x41, 0x5b,
+                  0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x58, 0x59, 0x5a, 0x5e,
+                  0x5f, 0x48, 0x83, 0xc4, 0x30, 0xfd, 0x48, 0xcf});
+  I.Symbols.front().Name = "asm_exc_nmi";
+  I.Symbols.front().Origin = NameOrigin::Stated;
+  I.addSymbol("nmi_no_fsgsbase", Entry + 1, 0, false).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("nmi_swapgs", Entry + 5, 0, false).Origin = NameOrigin::Stated;
+  I.addSymbol("nmi_restore", Entry + 8, 0, false).Origin = NameOrigin::Stated;
+  markLinkedKernel(I);
+  auto Text = x86LinuxNativeFrame(I, Entry + 1, "nmi_no_fsgsbase");
+  EXPECT_NE(Text.find("jne 1f"), std::string::npos) << Text;
+  EXPECT_NE(Text.find("swapgs"), std::string::npos);
+  EXPECT_NE(Text.find("1: popq %r15"), std::string::npos);
+  EXPECT_NE(Text.find("iretq"), std::string::npos);
+  I.Segments.front().Data.back() = 0xc3;
+  EXPECT_TRUE(x86LinuxNativeFrame(I, Entry + 1, "nmi_no_fsgsbase").empty());
+}
+
+TEST(X86LinuxKernelSource, VerwSelectorIsDataEvenInExecutableStorage) {
+  std::vector<uint8_t> B(64, 0xcc);
+  B[0] = 0x18;
+  B[1] = 0;
+  auto I = image(Arch::X64, BinaryFormat::ELF, std::move(B));
+  auto &S = I.Symbols.front();
+  S.Name = "x86_verw_sel";
+  S.Origin = NameOrigin::Stated;
+  S.IsFunc = false;
+  checkKernelProjection(I, [](const MedFunc &, llvm::StringRef Text) {
+    EXPECT_TRUE(Text.contains("x86_verw_sel: .short 0x18")) << Text.str();
+    EXPECT_TRUE(Text.contains(".fill 62,1,0xcc"));
+    EXPECT_FALSE(Text.contains("x86_verw_sel("));
+  });
+  I.Segments.front().Data.back() = 0xc3;
+  EXPECT_FALSE(x86LinuxVerwSelector(I, Entry, "x86_verw_sel"));
+}
+
+TEST(X86LinuxKernelSource, SelectedXenTrampolineKeepsShortPayload) {
+  // mov eax,17; xor edi,edi; xor esi,esi; call trampoline; ret
+  auto I = image(Arch::X64, BinaryFormat::ELF,
+                 {0xb8, 17,   0, 0, 0, 0x31, 0xff, 0x31, 0xf6, 0xe8, 1, 0, 0, 0,
+                  0xc3, 0xe9, 3, 0, 0, 0,    0x0f, 0xb9, 0xcc, 0xc3});
+  I.Symbols.front().Size = 15;
+  I.addSymbol("__SCT__xen_hypercall", Entry + 15, 8, true).Origin =
+      NameOrigin::Stated;
+  I.addSymbol("xen_hypercall_hvm", Entry + 23, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(
+      I,
+      [](const MedFunc &F, llvm::StringRef C) {
+        if (!F.CallInfos.empty())
+          EXPECT_EQ(F.CallInfos.front().Args.size(), 3u);
+        EXPECT_TRUE(C.contains("movq %rdi, %rax")) << C.str();
+        EXPECT_TRUE(C.contains("movq %r8, %r10"));
+        EXPECT_TRUE(C.contains("jmp xen_hypercall_hvm"));
+        EXPECT_FALSE(C.contains("no recovered"));
+        llvm::SmallVector<llvm::StringRef> Lines;
+        C.split(Lines, '\n');
+        bool Found = false;
+        for (auto L : Lines)
+          if (L.starts_with(" ") && L.contains("__SCT__xen_hypercall(")) {
+            EXPECT_EQ(L.count(','), 2u) << C.str();
+            Found = true;
+          }
+        EXPECT_TRUE(Found);
+      },
+      Entry + 15);
+}
+
+TEST(X86LinuxKernelSource, VariadicPrinterChecksEveryIncomingFormat) {
+  for (unsigned Kind : {0u, 1u, 2u}) {
+    // R10 = cbs->cb_print. ECX is a stale word unless the second
+    // format needs it. Another member is not cbs->private_data.
+    std::vector<uint8_t> B{0x4c, 0x8b, 0x17, 0x85, 0xd2, 0x74, 21};
+    for (unsigned J : {0u, 1u}) {
+      B.insert(B.end(), {0x48, 0x8b, 0x7f, uint8_t(J && Kind == 2 ? 16 : 24),
+                         0xbe, 0, 0, 0, 0});
+      llvm::support::endian::write32le(B.data() + B.size() - 4,
+                                       SiteTable + 8 * J);
+      B.insert(B.end(), {0xba, 2, 0, 0, 0, 0xb9, 3, 0, 0, 0});
+      if (!J)
+        B.insert(B.end(), {0xeb, 19});
+    }
+    B.insert(B.end(), {0xe9, 0, 0, 0, 0});
+    const auto Size = B.size();
+    // Call into the retpoline, replace the return PC and return.
+    B.insert(B.end(), {0xe8, 7, 0, 0, 0, 0xf3, 0x90, 0x0f, 0xae, 0xe8, 0xeb,
+                       0xf9, 0x4c, 0x89, 0x14, 0x24, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".rodata", 16);
+    I.Symbols.front().Size = Size;
+    I.Symbols.front().Name = "print_bpf_insn";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("__x86_indirect_thunk_r10", Entry + Size, 17, true).Origin =
+        NameOrigin::Stated;
+    auto &Data = I.Segments.back();
+    Data.Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    std::memcpy(Data.Data.data(), "a%02x", 6);
+    std::memcpy(Data.Data.data() + 8, Kind == 1 ? "b%x%u" : "b%02x", 6);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      EXPECT_EQ(F.CallInfos.front().Args.size(), Kind ? 4u : 3u) << C.str();
+      if (!Kind) {
+        const auto &CI = F.CallInfos.front();
+        ASSERT_TRUE(CI.SourceCalleeType);
+        ASSERT_TRUE(CI.SourceCalleeType->FunctionVariadic);
+        EXPECT_EQ(CI.SourceCalleeType->ParamTypes.size(), 2u);
+        EXPECT_EQ(CI.VarArgFixedCount, 2);
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386VariadicPrinterKeepsAllWordsOnStack) {
+  for (bool OtherMember : {false, true}) {
+    auto I = linkedSiteImage(
+        Arch::X86,
+        {0x8b, 0x08,                                // mov ecx,[eax]
+         0x6a, 7, 0x68, 0, 0, 0, 0,                 // push code; push format
+         0xff, 0x70, uint8_t(OtherMember ? 8 : 12), // push [eax+off]
+         0xff, 0xd1, 0x83, 0xc4, 12, 0xc3},
+        ".rodata", 8);
+    I.Symbols.front().Name = "print_bpf_insn";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 5,
+                                     SiteTable);
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &Sec : I.Sections)
+      if (Sec.Name == ".rodata")
+        Sec.Flags = SegmentFlags::Readable;
+    std::memcpy(I.Segments.back().Data.data(), "%02x", 5);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      const auto &CI = F.CallInfos.front();
+      EXPECT_EQ(CI.VarArgFixedCount, OtherMember ? -1 : 2) << C.str();
+      if (!OtherMember) {
+        ASSERT_EQ(CI.Args.size(), 3u);
+        EXPECT_EQ(CI.Args[1].Provenance,
+                  ConstantAddressProvenance::DataAddress);
+        EXPECT_TRUE(C.contains(", ...)")) << C.str();
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, ColdXenPayloadMustAgreeAcrossParentPaths) {
+  for (unsigned Variant : {0u, 1u, 2u}) {
+    SCOPED_TRACE(Variant);
+    // The two entry paths agree on the depth, but may disagree on
+    // the selector or the frame pointer. Neither word is a C argument.
+    const uint8_t Selector = Variant == 1 ? 32 : 33;
+    const uint8_t Offset = Variant == 2 ? 16 : 8;
+    // clang-format off
+    std::vector<uint8_t> B{
+        0x48, 0x83, 0xec, 24,              // sub rsp,24
+        0x41, 0xbe, 33, 0, 0, 0,           // mov r14d,33
+        0x48, 0x8d, 0x6c, 0x24, 8,         // lea rbp,[rsp+8]
+        0x85, 0xc9, 0x74, 13,              // test ecx,ecx; jz cold
+        0x41, 0xbe, Selector, 0, 0, 0,     // mov r14d,selector
+        0x48, 0x8d, 0x6c, 0x24, Offset,    // lea rbp,[rsp+offset]
+        0xeb, 0};                          // jmp cold
+    const auto Cold = B.size();
+    B.insert(B.end(), {
+        0xbf, 24, 0, 0, 0,                 // mov edi,24
+        0x48, 0x89, 0xee,                  // mov rsi,rbp
+        0x48, 0x89, 0x54, 0x24, 8,         // mov [rsp+8],rdx
+        0x44, 0x89, 0xf0,                  // mov eax,r14d
+        0xe8, 5, 0, 0, 0,                  // call trampoline
+        0x48, 0x83, 0xc4, 24, 0xc3});      // add rsp,24; ret
+    // clang-format on
+    const auto Thunk = B.size();
+    B.insert(B.end(), {0xe9, 3, 0, 0, 0, 0x0f, 0xb9, 0xcc, 0xc3});
+    auto I = linkedSiteImage(Arch::X64, std::move(B), ".data", 4);
+    I.Symbols.front().Name = "notify";
+    I.Symbols.front().Size = Cold;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Entry = Entry + Cold;
+    I.addSymbol("notify.cold", I.Entry, Thunk - Cold, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("__SCT__xen_hypercall", Entry + Thunk, 8, true).Origin =
+        NameOrigin::Stated;
+    I.addSymbol("xen_hypercall_hvm", Entry + Thunk + 8, 1, true).Origin =
+        NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    ASSERT_TRUE(x86LinuxColdPart(I, I.Entry));
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      // The fixed register contract is on the call itself, including
+      // when the source pipeline no longer retains a CallInfo.
+      const unsigned Count = Variant ? 6 : 3;
+      unsigned Found = 0;
+      for (const auto &Block : F.Blocks)
+        for (const auto &Op : Block.Ops) {
+          if (Op.Opcode != NdOp::CALL)
+            continue;
+          ++Found;
+          ASSERT_TRUE(Op.IntegerCallSignature);
+          EXPECT_EQ(Op.IntegerCallSignature->Parameters.size(), Count);
+          ASSERT_EQ(Op.NumInputs, Count + 1);
+          if (!Variant) {
+            ASSERT_TRUE(Op.Inputs[1].isConst());
+            EXPECT_EQ(Op.Inputs[1].ConstVal, 33u);
+            EXPECT_TRUE(llvm::any_of(Block.Ops, [&](const MedOp &Store) {
+              return Store.Opcode == NdOp::STORE && !Store.Dead &&
+                     Store.Inputs[0] == Op.Inputs[3];
+            })) << C.str();
+          }
+        }
+      EXPECT_EQ(Found, 1u) << C.str();
+      llvm::SmallVector<llvm::StringRef> Lines;
+      C.split(Lines, '\n');
+      const auto Call = llvm::find_if(Lines, [](llvm::StringRef L) {
+        return L.starts_with(" ") && L.contains("__SCT__xen_hypercall(");
+      });
+      ASSERT_NE(Call, Lines.end()) << C.str();
+      EXPECT_EQ(Call->count(','), Count - 1) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386PrivateDataProofChecksTheReachingSpill) {
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    std::vector<uint8_t> B{0x8b, 0x08,           // mov ecx,[eax]
+                           0x83, 0xec, 8,        // sub esp,8
+                           0x8b, 0x50, 12,       // mov edx,[eax+12]
+                           0x89, 0x54, 0x24, 4}; // mov [esp+4],edx
+    if (Overlap)
+      B.insert(B.end(), {0xc6, 0x44, 0x24, 5, 0});
+    B.insert(B.end(), {0x6a, 7, 0x68, 0, 0, 0, 0});
+    llvm::support::endian::write32le(B.data() + B.size() - 4, SiteTable);
+    B.insert(B.end(), {0xff, 0x74, 0x24, 12, // push [esp+12]
+                       0xff, 0xd1, 0x83, 0xc4, 20, 0xc3});
+    auto I = linkedSiteImage(Arch::X86, std::move(B), ".rodata", 8);
+    I.Symbols.front().Name = "print_bpf_insn";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &Sec : I.Sections)
+      if (Sec.Name == ".rodata")
+        Sec.Flags = SegmentFlags::Readable;
+    std::memcpy(I.Segments.back().Data.data(), "%02x", 5);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u) << C.str();
+      EXPECT_EQ(F.CallInfos.front().VarArgFixedCount, Overlap ? -1 : 2)
+          << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, LinkedBTFSpilledDecompressorErrorIsUnary) {
+  for (unsigned Kind : {0u, 1u, 2u, 3u}) {
+    std::vector<uint8_t> B{0x48,
+                           0x83,
+                           0xec,
+                           0x18, // sub rsp,24
+                           0x48,
+                           0x8b,
+                           0x44,
+                           0x24,
+                           uint8_t(Kind == 1 ? 40 : 32), // incoming stack word
+                           0x48,
+                           0x89,
+                           0x44,
+                           0x24,
+                           8};
+    if (Kind == 3)
+      B.insert(B.begin() + 9, {0x48, 0x8b, 0x44, 0x24, 40}); // replace RAX
+    if (Kind == 2)
+      B.insert(B.end(), {0xc6, 0x44, 0x24, 9, 0}); // overlapping byte
+    B.insert(B.end(),
+             {0xbe, 1,    0,    0,    0,    0xba, 2,    0,    0,   0,
+              0x48, 0x8b, 0x44, 0x24, 8,    0x48, 0xc7, 0xc7, 0,   0x30,
+              0,    0,    0xff, 0xd0, 0x48, 0x83, 0xc4, 0x18, 0xc3});
+    auto I = image(Arch::X64, BinaryFormat::ELF, std::move(B));
+    I.Symbols.front().Name = "unlzma";
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    addCallbackBTF(I, {0, 0x02000000, 0,       // void *
+                       0, 0x0d000001, 0, 0, 1, // void (*)(void *)
+                       0, 0x02000000, 2, 0, 0x0d000007, 0,          0, 1,
+                       0, 1,          0, 1, 0,          1,          0, 1,
+                       0, 1,          0, 3, 1,          0x0c000000, 4},
+                   "\0unlzma");
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      EXPECT_EQ(bool(Op.IntegerCallSignature), Kind == 0) << C.str();
+      if (!Kind)
+        EXPECT_EQ(CI.Args.size(), 1u);
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, EarlyVmRegistrationRelocatesTheRecordNotAlignment) {
   enum Case { Match, OtherCall, Interior, NotLinked, NoObject };
   for (auto K : {Match, OtherCall, Interior, NotLinked, NoObject}) {

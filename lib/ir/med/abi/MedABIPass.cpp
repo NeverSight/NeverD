@@ -930,6 +930,162 @@ bool plainModuleNames(const BinaryImage &Image, MedDefSiteIndex &Defs,
   return false;
 }
 
+// kernel/bpf/disasm.c: cb_print(private_data, format, ...). GCC can
+// coalesce the retpoline epilogue for many formats. Prove the two loads
+// from the same incoming cbs and check every format on its own edge;
+// treating the largest observed register as a formal reads dead lanes.
+static std::optional<size_t>
+bpfPrinterArity(const BinaryImage &Image, const MedFunc &F, MedBlock &Block,
+                const MedOp &Call, llvm::MutableArrayRef<MedVar> Args,
+                size_t StackWords, MedStackDeltaCache &Stack,
+                const RelocationSymbolIndex *Symbols) {
+  if (Call.Opcode != NdOp::INDIR_CALL || Call.NumInputs != 1 ||
+      Call.SourceCallHint || Call.IntegerCallSignature || F.SourceTypeHint ||
+      !F.CompleteLiftCoverage || Args.size() < 3 || Image.IsRelocatable ||
+      !isLinuxKernelTypeImage(Image) || Image.functionHasBytePatch(F.Entry) ||
+      Image.statedFunctionNameAt(F.Entry) != F.Name)
+    return {};
+  auto &Defs = Stack.definitions();
+  const bool I386 = Image.Arch == Arch::X86;
+  const unsigned Word = I386 ? 4 : 8;
+  const auto Definition = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    const auto Site = Defs.find(V);
+    return !Site.Ambiguous && Site.Op && Site.Op->Opcode == Code &&
+                   !Site.Op->Dead && Site.Op->Output.Size == Word
+               ? Site.Op
+               : nullptr;
+  };
+  const auto PrivateData = [&](MedVar V) {
+    if (const auto *Copy = Definition(V, NdOp::COPY))
+      V = Copy->Inputs[0];
+    const auto *Load = Definition(V, NdOp::LOAD);
+    if (!Load || Load->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    auto Address = Load->Inputs[0];
+    if (I386) {
+      const auto Ext = Defs.find(Address);
+      if (!Ext.Op || Ext.Ambiguous || Ext.Op->Dead ||
+          Ext.Op->Opcode != NdOp::INT_ZEXT || Address.Size != 8 ||
+          Ext.Op->Inputs[0].Size != Word)
+        return false;
+      Address = Ext.Op->Inputs[0];
+    }
+    const auto *Field = Definition(Address, NdOp::INT_ADD);
+    return Field && Field->Inputs[0].Kind == MedVar::Reg &&
+           Field->Inputs[0].RegOff == (I386 ? x86reg::RAX : x86reg::RDI) &&
+           Field->Inputs[0].Size == Word && !Field->Inputs[0].SSAVer &&
+           Field->Inputs[1].isConst() && Field->Inputs[1].ConstVal == 3 * Word;
+  };
+  const auto Receiver = [&](const MedVar &V) {
+    if (PrivateData(V))
+      return true;
+    if (!I386)
+      return false;
+    // The i386 dispatcher can reuse a stack word first as arithmetic
+    // scratch, then to save private_data. Check the stores reaching
+    // this particular reload rather than assigning a type to the slot.
+    const auto *Reload = Definition(V, NdOp::LOAD);
+    if (!Reload || Reload->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+      return false;
+    const auto Resolve = [&](MedVar A) {
+      if (A.Size == 8) {
+        const auto D = Defs.find(A);
+        if (!D.Ambiguous && D.Op && D.Op->Opcode == NdOp::INT_ZEXT &&
+            D.Op->Inputs[0].Size == Word)
+          A = D.Op->Inputs[0];
+      }
+      return Stack.query(A);
+    };
+    const auto Slot = Resolve(Reload->Inputs[0]);
+    const auto *At = Defs.find(V).Block;
+    if (!At || !Slot || *Slot >= 0)
+      return false;
+    const auto MayBeFrame = [&](const MedVar &A) {
+      return safety::detail::aliasesWholeFrame(
+          A, x86reg::RSP, x86reg::RBP,
+          [&](const MedVar &U) { return Defs.find(U).Op; },
+          [&](const MedVar &U) { return Defs.find(U).Phi; });
+    };
+    const auto Sources = safety::detail::reachingStackValues(
+        F, At->Id, int(Reload - At->Ops.data()), *Slot, Word, Resolve,
+        MayBeFrame,
+        [&](const MedVar &A) { return !Resolve(A) && MayBeFrame(A); });
+    return Sources.Complete && !Sources.Values.empty() &&
+           llvm::all_of(Sources.Values, PrivateData);
+  };
+  const auto Payload = [&](const MedVar &V) -> std::optional<size_t> {
+    if (!V.isConst() || V.Size != Word ||
+        (V.Provenance != ConstantAddressProvenance::Unknown &&
+         V.Provenance != ConstantAddressProvenance::DataAddress))
+      return {};
+    return formatIntegerArguments(Image, V.ConstVal, false, false, Symbols);
+  };
+
+  // At a non-merged site the register and stack words are already
+  // recovered. Bind the format only on an exact match, even if the
+  // callback register was spilled across another call. Do not trim.
+  if (Args[1].isConst()) {
+    if (!Receiver(Args[0]) || Payload(Args[1]) != Args.size() + StackWords - 2)
+      return {};
+    // Keep the retained i386 PUSH and its recovered argument in the
+    // same image coordinates. Do not rewrite equal scalars elsewhere.
+    if (I386) {
+      auto Ops =
+          llvm::MutableArrayRef(Block.Ops).take_front(&Call - Block.Ops.data());
+      unsigned Pushes = 0;
+      for (auto &Op : llvm::reverse(Ops)) {
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+          break;
+        if (Op.Dead || Op.Opcode != NdOp::STORE || Op.Addr == Call.Addr)
+          continue;
+        if (Op.Inputs[0].Kind != MedVar::Reg ||
+            Op.Inputs[0].RegOff != x86reg::RSP || Op.Inputs[1].Size != Word)
+          break;
+        if (++Pushes == 2) {
+          if (Op.Inputs[1] == Args[1] &&
+              Op.Inputs[1].Provenance == ConstantAddressProvenance::Unknown)
+            Op.Inputs[1].Provenance = ConstantAddressProvenance::DataAddress;
+          break;
+        }
+      }
+    }
+    Args[1].Provenance = ConstantAddressProvenance::DataAddress;
+    return Args.size() + StackWords;
+  }
+  if (I386 || !Call.IsTailCall || StackWords)
+    return {};
+  const auto *Method = Definition(Call.Inputs[0], NdOp::LOAD);
+  if (!Method || Method->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+    return {};
+  const auto &Base = Method->Inputs[0];
+  if (Base.Kind != MedVar::Reg || Base.RegOff != x86reg::RDI || Base.SSAVer ||
+      Base.Size != 8)
+    return {};
+  const auto Data = Defs.find(Args[0]), Format = Defs.find(Args[1]);
+  if (Data.Ambiguous || Format.Ambiguous || !Data.Phi || !Format.Phi ||
+      Format.Block != &Block || Data.Block != &Block ||
+      Data.Phi->ExceptionalEntry || Format.Phi->ExceptionalEntry ||
+      Data.Phi->Args.size() != Format.Phi->Args.size())
+    return {};
+  std::optional<size_t> Count;
+  for (const auto &[D, S] : llvm::zip(Data.Phi->Args, Format.Phi->Args)) {
+    if (D.first != S.first || !Receiver(D.second))
+      return {};
+    const auto Words = Payload(S.second);
+    if (!Words || (Count && *Count != 2 + *Words))
+      return {};
+    Count = 2 + *Words;
+  }
+  // Preserve the address on the incoming occurrence, not on the
+  // merged integer. A linked kernel literal may lack its own symbol.
+  if (Count && *Count <= Args.size()) {
+    auto &Phi = Block.Phis[Format.Phi - Block.Phis.data()];
+    for (auto &A : Phi.Args)
+      A.second.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+  return Count;
+}
+
 /// The constants \p V may hold, through the copies, constant offsets and
 /// joins that define it: a few at most, or nullopt where a path gives
 /// anything else.
@@ -2971,6 +3127,16 @@ void recoverCallAbi(
         // at every other call to the same entry.
         CI.VarArgFixedCount = Op.CalleeVariadicRegisterFrom;
         CI.ArgumentsFromPrototype = true;
+        // The verified seventh-argument error callback takes a message,
+        // not a signed integer that happens to hold a kernel address.
+        if (CI.IsIndirect && TheArch == Arch::X64 && Img &&
+            Func.Name == "unlzma" && !Op.Output.Size && Op.NumInputs == 2 &&
+            Op.Inputs[1].isConst() && Op.Inputs[1].Size == 8 &&
+            Op.Inputs[1].Provenance == ConstantAddressProvenance::Unknown &&
+            isLinuxKernelTypeImage(*Img) && !Img->IsRelocatable &&
+            formatIntegerArguments(*Img, Op.Inputs[1].ConstVal, false, false,
+                                   RelocationSymbols) == 0u)
+          Op.Inputs[1].Provenance = ConstantAddressProvenance::DataAddress;
         CI.Args.assign(Op.Inputs.begin() + 1, Op.Inputs.begin() + Op.NumInputs);
         CI.IntegerRegisterArgCount = 0;
         CI.FloatingRegisterArgCount = 0;
@@ -6486,6 +6652,22 @@ void recoverCallAbi(
         FormatPrefix = 1;
         Printk = CI.TargetName == "_printk";
       }
+      std::optional<size_t> CallbackWords;
+      if (TheArch == Arch::X64 && Fmt == BinaryFormat::ELF && Img &&
+          Func.Name == "print_bpf_insn" && CI.IsIndirect && !HeaderVariadic &&
+          !PrototypeArguments && FoundFP.empty() && IntPart.size() >= 3 &&
+          IntPartSlots.front() == 0 &&
+          IntPartSlots.back() + 1 == static_cast<int>(IntPart.size())) {
+        CallbackWords =
+            bpfPrinterArity(*Img, Func, Blk, Op, IntPart, StackPart.size(),
+                            StackDeltas, RelocationSymbols);
+        if (CallbackWords &&
+            *CallbackWords <= IntPart.size() + StackPart.size()) {
+          FormatPrefix = 2;
+          ZeroedRegArgs = std::min(ZeroedRegArgs, int(*CallbackWords));
+        } else
+          CallbackWords.reset();
+      }
       const bool ModuleNames =
           Logger &&
           Logger->Form == X86LinuxPatchSites::Logger::Prefix::WaitFlag &&
@@ -6503,7 +6685,9 @@ void recoverCallAbi(
           (StackPart.empty() || KernelLog) && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {
         std::optional<size_t> Keep;
-        if (ModuleNames)
+        if (CallbackWords)
+          Keep = CallbackWords;
+        else if (ModuleNames)
           Keep = Prefix;
         else if (const auto Formats =
                      constantsHeld(IntPart[Prefix - 1], DefSites)) {
@@ -6988,9 +7172,33 @@ void recoverCallAbi(
         CI.IndirectResultArgument = !Img || !isGoCode(*Img, Func.Entry);
       }
 
-      if (FormatPrefix &&
-          IntPartSlots.size() >= static_cast<size_t>(FormatPrefix) &&
-          IntPartSlots[FormatPrefix - 1] == FormatPrefix - 1) {
+      // regparm(3) does not apply to the variadic cb_print. The
+      // same receiver and format proof now consumes only stack words;
+      // no register gets inserted ahead of those words.
+      if (KernelRegparm && CI.IsIndirect && Func.Name == "print_bpf_insn" &&
+          !HeaderVariadic && !PrototypeArguments && !CI.SourceCalleeType &&
+          CI.IntegerRegisterArgCount == 0 && CI.FloatingRegisterArgCount == 0 &&
+          CI.StackArgumentSlotBytes == 4 && CI.Args.size() >= 3 &&
+          CI.StackArgumentOffsets.size() == CI.Args.size()) {
+        size_t I = 0;
+        while (I < CI.Args.size() && CI.Args[I].Size == 4 &&
+               CI.StackArgumentOffsets[I] == int64_t(4 * I))
+          ++I;
+        if (I == CI.Args.size())
+          CallbackWords = bpfPrinterArity(*Img, Func, Blk, Op, CI.Args, 0,
+                                          StackDeltas, RelocationSymbols);
+      }
+      if (CallbackWords) {
+        // cb_print(void *private_data, const char *format, ...).
+        CI.SourceCalleeType = NdType::makeFunc(
+            NdType::makeVoid(),
+            {NdType::makePtr(NdType::makeVoid()),
+             NdType::makePtr(NdType::makeInt(1, true))},
+            types::CallingConvention::Unspecified, /*Variadic=*/true);
+        CI.VarArgFixedCount = 2;
+      } else if (FormatPrefix &&
+                 IntPartSlots.size() >= static_cast<size_t>(FormatPrefix) &&
+                 IntPartSlots[FormatPrefix - 1] == FormatPrefix - 1) {
         // A printf prefix is a declaration even when the format itself
         // is dynamic. Unlike panic and the warning helpers, printk returns int.
         const auto Text = NdType::makePtr(NdType::makeInt(1, true));
