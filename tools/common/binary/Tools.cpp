@@ -359,11 +359,16 @@ std::vector<Tool> catalog() {
           {"address"}),
       tool("search", "search",
            "Find hex bytes (\"48 89 e5\"; ?? matches any byte and 4? "
-           "any of 0x40-0x4F), text or an immediate operand "
-           "(\"0x40000000\"), in address order; from=next_address "
-           "continues.",
+           "any of 0x40-0x4F), text, an immediate operand "
+           "(\"0x40000000\") or a sequence of instructions (\"mov reg64, "
+           "imm; ...4; call ->malloc\": steps parted by ;, each a mnemonic "
+           "with operands reg, reg64, imm, mem, a number, the operand's "
+           "text or ->NAME for a called function or import, and ...N for "
+           "up to N instructions between), in address order; "
+           "from=next_address continues.",
            {{"kind",
-             {{"type", "string"}, {"enum", {"bytes", "text", "immediate"}}}},
+             {{"type", "string"},
+              {"enum", {"bytes", "text", "immediate", "instructions"}}}},
             {"pattern", {{"type", "string"}, {"minLength", 1}}},
             {"from", {{"type", "string"}}},
             {"limit", integer(1, ::neverd::limits::binary_tools::
@@ -840,12 +845,15 @@ Ordered search(const Json &Payload, Ordered Out, const std::string &Kind) {
        {"complete", "next_address", "coverage", "building", "decoded_bytes",
         "progress_address", "undecoded_ranges"});
   // A text match shows the text it is in; a code match, its function, and
-  // for an immediate its instruction.
-  const bool Text = Kind == "text", Immediate = Kind == "immediate";
-  Out["columns"] = Text ? Ordered::array({"address", "context"})
-                   : Immediate
-                       ? Ordered::array({"address", "function", "instruction"})
-                       : Ordered::array({"address", "function"});
+  // for an immediate its instruction, for a sequence the instructions its
+  // steps took.
+  const bool Text = Kind == "text", Immediate = Kind == "immediate",
+             Sequence = Kind == "instructions";
+  Out["columns"] =
+      Text        ? Ordered::array({"address", "context"})
+      : Immediate ? Ordered::array({"address", "function", "instruction"})
+      : Sequence  ? Ordered::array({"address", "function", "instructions"})
+                  : Ordered::array({"address", "function"});
   Ordered Rows = Ordered::array();
   if (const auto &Items = member(Payload, "items"); Items.is_array())
     for (const auto &Item : Items) {
@@ -853,7 +861,8 @@ Ordered search(const Json &Payload, Ordered Out, const std::string &Kind) {
       for (const char *Field : Text ? std::vector{"context"}
                                : Immediate
                                    ? std::vector{"function", "instruction"}
-                                   : std::vector{"function"})
+                               : Sequence ? std::vector{"function", "context"}
+                                          : std::vector{"function"})
         Row.push_back(column(Item, Field));
       Rows.push_back(std::move(Row));
     }

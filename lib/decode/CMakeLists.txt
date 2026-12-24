@@ -2,6 +2,7 @@ add_neverd_component_library(NeverDDecode
   Decoder.cpp
   DecoderExecutionUnit.cpp
   NativeOperands.cpp
+  InstructionPattern.cpp
   InstructionRelocations.cpp
 
   AArch64/AArch64Decoder.cpp

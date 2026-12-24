@@ -110,6 +110,7 @@
 #include "llvm/Support/SaveAndRestore.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <iterator>
 #include <limits>
@@ -337,8 +338,21 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
   if (CurrentFunc &&
       isSyntheticEntryStackPointer(V, *CurrentFunc, Opts.TheArch))
     return "frame_base";
+  // Local identities are read repeatedly while settling uses. Format the
+  // prefix, identifier and optional SSA version without temporary strings.
+  const auto LocalName = [](char Prefix, int Id, int Version = 0) {
+    constexpr size_t Digits = std::numeric_limits<int>::digits10 + 2;
+    char Buffer[1 + Digits + 1 + Digits];
+    Buffer[0] = Prefix;
+    char *End = std::to_chars(Buffer + 1, std::end(Buffer), Id).ptr;
+    if (Version) {
+      *End++ = '_';
+      End = std::to_chars(End, std::end(Buffer), Version).ptr;
+    }
+    return std::string(Buffer, End);
+  };
   if (V.RenameTag >= 0)
-    return "v" + std::to_string(V.RenameTag);
+    return LocalName('v', V.RenameTag);
   switch (V.Kind) {
   case MedVar::Stack:
     // After frame-slot collection, use the displacement's resolved name.
@@ -383,8 +397,7 @@ std::string HighCWriter::rawVarName(const MedVar &V) const {
     return V.SSAVer <= 1 ? std::string("seh_exception_code")
                          : "seh_exception_code_" + std::to_string(V.SSAVer);
   case MedVar::Temp:
-    return "t" + std::to_string(V.Id) +
-           (V.SSAVer == 0 ? "" : "_" + std::to_string(V.SSAVer));
+    return LocalName('t', V.Id, V.SSAVer);
   default:
     if (V.Id < 0)
       return "v_" + std::to_string(static_cast<unsigned>(-V.Id)) + "_" +
@@ -11802,7 +11815,8 @@ std::string HighCWriter::condStrImpl(const HighExpr &E) {
     return Z && Z->Kind == ExprKind::Const && Z->ConstVal == 0;
   };
   if (Cur && Cur->Kind == ExprKind::BinOp && Cur->Operands.size() == 2 &&
-      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL) {
+      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL &&
+      !comparisonConstant(*Cur)) {
     if (IsZeroLike(Cur->Operands[1]))
       return condStr(*Cur->Operands[0]);
     if (IsZeroLike(Cur->Operands[0]))
@@ -12054,7 +12068,7 @@ std::string HighCWriter::invertCondStrImpl(const HighExpr &E) {
       std::string R = invertCondStr(*Cur->Operands[1]);
       return joinLogicalConditions(std::move(L), std::move(R), BoolOr);
     }
-    if (Cur->Op == NdOp::INT_EQUAL) {
+    if (Cur->Op == NdOp::INT_EQUAL && !comparisonConstant(*Cur)) {
       const HighExpr *X = nullptr;
       if (IsZeroLike(Cur->Operands[1]) && Cur->Operands[0])
         X = Cur->Operands[0].get();

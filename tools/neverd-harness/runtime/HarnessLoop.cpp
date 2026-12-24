@@ -3670,8 +3670,18 @@ void HarnessLoop::invokeNext() {
       const auto path = result["path"].toString();
       if (!FileReadsOnly || batch != ToolBatch::Single ||
           call.Arguments["path"] != path ||
-          !LocalRead->observe(call.Id, path, result["text"].toString()))
+          !LocalRead->observe(call.Id, path, result["text"].toString())) {
         LocalRead.reset();
+      } else if (const auto *graph = LocalRead->graph()) {
+        // The original receipts retain provenance. Neither the audit nor
+        // the answer request needs a copy of the graph or the selected row.
+        if (!audit({{"kind", "read_evidence_graph"},
+                    {"sources", graph->Chain.size()},
+                    {"rows", graph->Rows},
+                    {"sourceColumn", graph->From.Column},
+                    {"targetColumn", graph->To.Column}}))
+          return;
+      }
     }
     QString localAnswer;
     if (Calculation == CalculationPhase::LocalPair && PendingSteers.isEmpty()) {

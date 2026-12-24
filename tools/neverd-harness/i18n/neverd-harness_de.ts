@@ -4260,6 +4260,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Experte kann nicht starten. Modell, Werkzeuge und Agentenlimits prüfen.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Den Serienprozess während überwachter lokaler Prüfungen oder Aktualisierungen höchstens so oft neu starten.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Die Serie nach einer abgeschlossenen Korrekturrunde vor der nächsten Korrektur anhalten.</translation>
     </message>

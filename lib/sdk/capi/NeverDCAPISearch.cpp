@@ -186,11 +186,15 @@ const char *neverd_search_page(neverd_session_t Sess, const char *OptionsJSON) {
     From = Value;
   }
   std::vector<unsigned char> Bytes, Mask;
-  if (Kind == "immediate") {
+  if (Kind == "immediate" || Kind == "instructions") {
+    const bool Backward = Options->getBoolean("backward").value_or(false);
     try {
-      return dupStr(jsonToString(llvm::json::Value(searchNativeImmediates(
-          *S, *Pattern, From, Options->getBoolean("backward").value_or(false),
-          size_t(Limit)))));
+      return dupStr(jsonToString(llvm::json::Value(
+          Kind == "immediate"
+              ? searchNativeImmediates(*S, *Pattern, From, Backward,
+                                       size_t(Limit))
+              : searchNativeInstructions(*S, *Pattern, From, Backward,
+                                         size_t(Limit)))));
     } catch (const std::exception &E) {
       return Fail(E.what());
     }
@@ -231,7 +235,7 @@ const char *neverd_search_page(neverd_session_t Sess, const char *OptionsJSON) {
   } else if (Kind == "text") {
     Bytes.assign(Pattern->bytes_begin(), Pattern->bytes_end());
   } else
-    return Fail("Search kind must be bytes, text or immediate");
+    return Fail("Search kind must be bytes, text, immediate or instructions");
   auto Page = searchPage(
       *S, Bytes,
       Kind == "bytes" || Options->getBoolean("case_sensitive").value_or(false),

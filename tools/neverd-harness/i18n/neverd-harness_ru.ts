@@ -4260,6 +4260,10 @@ Notes, scripts and reports appear here.</source>
         <translation>Не удалось запустить эксперта. Проверьте модель, доступ к инструментам и лимиты агентов.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Максимальное число перезапусков рабочего процесса серии при контролируемых локальных проверках или обновлениях.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>После завершения цикла исправлений приостановить серию перед следующим исправлением.</translation>
     </message>

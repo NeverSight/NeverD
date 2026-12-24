@@ -146,6 +146,94 @@ TEST_F(SearchCAPITest, ByteWildcardsMatchAnyDigitTheyStandFor) {
     EXPECT_EQ(neverd_search_page(Session, Options), nullptr) << Options;
 }
 
+TEST_F(SearchCAPITest, InstructionSequencesMatchByClassValueTextAndName) {
+  // 0x1000 mov rdi, 0x10          0x1007 mov ebx, eax
+  // 0x1009 call 0x2000            0x100e mov rax, qword ptr [rbp - 0x10]
+  // 0x1012 call qword ptr [rip + 0xfe8]   (reads 0x2000)
+  // 0x1018 cmp eax, -1            0x101b je 0x101f
+  // 0x101d xor eax, eax           0x101f ret
+  // then breakpoints to 0x2000, where the called function returns.
+  std::string Bytes(0x1001, '\xCC');
+  const unsigned char Code[] = {0x48, 0xc7, 0xc7, 0x10, 0x00, 0x00, 0x00, 0x89,
+                                0xc3, 0xe8, 0xf2, 0x0f, 0x00, 0x00, 0x48, 0x8b,
+                                0x45, 0xf0, 0xff, 0x15, 0xe8, 0x0f, 0x00, 0x00,
+                                0x83, 0xf8, 0xff, 0x74, 0x02, 0x31, 0xc0, 0xc3};
+  Bytes.replace(0, sizeof Code, reinterpret_cast<const char *>(Code),
+                sizeof Code);
+  Bytes[0x1000] = '\xC3';
+  const auto Path = write("sequences.bin", Bytes);
+  ASSERT_EQ(neverd_session_set_load_options(
+                Session,
+                R"({"loader":"binary","processor":"x86_64","base":"0x1000"})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, Path.c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  // A page, asked for again while the search still decodes.
+  const auto Page = [&](const std::string &Options) {
+    for (;;) {
+      auto Reply = llvm::json::parse(
+          takeString(neverd_search_page(Session, Options.c_str())));
+      EXPECT_TRUE(bool(Reply)) << Options;
+      if (!Reply)
+        return llvm::json::Object();
+      llvm::json::Object Object = std::move(*Reply->getAsObject());
+      if (!Object.getBoolean("building").value_or(false))
+        return Object;
+    }
+  };
+  const auto Addresses = [&](const std::string &Pattern,
+                             const std::string &More = "") {
+    std::vector<std::string> Found;
+    const llvm::json::Object Reply = Page(
+        R"({"kind":"instructions","pattern":")" + Pattern + "\"" + More + "}");
+    if (const llvm::json::Array *Items = Reply.getArray("items"))
+      for (const auto &Item : *Items)
+        Found.push_back(Item.getAsObject()->getString("addr")->str());
+    return Found;
+  };
+  using Found = std::vector<std::string>;
+  EXPECT_EQ(Addresses("mov reg64, imm"), (Found{"0x1000"}));
+  EXPECT_EQ(Addresses("mov reg32, reg32"), (Found{"0x1007"}));
+  EXPECT_EQ(Addresses("mov"), (Found{"0x1000", "0x1007", "0x100E"}));
+  EXPECT_EQ(Addresses("mov rax, [rbp - 0x10]"), (Found{"0x100E"}));
+  EXPECT_EQ(Addresses("cmp reg32, -1; j*"), (Found{"0x1018"}));
+  EXPECT_EQ(Addresses("call mem"), (Found{"0x1012"}));
+  EXPECT_EQ(Addresses("xor reg32, reg32; ret"), (Found{"0x101D"}));
+  // The function the call reaches is named by where it begins; a slot at
+  // that address reads as the same name.
+  EXPECT_EQ(Addresses("call ->sub_2000"), (Found{"0x1009", "0x1012"}));
+  EXPECT_EQ(Addresses("call ->sub_3000"), Found{});
+  // No sequence spans two functions: the breakpoints before 0x2000 do not
+  // lead into its ret.
+  EXPECT_EQ(Addresses("int3; ret"), Found{});
+  EXPECT_EQ(Addresses("ret"), (Found{"0x101F", "0x2000"}));
+  // Pages in either direction, each from where the last one ended.
+  EXPECT_EQ(Addresses("mov", R"(,"limit":2)"), (Found{"0x1000", "0x1007"}));
+  EXPECT_EQ(Addresses("mov", R"(,"limit":2,"from":"0x1007")"),
+            (Found{"0x100E"}));
+  EXPECT_EQ(Addresses("mov", R"(,"limit":2,"backward":true)"),
+            (Found{"0x100E", "0x1007"}));
+  const llvm::json::Object Sequence = Page(
+      R"({"kind":"instructions","pattern":"mov reg64, imm; ...; call imm"})");
+  ASSERT_EQ(Sequence.getArray("items")->size(), 1u);
+  const llvm::json::Object &Hit =
+      *(*Sequence.getArray("items"))[0].getAsObject();
+  EXPECT_EQ(Hit.getString("addr"), "0x1000");
+  EXPECT_EQ(Hit.getString("end"), "0x100E");
+  EXPECT_EQ(Hit.getString("context"), "mov rdi, 0x10; call 0x2000");
+  ASSERT_EQ(Hit.getArray("instructions")->size(), 2u);
+  EXPECT_EQ((*Hit.getArray("instructions"))[1].getAsObject()->getString("addr"),
+            "0x1009");
+  EXPECT_EQ(Sequence.getBoolean("complete"), true);
+  EXPECT_EQ(Sequence.getString("coverage"), "decoded_executable_ranges");
+  // What is no pattern fails with the reason.
+  EXPECT_EQ(neverd_search_page(
+                Session, R"({"kind":"instructions","pattern":"mov; ..."})"),
+            nullptr);
+  EXPECT_NE(takeString(neverd_last_error(Session)).find("ends with"),
+            std::string::npos);
+}
+
 TEST_F(SearchCAPITest, SearchPreservesOverlapsSegmentsAndLegacyResults) {
   // Initialized segments separated by an unmapped gap must not be joined.
   using namespace llvm::ELF;

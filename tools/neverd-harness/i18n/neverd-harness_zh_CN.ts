@@ -4260,6 +4260,10 @@ Notes, scripts and reports appear here.</source>
         <translation>无法启动专家。请检查模型、工具权限和智能体上限。</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>在受监督的本地检查或更新期间，最多按指定次数重启批次序列的工作进程。</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>完成一轮修复后，在下一次修复前暂停批次序列。</translation>
     </message>

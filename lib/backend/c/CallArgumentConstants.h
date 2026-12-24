@@ -87,6 +87,8 @@ public:
     }
   }
 
+  bool empty() const { return Domains.empty(); }
+  bool constrained(const Value *V) const { return Domains.contains(V); }
   ArgumentDomain lookup(const Value *V) const { return Domains.lookup(V); }
 
 private:
@@ -94,7 +96,15 @@ private:
   llvm::SmallVector<const Value *, 8> Pending;
 };
 
-enum class ConstantUse { Value, Assignment, BitOperand, AndOperand };
+enum class ConstantUse {
+  Value,
+  Assignment,
+  BitOperand,
+  AndOperand,
+  Test,
+  // Only a test of the low bytes may name bits below the declared width.
+  LowMask
+};
 
 /// Collect just the constants this C unit needs without importing the WDK.
 class WindowsConstants {

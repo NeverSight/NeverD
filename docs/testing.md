@@ -6242,6 +6242,20 @@ It verifies every result and checks canonical dump hashes outside the measured
 interval. Its single-thread timings exclude pipeline-owned interprocedural
 summaries and do not establish end-to-end CLI or GUI latency.
 
+`NeverDInstructionPatternTests` reads instruction patterns and matches them
+against x86-64 and AArch64 instructions decoded from their bytes: what is no
+pattern and why, globs, operand classes and immediate values within their
+operand's bits, operand text with and without x86's size prefix, the name of
+a transfer's destination or of the slot an indirect one reads, and gaps that
+take as few instructions as let the rest match. `NeverDSearchCAPITests` runs
+the same patterns through `neverd_search_page` on a flat image: pages in both
+directions, a sequence that would span two functions refused, and a failing
+pattern's reason; the worker's immediate test and the MCP protocol test ask
+for the instructions kind through their own layers. Against `objdump`'s
+listing of system binaries the single-instruction and two-instruction
+patterns compared gave the same addresses (not a test in the tree: it needs
+those binaries).
+
 `NeverDRemoteDebugTests` checks the GDB remote client against stubs the test
 serves on a local socket, on every host: a refused packet sent again, a
 reply of a wrong checksum asked for again or refused, a description in GDB's
@@ -17211,7 +17225,7 @@ intermediate. The opt-in tests check Clang IR as well as machine results:
 an emulator may accept a misaligned access that the instruction forbids.
 
 For the Harness orchestration itself, run `ctest --test-dir build-harness
--C Release -R '^NeverDHarness\.(expert_batch|expert_series|Appearance)$'
+-C Release -R '^NeverDHarness\.(expert_batch|expert_series|expert_crash|Appearance)$'
 --no-tests=error --output-on-failure`. The series test runs the
 [series fixture](../tools/neverd-harness/examples/batch/series.json)
 with a local test provider and real project scripts. It checks per-expert
@@ -17222,6 +17236,10 @@ It also restarts the CLI between repairs, compares the provider's actual
 message sequence with the persisted native calls and results, checks that
 the supervisor carries the budget forward and refuses changed checkpoints,
 inputs, profiles, ledgers or transcripts. A consumed digest cannot run twice.
+The crash test kills the worker during a scan, a rejected candidate replay,
+an update after it writes the new tree, and the final replay. It checks
+script order, provider history and charges, and stops on changed evidence,
+an unconfirmed request or an exhausted restart allowance.
 These are scheduler tests, not evidence of target-code equivalence.
 
 The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)

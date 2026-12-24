@@ -11,11 +11,15 @@
 #include "ExpertBatch.h"
 #include "ResearchRuntime.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QSet>
 #include <QTimer>
 #include <QUuid>
+#include <utility>
 
 namespace neverd::harness {
 QJsonObject ExpertBatch::resumeBinding() const {
@@ -39,14 +43,18 @@ QJsonObject ExpertBatch::resumeBinding() const {
 bool ExpertBatch::pinContexts(QJsonObject &hashes, QString &error) const {
   for (const auto &spec : Plan.Items) {
     const auto it = Repairs.constFind(spec.Id);
-    if (it == Repairs.cend() || !it->Attempts || hashes.contains(spec.Expert))
+    const bool checking = RecoveredJob["task_name"] == spec.Expert ||
+                          (!Pending.isEmpty() &&
+                           Plan.Items[Pending.first()].Expert == spec.Expert);
+    if ((!checking && (it == Repairs.cend() || !it->Attempts)) ||
+        hashes.contains(spec.Expert))
       continue;
     ResearchRuntime::Task task;
     task.Name = spec.Expert;
     task.Resume = true;
     QJsonObject context;
     QByteArray digest;
-    if (!Owner.validateMember(task, false, true).isEmpty() ||
+    if (!Owner.memberStorage(task, false).isEmpty() ||
         !ProjectStore::readJson(task.Path, context, error, false, &digest)) {
       error = "Missing or invalid series transcript: " + spec.Expert;
       return false;
@@ -69,11 +77,10 @@ bool ExpertBatch::pinContexts(QJsonObject &hashes, QString &error) const {
   return true;
 }
 
-void ExpertBatch::pause() {
-  QString error;
+QJsonObject ExpertBatch::checkpoint(QString &error) const {
   QJsonObject contexts, fixes;
   if (!current(error) || !pinContexts(contexts, error))
-    return stop("blocked", error);
+    return {};
   for (auto it = Repairs.cbegin(); it != Repairs.cend(); ++it) {
     const auto &fix = it.value();
     fixes[it.key()] =
@@ -83,23 +90,36 @@ void ExpertBatch::pause() {
                     {"previous", fix.Previous},
                     {"proposal", QString::fromLatin1(fix.Proposal.toBase64())}};
   }
+  const QSet<qsizetype> queued(Backlog.cbegin(), Backlog.cend());
   auto state = report();
   auto rows = state.take("items").toArray();
   for (qsizetype i = 0; i < Items.size(); ++i) {
     auto row = rows.at(i).toObject();
     row["require_replay"] = Items[i].RequireReplay;
+    if (Channel) {
+      const auto fix = Repairs.constFind(Plan.Items[i].Id);
+      row["selected"] = fix != Repairs.cend() && fix->Selected == i;
+      row["queued"] = queued.contains(i);
+    }
     rows[i] = row;
   }
-  const QJsonObject checkpoint{{"binding", resumeBinding()},
-                               {"state", state},
-                               {"items", rows},
-                               {"chain", ChainHash},
-                               {"inputs", QJsonArray::fromStringList(Inputs)},
-                               {"repairs", fixes},
-                               {"contexts", contexts},
-                               {"elapsed_ms", PriorElapsed + Clock.elapsed()}};
+  return {{"binding", resumeBinding()},
+          {"state", state},
+          {"items", rows},
+          {"chain", ChainHash},
+          {"inputs", QJsonArray::fromStringList(Inputs)},
+          {"repairs", fixes},
+          {"contexts", contexts},
+          {"elapsed_ms", PriorElapsed + Clock.elapsed()}};
+}
+
+void ExpertBatch::pause() {
+  QString error;
+  const auto saved = checkpoint(error);
+  if (saved.isEmpty())
+    return stop("blocked", error);
   QByteArray digest;
-  if (!ProjectStore::writeJson(RoundDir + "/resume.json", checkpoint, error,
+  if (!ProjectStore::writeJson(RoundDir + "/resume.json", saved, error,
                                &digest))
     return stop("blocked", error);
   Owner.LastBatch["resume_sha256"] = QString::fromLatin1(digest.toHex());
@@ -129,6 +149,15 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
       !ProjectStore::readJson(path, saved, error, false, &digest) ||
       digest.toHex() != expected.toLatin1())
     return fail("Missing or changed series checkpoint.");
+  return restore(saved, path, error);
+}
+
+bool ExpertBatch::restore(const QJsonObject &saved, const QString &path,
+                          QString &error) {
+  const auto fail = [&error](const QString &why) {
+    error = why;
+    return false;
+  };
   if (saved["binding"] != resumeBinding())
     return fail("The reviewed batch, release, conversation, model profile or "
                 "limits changed.");
@@ -137,6 +166,11 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
   auto state = saved["state"].toObject();
   const auto rows = saved["items"].toArray();
   const auto inputs = saved["inputs"].toArray();
+  const auto operation = saved["operation"].toString();
+  const auto active = saved["index"].toInteger(-1);
+  Cursor = Channel ? state["checked"].toInteger(-1) : rows.size();
+  if (Cursor < 0 || Cursor > rows.size())
+    return fail("Invalid scan cursor.");
   const int index = state["batch_index"].toInt();
   if (index < 1 || index > Plan.Batches.size())
     return fail("Invalid paused batch index.");
@@ -172,7 +206,7 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
     const auto row = rows.at(i).toObject();
     if (row["id"] != spec.Id || row["expert"] != spec.Expert ||
         row["batch"] != spec.Batch || row["input_sha256"] != Inputs[i] ||
-        row["checked"] != true || !row["passed"].isBool())
+        row["checked"] != (i < Cursor) || !row["passed"].isBool())
       return fail("Invalid paused item: " + spec.Id);
     item.InputHash = Inputs[i];
     item.OutputHash = row["files_sha256"].toString();
@@ -197,19 +231,26 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
     fix.Attempts += item.Attempts;
     fix.BudgetUsed += item.BudgetUsed;
     item.Passed = row["passed"].toBool();
-    if (item.Passed)
+    if (item.Passed) {
+      if (i >= Cursor ||
+          (Channel &&
+           batchTree(RoundDir + "/outputs/" + spec.output()).Digest !=
+               item.OutputHash))
+        return fail("A completed scan output changed.");
       ++Passed;
-    else if (fix.Selected < 0) {
+    } else if (i < Cursor &&
+               (Channel ? row["selected"].toBool() : fix.Selected < 0)) {
       fix.Selected = i;
-      Backlog.enqueue(i);
+      if (!Channel || row["queued"].toBool())
+        Backlog.enqueue(i);
     }
   }
-  Cursor = Items.size();
-  if (Backlog.isEmpty() || state["attempts"] != Attempts ||
+  if ((!Channel && Backlog.isEmpty()) || state["attempts"] != Attempts ||
       state["tokens"] != Tokens || state["passed"] != Passed)
     return fail("Inconsistent paused series counts.");
   for (auto it = Repairs.begin(); it != Repairs.end(); ++it) {
-    if (!it->Attempts)
+    const bool checking = operation == "candidate" && it->Selected == active;
+    if (!it->Attempts && !checking)
       continue;
     const auto entry = fixes[it.key()].toObject();
     it->Previous = entry["previous"].toObject();
@@ -219,8 +260,32 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
     it->Proposal =
         QByteArray::fromBase64(entry["proposal"].toString().toLatin1());
     if (it->Proposal.isEmpty() ||
-        (it->Previous.isEmpty() && it->StagedRun.isEmpty()))
+        (!checking && it->Previous.isEmpty() && it->StagedRun.isEmpty()))
       return fail("Missing paused repair: " + it.key());
+  }
+
+  if (operation == "candidate") {
+    if (active < 0 || active >= Items.size() ||
+        Repairs[Plan.Items[active].Id].Selected != active)
+      return fail("Invalid interrupted repair.");
+    RecoveredJob = saved["checking"].toObject();
+    auto expected = RecoveredJob;
+    expected["active"] = false;
+    expected["status"] = "interrupted";
+    if (RecoveredJob["status"] != "checking" ||
+        RecoveredJob["job_id"] != Items[active].JobId ||
+        RecoveredJob["batch_id"] != Id ||
+        RecoveredJob["task_name"] != Plan.Items[active].Expert ||
+        QUuid(RecoveredJob["run_id"].toString()).isNull() ||
+        Owner.expertRecord(Plan.Items[active].Expert) != expected)
+      return fail("Interrupted expert receipt changed.");
+    const auto audit =
+        batchTree(QDir(ProjectStore::stateDirectory(Plan.ProjectRoot))
+                      .filePath("runs/" + RecoveredJob["run_id"].toString() +
+                                "/events.jsonl"));
+    if (!audit.Error.isEmpty() || saved["audit_sha256"] != audit.Digest)
+      return fail("Interrupted expert audit changed.");
+    Backlog.prepend(active);
   }
 
   QJsonObject contexts;
@@ -234,19 +299,111 @@ bool ExpertBatch::resume(const QString &expected, QString &error) {
 
   // A lost response cannot authorize a second attempt. The terminal's
   // caller must retain the original digest across process restarts.
-  if (!QFile::rename(path, RoundDir + "/resume.consumed.json"))
-    return fail("Could not claim this series checkpoint.");
   PriorElapsed = saved["elapsed_ms"].toInteger();
-  Resumptions = state["resumptions"].toInt() + 1;
-  state["resumptions"] = Resumptions;
-  state["status"] = "repairing";
+  if (Channel) {
+    Recoveries = state["crash_recoveries"].toInt() + 1;
+    state["crash_recoveries"] = Recoveries;
+    if ((operation == "scan" && (active != Cursor || Cursor >= Items.size())) ||
+        (operation != "scan" && operation != "candidate" &&
+         operation != "update"))
+      return fail("Unknown supervised operation.");
+  } else {
+    if (!QFile::rename(path, RoundDir + "/resume.consumed.json"))
+      return fail("Could not claim this series checkpoint.");
+    Resumptions = state["resumptions"].toInt() + 1;
+    state["resumptions"] = Resumptions;
+    state["status"] = "repairing";
+  }
   if (!save(state, error))
     return false;
   activate(state);
-  QTimer::singleShot(0, this, [this] {
-    if (!Settled)
+  QTimer::singleShot(0, this, [this, operation] {
+    if (Settled)
+      return;
+    if (operation == "scan")
+      scan();
+    else if (operation == "update")
+      updated(exchange("update"));
+    else
       repair();
   });
   return true;
+}
+namespace {
+QString operationHash(const QJsonObject &saved) {
+  return QString::fromLatin1(
+      QCryptographicHash::hash(
+          QJsonDocument(saved).toJson(QJsonDocument::Compact),
+          QCryptographicHash::Sha256)
+          .toHex());
+}
+} // namespace
+
+bool ExpertBatch::supervisedStart(QString &error) {
+  const auto reply = Channel->exchange({{"op", "open"}});
+  if (reply["fresh"] == true)
+    return prepare(error);
+  const auto saved = reply["saved"].toObject();
+  RecoveredResult = reply["result"].toObject();
+  const auto &last = Owner.LastBatch;
+  Id = last["batch_id"].toString();
+  Round = last["round"].toInt();
+  if (saved.isEmpty() || RecoveredResult.isEmpty() ||
+      last["status"] != "interrupted" ||
+      last["operation_sha256"] != operationHash(saved) || Round < 1 ||
+      QUuid(Id).toString(QUuid::WithoutBraces) != Id) {
+    error = "The interrupted operation cannot be matched to this series.";
+    return false;
+  }
+  Root = QDir(ProjectStore::stateDirectory(Plan.ProjectRoot))
+             .filePath("runs/" + Id);
+  RoundDir = Root + "/round-" + QString::number(Round);
+  return restore(saved, {}, error);
+}
+
+QJsonObject ExpertBatch::exchange(const QString &operation, qsizetype index) {
+  QString error;
+  auto result = std::exchange(RecoveredResult, {});
+  if (result.isEmpty()) {
+    auto saved = checkpoint(error);
+    if (saved.isEmpty())
+      return {{"error", error}};
+    saved["operation"] = operation;
+    saved["index"] = index;
+    if (operation == "update") {
+      const auto fixes =
+          batchTree(Root + "/fixes-" + QString::number(Round) + ".json");
+      if (!fixes.Error.isEmpty())
+        return {{"error", fixes.Error}};
+      saved["fixes_sha256"] = fixes.Digest;
+    } else if (operation == "candidate") {
+      const auto job = Owner.expertRecord(Plan.Items[index].Expert);
+      if (job["status"] != "checking" || job["job_id"] != Items[index].JobId)
+        return {{"error", "No settled expert turn for this trial."}};
+      const auto audit = batchTree(
+          QDir(ProjectStore::stateDirectory(Plan.ProjectRoot))
+              .filePath("runs/" + job["run_id"].toString() + "/events.jsonl"));
+      if (!audit.Error.isEmpty())
+        return {{"error", audit.Error}};
+      saved["audit_sha256"] = audit.Digest;
+      saved["checking"] = job;
+    }
+    // Only a commitment goes into the project. The actual continuation
+    // and its verdict exist only on the original caller's private pipe.
+    auto lease = Owner.LastBatch;
+    lease["operation_sha256"] = operationHash(saved);
+    if (!save(lease, error))
+      return {{"error", error}};
+    result = Channel->exchange({{"op", "execute"}, {"saved", saved}})["result"]
+                 .toObject();
+  }
+  // Retire the lease before a new provider request, write or publication.
+  // In particular a lost acknowledgement must never replay an effect.
+  if (result.isEmpty() ||
+      Channel->exchange({{"op", "consume"}})["retired"] != true)
+    return {{"error", "Lost the series supervisor. No action was retried."}};
+  if (!current(error))
+    return {{"error", error}};
+  return result;
 }
 } // namespace neverd::harness

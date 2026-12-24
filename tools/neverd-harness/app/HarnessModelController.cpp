@@ -153,8 +153,13 @@ bool HarnessController::startBatch(bool side, const QVariantMap &settings) {
   return prepareExpert(side, settings, Assignment::Batch);
 }
 
+bool HarnessController::startSupervisedBatch(const QVariantMap &settings,
+                                             SeriesChannel &channel) {
+  return prepareExpert(false, settings, Assignment::Batch, &channel);
+}
+
 bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
-                                      Assignment mode) {
+                                      Assignment mode, SeriesChannel *channel) {
   const auto *project = findProject(ActiveId);
   auto *chat = side ? sideChat() : nullptr;
   if (!project || (side && !chat) || Access != ToolAccess::Full ||
@@ -181,7 +186,7 @@ bool HarnessController::prepareExpert(bool side, const QVariantMap &settings,
         return true;
     } else if (Profile.validate(error) && readModelKey(key, error)) {
       if (mode == Assignment::Batch) {
-        if (runtime->startBatch(*project, Profile, key, spec, error))
+        if (runtime->startBatch(*project, Profile, key, spec, error, channel))
           return true;
       } else if (runtime->startExpert(*project, Profile, key, resolveMcp(),
                                       resolveWorker(), spec,

@@ -95,6 +95,8 @@ public:
   QVariantMap expertBatch() const;
   QVariantMap previewBatch(const QString &manifest);
   bool startBatch(bool side, const QVariantMap &settings);
+  bool startSupervisedBatch(const QVariantMap &settings,
+                            SeriesChannel &channel);
   QJsonObject rollbackBatch(const QString &manifest, const QString &expected,
                             QString &error) const;
   QVariantMap expertActivity() const;
@@ -314,7 +316,8 @@ private:
   ResearchRuntime *chatRuntime(bool side) const;
   ResearchRuntime *ensureRuntime(const SessionKey &session);
   enum class Assignment { Arm, Direct, Batch };
-  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode);
+  bool prepareExpert(bool side, const QVariantMap &settings, Assignment mode,
+                     SeriesChannel *channel = nullptr);
   QJsonArray completedHistory(bool side) const;
   void discardInactiveCompactions(bool all);
   QJsonObject activeConversation() const {

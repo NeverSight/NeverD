@@ -1371,6 +1371,7 @@
           "neverd search --hybrid-view",
           "neverd search --ida-database",
           "neverd search --immediate",
+          "neverd search --insns",
           "neverd search --json",
           "neverd search --load-base",
           "neverd search --load-entry",

@@ -4260,6 +4260,10 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Démarrage impossible. Vérifiez le modèle, les accès aux outils et les limites des agents.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Limiter à ce nombre les redémarrages du processus de série pendant les contrôles ou mises à jour locaux supervisés.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Après un cycle de correction, suspendre la série avant la correction suivante.</translation>
     </message>

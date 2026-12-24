@@ -13,6 +13,7 @@
 #include "project/ProjectStore.h"
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -45,6 +46,8 @@ struct BatchPlan {
   QByteArray ManifestDigest, PointerDigest;
   QString revision() const;
   QString base() const;
+  QJsonArray updateCommand(const QString &chain, const QString &fixes,
+                           const QString &next) const;
   bool load(const Project &project, const QString &file, QString &error);
   bool unchanged(QString &error) const;
   bool advance(const QJsonObject &published, QString &error);

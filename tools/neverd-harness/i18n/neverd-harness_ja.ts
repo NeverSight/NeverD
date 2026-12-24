@@ -4260,6 +4260,10 @@ Notes, scripts and reports appear here.</source>
         <translation>専門家を開始できません。モデル、ツールの権限、エージェント上限を確認してください。</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>監視中のローカル検査や更新で、シリーズのワーカーを指定した回数まで再起動します。</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>修正を 1 回完了した後、次の修正の前にバッチ列を一時停止します。</translation>
     </message>

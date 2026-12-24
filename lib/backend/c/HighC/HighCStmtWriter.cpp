@@ -1974,9 +1974,17 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
       return K == StmtKind::Return || K == StmtKind::Goto ||
              K == StmtKind::Break || K == StmtKind::Continue;
     };
+    const auto Enum = enumTypeOfExpr(*Stmt.SwitchExpr);
     for (auto &C : Stmt.Cases) {
       emitIndent(Indent);
-      OS << "case " << constStr(C.Value, Stmt.SwitchExpr->Type) << ":\n";
+      OS << "case ";
+      if (auto It = CaseTexts.find(&C); It != CaseTexts.end())
+        OS << It->second;
+      else if (auto Name = enumeratorDisplay(Enum, C.Value))
+        OS << *Name;
+      else
+        OS << constStr(C.Value, Stmt.SwitchExpr->Type);
+      OS << ":\n";
       if (C.FallsThrough)
         continue;
       writeStmtsIsolated(C.Body, Indent + 1);

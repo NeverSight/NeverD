@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 namespace neverd {
 
@@ -178,10 +179,21 @@ constexpr LlvmCNameEntry kLlvmCNames[] = {
 
 };
 
+// Call display asks about ordinary imports too. Reject them before
+// walking the exact spellings, and keep the shortcut tied to the table.
+constexpr std::string_view LlvmPrefix = "llvm.";
+static_assert([] {
+  for (const auto &Entry : kLlvmCNames)
+    if (!std::string_view(Entry.LlvmName).starts_with(LlvmPrefix))
+      return false;
+  return true;
+}());
+
 } // anonymous namespace
 
 const char *llvmIntrinsicToCName(const char *LLVMName) {
-  if (!LLVMName)
+  if (!LLVMName ||
+      std::strncmp(LLVMName, LlvmPrefix.data(), LlvmPrefix.size()) != 0)
     return nullptr;
   for (auto &E : kLlvmCNames)
     if (std::strcmp(E.LlvmName, LLVMName) == 0)

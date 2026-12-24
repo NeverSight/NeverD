@@ -255,6 +255,8 @@ public:
       Worker.Budget->TokenLimit =
           Worker.Delivery->tokenBudget() - Worker.Delivery->repairReserve();
     }
+    if (Worker.Delivery && !Worker.Delivery->checking().isEmpty())
+      Entry = Worker.Delivery->checking();
     setScope();
   }
 
@@ -291,7 +293,11 @@ public:
     // spend a model request on stale input, even for a rework attempt.
     if (Worker.Delivery && !Worker.Delivery->unchanged(error))
       return finish("blocked", error);
-    if (!Worker.prepareSubtask(Work, error) || !Worker.openRun(error))
+    if (!Worker.prepareSubtask(Work, error))
+      return finish("failed", error);
+    if (Worker.Delivery && !Worker.Delivery->checking().isEmpty())
+      return rejoin();
+    if (!Worker.openRun(error))
       return finish("failed", error);
     setScope();
     Entry["run_id"] = Worker.RunId;
@@ -377,9 +383,42 @@ private:
     retry();
   }
 
+  // Only a live supervisor can reattach this checking job. Its completed
+  // model turn already owns the run, native tool pairs and usage charge.
+  void rejoin() {
+    Worker.RunId = Entry["run_id"].toString();
+    const auto root = QDir(Worker.ProjectValue.Directory).canonicalPath();
+    const auto path = QDir(ProjectStore::stateDirectory(root))
+                          .filePath("runs/" + Worker.RunId + "/events.jsonl");
+    if (root.isEmpty() || QFileInfo(path).canonicalFilePath() != path)
+      return finish("blocked", "Missing original expert audit.");
+    Worker.AuditFile.setFileName(path);
+    if (!Worker.AuditFile.open(QIODevice::Append | QIODevice::ExistingOnly))
+      return finish("blocked", Worker.AuditFile.errorString());
+    Worker.Clock.start();
+    auto &budget = *Worker.Budget;
+    // reportedTokens uses input + output across the whole job.
+    budget.Turn.Output = Entry["output_tokens"].toInteger();
+    budget.Turn.Input = Entry["tokens"].toInteger() - budget.Turn.Output;
+    budget.Turn.Incomplete = Entry.value("usage_incomplete").toBool();
+    budget.Turn.Estimated = Entry["estimated"].toBool();
+    budget.Tokens = Entry.value("budget_used").toInteger(reportedTokens());
+    if (Entry.value("reserve_released").toBool())
+      budget.TokenLimit = Worker.Delivery->tokenBudget();
+    budget.LimitReached =
+        budget.TokenLimit > 0 && budget.Tokens >= budget.TokenLimit;
+    Work.Seed = {};
+    check({});
+  }
+
   void check(const QString &answer) {
     QString error;
     Entry["status"] = "checking";
+    if (Worker.Delivery->batch()) {
+      Entry["output_tokens"] = Worker.Budget->Turn.Output;
+      if (Worker.Delivery->readPreviousRepair())
+        Entry["previous_repair_read"] = true;
+    }
     if (!Owner.recordExpert(Entry, error))
       return finish("failed", error);
     emit Owner.expertChanged();

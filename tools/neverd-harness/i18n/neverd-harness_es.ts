@@ -4260,6 +4260,10 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No se puede iniciar el experto. Revisa el modelo, los permisos de herramientas y los límites de agentes.</translation>
     </message>
     <message>
+        <source>Restart the series worker up to this many times during supervised local checks or updates.</source>
+        <translation>Reiniciar el proceso de la serie como máximo este número de veces durante las comprobaciones o actualizaciones locales supervisadas.</translation>
+    </message>
+    <message>
         <source>Pause a series before the next repair after a completed repair round.</source>
         <translation>Tras completar una ronda de correcciones, pausar la serie antes de la siguiente corrección.</translation>
     </message>

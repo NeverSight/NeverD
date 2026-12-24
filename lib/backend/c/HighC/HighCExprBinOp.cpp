@@ -197,14 +197,14 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   default:
     return renderBinOpOperands(E, ParentPrec);
   }
-  std::vector<const HighExpr *> Added;
+  llvm::SmallVector<const HighExpr *, 2> Added;
   for (const auto &Operand : E.Operands)
     if (Operand && Operand->Kind == ExprKind::Const &&
         LiteralAddressOperands.insert(Operand.get()).second)
       Added.push_back(Operand.get());
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer, so a frame slot address used by one is an integer there.
-  std::vector<const HighExpr *> IntegerViews;
+  llvm::SmallVector<const HighExpr *, 2> IntegerViews;
   if (E.Op != NdOp::INT_ADD && E.Op != NdOp::INT_SUB)
     for (const auto &Operand : E.Operands)
       if (Operand && IntegerViewOperands.insert(Operand.get()).second)
@@ -1119,7 +1119,17 @@ std::string HighCWriter::renderBinOpOperands(const HighExpr &E, int ParentPrec,
       }
       return false;
     };
-    const bool Enumerator = ApplyEnum(A, B, true) || ApplyEnum(B, A, false);
+    bool Enumerator = false;
+    if (const auto *Text = comparisonConstant(E)) {
+      const bool Left = E.Operands[0]->Kind == ExprKind::Const;
+      const auto &Literal = *E.Operands[Left ? 0 : 1];
+      (Left ? LHS : RHS) =
+          SourceRecorder && CurrentFunc
+              ? SourceRecorder->expression(CurrentFunc->Entry, Literal, *Text)
+              : *Text;
+    } else {
+      Enumerator = ApplyEnum(A, B, true) || ApplyEnum(B, A, false);
+    }
     // Below int, C promotes each operand by its own signedness: a signed
     // char holding 0xC8 is -56, an unsigned one 200.  The machine compares
     // the bits, so both compare in the unsigned type of their width.

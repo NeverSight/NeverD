@@ -7389,9 +7389,11 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
         ::neverd::limits::worker::kEngineExecuteImplSearchLimitSizeFieldMax);
     if (pattern.empty() || !limit)
       throw Error("invalid_request", "A search pattern and limit are required");
-    if (kind != "text" && kind != "bytes" && kind != "immediate")
+    if (kind != "text" && kind != "bytes" && kind != "immediate" &&
+        kind != "instructions")
       throw Error("invalid_request",
-                  "Search kind must be bytes, text or immediate");
+                  "Search kind must be bytes, text, immediate or "
+                  "instructions");
     using SearchPage = const char *(*)(neverd_session_t, const char *);
     const auto search = engineSymbol<SearchPage>("neverd_search_page");
     if (!search)

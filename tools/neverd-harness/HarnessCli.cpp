@@ -16,6 +16,7 @@
 #include "platform/AppPaths.h"
 #include "platform/JsonFrame.h"
 #include "platform/JsonStdio.h"
+#include "platform/SeriesSupervisor.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
 #include "project/ProjectStore.h"
@@ -224,6 +225,14 @@ void configureOptions(QCommandLineParser &parser) {
                     HarnessServer::tr("Run a trusted project batch manifest "
                                       "and publish only after full replay."),
                     "manifest"});
+  parser.addOption(
+      {"recover-crashes",
+       HarnessServer::tr("Restart the series worker up to this many times "
+                         "during supervised local checks or updates."),
+       "count"});
+  QCommandLineOption worker("series-worker-pipe");
+  worker.setFlags(QCommandLineOption::HiddenFromHelp);
+  parser.addOption(worker);
   parser.addOption({"pause-before-repair",
                     HarnessServer::tr("Pause a series before the next repair "
                                       "after a completed repair round.")});
@@ -287,6 +296,7 @@ void configureOptions(QCommandLineParser &parser) {
 int run(const QString &home, QCommandLineParser &parser) {
   const bool direct = parser.isSet("expert");
   const bool batch = parser.isSet("batch");
+  SeriesPipe pipe;
   QVariantMap assignment;
   if (direct || batch) {
     bool attemptsOk, timeoutOk, tokensOk, reserveOk;
@@ -426,7 +436,10 @@ int run(const QString &home, QCommandLineParser &parser) {
         const auto preview = controller.previewBatch(manifest);
         assignment["manifest"] = manifest;
         assignment["revision"] = preview.value("revision");
-        if (preview.isEmpty() || !controller.startBatch(false, assignment)) {
+        if (preview.isEmpty() ||
+            !(parser.isSet("series-worker-pipe")
+                  ? controller.startSupervisedBatch(assignment, pipe)
+                  : controller.startBatch(false, assignment))) {
           qCritical().noquote()
               << HarnessServer::tr("Cannot start the batch. Review the "
                                    "manifest, model and tool access.");
@@ -530,6 +543,18 @@ int main(int argc, char **argv) {
         parser.isSet("empty-analysis-role") || parser.isSet("eager-tools") ||
         parser.isSet("review-all-gaps"))
       parser.showHelp(2);
+  }
+  if (parser.isSet("recover-crashes") || parser.isSet("series-worker-pipe")) {
+    const int limit = parser.value("recover-crashes").toInt();
+    if (limit <= 0 || !batch || parser.value("project").isEmpty() ||
+        parser.isSet("rollback-release") ||
+        parser.isSet("pause-before-repair") || parser.isSet("resume-series") ||
+        parser.isSet("stdio"))
+      parser.showHelp(2);
+    if (!parser.isSet("series-worker-pipe"))
+      return neverd::harness::superviseSeries(app.arguments().mid(1),
+                                              parser.value("project"),
+                                              parser.value("batch"), limit);
   }
   const auto home = neverd::harness::harnessHome(parser.value("data-dir"));
   if (commands.size() == 1 &&

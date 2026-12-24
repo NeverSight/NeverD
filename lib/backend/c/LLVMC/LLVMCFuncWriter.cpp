@@ -3500,19 +3500,12 @@ void LLVMCWriter::setupFunction(llvm::Function &Fn) {
     }
   }
 
-  discoverSyntheticFrame(Fn);
-
-  // The block and inlining plans can already cache the C text of a
-  // producer. Settle its argument domain before the first such read.
-  if (Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes) {
-    llvm::SmallVector<const llvm::CallBase *, 8> Calls;
-    for (const auto &Block : Fn)
-      for (const auto &I : Block)
-        if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
-            Call && !Call->isInlineAsm())
-          Calls.push_back(Call);
+  // Reuse the frame scan. Settle domains before the block or inlining
+  // plans can cache any rendered producer text.
+  llvm::SmallVector<const llvm::CallBase *, 8> Calls;
+  discoverFrameAndCalls(Fn, Calls);
+  if (!Calls.empty())
     collectArgumentDomains(Calls);
-  }
 
   scanReferencedBlocks(Fn);
   analyzeIntrinsicStructs(Analysis, Fn);
@@ -13201,7 +13194,10 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
               OS << "switch (" << valueStr(Switch->getCondition()) << ") {\n";
               for (const auto &Case : Switch->cases()) {
                 emitIndent(Indent + 2);
-                OS << "case " << valueStr(Case.getCaseValue()) << ":\n";
+                OS << "case "
+                   << switchLabel(*Switch, Case.getCaseValue(),
+                                  /*Normalize=*/false)
+                   << ":\n";
                 CleanupEdge(Body, Case.getCaseSuccessor(), Indent + 3);
               }
               emitIndent(Indent + 2);
@@ -13337,7 +13333,9 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
           OS << "switch (" << valueStr(Switch->getCondition()) << ") {\n";
           for (const auto &Case : Switch->cases()) {
             emitIndent(Indent);
-            OS << "case " << valueStr(Case.getCaseValue()) << ":\n";
+            OS << "case "
+               << switchLabel(*Switch, Case.getCaseValue(), /*Normalize=*/false)
+               << ":\n";
             Edge(&BB, Case.getCaseSuccessor(), Indent + 1);
           }
           emitIndent(Indent);

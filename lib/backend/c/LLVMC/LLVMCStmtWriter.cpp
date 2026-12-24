@@ -4116,12 +4116,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     OS << "switch (" << Selector << ") {\n";
     for (auto &C : SW->cases()) {
       const auto *Value = C.getCaseValue();
-      // Wide constants already use an unsigned 128-bit carrier. Narrow
-      // labels must stay numeric even if their bits resemble an image address.
-      const std::string Label =
-          Value->getBitWidth() > 64
-              ? constStr(Value)
-              : std::to_string(Value->getZExtValue()) + "ULL";
+      const std::string Label = switchLabel(*SW, Value, /*Normalize=*/true);
       emitIndent(Indent);
       OS << "case " << Label << ": {\n";
       writeGoto(From, C.getCaseSuccessor(), Indent + 1);
@@ -8468,8 +8463,25 @@ bool argumentWord(const llvm::Value *V) {
 bool argumentCarrier(const llvm::Value *V) {
   return argumentWord(V) &&
          (argumentMaskOperation(V) ||
-          llvm::isa<llvm::PHINode, llvm::SelectInst, llvm::FreezeInst,
-                    llvm::ZExtInst, llvm::TruncInst, llvm::LoadInst>(V));
+          llvm::isa<llvm::Argument, llvm::PHINode, llvm::SelectInst,
+                    llvm::FreezeInst, llvm::ZExtInst, llvm::TruncInst,
+                    llvm::LoadInst>(V));
+}
+
+bool argumentTest(const llvm::User *U) {
+  // Include range guards on jump tables, but only name equalities.
+  if (const auto *Cmp = llvm::dyn_cast<llvm::ICmpInst>(U))
+    return llvm::isa<llvm::ConstantInt>(Cmp->getOperand(0)) ||
+           llvm::isa<llvm::ConstantInt>(Cmp->getOperand(1));
+  return llvm::isa<llvm::SwitchInst>(U);
+}
+
+bool argumentMaskTest(const llvm::Value *V) {
+  const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(V);
+  return Op && Op->getOpcode() == llvm::Instruction::And &&
+         (llvm::isa<llvm::ConstantInt>(Op->getOperand(0)) ||
+          llvm::isa<llvm::ConstantInt>(Op->getOperand(1))) &&
+         !Op->use_empty() && llvm::all_of(Op->users(), argumentTest);
 }
 } // namespace
 
@@ -8488,8 +8500,18 @@ void LLVMCWriter::collectArgumentDomains(
     const auto *Import = sourceImportCallee(*Call);
     const auto Debug = Import ? std::nullopt : debugCallee(*Call);
     const auto *Function = Import ? Import : Debug ? &*Debug : nullptr;
+    auto Roles = windowsCallRoles(*Call, Name, Function, Call->arg_size());
+    // Only a known signature or a matching import can constrain a use.
+    // Unrelated calls still veto shared arguments without planning a call.
+    if (!Function && Roles.empty()) {
+      for (const auto &Arg : Call->args())
+        if (argumentCarrier(Arg.get()))
+          Uses.emplace_back(Arg.get(), ArgumentDomain{});
+      continue;
+    }
     const unsigned Printed = printedCallArgLimit(*Call, Name);
-    const auto Roles = windowsCallRoles(*Call, Name, Function, Printed);
+    if (Printed != Call->arg_size())
+      Roles = {};
     const bool Eligible = !Name.empty() && !userDeclaresRoutine(Name) &&
                           !Call->getMetadata("neverd.source.analyst-call") &&
                           (!Function || !isUserFunctionDeclaration(*Function));
@@ -8541,8 +8563,11 @@ void LLVMCWriter::collectArgumentDomains(
         ArgumentFlow.require(Slot, {});
       for (const auto *U : Slot->users()) {
         if (const auto *L = llvm::dyn_cast<llvm::LoadInst>(U);
-            L && L->isSimple() && L->getType() == Ty)
+            L && L->isSimple() && L->getType() == Ty) {
+          // A comparison can reload the home independently of the call.
+          Require(L, Domain);
           continue;
+        }
         const auto *S = llvm::dyn_cast<llvm::StoreInst>(U);
         if (!S || !S->isSimple() || S->getPointerOperand() != Slot ||
             S->getValueOperand()->getType() != Ty) {
@@ -8557,7 +8582,11 @@ void LLVMCWriter::collectArgumentDomains(
       if (statedVariableType(V))
         ArgumentFlow.require(V, {});
       for (const auto *User : V->users()) {
-        if (argumentCarrier(User))
+        if (argumentCarrier(User) || argumentTest(User))
+          continue;
+        if (const auto *Low = llvm::dyn_cast<llvm::TruncInst>(User);
+            Low && Domain.isMask() &&
+            llvm::all_of(Low->users(), argumentMaskTest))
           continue;
         if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(User);
             Call && !Call->isInlineAsm())
@@ -8575,6 +8604,8 @@ void LLVMCWriter::collectArgumentDomains(
           llvm::dyn_cast<llvm::AllocaInst>(L->getPointerOperand());
       if (Slot && Slot->getAllocatedType() == L->getType() && L->isSimple())
         ArgumentFlow.require(Slot, Domain);
+    } else if (llvm::isa<llvm::Argument>(V)) {
+      return;
     } else if (const auto *Select = llvm::dyn_cast<llvm::SelectInst>(V)) {
       Require(Select->getTrueValue(), Domain);
       Require(Select->getFalseValue(), Domain);
@@ -8597,12 +8628,60 @@ TypeRef LLVMCWriter::argumentEnum(const llvm::Value *V) const {
   return {};
 }
 
+std::string LLVMCWriter::testConstant(const llvm::Value *Value, uint64_t Bits) {
+  if (ArgumentFlow.empty() || !argumentWord(Value))
+    return {};
+  const auto *Op = llvm::dyn_cast<llvm::BinaryOperator>(Value);
+  const bool Masked = Op && Op->getOpcode() == llvm::Instruction::And;
+  auto Domain = ArgumentFlow.lookup(Value);
+  if (!Domain && Masked) {
+    if (llvm::isa<llvm::ConstantInt>(Op->getOperand(0)))
+      Domain = ArgumentFlow.lookup(Op->getOperand(1));
+    else if (llvm::isa<llvm::ConstantInt>(Op->getOperand(1)))
+      Domain = ArgumentFlow.lookup(Op->getOperand(0));
+  }
+  if (!Domain)
+    return {};
+  if (Domain.Enum && !Masked)
+    if (auto Name = enumeratorDisplay(Domain.Enum, Bits))
+      return *Name;
+  return WindowsConstants.constant(
+      Domain, Bits, llvmAccessSize(Value->getType()),
+      Masked ? c_detail::ConstantUse::BitOperand : c_detail::ConstantUse::Test);
+}
+
+std::string LLVMCWriter::switchLabel(const llvm::SwitchInst &Switch,
+                                     const llvm::ConstantInt *Value,
+                                     bool Normalize) {
+  if (Value->getBitWidth() <= 64) {
+    if (auto Name = testConstant(Switch.getCondition(), Value->getZExtValue());
+        !Name.empty())
+      return Name;
+    // Normalized narrow labels must not be sign-extended or projected as
+    // addresses. The wide carrier is already unsigned.
+    if (Normalize)
+      return std::to_string(Value->getZExtValue()) + "ULL";
+  }
+  return Normalize ? constStr(Value) : valueStr(Value);
+}
+
 std::string LLVMCWriter::argumentOperand(const llvm::Instruction &Owner,
                                          const llvm::Value *V) {
   if (const auto *C = llvm::dyn_cast<llvm::ConstantInt>(V);
-      C && argumentWord(C)) {
-    if (auto Domain = ArgumentFlow.lookup(&Owner)) {
-      const auto Use = Owner.getOpcode() == llvm::Instruction::And
+      C && !ArgumentFlow.empty() && C->getBitWidth() <= 64) {
+    auto Domain = ArgumentFlow.lookup(&Owner);
+    bool Low = false;
+    if (!Domain && argumentMaskTest(&Owner)) {
+      const auto *Input = Owner.getOperand(Owner.getOperand(0) == V ? 1 : 0);
+      if (const auto *Trunc = llvm::dyn_cast<llvm::TruncInst>(Input)) {
+        Input = Trunc->getOperand(0);
+        Low = C->getBitWidth() % 8 == 0;
+      }
+      Domain = ArgumentFlow.lookup(Input);
+    }
+    if (Domain && (Low || argumentWord(C))) {
+      const auto Use = Low ? c_detail::ConstantUse::LowMask
+                       : Owner.getOpcode() == llvm::Instruction::And
                            ? c_detail::ConstantUse::AndOperand
                        : argumentMaskOperation(&Owner)
                            ? c_detail::ConstantUse::BitOperand
