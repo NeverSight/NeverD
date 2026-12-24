@@ -11095,6 +11095,52 @@ TEST(X86LinuxKernelSource, I386SeekForwardsOffsetAndStackWhenceThroughThunk) {
   });
 }
 
+TEST(X86LinuxKernelSource, I386TimestampCallbackReturnsBothWords) {
+  enum Case { Match, Moved, WrongDevice, WrongSlot, WrongLookup, WrongFlag };
+  for (Case K :
+       {Match, Moved, WrongDevice, WrongSlot, WrongLookup, WrongFlag}) {
+    SCOPED_TRACE(K);
+    const uint8_t Slot = K == Moved ? 0xf4 : 0xf8;
+    // clang-format off
+    auto I = image(Arch::X86, BinaryFormat::ELF, {
+        0x55, 0x89, 0xe5, 0x83, 0xec, 16,           // private frame
+        0xe8, 0, 0, 0, 0,                           // dev_get_by_napi_id
+        0x85, 0xc0, 0x74, 0,                        // if (!dev) return
+        0x8b, uint8_t(K == WrongDevice ? 0x53 : 0x50), 20,
+        0x8b, 0x4a, uint8_t(K == Moved ? 28 : 8),   // dev->ops->method
+        0x89, 0x4d, Slot, 0x85, 0xc9, 0x74, 0,      // spill, test
+        0x8d, 0x56, 4,                              // hwtstamps
+        0x8b, 0x7d, uint8_t(K == WrongSlot ? 0xf0 : Slot),
+        0x89, 0xd9, 0xc1, 0xe9, uint8_t(K == WrongFlag ? 30 : 31),
+        0xff, 0xd7, 0x89, 0xd0,                     // call edi; use high half
+        0xc9, 0xc3, 0xc3});
+    // clang-format on
+    auto &Text = I.Segments.front().Data;
+    const size_t End = Text.size() - 1;
+    Text[7] = End - 11;
+    Text[14] = End - 2 - 15;
+    Text[27] = End - 2 - 28;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "__sock_recv_timestamp";
+    I.Symbols.front().Size = End;
+    I.addSymbol(K == WrongLookup ? "other" : "dev_get_by_napi_id", Entry + End,
+                1, true)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const auto It = llvm::find_if(
+          F.CallInfos, [](const auto &CI) { return CI.IsIndirect; });
+      ASSERT_NE(It, F.CallInfos.end()) << C.str();
+      const auto &Op = F.Blocks[It->BlockId].Ops[It->OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      EXPECT_EQ(Op.Output.Size == 8, Bound) << C.str();
+      if (Bound) {
+        EXPECT_EQ(It->IntegerRegisterArgCount, 3);
+        EXPECT_EQ(It->Args.size(), 3u);
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386NetpollDispatchForwardsPacketAndDevice) {
   for (bool Matching : {true, false}) {
     SCOPED_TRACE(Matching);

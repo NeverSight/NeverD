@@ -2905,7 +2905,8 @@ struct ObjectBindings {
 
 bool X86LinuxCalls::i386MemberCaller(llvm::StringRef Owner) {
   return Owner == "rt_mutex_setprio" || Owner == "padata_do_parallel" ||
-         Owner == "d_walk" || irqFlowHandler(Owner);
+         Owner == "d_walk" || Owner == "__sock_recv_timestamp" ||
+         irqFlowHandler(Owner);
 }
 
 void bindX86LinuxDirectOperands(const BinaryImage &Image,
@@ -4474,6 +4475,87 @@ X86LinuxCalls::paravirtWrapper(const BinaryImage &Image, va_t Entry) const {
   return ABI;
 }
 
+// net/socket.c: get_timestamp forwards the device returned by the NAPI
+// lookup to dev->netdev_ops->ndo_get_tstamp(dev, hwtstamps, cycles).
+// The method can be spilled across its null test. Prove both loads and
+// the private slot without assuming offsets in either kernel structure.
+static bool i386TimestampMethod(const BinaryImage &Image,
+                                const X86LinuxCalls &Calls, const LowFunc &Func,
+                                const LowBlock &Block, size_t Index,
+                                const NdVar &Target, size_t &Work) {
+  auto Predecessor = [&](const LowBlock &B) -> const LowBlock * {
+    if (B.Preds.size() != 1 || !B.ExceptionalPreds.empty() ||
+        B.StartAddr == Func.Entry ||
+        unsigned(B.Preds.front()) >= Func.Blocks.size())
+      return nullptr;
+    return &Func.Blocks[B.Preds.front()];
+  };
+  const auto *Guard = Predecessor(Block);
+  const auto *Lookup = Guard ? Predecessor(*Guard) : nullptr;
+  if (!Lookup || Guard->Succs.size() != 2 || Lookup->Succs.size() != 2 ||
+      !lowBlocksShowEveryEntry(CallRegisterBodyView(Func)))
+    return false;
+  CallbackPath Reload{Target, {}};
+  if (!traceBlock(Image, Calls, Func, Block, Index, Reload, Work) ||
+      Reload.Value != NdVar::reg(RBP, 4) || Reload.Offsets.size() != 1 ||
+      Reload.Offsets.front() <= INT32_MAX || Reload.Offsets.front() % 4)
+    return false;
+  // The receiver must still be in EAX. Calls or intervening writes
+  // cannot be crossed when proving the spill. Check the actual last
+  // writes of the timestamp pointer and the one-bit cycles selector.
+  bool Pointer = false, Cycles = false, Stored = false;
+  for (const auto *B : {&Block, Guard, Lookup}) {
+    size_t I = B == &Block ? Index : B->Ops.size();
+    while (I && Work) {
+      --Work;
+      const auto &Op = B->Ops[--I];
+      if (Op.Opcode == NdOp::CALL)
+        return B == Lookup && Stored && Pointer && Cycles &&
+               Op.NumInputs == 1 && Op.Inputs[0].isConst() &&
+               helperName(Image, Op.Inputs[0].Offset) == "dev_get_by_napi_id";
+      if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC)
+        return false;
+      if (Op.Opcode == NdOp::STORE && !Stored) {
+        if (B != Guard || Op.NumInputs != 2 || Op.Inputs[1].Size != 4 ||
+            Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+          return false;
+        CallbackPath Slot{Op.Inputs[0], {0}}, Method{Op.Inputs[1], {}};
+        if (!traceBlock(Image, Calls, Func, *B, I, Slot, Work) ||
+            Slot != Reload ||
+            !traceBlock(Image, Calls, Func, *B, I, Method, Work) ||
+            Method.Value != NdVar::reg(RAX, 4) || Method.Offsets.size() != 2)
+          return false;
+        Stored = true;
+      }
+      const auto &Out = Op.Output;
+      if (!Out.isReg())
+        continue;
+      const auto Reg = Out.Offset / 8 * 8;
+      if (Reg == RAX || Reg == RBP)
+        return false;
+      if (B != &Block)
+        continue;
+      if (!Cycles && Reg == RCX) {
+        if (Out != NdVar::reg(RCX, 4) || Op.Opcode != NdOp::INT_RIGHT ||
+            Op.NumInputs != 2 || !Op.Inputs[1].isConst() ||
+            Op.Inputs[1].Offset != 31)
+          return false;
+        Cycles = true;
+      }
+      if (!Pointer && Reg == RDX) {
+        if (Out != NdVar::reg(RDX, 4) || Op.Opcode != NdOp::COPY ||
+            Op.NumInputs != 1 || !Op.Inputs[0].isTemp() || !I ||
+            B->Ops[I - 1].Addr != Op.Addr ||
+            B->Ops[I - 1].Output != Op.Inputs[0] ||
+            B->Ops[I - 1].Opcode != NdOp::SUBBYTES)
+          return false;
+        Pointer = true;
+      }
+    }
+  }
+  return false;
+}
+
 static std::optional<X86LinuxCall>
 i386SchedulerCallback(const BinaryImage &Image, const X86LinuxCalls &Calls,
                       const LowFunc &Func, const LowBlock &Block, size_t Index,
@@ -4870,6 +4952,15 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
           !Receiver->Offsets.empty())
         return std::nullopt;
       return registers({RAX, RDX, RCX}, RAX, Volatile);
+    }
+    if (Func.Name == "__sock_recv_timestamp" && !Image.IsRelocatable &&
+        Target.isReg() && Target.Size == 4 && Target.Offset != RAX &&
+        Target.Offset != RDX && Target.Offset != RCX &&
+        helperName(Image, Func.Entry) == Func.Name &&
+        i386TimestampMethod(Image, *this, Func, Block, Index, Target, Work)) {
+      auto Call = registers({RAX, RDX, RCX}, RAX, Volatile);
+      Call.ResultBytes = 8; // ktime_t in EDX:EAX
+      return Call;
     }
     // net/core/netpoll.c: dev->netdev_ops->ndo_start_xmit(skb, dev).
     // The table layout varies by build. Require the two loads to be

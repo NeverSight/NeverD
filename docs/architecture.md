@@ -20124,6 +20124,12 @@ corresponding setup and exactly the required pushes. Emit a fixed
 function pointer, not an unprototyped call. Recheck void callbacks at
 the original dispatch, independently of result liveness.
 
+The i386 receive-timestamp path also needs the return pair. For the
+spilled network-device method, check the NAPI lookup result, both
+member loads, the same frame slot and the timestamp and cycle arguments.
+Keep the `ktime_t` in EDX:EAX separate from the pointer passed in EDX
+before the call. The upper word can be saved across the RCU unlock.
+
 An i386 variadic logger takes even its named parameters on the stack.
 Selecting the logger together with its callers must not truncate the
 checked format tail. Prove the first anonymous word, the local list
