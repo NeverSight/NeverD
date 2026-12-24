@@ -138,11 +138,20 @@ Open:
   continuations still refuse, and there is no bridge for ARM C++ frames at all.
 - LLVM C leaves 14 functions without their `__try`, each with its note: 10
   clang-cl ARM64 `/O2` ones and 4 clang-cl x86 ones.
-- A user-mode function with `_alloca` and a scope table is left out whole in
-  both views. One built by clang fails the frame proof inside the function ("SP
-  is not stable from prologue through protected scope"), one built by MSVC the
-  check of the return slot of its probe call. The kernel's probe is
-  authenticated, so its functions of this kind come back.
+- A user-mode function with `_alloca` and a scope table comes back in both
+  views where MSVC built it: four functions (a filter that reads a local, one
+  given an address, a `__finally` that reads and writes, an allocation between
+  two scopes) from MSVC 14.29 and 14.51 at every level print the original's
+  text when rebuilt at O0, O1 and O2. The page probe must be the one MSVC
+  links, the static `chkstk.obj`: a test bench that links `__chkstk` as an
+  import makes it a thunk no byte authentication reaches, and reports a
+  refusal ("observes a physical CALL return slot") that real programs do not
+  have. An imported probe is still not authenticated.
+- One built by clang is left out whole in both views. Clang steps RSP by the
+  home area around every call (`sub rsp, 0x20` ... `add rsp, 0x20`), inside
+  the `__try` and in the handler too, so a handler is entered with more than
+  one RSP and the frame proof refuses ("SP is not stable from prologue through
+  protected scope"). Three of the four functions fail so.
 - 32-bit x86 programs do not come back as the original in either view. HighC names
   filters it does not print and loses an `__except` arm's assignments, both views
   shift the arguments of a cdecl `printf`, a frame with a constant filter is not
