@@ -20162,6 +20162,12 @@ corresponding setup and exactly the required pushes. Emit a fixed
 function pointer, not an unprototyped call. Recheck void callbacks at
 the original dispatch, independently of result liveness.
 
+The i386 receive-timestamp path also needs the return pair. For the
+spilled network-device method, check the NAPI lookup result, both
+member loads, the same frame slot and the timestamp and cycle arguments.
+Keep the `ktime_t` in EDX:EAX separate from the pointer passed in EDX
+before the call. The upper word can be saved across the RCU unlock.
+
 An i386 variadic logger takes even its named parameters on the stack.
 Selecting the logger together with its callers must not truncate the
 checked format tail. Prove the first anonymous word, the local list
@@ -20291,6 +20297,10 @@ For driver callbacks, use the linked private record or the registration
 prototype to establish a BTF root. Follow full-pointer loads only when
 all incoming paths agree; never fold a mutable dispatch slot to its
 initial target.
+For IPv4 and IPv6 offload tables on amd64, prove a pointer-scale load
+from the whole 256-slot object and a zero-extended protocol byte on
+every reaching path. Use the corresponding registration prototype for
+the loaded member signature, not the contents of any particular slot.
 
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template
@@ -20330,6 +20340,12 @@ On i386, `trace_seq_vprintf`, `seq_vprintf` and `seq_buf_vprintf` each take
 three fixed register arguments, including the list itself. Only the last
 helper returns an integer status. Do not use the stack convention of
 `trace_seq_printf` for these calls.
+When the format is the named parameter and ECX points just past the
+named stack words, use a private native list. Its address is the result
+of the zero-operand MedIR `X86LinuxVaStart`; load the list value for the
+consumer and end it after that call. A stack-passed `vprintk` fallback
+must prove its own slot and lifetime. Neither branch starts a list on
+an early return or borrows a guest spill slot for compiler storage.
 Do not infer a count from a runtime format load or discard the saved
 parser index stores.
 

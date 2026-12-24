@@ -11095,6 +11095,52 @@ TEST(X86LinuxKernelSource, I386SeekForwardsOffsetAndStackWhenceThroughThunk) {
   });
 }
 
+TEST(X86LinuxKernelSource, I386TimestampCallbackReturnsBothWords) {
+  enum Case { Match, Moved, WrongDevice, WrongSlot, WrongLookup, WrongFlag };
+  for (Case K :
+       {Match, Moved, WrongDevice, WrongSlot, WrongLookup, WrongFlag}) {
+    SCOPED_TRACE(K);
+    const uint8_t Slot = K == Moved ? 0xf4 : 0xf8;
+    // clang-format off
+    auto I = image(Arch::X86, BinaryFormat::ELF, {
+        0x55, 0x89, 0xe5, 0x83, 0xec, 16,           // private frame
+        0xe8, 0, 0, 0, 0,                           // dev_get_by_napi_id
+        0x85, 0xc0, 0x74, 0,                        // if (!dev) return
+        0x8b, uint8_t(K == WrongDevice ? 0x53 : 0x50), 20,
+        0x8b, 0x4a, uint8_t(K == Moved ? 28 : 8),   // dev->ops->method
+        0x89, 0x4d, Slot, 0x85, 0xc9, 0x74, 0,      // spill, test
+        0x8d, 0x56, 4,                              // hwtstamps
+        0x8b, 0x7d, uint8_t(K == WrongSlot ? 0xf0 : Slot),
+        0x89, 0xd9, 0xc1, 0xe9, uint8_t(K == WrongFlag ? 30 : 31),
+        0xff, 0xd7, 0x89, 0xd0,                     // call edi; use high half
+        0xc9, 0xc3, 0xc3});
+    // clang-format on
+    auto &Text = I.Segments.front().Data;
+    const size_t End = Text.size() - 1;
+    Text[7] = End - 11;
+    Text[14] = End - 2 - 15;
+    Text[27] = End - 2 - 28;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "__sock_recv_timestamp";
+    I.Symbols.front().Size = End;
+    I.addSymbol(K == WrongLookup ? "other" : "dev_get_by_napi_id", Entry + End,
+                1, true)
+        .Origin = NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      const auto It = llvm::find_if(
+          F.CallInfos, [](const auto &CI) { return CI.IsIndirect; });
+      ASSERT_NE(It, F.CallInfos.end()) << C.str();
+      const auto &Op = F.Blocks[It->BlockId].Ops[It->OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      EXPECT_EQ(Op.Output.Size == 8, Bound) << C.str();
+      if (Bound) {
+        EXPECT_EQ(It->IntegerRegisterArgCount, 3);
+        EXPECT_EQ(It->Args.size(), 3u);
+      }
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386NetpollDispatchForwardsPacketAndDevice) {
   for (bool Matching : {true, false}) {
     SCOPED_TRACE(Matching);
@@ -13358,6 +13404,76 @@ TEST(X86LinuxKernelSource, TraceStringNeedsBothIncomingFormats) {
         EXPECT_GE(It->Args.size(), 4u) << C.str();
     });
   }
+}
+
+TEST(X86LinuxKernelSource, I386RegisterListStartsAfterTheNamedWords) {
+  enum Input { First, Second, WrongFormat, OtherConsumer };
+  for (const auto P : {First, Second, WrongFormat, OtherConsumer}) {
+    SCOPED_TRACE(P);
+    // The LEA supplies a va_list *value*, not a pointer into a recreated
+    // stack frame. There is no local store of the cursor to rewrite.
+    const uint8_t Cursor = P == Second ? 16 : 12;
+    const uint8_t Format = P == WrongFormat ? 12 : 8;
+    auto I =
+        linkedSiteImage(Arch::X86, {0x55,   0x89, 0xe5,   0xb8, 1,
+                                    0,      0,    0, // frame, destination
+                                    0x8b,   0x55, Format, 0x8d, 0x4d,
+                                    Cursor, // mov edx,fmt; lea ecx,args
+                                    0xe8,   2,    0,      0,    0,
+                                    0xc9,   0xc3, 0xc3}, // call; leave; ret
+                        ".rodata", 8);
+    auto &Owner = I.Symbols.front();
+    Owner.Name = "rdt_last_cmd_printf";
+    Owner.Origin = NameOrigin::Stated;
+    Owner.Size = 21;
+    I.addSymbol(P == OtherConsumer ? "other" : "seq_buf_vprintf", Entry + 21, 1,
+                true)
+        .Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.NativeIntegerVaList, P == First) << C.str();
+      EXPECT_EQ(C.contains("__builtin_va_start("), P == First);
+      EXPECT_EQ(C.contains("__builtin_va_end("), P == First);
+      if (P == First) {
+        ASSERT_EQ(F.Params.size(), 1u);
+        EXPECT_TRUE(F.IsVariadic);
+        EXPECT_TRUE(C.contains("..."));
+        EXPECT_LT(C.rfind("__builtin_va_start("), C.rfind("seq_buf_vprintf("));
+        EXPECT_LT(C.rfind("seq_buf_vprintf("), C.rfind("__builtin_va_end("));
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386ListConsumersHaveSeparateBranchLifetimes) {
+  // A non-null stream takes the list in ECX. The fallback instead pushes
+  // it for the asmlinkage consumer. Neither call dominates the other.
+  auto I = linkedSiteImage(Arch::X86,
+                           {0x55, 0x89, 0xe5, 0x8b, 0x45, 8,
+                            0x8b, 0x55, 12,       // stream and fmt
+                            0x85, 0xc0, 0x74, 10, // test eax,eax; jz fallback
+                            0x8d, 0x4d, 16,   0xe8, 16,   0,
+                            0,    0,    0xc9, 0xc3, // seq_vprintf
+                            0x8d, 0x45, 16,   0x50, 0x52, 0xe8,
+                            5,    0,    0,    0, // vprintk
+                            0x58, 0x5a, 0xc9, 0xc3, 0xc3, 0xc3},
+                           ".rodata", 8);
+  auto &Owner = I.Symbols.front();
+  Owner.Name = "SEQ_printf";
+  Owner.Origin = NameOrigin::Stated;
+  Owner.Size = 37;
+  I.addSymbol("seq_vprintf", Entry + 37, 1, true).Origin = NameOrigin::Stated;
+  I.addSymbol("vprintk", Entry + 38, 1, true).Origin = NameOrigin::Stated;
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    EXPECT_TRUE(F.NativeIntegerVaList) << C.str();
+    EXPECT_TRUE(F.IsVariadic);
+    ASSERT_EQ(F.Params.size(), 2u);
+    EXPECT_EQ(C.count("__builtin_va_start("), 2u);
+    EXPECT_EQ(C.count("__builtin_va_end("), 2u);
+    EXPECT_TRUE(C.contains("..."));
+    EXPECT_FALSE(C.contains("__builtin_trap"));
+  });
 }
 
 TEST(X86LinuxKernelSource, I386TraceVaListIsTheThirdRegisterNotVarargs) {
@@ -16146,6 +16262,70 @@ static void addCallbackBTF(BinaryImage &I, const uint32_t (&Types)[N],
   BTF.Size = BTF.FileSz = Data.Size;
   I.Segments.push_back(std::move(Data));
   I.Sections.push_back(BTF);
+}
+
+TEST(X86LinuxKernelSource, ProtocolDispatchNeedsABoundedIndexOnEveryPath) {
+  enum Case { Match, Moved, WideArm, Scale, Short, Other, WrongMember };
+  for (Case K : {Match, Moved, WideArm, Scale, Short, Other, WrongMember}) {
+    SCOPED_TRACE(K);
+    constexpr va_t Table = Entry + 0x2000;
+    const uint8_t Field = K == Moved ? 8 : 0;
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x0f, 0xb6,
+                    0x0f, // movzx ecx,byte [rdi]
+                    0x85, 0xf6,
+                    0x74, 4, // test esi,esi; jz lookup
+                    0x0f, uint8_t(K == WideArm ? 0xb7 : 0xb6),
+                    0x4f, 1,
+                    0x48, 0x8b,
+                    4,    uint8_t(K == Scale ? 0x8d : 0xcd),
+                    0,    0,
+                    0,    0, // mov rax,[table+rcx*8]
+                    0x48, 0x8b,
+                    0x40, Field, // mutable method
+                    0xba, 7,
+                    0,    0,
+                    0,    0xff,
+                    0xd0, 0xc3}); // scratch edx; call rax; ret
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 15,
+                                     Table);
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.Symbols.front().Name = "inet_gso_segment";
+    Segment Data;
+    Data.VA = Table;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Size = Data.FileSz = 256 * 8;
+    Data.Data.resize(Data.Size);
+    I.Segments.push_back(std::move(Data));
+    I.addSymbol(K == Other ? "other" : "inet_offloads", Table,
+                (K == Short ? 255 : 256) * 8, false)
+        .Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0inet_add_offload\0net_offload\0gso_segment";
+    const uint32_t Types[] = {
+        0,  0x02000000, 0, // 1 void *
+        0,  0x0d000002, 1,  0,  1, 0,
+        1,                 // 2 method
+        0,  0x02000000, 2, // 3 method *
+        18, 0x04000001, 16, 30, 3, K == WrongMember ? 64u : unsigned(Field) * 8,
+        0,  0x02000000, 4, // 5 net_offload *
+        0,  0x0d000002, 0,  0,  5, 0,
+        1, // 6 registrar
+        1,  0x0c000001, 6};
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Bound) << C.str();
+      if (Bound) {
+        EXPECT_EQ(CI.Args.size(), 2u);
+        EXPECT_EQ(Op.Output.Size, 8u);
+        EXPECT_FALSE(C.contains("no recovered"));
+      }
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, ForwardedParavirtSlotKeepsTheOutputPointer) {
