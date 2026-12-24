@@ -194,6 +194,8 @@ llvm::Expected<std::vector<Entry>> Disc::list(const Entry &Directory) const {
                    " is " + llvm::Twine(Directory.Size) + " bytes, more than " +
                    llvm::Twine(limits::loader::kMaxISODirectoryBytes));
   std::vector<Entry> Entries;
+  // Whether the last record named a file that goes on in the next.
+  bool GoesOn = false;
   const uint32_t Sectors =
       static_cast<uint32_t>((Directory.Size + kCookedBytes - 1) / kCookedBytes);
   for (uint32_t K = 0; K < Sectors; ++K) {
@@ -224,6 +226,9 @@ llvm::Expected<std::vector<Entry>> Disc::list(const Entry &Directory) const {
         E.Size = llvm::support::endian::read32le(Record.data() + kSizeAt);
         E.Directory = Record[kFlagsAt] & kDirectoryFlag;
         E.MoreExtents = Record[kFlagsAt] & kMoreExtentsFlag;
+        E.Continued =
+            GoesOn && !Entries.empty() && Entries.back().Name == E.Name;
+        GoesOn = E.MoreExtents;
         E.Interleaved = Record[kUnitSizeAt] || Record[kGapAt];
         // The system use area follows the name and the byte that pads an
         // even-length one.
@@ -278,10 +283,10 @@ llvm::Expected<Entry> Disc::find(llvm::StringRef Path) const {
 llvm::Error Disc::readable(const Entry &File) const {
   if (File.Directory)
     return failure(File.Name + " is a directory");
-  if (File.MoreExtents)
+  if (File.MoreExtents || File.Continued)
     return failure(File.Name +
-                   " goes on in another record of its directory, which this "
-                   "reader does not join");
+                   " is recorded in more than one record of its directory, "
+                   "which this reader does not join");
   const uint16_t Attributes = File.XAAttributes.value_or(0);
   if (Attributes & xa::Audio)
     return failure(File.Name + " is a CD-DA audio track, which holds no data "
@@ -297,10 +302,10 @@ llvm::Error Disc::readable(const Entry &File) const {
 llvm::Error Disc::sectorsReadable(const Entry &File) const {
   if (File.Directory)
     return failure(File.Name + " is a directory");
-  if (File.MoreExtents)
+  if (File.MoreExtents || File.Continued)
     return failure(File.Name +
-                   " goes on in another record of its directory, which this "
-                   "reader does not join");
+                   " is recorded in more than one record of its directory, "
+                   "which this reader does not join");
   const uint16_t Attributes = File.XAAttributes.value_or(0);
   if (Attributes & xa::Audio)
     return failure(File.Name + " is a CD-DA audio track, which holds no data "

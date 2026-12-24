@@ -84,6 +84,10 @@ struct Program {
   std::string Name;
   /// The bytes of an address: 4 or 8.
   unsigned AddressBytes = 8;
+  /// Where NeverD read the image: the IDAPython and Java scripts place each
+  /// address as far from where their tool loads it, as Ghidra loads a shared
+  /// object of base 0 at 0x100000.
+  uint64_t ImageBase = 0;
   struct Section {
     std::string Name;
     uint64_t Start = 0, Size = 0;

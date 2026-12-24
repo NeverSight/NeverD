@@ -52,6 +52,15 @@ WindowsPrintfCall
 windowsPrintfCall(const BinaryImage *Image, llvm::StringRef Callee,
                   size_t Count, llvm::function_ref<PrintfOperand(size_t)> At);
 
+/// The consumer can choose the signedness of a raw integer read, not its
+/// width. A pointer conversion still needs an actual C pointer argument.
+inline std::optional<bool>
+printfIntegerSign(const libc::WindowsPrintfArgument &Expected, unsigned Bytes) {
+  if (Expected.Bytes != Bytes || libc::isPointerType(Expected.Type))
+    return std::nullopt;
+  return Expected.Type == "int32_t" || Expected.Type == "int64_t";
+}
+
 /// No declared parameter converts an unnamed argument to the type va_arg
 /// reads. Even a null pointer has to be passed as a pointer, not as int 0.
 inline std::string printfArgument(const libc::WindowsPrintfArgument &Expected,

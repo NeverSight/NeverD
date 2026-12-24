@@ -312,6 +312,7 @@ const char *neverd_interop_export_json(neverd_session_t Sess,
   interop::Program Program;
   Program.Name = llvm::sys::path::filename(S->FilePath.string()).str();
   Program.AddressBytes = S->Img.getPointerSize() == 4 ? 4 : 8;
+  Program.ImageBase = S->Img.Base;
   const MapImageLayout Layout = mapImageLayout(S->Img, S->FilePath);
   for (const MapImageLayout::Region &Region : Layout.Sections)
     Program.Sections.push_back(

@@ -175,6 +175,9 @@ extractPlayStationPackageFile(llvm::StringRef File,
 bool isPlayStationMedia(llvm::StringRef File);
 llvm::Error inspectPlayStationMedia(llvm::StringRef File, Report &);
 llvm::Error inspectPlayStationMediaScan(llvm::StringRef File, Report &);
+/// Why the media table does not read \p File: an image of raw sectors, or
+/// a stream of XA sectors, whose framing lies between their data.
+std::optional<std::string> mediaScanRefusal(llvm::StringRef File);
 llvm::Expected<std::vector<uint8_t>>
 decodePlayStationMedia(llvm::StringRef File, const llvm::json::Value &Member,
                        bool WithinFile);

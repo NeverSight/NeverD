@@ -58,6 +58,10 @@ struct Entry {
   /// The file goes on in the next record of its directory (the record's
   /// multi-extent flag).
   bool MoreExtents = false;
+  /// The record holds a later part of a file that an earlier record of its
+  /// directory begins: it follows a record of the same name that goes on,
+  /// the last part's own flag clear.
+  bool Continued = false;
   /// The record gives the file a unit size or a gap: its sectors interleave
   /// with those of others.
   bool Interleaved = false;

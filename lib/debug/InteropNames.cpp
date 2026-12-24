@@ -896,7 +896,9 @@ std::string pythonString(llvm::StringRef Text) {
   return Out + "\"";
 }
 
-/// A string literal of Java in ASCII: every other character as the UTF-16
+/// A string literal of Java in ASCII: a control character by its escape or
+/// in octal, since Java reads \uXXXX before it reads the literal and a
+/// line break so spelled ends it; every character past ASCII as the UTF-16
 /// units \uXXXX spells, so that the script compiles in any encoding.
 std::string javaString(llvm::StringRef Text) {
   std::string Out = "\"";
@@ -911,8 +913,15 @@ std::string javaString(llvm::StringRef Text) {
         Out += char(C);
       } else if (C == '\n') {
         Out += "\\n";
+      } else if (C == '\r') {
+        Out += "\\r";
+      } else if (C == '\t') {
+        Out += "\\t";
       } else if (C < 0x20 || C == 0x7F) {
-        Unit(C);
+        Out += '\\';
+        Out += char('0' + (C >> 6));
+        Out += char('0' + ((C >> 3) & 7));
+        Out += char('0' + (C & 7));
       } else {
         Out += char(C);
       }
@@ -1065,7 +1074,12 @@ Written writeIDAPython(const Records &R, const Program &P) {
   std::string Out = "# The names, comments and functions NeverD gives " +
                     P.Name +
                     ".\n# Run it in IDA 7.4 or later with File > Script "
-                    "file.\nimport idc\n\nFUNCTIONS = [\n";
+                    "file.\nimport ida_nalt\nimport idc\n\n"
+                    "# Where NeverD read the image: each address lies as far "
+                    "from where IDA\n# loaded it.\nBASE = " +
+                    cHex(P.ImageBase) +
+                    "\nDELTA = ida_nalt.get_imagebase() - BASE\n\n"
+                    "FUNCTIONS = [\n";
   for (const Function *F : By.Functions)
     Out += "    (" + cHex(F->Start) + ", " +
            (F->End ? cHex(*F->End) : std::string("idc.BADADDR")) + ", " +
@@ -1081,6 +1095,9 @@ Written writeIDAPython(const Records &R, const Program &P) {
            (C->Repeatable ? "1" : "0") + "),\n";
   Out += "]\n\n"
          "for ea, end, decl, noreturn in FUNCTIONS:\n"
+         "    ea += DELTA\n"
+         "    if end != idc.BADADDR:\n"
+         "        end += DELTA\n"
          "    idc.add_func(ea, end)\n"
          "    if noreturn:\n"
          "        idc.set_func_flags(ea, idc.get_func_flags(ea) | "
@@ -1090,9 +1107,9 @@ Written writeIDAPython(const Records &R, const Program &P) {
          "        if tinfo:\n"
          "            idc.apply_type(ea, tinfo, idc.TINFO_DEFINITE)\n"
          "for ea, name in NAMES:\n"
-         "    idc.set_name(ea, name, idc.SN_NOWARN | idc.SN_NOCHECK)\n"
+         "    idc.set_name(ea + DELTA, name, idc.SN_NOWARN | idc.SN_NOCHECK)\n"
          "for ea, text, repeatable in COMMENTS:\n"
-         "    idc.set_cmt(ea, text, repeatable)\n";
+         "    idc.set_cmt(ea + DELTA, text, repeatable)\n";
   return {std::move(Out), 0};
 }
 
@@ -1178,29 +1195,61 @@ Written writeGhidraJava(const Records &R, const Program &P) {
       "import ghidra.program.model.listing.CodeUnit;\n"
       "import ghidra.program.model.symbol.SourceType;\n\n"
       "public class NeverDNames extends GhidraScript {\n"
-      "  @Override\n  public void run() throws Exception {\n";
+      "  // Where NeverD read the image: each address lies as far from where\n"
+      "  // Ghidra loaded it.\n"
+      "  private static final long BASE = " +
+      Address(P.ImageBase) +
+      ";\n  private long delta;\n  private int refused;\n\n"
+      "  @Override\n  public void run() throws Exception {\n"
+      "    delta = currentProgram.getImageBase().getOffset() - BASE;\n";
   const size_t Parts =
       (Statements.size() + kJavaPartStatements - 1) / kJavaPartStatements;
   for (size_t Part = 0; Part < Parts; ++Part)
     Out += "    part" + std::to_string(Part) + "();\n";
-  Out += "  }\n\n"
-         "  private void function(long a) throws Exception {\n"
-         "    Address at = toAddr(a);\n"
-         "    if (getFunctionAt(at) == null) createFunction(at, null);\n"
-         "  }\n\n"
-         "  private void name(long a, String n) throws Exception {\n"
-         "    createLabel(toAddr(a), n, true, SourceType.USER_DEFINED);\n"
-         "  }\n\n"
-         "  private void comment(long a, String t) {\n"
-         "    setEOLComment(toAddr(a), t);\n"
-         "  }\n\n"
-         "  private void repeatable(long a, String t) {\n"
-         "    currentProgram.getListing().setComment(toAddr(a),\n"
-         "        CodeUnit.REPEATABLE_COMMENT, t);\n"
-         "  }\n";
+  // A statement Ghidra refuses, as a name it does not take, is reported and
+  // the rest still run.
+  Out +=
+      "    if (refused > 0)\n"
+      "      printerr(refused + \" statements were refused\");\n"
+      "  }\n\n"
+      "  private Address at(long a) {\n"
+      "    return toAddr(a + delta);\n"
+      "  }\n\n"
+      "  private void refuse(long a, Exception e) {\n"
+      "    ++refused;\n"
+      "    printerr(\"at \" + at(a) + \": \" + e.getMessage());\n"
+      "  }\n\n"
+      "  private void function(long a) {\n"
+      "    try {\n"
+      "      if (getFunctionAt(at(a)) == null) createFunction(at(a), null);\n"
+      "    } catch (Exception e) {\n"
+      "      refuse(a, e);\n"
+      "    }\n"
+      "  }\n\n"
+      "  private void name(long a, String n) {\n"
+      "    try {\n"
+      "      createLabel(at(a), n, true, SourceType.USER_DEFINED);\n"
+      "    } catch (Exception e) {\n"
+      "      refuse(a, e);\n"
+      "    }\n"
+      "  }\n\n"
+      "  private void comment(long a, String t) {\n"
+      "    try {\n"
+      "      setEOLComment(at(a), t);\n"
+      "    } catch (Exception e) {\n"
+      "      refuse(a, e);\n"
+      "    }\n"
+      "  }\n\n"
+      "  private void repeatable(long a, String t) {\n"
+      "    try {\n"
+      "      currentProgram.getListing().setComment(at(a),\n"
+      "          CodeUnit.REPEATABLE_COMMENT, t);\n"
+      "    } catch (Exception e) {\n"
+      "      refuse(a, e);\n"
+      "    }\n"
+      "  }\n";
   for (size_t Part = 0; Part < Parts; ++Part) {
-    Out += "\n  private void part" + std::to_string(Part) +
-           "() throws Exception {\n";
+    Out += "\n  private void part" + std::to_string(Part) + "() {\n";
     for (size_t K = Part * kJavaPartStatements;
          K < Statements.size() && K < (Part + 1) * kJavaPartStatements; ++K)
       Out += "    " + Statements[K] + "\n";

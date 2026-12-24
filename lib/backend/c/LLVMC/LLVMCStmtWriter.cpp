@@ -19,6 +19,7 @@
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
 #include "../WindowsPrintf.h"
+#include "../WindowsTag.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
@@ -4375,7 +4376,10 @@ bool LLVMCWriter::writeRawMemoryCopy(llvm::Instruction &Inst, int Indent) {
     return true;
   }
   if (UnalignedTypesWritten) {
-    if (auto Alias = c_memory::alias(typeToCLLVM(Type), Opts.ScalarPointers);
+    const auto View = PrintfLoadTypes.find(Load);
+    const auto Scalar = View == PrintfLoadTypes.end() ? typeToCLLVM(Type)
+                                                      : typeToC(View->second);
+    if (auto Alias = c_memory::alias(Scalar, Opts.ScalarPointers);
         !Alias.empty()) {
       if (Load)
         OS << getName(Load) << " = " << c_memory::access(Alias, Pointer)
@@ -7433,6 +7437,86 @@ std::string LLVMCWriter::aarch64ResultCallText(const llvm::CallBase &Call) {
                             Arguments);
 }
 
+c_detail::WindowsPrintfCall
+LLVMCWriter::printfArguments(const llvm::CallBase &Call, llvm::StringRef Name,
+                             unsigned Printed) const {
+  const auto *Direct = Call.getCalledFunction();
+  if (Opts.Format != BinaryFormat::COFF || Opts.PreserveLLVMFunctionTypes ||
+      (Direct && !Direct->isDeclaration()) || userDeclaresRoutine(Name) ||
+      Call.getMetadata("neverd.source.analyst-call"))
+    return {Printed};
+  return c_detail::windowsPrintfCall(
+      Img, Name, Printed, [&](size_t I) -> c_detail::PrintfOperand {
+        const auto *Arg = Call.getArgOperand(I);
+        if (llvm::isa<llvm::UndefValue>(Arg) ||
+            Call.getAttributes()
+                .getParamAttr(I, LLVMSourceArgumentType)
+                .isValid())
+          return {};
+        const auto *T = Arg->getType();
+        const bool Pointer = T->isPointerTy() && !T->getPointerAddressSpace();
+        if (!Pointer && !T->isIntegerTy(32) && !T->isIntegerTy(64))
+          return {};
+        const auto *Bits = Arg;
+        if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
+            Pointer && Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
+          Bits = Cast->getOperand(0);
+        const unsigned Bytes = T->isIntegerTy(32) ? 4 : 8;
+        std::optional<va_t> Immediate;
+        if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
+            CI && CI->getBitWidth() == Bytes * 8)
+          Immediate = CI->getZExtValue();
+        return {Bytes, Pointer, Immediate};
+      });
+}
+
+static const llvm::Value *
+printfValue(const llvm::Value *Operand,
+            const libc::WindowsPrintfArgument &Expected) {
+  if (Expected.Bytes == 4 &&
+      llvm::isa<llvm::ZExtInst, llvm::SExtInst>(Operand)) {
+    const auto *Inner = llvm::cast<llvm::CastInst>(Operand)->getOperand(0);
+    if (Inner->getType()->isIntegerTy(32))
+      return Inner;
+  }
+  return Operand;
+}
+
+void LLVMCWriter::collectPrintfLoadTypes(const llvm::CallBase &Call) {
+  const auto Name = printedCalleeName(Call);
+  if (!libc::windowsPrintfRoutine(Name) || sourceImportCallee(Call))
+    return;
+  const auto Printf =
+      printfArguments(Call, Name, printedCallArgLimit(Call, Name));
+  for (size_t I = 0; I < Printf.Tail.size(); ++I) {
+    const auto &Expected = Printf.Tail[I];
+    const auto *Operand = Call.getArgOperand(Printf.Fixed + I);
+    const auto *Load =
+        llvm::dyn_cast<llvm::LoadInst>(printfValue(Operand, Expected));
+    // Both the load and any extension around it belong exclusively to this
+    // argument. Another use might depend on the original unsigned carrier.
+    if (!Load || !Load->isSimple() || Load->getPointerAddressSpace() ||
+        !Load->getType()->isIntegerTy() || !Operand->hasOneUse() ||
+        !Load->hasOneUse() || statedVariableType(Load) ||
+        ValueTypes.count(Load) || ValueTexts.count(Load) ||
+        Analysis.Inlinable.count(Load) || Analysis.ForwardedLoads.count(Load))
+      continue;
+    const auto Size = llvmAccessSize(Load->getType());
+    const auto Signed = c_detail::printfIntegerSign(Expected, Size);
+    if (!Signed)
+      continue;
+    // Do not replace a named object or a typed record with a raw access.
+    const auto *Address = Load->getPointerOperand();
+    const auto *Base = llvm::getUnderlyingObject(Address);
+    if (!llvm::isa<llvm::Argument, llvm::IntToPtrInst>(Base) ||
+        imageDataVA(Address) || typedLoadAccess(*Load) ||
+        typedIndexAccess(Address) ||
+        frameSlotAccess(Address, Size, false, false))
+      continue;
+    PrintfLoadTypes[Load] = NdType::makeInt(Size, *Signed);
+  }
+}
+
 std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
   llvm::SaveAndRestore<const llvm::Instruction *> Context(EmittingInstruction,
                                                           &Call);
@@ -7790,34 +7874,15 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       NoteRecord(Parameter.second);
   }
   const unsigned Printed = RecordCall ? RecordCall->Parameters.size() : Limit;
-  const bool External =
-      !RecordCall && !SourceImport && !Opts.PreserveLLVMFunctionTypes &&
-      (!DirectCallee || DirectCallee->isDeclaration()) &&
-      Opts.Format == BinaryFormat::COFF && !userDeclaresRoutine(CalleeName);
-  const auto Printf = c_detail::windowsPrintfCall(
-      Img, External ? llvm::StringRef(CalleeName) : llvm::StringRef(), Printed,
-      [&](size_t I) -> c_detail::PrintfOperand {
-        const auto *Arg = Call.getArgOperand(I);
-        if (llvm::isa<llvm::UndefValue>(Arg) ||
-            Call.getAttributes()
-                .getParamAttr(I, LLVMSourceArgumentType)
-                .isValid())
-          return {};
-        const auto *T = Arg->getType();
-        const bool Pointer = T->isPointerTy() && !T->getPointerAddressSpace();
-        if (!Pointer && !T->isIntegerTy(32) && !T->isIntegerTy(64))
-          return {};
-        const auto *Bits = Arg;
-        if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
-            Pointer && Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
-          Bits = Cast->getOperand(0);
-        const unsigned Bytes = T->isIntegerTy(32) ? 4 : 8;
-        std::optional<va_t> Immediate;
-        if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
-            CI && CI->getBitWidth() == Bytes * 8)
-          Immediate = CI->getZExtValue();
-        return {Bytes, Pointer, Immediate};
-      });
+  const auto Printf = RecordCall || SourceImport
+                          ? c_detail::WindowsPrintfCall{Printed}
+                          : printfArguments(Call, CalleeName, Printed);
+  const auto Tag = Opts.Format == BinaryFormat::COFF && !RecordCall &&
+                           !Opts.PreserveLLVMFunctionTypes &&
+                           (!DirectCallee || DirectCallee->isDeclaration()) &&
+                           Printed == Call.arg_size()
+                       ? c_detail::windowsTagIndex(CalleeName, Printed)
+                       : std::nullopt;
   // A Go string passes its address and then its length, and has no
   // terminator: the text it holds reads beside its address, before the
   // comma, as many bytes as the length the call passes after it says.
@@ -7862,16 +7927,31 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
             ? RecordCall->Parameters[ArgIdx].Pieces[0].Argument
             : ArgIdx;
     const llvm::Value *Operand = Call.getArgOperand(Source);
-    if (const auto *Expected = Printf.argument(ArgIdx)) {
-      const auto *Value = Operand;
-      if (Expected->Bytes == 4 &&
-          llvm::isa<llvm::ZExtInst, llvm::SExtInst>(Operand)) {
-        const auto *Inner = llvm::cast<llvm::CastInst>(Operand)->getOperand(0);
-        if (Inner->getType()->isIntegerTy(32))
-          Value = Inner;
+    if (Tag == ArgIdx && !userDeclaresRoutine(CalleeName) &&
+        !Call.getMetadata("neverd.source.analyst-call") &&
+        !Call.getAttributes()
+             .getParamAttr(Source, LLVMSourceArgumentType)
+             .isValid()) {
+      if (const auto *Bits = llvm::dyn_cast<llvm::ConstantInt>(Operand);
+          Bits && (Bits->getBitWidth() == 32 || Bits->getBitWidth() == 64)) {
+        if (auto Text = c_detail::windowsTagLiteral(Bits->getZExtValue());
+            !Text.empty()) {
+          UsesWindowsTags = true;
+          Expr += Text;
+          continue;
+        }
       }
+    }
+    if (const auto *Expected = Printf.argument(ArgIdx)) {
+      const auto *Value = printfValue(Operand, *Expected);
       bool Pointer = false;
       const auto Text = callArgStr(Value, Call, ArgIdx, &Pointer);
+      if (auto View = PrintfLoadTypes.find(Value);
+          View != PrintfLoadTypes.end() && !Pointer &&
+          typeToC(View->second) == Expected->Type && Text == getName(Value)) {
+        Expr += Text;
+        continue;
+      }
       auto Projected = c_detail::printfArgument(
           *Expected, Text, Pointer || Value->getType()->isPointerTy());
       Expr += libc::isPointerType(Expected->Type)

@@ -1987,12 +1987,30 @@ types for scanf, va_list, positional, floating or count-writing conversions.
 An unsupported directive anywhere, a missing argument or an insufficient
 carrier invalidates the whole projection. Neither route parses display text.
 
+An integer conversion can select the signedness of a same-width raw load
+in C. A single-use temporary can keep that type from its declaration and
+read to the call, including through a register extension of a promoted int.
+An extra consumer, a wider read or an ordered access keeps the original
+carrier. The call still converts unless the **printed** value already has
+the promoted type. This is not a type assertion about the source pointer.
+
 The first stack positions above Win64's home area can be address-taken locals
 initialized before the call. Both C writers omit an unused suffix only if
 it starts on the stack and consists entirely of integer zero constants.
 Required zeros, register arguments, nonconstant evaluations and mixed
 suffixes stay. This changes neither the recovered machine operands nor the
 stores themselves.
+
+For a Windows driver import, both C writers use `WindowsTag.h` to match
+the public name, argument count and position of a documented integer tag.
+For example, [ExAllocatePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exallocatepoolwithtag)
+takes its tag third and [ExFreePoolWithTag](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-exfreepoolwithtag)
+takes it second. Spell one to four printable ASCII bytes in C literal
+order: `0x206B6444` is `' kdD'`, including the leading space, not the bytes
+in a little-endian memory dump. This spelling relies on the target C
+compiler's multicharacter literal convention. Zero, nonprintable bytes,
+computed arguments and pointer tags keep their normal expressions. This
+is a display rule, not a source of prototypes or argument counts.
 
 LLVM recovery traps carry a `neverd.control-flow.failure` operand bundle with
 the original branch address and either an unproved indirect-target reason or
@@ -25193,6 +25211,8 @@ libraries supplied by the CMake helper.
 | `lib/translate` | Versioned guest state/policy/exits, fixed runtime ABI, checked guest memory, generated-IR/object/LinkGraph audits, sealed native linking, and the experimental x86-64-to-AArch64 C++ dispatcher | IR, LLVM, LLVM Object, and JITLink contracts |
 
 `NeverDDigest` owns one-shot SHA-256 in `lib/support`, with no Loader or IR dependency. Runtime dispatch selects x86 SHA extensions or little-endian ARM64 SHA2 only when the host reports support, otherwise retaining LLVM's portable implementation. Linux ARM64 checks the kernel's `AT_HWCAP` SHA2/Advanced SIMD bits, including when `/proc` is unavailable; Windows uses LLVM's processor-feature mapping. Darwin ARM64 uses the documented `hw.optional.arm.FEAT_SHA256` sysctl because LLVM's host map is empty there. The decision is cached, unknown or failed queries fall back, and target-specific instructions stay inside the compression function. Both accelerated implementations share the `.def` constants, padding, digest encoding and bounded cancellation checkpoints. `loader/InputDigest.h` remains a forwarding header.
+
+`NeverDCompression` owns the decoders of Apple's compression formats in `lib/support` (`support/AppleCompression.h`), with no Loader dependency, for the loaders and the object inspector: an LZFSE stream (blocks of compressed or plain tables, LZVN blocks and raw blocks, to its end marker), an LZVN stream alone and the LZSS of a kernel cache's `complzss` payload. They follow the format of Apple's reference implementation of LZFSE and LZVN (release 1.0) and Okumura's LZSS, read only within their input, write at most what the caller allows, and fail with the reason where the reference only asserts: a state past its table, a match before the output's start, a block that decodes to another size than it says.
 
 `NeverDIRLowValidation` owns `lowUndefinedOperationDigest`; Lift links that owner explicitly. The v1 identity retains the same domain, little-endian words, all six stored input slots, provenance and source coordinates. Serialization uses at most 64 KiB for up to 199 operations; larger spans use the original incremental path. Both paths enumerate the same fields and preserve evidence checks.
 

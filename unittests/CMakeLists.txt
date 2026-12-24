@@ -157,6 +157,11 @@ add_neverd_unittest(NeverDStringScanTests
   LINK_COMPONENTS Support
 )
 
+add_neverd_unittest(NeverDAppleCompressionTests
+  AppleCompressionTests.cpp
+  LINK_COMPONENTS Compression
+)
+
 add_neverd_unittest(NeverDSupportHostMemoryTests
   SupportHostMemoryTests.cpp
   LINK_COMPONENTS Support

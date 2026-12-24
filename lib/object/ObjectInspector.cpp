@@ -868,6 +868,8 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
   const auto Magic = identify_magic(File);
   // The pictures and sounds of the PlayStation within a file of any kind.
   if (Out.wants("media") && InputKind != "raw") {
+    if (std::optional<std::string> Why = mediaScanRefusal(File))
+      return failure("unsupported_input", *Why);
     Out.Summary["format"] = "media-scan";
     Out.Summary["file_kind"] = "scan";
     if (auto Issue = inspectPlayStationMediaScan(File, Out))

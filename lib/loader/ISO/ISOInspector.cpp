@@ -48,6 +48,8 @@ std::string kindOf(const iso9660::Entry &E) {
     return "CD-DA audio track";
   if (E.MoreExtents)
     return "File whose data goes on in the next record";
+  if (E.Continued)
+    return "Later part of a file an earlier record begins";
   const bool Interleaved =
       E.Interleaved || (Attributes & iso9660::xa::Interleaved);
   if (Attributes & iso9660::xa::Form2)
