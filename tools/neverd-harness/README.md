@@ -7992,6 +7992,125 @@ from 87,257 to 103,132 on the old file panel and from 91,811 to 107,694 on
 the new panel. These are estimates, not additional paid turns. The live
 measurements above apply to the earlier frozen build.
 
+### Binding natural answers to directed evidence
+
+`--binding-read-study` is a **billable opt-in** comparison against
+serial reads alone. It adds `readBinding` to the
+[directed graph study](#building-a-directed-evidence-graph-during-reads).
+It changes neither the public answer format nor ordinary Auto, manual
+effort or the GUI.
+
+**Separate the assertion from the evidence.** On an unresolved read
+with a complete receipt and explicit single-key query, try to bind a
+whole affirmative claim before asking the existing private reader.
+The supported English and Chinese constructions include a property of
+a named subject, an explicit topic with an immediately adjacent property,
+and a predicative answer. These are limited grammars, not a general
+natural-language judge. They use the actual column names and keys.
+Every supporting relation needs a unique witness. Repeated values can
+confirm the assertion but cannot supply a missing relation. Inconsistent
+echoes, alternatives, unverified context or a bare arrow do not qualify.
+
+For example, ask for the **destination** where **origin** is Mill in
+the table above. “The destination for Mill is Bay” and “Bay is the
+destination for Mill” express the same relation. “Pier is the destination
+for Mill” contradicts the row. “Mill → Pier” alone cannot resolve the
+roles, because both names occur in both columns.
+
+**Single-value replies.** A whole reply of just `Pier` in this example
+has a stronger witness than a mention inside a sentence. The request
+explicitly assigns the only result slot to destination. The unique
+forward record says Mill → Bay; another unique record says Pier → Mill.
+Pier is a known destination but is not the requested one. The verifier
+does not reverse the query, infer another hop or substitute Bay. It does
+not apply this rule to echoes of the key, an inherited key, ambiguous
+punctuation or a merely plausible member of both columns.
+
+**Delivery and measurement.** A local match leaves the public text
+untouched, even if the exact-answer scorer will reject the format.
+The binder adds no classification request. Unresolved drafts still face
+the earlier whole-answer and candidate gates. Only a proven conflict can
+trigger one hint-free, tool-free recheck at the original effort. The
+correction must pass the original exact check. Audit categories
+`field_claim` and `inverse_slot` distinguish new bindings from ordinary
+checks and private selections. In addition to all prior criteria,
+promotion requires an exact, strictly verified binder correction on a
+pair missed by serial reads.
+
+With the configured Morph Responses profile and a fresh receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --binding-read-study --paired-rounds 4 \
+  --samples binding-read.jsonl
+```
+
+**Offline calibration.** Seven unresolved mappings on two previous
+inputs had overlapping roles. Two single-value answer digests matched
+the respective inverse lookup after whitespace normalization. Five
+multi-clause drafts were not retained. We used simulated drafts with the
+same clause counts for those five, not reconstructed answers. The old
+graph checker abstained; loopback exercised successful corrections,
+repeated errors, inconsistent evidence and abstention. This does not
+establish that the original five replies were recoverable. With correct
+scripted answers the original serial program and both arms sent identical
+requests: 86 main + 2 regular effort assessments per arm on the previous
+24 file turns and 94 + 8 on the new full panel. All ten new lookup
+projections, including two follow-ups, had their directions, physical
+columns, chain lengths and record counts independently checked.
+
+**Four rounds: keep disabled.** On dev `f5e1ed73d2` plus `5819877e3d`,
+both arms ran the same frozen Release executable and
+`morph-dsv41flash-1214` on Responses. Each round repeated the same 32
+new turns in balanced order: 24 file turns including four follow-ups
+and eight direct lookups, plus eight text controls. The tasks, answer
+digests, scorer and schedule were fixed before billing. There were 256
+real attempts, no paid calibration or replacement runs.
+
+Across **all 128 pairs** (serial reads → binding trial), exact answers
+went from 108 to 106, confirmed strict passes from 103 to 102 and P90
+from 8.692 to 8.832 s. In rounds one and three a text control recorded
+two answer requests instead of the required one (both arms in round one,
+serial only in round three). The three nonconforming attempts received
+no strict credit. Their times and visible results remain in those totals.
+They were not priced as zero. The table uses only the **126 comparable
+pairs**. P90 uses nearest-rank end-to-end times. Tokens include input
+and output from every measured request, including ordinary assessments.
+Subgroups overlap.
+
+| Scope | Pairs | Visible correct | Strict passes | P90 (s) | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All comparable | 126 | 108 → 105 | 103 → 101 | 7.645 → 8.250 | 360,923 → 363,944 |
+| File turns | 96 | 80 → 75 | 75 → 71 | 6.544 → 6.708 | 320,362 → 319,065 |
+| Explicit serial reads | 88 | 72 → 67 | 72 → 67 | 5.885 → 6.502 | 248,683 → 250,812 |
+| Direct lookups | 32 | 22 → 22 | 22 → 22 | 5.892 → 6.892 | 95,617 → 95,652 |
+| Overlapping lookup domains | 20 | 14 → 14 | 14 → 14 | 5.869 → 7.981 | 56,805 → 57,066 |
+| Ordering | 12 | 10 → 6 | 10 → 6 | 5.885 → 5.498 | 38,304 → 38,565 |
+| Unchanged controls | 38 | 36 → 38 | 31 → 34 | 15.092 → 17.459 | 112,240 → 113,132 |
+| Round 1 | 31 | 28 → 24 | 27 → 23 | 7.121 → 7.981 | 89,911 → 93,678 |
+| Round 2 | 32 | 28 → 27 | 26 → 26 | 6.544 → 6.675 | 91,300 → 91,120 |
+| Round 3 | 31 | 27 → 27 | 26 → 26 | 7.174 → 7.705 | 87,637 → 86,861 |
+| Round 4 | 32 | 25 → 27 | 24 → 26 | 9.924 → 11.029 | 92,075 → 92,285 |
+
+**What the trial verified.** Forty graphs covered 160 data rows.
+Thirty replies were literal matches. Ten direct answers remained
+unresolved, all multi-clause: four role collisions and six unparsed
+answers. Nine had no binding and one lacked whole-answer proof. The new
+binder established **no additional claim** on this panel. No private
+selection or recheck ran. The controlled examples exercise correction;
+the real run does not show a successful correction.
+
+**Decision.** Across comparable pairs six answers improved and nine
+regressed; strict passes gained seven and lost nine. Direct lookups
+gained three and lost three. Four losses involved ordering. On explicit
+serial turns each arm made 304 requests. The groups differed in sampled
+outputs and waiting times, not extra review calls. Measured P90 rose
+7.91% and tokens rose 0.84% overall. File turns used 1,297 fewer tokens,
+but the text controls used 4,318 more. With three nonconforming attempts,
+paired losses and no verified binding correction, the trial failed the
+promotion criteria. Neither the differences between groups nor the counts
+on different panels establish a causal effect.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with

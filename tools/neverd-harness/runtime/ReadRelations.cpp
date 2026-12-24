@@ -176,7 +176,8 @@ std::unique_ptr<ReadCheck> ReadCheck::parseRelation(QStringView prompt,
     q->Column = pick.captured(2) + pickZh.captured(4);
     q->Where = pick.captured(3) + pickZh.captured(1);
     q->Equal = pick.captured(4) + pickZh.captured(2);
-    if (q->Equal.isEmpty())
+    q->ExplicitKey = !q->Equal.isEmpty();
+    if (!q->ExplicitKey)
       q->Equal = previous;
     if (!token(q->Equal))
       return {};
