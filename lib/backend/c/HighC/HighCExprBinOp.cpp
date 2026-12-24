@@ -197,14 +197,14 @@ std::string HighCWriter::renderBinOp(const HighExpr &E, int ParentPrec) {
   default:
     return renderBinOpOperands(E, ParentPrec);
   }
-  std::vector<const HighExpr *> Added;
+  llvm::SmallVector<const HighExpr *, 2> Added;
   for (const auto &Operand : E.Operands)
     if (Operand && Operand->Kind == ExprKind::Const &&
         LiteralAddressOperands.insert(Operand.get()).second)
       Added.push_back(Operand.get());
   // C has no bitwise, shift, multiplicative or remainder operator on a
   // pointer, so a frame slot address used by one is an integer there.
-  std::vector<const HighExpr *> IntegerViews;
+  llvm::SmallVector<const HighExpr *, 2> IntegerViews;
   if (E.Op != NdOp::INT_ADD && E.Op != NdOp::INT_SUB)
     for (const auto &Operand : E.Operands)
       if (Operand && IntegerViewOperands.insert(Operand.get()).second)
