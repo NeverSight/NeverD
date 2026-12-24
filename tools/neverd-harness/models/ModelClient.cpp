@@ -14,6 +14,7 @@
 #include <QHash>
 #include <QJsonDocument>
 #include <QNetworkRequest>
+#include <QSslConfiguration>
 #include <QTimer>
 #include <algorithm>
 #include <limits>
@@ -136,7 +137,8 @@ void recordPreflightCooldown(const ModelProfile &profile, int seconds) {
     current = until;
 }
 
-ModelClient::ModelClient(QObject *parent) : QObject(parent) {
+ModelClient::ModelClient(QObject *parent, QNetworkAccessManager *pool)
+    : QObject(parent), Network(pool ? pool : new QNetworkAccessManager(this)) {
   // Sample a rolling second of decoded output, independent of network packet
   // boundaries. Two quiet samples clear the rate and suspend the timer.
   RateTimer.setInterval(model_limits::kOutputRateSampleMs);
@@ -185,6 +187,15 @@ void ModelClient::timeout() {
   }
   Reply->abort();
 }
+void ModelClient::preconnect(const QUrl &endpoint) {
+  if (endpoint.scheme() != "https")
+    return;
+  auto tls = QSslConfiguration::defaultConfiguration();
+  tls.setAllowedNextProtocols({QSslConfiguration::ALPNProtocolHTTP2,
+                               QSslConfiguration::NextProtocolHttp1_1});
+  Network->connectToHostEncrypted(endpoint.host(), endpoint.port(443), tls);
+}
+
 void ModelClient::start(const ModelProfile &profile, const QString &key,
                         const QString &system, const QJsonArray &history,
                         const QJsonArray &tools) {
@@ -262,16 +273,16 @@ void ModelClient::startRequest(const ModelProfile &profile, const QString &key,
       // aborted reply's upload: both stall until Qt gives up after five
       // seconds. The retired manager is deleted later, and deletes its
       // replies before it waits for its thread, which ends any such wait.
-      // Otherwise this manager serves one request at a time. Keep reusable
-      // connections.
+      // Detach from a borrowed pool without retiring its other streams.
       const auto closing = [](const QByteArray &token) {
         return token.trimmed().compare("close", Qt::CaseInsensitive) == 0;
       };
       if (Reply->error() == QNetworkReply::OperationCanceledError &&
           std::ranges::any_of(Reply->rawHeader("Connection").split(','),
                               closing)) {
-        Network.release()->deleteLater();
-        Network = std::make_unique<QNetworkAccessManager>();
+        if (Network->parent() == this)
+          Network->deleteLater();
+        Network = new QNetworkAccessManager(this);
       }
     } else if (status < 200 || status >= 300) {
       const auto error =

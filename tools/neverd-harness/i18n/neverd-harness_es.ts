@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>Respuestas breves</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>Petición explícita de razonamiento profundo</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>Selección manual</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Revisión del borrador</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>Añadido a la tarea actual</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>Continuando la tarea…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>Cambio recibido · La tarea continúa</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>El modelo responde al cambio…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>Borrador anterior: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2020,6 +2044,10 @@ Revisión del análisis %3 · %4</translation>
         <translation>Reanudar la cola</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>Intervenir</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>Quitar de la cola</translation>
     </message>
@@ -2538,6 +2566,18 @@ Revisión del análisis %3 · %4</translation>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>Respuestas breves a los cambios</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Activado</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>Cada cambio puede añadir el coste de una solicitud al modelo. El modo automático solo lo activa para Morph DeepSeek 1214.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>Automático</translation>

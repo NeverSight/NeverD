@@ -949,16 +949,7 @@ bool HarnessController::beginRequest(const SessionKey &session,
           [this, runtime, session, messageId,
            goalId](const QString &text, const QString &error, bool cancelled) {
             auto current = Conversations.value(session);
-            auto pendingMessages = current["messages"].toArray();
-            for (qsizetype i = 0; i < pendingMessages.size(); ++i) {
-              auto message = pendingMessages[i].toObject();
-              if (message["status"] == "pending") {
-                message["status"] = "interrupted";
-                pendingMessages[i] = message;
-              }
-            }
-            current["messages"] = pendingMessages;
-            runtime->restoreRejectedInput(current);
+            runtime->finishInputs(current);
             // Publish one final revision, not an intermediate running
             // transcript after the context has already committed.
             Conversations[session] = current;
@@ -980,7 +971,8 @@ bool HarnessController::beginRequest(const SessionKey &session,
                  !current["pendingInputs"].toArray().isEmpty()))
               Conversations[session]["queuePaused"] = true;
             updateAnswer(session, messageId, display, runtime->resultStatus(),
-                         false, runtime->turnUsage(pendingMessages));
+                         false,
+                         runtime->turnUsage(current["messages"].toArray()));
             QString storageError;
             const auto *target = findProject(session.ProjectId);
             if (target && !ProjectStore::saveConversation(

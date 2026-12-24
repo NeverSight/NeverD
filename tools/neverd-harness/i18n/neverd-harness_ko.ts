@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>짧은 답변</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>심층 추론을 명시적으로 요청함</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>직접 선택</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>현재 초안 수정 중</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>현재 작업에 추가됨</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>작업을 계속하는 중…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>추가 요청 접수 · 작업 계속 진행 중</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>모델이 추가 요청에 응답하는 중…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>이전 초안: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2020,6 +2044,10 @@ Analysis revision %3 · %4</source>
         <translation>대기열 재개</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>끼어들기</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>대기열에서 제거</translation>
     </message>
@@ -2538,6 +2566,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>추가 메시지에 짧게 답하기</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>켜기</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>메시지를 추가할 때마다 모델 요청 한 건이 더 청구될 수 있습니다. 자동 모드에서는 Morph DeepSeek 1214에서만 사용합니다.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>자동</translation>

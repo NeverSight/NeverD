@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>Краткие ответы</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>Явный запрос на углублённое рассуждение</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>Ручной выбор</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>Доработка черновика</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>Добавлено в текущую задачу</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>Продолжаю работу…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>Уточнение получено · Работа продолжается</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>Модель отвечает на уточнение…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>Предыдущий черновик: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2020,6 +2044,10 @@ Analysis revision %3 · %4</source>
         <translation>Возобновить очередь</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>Добавить сейчас</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>Удалить из очереди</translation>
     </message>
@@ -2538,6 +2566,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>Краткие ответы на уточнения</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>Вкл.</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>За каждое уточнение может взиматься плата за один дополнительный запрос. В автоматическом режиме функция включена только для Morph DeepSeek 1214.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>Автоматически</translation>

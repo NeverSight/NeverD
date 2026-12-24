@@ -570,6 +570,10 @@
 <context>
     <name>TurnUsageLabel</name>
     <message>
+        <source>Brief replies</source>
+        <translation>ردود موجزة</translation>
+    </message>
+    <message>
         <source>Explicit request for deep reasoning</source>
         <translation>طلب صريح للاستدلال المتعمّق</translation>
     </message>
@@ -664,6 +668,10 @@
     <message>
         <source>Manual selection</source>
         <translation>اختيار يدوي</translation>
+    </message>
+    <message>
+        <source>Revising current draft</source>
+        <translation>مراجعة المسودة الحالية</translation>
     </message>
     <message>
         <source>Multiple tool results</source>
@@ -1009,6 +1017,22 @@
     <message>
         <source>Added to the current task</source>
         <translation>أُضيفت إلى المهمة الحالية</translation>
+    </message>
+    <message>
+        <source>Continuing task…</source>
+        <translation>جارٍ متابعة المهمة…</translation>
+    </message>
+    <message>
+        <source>Update received · Continuing task</source>
+        <translation>تم استلام الإضافة · العمل مستمر</translation>
+    </message>
+    <message>
+        <source>Model responding to update…</source>
+        <translation>يردّ النموذج على الإضافة…</translation>
+    </message>
+    <message>
+        <source>Earlier draft: %1</source>
+        <translation>المسودة السابقة: %1</translation>
     </message>
     <message>
         <source>Partially completed</source>
@@ -2020,6 +2044,10 @@ Analysis revision %3 · %4</source>
         <translation>استئناف قائمة الانتظار</translation>
     </message>
     <message>
+        <source>Steer</source>
+        <translation>توجيه</translation>
+    </message>
+    <message>
         <source>Remove from queue</source>
         <translation>إزالة من قائمة الانتظار</translation>
     </message>
@@ -2538,6 +2566,18 @@ Analysis revision %3 · %4</source>
 </context>
 <context>
     <name>ModelSettings</name>
+    <message>
+        <source>Brief replies to updates</source>
+        <translation>ردود موجزة على الإضافات</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation>تشغيل</translation>
+    </message>
+    <message>
+        <source>Each update may cost one extra model request. Automatic enables this only for Morph DeepSeek 1214.</source>
+        <translation>قد تُحتسب تكلفة طلب إضافي للنموذج عند كل إضافة. يُفعّل الوضع التلقائي هذه الميزة لنموذج Morph DeepSeek 1214 فقط.</translation>
+    </message>
     <message>
         <source>Automatic</source>
         <translation>تلقائي</translation>

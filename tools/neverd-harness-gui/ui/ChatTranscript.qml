@@ -5,7 +5,23 @@ import NeverD.Harness
 
 ListView {
     id: messageList
-    property var messages: []
+    // Storage keeps each original question/reply pair together for editing
+    // and replay. In the view, the live reply belongs below its corrections.
+    property var sourceMessages: []
+    property var messages: {
+        const entries = sourceMessages
+        const first = entries.findIndex(entry => entry.inputKind === "steer")
+        if (first < 0) return entries
+        const ordered = entries.slice(0, first)
+        for (let i = first; i < entries.length; ++i) {
+            const entry = entries[i]
+            if (entry.inputKind === "steer" && ordered[ordered.length - 1]?.role === "assistant") {
+                const reply = ordered.pop()
+                ordered.push(entry, reply)
+            } else ordered.push(entry)
+        }
+        return ordered
+    }
     // Keep the reading measure while accepting wheel input in both
     // gutters. This also moves the desktop scrollbar off the last column.
     property real readingInset: 0
@@ -37,6 +53,21 @@ ListView {
     readonly property double quietCutoff: liveRun?.quietAfterMs ? Math.max(0, clock.now - liveRun.quietAfterMs) : 0
     readonly property string quiet: liveRun?.lastActivityAtMs && liveRun.lastActivityAtMs <= quietCutoff
                                     ? qsTr("No update for %1").arg(Theme.duration(clock.now - liveRun.lastActivityAtMs)) : ""
+    // A receipt isn't model output. Tell the reader which one we have,
+    // without masking a tool, context preparation or a stalled request.
+    readonly property string steerPhase: {
+        if (!liveRun || liveRun.activeTools || quiet || messages[messages.length - 1].text) return ""
+        const input = messages[messages.length - 2]
+        if (input?.inputKind !== "steer") return ""
+        const usage = owner.contextUsage
+        if (usage.preflighting || usage.compacting || usage.judgingEffort) return ""
+        if (input.status !== "pending" && input.status !== "saved") return ""
+        if (liveRun.steerReplies?.[input.id]) return qsTr("Continuing task…")
+        // Keep the same line across the local receipt and the applied
+        // event. While pending, progress can still be from the old stream.
+        return input.status === "saved" && liveRun.receiving
+            ? qsTr("Model responding to update…") : qsTr("Update received · Continuing task")
+    }
     Timer {
         id: clock
         property double now: 0
@@ -172,7 +203,7 @@ ListView {
             if (assistant) {
                 for (let i = row.index - 1; i >= 0; --i) {
                     const prompt = messageList.messages[i]
-                    if (prompt.role !== "user") continue
+                    if (prompt.role !== "user" || prompt.inputKind === "steer") continue
                     if (messageList.isPrompt(prompt)) questionId = prompt.id
                     break
                 }
@@ -413,8 +444,30 @@ ListView {
     Binding { target: flash.body; when: flash.marked; property: "selectedTextColor"; value: Theme.findText }
 
     ListModel { id: messageModel }
+    // One view-local excerpt, never a message, a selectable answer or
+    // model input. A burst before new text arrives keeps the same excerpt.
+    property var interruptedDraft: null
     function refreshMessages() {
         const items = messages
+        const last = items[items.length - 1]
+        if (interruptedDraft && (last?.id !== interruptedDraft.reply || last.status !== "running"))
+            interruptedDraft = null
+        // Insert in front of the open reply rather than resetting the list,
+        // losing the reader's place and recreating every visible delegate.
+        const tail = messageModel.count - 1
+        if (tail >= 0 && items.length > messageModel.count && items[tail].inputKind === "steer") {
+            let end = tail + 1
+            while (items[end]?.inputKind === "steer") ++end
+            const previous = messageModel.get(tail).entry
+            if (items[end]?.id === previous.id) {
+                const body = itemAtIndex(tail)?.messageBody
+                if (previous.status === "running" && previous.text && body?.length && items[end].status === "running") {
+                    const excerpt = body.getText(0, Math.min(body.length, 240)).trim()
+                    if (excerpt) interruptedDraft = {reply: previous.id, before: items[tail].id, text: excerpt}
+                }
+                messageModel.insert(tail, items.slice(tail, end).map(entry => ({entry: entry})))
+            }
+        }
         let reset = messageModel.count > items.length
         for (let i = 0; !reset && i < messageModel.count; ++i)
             reset = messageModel.get(i).entry.id !== items[i].id
@@ -445,6 +498,7 @@ ListView {
                     && items[i].text && old.text !== items[i].text)
                 newReply = true
             if (old.text !== items[i].text || old.edited !== items[i].edited || old.status !== items[i].status || old.runId !== items[i].runId
+                    || old.steerReply !== items[i].steerReply
                     || old.turnUsage?.elapsedMs !== items[i].turnUsage?.elapsedMs
                     || old.turnUsage?.effort?.level !== items[i].turnUsage?.effort?.level
                     || old.turnUsage?.effort?.reason !== items[i].turnUsage?.effort?.reason
@@ -507,7 +561,7 @@ ListView {
             }
             const distance = end - messageList.contentY
             const last = messageList.messages[messageList.messages.length - 1]
-            if (Theme.motionAllowed && last?.status === "running"
+            if (Theme.motionAllowed && !messageList.steerPhase && last?.status === "running"
                     && distance > 1 && distance < messageList.height / 3) {
                 if (tailMotion.running && tailMotion.to === end) return
                 tailMotion.to = end
@@ -701,6 +755,7 @@ ListView {
                 const run = messageList.liveRun
                 if (!run) return ""
                 const parts = []
+                if (messageList.steerPhase) parts.push(messageList.steerPhase)
                 if (messageList.elapsed) parts.push(messageList.elapsed)
                 if (run.steps > 0) parts.push(qsTranslate("ExecutionView", "Steps: %1").arg(run.steps))
                 if (run.failedTools) parts.push(qsTranslate("ExecutionView", "Failed") + ": " + run.failedTools)
@@ -791,6 +846,22 @@ ListView {
             x: Math.max(messageList.readingInset, messageRow.fromUser ? 0 : Theme.spaceTiny)
             width: Math.max(0, parent.width - 2 * x)
             spacing: Theme.spaceTiny
+            Loader {
+                Layout.fillWidth: true
+                Layout.bottomMargin: Theme.spaceSmall
+                active: messageRow.entry.inputKind === "steer" && messageList.interruptedDraft?.before === messageRow.entry.id
+                visible: active
+                sourceComponent: Label {
+                    objectName: "steerPreview"
+                    textFormat: Text.PlainText
+                    text: qsTr("Earlier draft: %1").arg(messageList.interruptedDraft?.text || "")
+                    color: Theme.secondary
+                    font.pointSize: Theme.basePointSize
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+            }
             Label {
                 textFormat: Text.PlainText
                 visible: messageRow.named
@@ -1020,7 +1091,14 @@ ListView {
                 Layout.fillWidth: true
                 Layout.rightMargin: messageRow.fromUser ? Theme.spaceMedium : 0
                 textFormat: Text.PlainText
-                visible: !messageRow.editing && messageRow.statusText.length > 0
+                // A burst of additions needs a single acknowledgement,
+                // not an identical caption under every bubble.
+                visible: !messageRow.editing && messageRow.statusText.length > 0 && !brief.active
+                         && !(messageRow.entry.inputKind === "steer"
+                              && ((messageRow.index === messageList.count - 2
+                                   && (messageList.steerPhase || (messageList.liveRun && messageRow.entry.status === "saved")))
+                                  || (messageRow.entry.status === "saved"
+                                      && messageList.messages[messageRow.index + 1]?.inputKind === "steer")))
                 text: messageRow.recoveryText || messageRow.statusText
                 color: messageRow.entry.status === "save_pending" ? Theme.error
                      : messageRow.entry.status === "failed" || messageRow.entry.status === "partial"
@@ -1092,7 +1170,7 @@ ListView {
                     Layout.columnSpan: footer.sideLive ? 1 : footer.columns
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    visible: !messageRow.editing && text.length > 0
+                    visible: !messageRow.editing && !execution.steerPhase && text.length > 0
                     textFormat: Text.PlainText
                     color: Theme.quiet
                     font.pointSize: Theme.smallPointSize
@@ -1126,6 +1204,7 @@ ListView {
                     backend: messageList.backend
                     runId: messageRow.entry.runId || ""
                     active: messageRow.entry.status === "running"
+                    steerPhase: active && runId === messageList.liveRun?.id ? messageList.steerPhase : ""
                     elapsed: active && runId === messageList.liveRun?.id ? messageList.elapsed : ""
                     quiet: active && runId === messageList.liveRun?.id ? messageList.quiet : ""
                     quietCutoff: active && runId === messageList.liveRun?.id ? messageList.quietCutoff : 0
@@ -1270,6 +1349,24 @@ ListView {
                         Layout.rightMargin: 6
                     }
                     Item { Layout.fillWidth: true; visible: !footer.alignTools }
+                }
+            }
+            // Interleaved updates can finish out of order. Keep each short
+            // reply with its own question, outside the editable answer.
+            Loader {
+                id: brief
+                readonly property string reply: messageRow.entry.inputKind === "steer"
+                    ? messageRow.entry.steerReply || messageList.liveRun?.steerReplies?.[messageRow.entry.id] || "" : ""
+                active: !messageRow.editing && reply.length > 0
+                visible: active
+                Layout.fillWidth: true
+                sourceComponent: Label {
+                    objectName: "steerReply:" + messageRow.entry.id
+                    text: brief.reply
+                    textFormat: Text.PlainText
+                    color: Theme.prose
+                    wrapMode: Text.Wrap
+                    font.pointSize: Theme.bodyPointSize
                 }
             }
             TurnUsageLabel {

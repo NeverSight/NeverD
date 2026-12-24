@@ -42,6 +42,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStyleHints>
+#include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTextCursor>
 #include <QTextLayout>
@@ -3550,6 +3551,7 @@ ChatComposer {
   void openAndFindInProjectFile() { checkMainWindow(WindowCheck::Files); }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
+  void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
   void exportCommandsUseTheFocusedConversation() {
     checkMainWindow(WindowCheck::Export);
@@ -3592,6 +3594,7 @@ private:
     NestedRepository,
     Source,
     Selection,
+    Steering,
     Repeat
   };
   static void checkComposerMouseSelection(QQuickWindow *window,
@@ -4936,6 +4939,74 @@ private:
     QVERIFY(QTest::qWaitForWindowExposed(window));
     // Cocoa can expose a window before it starts routing input to it.
     QVERIFY(QTest::qWaitForWindowActive(window));
+    if (check == WindowCheck::Steering) {
+      // Hold each request open on loopback while the actual workspace CLI
+      // processes the two ways to steer. No credentials or model needed.
+      QTcpServer server;
+      QVERIFY(server.listen(QHostAddress::LocalHost));
+      auto config = workspace.modelSettings();
+      config["model"] = "local";
+      config["protocol"] = "responses";
+      config["url"] =
+          QString("http://127.0.0.1:%1/responses").arg(server.serverPort());
+      QVERIFY(workspace.updateModelSettings(config, {}, false, {}));
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      for (const bool side : {false, true}) {
+        auto *chat = side ? workspace.sideChat() : nullptr;
+        auto *editor = find(side ? "sideChatComposer" : "requestComposer");
+        QVERIFY(editor);
+        const auto send = [&](const QString &text,
+                              Qt::KeyboardModifiers modifiers = {}) {
+          editor->forceActiveFocus();
+          editor->setProperty("text", text);
+          QTest::keyClick(window, Qt::Key_Return, modifiers);
+        };
+        const auto messages = [&] {
+          return chat ? chat->messages() : workspace.messages();
+        };
+        send("Current task");
+        QTRY_VERIFY(chat ? chat->running() : workspace.running());
+        const auto count = messages().size();
+        QTRY_VERIFY(editor->property("canSteer").toBool());
+        send("Direct");
+        QTRY_COMPARE(messages().size(), count + 1);
+        QCOMPARE(messages().last().toMap()["inputKind"], "steer");
+        QTRY_COMPARE(messages().last().toMap()["status"], "saved");
+        QVERIFY(!find("queuedInputs"));
+        send("Queued", Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(find("steerQueuedInput-0"));
+        QPointer<QQuickItem> button = find("steerQueuedInput-0");
+        editor->setProperty("text", "Draft");
+        // A delegate exists before the new row is laid out. Click the
+        // rendered position both when the queue appears and when it folds.
+        QVERIFY(waitForFrame(*window));
+        QVERIFY(button && button == find("steerQueuedInput-0"));
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            button->mapToScene(button->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!find("steerQueuedInput-0"));
+        QCOMPARE(editor->property("text"), "Draft");
+        QCOMPARE(messages().size(), count + 2);
+        QCOMPARE(messages().last().toMap()["inputKind"], "steer");
+        QVERIFY(waitForFrame(*window));
+        auto *primary = find(side ? "sideSend" : "requestSend");
+        QVERIFY(primary);
+        QCOMPARE(primary->property("glyph"), "send");
+        QTest::mouseClick(
+            window, Qt::LeftButton, {},
+            primary->mapToScene(primary->boundingRect().center()).toPoint());
+        QTRY_COMPARE(messages().size(), count + 3);
+        QCOMPARE(messages().last().toMap()["inputKind"], "steer");
+        QTRY_VERIFY(editor->property("text").toString().isEmpty());
+        QVERIFY(!find("queuedInputs"));
+      }
+      workspace.sideChat()->cancel();
+      workspace.cancelRun();
+      QTRY_VERIFY(!workspace.running() && !workspace.sideChat()->running());
+      return;
+    }
     if (check == WindowCheck::Shortcuts) {
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
@@ -7652,6 +7723,7 @@ private slots:
                     {"finishedTools", 0},
                     {"activeTools", 0}};
     bool judging = false, delegating = false;
+    QVariantList additions;
     qint64 workerOutputAtMs = -1;
     const auto publish = [&] {
       const auto children = [&](const QString &name) {
@@ -7682,7 +7754,7 @@ private slots:
       backend["progress"] = children(QString(64, 'm'));
       backend["sideChat"] = side;
       list->setProperty("backend", backend);
-      list->setProperty("messages", QVariantList{entry});
+      list->setProperty("sourceMessages", QVariantList{entry} + additions);
     };
     const auto progress = [&]() -> QString {
       auto *label = visibleItem(list, "publicRunProgress");
@@ -7701,10 +7773,73 @@ private slots:
     run["quietAfterMs"] = 15000;
     publish();
     QTRY_VERIFY(progress().contains("No update for 1m "));
+    // Storage appends the steer. The reply stays at the bottom of the
+    // view, with the same live clock.
+    const QVariantMap steer{{"id", "s"},
+                            {"role", "user"},
+                            {"inputKind", "steer"},
+                            {"status", "pending"},
+                            {"text", "Use the shorter example."}};
+    list->setProperty("sourceMessages", QVariantList{entry, steer});
+    const auto shown = engine.newQObject(list).property("messages");
+    QCOMPARE(shown.property(0).property("id").toString(), "s");
+    QCOMPARE(shown.property(1).property("id").toString(), "a");
+    QTRY_VERIFY(progress().contains("No update for 1m "));
     run["receiving"] = true;
     run["lastActivityAtMs"] = QDateTime::currentMSecsSinceEpoch();
     publish();
     QTRY_COMPARE(progress(), "Receiving model output…");
+    entry["text"] = "A **longer** example";
+    publish();
+    QTRY_COMPARE(progress(), "Writing reply…");
+    // The last output signal may still be from the previous stream.
+    additions = {steer};
+    entry["text"] = "";
+    publish();
+    QTRY_COMPARE(progress(), "Update received · Continuing task");
+    QTRY_VERIFY(visibleItem(list, "steerPreview"));
+    QVERIFY(visibleItem(list, "steerPreview")
+                ->property("text")
+                .toString()
+                .contains("A longer example"));
+    run["activeTools"] = 1;
+    publish();
+    QTRY_VERIFY(progress().contains("Running"));
+    auto saved = steer;
+    saved["status"] = "saved";
+    additions = {saved};
+    run["activeTools"] = 0;
+    run["receiving"] = false;
+    publish();
+    QTRY_COMPARE(progress(), "Update received · Continuing task");
+    run["receiving"] = true;
+    publish();
+    QTRY_COMPARE(progress(), "Model responding to update…");
+    run["steerReplies"] = QVariantMap{{"s", "I'll shorten the example."}};
+    publish();
+    QTRY_VERIFY(visibleItem(list, "steerReply:s"));
+    QTRY_COMPARE(progress(), "Continuing task…");
+    QCOMPARE(visibleItem(list, "steerReply:s")->property("text").toString(),
+             "I'll shorten the example.");
+    run["id"] = "unrelated";
+    publish();
+    QTRY_VERIFY(!visibleItem(list, "steerReply:s"));
+    run["id"] = "live";
+    entry["text"] = "Shorter";
+    publish();
+    QTRY_COMPARE(progress(), "Writing reply…");
+    entry["status"] = "succeeded";
+    publish();
+    QTRY_VERIFY(!visibleItem(list, "steerPreview"));
+    QTRY_VERIFY(!visibleItem(list, "steerReply:s"));
+    saved["steerReply"] = "I'll shorten the example.";
+    additions = {saved};
+    publish();
+    QTRY_VERIFY(visibleItem(list, "steerReply:s"));
+    entry["status"] = "running";
+    additions.clear();
+    entry["text"] = "";
+    publish();
     judging = true;
     publish();
     QTRY_COMPARE(effort(), "Choosing reasoning effort…");
@@ -10146,11 +10281,18 @@ InputQueue {
     width: 338; height: implicitHeight
     active: true
     side: true
-    inputs: [{id: "one", text: "First"}, {id: "two", text: "Second\n<b>line</b>"}]
+    inputs: [{id: "one", text: "First", objectId: ""},
+             {id: "two", text: "Second\n<b>line</b>", objectId: ""}]
     property string lastAction
     property string saved
     property bool writable: false
     backend: QtObject {
+        property var sideChat: ({contextUsage: {run: {id: "current", canSteer: true, objectId: ""}}})
+        function steerQueuedInput(key, runId, side) {
+            if (!side || runId !== "current") return false
+            queue.lastAction = key + ":steer"
+            return true
+        }
         function updateQueuedInput(key, action, text, side) {
             if (!side) return false
             queue.lastAction = key + ":" + action
@@ -10188,8 +10330,15 @@ InputQueue {
     };
     QTRY_VERIFY(item("queuedPreview-1"));
     QCOMPARE(item("queuedPreview-1")->property("text"), "Second <b>line</b>");
+    QVERIFY(item("steerQueuedInput-1"));
+    QCOMPARE(item("steerQueuedInput-1")->property("text"), "Steer");
+    click("steerQueuedInput-1");
+    QCOMPARE(panel->property("lastAction"), "two:steer");
+    QVERIFY(!panel->property("paused").toBool());
     panel->setWidth(180);
     QTRY_VERIFY(item("queuedInputs")->width() <= panel->width());
+    QTRY_VERIFY(item("queuedPreview-1")->width() > 0);
+    QTRY_COMPARE(item("steerQueuedInput-1")->property("glyph"), "send");
     const auto *toggle = item("toggleQueueDispatch");
     QVERIFY(toggle);
     QVERIFY(toggle->mapRectToScene(toggle->boundingRect()).right() <=
@@ -10223,6 +10372,7 @@ InputQueue {
     QVERIFY(!item("saveQueuedInput")->isEnabled());
     body->setProperty("text", "Revised\nquestion");
     panel->setProperty("active", false);
+    QVERIFY(!item("steerQueuedInput-0"));
     QTest::keyClick(&window, Qt::Key_Return, Qt::ControlModifier);
     QTRY_COMPARE(panel->property("lastAction"), "two:edit");
     QVERIFY(body->isVisible());
@@ -10252,6 +10402,20 @@ InputQueue {
     QTRY_COMPARE(panel->property("lastAction"), "two:down");
     QTRY_VERIFY(item("queuedInput-1") &&
                 item("queuedInput-1")->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Return,
+                    Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(panel->property("lastAction"), "two:steer");
+    QVERIFY(panel->property("paused").toBool());
+    QVERIFY(!item("queuedInputEditor"));
+    panel->setProperty("inputs",
+                       QVariantList{QVariantMap{{"id", "a"},
+                                                {"text", "Other scope"},
+                                                {"objectId", "other"}},
+                                    QVariantMap{{"id", "b"},
+                                                {"text", "Recovery"},
+                                                {"objectId", ""},
+                                                {"textRecovery", true}}});
+    QTRY_VERIFY(!item("steerQueuedInput-0") && !item("steerQueuedInput-1"));
   }
 
   void composerFocusCoversTheEmptyScrollViewAndPadding() {
@@ -12065,6 +12229,15 @@ FormScrollView {
     QCOMPARE(value("values().contextTokens").toInt(), 1048576);
     QCOMPARE(value("values().outputTokens").toInt(), 8192);
     QCOMPARE(value("values().completionTokenField").toString(), "auto");
+    auto *brief = page->findChild<QQuickItem *>("steerReplies");
+    QVERIFY(brief);
+    QVERIFY(!value("values().steerReplies").isValid());
+    brief->setProperty("currentIndex", 1);
+    QCOMPARE(value("values().steerReplies"), QVariant(true));
+    brief->setProperty("currentIndex", 2);
+    QCOMPARE(value("values().steerReplies"), QVariant(false));
+    brief->setProperty("currentIndex", 0);
+    QVERIFY(!value("values().steerReplies").isValid());
     auto *tokenField = page->findChild<QQuickItem *>("modelChatOutputField");
     auto *version = page->findChild<QQuickItem *>("modelApiVersion");
     auto *protocol = page->findChild<QQuickItem *>("modelProtocol");

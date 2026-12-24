@@ -127,6 +127,9 @@ TextArea {
     readonly property bool localCommand: commandMenu.local
     readonly property bool canSubmit: enabled && !inputMethodComposing && !history.visible && !replyPicker.visible
                                       && !localCommand && text.trim().length > 0
+    property string targetObjectId: ""
+    readonly property bool canSteer: chatRunning && !!contextUsage.run?.canSteer
+                                     && contextUsage.run.objectId === targetObjectId
     textFormat: TextEdit.PlainText
     CommandMenu { id: commandMenu; editor: composer }
     onTextEdited: commandMenu.edited()
@@ -185,6 +188,7 @@ TextArea {
         }
     }
     signal submitRequested()
+    signal queueRequested()
     signal exportRequested(string fileName)
     signal renameRequested(string suggestion)
     signal compactRequested()
@@ -383,6 +387,12 @@ TextArea {
     Keys.onPressed: event => {
         if (event.key !== Qt.Key_Escape || inputMethodComposing) escapePair.stop()
         if (inputMethodComposing) return
+        if (chatRunning && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)
+                && (event.modifiers & ~Qt.KeypadModifier) === (Qt.ControlModifier | Qt.ShiftModifier)) {
+            event.accepted = true
+            if (!event.isAutoRepeat && canSubmit) queueRequested()
+            return
+        }
         if (commands.length && event.key === Qt.Key_P && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)) {
             event.accepted = true
             if (!event.isAutoRepeat) commandMenu.browse()

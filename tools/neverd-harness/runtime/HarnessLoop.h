@@ -48,7 +48,8 @@ struct RunBudget {
   // The same admission and settlement rules apply to tool-free goal reviews.
   qint64 reserve(ModelProfile &profile, qint64 estimate);
   void settle(const ModelTurn &turn, const ContextUsage &measured,
-              qint64 estimate, qint64 reservation);
+              qint64 estimate, qint64 reservation,
+              std::optional<ModelProtocol> chatProtocol = std::nullopt);
   // All loops in one reply share these counters. A goal can span replies.
   struct {
     ChatPhases Phases;
@@ -71,7 +72,10 @@ public:
   void start(QString system, QString prompt, QString sessionPath,
              QString toolHome = {}, QJsonObject initialContext = {});
   void cancel();
+  bool canSteer() const;
   bool steer(const QString &inputId, const QString &text);
+  void prioritizeSteerReply(const QString &inputId);
+  void steerReplyFailed(const QString &inputId);
   NphTools &tools() { return Tools; }
   ModelClient &modelClient() { return Client; }
   const ModelClient &modelClient() const { return Client; }
@@ -428,6 +432,9 @@ private:
   QMap<qsizetype, QString> ReadyReads;
   bool SerialCallActive = false;
   QList<QPair<QString, QString>> PendingSteers;
+  QString PrioritySteer;
+  bool WaitingForSteerReply = false, SeparateProgress = false;
+  bool Steered = false;
   ContextUsage Usage;
   // A smaller destination must accept the question before it can replace
   // the source history. Until then the original is still on disk.

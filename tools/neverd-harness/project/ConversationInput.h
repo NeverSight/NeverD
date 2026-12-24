@@ -29,6 +29,7 @@ struct ConversationInput {
                                                    QString &error);
   QJsonObject toJson() const;
   void enqueue(QJsonObject &conversation) const;
+  void appendSteer(QJsonObject &conversation) const;
   QJsonObject message(const QString &status = "saved") const;
   QString prompt() const;
 };

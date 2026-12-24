@@ -12,6 +12,7 @@ ColumnLayout {
     property Flickable viewport: null
     property bool active: false
     property bool hasReply: false
+    property string steerPhase: ""
     property string elapsed: ""
     property string quiet: ""
     property double quietCutoff: 0
@@ -153,7 +154,7 @@ ColumnLayout {
         spacing: Theme.spaceSmall
         Rectangle {
             id: liveDot
-            visible: trace.active
+            visible: trace.active && !progressLabel.steerActive
             implicitWidth: 6
             implicitHeight: 6
             radius: 3
@@ -161,11 +162,33 @@ ColumnLayout {
                  : trace.quiet ? Theme.quiet
                  : trace.run?.activeTools || !trace.run?.finishedTools ? Theme.activityInk : Theme.resultInk
             SequentialAnimation on opacity {
-                running: trace.visible && trace.active && !trace.quiet && Theme.motionAllowed
+                running: liveDot.visible && !trace.quiet && Theme.motionAllowed
                 loops: Animation.Infinite
                 NumberAnimation { from: 1; to: 0.5; duration: 680; easing.type: Easing.InOutSine }
                 NumberAnimation { from: 0.5; to: 1; duration: 680; easing.type: Easing.InOutSine }
                 onRunningChanged: if (!running) liveDot.opacity = 1
+            }
+        }
+        Row {
+            visible: progressLabel.steerActive
+            spacing: 3
+            Repeater {
+                model: progressLabel.steerActive ? 3 : 0
+                Rectangle {
+                    id: pulse
+                    required property int index
+                    width: 4; height: 4; radius: 2
+                    color: Theme.highContrast ? Theme.text : Theme.activityInk
+                    SequentialAnimation on opacity {
+                        running: pulse.visible && Theme.motionAllowed
+                        loops: Animation.Infinite
+                        PauseAnimation { duration: pulse.index * 120 }
+                        NumberAnimation { from: 1; to: 0.35; duration: 280; easing.type: Easing.InOutSine }
+                        NumberAnimation { from: 0.35; to: 1; duration: 280; easing.type: Easing.InOutSine }
+                        PauseAnimation { duration: (3 - pulse.index) * 120 }
+                        onRunningChanged: if (!running) pulse.opacity = 1
+                    }
+                }
             }
         }
         Label {
@@ -185,7 +208,9 @@ ColumnLayout {
             color: Theme.highContrast ? Theme.border : Theme.inputLine
         }
         Label {
+            id: progressLabel
             objectName: "publicRunProgress"
+            readonly property bool steerActive: trace.steerPhase.length > 0
             // Round out at fractional advances so the final glyph stays
             // on the line when space is plentiful.
             Layout.maximumWidth: Math.ceil(implicitWidth) + 2
@@ -194,8 +219,8 @@ ColumnLayout {
             Layout.fillWidth: true
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
-            font.pointSize: Theme.smallPointSize
-            color: Theme.secondary
+            font.pointSize: steerActive ? Theme.basePointSize : Theme.smallPointSize
+            color: steerActive ? Theme.text : Theme.secondary
             text: {
                 const parts = [phase]
                 const total = trace.childrenInRun.length
@@ -227,6 +252,7 @@ ColumnLayout {
                     if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
                     return status
                 }
+                if (steerActive && !r?.finishedTools) return trace.steerPhase
                 const output = trace.hasReply ? qsTr("Writing reply…") : qsTr("Receiving model output…")
                 if (!r?.finishedTools)
                     return !trace.quiet && (trace.hasReply || r?.receiving) ? output : qsTr("Waiting for the model…")
@@ -234,6 +260,7 @@ ColumnLayout {
                 if (tool) status += " · " + tool
                 if (r.failedTools) status += " · " + qsTr("Failed") + ": " + r.failedTools
                 if (r.evidenceCount) status += " · " + qsTr("Evidence") + ": " + r.evidenceCount
+                if (steerActive) return trace.steerPhase + " · " + status
                 if (r.receiving && !trace.quiet) status += " · " + output
                 return status
             }

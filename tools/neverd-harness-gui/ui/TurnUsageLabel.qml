@@ -48,6 +48,7 @@ Label {
         let reason
         switch (decision.reason) {
         case "manual": reason = qsTr("Manual selection"); break
+        case "steer": reason = qsTr("Revising current draft"); break
         case "recovery": reason = qsTr("Reply recovery"); break
         case "short": reason = qsTr("Short opening message"); break
         case "direct": reason = qsTr("Direct text transformation"); break
@@ -123,11 +124,13 @@ Label {
         }
         if (phases.judge) lines.push(phaseLine(qsTr("Effort check"), phases.judge))
         if (phases.answer) lines.push(phaseLine(qsTr("Answer"), phases.answer))
+        if (phases.commentary) lines.push(phaseLine(qsTr("Brief replies"), phases.commentary))
         if (phases.summary) lines.push(phaseLine(qsTr("Summary"), phases.summary))
         if (phases.retry) lines.push(phaseLine(qsTr("Retry"), phases.retry))
         if (phases.background?.summary) lines.push(phaseLine(qsTr("Background summary"), phases.background.summary))
         if (phases.prepared) lines.push(qsTr("Prepared summary used"))
-        if (parts.some(p => p.estimated || p.incomplete) || phases.background?.summary?.incomplete)
+        if (parts.some(p => p.estimated || p.incomplete) || phases.background?.summary?.incomplete
+            || phases.commentary?.estimated || phases.commentary?.incomplete)
             lines.push(qsTr("— unavailable · ≈ estimated · ≥ partial"))
         return lines.join("\n")
     }

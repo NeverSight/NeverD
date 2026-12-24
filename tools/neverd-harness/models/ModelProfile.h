@@ -32,6 +32,9 @@ struct ModelProfile {
   QString AnthropicVersion = "2026-10-21";
   QString CompletionTokenField = "auto";
   QString ReasoningEffort;
+  // Unset: only enable brief, separately billed updates on verified routes.
+  std::optional<bool> SteerReplies;
+  bool steerRepliesEnabled() const;
   // Model-scoped, advisory values. The user's output allowance is preserved
   // even when a provider advertises a smaller per-response ceiling.
   QJsonObject Capabilities;
@@ -144,6 +147,16 @@ inline constexpr int kCompactUserPercent = 25;
 // For an oversized public request, bound each edge and the intervening
 // source span separately. The serialized retention budget still wins.
 inline constexpr int kChatExcerptCharacters = 256;
+// Optional, tool-free replies share neither the main output window nor its
+// deadline. Bound simultaneous follow-ups and skip oversized inputs.
+inline constexpr int kSteerReplyClients = 3;
+inline constexpr int kSteerReplyCharacters = 2048;
+inline constexpr int kSteerReplyOutputTokens = 384;
+// Prompt hint for Auto/low only. Does not reduce the output window.
+inline constexpr int kSteerReplyReasoningTarget = 15;
+// Coalesce expensive answer restarts, never the short visible replies.
+inline constexpr int kSteerBurstMs = 1000;
+inline constexpr int kSteerReplyTimeoutSeconds = 6;
 // Model-selected sentences share the middle span; the local fallback
 // limits each candidate to an equal share.
 inline constexpr int kChatRevisionExcerpts = 4;
