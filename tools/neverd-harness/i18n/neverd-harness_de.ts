@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>Die gemeldete Nutzung hat %1 Token erreicht.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>Arbeit fortsetzen</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>Geprüfte Ausgaben: %1 · Originale prüfen: %2 · Lösbare Markierungen: %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>Kontextverlauf · Gesendet heißt nicht, dass sich das Modell daran erinnert.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>Zur Zusammenfassung gesendet: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

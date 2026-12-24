@@ -3472,6 +3472,25 @@ checkpoint objective and shows current-run summary input/output and reasoning
 tokens when reported. These are subsets, not additional charges to add to
 the input/output totals. No summary is scheduled just because a chat is idle.
 
+While a chat is idle, open the context ring and choose **Continue work**.
+The same command works after reopening a main or side chat. It reads that
+chat's saved plan, open questions, paused inputs, pending confirmation and
+draft indicator, plus the main chat's own goal where applicable. This is a
+snapshot, not an instruction to resume the queue. No model, tool, or
+approval is invoked. Review individual missing originals with **Show
+message** or **Quote in draft**. Remove protected excerpts in the existing
+compaction preview. A plan step marked complete isn't a verified output.
+
+The timeline runs in transcript order. Each answer's `sources[].timeline`
+interleaves historical inputs sent to the foreground summarizer with
+actual answer attempts and continuations. `turnUsage.summaryAttempts[].before`
+counts preceding answer POSTs, not successful summaries. Sliced summarizer
+inputs are marked partial instead of crediting entire messages. Speculative
+preparation, manual compaction and routing are not attributed to an answer.
+An inherited message has no local delivery receipt. Replacing a question or
+reply invalidates its displayed verification. A verified output means the
+declared delivery constraint passed, **not** that its claims are true.
+
 While a chat is idle, open the ring and choose **Next message context**.
 This reads the last saved checkpoint on demand, not a forecast of future
 compaction. It lists public excerpts of retained questions and edits, marks
@@ -5451,6 +5470,30 @@ With at least two eligible arms including NeverD, use `matched.jsonl` in
 the two `ChatScore.py` blind-review commands above. Only a moderator sees
 the mapping. Fixtures, version detection and unpaired observations do not
 measure other products or establish a ranking.
+
+### Long multilingual panel (v8)
+
+Use the same freeze, roster and scoring commands below with
+`--suite dialogue-holdout-v8`. Register separate panels at **128** and
+**512** matched output tokens. The reference pin selects one corpus for
+all participants; a defaults-only plan uses the smaller corpus. Never
+override the default track's native cap. The 44 tasks cover eleven
+languages and four families: a middle row in a long table, a late
+correction, restart after correction, and exact continuation. Repeat
+each twice. The matched continuation must actually hit the cap and finish
+by continuation. A direct answer can count on defaults. The mocked
+transport inserts a split; the live adapter does not.
+
+The family reports include first-attempt and false-success rates, verified
+history **and** delivery coverage among reported successes, observed cuts,
+first-text P95, cost per qualified answer if priced, and paired deltas with
+task-clustered intervals. Only complete comparable panels expose pairs.
+Compare task families separately. A different route, budget or unknown
+live revision cannot support a same-model ranking. Defaults measure product
+experience, not model parity. An immediate process restart is not a human
+next-day result. Only a restart trial with an explicit return observation
+at least 24 hours later contributes to next-day timing. Keep human trials
+in the separate handoff study. Neither panel runs during release checks.
 
 ### Fresh multilingual panel and cost controls
 

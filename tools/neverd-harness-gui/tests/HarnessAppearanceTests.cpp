@@ -1271,6 +1271,88 @@ ContextMeter {
     QCOMPARE(root->property("selected").toString(), "first");
   }
 
+  void resumeWorkReceipts() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    const auto path = QFINDTESTDATA("../ui/ContextMeter.qml");
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+ContextMeter {
+    id: meter
+    property int reads: 0
+    property string located: ""
+    property string session: "one"
+    onSourceRequested: id => located = id
+    sideContext: true
+    sessionBackend: QtObject {
+        property var sideChat: ({id: meter.session, running: false})
+        property var goal: ({objective: "parent-only"})
+        function researchPlan(side) {
+            return {steps:[{title: side ? "pending-task" : "parent-only", status:"pending"}],
+                    questions:["open-question"]}
+        }
+        function previewNextContext(side) {
+            ++meter.reads
+            return {entries:[], resume:{pending:["queued-text"],paused:true,review:true,
+                     verified:1,needsOriginal:2,protectedCount:3},
+                    sources:[{id:"answer", number:4, role:"assistant", delivery:"verified",
+                     kind:"full", excerpt:"<b>answer</b>", timeline:[
+                     {before:0,ranges:[{first:1,last:2}],omissions:[]},
+                     {ranges:[{first:3,last:3}],summary:true,omissions:[]}]}]}
+        }
+    }
+}
+)",
+        QUrl::fromLocalFile(path).resolved(QUrl("ResumeTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *meter = qobject_cast<QQuickItem *>(root.get());
+    QQuickWindow window;
+    window.resize(380, 550);
+    meter->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    for (int i = 0; i < 2; ++i) {
+      QVERIFY(QMetaObject::invokeMethod(meter, "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "resumeWork"));
+      QCOMPARE(meter->property("reads").toInt(), i);
+      QVERIFY(QMetaObject::invokeMethod(
+          visibleItem(window.contentItem(), "resumeWork"), "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "contextOrigin"));
+      auto *origin = visibleItem(window.contentItem(), "contextOrigin");
+      const auto heading = origin->property("text").toString();
+      for (auto text :
+           {"pending-task", "open-question", "Queued: 1 · Paused",
+            "queued-text", "Approval request pending", "Verified outputs: 1"})
+        QVERIFY2(heading.contains(text), qPrintable(heading));
+      QVERIFY(!heading.contains("parent-only"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "contextSource4"));
+      auto *row = visibleItem(window.contentItem(), "contextSource4");
+      const auto text = row->property("text").toString();
+      QVERIFY(text.contains("Sent to summarizer: #1–2"));
+      QVERIFY(text.contains("Sent for #4 · Attempt 1: #3 + Summary"));
+      QVERIFY(text.endsWith("Output constraints verified"));
+      QVERIFY(QMetaObject::invokeMethod(row, "click"));
+      QTRY_VERIFY(visibleItem(window.contentItem(), "locateContextSource"));
+      if (!i) {
+        meter->setProperty("session", "two");
+        QVERIFY(meter->property("located").toString().isEmpty());
+      } else {
+        QVERIFY(QMetaObject::invokeMethod(
+            visibleItem(window.contentItem(), "locateContextSource"), "click"));
+        QCOMPARE(meter->property("located").toString(), "answer");
+      }
+      QTRY_VERIFY(!visibleItem(window.contentItem(), "locateContextSource"));
+    }
+  }
+
   void compactSelectionsAreReversible() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));

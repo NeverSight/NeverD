@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>Consommation signalée : %1 jetons atteints.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>Reprendre le travail</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>Sorties vérifiées : %1 · Originaux à revoir : %2 · Épingles amovibles : %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>Historique du contexte · L’envoi ne garantit pas la mémorisation.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>Envoyé pour résumé : %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

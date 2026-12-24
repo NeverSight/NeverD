@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>보고된 사용량이 %1토큰에 도달했습니다.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>작업 계속하기</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>검증된 출력: %1 · 원문 확인 필요: %2 · 해제 가능한 고정: %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>문맥 기록 · 전송해도 모델이 기억한다는 보장은 없습니다.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>요약 모델에 전송됨: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

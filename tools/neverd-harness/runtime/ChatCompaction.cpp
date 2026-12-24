@@ -1382,6 +1382,12 @@ void HarnessLoop::sendCheckpoint(ModelProfile profile, const QString &system,
     return;
   RequestSent = true;
   Client.startRequest(profile, Key, request);
+  if (Client.running() && PlainChat && !PrepareOnly && !CompactOnly) {
+    const bool segment =
+        CompactOffset != 0 || CompactEnd != CompactSource.size();
+    Posted.append({PastGroups, 0, 0, RequestEstimate, false, false,
+                   SummarizedGroups, segment});
+  }
 }
 void HarnessLoop::acceptCompaction(const ModelTurn &turn) {
   QString error = turn.Error;

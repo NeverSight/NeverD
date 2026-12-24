@@ -24,7 +24,8 @@ import ChatReplay as replay  # noqa: E402
 INTERRUPTION = "interrupted-attempt-v1"
 BLIND_SUITE = "dialogue-holdout-v6"
 MULTILINGUAL = "dialogue-holdout-v7"
-DRAWN_SUITES = (BLIND_SUITE, MULTILINGUAL)
+LONG_DIALOGUE = "dialogue-holdout-v8"
+DRAWN_SUITES = (BLIND_SUITE, MULTILINGUAL, LONG_DIALOGUE)
 DIMENSIONS = ("cache", "language", "length", "fault")
 STRATA = ("source", "suite", "track", "model", "currency", *DIMENSIONS)
 PROFILE = ("product", "version", "route", "context", "output", "timeoutSeconds", "effort")
