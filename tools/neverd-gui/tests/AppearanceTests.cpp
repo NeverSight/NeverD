@@ -52,6 +52,7 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
@@ -75,6 +76,7 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QListWidget>
+#include <QLocale>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -1469,6 +1471,65 @@ private slots:
     }
   }
 
+  void clearJumpHistoryFromTheList() {
+    const auto cleanup = qScopeGuard([] {
+      QSettings().remove("jump/history");
+      QSettings().remove(settings::RecentFiles);
+    });
+    const QStringList files{"canvas.bin"};
+    QSettings().setValue(settings::RecentFiles, files);
+    JumpDialog::remember("first");
+    JumpDialog::remember("second");
+    Session session(QStringLiteral("unused-worker"));
+    AddressSpace space;
+    JumpDialog dialog(session, space, std::nullopt);
+    auto *list = dialog.findChild<QListWidget *>("jumpMatches");
+    auto *input = dialog.findChild<QLineEdit *>("jumpInput");
+    auto *hint = dialog.findChild<QLabel *>("jumpPreviewHint");
+    auto *status = dialog.findChild<QLabel *>("jumpStatus");
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(list && input && hint && status && buttons);
+    dialog.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&dialog));
+    const auto open = [&](const QPoint &point) {
+      auto *view = list->viewport();
+      QContextMenuEvent event(QContextMenuEvent::Mouse, point,
+                              view->mapToGlobal(point));
+      QApplication::sendEvent(view, &event);
+      return qobject_cast<QMenu *>(QApplication::activePopupWidget());
+    };
+    QCOMPARE(list->count(), 2);
+    list->setCurrentRow(0);
+    auto *menu = open(list->visualItemRect(list->currentItem()).center());
+    QVERIFY(menu);
+    QTest::keyClick(menu, Qt::Key_Escape);
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(status->text(), "1 / 2");
+
+    // The whole list, including its blank area, offers the same command.
+    const auto blank = list->viewport()->rect().bottomLeft() + QPoint(8, -8);
+    QVERIFY(!list->itemAt(blank));
+    menu = open(blank);
+    QVERIFY(menu);
+    QCOMPARE(menu->actions().size(), 1);
+    auto *clear = menu->actions().first();
+    QCOMPARE(clear->text(), JumpDialog::tr("Clear jump history"));
+    QVERIFY(!clear->icon().isNull());
+    QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                      menu->actionGeometry(clear).center());
+    QTRY_COMPARE(list->count(), 0);
+    QVERIFY(!list->isVisible());
+    QVERIFY(hint->isVisible());
+    QCOMPARE(hint->text(), JumpDialog::tr("No recent jumps"));
+    QCOMPARE(status->text(), input->toolTip());
+    QVERIFY(!buttons->button(QDialogButtonBox::Ok)->isEnabled());
+    QCOMPARE(dialog.focusWidget(), input);
+    QVERIFY(!QSettings().contains("jump/history"));
+    QCOMPARE(QSettings().value(settings::RecentFiles).toStringList(), files);
+    JumpDialog reopened(session, space, std::nullopt);
+    QCOMPARE(reopened.findChild<QListWidget *>("jumpMatches")->count(), 0);
+  }
+
   void loadQuestionKeepsItsAnswerAndIconAcrossThemes() {
     auto &theme = Theme::instance();
     const auto previous = theme.choice();
@@ -1507,6 +1568,12 @@ private slots:
         auto *secondary = answer == yes ? no : yes;
         secondary->setAttribute(Qt::WA_UnderMouse, false);
         const auto image = secondary->grab().toImage();
+        // No transparent inset: the secondary face reaches the same top
+        // and bottom as the default action, even at Retina density.
+        QCOMPARE(image.pixelColor(image.width() / 2, 0),
+                 theme.chrome("ChoiceField"));
+        QCOMPARE(image.pixelColor(image.width() / 2, image.height() - 1),
+                 theme.chrome("ChoiceField"));
         QCOMPARE(image.pixelColor(image.width() / 2,
                                   qRound(3 * image.devicePixelRatio())),
                  theme.chrome("ChoiceField"));
@@ -3530,6 +3597,29 @@ private slots:
              qPrintable(QString::number(across[1])));
   }
 
+  void tableCornerContinuesTheHeader() {
+    auto &theme = Theme::instance();
+    const auto original = theme.choice();
+    const auto restore = qScopeGuard([&] { theme.setChoice(original); });
+    QTableView table;
+    QStandardItemModel model(2, 2);
+    table.setModel(&model);
+    table.show();
+    for (const auto mode :
+         {Theme::Mode::Dark, Theme::Mode::Light, Theme::Mode::HighContrastDark,
+          Theme::Mode::HighContrastLight}) {
+      theme.setMode(mode);
+      const QPoint middle =
+          QRect(table.verticalHeader()->x(), table.horizontalHeader()->y(),
+                table.verticalHeader()->width(),
+                table.horizontalHeader()->height())
+              .center();
+      const auto image = table.grab().toImage();
+      QCOMPARE(image.pixelColor(middle * image.devicePixelRatio()),
+               theme.chrome("HeaderBackground"));
+    }
+  }
+
   void columnHeadingsStartWithTheirColumnsAndKeepTheirWeight() {
     // Qt centers a table's headings over cells that start at the left and
     // draws them bold while a cell of their column is selected, where a
@@ -3949,20 +4039,31 @@ private slots:
     QVERIFY(!fields.at(3).isEmpty());
   }
 
-  void narrowStringAddressesKeepTheirDistinctDigits() {
+  void narrowAddressesKeepTheirDistinctDigits_data() {
+    QTest::addColumn<int>("column");
+    QTest::newRow("segment and address") << 0;
+    QTest::newRow("start address") << 2;
+    QTest::newRow("hex length") << 3;
+  }
+
+  void narrowAddressesKeepTheirDistinctDigits() {
+    QFETCH(int, column);
     Session session(QStringLiteral("unused-worker"));
     AddressSpace space;
     space.reset({QJsonObject{
         {"start", "0x1000"}, {"end", "0x2000"}, {"name", "<PE headers>"}}});
-    ChooserView list(session, space, ChooserKind::Strings);
+    ChooserView list(session, space,
+                     column == 0 ? ChooserKind::Strings
+                                 : ChooserKind::Functions);
     auto &model = list.model();
-    model.setLocalRows({QJsonObject{{"address", "0x1001"}},
-                        QJsonObject{{"address", "0x1002"}}});
+    model.setLocalRows({QJsonObject{{"address", "0x1001"}, {"size", 41}},
+                        QJsonObject{{"address", "0x1002"}, {"size", 42}}});
     auto *table = list.table();
     table->ensurePolished();
-    const auto first = model.index(0, 0);
-    const auto second = model.index(1, 0);
-    QVERIFY(first.data().toString().startsWith("<PE headers>:"));
+    const auto first = model.index(0, column);
+    const auto second = model.index(1, column);
+    if (column == 0)
+      QVERIFY(first.data().toString().startsWith("<PE headers>:"));
     QVERIFY(first.data() != second.data());
     // Paint both cells at the same position with no focus or selection.
     // Right elision used to make the two addresses look identical.
@@ -3971,8 +4072,10 @@ private slots:
       item.initFrom(table);
       item.widget = table;
       item.textElideMode = table->textElideMode();
+      const int digits = column == 0 ? 14 : 6;
+      const auto font = index.data(Qt::FontRole).value<QFont>();
       item.rect = QRect(
-          0, 0, table->fontMetrics().horizontalAdvance("00000000000000"), 32);
+          0, 0, QFontMetrics(font).horizontalAdvance(QString(digits, '0')), 32);
       QImage image(item.rect.size(), QImage::Format_ARGB32_Premultiplied);
       image.fill(Qt::transparent);
       QPainter painter(&image);
@@ -4987,6 +5090,48 @@ private slots:
                qPrintable(QString::number(framed)));
     else
       QCOMPARE(framed, 0);
+  }
+
+  void interfaceGlyphsFollowTheChosenRegion() {
+    const auto original = currentLanguage();
+    const QLocale desktop;
+    const auto restore = qScopeGuard([&] {
+      QLocale::setDefault(desktop);
+      applyLanguage(original);
+    });
+    // The same regional TTC face can still shape a different comma, stop
+    // or Han character when the system locale differs from the UI.
+    const auto sample = [](const QFont &font) {
+      QImage image(440, 54, QImage::Format_RGB32);
+      image.fill(Qt::black);
+      QPainter painter(&image);
+      painter.setFont(font);
+      painter.setPen(Qt::white);
+      painter.drawText(2, 38, QStringLiteral("8，34。骨、直、角、海、户"));
+      painter.end();
+      return image;
+    };
+    for (const auto *language : {"zh-CN", "zh-TW", "ja", "ko"}) {
+      const QLocale other(QLatin1String(language) == "zh-TW" ? "zh_CN"
+                                                             : "zh_TW");
+      QLocale::setDefault(other);
+      applyLanguage(QLatin1String(language));
+      QCOMPARE(QLocale(), other);
+      QLineEdit field;
+      field.ensurePolished();
+      for (auto font :
+           {QApplication::font(), field.font(), Theme::instance().codeFont()}) {
+        font.setPixelSize(26);
+        QLocale::setDefault(other);
+        const auto actual = sample(font);
+        QLocale::setDefault(QLocale(QLatin1String(language)));
+        font.unsetFeature(QFont::Tag("locl"));
+        QCOMPARE(actual, sample(font));
+      }
+    }
+    applyLanguage(QStringLiteral("en"));
+    QVERIFY(!QApplication::font().isFeatureSet(QFont::Tag("locl")));
+    QVERIFY(!Theme::instance().codeFont().isFeatureSet(QFont::Tag("locl")));
   }
 
   void bundledFontsCoverInterfaceLanguages() {

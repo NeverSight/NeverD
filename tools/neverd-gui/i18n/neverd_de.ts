@@ -2853,6 +2853,10 @@ Doppelklicken, um zur Deklaration zu springen.</translation>
         <translation>Springen</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Sprungverlauf leeren</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>Noch keine Sprungziele</translation>
     </message>

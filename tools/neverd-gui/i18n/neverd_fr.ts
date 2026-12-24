@@ -2853,6 +2853,10 @@ Double-cliquez pour aller à la déclaration.</translation>
         <translation>Aller</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Effacer l’historique des sauts</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>Aucun saut récent</translation>
     </message>

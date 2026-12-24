@@ -2858,6 +2858,10 @@ Double-click to go to the declaration.</source>
         <translation>Перейти</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Очистить историю переходов</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>Нет недавних переходов</translation>
     </message>

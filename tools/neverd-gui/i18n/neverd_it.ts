@@ -2853,6 +2853,10 @@ Fai doppio clic per andare alla dichiarazione.</translation>
         <translation>Vai</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Cancella cronologia dei salti</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>Nessun salto recente</translation>
     </message>

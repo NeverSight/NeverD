@@ -2848,6 +2848,10 @@ Double-click to go to the declaration.</source>
         <translation>跳转</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>清空跳转历史</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>暂无跳转记录</translation>
     </message>

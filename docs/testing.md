@@ -8813,6 +8813,9 @@ the stacked and side-by-side preview, address and action rows in both
 layout directions, returning to the field with ↑, and preserving the
 search total on selection. Both recent jumps and typed matches use the
 Functions list's icon size.
+`AppearanceTests::clearJumpHistoryFromTheList` opens the menu on a
+recent jump and on empty space, checks Escape, then clears the history
+and checks the preview, focus, and saved settings after reopening.
 `WorkbenchTests::graphEdgesSelectAndShowTheirOtherEnd` clicks an edge of
 function_6's graph and checks that it is selected, that a hover beside its
 arrow names the branching block and one near its start names the block it

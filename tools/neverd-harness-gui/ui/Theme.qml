@@ -56,6 +56,7 @@ QtObject {
     readonly property int sidebarMinimumWidth: 200
     readonly property int sidebarMaximumWidth: 520
     readonly property int detailsMinimumWidth: 312
+    readonly property int detailsCompactWidth: 350
     readonly property int detailsMaximumWidth: 760
     readonly property int conversationMinimumWidth: 360
     readonly property int readingWidth: 736

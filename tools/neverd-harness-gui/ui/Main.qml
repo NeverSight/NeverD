@@ -37,6 +37,7 @@ ApplicationWindow {
     palette.link: Theme.chrome("Link")
     palette.accent: Theme.chrome("Accent")
 
+    readonly property bool compactColumns: width < 1100
     property bool projectsVisible: true
     property bool sideOpen: false
     onSideOpenChanged: if (!sideOpen) backend.dismissPendingViews()
@@ -443,7 +444,7 @@ ApplicationWindow {
                 height: parent.height
                 preference: "sidebarWidth"
                 panelOnLeft: projectSidebar.x < splitter.x
-                automaticWidth: window.width < 1100 ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
+                automaticWidth: window.compactColumns ? Theme.sidebarNarrowWidth : Theme.sidebarWidth
                 minimum: Theme.sidebarMinimumWidth
                 maximum: Math.min(Theme.sidebarMaximumWidth,
                     shell.width - splitter.width - Theme.conversationMinimumWidth
@@ -710,7 +711,7 @@ ApplicationWindow {
                     }
                     Item {
                         id: sideSlot
-                        visible: window.sideOpen && window.width >= 1100
+                        visible: window.sideOpen && !details.floating
                         Layout.preferredWidth: detailsGrip.panelWidth + Theme.spaceSmall
                         Layout.fillHeight: true
                     }
@@ -741,8 +742,11 @@ ApplicationWindow {
         // below the popup and its dimmer regardless of insertion order.
         z: floating ? -1 : 0
         visible: window.sideOpen && !window.editingFiles
-        floating: window.width < 1100
-        parent: window.width >= 1100 ? sideSlot : Overlay.overlay
+        // Measure the compact layout, not the saved widths: docking itself
+        // constrains both grips. Hiding projects gives that room back.
+        floating: shell.width < Theme.conversationMinimumWidth + Theme.spaceSmall + Theme.detailsCompactWidth
+                               + (window.projectsVisible ? Theme.sidebarNarrowWidth + 1 : 0)
+        parent: floating ? Overlay.overlay : sideSlot
         objectName: "detailsPanel"
         width: floating ? detailsGrip.panelWidth : parent.width - Theme.spaceSmall
         height: floating ? window.height - Theme.topBarHeight - 2 * windowFrame.shadowMargin - 16
@@ -760,7 +764,7 @@ ApplicationWindow {
             height: details.height - 2 * details.radius
             y: details.radius
             z: 2
-            automaticWidth: details.floating ? 350
+            automaticWidth: window.compactColumns ? Theme.detailsCompactWidth
                           : ["evidence", "review", "research"].includes(details.activeView.kind) ? 520
                           : details.activeView.kind === "chat" ? 380 : 324
             minimum: Theme.detailsMinimumWidth

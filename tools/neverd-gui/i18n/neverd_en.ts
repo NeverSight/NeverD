@@ -2853,6 +2853,10 @@ Double-click to go to the declaration.</translation>
         <translation>Jump</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Clear jump history</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>No recent jumps</translation>
     </message>

@@ -2853,6 +2853,10 @@ Haga doble clic para ir a la declaración.</translation>
         <translation>Ir</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>Borrar historial de saltos</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>No hay saltos recientes</translation>
     </message>

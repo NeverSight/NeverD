@@ -536,6 +536,9 @@ The adjacent copy button always copies the complete value.
 For more room, click the projects toggle at the start of the title bar
 or press **Ctrl+Shift+B** (**⇧⌘B**). Toggle it again to restore the same
 project list and width. This leaves the side chat and your draft alone.
+The right sidebar sits beside the conversation when both fit. In a narrow
+window it floats over the conversation. Hiding projects can make enough
+room for both inputs again without changing your saved pane widths.
 Object and conversation headings keep **+** in the same place, with no
 count badge. Screen readers still announce each total.
 If only the conversation title fits, hover over it to see the project too.

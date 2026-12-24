@@ -379,7 +379,7 @@ std::optional<QString> editName(QWidget *parent, const QString &title,
       address ? displayAddress(*address) : MainWindow::tr("Local variable");
   auto *details =
       annotationRows(dialog, MainWindow::tr("New name:"),
-                     QStringLiteral("jump_name"), target, address.has_value());
+                     QStringLiteral("names"), target, address.has_value());
   if (auto *field = dialog.findChild<QLineEdit *>(); field && details) {
     field->setAccessibleDescription(target);
     field->setClearButtonEnabled(true);

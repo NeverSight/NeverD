@@ -5,10 +5,10 @@ description: >-
 license: LicenseRef-Qt-Commercial OR BSD-3-Clause
 metadata:
   author: qt-ai-skills
-  version: "1.119"
+  version: "1.120"
   qt-version: "6.x"
   category: conceptual
-  changelog: "Test reset separately from restore; keep compact review panes readable and controls usable with motion off."
+  changelog: "Check regional glyphs, narrow columns, jump icons and history, and side chat at the actual desktop size."
 ---
 # Qt UI Design
 
@@ -24,6 +24,11 @@ Apply its desktop density and layout guidance in place of
 the generic sizing defaults below; preserve accessibility requirements and the
 user's current instructions.
 Compare a whole menu or toolbar before and after, not a sheet of swatches.
+Can you tell a jump from a list without color? Narrow the list until the
+addresses shorten. Check two rows with the same prefix. Compare Simplified
+Chinese on Traditional and Simplified Chinese desktops at the same scale.
+In Harness, open side chat and resize until it floats. Fold the projects
+pane. Can you send from the main conversation when both columns now fit?
 Check **Reset desktop** with an open pane and with its closed placeholder.
 Verify the actual tab group and split geometry. Send Tab to the active
 window immediately after reset, without refocusing the listing in the test.

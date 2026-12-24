@@ -2848,6 +2848,10 @@ Double-click to go to the declaration.</source>
         <translation>이동</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>이동 기록 지우기</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>최근 이동 기록 없음</translation>
     </message>

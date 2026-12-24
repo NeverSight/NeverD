@@ -2873,6 +2873,10 @@ Double-click to go to the declaration.</source>
         <translation>انتقال</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>مسح سجل الانتقال</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>لا توجد انتقالات حديثة</translation>
     </message>

@@ -80,6 +80,11 @@ literal.
   code: the desktop decides. Judge a layout at the desktop's size, not at a
   headless platform's smaller default ("Judging a look", "Auditing every
   window").
+- Compare regional punctuation and Han glyphs, not just the resolved family.
+  Try SC on a TC desktop and the reverse, including a code field. Let the
+  chosen regional face supply its own shapes without changing the process
+  locale. In appearance tests check resolved pixels as well as points;
+  `QTEST_MAIN` forces 96 DPI for fonts even on a different logical screen.
 - Quiet secondary text with color, not with a smaller size: `SecondaryText`,
   and a view's status line from `makeStatusLine()` ("Workbench chrome").
 
@@ -679,6 +684,10 @@ looked unfinished to the user once pointed out.
   Qt's own text margin insets the text. A rule that makes every state drawable
   (a border or background on `::item`) also stops the base style painting
   `Qt::BackgroundRole`, which the thunk and library rows use.
+- Where row and column headings meet, continue the header fill and its
+  trailing and bottom rules through the select-all button. In narrow lists
+  keep the low digits of plain addresses and hex lengths. For a segmented
+  address keep the segment as well. Copy still gets the whole value.
 - Draw nothing where two scroll bars meet. Fusion's corner panel left an
   L-shaped outline beside every list with both bars;
   `QAbstractScrollArea::corner` is transparent, so the view shows through as
@@ -1716,7 +1725,10 @@ replacement and deletion with Cancel as the default.
   Do not repeat it below a history list. Keep the full key help on the field
   (tooltip and accessible description) and in the footer when history is
   empty. On selection show the recent position / total, not the instructions.
-  Clear it when stepping back. A typed filter still shows the search total,
+  Clear it when stepping back. Offer **Clear jump history** on a recent
+  row or the list's blank space, never on name matches. Escape leaves the
+  list intact. Clearing also retires the preview and returns focus to the field.
+  A typed filter still shows the search total,
   not the number of rows fetched. Keep the address and count together above
   the button pair when they cannot all share a row.
   A preview reduced to its gutter is not usable. When two list widths
@@ -1826,6 +1838,8 @@ replacement and deletion with Cancel as the default.
   including when the user has moved focus away from the initial default.
   Let the dialog decide which answer is primary. A non-default Yes, No
   or Close gets the same quiet face as Cancel in ordinary palettes.
+  Compare the painted top, bottom and corners with the primary answer at
+  1× and 2×. A transparent pen still insets the fill; use zero width.
 
 ### Resizable forms and translated actions
 
@@ -1914,6 +1928,9 @@ version and the current one with a version that accents only the things
 a reader needs to find. Check what stands out first in each. Avoid both
 a different hue for each position and a gray row of unrelated commands.
 
+- In the same strip, distinguish going to one function or name from
+  opening its list. Keep the cube or tag recognizable and give only
+  the jump an arrow. Compare both alpha masks at 16 px.
 - Give destinations a stable identity. Blue carries navigation, sea green
   carries Git and collections, and wheat identifies folders. Use the
   quieter row ink for repeated objects. Keep file type marks distinct.
@@ -2429,6 +2446,11 @@ the workbench.
   press and keyboard ring together. Keep 24 px faces for regular icon tools
   such as Project files. Don't shrink list rows, chips, Send or Jump to latest.
   Check dragging bare title space, edge resizing, both contrast themes and RTL.
+- Fit the compact side panel beside the conversation before floating it.
+  Count the divider and the projects pane only while visible. Never use
+  the current drag widths to decide whether to dock: docking constrains
+  those widths. At 980 px check both Send buttons, then hide and restore
+  projects at 900 px and widen the window to check saved widths.
 - Keep the projects switch in the same leading corner when its pane folds.
   Hide the divider with the list. Preserve the resized width, disclosure
   state, draft and the opposite pane. Check pointer and keyboard toggling
@@ -3533,6 +3555,9 @@ dense tool window; a window that holds a conversation takes these instead
   preview agrees with the rendered text. Preserve fractional desktop sizes.
   Keep ordinary Markdown at regular weight so bold, links, code and headings
   remain distinct. Try a short prompt near a line break in English and CJK.
+  If the reasoning support note won't fit beside the summary, start it
+  on a new line as a unit. Measure at the note's own size and subtract
+  any actions on that row. Return to one line when space permits.
 - Scale notes, sheet headings and the welcome title relative to the interface
   (roughly 13, 16 and 22 at a 14 px base). Keep settings actions aligned with
   the form on both wide and narrow windows, including RTL.

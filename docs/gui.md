@@ -150,7 +150,10 @@ from the desktop's interface font size. The Windows workbench uses at least
 13 logical pixels, Noto Sans SemiBold for Latin interface text and JetBrains
 Mono NL Bold for code. Qt builds with FreeType use grayscale rendering on
 Windows. An explicit Qt platform selection takes precedence.
-Qt applies the screen's high-DPI scaling once.
+Qt applies the screen's high-DPI scaling once. For Simplified Chinese,
+Traditional Chinese, Japanese and Korean, the interface language selects
+the bundled letterforms and punctuation. Dates and numbers still follow
+the desktop locale.
 
 A saved code font overrides the default. Start `neverd-gui --default-code-font`
 to try the bundled face for one session without changing your saved choice.
@@ -1020,6 +1023,10 @@ the fields that no longer fit. Widen the pane to bring them back. **Copy**
 still includes every column. Strings and String references center the
 encoding under **Type** so that a `C` reads separately from a hex length.
 
+If you drag an address or hexadecimal length column narrower, the list
+keeps the low digits visible. Addresses with a segment name shorten in
+the middle. Copying still gives you the full value.
+
 **Hex View-1** follows the disassembly cursor; while it is the active view, a
 jump (G or `g` on the command line) moves it and keeps it in front. Its
 context menu's **Text encoding** reads the text column as ASCII, UTF-8,
@@ -1433,6 +1440,11 @@ position in the history (for example, **2 / 4**). When you type a name
 instead, the count is the number of matches. Hover over the input for
 the keyboard reminder. In a narrow window the preview moves below the
 list so both can use the full width.
+
+To clear recent jumps, leave the field empty, right-click a jump or the
+blank area of the list, and choose **Clear jump history**. The preview
+clears and focus returns to the field. Recent files and Back/Forward
+navigation are unaffected.
 
 **Jump → Jump to entry point** (Ctrl+E) opens an entry-point chooser, including
 exported entries and the program's start, without switching to the Exports

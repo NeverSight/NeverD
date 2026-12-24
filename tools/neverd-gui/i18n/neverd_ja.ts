@@ -2848,6 +2848,10 @@ Double-click to go to the declaration.</source>
         <translation>ジャンプ</translation>
     </message>
     <message>
+        <source>Clear jump history</source>
+        <translation>ジャンプ履歴を消去</translation>
+    </message>
+    <message>
         <source>No recent jumps</source>
         <translation>ジャンプ履歴はありません</translation>
     </message>

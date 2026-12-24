@@ -24,6 +24,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
@@ -6319,10 +6320,12 @@ private:
       QCOMPARE(side->property("cursorPosition").toInt(), 3);
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(!side->isVisible());
-      window->resize(960, 720); // Reopen in a floating pane.
+      window->resize(900, 720); // Reopen in a floating pane.
       main->forceActiveFocus();
       open();
       QTRY_VERIFY(side->isVisible() && side->hasActiveFocus());
+      auto *rail = visibleItem(window->contentItem(), "detailsPanel");
+      QVERIFY(rail && rail->property("floating").toBool());
       open();
       QCOMPARE(workspace.sideChat()->id(), id);
       QCOMPARE(workspace.sideChats().size(), 1);
@@ -7327,8 +7330,30 @@ private:
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(grip->isVisible());
       QTRY_COMPARE(details->width(), preferred + 88);
+      // A laptop window can still fit three compact columns. A saved
+      // wide rail must not cover Send, or rewrite its preferred width.
+      auto *mainSend = window->findChild<QQuickItem *>("requestSend");
+      QVERIFY(mainSend);
+      const auto beside = [&] {
+        return !details->property("floating").toBool() &&
+               mainSend->mapToItem(details, {mainSend->width(), 0}).x() <= 0;
+      };
+      window->resize(980, 680);
+      QTRY_VERIFY(beside());
+      QCOMPARE(appearance.preferences()["detailsWidth"].toInt(),
+               preferred + 88);
       window->resize(900, 680);
       QTRY_VERIFY(details->property("floating").toBool());
+      QTRY_COMPARE(details->width(), preferred + 88);
+      // Reclaim the projects column before covering the conversation.
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(!sidebar->isVisible());
+      QTRY_VERIFY(beside());
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(sidebar->isVisible() &&
+                  details->property("floating").toBool());
       QTRY_COMPARE(details->width(), preferred + 88);
       drag(40);
       QTRY_COMPARE(details->width(), preferred + 48);
@@ -7659,7 +7684,11 @@ private slots:
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();
     QTRY_VERIFY(effort().contains("Auto → Provider default"));
-    QVERIFY(effort().contains("No confirmed support for Medium"));
+    QVERIFY(effort().contains("\nNo confirmed support for Medium"));
+    list->setWidth(1800);
+    QTRY_VERIFY(effort().contains(" · No confirmed support for Medium"));
+    list->setWidth(window.width());
+    QTRY_VERIFY(effort().contains("\nNo confirmed support for Medium"));
     run["effort"] = QVariantMap{{"level", "max"}, {"reason", "manual"}};
     publish();
     QTRY_COMPARE(effort(), "Effort: Maximum · Manual selection");
@@ -12187,6 +12216,7 @@ FormScrollView {
     appearance.refresh();
     // A compact workbench UI should not make the actual article smaller.
     QCOMPARE(appearance.interfaceFont().pointSizeF(), 13 * unit);
+    QCOMPARE(QFontInfo(appearance.interfaceFont()).pixelSize(), 13);
     QCOMPARE(appearance.conversationPoints(), 14 * unit);
     QCOMPARE(appearance.codePoints(), 13 * unit);
     QCOMPARE(appearance.defaults()["conversationPx"].toInt(), 14);
@@ -12203,6 +12233,8 @@ FormScrollView {
       QVERIFY(appearance.save(prefs).isEmpty());
       const QString cjk = QStringLiteral("Noto Sans CJK ") + lang;
       const auto ui = appearance.interfaceFont();
+      QVERIFY(ui.isFeatureSet(QFont::Tag("locl")));
+      QCOMPARE(ui.featureValue(QFont::Tag("locl")), 0u);
       QCOMPARE(ui.families(),
                (QStringList{"Noto Sans", cjk, "Noto Sans Arabic",
                             "Noto Sans Symbols 2", "JetBrains Mono NL"}));
@@ -12432,5 +12464,12 @@ FormScrollView {
   }
 };
 
-QTEST_MAIN(HarnessAppearanceTests)
+// QTEST_MAIN forces 96 DPI for fonts, even when the screen reports a
+// different DPI. Measure the same captions as the standalone application.
+int main(int argc, char **argv) {
+  QGuiApplication app(argc, argv);
+  HarnessAppearanceTests tests;
+  return QTest::qExec(&tests, argc, argv);
+}
+
 #include "HarnessAppearanceTests.moc"
