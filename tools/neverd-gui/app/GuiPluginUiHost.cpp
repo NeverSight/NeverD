@@ -432,7 +432,15 @@ void GuiPluginUiHost::moveViews(QWidget &surface,
             widget && widget->parentWidget() != Surface) {
           // A new parent hides a widget; a view keeps whether it showed.
           const bool hidden = widget->isHidden();
-          widget->setParent(Surface);
+          if (widget->isWindow()) {
+            // A detached tool still belongs to this activation. Reparenting
+            // must not dock it or turn its screen position into local pixels.
+            const auto geometry = widget->geometry();
+            widget->setParent(Surface, widget->windowFlags());
+            widget->setGeometry(geometry);
+          } else {
+            widget->setParent(Surface);
+          }
           widget->setVisible(!hidden);
         }
   }
@@ -480,7 +488,7 @@ void GuiPluginUiHost::layoutViews() {
       continue;
     for (const auto &view : binding->Views) {
       auto *widget = view.Widget.data();
-      if (!widget || widget->isHidden())
+      if (!widget || widget->isHidden() || widget->isWindow())
         continue;
       const bool right = view.Place.Corner == Qt::BottomRightCorner ||
                          view.Place.Corner == Qt::TopRightCorner;

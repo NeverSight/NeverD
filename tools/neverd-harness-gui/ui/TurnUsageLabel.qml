@@ -42,7 +42,7 @@ Label {
         default: return ""
         }
     }
-    function effortText(decision) {
+    function effortText(decision, room = 0, face = null) {
         const level = levelName(decision?.level)
         if (!level) return ""
         let reason
@@ -77,8 +77,13 @@ Label {
             reason += " · " + qsTr("Soft reasoning target: %1 tokens").arg(decision.reviewTokens)
         const selected = autoMode ? qsTranslate("ReasoningChoice", "Auto") + " → " + level : level
         const preferred = levelName(decision.preferred)
-        return qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason
-            + (preferred ? " · " + qsTr("No confirmed support for %1").arg(preferred) : "")
+        const summary = qsTranslate("ReasoningChoice", "Effort: %1").arg(selected) + " · " + reason
+        if (!preferred) return summary
+        // Keep the support note together instead of stranding its final
+        // word or CJK character at the left edge of a narrow conversation.
+        const note = qsTr("No confirmed support for %1").arg(preferred)
+        const line = summary + " · " + note
+        return face && room > 0 && face.advanceWidth(line) > room ? summary + "\n" + note : line
     }
     readonly property string openingEffort: effortText(usage?.effort?.first)
     function tokens(value) {

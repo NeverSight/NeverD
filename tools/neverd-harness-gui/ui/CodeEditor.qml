@@ -1021,7 +1021,7 @@ FocusScope {
                 }
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spaceSmall

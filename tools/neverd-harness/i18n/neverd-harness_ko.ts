@@ -1639,6 +1639,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>워크벤치에서 참조 열기</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>이 위치를 참조하는 곳</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>이 위치에서 참조하는 곳</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>원본 데이터 표시</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>참조를 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>이전 페이지</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>증거의 분석 대상</translation>
     </message>
@@ -2398,6 +2422,10 @@ Analysis revision %3 · %4</source>
         <source>No matches. Expand folders in Project files.</source>
         <translation>일치 항목이 없습니다. 프로젝트 파일에서 폴더를 펼치세요.</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>시스템 프롬프트 편집…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2562,6 +2590,25 @@ Analysis revision %3 · %4</source>
     <message>
         <source>No matching models</source>
         <translation>일치하는 모델이 없습니다</translation>
+    </message>
+</context>
+<context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>전역 모델 설정…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>이 채팅의 모델</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>전역 설정의 제공업체를 사용합니다. 변경 사항은 이 채팅의 다음 요청부터 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>전역 설정 사용</translation>
     </message>
 </context>
 <context>
@@ -3396,6 +3443,22 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>이 채팅의 모델 설정이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>이 채팅의 모델 설정을 초기화할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>프로젝트 또는 대화가 변경되었습니다. 설정을 다시 열고 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>시스템 프롬프트가 유효하지 않습니다. 새 프롬프트를 입력하거나 기본값을 복원하세요.</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>이전 답변의 마지막 부분부터 반복 없이 이어서 작성해 주세요.</translation>
@@ -5766,7 +5829,7 @@ Notes, scripts and reports appear here.</source>
     </message>
 </context>
 <context>
-    <name>WorkspaceSettings</name>
+    <name>PromptSettings</name>
     <message>
         <source>Additional instructions</source>
         <translation>추가 지침</translation>
@@ -5776,16 +5839,95 @@ Notes, scripts and reports appear here.</source>
         <translation>예: 결론을 먼저 제시한 다음 근거가 되는 파일 이름과 주소를 나열하세요.</translation>
     </message>
     <message>
-        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
-        <translation>NeverD의 기본 프롬프트 뒤에 지침을 추가합니다. 다음 요청부터 모든 프로젝트에 적용됩니다.</translation>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>이 내용은 모델로 전송됩니다. 비밀번호나 API 키를 입력하지 마세요.</translation>
     </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>기본값 복원</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>전체</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>프로젝트</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>대화</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>모든 프로젝트</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>기본 프롬프트 덮어쓰기</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>상속한 프롬프트 덮어쓰기</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>기본</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>적용 범위</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>편집으로 돌아가기</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>미리 보기</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>기본 프롬프트 뒤에 지침을 추가합니다. 다음 요청부터 모든 프로젝트에 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>전체 지침 뒤에 추가하며 선택한 프로젝트와 해당 사이드 채팅에 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>프로젝트 지침 뒤에 추가하며 선택한 대화에만 적용됩니다. 사이드 채팅은 프로젝트 설정을 따릅니다.</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>기본 프롬프트와 상속한 지침을 대체합니다. 도구 권한은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>역할, 언어 및 응답 형식을 설명하세요.</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>새 프롬프트를 입력하거나 기본값을 복원하세요.</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>추가 지침 없이 기본 프롬프트를 사용합니다.</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>프로젝트 검색</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>대화 검색</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
     <message>
         <source>System prompt</source>
         <translation>시스템 프롬프트</translation>
-    </message>
-    <message>
-        <source>The model receives this text. Do not include passwords or API keys.</source>
-        <translation>이 내용은 모델로 전송됩니다. 비밀번호나 API 키를 입력하지 마세요.</translation>
     </message>
     <message>
         <source>Allow automatically</source>
@@ -5922,6 +6064,10 @@ Notes, scripts and reports appear here.</source>
     <message>
         <source>Workspace settings</source>
         <translation>작업 공간 설정</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>저장하지 않은 프롬프트: %1개</translation>
     </message>
 </context>
 <context>
@@ -6785,12 +6931,36 @@ Notes, scripts and reports appear here.</source>
         <translation>적중 / 미적중 / 출력: %1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>최소 비용 %1달러 · 요청 %3건 중 %2건 비용 미상</translation>
+        <source>From (UTC)</source>
+        <translation>적용일(UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>백만 토큰당 달러 단가 · 적용 시작일(UTC) · 빈칸은 알 수 없음</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>토큰 100만 개당 USD · 빈칸은 미상</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>세션 합계</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>%1 USD 이상</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>비용 미상</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>요청 %2건 중 %1건의 비용 미상</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>요청 %1건</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>변경 내용을 적용하려면 새로 고치세요.</translation>
     </message>
     <message>
         <source>Hit</source>

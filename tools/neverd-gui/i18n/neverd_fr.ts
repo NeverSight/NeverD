@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>Ce moteur ne conserve pas les formats des opérandes.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de formater un opérande.</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>Les types d’opérandes ne s’affichent que pour les instructions x86, ARM, AArch64, SBF et EVM.</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>Ce moteur n’affiche pas les décalages de structure des types locaux.</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>Un décalage de structure n’a ni signe ni bits propres à modifier.</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>Seul un décalage de structure peut s’appliquer à d’autres instructions.</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>Sélectionnez un opérande immédiat effectivement décodé.</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>L’indice de l’opérande doit être compris entre 0 et 7.</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>Un opérande d’énumération requiert un type ; le mode de drapeaux est facultatif.</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>Seuls les opérandes d’énumération prennent en charge le mode de drapeaux.</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>Seul un décalage de structure indique à la fois un type et un delta.</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>Un décalage de structure exige un type local et un delta entier, sans négation ni inversion de bits.</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>Ce moteur ne peut pas associer les types locaux au code.</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>Le champ accesses doit contenir une liste d’au plus 4096 accès.</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>La recherche de type suit soit le pointeur d’une instruction, soit un paramètre, pas les deux.</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>Le paramètre n’est pas transmis dans un registre entier, où NeverD suit les accès par pointeur.</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>L’analyse de la fonction a échoué.</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>Aucune structure ni union nommée %1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>Aucune instruction ne commence à l’adresse %1.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>L’instruction à l’adresse %1 ne contient ni nombre ni déplacement relatif à un registre pouvant s’afficher comme décalage de structure.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>L’instruction à l’adresse %1 ne contient aucun nombre à formater.</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>L’adresse %1 ne figure pas dans l’image.</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>L’adresse %1 ne se situe pas dans du code exécutable.</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>Aucune fonction ne commence à l’adresse %1.</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>L’instruction à l’adresse %1 n’accède pas à la mémoire par un pointeur.</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>Le champ also accepte au maximum %1 instructions.</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>Une valeur d’énumération est limitée à 64 bits ; cette instruction PUSH en contient %1.</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>delta doit être un entier.</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>Le champ also doit contenir des adresses d’instructions.</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>Le format de l’opérande doit être un objet JSON.</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>La valeur de base de l’opérande doit être number, hex, decimal, binary, char, offset, struct ou enum.</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>Le champ action doit indiquer un format de base d’OperandFormats.def, negate ou invert.</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>La valeur dépasse la largeur logique de l’opérande.</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>Cette architecture ne prend pas en charge les correctifs NOP.</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>La plage ne peut pas contenir un nombre entier d’instructions NOP de cette architecture.</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>Aucun octet de l’image ne correspond à l’adresse du correctif.</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>Impossible de décoder cette adresse dans le mode d’instruction de l’image.</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>Les modifications structurées dans un bloc IT Thumb exigent une preuve de prédication.</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>L’adresse de l’instruction ne respecte pas l’alignement de cette architecture.</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>Cette instruction n’est pas un appel.</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>Cet encodage de branchement conditionnel n’est pas pris en charge.</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>Longueur de remplissage NOP incorrecte.</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>La cible du branchement inconditionnel est hors de portée.</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>La longueur de l’instruction d’appel est insuffisante pour la valeur de retour.</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>L’instruction n’a pas de champ immédiat unique pris en charge.</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>La constante dépasse la capacité du champ immédiat encodé.</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>Impossible de décoder la valeur immédiate modifiée.</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>L’extension de signe de la valeur immédiate modifie la valeur demandée.</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>Cette opération de correction n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>L’encodage empiète sur les instructions suivantes. Vérifiez la plage avant d’activer allow_overlap.</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>Une instruction plus courte nécessite fill_nops pour conserver la limite d’origine.</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>La plage du correctif ne correspond pas à une séquence délimitée d’instructions décodées.</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>La plage du correctif contient des blocs Thumb IT imbriqués.</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>Masque de prédicat Thumb IT non valide.</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>Le correctif modifierait les conditions d’exécution Thumb hors de la plage. Incluez le bloc IT entier.</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>Le correctif laisserait une instruction incomplète en fin de plage.</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>Ce correctif remplace aussi d’autres instructions.</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>Le nombre d’octets du correctif dépasse les limites d’une application.</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>Impossible de décoder tous les octets du correctif.</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>Les octets modifiés ne forment pas une séquence d’instructions complète.</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>L’assemblage de Thumb IT exige de vérifier les instructions conditionnelles suivantes.</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>L’aperçu des instructions est tronqué. Vérifiez toute la plage d’octets.</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>Une seule instruction est acceptée, sans étiquette ni directive.</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>Les annotations offset et short du listing ne sont pas des opérandes d’assemblage.</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>L’assemblage ARM nécessite de préciser le mode ARM ou Thumb.</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>L’assemblage n’est pas pris en charge pour cette architecture.</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>Trop de symboles d’assemblage.</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>Nom de symbole d’assemblage non valide.</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>Les cibles de branchement doivent être des adresses absolues non signées explicites.</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>Échec de l’assemblage.</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>Impossible de résoudre la relocalisation d’assemblage.</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>Symbole d’assemblage non résolu ou ambigu.</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>Cette relocalisation de branchement n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>La cible de branchement est hors de la plage encodable.</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>Cette relocalisation d’assemblage AArch64 n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>La cible de branchement AArch64 est mal alignée ou hors limites.</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>La cible de branchement ARM est mal alignée, hors limites ou change le mode d’instruction.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>La cible de branchement Thumb n’est pas alignée sur un demi-mot.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>La cible de branchement Thumb est hors limites.</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>La cible de branchement Thumb-2 est hors limites.</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>Un branchement Thumb entre modes nécessite de vérifier le mode cible.</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>Cette relocalisation de branchement Thumb n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>Cette relocalisation de branchement ARM n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>La relocalisation de branchement de cette architecture n’est pas prise en charge.</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>L’assembleur n’a pas conservé la cible de branchement demandée.</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>Le résultat de l’assemblage doit se décoder en une seule instruction.</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>La cible de branchement décodée diffère de l’adresse demandée.</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>Cet ordre des octets n’est pas pris en charge pour l’exportation des correctifs Mach-O.</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>Signatures de code Mach-O en double.</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>Le fichier d’entrée est signé. Pour exporter une copie non signée, vous devez activer explicitement allow_unsigned.</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>Les octets d’origine du correctif ne correspondent pas au fichier utilisé pour l’exportation.</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>Le correctif empiète sur les métadonnées de somme de contrôle ou de signature gérées à l’exportation.</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>Étendue de commande de signature Mach-O non valide.</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>Impossible de calculer la somme de contrôle PE.</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>Chaque octet exige deux chiffres hexadécimaux, dans la limite du nombre d’octets autorisé.</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>Octet hexadécimal non valide.</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>Une entrée de correctif doit être un objet.</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>Champs non valides dans l’entrée de correctif.</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>La clé de l’entrée de correctif ne correspond pas au décalage du fichier.</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>La taille de l’entrée de correctif ne correspond pas au nombre d’octets.</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>patches.json doit contenir un tableau dont la taille respecte la limite.</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>patches.json dépasse la taille maximale.</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>L’image du cache partagé dyld s’étend sur plusieurs fichiers. Ses octets ne peuvent pas être modifiés sur place.</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>Impossible de lire le fichier d’entrée : %1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>L’entrée dépasse la taille limite de l’instantané de correctif interactif.</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>L’entrée a changé pendant la création de l’instantané du correctif.</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>L’entrée a changé depuis son chargement.</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>Impossible de corriger isolément une image d’un ensemble de fichiers Mach-O : l’ensemble conserve ses segments et ses ajustements.</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>Le membre lu au chargement ne figure plus dans la bibliothèque statique.</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>Le format binaire de l’entrée a changé depuis son chargement.</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>Le binaire universel ne contient aucune tranche d’architecture lisible par le chargeur.</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>Le binaire universel ne contient plus la tranche lue au chargement.</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>Le fichier d’entrée contient %1 octets et ne couvre pas la plage %2..+%3.</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>une relocalisation de pointeur de code</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>une relocalisation de pointeur de données</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>une relocalisation relative de code</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>une relocalisation relative de données</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>un ajustement de pointeur authentifié</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>l’emplacement d’importation de %1</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>l’emplacement de liaison de %1</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>une relocalisation de base</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>une relocalisation</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>une relocalisation visant %1</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>Un correctif doit modifier au moins un octet.</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>Un correctif peut modifier au maximum %1 octets à la fois.</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>Le correctif dépasse la fin de l’espace d’adressage.</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>L’adresse %1 n’appartient à aucun segment de l’image.</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>Aucun octet de fichier pour %1..+%2 : %3 contient %4 octets du fichier à partir de %5. La mémoire remplie de zéros par le chargeur n’a pas d’octet d’entrée à modifier.</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>son segment</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>À l’adresse %2, %1 empiète sur le correctif. Lors du chargement de l’image, le chargeur écrit dans ce champ et écrase le correctif.</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>Débordement du décalage du correctif dans le fichier.</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>Le correctif empiète sur les en-têtes de chargement du binaire.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>Le correctif empiète sur les en-têtes de chargement ELF.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>Le correctif empiète sur les métadonnées de l’interpréteur ELF ou du chargeur dynamique.</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>La correspondance des octets du correctif avec les segments est ambiguë.</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>L’octet de l’image à l’adresse %1 (%2) diffère de celui du fichier d’entrée (%3 au décalage %4). Le chargeur l’a réécrit, comme lors d’une relocalisation. Aucun octet d’entrée ne peut être restauré.</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>La demande de correctif dépasse la limite d’octets par application.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>Un projet peut contenir jusqu’à %1 octets modifiés.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>Un projet peut contenir jusqu’à %1 correctifs distincts.</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>Aucun correctif à l’adresse %1.</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>La plage dépasse la fin de l’espace d’adressage.</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>Aucun correctif dans la plage %1..+%2.</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>Rétablir cette plage dépasserait le nombre maximal d’entrées de correctif.</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1 (entrée à l’adresse %2)</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>Les octets d’origine et actuels d’une entrée de correctif doivent avoir la même longueur non nulle.</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>L’adresse de l’entrée correspond au décalage %1 et non %2. Les correctifs concernent une autre version ou tranche du fichier d’entrée.</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>Les octets du fichier diffèrent des octets d’origine de l’entrée. Le fichier a changé depuis la création du correctif.</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>Les entrées de correctif se chevauchent.</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>Les correctifs normalisés dépassent la limite d’entrées.</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>Le texte du correctif dépasse la taille maximale.</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>Les symboles d’assemblage doivent former un objet de taille limitée contenant des entiers signés.</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>La valeur du symbole d’assemblage doit être un entier signé.</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>Les correctifs d’octets nécessitent une session chargée à partir d’un fichier.</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>Options de correction des octets tronquées.</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>Type de correctif, dialecte ou indicateurs non valides.</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>L’aperçu du correctif est obsolète. Affichez à nouveau les octets actuels.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>Un instantané de correctif d’octets nécessite une session chargée.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>Échec de l’instantané du correctif d’octets : %1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>Un instantané de la plage du correctif d’octets nécessite une session chargée.</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>Échec de l’instantané de la plage du correctif d’octets : %1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>Aucun octet n’est mappé à cette adresse.</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>Écriture du projet indisponible : %1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>patches.json a été modifié hors de cette session. Rechargez-le avant d’enregistrer.</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>Impossible de lire patches.json dans la limite de taille autorisée.</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>Options d’exportation du correctif non valides.</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>Options d’assemblage non valides.</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>Le mode d’assemblage ne correspond pas aux éléments de l’image.</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>L’instruction assemblée ne peut pas être décodée dans le mode de l’image.</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>La vérification du correctif d’octets exige la représentation exacte en C ou de LLVM vers C.</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>Le code source généré n’a pas de correspondance exacte.</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>La ligne de code source est en dehors de la fonction générée.</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>Index de littéral du code source non valide.</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>La ligne contient plusieurs littéraux. L’opérande à modifier est ambigu.</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>Le littéral du code source n’a pas de valeur entière exacte.</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>La LowIR canonique requise pour vérifier le code source est absente.</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>Cet emplacement du code source ne correspond pas à une instruction canonique.</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>Le littéral n’est ni affecté directement à un scalaire ni renvoyé directement.</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>La cible du code source doit correspondre à une seule instruction vérifiée. La correspondance est absente ou ambiguë.</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>La cible du code source ne peut pas être décodée dans le mode de l’image.</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>La vérification d’une constante du code source exige actuellement une valeur immédiate directe de MOV.</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>Aucun opérande immédiat unique ne correspond au littéral du code source.</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>L’instruction source ne fournit pas la provenance complète des effets des instructions requise pour cette modification.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>Exportez et ouvrez le binaire dont les octets ont été modifiés avant de réécrire une fonction.</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>Les correctifs binaires ne sont pas pris en charge pour les entrées de machine virtuelle.</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>Le pointeur vers le texte IR est nul.</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>Ce format ne prend pas en charge la réécriture sur place.</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>Ce format ne prend pas en charge les correctifs de section.</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>Échec du correctif.</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>Aucun module LLVM généré.</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>Les correctifs ne sont pas pris en charge pour ce format binaire.</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>Ce format ne prend pas en charge la réécriture sur place.</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>Ce moteur ne prend pas en charge le remplacement du code source.</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>Exportez et ouvrez le binaire dont les octets ont été modifiés avant de réécrire une fonction.</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>Compilateur inconnu.</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>Liaisons de code source non valides.</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>Type de liaison de code source inconnu.</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>Ce moteur ne peut pas vérifier les correctifs de code source.</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>Ce moteur ne prend pas en charge les correctifs d’octets.</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>Le code source a changé. Rouvrez le menu des correctifs.</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>La cible dans le code source ne permet pas de vérifier la modification demandée.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant d’appliquer le correctif.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>Les symboles d’assemblage doivent former un objet.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>Le texte des symboles d’assemblage dépasse la limite autorisée.</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>Dialecte d’assembleur inconnu.</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>Ce moteur ne propose pas d’aperçu du code source.</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>Sélection de correctif non valide.</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>L’historique des correctifs dépasse la limite de transfert du processus. Utilisez le SDK pour les couches plus volumineuses.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>Exportez et ouvrez le binaire dont les octets ont été modifiés avant de remplacer le code source.</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>La taille du code source doit être comprise entre 1 octet et %1 Mio.</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>Les options du correctif de code source nécessitent la structure v1 complète.</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>Valeur inconnue pour une option de correctif de code source.</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>Le remplacement de code source nécessite actuellement une installation dans une section.</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>Options de correctif de code source non valides ou trop nombreuses.</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>Un argument du compilateur est nul.</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>Liaison de référence d’origine non valide.</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>Demande de nouvelle dépendance non valide.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>DynCode hébergé n’accepte pas de dépendances supplémentaires du chargeur.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>DynCode hébergé exige le code source et un fichier annexe vérifié du producteur.</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>Le code source ou l’IR LLVM contient un octet NUL incorporé.</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>Le type d’entrée ne correspond pas au profil de l’artefact.</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>Une dépendance est en conflit avec une liaison d’origine.</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>Les transformations de l’IR LLVM de la session ne s’appliquent pas aux objets natifs.</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>Impossible de produire un objet natif pour planifier la disposition.</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>Échec du correctif de code source : %1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>Échec du correctif de code source en raison d’une exception inconnue.</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>Compilateur du code source : %1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>Impossible de réinitialiser le fichier de diagnostic : %1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>Impossible de terminer la réinitialisation du fichier de diagnostic.</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>Échec du processus (%1) : %2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>Les fichiers de réponse ne sont pas pris en charge dans les arguments du compilateur.</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>Valeur manquante après %1.</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>Le remplissage du point d’entrée du code machine nécessite le profil d’objet natif.</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>Remplissage du point d’entrée du code machine non valide.</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>Option de code source non prise en charge : %1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>NeverC n’accepte que du code C. Sélectionnez Clang ou GCC pour le C++.</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>GCC exige le profil d’artefact d’objet natif.</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>NeverC génère du code uniquement pour x64 ou ARM64.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>DynCode hébergé nécessite NeverC, un objet natif, un seul point d’entrée explicite et aucune liaison d’origine.</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>Exécutable sélectionné introuvable : %1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>Impossible de créer le dossier temporaire : %1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>L’exécutable ne correspond pas au compilateur sélectionné.</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>Impossible d’écrire le code source : %1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>Impossible de terminer l’écriture du code source.</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>Le GCC sélectionné doit correspondre à l’architecture et à l’ABI de l’ELF chargé. Utilisez le pilote de compilation croisée approprié.</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>Le compilateur n’a pas produit l’artefact demandé.</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>NeverC n’a pas produit la charge utile ou le journal d’audit de DynCode hébergé.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>Encodage non pris en charge</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>Le chemin et l’identifiant du fichier binaire sont requis.</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>Une session de l’outil d’analyse binaire est déjà ouverte.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>Une ligne de code dépasse la limite de 2 MiB par page.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>Une ligne de code dépasse la limite d’octets de la page.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>Une entrée de la comparaison a été modifiée pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>Une entrée a changé. Rechargez la comparaison.</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>Indiquez un chemin d’entrée ou de sortie pour la comparaison.</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>Pour modifier une fonction, indiquez au moins un attribut.</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>Une vue conservée utilise un nom modifié depuis.</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>Indiquez le chemin du fichier du graphe de versions.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>Un fichier de débogage chargé a changé. Rechargez-le.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>Un fichier de débogage chargé a changé. Restaurez de nouveau l’analyse.</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>Un nom local doit être un identifiant.</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>Un manifeste doit contenir de 1 à 32 entrées.</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>Le nom ne peut pas être vide ni contenir d’espaces ou de caractères de contrôle.</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>request_id doit être une chaîne non vide.</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>La récupération de la transaction de modification en attente nécessite un processus autorisé à écrire.</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>Une requête doit avoir un propriétaire sur le même fil d’exécution.</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>Une lecture complémentaire doit cibler une page de décompilation précise ou les lignes affichées dans une liste.</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>La lecture suivante doit indiquer sa page avec if_none_match.</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>Fin de région non valide.</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>L’enveloppe de la réponse doit être un objet.</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>Indiquez un motif de recherche et une limite.</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>Taille du segment non valide.</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>Indiquez un chemin de signatures et un mode (file ou auto).</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>Un type du code source nécessite l’identifiant de son image d’entrée.</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>Un fichier d’état utilisateur dépasse 16 MiB.</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>Un chemin d’artefact et un profil valides sont nécessaires.</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>La taille d’une valeur doit être de 1, 2, 4 ou 8 octets.</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>Les modes de fonction ARM nécessitent un chargeur d’images natives.</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>L’adresse est en dehors de l’image mappée.</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>L’adresse dépasse la plage d’un entier non signé de 64 bits ou contient des chiffres non valides.</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>L’adresse doit être une chaîne hexadécimale de 64 bits commençant par 0x.</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>La sélection par adresse nécessite une valeur positive pour limit et n’accepte pas de curseur.</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>L’alignement doit être une puissance de deux.</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>Récupérez la modification interrompue avant d’enregistrer de nouveau.</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>Indiquez operation sous forme de chaîne de caractères.</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>Chaque octet d’analyse doit être représenté par deux chiffres hexadécimaux.</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>L’analyse a changé. Restaurez une nouvelle réplique.</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>La restauration de l’analyse nécessite un nouveau processus de travail et un instantané.</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>Le fichier des sections d’analyse a changé ou n’a pas pu être lu.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>Le fichier annexe des sections d’analyse a changé pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>Le fichier annexe des sections d’analyse dépasse la limite d’octets.</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>Le processus d’analyse est indisponible.</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>Valeur de l’historique des annotations non valide.</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>Le texte de l’annotation manque.</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>L’ajout nécessite un graphe existant sans chemin de réouverture.</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>La taille du tableau dépasse 64 MiB.</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>Chaque fonction accepte au plus 32 déclarations de sites d’appel.</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>Le bloc ne figure pas dans le graphe de comparaison.</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>Impossible de supprimer les entrées intégrées.</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>La plage d’octets dépasse l’espace d’adressage.</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>Les déclarations aux sites d’appel nécessitent le pseudo-code ou LLVM C.</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>Impossible d’allouer un descripteur au graphe de versions.</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>Impossible de remplacer le fichier annexe en une opération atomique.</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>Impossible de nettoyer le journal récupéré.</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>Impossible de créer la session NeverD.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>Impossible de créer le descripteur de comparaison.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>Impossible de créer la session de comparaison.</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>Impossible de créer le fichier annexe temporaire.</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>Impossible de rétablir la déclaration de la fonction. Restaurez une nouvelle réplique.</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>Impossible d’ouvrir le fichier d’état utilisateur.</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>Impossible de publier l’état de la détection.</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>Impossible de lire le fichier annexe des sections d’analyse.</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>Impossible de lire le fichier de comparaison dans les limites fixées.</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>Impossible de lire le fichier annexe des modifications du code.</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>Impossible de lire le fichier de comparaison.</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>Impossible de lire l’identifiant du cache du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>Impossible de lire le fichier annexe des types locaux.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>Impossible de relire les formats du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>Impossible de relire les fonctions du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>Impossible de relire les éléments du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>Impossible de relire les noms du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>Impossible de relire les types du projet.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>Impossible de lire la plage demandée du fichier d’origine.</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>Impossible de lire le fichier des bibliothèques de types.</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>Impossible de lire le fichier d’état utilisateur.</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>Impossible de restaurer les ajouts du propriétaire à l’image d’analyse.</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>Choisissez un fichier ou des octets intégrés, pas les deux.</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>Le code appartient à une fonction. Pour définir ses octets comme données, supprimez d’abord la fonction.</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>La définition de code dépasse 256 instructions.</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>Le fichier annexe des modifications du code dépasse 16 MiB.</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>La modification du code nécessite une représentation du code source.</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>Les entrées de modification du code dépassent la limite.</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>Le fichier de comparaison a été modifié pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>La correspondance de la comparaison a changé. Actualisez la vue et réessayez.</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>Le contenu de la demande de comparaison doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>Le côté de la comparaison doit être principal ou secondaire.</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>La comparaison s’est arrêtée avant le chargement d’une entrée.</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>L’analyse des chaînes calculées a été réinitialisée. Relancez la recherche.</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>Les chaînes calculées nécessitent x64 ou AArch64.</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>L’ID de l’entrée n’est pas enregistré.</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>Les identifiants des entrées doivent être uniques et commencer par leur espace de noms.</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>Seuls les paramètres id et address sont acceptés lors de l’exécution d’une entrée.</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>Le type d’entrée doit être command, panel ou table.</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>L’espace de noms de l’entrée n’est pas enregistré.</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>Le registre est limité à 16 espaces de noms et à 128 entrées.</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>Le titre de l’entrée manque.</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>Les entrées ne peuvent utiliser que les modèles de requêtes en lecture seule figurant sur la liste des modèles autorisés.</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>Impossible de lire les métadonnées de l’image jointe.</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>Impossible de lire les métadonnées de l’entrée.</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>Impossible de recharger le fichier annexe des annotations, renommages, modifications de fonctions, éléments de données ou formats des opérandes.</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>Pour DWARF, sélectionnez {"mode":"none"} ou un fichier.</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>Taille de l’élément de données non valide.</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>La page suivante des symboles de données n’a pas été atteinte.</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>Répertoire introuvable ou illisible.</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>Les fichiers PDB téléchargés nécessitent une vérification stricte.</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>Fonction en double dans la table des modifications du code.</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>Identifiant de nœud en double dans le graphe.</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>Chaque argument variadique effectif nécessite un type de taille bornée.</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>Chaque entrée nécessite une requête en lecture seule.</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>Le fichier annexe des sections d’analyse contient un caractère NUL incorporé.</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>La ligne du correctif est vide.</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>Le JSON encodé dépasse la limite de sortie.</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>Le moteur n’a pas fourni de valeur SHA-256 valide pour la source.</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>Il manque le tableau de nœuds ou d’arêtes dans le graphe du moteur.</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>Le moteur n’a conservé aucune déclaration.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>Le résultat du moteur dépasse la limite de 32 MiB de l’adaptateur.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>Le résultat du moteur dépasse la limite de l’adaptateur.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>Le moteur a renvoyé du JSON mal formé.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>Le moteur a renvoyé des modifications de fonctions mal formées.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>Le moteur a renvoyé des cellules de texte mal formées.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>Le moteur a renvoyé des déclarations de types mal formées.</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>La taille de la trame doit être comprise entre 1 octet et 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>Attribut de fonction non valide.</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>Couleur de fonction non valide.</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>La déclaration de la fonction est vide.</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>La modification de la fonction est vide.</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>État de modification de la fonction non valide.</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>Triez les fonctions par adresse pour pouvoir les parcourir.</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>Indiquez stdin ou stdin_hex, mais pas les deux.</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>Le graphe dépasse la limite d’aperçu de 500 nœuds ou 2000 arêtes. Aucun graphe partiel n’a été publié.</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>Les identifiants de graphe doivent être des chaînes de caractères ou des entiers.</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>La disposition du graphe a changé. Demandez à nouveau cfg_summary.</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>La pagination du graphe nécessite sa disposition d’origine.</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>La zone visible du graphe ne correspond plus à son résumé.</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>L’historique a changé après l’interruption de la transaction. Récupération automatique refusée.</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>Nombre de commandes d’historique non valide.</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>La commande de l’historique est incomplète.</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>Lignes de la commande d’historique non valides.</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>Le document d’historique est incomplet.</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>L’opération sur l’historique a été enregistrée, mais son rechargement est impossible.</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>Le verrou d’écriture est requis pour enregistrer l’historique.</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>Le verrou d’écriture est requis pour réinitialiser l’historique.</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>L’adresse de la ligne d’historique ne correspond pas à sa commande.</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>Valeur de la ligne d’historique non valide.</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>L’historique a été réinitialisé, mais l’état utilisateur n’a pas pu être rechargé.</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>L’entrée a changé pendant le chargement. Réessayez une fois l’écriture terminée.</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>L’entrée a changé pendant la session. Rouvrez-la avant toute modification.</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>L’entrée a été fermée pendant la lecture d’une trame du protocole.</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>L’entrée n’est pas un fichier ordinaire accessible.</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>La récupération de l’interpréteur n’a renvoyé aucun rapport.</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>Résultat d’inspection MAP non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>Résultat d’inspection PDB non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>ID du composant Python non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>Type d’argument variadique effectif non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>Types des arguments variadiques effectifs non valides.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>Types des arguments variadiques effectifs non valides.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>Nombre d’octets de la section d’analyse non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>Page de la vue IR bornée non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>État d’édition de code sous contraintes non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>Déclaration du site d’appel non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>Identifiant du site d’appel non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>Table des modifications du code non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>Ancre du commentaire de code non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>Preuve du bloc de comparaison non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>Réponse de la vue rapide non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>Cache du catalogue de fonctions non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>Type d’objet global non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>Identifiant de graphe non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>Taille d’instruction non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>Chemin de l’artefact local non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>Chemin du modèle local non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>Document du cache des métadonnées non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>Nouveau chemin de sortie GGUF non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>Format numérique non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>Formats numériques non valides.</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>Ancre du format numérique non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>La table des déclarations de sites d’appel est incorrecte ou dépasse la limite.</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>Octets du correctif non valides.</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>Opération de requête ou politique de révision non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>Curseur des instructions récupérées non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>Page d’instructions récupérées non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>Identifiant du type de variable du code source non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>Table des types de variables du code source non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>Largeur du type de variable du code source non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>Paramètre source_options pour cette représentation non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>Table des cadres de pile non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>Colonne de tableau non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>Identifiant de l’association de variables non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>Type d’association de variables non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>Table des associations de variables non valide.</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>Direction de référence croisée non valide.</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>Les options JVM doivent former un objet.</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>Le fichier du graphe de versions doit contenir un tableau « reports ».</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>La taille totale des entrées du graphe de versions dépasse la limite.</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>Opération sur le graphe de versions annulée.</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>Le contenu de la demande de graphe de versions doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>La requête du graphe de versions doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>Le PDB chargé a changé. Rechargez-le.</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>Les signatures chargées ont changé. Rechargez-les.</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>Les noms locaux doivent être des identifiants distincts.</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>Le fichier annexe des types locaux dépasse 4 MiB.</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>Le mode MAP doit être checked ou unchecked.</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>Pour MAP, sélectionnez {"mode":"none"} ou un fichier.</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>Le manifeste a changé pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>Le composant du manifeste doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>Certains champs du manifeste ont un type non valide ou une valeur manquante.</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>Le manifeste doit être un fichier JSON accessible de 64 KiB au maximum.</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>Indiquez le chemin du manifeste.</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>La version du manifeste manque.</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>La taille minimale des fonctions dépasse la taille maximale.</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>La page d’instructions récupérées manque.</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>Les options du modèle doivent former un objet.</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>L’analyse du modèle n’a renvoyé aucun rapport.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>Le fichier binaire ouvert par ND a un identifiant différent.</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>Indiquez dans une liste les noms des types à supprimer.</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>L’espace de noms doit être un identifiant non réservé en minuscules.</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>L’exportation de composants natifs est indisponible.</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>L’exportation native nécessite un composant, une empreinte et un nouveau chemin de fichier.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>Aucune fonction ni aucun nom ne correspond à ce symbole.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>Aucune fonction ni aucun nom ne correspond à ce symbole. Une adresse commence par 0x.</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>Aucune fonction de la liste ne commence à cette adresse.</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>Aucun instantané de graphe correspondant. Demandez d’abord cfg_summary.</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>Aucune session n’a conservé ce graphe.</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>Aucune session n’a conservé cette vue.</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>Aucun graphe de versions n’est chargé.</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>Chaque ligne du désassemblage du nœud doit être une chaîne de caractères.</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>Le désassemblage du nœud doit être un tableau.</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>L’inspecteur d’objets n’a renvoyé aucun rapport.</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>Seul un nom local peut être préparé.</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>Seule une réplique restaurée de l’analyse peut mettre à jour les noms.</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>Seule la version 1 du schéma des entrées est prise en charge.</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>Seuls les tableaux peuvent déclarer des colonnes, dans la limite de 16.</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>Ouvrez d’abord un fichier binaire.</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>Ouvrez d’abord une session de l’outil d’analyse binaire.</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>Indicateur de format d’opérande non valide.</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>Formats d’opérandes non valides.</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>Indice d’opérande non valide.</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>Décalage de structure de l’opérande non valide.</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>Analyse des appels d’origine indisponible.</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>Les plages de noms dans le code source se chevauchent.</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>Le mode PDB doit être verified, analysis ou display.</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>La sélection PDB doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>La clé de l’historique des correctifs ne correspond pas au décalage dans le fichier.</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>Une ligne de l’historique des correctifs manque.</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>L’historique utilisateur enregistré dépasse 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>Les modifications du projet ont changé pendant l’ouverture de l’analyse.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>Les modifications du projet ont changé pendant la mise à jour de l’analyse.</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>La modification du projet nécessite de récupérer la transaction.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>La révision du projet a changé. Actualisez la vue et réessayez.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>La révision du projet a changé. Actualisez avant de réessayer.</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>Récupération Python annulée.</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>La limite de la requête doit être positive.</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>Récupérez la transaction en attente avant de réinitialiser l’historique.</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>Impossible de recharger les fichiers récupérés dans la session.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>La page d’instructions récupérées a changé.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>Page des instructions récupérées indisponible.</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>L’historique de récupération ne correspond pas à son état cible.</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>L’historique de récupération dépasse la limite de commandes ou d’octets.</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>Le journal de récupération ne correspond pas à cette entrée. Aucun fichier annexe n’a été écrasé.</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>Le journal de récupération dépasse 24 MiB.</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>Le journal de récupération est incomplet.</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>L’actualisation d’une fonction nécessite une analyse.</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>La modification de la version publiée doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>Le nouveau nom manque.</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>Le nouveau nom a été enregistré, mais son rechargement a échoué.</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>Le chemin du rapport doit être une chaîne de caractères.</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>Les chemins des rapports doivent être fournis sous forme de tableau.</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>La demande doit être un objet.</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>La demande concerne un autre projet.</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>Réinitialisez l’association avant d’ajouter plus de 64 modifications.</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>La réponse dépasse la limite de transport de 8 MiB.</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>La révision exige qu’aucune annotation ne soit en attente.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de déclarer des types.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de définir des données.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de modifier une fonction.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de renommer.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de réinitialiser l’historique.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>Enregistrez ou rechargez les annotations en attente avant de annuler un changement de nom ou une modification de fonction.</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>Enregistrez les commentaires en attente avant de modifier le code.</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>Le nombre d’octets des sections d’analyse enregistrées diffère.</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>Les sections d’analyse enregistrées ne correspondent pas à l’entrée chargée.</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>La comparaison enregistrée et la demande doivent chacune contenir un objet de paramètres.</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>Restauration de la comparaison enregistrée annulée.</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>La récupération du script n’a renvoyé aucun rapport.</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>Le type de recherche doit être bytes, text ou immediate.</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>Sélectionnez d’abord un fichier DWARF.</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>Sélectionnez d’abord un fichier MAP.</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>Sélectionnez d’abord un fichier PDB.</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>Sélectionnez une variable locale sans ambiguïté dans le code source actuel.</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>L’exécuteur de session s’est arrêté.</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>Les fichiers annexes ou l’historique ont changé en dehors de ce processus. Rechargez-les et vérifiez-les avant toute modification.</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>Les signatures ont changé pendant la restauration de l’analyse.</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>La taille doit être positive et le décalage dans le fichier doit se situer dans les limites de l’entrée.</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>Les options de code source nécessitent une vue du code source.</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>Lancez d’abord une comparaison.</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>L’aperçu des chaînes nécessite une valeur positive pour text_limit.</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>Les références désignent une chaîne absente de la liste.</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>Pour la table des symboles, sélectionnez {"mode":"none"}.</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>Requête de table annulée.</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>Le fichier MAP correspond à une autre compilation. Confirmez son chargement sans vérification.</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>Le fichier PE n’a pas d’identifiant PDB. Confirmez l’utilisation de ce PDB pour l’analyse.</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>L’entrée de l’analyse ne correspond pas au projet ouvert.</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>Le projet de la session de l’outil d’analyse binaire a changé.</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>Ce moteur ne peut pas vérifier les types des variables du code source.</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>Le moteur ne peut pas décoder le texte.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>Ce moteur ne peut pas identifier cette occurrence de l’appel d’origine.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>Ce moteur ne peut pas identifier cette variable sans ambiguïté.</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>Ce moteur ne peut pas examiner les types des objets globaux.</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>Ce moteur ne peut pas charger les sections d’analyse enregistrées.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>Ce moteur ne fournit pas de cibles modifiables dans le code source.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>Ce moteur ne fournit pas les emplacements des appels d’origine.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>Ce moteur ne fournit pas de variables du code source.</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>Ce moteur ne prend pas en charge les sections d’analyse.</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>Ce moteur ne détecte que les chaînes ASCII.</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>Le moteur n’a renvoyé aucun rapport WebAssembly.</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>Le moteur n’a renvoyé aucun rapport.</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>L’API de références croisées actuelle n’expose pas les références propres à l’architecture de cette image.</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>L’index des fonctions contient plus d’un million d’entrées.</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>La transaction interrompue a changé. Rouvrez le projet pour vérifier la récupération.</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>Le moteur chargé ne propose pas cette vue de disposition.</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>L’analyse des appels d’origine a changé. Sélectionnez de nouveau l’appel.</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>L’analyse des appels d’origine dépasse la limite de modification.</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>L’entrée d’origine a changé. Ouvrez-la de nouveau.</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>Les modifications du propriétaire ne sont pas encore inscrites dans les fichiers du projet.</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>Les fichiers du projet ou l’historique ont changé.</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>Le projet n’a pas de dossier.</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>Les fichiers du projet ont changé, mais leur chargement a échoué.</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>La proposition a déjà été utilisée ou sa base a changé.</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>Le contexte de la requête a changé avant la remise du résultat.</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>La requête dépasse la limite autorisée.</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>La file d’attente des requêtes est pleine.</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>La session de requête a changé.</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>La session de requête a pris fin.</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>La limite d’abonnés à la requête est atteinte.</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>Récupérez séparément la réponse à cette demande de lecture.</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>Le changement de nom examiné n’est pas la dernière modification.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>Le fichier DWARF sélectionné a changé. Sélectionnez-le à nouveau.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>Le fichier DWARF sélectionné n’est pas un fichier ordinaire.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>Le fichier MAP sélectionné a changé pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>Le fichier MAP sélectionné a changé. Sélectionnez-le à nouveau.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>Le fichier MAP sélectionné n’est pas un fichier ordinaire.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>Le fichier PDB sélectionné a changé pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>Le fichier PDB sélectionné a changé. Sélectionnez-le à nouveau.</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>Le fichier PDB sélectionné n’est pas un fichier ordinaire.</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>La ligne sélectionnée ne figure plus dans cette vue du code source.</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>Le nombre sélectionné ne figure plus dans cette vue du code source.</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>La variable sélectionnée ne figure plus dans cette vue du code source.</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>L’analyse du code source a changé. Sélectionnez de nouveau la variable.</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>Le fichier des bibliothèques de types dépasse 4 MiB.</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>La demande de type doit indiquer l’adresse de l’objet global.</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>Cette page FAST nécessite le processus d’analyse complet.</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>Ce moteur ne peut pas choisir le chargeur d’un fichier.</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>Ce moteur ne peut pas corriger les cadres de pile.</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>Ce moteur ne peut pas déclarer de types locaux.</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>Ce moteur ne peut pas définir de code natif.</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>Ce moteur ne peut pas désactiver les informations de débogage.</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>Ce moteur ne peut pas modifier les métadonnées de la version.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>Ce moteur ne peut pas rechercher d’informations de débogage DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>Ce moteur ne peut pas rechercher de fichiers MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>Ce moteur ne peut pas rechercher de fichiers PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>Ce moteur ne peut pas rechercher de tables de symboles.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>Ce moteur ne peut pas identifier les fichiers.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>Ce moteur ne peut pas identifier l’historique enregistré.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>Ce moteur ne peut pas examiner le LowIR de l’instruction.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>Ce moteur ne peut pas examiner les cadres de pile.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>Ce moteur ne peut pas charger le fichier DWARF sélectionné.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>Ce moteur ne peut pas charger le fichier MAP sélectionné.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>Ce moteur ne peut pas charger le fichier PDB sélectionné.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>Ce moteur ne peut pas ouvrir un fichier PE sans son PDB.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>Ce moteur ne peut pas ouvrir une image sans ses informations DWARF.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>Ce moteur ne peut pas ouvrir une image sans son fichier MAP.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>Ce moteur ne peut pas ouvrir une image sans sa table des symboles.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>Ce moteur ne peut pas préparer de résumés d’appels.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>Ce moteur ne peut pas préparer de vues du code source.</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>Ce moteur ne peut pas interroger le flux des registres.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>Ce moteur ne peut pas lire le bytecode Python.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>Ce moteur ne peut pas lire les modules WebAssembly.</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>Ce moteur ne peut pas actualiser l’analyse de la fonction.</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>Ce moteur ne peut pas utiliser un PDB non vérifié pour l’analyse.</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>Ce moteur ne peut pas sélectionner de bibliothèques de types.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>Ce moteur ne fournit pas de bibliothèque de prise en charge du C.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>Ce moteur ne fournit pas de référence IR.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>Ce moteur ne fournit pas de référence des instructions.</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>Ce moteur ne répertorie pas les références aux chaînes.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>Ce moteur ne fournit pas de récupération JVM.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>Ce moteur ne fournit pas de récupération Lua.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>Ce moteur ne fournit pas d’inspecteur d’objets.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>Ce moteur ne fournit pas de récupération Python.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>Ce moteur ne fournit pas d’analyse de modèles.</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>Ce moteur ne fournit pas de chemins d’appel.</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>Ce moteur ne peut pas lire les informations de type à l’exécution de C++.</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>Ce moteur ne fournit pas les chaînes calculées.</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>Ce moteur ne fournit pas de rapport sur la prise en charge de x87.</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>Ce moteur n’affiche pas les arguments transmis par les appelants à la fonction.</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>Ce moteur ne prend pas en charge la recherche par curseur.</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>Ce moteur ne prend pas en charge la récupération du code source de l’interpréteur.</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>Ce moteur ne prend pas en charge les analyses de sûreté de la mémoire.</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>Ce moteur ne prend pas en charge les options de code source.</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>Ce moteur ne fournit pas de vue du code source pour la comparaison.</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>Ce moteur ne fournit pas de pseudo-code rapide.</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>Ce moteur ne fournit pas de types locaux.</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>Ce moteur ne fournit pas d’API C de comparaison native.</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>Ce moteur ne fournit pas d’API hors ligne pour le graphe des versions.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>Ce moteur n’enregistre pas les éléments de données.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>Ce moteur n’enregistre pas les attributs des fonctions.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>Ce moteur n’enregistre pas les déclarations de fonctions.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>Ce moteur n’enregistre pas les modifications des fonctions.</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>Ce moteur nécessite son lecteur FAST habituel.</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>Impossible de nommer ce cadre de pile dans les deux vues C.</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>Ce nom apparaît déjà dans la fonction.</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>Le type de ce nombre ne permet pas de l’écrire dans cette base.</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>Cette session est en lecture seule.</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>Ce téléchargement de symboles ne correspond plus au fichier chargé.</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>Cette association de variables n’existe plus.</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>Ce processus de travail nécessite la version majeure 1 du protocole.</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>Ligne tronquée dans le cache des métadonnées.</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>La comparaison nécessite deux entrées.</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>La déclaration de type est incomplète.</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>Suppression de type non valide.</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>Requête d’analyse inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>Vue de la disposition binaire inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>Type de modification du code inconnu.</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>Représentation du code inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>Opération de comparaison inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>Champ de tri inconnu pour les chaînes calculées.</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>Catégorie de fonction inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>Opération inconnue sur le graphe de versions.</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>Base numérique inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>Encodage de chaîne inconnu : %1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>Champ de tri des chaînes inconnu.</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>Encodage de texte inconnu : %1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>Action d’association de variables inconnue.</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>Opération inconnue du processus de travail : %1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>Type de commande d’historique non pris en charge.</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>Schéma d’historique non pris en charge.</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>Représentation non prise en charge dans le modèle de requête.</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>Les modifications ont été enregistrées, mais le nettoyage du journal a échoué. Enregistrez de nouveau pour récupérer l’état.</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>L’historique utilisateur contient une valeur qui n’est pas au format JSON.</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>L’historique utilisateur contient du texte JSON non valide.</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>Les fichiers annexes utilisateur ont changé après l’interruption de la transaction. Récupération automatique refusée.</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>L’état utilisateur a changé pendant la lecture.</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>L’état utilisateur contient des adresses en double.</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>Le fichier d’état utilisateur dépasse la limite de lecture.</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>Le fichier d’état utilisateur n’est pas un JSON valide ou dépasse les limites.</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>L’élément de l’état utilisateur doit être un objet.</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>L’état utilisateur doit être un objet.</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>Les lignes ordonnées de l’état utilisateur présentent une lacune.</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>La table de l’état utilisateur manque.</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>La table d’état utilisateur ne contient aucune ligne.</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>Les associations de variables nécessitent le pseudo-code ou LLVM C.</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>Le graphe de versions a changé. Actualisez la vue et réessayez.</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>Les métadonnées de version doivent prendre la forme d’un tableau.</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>La mise à jour des versions nécessite un tableau de métadonnées distinct.</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>La page ne correspond pas aux données que le correctif indique avoir écrites.</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>Le processus a indiqué une page non conservée par ce client.</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>La file du processus de travail a atteint sa limite de requêtes ou d’octets.</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>La réponse du processus appartient à un autre contexte de requête.</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>La réponse du processus ne contient pas d’état final.</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>L’opération renvoyée par le processus ne correspond pas à la demande.</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>Le processus a renvoyé un instantané de graphe sans rapport avec la requête.</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>action doit valoir "code", "data", "string" ou "undefine".</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>analyzer doit valoir both, audit ou hunt.</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>archive_member doit indiquer le nom, l’id ou la position d’un membre.</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>archive_member nécessite un chargeur d’images natives.</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>L’opération cancel nécessite payload.request_id.</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>commit_staged doit être un booléen.</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>complete_anchor_item doit être un booléen.</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>computed_strings_step n’accepte aucun paramètre.</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>direction doit valoir to ou from.</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>encodings doit être un tableau non vide de noms d’encodages.</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>hybrid_view indique la vue de l’image PE hybride à lire : x64.</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>hybrid_view nécessite un chargeur d’images natives.</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>instruction_help nécessite un mnémonique.</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>instruction_help doit être un objet.</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>ir_help doit être un objet.</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>La limite doit être d’au moins 1.</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>listed_entry_only doit valoir true ou false.</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>load_options doit être un objet.</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>Indiquez "binary" ou "evm" pour loader, ou omettez ce champ.</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>max_callers doit valoir au moins 1.</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>memory_safety_scan accepte le paramètre facultatif analyzer.</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>min_length doit être un entier compris entre 1 et %1.</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>Aucun binaire chargé.</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>Le paramètre path est requis.</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>payload doit être un objet.</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>preferred doit désigner une page de codes héritée.</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>prepare_call_summaries n’accepte pas de paramètres.</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>Saisissez une requête.</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>refresh doit valoir true ou false.</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>refresh nécessite la première page du code source.</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>render_store doit valoir read ou write.</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>Une demande avec ce request_id est déjà en attente.</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>size doit valoir au moins 1.</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>sort doit valoir address, text, function ou type.</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>source_options doit être un objet respectant la limite de taille.</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>stdin et unix_time s’appliquent uniquement aux systèmes invités linux-elf64-v1.</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>support_files accepte des noms de fichiers.</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>support_files accepte des noms de fichiers.</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>types doit être un tableau de noms.</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>write_behind doit être un booléen.</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>x87_capabilities n’accepte aucun paramètre.</translation>
     </message>
 </context>
 <context>
@@ -2851,6 +5856,10 @@ Double-cliquez pour aller à la déclaration.</translation>
     <message>
         <source>Jump</source>
         <translation>Aller</translation>
+    </message>
+    <message>
+        <source>Clear jump history</source>
+        <translation>Effacer l’historique des sauts</translation>
     </message>
     <message>
         <source>No recent jumps</source>
@@ -8599,6 +11608,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Entrée secondaire</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>Aucune entrée pour cette sélection</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>Appel sélectionné</translation>
     </message>
@@ -8748,6 +11761,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Fonction appelante</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>Correction candidate</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>Dossier</translation>
     </message>
@@ -8870,6 +11887,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Couverture native incomplète</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>Non concluant</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>Entrées</translation>
     </message>
@@ -8884,6 +11905,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>Fonction appelée interne ; examinez son corps</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>En cours d&apos;investigation</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8956,6 +11981,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>Appariement</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>Correctif partiel</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>Correctif absent</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>Correctif présent</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>Principal</translation>
     </message>
@@ -9026,8 +12063,16 @@ Explications heuristiques, comportement non validé.
         <translation>Arguments récupérés indisponibles</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>Changement pertinent</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>Point de départ répété</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>Correctif annulé</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9128,6 +12173,10 @@ Explications heuristiques, comportement non validé.
     <message>
         <source>Unpaired</source>
         <translation>Non apparié</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>Changement sans rapport</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9456,8 +12505,16 @@ Couverture : %4% / %5% des instructions admissibles, y compris les appels direct
         <translation>Auteur</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>Correction candidate</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>Auteur (identité déclarée) : %1
+Évaluation : %2
+Paire : %3 ↔ %4
+Liaison de la paire : %5 · évaluation %6
+Référence : %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9468,28 +12525,8 @@ Couverture : %4% / %5% des instructions admissibles, y compris les appels direct
         <translation>Filtre de dossier</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>Dossier : %1
-Auteur (identité déclarée) : %2
-Évaluation : %3
-Paire : %4 ↔ %5
-Liaison de la paire : %6 · évaluation %7
-Référence : %8
-
-%9
-
-Événement : %10
-Remplace : %11</translation>
+        <source>Case: %1</source>
+        <translation>Dossier : %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9500,16 +12537,14 @@ Remplace : %11</translation>
         <translation>Brouillon conservé pour %1 ↔ %2 sur ses entrées d&apos;origine. Choisissez « Nouveau brouillon » pour utiliser la paire sélectionnée.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>Événement : %1
+Remplace : %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>Identifiant exact du dossier (vide : tous les dossiers)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>Non concluant</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>En cours d&apos;investigation</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9532,16 +12567,12 @@ Remplace : %11</translation>
         <translation>Nouveau brouillon pour la paire sélectionnée</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>Correctif partiel</translation>
+        <source>No assessments yet</source>
+        <translation>Aucune évaluation pour le moment</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>Correctif absent</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>Correctif présent</translation>
+        <source>No matching assessments</source>
+        <translation>Aucune évaluation correspondante</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9556,14 +12587,6 @@ Remplace : %11</translation>
         <translation>Actualiser l&apos;historique</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>Changement pertinent</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>Correctif annulé</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>Enregistrer la comparaison…</translation>
     </message>
@@ -9574,10 +12597,6 @@ Remplace : %11</translation>
     <message>
         <source>Selected record</source>
         <translation>Enregistrement sélectionné</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>Changement sans rapport</translation>
     </message>
     <message>
         <source>accepted</source>
@@ -10149,6 +13168,222 @@ SHA-256 secondaire : %3
     <message>
         <source>unsupported</source>
         <translation>non pris en charge</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>Ce sous-ensemble d’instructions portables est admis. Les effets exclus entraînent un refus.</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>L’analyse exige un moteur réglé sur none.</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80 ; remplissage selon l’ABI</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>Le modèle formel complet de x87 n’a pas été validé.</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>Un moteur d’exécution concrète est requis.</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>Inconnu par prudence</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>La cible ne dispose pas d’un environnement d’exécution x87 validé.</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>La génération de code ne valide ni l’état complet ni les exceptions.</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>Seuls les résultats exacts sont admis par défaut. Une approximation de la référence native ne prouve ni l’exactitude ni une équivalence vérifiée.</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>Spécifier TranslationRuntimeProfileV1::PortableX87 en C++ ; ELF Linux AArch64 natif ; état x64 propre avec extension neverd.x87.portable-v1 authentifiée ; version correspondante de l’environnement d’exécution ; liaison objet/registre/identifiant vérifiée ; plage mémoire exacte ; le transfert brut préserve les encodages. Utiliser RejectExecutableWrites ou InvalidateOnExecutableWrite ; RejectExecutableWrites exige qu’aucune zone exécutable ne soit accessible en écriture. Opérandes finis et exceptions masquées uniquement ; ni formes x87 avec indicateurs entiers, ni ABI d’appel flottant, ni opérations sur les données MMX ou l’environnement général. FNOP/EMMS/FEMMS conservent leurs effets sur l’état. Les anciennes interfaces C/Python/CLI d’objets de traduction restent limitées aux scalaires.</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>Spécifier preparePortableX87Function/emitPortableX87 en C++ ; Linux x64/AArch64 petit-boutiste, LLVM/Clang 23 ; ABI entière x64 propre reconstituée, arguments numériques de l’invité, contexte et pointeur sur le résultat source explicites, état de retour uint32 ; version correspondante de neverd_x87_runtime ; état authentifié et plage mémoire exacte. Opérandes finis et exceptions masquées uniquement. Le transfert brut préserve les encodages. Pas de formes x87 avec indicateurs entiers, d’ABI flottante ou d’appel, d’opérations mémoire ordinaires de l’invité, d’opérations sur données MMX ni de transfert général d’environnement. FNOP/EMMS/FEMMS conservent leurs effets sur l’état. En cas d’échec, le préfixe terminé est conservé et le résultat source n’est pas publié.</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>État d’entrée explicite ; encodage, mémoire et contrat de graphe de contrôle et d’appel validés.</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>Spécifier setX87PortableMode(true) ; état x64 propre ; CW/SW et données lues connus ; mémoire ordinaire authentifiée ; aucune exception d’attente en suspens ni faute de pile. Les instructions de données exigent le masquage de toutes les exceptions ; FLDCW n’accepte que les entrées entièrement masquées. Les calculs, comparaisons et stockages d’entiers exigent des opérandes finis canoniques. Les transferts bruts m80/registres préservent les encodages. FNOP conserve les codes de condition indéfinis, EMMS préserve la provenance des données et FEMMS l’invalide. Les valeurs indéfinies de C0/C2/C3/FOP et du FDP des opérations sur registres ne prouvent pas l’identité avec le processeur.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>Interface de génération portable choisie explicitement. La génération standard ne change pas.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>Traduction x87 portable v1 choisie explicitement. Les effets exclus entraînent un refus.</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>Approximation explicite</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>L’environnement d’exécution x87 du code généré n’a pas été validé.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>L’instruction sort du profil portable.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>L’instruction sort du profil de l’environnement d’exécution portable.</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>La pile typée refuse cette instruction.</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>Requête non valide.</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>Dimension de requête non valide.</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>Relier forms.coverage_class à coverage. source_paths consigne les contrats ABI réels. La couverture des chemins d’état explicites est indépendante de l’ABI. Les dimensions et encodages non répertoriés ne sont pas pris en charge.</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>Le contexte natif nécessite un hôte x86-64.</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>Le résultat natif ne prouve ni la portabilité ni la validité formelle.</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>Aucun</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>Un contexte propre nécessite une source x86-64.</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>Le profil portable n’a pas été validé sur les hôtes 32 bits.</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>La génération de code portable exige un état x64 propre.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>La traduction portable requiert Linux sur AArch64.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>La traduction portable requiert un état x64 propre.</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>Pile privée ; exportation et actualisation de l’état externe requises. Une dérogation ne valide pas l’ABI de retour x87.</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>Une opération dépendant du processeur nécessite le moteur de référence natif.</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>La représentation de l’instruction ne valide pas son exécution.</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>Prise en charge exacte</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>test_sources renvoie aux sources des tests de régression, et non à des tests réussis, à des validations de processeur ou à des justificatifs de preuve réutilisables.</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>La traduction nécessite de spécifier explicitement l’environnement d’exécution portable.</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>Pile typée ; prouver séparément les paramètres, les résultats ST0 et les effets sur la pile. L’ABI n’authentifie pas les données.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>L’instruction complète n’a pas été validée pour l’exécution concrète typée.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>L’exécution concrète typée utilise une projection des valeurs.</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>Encodage non pris en charge ou mal formé.</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>Assembleur GNU pour x86 GCC/Clang et x87 sur la cible ; ABI réelles de la source et de la cible et disposition de long double. FBLD exige des chiffres décimaux de 0 à 9. Les contrôles BCD typés nécessitent un CW valide avec toutes les exceptions masquées ; une entrée hors domaine déclenche une interruption avant conversion. Les paires typées FPTAN/FSINCOS/FXTRACT exigent des étiquettes source et destination prouvées, une entrée finie canonique et un CW valide entièrement masqué. FPTAN/FSINCOS requièrent abs(input) &lt; 2^63. Les autres entrées de paires déclenchent une interruption avant exécution. Les fonctions auxiliaires d’échantillonnage d’état HighC nécessitent un TLS initialisé. Les opérations sur les valeurs C typées requièrent un long double à significande de 64 bits. Les préconditions de graphe de contrôle, d’étiquettes, de contrôle et d’appel doivent être remplies.</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>GCC/Clang x86-64 ; FXSAVE/FXRSTOR ; SSE3 pour FISTTP ; CW/SW, étiquettes et données requises connus ; PC/RC valides ; aucune exception non masquée en suspens aux points d’attente ; mémoire ordinaire authentifiée. FBLD exige des chiffres décimaux de 0 à 9 (les chiffres indéfinis ne sont pas admis comme entrées de la référence native). Les opérations dépendant du processeur exigent le choix explicite du mode de référence natif non strict.</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>Vérification du raffinement</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>Exécution concrète</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>Analyse de la RI</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>Élévation des instructions</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>Référence native</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>x86 natif</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>Contexte propre</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>Portable</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>Exécution symbolique</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>Traduction binaire</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>Pile typée</translation>
     </message>
 </context>
 <context>

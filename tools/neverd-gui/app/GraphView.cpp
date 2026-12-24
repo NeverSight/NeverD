@@ -1,6 +1,7 @@
 #include "GraphView.h"
 
 #include "../Config.h"
+#include "DiagnosticText.h"
 #include "HighlightLocks.h"
 #include "Session.h"
 #include "Theme.h"
@@ -169,7 +170,7 @@ void GraphView::request(int nodeOffset, int edgeOffset, const QString &layout,
           waiting_ = false;
           update();
           emit viewChanged();
-          emit statusChanged(error.value("message").toString(code));
+          emit statusChanged(workerFailureText(response, code));
           return;
         }
         accept(response.value("payload").toObject(), serial);

@@ -573,6 +573,7 @@ ListView {
         }
     }
     FontMetrics { id: bodyMetrics; font.pointSize: Theme.bodyPointSize }
+    FontMetrics { id: effortMetrics; font.pointSize: Theme.smallPointSize }
     // Zoom keeps the same reading line without changing the back target.
     Connections {
         target: appearance
@@ -1178,11 +1179,12 @@ ListView {
                     text: {
                         const entry = messageRow.entry
                         if (entry.role !== "assistant" || entry.edited || entry.inherited) return ""
-                        if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort)
+                        const room = messageColumn.width - (footer.sideLive ? actions.implicitWidth + footer.columnSpacing : 0)
+                        if (entry.status !== "running") return stats.effortText(entry.turnUsage?.effort, room, effortMetrics)
                         const run = messageList.liveRun
                         if (!run || run.id !== entry.runId) return ""
                         if (messageList.owner?.contextUsage?.judgingEffort) return qsTr("Choosing reasoning effort…")
-                        return stats.effortText(run.effort)
+                        return stats.effortText(run.effort, room, effortMetrics)
                     }
                 }
                 ExecutionView {

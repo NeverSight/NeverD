@@ -452,11 +452,12 @@ QVariantMap HarnessController::previewNextContext(bool side) {
   }
   // A draft is not a POST. Estimate its incremental public text only,
   // without selecting tools, running Auto or sending a preview request.
+  const auto profile = chatModel(side);
   QVariantMap projection;
   const auto usage = context["usage"].toObject();
   const auto saved = usage["tokens"].toInteger(-1);
-  if (saved >= 0 && saved <= Profile.ContextTokens &&
-      context["profile"] == Profile.identity()) {
+  if (saved >= 0 && saved <= profile.ContextTokens &&
+      context["profile"] == profile.identity()) {
     const auto text = chat ? chat->draft() : draft();
     const auto delta =
         text.isEmpty()
@@ -467,7 +468,7 @@ QVariantMap HarnessController::previewNextContext(bool side) {
                   model_limits::kContextEnvelopeTokens;
     const auto next = saved + usage["projectionSaving"].toInt() + delta;
     projection["tokens"] = next;
-    projection["mayCompact"] = next >= Profile.compactionThreshold();
+    projection["mayCompact"] = next >= profile.compactionThreshold();
   }
   const auto *runtime = chatRuntime(side);
   QStringList pending;
@@ -642,7 +643,7 @@ QVariantMap HarnessController::usageReport(bool side,
     return {};
   const auto id = chat ? chat->id() : activeSession().Id;
   return SessionUsage::report(ProjectStore::sessionDirectory(*project, id),
-                              Profile, tariff);
+                              chatModel(side), tariff);
 }
 
 bool HarnessController::editMessage(const QString &id, const QString &text,

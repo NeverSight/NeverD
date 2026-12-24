@@ -42,7 +42,6 @@
 #include <QStyleOption>
 #include <QStyledItemDelegate>
 #include <QTabBar>
-#include <QTableView>
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolButton>
@@ -546,8 +545,10 @@ DeviceBox pushButtonFace(const QPushButton &button) {
        box->button(QDialogButtonBox::Yes) == &button ||
        box->button(QDialogButtonBox::No) == &button ||
        (flat && button.property("copyCommand").toBool()))) {
+    // Use the default answer's corners and full height. Even a transparent
+    // border insets the painted fill by half its width.
     face.fill = chrome("ChoiceField");
-    face.radius = ::neverd::limits::gui_config::kIconButtonFaceRadius;
+    face.borderWidth = 0;
   } else if (!flat) {
     face.border = chrome("ButtonBorder");
   }
@@ -868,22 +869,21 @@ TableTextWidths::TableTextWidths(std::initializer_list<int> columns) {
     columns_.append(Column{index, 0});
 }
 
-void TableTextWidths::fit(QTableView &table) {
+void TableTextWidths::fit(QHeaderView &header, int viewportWidth) {
   if (columns_.isEmpty())
     return;
-  auto *header = table.horizontalHeader();
-  int space = table.viewport()->width() - header->length();
+  int space = viewportWidth - header.length();
   for (const auto &[index, fitted] : columns_) {
-    const auto width = table.columnWidth(index);
-    if (table.isColumnHidden(index) || (fitted && width != fitted))
+    const auto width = header.sectionSize(index);
+    if (header.isSectionHidden(index) || (fitted && width != fitted))
       return;
     space += width;
   }
   int left = static_cast<int>(columns_.size());
   for (auto &[index, fitted] : columns_) {
-    fitted = std::max({header->sectionSizeHint(index),
-                       header->defaultSectionSize(), space / left});
-    table.setColumnWidth(index, fitted);
+    fitted = std::max({header.sectionSizeHint(index),
+                       header.defaultSectionSize(), space / left});
+    header.resizeSection(index, fitted);
     space -= fitted;
     --left;
   }
@@ -1177,14 +1177,14 @@ void WorkbenchStyle::drawControl(ControlElement element,
     drawPrimitive(PE_FrameFocusRect, &focus, painter, widget);
     return;
   }
-  // A heading fills with the header and ends in a line along its end and its
-  // foot, on device pixels.  The style sheet gives the fill.
-  if (element == CE_HeaderSection && option &&
-      qobject_cast<const QHeaderView *>(widget)) {
+  // The select-all corner paints CE_HeaderSection too, but belongs to a
+  // button, not a QHeaderView. Continue the header across both axes.
+  if (element == CE_HeaderSection && option) {
+    const auto end =
+        option->direction == Qt::RightToLeft ? Qt::LeftEdge : Qt::RightEdge;
     paintDeviceBox(*painter, option->rect,
-                   DeviceBox{option->palette.color(QPalette::Button),
-                             chrome("Border"), 1,
-                             Qt::RightEdge | Qt::BottomEdge});
+                   DeviceBox{chrome("HeaderBackground"), chrome("Border"), 1,
+                             end | Qt::BottomEdge});
     return;
   }
   // A sorted heading's title shares its section with the chevron of the sort.

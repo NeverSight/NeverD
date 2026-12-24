@@ -3,6 +3,7 @@
 #include "../ResourceLimits.h"
 #include "Address.h"
 #include "BidiText.h"
+#include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "Icons.h"
 #include "ItemViewActivation.h"
@@ -505,7 +506,7 @@ void TypePickerDialog::search() {
       },
       [this, serial, first](const QString &, const QString &message) {
         if (serial == serial_)
-          failed(message, first);
+          failed(workerDiagnostic("local_types_fit", message), first);
       });
 }
 

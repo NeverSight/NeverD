@@ -76,7 +76,7 @@ Popup {
             elide: Text.ElideRight
             color: Theme.menuText
         }
-        Rectangle { visible: peek.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { visible: peek.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         RowLayout {
             id: header
             spacing: Theme.spaceSmall
@@ -100,7 +100,7 @@ Popup {
                 onClicked: picker.close()
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         PickerList {
             id: rows
             objectName: "replyChoices"

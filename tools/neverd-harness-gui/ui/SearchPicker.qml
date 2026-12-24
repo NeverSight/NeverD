@@ -19,6 +19,7 @@ Popup {
     property Component filters
     property alias results: list
     property int maximumRows: 7
+    property bool placeAbove: false
     readonly property bool showingPreview: preview.visible && !preview.truncated
     property alias filterName: filter.objectName
     property alias listName: list.objectName
@@ -47,7 +48,7 @@ Popup {
     }
 
     width: parent.width
-    y: parent.height + Theme.spaceTiny
+    y: placeAbove ? -height - Theme.spaceTiny : parent.height + Theme.spaceTiny
     padding: Theme.spaceSmall
     margins: Theme.spaceSmall
     focus: true
@@ -99,7 +100,7 @@ Popup {
             visible: !!sourceComponent
             sourceComponent: picker.filters
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         PickerList {
             id: list
             selectionFill: Theme.menuSelection
@@ -201,7 +202,7 @@ Popup {
         }
         // Reveal a clipped keyboard target without a floating tooltip
         // over its neighbours. Grow down only if the list can stay put.
-        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         Label {
             id: preview
             objectName: "pickerPreview"
@@ -209,8 +210,10 @@ Popup {
             Layout.minimumWidth: 0
             Layout.leftMargin: Theme.spaceSmall
             Layout.rightMargin: Theme.spaceSmall
-            readonly property real anchorTop: picker.parent?.mapToItem(null, 0, picker.y).y ?? 0
-            readonly property real space: (Overlay.overlay?.height ?? 0) - anchorTop - picker.margins
+            readonly property real room: picker.placeAbove
+                    ? (picker.parent?.mapToItem(null, 0, 0).y ?? 0) - Theme.spaceTiny
+                    : (Overlay.overlay?.height ?? 0) - (picker.parent?.mapToItem(null, 0, picker.y).y ?? 0)
+            readonly property real space: room - (picker.placeAbove ? picker.topMargin : picker.bottomMargin)
                     - picker.padding * 2 - list.y - list.height - 2 * Theme.spaceTiny - 1
             visible: !!text && implicitHeight <= space && !list.scrolling && !!list.currentItem
                      && list.currentItem.y >= list.contentY

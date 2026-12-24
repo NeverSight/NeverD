@@ -795,6 +795,7 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   pick->setIconSize(QSize(glyphSide, glyphSide));
   pick->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   pick->setAutoRaise(true);
+  pick->setContextMenuPolicy(Qt::PreventContextMenu);
   pick->setFocusPolicy(Qt::StrongFocus);
   // Keep the list still when the selection crosses a missing file.
   auto policy = pick->sizePolicy();
@@ -853,7 +854,18 @@ QuickStartDialog::QuickStartDialog(FilePicker pickFile, QWidget *parent)
   connect(recent_, &QListWidget::currentItemChanged, this, refresh);
   connect(recent_->model(), &QAbstractItemModel::rowsRemoved, this, refresh);
   connect(recent_, &QWidget::customContextMenuRequested, this,
-          &QuickStartDialog::showRecentMenu);
+          [this](const QPoint &point) {
+            showRecentMenu(recent_->viewport()->mapToGlobal(point),
+                           recent_->itemAt(point));
+          });
+  // The heading, margins and Previous refer to the list, not a particular file.
+  for (QWidget *area : {files, static_cast<QWidget *>(previous_)}) {
+    area->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(area, &QWidget::customContextMenuRequested, this,
+            [this, area](const QPoint &point) {
+              showRecentMenu(area->mapToGlobal(point), nullptr);
+            });
+  }
   // IDA's keys for its buttons, also without Alt: each button's access key
   // in the current language, as its key cap shows.
   for (const auto &[key, button] :
@@ -982,7 +994,9 @@ void QuickStartDialog::clearHistory() {
   // ignores the title of a native alert.
   box->QWidget::setWindowTitle(title);
   box->setWindowIcon(rowIcon(QStringLiteral("output_clear")));
-  auto *clear = box->addButton(title, QMessageBox::AcceptRole);
+  // Keep the standard secondary answer's face, but name the action.
+  auto *clear = box->addButton(QMessageBox::Yes);
+  clear->setText(title);
   box->setDefaultButton(QMessageBox::Cancel);
   box->setEscapeButton(QMessageBox::Cancel);
   connect(box, &QMessageBox::buttonClicked, this,
@@ -1000,31 +1014,34 @@ void QuickStartDialog::clearHistory() {
   box->show();
 }
 
-void QuickStartDialog::showRecentMenu(const QPoint &position) {
-  QListWidgetItem *item = recent_->itemAt(position);
-  if (!item)
+void QuickStartDialog::showRecentMenu(const QPoint &globalPosition,
+                                      QListWidgetItem *item) {
+  if (!recent_->count())
     return;
-  recent_->setCurrentItem(item);
   QMenu menu(this);
-  if (item->data(MissingRole).toBool())
-    menu.addAction(rowIcon(QStringLiteral("open")), tr("Choose file…"), this,
-                   &QuickStartDialog::chooseNew);
-  else
-    menu.addAction(rowIcon(QStringLiteral("open")), tr("&Load"), this,
-                   &QuickStartDialog::loadSelected);
-  menu.addAction(icon(QStringLiteral("copy")), tr("&Copy path"), this, [item] {
-    QApplication::clipboard()->setText(
-        QDir::toNativeSeparators(item->data(PathRole).toString()));
-  });
-  menu.addSeparator();
-  auto *remove = menu.addAction(icon(QStringLiteral("list_remove")),
-                                tr("&Remove from list"), this,
-                                &QuickStartDialog::removeSelected);
-  remove->setShortcut(QKeySequence::Delete);
-  remove->setShortcutVisibleInContextMenu(true);
+  if (item) {
+    recent_->setCurrentItem(item);
+    if (item->data(MissingRole).toBool())
+      menu.addAction(rowIcon(QStringLiteral("open")), tr("Choose file…"), this,
+                     &QuickStartDialog::chooseNew);
+    else
+      menu.addAction(rowIcon(QStringLiteral("open")), tr("&Load"), this,
+                     &QuickStartDialog::loadSelected);
+    menu.addAction(
+        icon(QStringLiteral("copy")), tr("&Copy path"), this, [item] {
+          QApplication::clipboard()->setText(
+              QDir::toNativeSeparators(item->data(PathRole).toString()));
+        });
+    menu.addSeparator();
+    auto *remove = menu.addAction(icon(QStringLiteral("list_remove")),
+                                  tr("&Remove from list"), this,
+                                  &QuickStartDialog::removeSelected);
+    remove->setShortcut(QKeySequence::Delete);
+    remove->setShortcutVisibleInContextMenu(true);
+  }
   menu.addAction(rowIcon(QStringLiteral("output_clear")), tr("Clear history"),
                  this, &QuickStartDialog::clearHistory);
-  menu.exec(recent_->viewport()->mapToGlobal(position));
+  menu.exec(globalPosition);
 }
 
 void QuickStartDialog::fillRecent() {

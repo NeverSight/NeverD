@@ -24,6 +24,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QInputMethodEvent>
@@ -80,6 +81,33 @@ class HarnessAppearanceTests : public QObject {
     QSignalSpy frame(&window, &QQuickWindow::frameSwapped);
     window.update();
     return frame.wait();
+  }
+
+  // Opt-in screenshots of the real sheet, not a duplicate test layout.
+  static void captureSheet(QQuickWindow &window, QQmlEngine &engine,
+                           HarnessAppearance &appearance, const QString &name) {
+    const auto path = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (path.isEmpty())
+      return;
+    const auto prefs = appearance.preferences();
+    const auto size = window.size();
+    for (const auto *theme : {"dark", "light", "hc-dark", "hc-light"}) {
+      auto values = prefs;
+      values["theme"] = theme;
+      values["language"] = "zh-CN";
+      values["interfacePx"] = 14;
+      QCOMPARE(appearance.save(values), QString{});
+      engine.retranslate();
+      window.resize(1080, 736);
+      QVERIFY(waitForFrame(window));
+      QVERIFY(waitForFrame(window));
+      QVERIFY(
+          window.grabWindow().save(path + "/" + name + "-" + theme + ".png"));
+    }
+    window.resize(size);
+    QCOMPARE(appearance.save(prefs), QString{});
+    engine.retranslate();
+    QVERIFY(waitForFrame(window));
   }
 
   // A temporary home directory does not isolate the native clipboard.
@@ -1477,6 +1505,138 @@ ContextMeter {
     QVERIFY(!meter->property("reached").toBool());
   }
 
+  void costReportKeepsItsFieldsAndActionsWithinReach() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    engine.rootContext()->setContextProperty("windowFrame",
+                                             QVariantMap{{"shadowMargin", 0}});
+    QQmlComponent component(&engine);
+    component.setData(R"(
+import QtQuick
+Item {
+    id: host
+    property bool unavailable: false
+    property int calls: 0
+    CostReport {
+        backend: QtObject {
+            function usageReport(side, tariff) {
+                ++host.calls
+                if (host.unavailable) return {unavailable:true}
+                if (tariff.hit && !tariff.output) return {invalidTariff:true}
+                const receipt = {hit:0, miss:100, output:20, unknown:tariff.hit ? 0 : 1, requests:1}
+                if (tariff.hit) receipt.lowerUSD = 0
+                return {active:{provider:"Studio",model:"<b>test</b>",route:"r"},
+                        session:receipt,turns:Array.from({length:24}, (_, i) =>
+                            Object.assign({},receipt,{
+                                utc:"2026-12-" + String(i+1).padStart(2,"0") + "T08:23:16.003Z",
+                                hit:2330*(i+2), miss:1067*(i+1), output:163*(i+1)
+                            }))}
+            }
+        }
+        onSetThreshold: amount => threshold = amount
+    }
+}
+)",
+                      QUrl::fromLocalFile(QFINDTESTDATA("../ui/CostReport.qml"))
+                          .resolved(QUrl("ReceiptsTest.qml")));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QQuickWindow window;
+    window.resize(720, 690);
+    qobject_cast<QQuickItem *>(root.get())->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto *sheet = root->findChild<QObject *>("costReport");
+    QVERIFY(sheet && QMetaObject::invokeMethod(sheet, "inspect"));
+    const auto find = [&](const QString &name) {
+      return visibleItem(window.contentItem(), name);
+    };
+    const auto rect = [](QQuickItem *item) {
+      return item ? item->mapRectToScene(
+                        QRectF(0, 0, item->width(), item->height()))
+                  : QRectF();
+    };
+    QTRY_VERIFY(find("priceReceipts"));
+    QTRY_VERIFY(find("rateHit") && find("rateHit")->width() > 0 &&
+                rect(find("rateHit")).top() > 0);
+    auto *hit = find("rateHit");
+    auto *miss = find("rateMiss");
+    auto *output = find("rateOutput");
+    auto *alarm = find("tokenThreshold");
+    auto *refresh = find("priceReceipts");
+    auto *copy = find("copyUsageReport");
+    QVERIFY(hit && miss && output && alarm && copy);
+    hit->setProperty("text", "0");
+    miss->setProperty("text", "0");
+    alarm->setProperty("text", "900");
+    QVERIFY(QMetaObject::invokeMethod(refresh, "click"));
+    QCOMPARE(sheet->property("threshold").toInt(), 0);
+    QVERIFY(find("costError"));
+    output->setProperty("text", "0");
+    QVERIFY(QMetaObject::invokeMethod(refresh, "click"));
+    QCOMPARE(sheet->property("threshold").toInt(), 900);
+    QVERIFY(!find("costError"));
+    auto *price = find("sessionPrice");
+    QVERIFY(price);
+    // Blank rates were unknown. An explicit zero must remain a price.
+    QVERIFY(price->property("text").toString().contains(
+        QLocale().toString(0.0, 'f', 8)));
+    auto *label = find("rateHitLabel");
+    QVERIFY(label && label->property("text").toString() == "Hit");
+    QTRY_VERIFY(rect(label).bottom() <= rect(hit).top());
+    QTRY_COMPARE(rect(hit).top(), rect(output).top());
+    window.resize(390, 390);
+    auto *list = find("costTurns");
+    QVERIFY(list);
+    QTRY_VERIFY(rect(output).top() > rect(hit).bottom());
+    QTRY_VERIFY(qAbs(hit->width() - output->width()) <= 1);
+    alarm->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(rect(list).contains(rect(alarm)));
+    QVERIFY(rect(copy).top() >= rect(list).bottom());
+    QVERIFY(!rect(copy).intersects(rect(refresh)));
+    QTRY_COMPARE(rect(copy).top(), rect(refresh).top());
+    refresh->forceActiveFocus(Qt::TabFocusReason);
+    const auto top = list->property("contentY").toReal();
+    QTest::keyClick(&window, Qt::Key_PageDown);
+    QTRY_VERIFY(list->property("contentY").toReal() > top);
+    QVERIFY(refresh->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Home);
+    QTRY_VERIFY(list->property("atYBeginning").toBool());
+    QTest::keyClick(&window, Qt::Key_End);
+    QTRY_VERIFY(list->property("atYEnd").toBool());
+    QTRY_VERIFY(find("costTurn24"));
+    // End must reach the bottom even when the last, previously
+    // unmeasured receipt needs another line in a narrow viewport.
+    QTRY_VERIFY(rect(list).contains(rect(find("costTurn24"))));
+    QTest::keyClick(&window, Qt::Key_Home);
+    QTRY_VERIFY(rect(list).contains(rect(label)));
+    QVERIFY(refresh->hasActiveFocus());
+    if (hasIsolatedClipboard()) {
+      const auto before = rect(copy);
+      QVERIFY(QMetaObject::invokeMethod(copy, "click"));
+      QCOMPARE(copy->property("glyph").toString(), "check");
+      QCOMPARE(rect(copy), before);
+      QVERIFY(
+          QGuiApplication::clipboard()->text().contains("2026-12-24T08:23:16"));
+    }
+    QCOMPARE(root->property("calls").toInt(), 3);
+    hit->forceActiveFocus(Qt::BacktabFocusReason);
+    QTRY_VERIFY(rect(list).contains(rect(hit)));
+    QTRY_VERIFY(rect(list).contains(rect(label)));
+    QVERIFY(QMetaObject::invokeMethod(sheet, "close"));
+    QTRY_VERIFY(!sheet->property("visible").toBool());
+    root->setProperty("unavailable", true);
+    QVERIFY(QMetaObject::invokeMethod(sheet, "inspect"));
+    QTRY_VERIFY(find("closeCostReport"));
+    QVERIFY(!find("priceReceipts") && !find("copyUsageReport") &&
+            !find("costError"));
+    QVERIFY(QMetaObject::invokeMethod(find("closeCostReport"), "click"));
+    QTRY_VERIFY(!sheet->property("visible").toBool());
+  }
+
   void usageCardStaysBesideTheMeter() {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -2151,6 +2311,9 @@ ChatComposer {
     checkMainWindow(WindowCheck::AdvisorAndRewind);
   }
   void nameChatsAndResumeByTitle() { checkMainWindow(WindowCheck::Names); }
+  void editPromptsWithoutSwitchingChats() {
+    checkMainWindow(WindowCheck::PromptTargets);
+  }
   void switchChatsAcrossProjects() {
     checkMainWindow(WindowCheck::SwitchChats);
   }
@@ -3550,6 +3713,7 @@ ChatComposer {
   void navigateSourceFile() { checkMainWindow(WindowCheck::Source); }
   void openAndFindInProjectFile() { checkMainWindow(WindowCheck::Files); }
   void addContextWithNoObjects() { checkMainWindow(WindowCheck::Context); }
+  void memoryEditorStartsInTheNote() { checkMainWindow(WindowCheck::Memory); }
   void composerMouseSelection() { checkMainWindow(WindowCheck::Selection); }
   void steerFromBothComposers() { checkMainWindow(WindowCheck::Steering); }
   void commandKeyRepeat() { checkMainWindow(WindowCheck::Repeat); }
@@ -3575,6 +3739,7 @@ private:
     Caption,
     CycleChats,
     SwitchChats,
+    PromptTargets,
     Names,
     AdvisorAndRewind,
     Commands,
@@ -3583,6 +3748,7 @@ private:
     Find,
     Zoom,
     SideChat,
+    Memory,
     Context,
     Files,
     Paths,
@@ -4873,6 +5039,17 @@ private:
     QCOMPARE(git({"show", ":src/a/app.py"}), "index A\n");
   }
 
+  static void checkRailDivider(QQmlEngine &engine, QQuickItem *grip) {
+    auto *divider = grip->parentItem();
+    QVERIFY(divider);
+    QCOMPARE(divider->width(), 1.0);
+    QVERIFY(grip->width() > divider->width());
+    auto *theme =
+        engine.singletonInstance<QObject *>("NeverD.Harness", "Theme");
+    QVERIFY(theme);
+    QCOMPARE(divider->property("color"), theme->property("navigationLine"));
+  }
+
   void checkMainWindow(WindowCheck check) {
     QTemporaryDir directory;
     HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
@@ -5007,6 +5184,61 @@ private:
       QTRY_VERIFY(!workspace.running() && !workspace.sideChat()->running());
       return;
     }
+    if (check == WindowCheck::Memory) {
+      const auto find = [&](const char *id) {
+        return visibleItem(window->contentItem(), id);
+      };
+      const auto click = [window](QQuickItem *item) {
+        // A new rail / repeater item becomes visible before its first
+        // layout pass. Hit the face where the user actually sees it.
+        QVERIFY(waitForFrame(*window));
+        const auto center =
+            item->mapToScene(item->boundingRect().center()).toPoint();
+        QVERIFY(window->contentItem()->contains(center));
+        QTest::mouseClick(window, Qt::LeftButton, {}, center);
+      };
+      auto *composer = find("requestComposer");
+      QVERIFY(composer);
+      composer->setProperty("text", "Keep this draft");
+      QVERIFY(QMetaObject::invokeMethod(
+          window, "openSide", Q_ARG(QVariant, QStringLiteral("memory")),
+          Q_ARG(QVariant, QString{})));
+      QTRY_VERIFY(find("memoryAddProject"));
+      click(find("memoryAddProject"));
+      QTRY_VERIFY(find("memoryEditor"));
+      auto *editor = find("memoryEditor");
+      QTRY_VERIFY(editor->hasActiveFocus());
+      const auto note = QStringLiteral("Keep <b>literal</b> & %1.\nNext line.");
+      QVERIFY(find("memorySave") && !find("memorySave")->isEnabled());
+      QTest::keyClick(window, Qt::Key_X);
+      QCOMPARE(editor->property("text").toString(), "x");
+      QVERIFY(find("memorySave")->isEnabled());
+      QInputMethodEvent preedit("mo", {});
+      QCoreApplication::sendEvent(editor, &preedit);
+      QVERIFY(!find("memorySave")->isEnabled());
+      QInputMethodEvent finished;
+      QCoreApplication::sendEvent(editor, &finished);
+      editor->setProperty("text", note);
+      QVERIFY(find("memorySave")->isEnabled());
+      click(find("memorySave"));
+      QTRY_VERIFY(!find("memoryEditor") && find("memoryEdit"));
+      QVERIFY(!find("memorySource"));
+      // A note without a title already has a manual-entry caption.
+      QVERIFY(!find("memoryTitle"));
+      click(find("memoryEdit"));
+      QTRY_VERIFY(find("memoryEditor") &&
+                  find("memoryEditor")->hasActiveFocus());
+      QCOMPARE(editor->property("text").toString(), note);
+      QTest::keyClick(window, Qt::Key_X);
+      QVERIFY(editor->property("text").toString() != note);
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("memoryEditor"));
+      QCOMPARE(workspace.projectMemory().size(), 1);
+      QCOMPARE(workspace.projectMemory().first().toMap()["text"].toString(),
+               note);
+      QCOMPARE(composer->property("text").toString(), "Keep this draft");
+      return;
+    }
     if (check == WindowCheck::Shortcuts) {
       const auto find = [&](const char *id) {
         return visibleItem(window->contentItem(), id);
@@ -5037,6 +5269,46 @@ private:
         search->setProperty("text", "commands");
         QTRY_COMPARE(list->property("count").toInt(), 1);
         QTRY_VERIFY(find("shortcut:Ctrl+Shift+P"));
+        // A literal slash is part of the binding, not an alternative.
+        search->setProperty("text", "Ctrl+/");
+        QTRY_VERIFY(find("shortcut:Ctrl+/"));
+        QVERIFY(!visibleItem(find("shortcut:Ctrl+/"), "shortcutAlternate"));
+        search->setProperty("text", "Ctrl+L");
+        QTRY_VERIFY(find("shortcut:Ctrl+L"));
+        auto *row = find("shortcut:Ctrl+L");
+        auto *primary = visibleItem(row, "shortcutPrimary");
+        auto *other = visibleItem(row, "shortcutAlternate");
+        auto *track = visibleItem(row, "shortcutTrack");
+        QVERIFY(primary && other && track);
+        QCOMPARE(primary->property("text").toString(),
+                 workspace.shortcutText("Ctrl+L"));
+#ifdef Q_OS_MACOS
+        const auto alternate = workspace.shortcutText("Meta+G");
+#else
+        const auto alternate = workspace.shortcutText("Ctrl+G");
+#endif
+        QCOMPARE(other->property("text").toString(), alternate);
+        // A Label's boundingRect describes the glyphs, not the padded keycap.
+        const auto frame = [](QQuickItem *item) {
+          return item->mapRectToScene(QRectF(QPointF(), item->size()));
+        };
+        QTest::mouseMove(window, frame(search).center().toPoint());
+        QTRY_COMPARE(track->opacity(), 0.0);
+        QTRY_VERIFY(frame(row).contains(frame(primary)) &&
+                    frame(row).contains(frame(other)));
+        const auto firstCap = frame(primary);
+        const auto secondCap = frame(other);
+        QVERIFY(!firstCap.intersects(secondCap));
+        QCOMPARE(firstCap.height(), secondCap.height());
+        QTest::mouseMove(window, secondCap.center().toPoint());
+        QTRY_COMPARE(track->opacity(), 1.0);
+        QCOMPARE(frame(primary), firstCap);
+        QCOMPARE(frame(other), secondCap);
+        QVERIFY(search->hasActiveFocus());
+        QTest::mouseMove(window, frame(search).center().toPoint());
+        QTRY_COMPARE(track->opacity(), 0.0);
+        search->setProperty("text", alternate);
+        QTRY_VERIFY(find("shortcut:Ctrl+L"));
         search->setProperty("text", workspace.shortcutText("Ctrl+Shift+P"));
         QTRY_COMPARE(list->property("count").toInt(), 1);
         search->setProperty("text", "ctrl + shift + p");
@@ -5430,6 +5702,7 @@ private:
         QVERIFY(find("gitSplitButton"));
         click("gitSplitButton");
         QTRY_VERIFY(find("gitBeforeText") && find("gitAfterText"));
+        captureSheet(*window, engine, appearance, "git-columns");
         auto *before = find("gitBeforeText");
         auto *after = find("gitAfterText");
         QVERIFY(before->property("readOnly").toBool());
@@ -5591,6 +5864,7 @@ private:
         ready("gitHistory");
         click("gitHistory");
         ready("gitHistoryFile:notes.py");
+        captureSheet(*window, engine, appearance, "git-history");
         QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
         QTRY_VERIFY(find("gitHistoryQuery") &&
                     find("gitHistoryQuery")->hasActiveFocus());
@@ -6026,6 +6300,8 @@ private:
       auto *grip = find("editorSidebarResize");
       auto *tree = find("editorTree");
       QVERIFY(grip && tree);
+      checkRailDivider(engine, grip);
+      captureSheet(*window, engine, appearance, "editor-sidebar");
       // A keyboard user can recover an elided name without opening a file.
       const auto longId = ("fileRow:" + longName).toUtf8();
       QTRY_VERIFY(find(longId.constData()));
@@ -6169,6 +6445,7 @@ private:
       QSignalSpy accepted(picker, SIGNAL(accepted()));
       QVERIFY(QMetaObject::invokeMethod(picker, "open"));
       QTRY_VERIFY(find("pickerEntry:gamma.txt"));
+      captureSheet(*window, engine, appearance, "path-picker");
       const auto checkHeading = [&](const QString &glyph) {
         auto *drag = find("pickerTitleDrag");
         QVERIFY(drag);
@@ -6472,10 +6749,12 @@ private:
       QCOMPARE(side->property("cursorPosition").toInt(), 3);
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(!side->isVisible());
-      window->resize(960, 720); // Reopen in a floating pane.
+      window->resize(900, 720); // Reopen in a floating pane.
       main->forceActiveFocus();
       open();
       QTRY_VERIFY(side->isVisible() && side->hasActiveFocus());
+      auto *rail = visibleItem(window->contentItem(), "detailsPanel");
+      QVERIFY(rail && rail->property("floating").toBool());
       open();
       QCOMPARE(workspace.sideChat()->id(), id);
       QCOMPARE(workspace.sideChats().size(), 1);
@@ -6541,8 +6820,8 @@ private:
         editor->setProperty("text", command);
         QTest::keyClick(window, Qt::Key_Return);
       };
-      // The inline effort menu writes the saved profile, not the dialog
-      // draft. Switching it must not reset other options or submit a chat.
+      // Inline choices belong to this chat. They must not reset other
+      // options, alter the global profile or submit the draft.
       auto *quick = find("quickEffort");
       QVERIFY(quick);
       QCOMPARE(quick->property("selection").toString(), "high");
@@ -6597,20 +6876,24 @@ private:
       QTest::keyClick(window, Qt::Key_Tab);
       QCOMPARE(editor->property("text").toString(), "/effort xhigh");
       QTest::keyClick(window, Qt::Key_Return);
-      expected["reasoningEffort"] = "xhigh";
-      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(workspace.sessionModel()["effort"].toString(),
+                   QStringLiteral("xhigh"));
+      QCOMPARE(workspace.modelSettings(), expected);
       QTRY_COMPARE(quick->property("selection").toString(), "xhigh");
       QCOMPARE(editor->property("text").toString(), "");
       // Visible level names work too, including the two-word label.
       open("/effort default");
-      expected["reasoningEffort"] = "";
-      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(workspace.sessionModel()["effort"].toString(),
+                   QStringLiteral(""));
+      QCOMPARE(workspace.modelSettings(), expected);
       open("/effort Extra high");
-      expected["reasoningEffort"] = "xhigh";
-      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(workspace.sessionModel()["effort"].toString(),
+                   QStringLiteral("xhigh"));
+      QCOMPARE(workspace.modelSettings(), expected);
       open("/effort auto");
-      expected["reasoningEffort"] = "";
-      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(workspace.sessionModel()["effort"].toString(),
+                   QStringLiteral(""));
+      QCOMPARE(workspace.modelSettings(), expected);
       QTRY_COMPARE(quick->property("currentText").toString(), "Auto");
       QVERIFY(quick->property("defaultHint").toString().contains("model"));
       QTest::keyClick(window, Qt::Key_M, control | Qt::ShiftModifier);
@@ -6618,8 +6901,9 @@ private:
       QTest::keyClick(window, Qt::Key_Down);
       QTest::keyClick(window, Qt::Key_Return);
       QTRY_VERIFY(!popup->property("visible").toBool());
-      expected["reasoningEffort"] = "low";
-      QTRY_COMPARE(workspace.modelSettings(), expected);
+      QTRY_COMPARE(workspace.sessionModel()["effort"].toString(),
+                   QStringLiteral("low"));
+      QCOMPARE(workspace.modelSettings(), expected);
       QTRY_COMPARE(quick->property("selection").toString(), "low");
       QTRY_VERIFY(editor->hasActiveFocus());
       open("/model");
@@ -6629,7 +6913,7 @@ private:
       auto *effort = find("modelReasoningEffort");
       auto *bar = find("formScrollBar");
       QVERIFY(form && advanced && effort && bar);
-      QTRY_COMPARE(effort->property("selection").toString(), "low");
+      QTRY_COMPARE(effort->property("selection").toString(), "high");
       const auto rect = [form](QQuickItem *item) {
         return item->mapRectToItem(form, item->boundingRect());
       };
@@ -6731,19 +7015,40 @@ private:
 
       const auto profile = workspace.modelSettings();
       open("/effort");
-      QTRY_VERIFY(effort->hasActiveFocus());
-      QTRY_COMPARE(topLeft(), home);
-      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
-      QTest::keyClick(window, Qt::Key_Down);
+      QTRY_VERIFY(find("sessionEffort") &&
+                  find("sessionEffort")->hasActiveFocus());
       QTest::keyClick(window, Qt::Key_Escape);
-      QTRY_VERIFY(!find("saveModelSettings"));
+      QTRY_VERIFY(!find("saveSessionModel"));
       QCOMPARE(workspace.modelSettings(), profile);
       QCOMPARE(quick->property("selection").toString(), "low");
-      open("/effort");
-      QTRY_VERIFY(effort->hasActiveFocus());
-      QTRY_VERIFY(form->boundingRect().contains(rect(effort)));
-      QTest::keyClick(window, Qt::Key_Escape);
-      QTRY_VERIFY(!find("saveModelSettings"));
+      auto *change = find("composerModel");
+      QVERIFY(change && QMetaObject::invokeMethod(change, "click"));
+      QTRY_VERIFY(find("sessionModelName") && find("saveSessionModel"));
+      auto *local = find("sessionModelName");
+      local->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+      QTest::keyClick(window, Qt::Key_B);
+      QTRY_VERIFY(!find("sessionFollowModel")->property("checked").toBool());
+      local->setProperty("text", "notes-compact");
+      QVERIFY(QMetaObject::invokeMethod(find("saveSessionModel"), "click"));
+      QTRY_COMPARE(workspace.sessionModel()["model"].toString(),
+                   QStringLiteral("notes-compact"));
+      QCOMPARE(workspace.sideSessionModel()["model"].toString(),
+               QStringLiteral("scroll-test"));
+      QCOMPARE(workspace.modelSettings(), profile);
+      QTRY_COMPARE(change->property("currentModel").toString(),
+                   QStringLiteral("notes-compact"));
+      QVERIFY(QMetaObject::invokeMethod(change, "click"));
+      QTRY_VERIFY(find("sessionFollowModel") && find("sessionFollowEffort"));
+      captureSheet(*window, engine, appearance, "session-model");
+      QTRY_COMPARE(find("sessionEffort")->property("currentText").toString(),
+                   QStringLiteral("Low"));
+      QVERIFY(QMetaObject::invokeMethod(find("sessionFollowModel"), "click"));
+      QVERIFY(QMetaObject::invokeMethod(find("sessionFollowEffort"), "click"));
+      QVERIFY(QMetaObject::invokeMethod(find("saveSessionModel"), "click"));
+      QTRY_VERIFY(workspace.sessionModel()["overrides"].toMap().isEmpty());
+      QTRY_COMPARE(quick->property("selection").toString(), "high");
+      QCOMPARE(workspace.modelSettings(), profile);
       open("/model");
       QTRY_VERIFY(effort->isVisible());
       auto *protocol = find("modelProtocol");
@@ -6753,6 +7058,31 @@ private:
       QTRY_VERIFY(!find("saveModelSettings"));
       // A hidden software layer must not retain a detached popup's window.
       QTRY_VERIFY(!form->window());
+      // The side composer edits the child chat, never its parent.
+      window->resize(1536, 810);
+      QTRY_VERIFY(find("sideComposerModel") && find("sideQuickEffort"));
+      auto *sideQuick = find("sideQuickEffort");
+      QVERIFY(
+          QMetaObject::invokeMethod(sideQuick, "pick", Q_ARG(QVariant, "low")));
+      QTRY_COMPARE(workspace.sideSessionModel()["effort"].toString(), "low");
+      QCOMPARE(workspace.sessionModel()["effort"].toString(), "high");
+      QVERIFY(QMetaObject::invokeMethod(find("sideComposerModel"), "click"));
+      QTRY_VERIFY(find("sessionModelName") && find("sessionFollowEffort"));
+      QVERIFY(!find("sessionFollowEffort")->property("checked").toBool());
+      auto *sideId = find("sessionModelName");
+      sideId->forceActiveFocus();
+      QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+      QTest::keyClick(window, Qt::Key_C);
+      QVERIFY(QMetaObject::invokeMethod(find("saveSessionModel"), "click"));
+      QTRY_COMPARE(workspace.sideSessionModel()["model"].toString(), "c");
+      QCOMPARE(workspace.sessionModel()["model"].toString(), "scroll-test");
+      QVERIFY(QMetaObject::invokeMethod(sideQuick, "pick",
+                                        Q_ARG(QVariant, "global")));
+      QTRY_COMPARE(workspace.sideSessionModel()["effort"].toString(), "high");
+      QVERIFY(!workspace.sideSessionModel()["overrides"].toMap().contains(
+          "effort"));
+      QCOMPARE(workspace.sideSessionModel()["model"].toString(), "c");
+      QCOMPARE(workspace.modelSettings(), profile);
       QCOMPARE(sends.count(), 0);
       return;
     }
@@ -7058,6 +7388,194 @@ private:
       QTRY_COMPARE(main->property("text").toString(), "Keep this draft");
       QCOMPARE(mainSends.count(), 0);
       QCOMPARE(sideSends.count(), 0);
+      return;
+    }
+    if (check == WindowCheck::PromptTargets) {
+      const auto find = [&](const char *name) {
+        return visibleItem(window->contentItem(), name);
+      };
+      const auto click = [&](const char *name) {
+        QTRY_VERIFY2(find(name), name);
+        QVERIFY(waitForFrame(*window));
+        auto *item = find(name);
+        QVERIFY(item && item->isEnabled());
+        const auto point = item->mapToScene(item->boundingRect().center());
+        QTest::mouseClick(window, Qt::LeftButton, {}, point.toPoint());
+      };
+      const auto open = [&] {
+        QVERIFY(QMetaObject::invokeMethod(window, "showSettings"));
+        click("settingsPrompt");
+        click("promptScopeSession");
+      };
+      const auto notes = workspace.activeId();
+      open();
+      QVERIFY(!find("promptProjectPicker"));
+      QVERIFY(!find("promptSessionPicker"));
+      click("cancelWorkspaceSettings");
+      QVERIFY(workspace.renameSession(notes, "", "", "Review"));
+      QVERIFY(workspace.createSession(notes));
+      const auto hidden = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(workspace.archiveSession(notes, hidden));
+      QVERIFY(workspace.createSession(notes));
+      const auto second = workspace.activeProject()["sessionId"].toString();
+      QVERIFY(workspace.renameSession(notes, second, "", "Review"));
+      QVERIFY(workspace.createProject("Journal", directory.filePath("book")));
+      const auto journal = workspace.activeId();
+      QVERIFY(workspace.renameSession(journal, "", "", "Planning"));
+      auto *composer = find("requestComposer");
+      QVERIFY(composer);
+      composer->setProperty("text", "Keep this draft");
+      const auto active = workspace.promptSettings();
+      open();
+      const auto choose = [&](const char *button, const char *query) {
+        click(button);
+        QTRY_VERIFY(find("promptTargetQuery"));
+        auto *filter = find("promptTargetQuery");
+        QTRY_VERIFY(filter->hasActiveFocus());
+        filter->setProperty("text", query);
+        QTRY_VERIFY(find("promptTargetRows"));
+        QTRY_COMPARE(find("promptTargetRows")->property("count").toInt(), 1);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY(!find("promptTargetQuery"));
+      };
+      const auto edit = [&](const QString &text) {
+        auto *editor = find("additionalInstructions");
+        QVERIFY(editor);
+        editor->setProperty("text", text);
+      };
+      const auto text = [&] {
+        auto *editor = find("additionalInstructions");
+        return editor ? editor->property("text").toString() : QString{};
+      };
+      const auto selected = [&](const char *name) {
+        const auto *item = find(name);
+        return item ? item->property("text").toString() : QString{};
+      };
+      QCOMPARE(selected("promptProjectPicker"), "Journal");
+      click("promptProjectPicker");
+      QTRY_VERIFY(find("promptTargetQuery"));
+      QTest::keyClick(window, Qt::Key_Escape);
+      QTRY_VERIFY(!find("promptTargetQuery"));
+      QCOMPARE(selected("promptProjectPicker"), "Journal");
+      choose("promptProjectPicker", "notes");
+      QTRY_VERIFY(selected("promptSessionPicker").endsWith("#2"));
+      click("promptScopeProject");
+      edit("Use the glossary.");
+      click("promptScopeSession");
+      edit("Check the links.  ");
+      click("promptSessionPicker");
+      QTRY_VERIFY(find("promptTargetRows"));
+      QCOMPARE(find("promptTargetRows")->property("count").toInt(), 2);
+      QTest::keyClick(window, Qt::Key_Down);
+      QTest::keyClick(window, Qt::Key_Return);
+      QTRY_VERIFY(selected("promptSessionPicker").endsWith("#1"));
+      QVERIFY(text().isEmpty());
+      auto *empty = find("additionalInstructions");
+      QVERIFY(empty && !empty->property("canUndo").toBool());
+      edit("Write for beginners.");
+      click("previewPrompt");
+      QTRY_VERIFY(find("promptPreview"));
+      QCOMPARE(find("promptPreview")->property("text").toString(),
+               "Use the glossary.\n\nWrite for beginners.");
+      click("previewPrompt");
+      choose("promptProjectPicker", "journal");
+      QVERIFY(text().isEmpty());
+      choose("promptProjectPicker", "notes");
+      QVERIFY(selected("promptSessionPicker").endsWith("#1"));
+      QCOMPARE(text(), "Write for beginners.");
+      choose("promptSessionPicker", "#2");
+      QCOMPARE(text(), "Check the links.  ");
+      const auto saved = [&](const QString &id) {
+        return workspace.promptSettingsFor(
+            {{"projectId", notes}, {"sessionId", id}});
+      };
+      const auto instruction = [&](const QString &id) {
+        return saved(id)["session"].toMap()["text"].toString();
+      };
+      QVERIFY(instruction("").isEmpty());
+      QVERIFY(instruction(second).isEmpty());
+      click("saveWorkspaceSettings");
+      QTRY_VERIFY(!find("settingsSearch"));
+      QCOMPARE(workspace.promptSettings(), active);
+      QCOMPARE(workspace.activeId(), journal);
+      QCOMPARE(composer->property("text").toString(), "Keep this draft");
+      QCOMPARE(instruction(""), "Write for beginners.");
+      QCOMPARE(instruction(second), "Check the links.");
+      QCOMPARE(saved("")["project"].toMap()["text"].toString(),
+               "Use the glossary.");
+
+      open();
+      QCOMPARE(selected("promptProjectPicker"), "Journal");
+      choose("promptProjectPicker", "notes");
+      QVERIFY(selected("promptSessionPicker").endsWith("#2"));
+      click("restorePromptInstructions");
+      // Both documents are now empty. Even when Qt can reuse the text,
+      // Undo in Journal must never recover the prompt from Notes.
+      QTRY_VERIFY(find("additionalInstructions")->property("canUndo").toBool());
+      choose("promptProjectPicker", "journal");
+      QVERIFY(text().isEmpty());
+      QVERIFY(!find("additionalInstructions")->property("canUndo").toBool());
+      click("cancelWorkspaceSettings");
+      QTRY_VERIFY(!find("settingsSearch"));
+      QCOMPARE(instruction(second), "Check the links.");
+      QCOMPARE(workspace.promptSettings(), active);
+
+      // Neither opening a background project's menu nor taking its prompt
+      // shortcut should activate it. Both projects have a session named "".
+      const auto context = [&](bool project) {
+        QVERIFY(waitForFrame(*window));
+        auto *row = visibleItem(window->contentItem(), "project:" + notes);
+        QVERIFY(row);
+        if (!project)
+          row = visibleItem(row->parentItem(), "session:");
+        QVERIFY(row);
+        QTest::mouseClick(
+            window, Qt::RightButton, {},
+            row->mapToScene(row->boundingRect().center()).toPoint());
+        QTRY_VERIFY(find(project ? "editProjectPrompt" : "editSessionPrompt"));
+        QCOMPARE(workspace.activeId(), journal);
+      };
+      context(true);
+      click("editProjectPrompt");
+      QTRY_VERIFY(find("promptScopeProject"));
+      QVERIFY(find("promptScopeProject")->property("checked").toBool());
+      QCOMPARE(selected("promptProjectPicker"), "Notes");
+      QCOMPARE(text(), "Use the glossary.");
+      QTRY_VERIFY(find("additionalInstructions")->hasActiveFocus());
+      click("cancelWorkspaceSettings");
+      QTRY_VERIFY(!find("settingsSearch"));
+      context(false);
+      click("editSessionPrompt");
+      QTRY_VERIFY(find("promptScopeSession"));
+      QVERIFY(find("promptScopeSession")->property("checked").toBool());
+      QCOMPARE(selected("promptProjectPicker"), "Notes");
+      QVERIFY(selected("promptSessionPicker").endsWith("#1"));
+      QCOMPARE(text(), "Write for beginners.");
+      click("restorePromptInstructions");
+      click("replacePrompt");
+      choose("promptProjectPicker", "journal");
+      click("saveWorkspaceSettings");
+      QTRY_VERIFY(selected("promptSessionPicker").endsWith("#1"));
+      QVERIFY(find("additionalInstructions")->hasActiveFocus());
+      edit("Give one example.");
+      click("saveWorkspaceSettings");
+      QTRY_VERIFY(!find("settingsSearch"));
+      QCOMPARE(instruction(""), "Give one example.");
+      QCOMPARE(instruction(second), "Check the links.");
+      QCOMPARE(workspace.promptSettings(), active);
+      QCOMPARE(composer->property("text").toString(), "Keep this draft");
+
+      // Navigation commands in that same menu still visit the target.
+      context(true);
+      click("projectAction-folder");
+      QTRY_COMPARE(workspace.activeId(), notes);
+      QCOMPARE(workspace.activeProject()["sessionId"].toString(), second);
+      QTRY_VERIFY(find("projectFileTree"));
+      QVERIFY(workspace.selectProject(journal));
+      context(true);
+      click("projectAction-comment");
+      QTRY_COMPARE(workspace.activeId(), notes);
+      QTRY_VERIFY(find("sideChatComposer"));
       return;
     }
     if (check == WindowCheck::SwitchChats) {
@@ -7412,6 +7930,7 @@ private:
       auto *grip = window->findChild<QQuickItem *>("projectSidebarResize");
       auto *sidebar = window->findChild<QQuickItem *>("projectSidebar");
       QVERIFY(grip && sidebar);
+      checkRailDivider(engine, grip);
       const auto center = [&grip] {
         return grip->mapToScene(grip->boundingRect().center()).toPoint();
       };
@@ -7480,8 +7999,30 @@ private:
       QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
       QTRY_VERIFY(grip->isVisible());
       QTRY_COMPARE(details->width(), preferred + 88);
+      // A laptop window can still fit three compact columns. A saved
+      // wide rail must not cover Send, or rewrite its preferred width.
+      auto *mainSend = window->findChild<QQuickItem *>("requestSend");
+      QVERIFY(mainSend);
+      const auto beside = [&] {
+        return !details->property("floating").toBool() &&
+               mainSend->mapToItem(details, {mainSend->width(), 0}).x() <= 0;
+      };
+      window->resize(980, 680);
+      QTRY_VERIFY(beside());
+      QCOMPARE(appearance.preferences()["detailsWidth"].toInt(),
+               preferred + 88);
       window->resize(900, 680);
       QTRY_VERIFY(details->property("floating").toBool());
+      QTRY_COMPARE(details->width(), preferred + 88);
+      // Reclaim the projects column before covering the conversation.
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(!sidebar->isVisible());
+      QTRY_VERIFY(beside());
+      QTest::keyClick(window, Qt::Key_B,
+                      Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(sidebar->isVisible() &&
+                  details->property("floating").toBool());
       QTRY_COMPARE(details->width(), preferred + 88);
       drag(40);
       QTRY_COMPARE(details->width(), preferred + 48);
@@ -7876,7 +8417,11 @@ private slots:
         {"level", "default"}, {"reason", "chat"}, {"preferred", "medium"}};
     publish();
     QTRY_VERIFY(effort().contains("Auto → Provider default"));
-    QVERIFY(effort().contains("No confirmed support for Medium"));
+    QVERIFY(effort().contains("\nNo confirmed support for Medium"));
+    list->setWidth(1800);
+    QTRY_VERIFY(effort().contains(" · No confirmed support for Medium"));
+    list->setWidth(window.width());
+    QTRY_VERIFY(effort().contains("\nNo confirmed support for Medium"));
     run["effort"] = QVariantMap{{"level", "max"}, {"reason", "manual"}};
     publish();
     QTRY_COMPARE(effort(), "Effort: Maximum · Manual selection");
@@ -8365,13 +8910,30 @@ Icon {
       return theme->property(name).value<QColor>();
     };
     auto prefs = appearance.preferences();
-    for (const auto *choice : {"dark", "light", "hc-dark", "hc-light"}) {
+    for (const auto *choice :
+         {"dark", "light", "hc-dark", "hc-light", "system"}) {
       prefs["theme"] = choice;
       QVERIFY(appearance.save(prefs).isEmpty());
       const int mode = appearance.themeMode();
-      QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
-      QCOMPARE(color("navigationSurface"),
-               appearance.chromeColor("Window", mode));
+      if (!appearance.light() && !appearance.highContrast()) {
+        // A readable dark page, raised rail, then the selected chat.
+        const auto page = color("content");
+        const auto rail = color("navigationSurface");
+        QVERIFY(page.red() < appearance.chromeColor("Base", mode).red());
+        QVERIFY(rail.red() > page.red());
+        QVERIFY(rail.red() < appearance.chromeColor("Window", mode).red());
+        QVERIFY(color("rowSelected").red() > rail.red() + 12);
+        QVERIFY(color("rowSelectedText").red() > color("text").red());
+        QVERIFY(color("text").red() >
+                appearance.chromeColor("Text", mode).red());
+        QCOMPARE(rail.red(), rail.green());
+        QCOMPARE(rail.red(), rail.blue());
+      } else {
+        QCOMPARE(color("content"), appearance.chromeColor("Base", mode));
+        QCOMPARE(color("navigationSurface"),
+                 appearance.chromeColor("Window", mode));
+        QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
+      }
       QCOMPARE(color("raised"), appearance.chromeColor("ChatInput", mode));
       QCOMPARE(color("focusBorder"), appearance.chromeColor("Focus", mode));
       // The workbench accent still belongs to links and selection, not
@@ -8381,10 +8943,33 @@ Icon {
                ink.red() == ink.blue();
       };
       QVERIFY(neutral(color("fieldActive")));
-      QCOMPARE(color("text"), appearance.chromeColor("Text", mode));
+      // A full-height split must read more quietly than a selected row,
+      // regardless of which window surface is behind it.
+      const auto line = color("navigationLine");
+      if (appearance.highContrast()) {
+        QCOMPARE(line, appearance.chromeColor("Separator", mode));
+        QCOMPARE(color("sectionLine"), line);
+      } else {
+        QVERIFY(neutral(line));
+        QCOMPARE(line.alpha(), 255);
+        const auto rail = color("navigationSurface").lightness();
+        const auto selected = color("rowSelected").lightness();
+        QVERIFY(line.lightness() > std::min(rail, selected));
+        QVERIFY(line.lightness() < std::max(rail, selected));
+        QVERIFY(neutral(color("sectionLine")));
+        QVERIFY(color("sectionLine").alpha() < color("softLine").alpha());
+      }
       // The shared role is already softened in the regular themes.
       QCOMPARE(color("error"), appearance.chromeColor("IconError", mode));
-      QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
+      if (appearance.light() || appearance.highContrast()) {
+        QCOMPARE(color("prose"), appearance.themeColor("CodeDefault", mode));
+      } else {
+        QVERIFY(color("rowSelectedText").lightness() >
+                color("prose").lightness());
+        QVERIFY(color("prose").lightness() > color("text").lightness());
+        QVERIFY(color("navigationText").lightness() >
+                color("secondary").lightness());
+      }
       const auto fileInk = [theme](const QString &glyph) {
         QVariant result;
         QMetaObject::invokeMethod(theme, "fileInk",
@@ -8583,6 +9168,99 @@ ChoiceField {
     QTest::keyClick(&window, Qt::Key_Return);
     QTRY_VERIFY(!popup->property("visible").toBool());
     QCOMPARE(choice->property("currentIndex").toInt(), expected);
+  }
+
+  void memorySourcesStayWithTheirEntry() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QVERIFY(useEnglish(appearance).isEmpty());
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    const auto path = QFINDTESTDATA("../ui/MemoryView.qml");
+    component.setData(
+        R"(
+import QtQuick
+MemoryView {
+    width: 288
+    height: 380
+    backend: QtObject {
+        property string activeId: "here"
+        property string selectedObjectId: ""
+        property var selectedObject: ({})
+        property string memoryStatus: "Ready"
+        property bool useMemory: true
+        property bool generateMemory: true
+        property bool memoryWorking: false
+        property bool sharing: false
+        property var memory: []
+        property var sharedMemory: []
+        property var projectMemory: [{
+            id: "test", originProjectId: "there", title: "Proof",
+            state: "active", automatic: true, category: "procedure",
+            text: "First entry. ".repeat(6),
+            source: { createdAt: "Today", runId: "last", quote: "Keep <b>literal</b>.",
+                      evidence: [{ tool: "document_".repeat(8), address: "0x1000", id: "other" }] }
+        }]
+    }
+})",
+        QUrl::fromLocalFile(path).resolved(QUrl("TestMemory.qml")));
+    QQuickWindow window;
+    window.resize(288, 380);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *view = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(view);
+    view->setParentItem(window.contentItem());
+    window.show();
+    window.requestActivate();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    const auto find = [&](const char *name) { return visibleItem(view, name); };
+    auto *toggle = find("memorySource");
+    QVERIFY(toggle && find("memoryTitle"));
+    QCOMPARE(find("memoryTitle")->property("text").toString(), "Proof");
+    QVERIFY(!find("memoryQuote"));
+    toggle->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_VERIFY(find("memoryQuote") && find("memoryReference"));
+    auto *quote = find("memoryQuote");
+    QCOMPARE(quote->property("text").toString(), "Keep <b>literal</b>.");
+    auto *link = find("memoryReference");
+    QVERIFY(!link->isEnabled());
+    QVERIFY(link->property("wrapLabel").toBool());
+    const auto bounds = [view](QQuickItem *item) {
+      return item->mapRectToItem(view, item->boundingRect());
+    };
+    QTRY_VERIFY(bounds(link).left() >= 0 &&
+                bounds(link).right() <= view->width());
+    QTRY_VERIFY(bounds(toggle).top() >= 0 &&
+                bounds(quote).bottom() <= view->height());
+    QTRY_VERIFY(bounds(link).bottom() <= view->height());
+    QVERIFY(waitForFrame(window));
+    const QImage frame = window.grabWindow();
+    const auto scale = window.devicePixelRatio();
+    for (const char *name : {"memoryEdit", "memoryForget"}) {
+      auto *action = find(name);
+      QVERIFY(action && bounds(action).left() >= 0 &&
+              bounds(action).right() <= view->width());
+      // An extra software layer can leave a working but empty button at
+      // 2x. Sample inside the face, away from the hover edge and focus ring.
+      const QRectF face = bounds(action).adjusted(4, 4, -4, -4);
+      const QRect box =
+          QRectF(face.topLeft() * scale, face.size() * scale).toAlignedRect();
+      QVERIFY(frame.rect().contains(box));
+      const int fill = qGray(frame.pixel(box.topLeft()));
+      int ink = 0;
+      for (int y = box.top(); y <= box.bottom(); ++y)
+        for (int x = box.left(); x <= box.right(); ++x)
+          if (qAbs(qGray(frame.pixel(x, y)) - fill) > 30)
+            ++ink;
+      QVERIFY2(ink > 5, name);
+    }
+    QVERIFY(toggle->hasActiveFocus());
+    QTest::keyClick(&window, Qt::Key_Space);
+    QTRY_VERIFY(!find("memoryQuote") && !find("memoryReference"));
+    QVERIFY(toggle->hasActiveFocus());
   }
 
   void formFocusChangesTheSurfaceNotTheEdges() {
@@ -11369,10 +12047,27 @@ ApplicationWindow {
             property bool useMemory: true
             property bool generateMemory: false
             property bool autoAddAnalysisObjects: false
-            property string additionalInstructions: ""
-            function updateAdditionalInstructions(value) {
+            property var savedPrompts: ({
+                global: {text: "", replace: false},
+                project: {text: "", replace: false},
+                session: {text: "", replace: false}
+            })
+            readonly property string additionalInstructions: savedPrompts.global.text
+            property string activeId: "p"
+            property var activeProject: ({name: "Sample", sessionId: "", sessionTitle: "Review the notes"})
+            function promptSettings() {
+                return Object.assign({projectId: activeId, sessionId: activeProject.sessionId,
+                                      projectName: activeProject.name, sessionTitle: activeProject.sessionTitle},
+                                     savedPrompts)
+            }
+            function updatePromptSettings(changes) {
                 if (busy) return false
-                additionalInstructions = value
+                const group = changes.targets?.[activeId]
+                savedPrompts = {
+                    global: changes.global || savedPrompts.global,
+                    project: group?.project || savedPrompts.project,
+                    session: group?.sessions?.[activeProject.sessionId] || savedPrompts.session
+                }
                 return true
             }
             property string dataDirectory: "workspace-data"
@@ -11442,10 +12137,14 @@ ApplicationWindow {
     QTRY_VERIFY(find("settingsSearch"));
     auto *general = find("settingsGeneral");
     QVERIFY(general);
+    // With no vertical overflow, the active row and search share both edges.
+    QTRY_COMPARE(general->width(), find("settingsSearch")->width());
     const auto navFont = [&] {
       return general->property("font").value<QFont>();
     };
     const auto selected = navFont();
+    const auto selectedHeight = general->height();
+    const auto selectedInk = general->property("foreground");
     QVERIFY(general->property("checked").toBool());
     // Inspect the painted icon, not only the row's configured color.
     const auto checkSectionInk = [&](QQuickItem *button) {
@@ -11507,7 +12206,12 @@ ApplicationWindow {
     QCOMPARE(colors->property("currentIndex").toInt(), initial);
     QVERIFY(find("harnessTheme"));
     QVERIFY(!general->property("checked").toBool());
-    QCOMPARE(navFont().weight(), selected.weight());
+    // Weight and ink move to the active title. Neither the target nor
+    // its glyph moves when the user selects a different section.
+    QVERIFY(navFont().weight() < selected.weight());
+    QCOMPARE(look->property("font").value<QFont>().weight(), selected.weight());
+    QCOMPARE(look->property("foreground"), selectedInk);
+    QCOMPARE(general->height(), selectedHeight);
     QCOMPARE(navFont().pointSizeF(), selected.pointSizeF());
     click("settingsMemory");
     QTRY_VERIFY(!find("harnessLanguage"));
@@ -11521,6 +12225,7 @@ ApplicationWindow {
     QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
     QTest::keyClick(view, Qt::Key_Up);
     QTRY_VERIFY(find("additionalInstructions"));
+    QVERIFY(find("settingsSearch")->hasActiveFocus());
     checkSectionInk(find("settingsPrompt"));
     QTest::keyClick(view, Qt::Key_Up);
     QTRY_VERIFY(find("harnessLanguage"));
@@ -11555,18 +12260,38 @@ ApplicationWindow {
       find("settingsSearch")->setProperty("text", "prompt");
       QTRY_VERIFY(find("settingsPrompt") && !find("settingsArchive"));
       QVERIFY(waitForFrame(*view));
-      click("settingsPrompt");
+      find("settingsSearch")->forceActiveFocus();
+      QTest::keyClick(view, Qt::Key_Return);
       QTRY_VERIFY(find("additionalInstructions"));
+      QVERIFY(find("additionalInstructions")->hasActiveFocus());
       click("clearSearch");
+      QVERIFY(waitForFrame(*view));
     };
     const QString extra = QStringLiteral("Cite evidence.\n先说结论。");
     openPrompt();
     auto *editor = find("additionalInstructions");
     QVERIFY(editor);
     QVERIFY(editor->property("text").toString().isEmpty());
+    QVERIFY(!find("restoreWorkspaceDefaults"));
+    QVERIFY(find("restorePromptInstructions"));
+    QVERIFY(!find("restorePromptInstructions")->isEnabled());
+    auto *paper = find("promptPaper");
+    auto *notice = find("promptDisclosure");
+    QVERIFY(paper && notice);
+    const auto bounds = [](QQuickItem *item) {
+      return item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
+    };
+    captureSheet(*view, engine, appearance, "settings-prompt");
+    const auto emptyPaper = bounds(paper);
+    QCOMPARE(emptyPaper.right(), bounds(save).right());
     editor->setProperty("text", extra);
+    QTRY_VERIFY(find("restorePromptInstructions")->isEnabled());
+    QVERIFY(waitForFrame(*view));
+    QCOMPARE(bounds(paper), emptyPaper);
+    QVERIFY(emptyPaper.contains(bounds(find("restorePromptInstructions"))));
     click("settingsMemory");
     click("settingsPrompt");
+    QVERIFY(editor->hasActiveFocus());
     QCOMPARE(editor->property("text").toString(), extra);
     QVERIFY(backend->property("additionalInstructions").toString().isEmpty());
     backend->setProperty("busy", true);
@@ -11578,16 +12303,97 @@ ApplicationWindow {
     QCOMPARE(backend->property("additionalInstructions").toString(), extra);
     openPrompt();
     QCOMPARE(editor->property("text").toString(), extra);
-    click("restoreWorkspaceDefaults");
+    click("restorePromptInstructions");
     QVERIFY(editor->property("text").toString().isEmpty());
+    QVERIFY(editor->hasActiveFocus());
+    QTest::keySequence(view, QKeySequence::Undo);
+    QTRY_COMPARE(editor->property("text").toString(), extra);
+    QVERIFY(waitForFrame(*view));
+    click("restorePromptInstructions");
     click("cancelWorkspaceSettings");
     QTRY_VERIFY(!find("settingsSearch"));
     openPrompt();
     QCOMPARE(editor->property("text").toString(), extra);
-    click("restoreWorkspaceDefaults");
+    click("restorePromptInstructions");
     click("saveWorkspaceSettings");
     QTRY_VERIFY(!find("settingsSearch"));
     QVERIFY(backend->property("additionalInstructions").toString().isEmpty());
+
+    openPrompt();
+    QVERIFY(find("promptScopeGlobal")->property("checked").toBool());
+    QVERIFY(!find("replacePrompt")->property("checked").toBool());
+    editor->setProperty("text", "Write in short paragraphs.");
+    click("promptScopeProject");
+    auto *projectEditor = find("additionalInstructions");
+    QVERIFY(projectEditor && projectEditor != editor);
+    QVERIFY(projectEditor->property("text").toString().isEmpty());
+    projectEditor->setProperty("text", "Project notes.");
+    click("replacePrompt");
+    QVERIFY(find("replacePrompt")->property("checked").toBool());
+    click("promptScopeSession");
+    auto *local = find("additionalInstructions");
+    QVERIFY(local && local != projectEditor);
+    QVERIFY(!find("replacePrompt")->property("checked").toBool());
+    local->setProperty("text", "One paragraph.");
+    click("previewPrompt");
+    QTRY_VERIFY(find("promptPreview"));
+    QCOMPARE(find("promptPreview")->property("text").toString(),
+             "Project notes.\n\nOne paragraph.");
+    QVERIFY(find("promptPreview")->property("readOnly").toBool());
+    click("previewPrompt");
+    QCOMPARE(local->property("text").toString(), "One paragraph.");
+    click("replacePrompt");
+    click("restorePromptInstructions");
+    QVERIFY(!find("replacePrompt")->property("checked").toBool());
+    QVERIFY(local->property("text").toString().isEmpty());
+    QTest::keySequence(view, QKeySequence::Undo);
+    QTRY_COMPARE(local->property("text").toString(), "One paragraph.");
+    QTRY_VERIFY(find("replacePrompt")->property("checked").toBool());
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    openPrompt();
+    QCOMPARE(editor->property("text").toString(), "Write in short paragraphs.");
+    click("promptScopeSession");
+    QVERIFY(find("replacePrompt")->property("checked").toBool());
+    click("restorePromptInstructions");
+    click("previewPrompt");
+    QCOMPARE(find("promptPreview")->property("text").toString(),
+             "Project notes.");
+    click("previewPrompt");
+    click("replacePrompt");
+    click("saveWorkspaceSettings");
+    QVERIFY(find("settingsSearch"));
+    QVERIFY(local->hasActiveFocus());
+    click("restorePromptInstructions");
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    backend->setProperty("activeId", "");
+    openPrompt();
+    QVERIFY(!find("promptScopeProject")->isEnabled());
+    QVERIFY(!find("promptScopeSession")->isEnabled());
+    click("cancelWorkspaceSettings");
+    backend->setProperty("activeId", "p");
+
+    // Only the draft scrolls at normal sizes. When the whole form needs
+    // to scroll, entering the editor must still reveal its disclosure.
+    view->resize(780, 540);
+    for (const int px : {18, 28}) {
+      auto large = appearance.preferences();
+      large["interfacePx"] = px;
+      QCOMPARE(appearance.save(large), QString{});
+      QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+      QTRY_VERIFY(find("settingsPrompt"));
+      QVERIFY(waitForFrame(*view));
+      click("settingsPrompt");
+      editor->setProperty("text", extra.repeated(100));
+      QVERIFY(waitForFrame(*view));
+      QTRY_VERIFY(bounds(notice).bottom() < bounds(save).top());
+      QVERIFY(bounds(paper).bottom() <= bounds(notice).top());
+      QVERIFY(bounds(paper).top() >= 0);
+      QVERIFY(bounds(paper).height() >= 3 * px);
+      click("cancelWorkspaceSettings");
+      QTRY_VERIFY(!find("settingsSearch"));
+    }
   }
 
   void sidebarModelChangesDoNotNavigateOrCoverTheCloseButton() {
@@ -11848,6 +12654,128 @@ EvidenceView {
                       top->mapToScene(top->boundingRect().center()).toPoint());
     QCOMPARE(root->property("page").toInt(), 0);
     window.hide();
+  }
+
+  void evidenceShowsReferenceRows() {
+    QTemporaryDir directory;
+    HarnessAppearance appearance(directory.path(), QFont("Sans Serif", 11));
+    QCOMPARE(useEnglish(appearance), QString{});
+    QQmlEngine engine;
+    engine.rootContext()->setContextProperty("appearance", &appearance);
+    QQmlComponent component(&engine);
+    component.setData(
+        R"(
+import QtQuick
+EvidenceView {
+    id: rail
+    width: 300; height: 760
+    property int opens: 0
+    property string body
+    property string issue
+    property real next: -1
+    property bool incoming: true
+    property var sample: ({
+        revision: "1", total: 3, complete: true,
+        columns: [rail.incoming ? "from" : "to", "kind", "location"],
+        rows: [["0x1024", "call", "drawFrame+24"], ["0x1058", "call", "drawFrame+58"],
+               ["0x20B0", "offset", ".data:00000000000020B0"]]
+    })
+    body: JSON.stringify(sample)
+    backend: QtObject {
+        property bool evidenceBusy: false
+        property bool reviewBusy: false
+        property var activeProject: ({objects: [{id: "one", name: "Gallery"}]})
+        function openEvidenceInGui(id) { if (id === "snapshot") rail.opens++ }
+        property var evidence: ({
+            id: "snapshot", objectId: "one", objectName: "Gallery", address: "0x120",
+            createdAt: "2026-01-30T12:00:00Z", revision: "1", representation: "xrefs",
+            text: rail.body, issue: rail.issue, hasWorkbenchLocation: !rail.issue,
+            offset: 0, nextOffset: rail.next
+        })
+    }
+}
+)",
+        QUrl::fromLocalFile(QFINDTESTDATA("../ui/EvidenceView.qml"))
+            .resolved(QUrl("ReferenceRailTest.qml")));
+    QQuickWindow window;
+    window.setColor(appearance.chromeColor("Window", appearance.themeMode()));
+    window.resize(300, 760);
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *rail = qobject_cast<QQuickItem *>(root.get());
+    rail->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowActive(&window));
+    QVERIFY(waitForFrame(window));
+    const auto find = [&](const QString &name) {
+      return visibleItem(rail, name);
+    };
+    const auto captures = qEnvironmentVariable("NEVERD_HARNESS_UI_CAPTURES");
+    if (!captures.isEmpty())
+      QVERIFY(window.grabWindow().save(captures + "/rail.png"));
+    rail->forceActiveFocus();
+    QTest::keyClick(&window, Qt::Key_X);
+    QCOMPARE(rail->property("opens").toInt(), 1);
+    auto *query = find("evidenceQuery");
+    QVERIFY(query);
+    query->forceActiveFocus();
+    QVERIFY(query->setProperty("text", QString{}));
+    QTest::keyClick(&window, Qt::Key_X);
+    QCOMPARE(rail->property("opens").toInt(), 1);
+    QCOMPARE(query->property("text").toString(), QStringLiteral("x"));
+    auto *toggle = find("toggleRawReferences");
+    QVERIFY(toggle);
+    QVERIFY(!find("evidenceText"));
+    auto *address = find("referenceAddress0");
+    QVERIFY(address);
+    QCOMPARE(address->property("text").toString(), "0x1024");
+    auto *location = find("referenceLocation2");
+    QVERIFY(location);
+    QCOMPARE(location->property("text").toString(), ".data:00000000000020B0");
+    QVERIFY(location->mapRectToItem(rail, location->boundingRect()).right() <=
+            rail->width());
+    QCOMPARE(find("referenceHeading")->property("text").toString(),
+             "Incoming references");
+    QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+    QTRY_VERIFY(find("evidenceText"));
+    QCOMPARE(find("evidenceText")->property("source").toString(),
+             rail->property("body").toString());
+    QVERIFY(!find("referenceAddress0"));
+    QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+    rail->setProperty("incoming", false);
+    QTRY_COMPARE(find("referenceHeading")->property("text").toString(),
+                 "Outgoing references");
+    rail->setProperty("issue", "Historical");
+    QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
+    rail->setProperty("issue", "");
+    rail->setProperty("next", 420);
+    QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
+    rail->setProperty("next", -1);
+    QTRY_VERIFY(find("toggleRawReferences"));
+    for (const auto malformed :
+         {R"({"columns":["from","kind","location"],"rows":[[]]})",
+          R"({"columns":["from","kind","location"],"rows":[],"revision":"2"})",
+          R"({"columns":["from","kind","location"],"rows":[)"}) {
+      rail->setProperty("body", QString::fromLatin1(malformed));
+      QTRY_VERIFY(find("evidenceText") && !find("toggleRawReferences"));
+    }
+    rail->setProperty(
+        "body",
+        QStringLiteral(
+            R"({"columns":["kind","from","location"],"rows":[],"total":0})"));
+    QTRY_VERIFY(find("referenceEmpty") && !find("referenceAddress0"));
+    QJsonArray rows;
+    for (int i = 0; i < 30; ++i)
+      rows.append(QJsonArray{"call", QString::number(i), "frame"});
+    const QJsonObject batch{{"columns", QJsonArray{"kind", "from", "location"}},
+                            {"rows", rows}};
+    rail->setProperty("body", QString::fromUtf8(QJsonDocument(batch).toJson()));
+    QTRY_VERIFY(find("nextReferences") && find("referenceAddress0"));
+    QVERIFY(!find("referenceAddress29"));
+    QVERIFY(QMetaObject::invokeMethod(find("nextReferences"), "click"));
+    QTRY_COMPARE(find("referenceAddress0")->property("text").toString(), "24");
+    QVERIFY(QMetaObject::invokeMethod(find("previousReferences"), "click"));
+    QTRY_COMPARE(find("referenceAddress0")->property("text").toString(), "0");
   }
 
   void referencesWithASharedPrefix_data() {
@@ -12492,6 +13420,7 @@ FormScrollView {
     appearance.refresh();
     // A compact workbench UI should not make the actual article smaller.
     QCOMPARE(appearance.interfaceFont().pointSizeF(), 13 * unit);
+    QCOMPARE(QFontInfo(appearance.interfaceFont()).pixelSize(), 13);
     QCOMPARE(appearance.conversationPoints(), 14 * unit);
     QCOMPARE(appearance.codePoints(), 13 * unit);
     QCOMPARE(appearance.defaults()["conversationPx"].toInt(), 14);
@@ -12508,6 +13437,8 @@ FormScrollView {
       QVERIFY(appearance.save(prefs).isEmpty());
       const QString cjk = QStringLiteral("Noto Sans CJK ") + lang;
       const auto ui = appearance.interfaceFont();
+      QVERIFY(ui.isFeatureSet(QFont::Tag("locl")));
+      QCOMPARE(ui.featureValue(QFont::Tag("locl")), 0u);
       QCOMPARE(ui.families(),
                (QStringList{"Noto Sans", cjk, "Noto Sans Arabic",
                             "Noto Sans Symbols 2", "JetBrains Mono NL"}));
@@ -12737,5 +13668,12 @@ FormScrollView {
   }
 };
 
-QTEST_MAIN(HarnessAppearanceTests)
+// QTEST_MAIN forces 96 DPI for fonts, even when the screen reports a
+// different DPI. Measure the same captions as the standalone application.
+int main(int argc, char **argv) {
+  QGuiApplication app(argc, argv);
+  HarnessAppearanceTests tests;
+  return QTest::qExec(&tests, argc, argv);
+}
+
 #include "HarnessAppearanceTests.moc"

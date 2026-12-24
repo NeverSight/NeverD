@@ -5,6 +5,7 @@
 #include <functional>
 
 class QListWidget;
+class QListWidgetItem;
 class QPushButton;
 
 namespace neverd::gui {
@@ -48,7 +49,7 @@ private:
   void loadSelected();
   void removeSelected();
   void clearHistory();
-  void showRecentMenu(const QPoint &position);
+  void showRecentMenu(const QPoint &globalPosition, QListWidgetItem *item);
   void fillRecent();
 
   FilePicker pickFile_;

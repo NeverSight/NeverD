@@ -210,7 +210,7 @@ SheetDialog {
                 Layout.topMargin: Theme.spaceTiny
                 Layout.bottomMargin: Theme.spaceTiny
                 implicitHeight: 1
-                color: Theme.softLine
+                color: Theme.sectionLine
             }
             RowLayout {
                 Layout.fillWidth: true

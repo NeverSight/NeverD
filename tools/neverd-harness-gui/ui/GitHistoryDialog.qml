@@ -442,7 +442,7 @@ SheetDialog {
                 Layout.fillHeight: !sheet.stacked
                 implicitWidth: 1
                 implicitHeight: 1
-                color: Theme.softLine
+                color: Theme.sectionLine
             }
             ColumnLayout {
                 Layout.fillWidth: true
