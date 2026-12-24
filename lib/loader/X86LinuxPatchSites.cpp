@@ -536,7 +536,7 @@ void linkedFunctions(const BinaryImage &Image, X86LinuxPatchSites &Sites,
             .Case("kobject_set_name", {2, true, Logger::Prefix::Kobject})
             .Case("kobject_add", {3, true, Logger::Prefix::Kobject})
             .Case("kobject_init_and_add", {4, true, Logger::Prefix::Kobject})
-            .Case("sysctl_err", {3, true})
+            .Cases({"sysctl_err", "trace_output_call"}, {3, true})
             .Cases({"snprintf", "scnprintf"},
                    {3, true, Logger::Prefix::Bounded})
             .Case("kasprintf", {2, true, Logger::Prefix::Allocating})

@@ -133,6 +133,92 @@ bool dispatchScratch(MedDefSiteIndex &Defs, const MedVar &Word,
          !View->Inputs[1].ConstVal;
 }
 
+bool reloadsWriter(const MedOp &Op, const MedBlock &B, const MedVar &Slot,
+                   MedDefSiteIndex &Defs) {
+  if (Op.Opcode != NdOp::INDIR_CALL || Op.NumInputs != 1)
+    return false;
+  const auto Target = Defs.find(Op.Inputs[0]);
+  return !Target.Ambiguous && Target.Block == &B && Target.Op &&
+         Target.Op->Opcode == NdOp::LOAD && Target.Op->Output.Size == 8 &&
+         Target.Op->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+         Target.Op->MemoryOrdering == NdMemoryOrdering::None &&
+         Target.Op->Inputs[0] == Slot;
+}
+
+// arch/x86/kernel/module.c stores memcpy or text_poke in one private
+// word before the relocation loop. Both take (loc, &val, bytes). Bind
+// only this word, not other uses of the same numbers or other callbacks.
+std::optional<MedVar> relocationWriterSlot(const BinaryImage &Image, MedFunc &F,
+                                           MedStackDeltaCache &Stack) {
+  if (!Image.LoadsAtLinkAddress || Image.IsRelocatable || F.SkippedSSA ||
+      !F.CompleteLiftCoverage || F.SourceTypeHint || F.Blocks.empty() ||
+      F.Blocks.front().StartAddr != F.Entry ||
+      !F.Blocks.front().Preds.empty() || !isLinuxKernelTypeImage(Image) ||
+      Image.functionHasBytePatch(F.Entry) ||
+      Image.statedFunctionNameAt(F.Entry) != "apply_relocate_add")
+    return std::nullopt;
+  MedOp *Initial = nullptr;
+  for (auto &Op : F.Blocks.front().Ops) {
+    if (Op.Dead || Op.Opcode != NdOp::STORE ||
+        Op.Inputs[0].Kind != MedVar::Reg ||
+        Op.Inputs[0].RegOff != x86reg::RSP || !Op.Inputs[1].isConst() ||
+        Op.Inputs[1].Size != 8)
+      continue;
+    const auto Name = Image.statedFunctionNameAt(Op.Inputs[1].ConstVal);
+    if (Name == "memcpy" || Name == "__memcpy") {
+      Initial = &Op;
+      break;
+    }
+  }
+  if (!Initial)
+    return std::nullopt;
+  const auto Slot = Initial->Inputs[0];
+  const auto Offset = Stack.query(Slot);
+  if (!Offset || *Offset > -8 || *Offset < -limits::kMaxFrameSize)
+    return std::nullopt;
+  MedOp *Alternate = nullptr;
+  bool Used = false;
+  for (auto &B : F.Blocks) {
+    if ((B.Preds.empty() && &B != &F.Blocks.front()) ||
+        !B.ExceptionalPreds.empty())
+      return std::nullopt;
+    for (auto &Op : B.Ops) {
+      if (Op.Dead || Op.Opcode == NdOp::LOAD)
+        continue;
+      if (Op.Opcode != NdOp::STORE) {
+        Used |= reloadsWriter(Op, B, Slot, Stack.definitions());
+        if (Op.Opcode == NdOp::INTRINSIC ||
+            opcodeSupportsMemoryAddressSpace(Op.Opcode))
+          return std::nullopt;
+        continue;
+      }
+      const auto At = Stack.query(Op.Inputs[0]);
+      if (!At)
+        return std::nullopt;
+      auto &V = Op.Inputs[1];
+      if (*At >= *Offset + 8 || *At <= *Offset - V.Size)
+        continue;
+      if (Op.MemoryOrdering != NdMemoryOrdering::None ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.Inputs[0] != Slot || !V.isConst() || V.Size != 8 ||
+          (V.Provenance != ConstantAddressProvenance::Unknown &&
+           V.Provenance != ConstantAddressProvenance::CodeAddress) ||
+          Image.functionHasBytePatch(V.ConstVal))
+        return std::nullopt;
+      if (&Op == Initial)
+        continue;
+      if (Alternate || Image.statedFunctionNameAt(V.ConstVal) != "text_poke")
+        return std::nullopt;
+      Alternate = &Op;
+    }
+  }
+  if (!Alternate || !Used)
+    return std::nullopt;
+  Initial->Inputs[1].Provenance = Alternate->Inputs[1].Provenance =
+      ConstantAddressProvenance::CodeAddress;
+  return Slot;
+}
+
 // A call through an i386 dispatch thunk normally has no register summary.
 // A complete, explicit regparm prefix ending at the dispatch register (or
 // filling the bank), with a pointer into the current frame, is different:
@@ -659,6 +745,77 @@ void bindStackedTraceString(const BinaryImage &Image, MedFunc &F,
         isX86LinuxLogData(Image, V.ConstVal, 1))
       V.Provenance = ConstantAddressProvenance::DataAddress;
   }
+}
+
+// i386 may spill a cmov of two literal formats before a printing loop.
+// Prove the private word back to its entry store. On a self-edge the
+// pushes must be disjoint too. Neither a matching numeric immediate nor
+// the destination slot alone establishes address provenance.
+MedOp *selectedFormatSpill(const BinaryImage &Image, MedFunc &F,
+                           const MedBlock &Block, const MedOp &Call,
+                           const MedVar &Format, const MedBlockIdIndex &Blocks,
+                           MedStackDeltaCache &Stack) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || !Blocks.unique() ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Image.functionHasBytePatch(F.Entry))
+    return nullptr;
+  auto &Defs = Stack.definitions();
+  const auto Load = Defs.find(Format);
+  if (!Load.Op || Load.Op->Dead || Load.Ambiguous || Load.Block != &Block ||
+      Load.Op->Opcode != NdOp::LOAD ||
+      Load.Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Load.Op->MemoryOrdering != NdMemoryOrdering::None || Format.Size != 4)
+    return nullptr;
+  const auto Slot = Stack.query(Load.Op->Inputs[0]);
+  if (!Slot || *Slot > -4 || *Slot < -limits::kMaxFrameSize)
+    return nullptr;
+  const auto &Entry = F.Blocks.front();
+  const auto *B = &Block;
+  llvm::SmallDenseSet<int, 4> Seen;
+  while (B && Seen.insert(B->Id).second) {
+    if (!B->ExceptionalPreds.empty())
+      return nullptr;
+    for (const auto &Op : llvm::reverse(B->Ops)) {
+      if (Op.Dead || &Op == &Call || Op.Opcode == NdOp::LOAD)
+        continue;
+      if (Op.Opcode != NdOp::STORE) {
+        if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+            Op.Opcode == NdOp::INTRINSIC ||
+            opcodeSupportsMemoryAddressSpace(Op.Opcode))
+          return nullptr;
+        continue;
+      }
+      const auto At = Stack.query(Op.Inputs[0]);
+      if (!At || Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None)
+        return nullptr;
+      const auto &Value = Op.Inputs[1];
+      if (*At >= *Slot + 4 || *At <= *Slot - Value.Size)
+        continue;
+      if (B != &Entry || !Entry.Preds.empty() || *At != *Slot ||
+          Value.Size != 4 || Value.isConst() || (B == &Block && &Op >= Load.Op))
+        return nullptr;
+      const auto Select = Defs.find(Value);
+      if (!Select.Op || Select.Op->Dead || Select.Ambiguous ||
+          Select.Block != &Entry || Select.Op->Opcode != NdOp::SELECT)
+        return nullptr;
+      return &F.Blocks.front().Ops[Select.Op - Entry.Ops.data()];
+    }
+    if (B == &Entry)
+      return nullptr;
+    const MedBlock *Prev = nullptr;
+    for (int Id : B->Preds) {
+      if (B == &Block && Id == B->Id)
+        continue;
+      if (Prev)
+        return nullptr;
+      Prev = Blocks.first(Id);
+      if (!Prev)
+        return nullptr;
+    }
+    B = Prev;
+  }
+  return nullptr;
 }
 
 // A loop can select a first and a subsequent format in a private
@@ -2428,6 +2585,10 @@ void recoverCallAbi(
   MedDefSiteIndex &DefSites = StackDeltas.definitions();
   // The loop adds no blocks, so one index serves every call's walks.
   const MedBlockIdIndex BlockIds(Func);
+  const auto WriterSlot = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
+                                  Img && Func.Name == "apply_relocate_add"
+                              ? relocationWriterSlot(*Img, Func, StackDeltas)
+                              : std::nullopt;
   const bool ColdX64 = TheArch == Arch::X64 && Fmt == BinaryFormat::ELF &&
                        Img && x86LinuxColdPart(*Img, Func.Entry);
   const bool ColdPart = KernelRegparm && x86LinuxColdPart(*Img, Func.Entry);
@@ -3814,6 +3975,7 @@ void recoverCallAbi(
       // joins. The declaration's fixed prefix does not change. Only use
       // a full, unchanged word reaching the call on every incoming path.
       std::optional<size_t> LoggerWords;
+      MedOp *FormatChoice = nullptr;
       uint64_t LoggerPointers = UINT64_MAX;
       if (Logger && TheArch == Arch::X86 && StackOnlyCall) {
         const auto FormatSlot =
@@ -3828,10 +3990,29 @@ void recoverCallAbi(
           return std::nullopt;
         };
         if (auto It = ReachingStackStores.find(FormatSlot);
-            It != ReachingStackStores.end())
-          LoggerWords = Words(It->second);
-        else if (auto Join = StackJoins.Slots.find(FormatSlot);
-                 Join != StackJoins.Slots.end()) {
+            It != ReachingStackStores.end()) {
+          const auto &V = It->second;
+          if (V.isConst())
+            LoggerWords = Words(V);
+          else if (auto *Choice = selectedFormatSpill(*Img, Func, Blk, Op, V,
+                                                      BlockIds, StackDeltas)) {
+            const auto &Left = Choice->Inputs[1];
+            const auto &Right = Choice->Inputs[2];
+            // Call recovery can run again after propagation. A previous
+            // binding still proves the arity; do not count the private
+            // spill as an extra argument on the second pass.
+            if (Left.Provenance == Right.Provenance &&
+                (Left.Provenance == ConstantAddressProvenance::Unknown ||
+                 Left.Provenance == ConstantAddressProvenance::DataAddress)) {
+              const auto Count = Words(Left);
+              if (Count && Count == Words(Right)) {
+                LoggerWords = Count;
+                FormatChoice = Choice;
+              }
+            }
+          }
+        } else if (auto Join = StackJoins.Slots.find(FormatSlot);
+                   Join != StackJoins.Slots.end()) {
           // A spill immediately above the pushed prefix is not an
           // anonymous argument. All leaves of this bounded store plan
           // must prove the same arity, not necessarily the same text.
@@ -6482,6 +6663,10 @@ void recoverCallAbi(
           ++I;
         if (I == *LoggerWords) {
           CompleteLogger = true;
+          if (FormatChoice)
+            FormatChoice->Inputs[1].Provenance =
+                FormatChoice->Inputs[2].Provenance =
+                    ConstantAddressProvenance::DataAddress;
           StackPart.resize(I);
           StackPartOffsets.resize(I);
           // cdecl reaches the format through stack stores, not through
@@ -6572,6 +6757,25 @@ void recoverCallAbi(
               FoundFP.clear();
             }
           }
+        }
+      }
+      if (WriterSlot && CI.IsIndirect && !IsIndirectImport &&
+          !CI.ArgumentsInCalleeRegisterOrder && !IntegerSummary &&
+          !CI.ArgumentsFromPrototype && !CI.SourceCalleeType &&
+          !Op.SourceCallHint && !Op.ScalarCallSignature &&
+          !Op.IntegerCallSignature && !Op.IsTailCall && Op.NumInputs == 1 &&
+          FoundFP.empty() && StackPart.empty() && IntPart.size() >= 3 &&
+          IntPartSlots[0] == 0 && IntPartSlots[1] == 1 &&
+          IntPartSlots[2] == 2 && IntPart[0].Size == 8 &&
+          IntPart[1].Size == 8 && IntPart[2].isConst() &&
+          (IntPart[2].ConstVal == 4 || IntPart[2].ConstVal == 8)) {
+        const auto Src = StackDeltas.query(IntPart[1]);
+        const auto Slot = StackDeltas.query(*WriterSlot);
+        if (Src && Slot && *Src >= *Slot + 8 && *Src <= -8 &&
+            reloadsWriter(Op, Blk, *WriterSlot, DefSites)) {
+          CI.ArgumentsFromPrototype = true;
+          IntPart.resize(3);
+          IntPartSlots.resize(3);
         }
       }
       if (KernelRegparm && CI.IsIndirect && !IsIndirectImport &&

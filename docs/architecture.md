@@ -20349,6 +20349,31 @@ an early return or borrows a guest spill slot for compiler storage.
 Do not infer a count from a runtime format load or discard the saved
 parser index stores.
 
+On i386, `trace_event_printf` and `trace_output_call` may pass the result
+of `trace_event_format(iter, fmt)` in EDX. Follow the defining call and
+both original operands. ECX still starts the list after the *original*
+named stack words, not after the converted string. The fixed two-word
+`trace_seq_puts` call takes data in EDX, not a format. For a loop using
+a spilled choice of two literal formats, prove the entry store, disjoint
+intervening writes and the same argument count on both alternatives.
+Only mark the choice as relocated once the complete outgoing prefix is
+present. The private spill is not itself an extra argument.
+
+Bind a broadcast clock getter's constant return to its own stated data
+object before LLVM propagates it into callers. Do not replace a load of
+a dynamically allocated mask with the address of the pointer variable.
+Compare both layouts with the getters selected and with external getters.
+
+For the x86-64 module relocation writer, require a linked kernel, the
+entry store of the copy routine, a second store of `text_poke` to that
+same stack word and an indirect call through its reload. Both targets
+take the destination, a pointer to the frame value and its byte count.
+A partial overwrite or unknown store invalidates the proof. Keep both
+function addresses relocatable. In LLVMC a header can supply a declaration
+even if the function is only addressed. Conversely, an image routine
+renamed to avoid a library collision must retain its linker symbol even
+when a second declaration gets a numbered C identifier.
+
 Direct image accesses and field updates on an independent allocation in
 a device factory need not alias the private save area. Continue to check
 the stored value for escape, and do not assume an unknown call returns a

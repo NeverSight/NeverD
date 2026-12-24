@@ -150,13 +150,15 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
         {Kind::Stack, 0, 4, 4},
         {Kind::Stack, 0, 8, 4},
         {Kind::Stack, 0, 12, 4}};
+    if (Name == "trace_seq_puts")
+      return llvm::ArrayRef(Words).take_front(2);
     if (Name == "on_each_cpu_cond_mask")
       return llvm::ArrayRef(Words).take_front(5);
     // drivers/base/core.c passes level, device and a va_format pointer.
     // kernel/trace/trace_seq.c and fs/seq_file.c pass seq, fmt and a
     // va_list by value. Unlike their printf variants these use regparm.
     if (Name == "__dev_printk" || Name == "trace_seq_vprintf" ||
-        Name == "seq_vprintf")
+        Name == "seq_vprintf" || Name == "trace_check_vprintf")
       return llvm::ArrayRef(Words).take_front(3);
     // kernel/panic.c: file, line, caller, taint, regs, args.
     if (Name == "__warn")
@@ -842,6 +844,10 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     }
     if (Name == "atomic_notifier_call_chain")
       return atomicNotifierCall(Image.Arch);
+    // The trace formatter transforms the named format before va_list
+    // forwarding. It is a fixed two-register call, not a printf family.
+    if (Name == "trace_event_format")
+      return registers({RAX, RDX}, RAX, Volatile);
     // lib/seq_buf.c takes the same fixed register list as the void
     // sequence helpers above, but returns an int overflow status.
     if (Name == "seq_buf_vprintf")
@@ -2672,6 +2678,59 @@ MedVar *pushedCpuMask(MedBlock &B, const MedOp &Call) {
   return &Mask->Inputs[1];
 }
 
+// A trace_seq_puts string is a fixed register operand, not a format
+// string. Give just that occurrence image provenance before LLVM sees it.
+void bindTraceText(const BinaryImage &Image, MedOp &Op,
+                   MedCallInfo *CI = nullptr) {
+  auto &Text = Op.Inputs[2];
+  if (Image.Arch != Arch::X86 || !Text.isConst() || Text.Size != 4 ||
+      Text.Provenance != ConstantAddressProvenance::Unknown ||
+      !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.Output.Size ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      (CI && CI->Args[1] != Text) ||
+      helperName(Image, Op.Inputs[0].ConstVal) != "trace_seq_puts" ||
+      !Image.isDataAddress(Text.ConstVal))
+    return;
+  Text.Provenance = ConstantAddressProvenance::DataAddress;
+  if (CI)
+    CI->Args[1] = Text;
+}
+
+// tick-broadcast.c returns either a linked object address or (for a
+// dynamically allocated cpumask) a loaded pointer. Only the former is a
+// relocation. Bind the return before LLVM propagates it to selected callers.
+void bindBroadcastObject(const BinaryImage &Image, MedFunc &F) {
+  if (Image.Arch != Arch::X86 ||
+      !llvm::StringRef(F.Name).starts_with("tick_get_broadcast_") ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      !F.CompleteLiftCoverage || F.SourceTypeHint || !F.Params.empty() ||
+      helperName(Image, F.Entry) != F.Name)
+    return;
+  const auto Object =
+      llvm::StringSwitch<llvm::StringRef>(F.Name)
+          .Case("tick_get_broadcast_device", "tick_broadcast_device")
+          .Case("tick_get_broadcast_mask", "tick_broadcast_mask")
+          .Case("tick_get_broadcast_oneshot_mask",
+                "tick_broadcast_oneshot_mask")
+          .Default({});
+  if (Object.empty())
+    return;
+  for (auto &B : F.Blocks)
+    for (auto &Op : B.Ops) {
+      if (Op.Dead || Op.Opcode != NdOp::RETURN || Op.NumInputs != 1)
+        continue;
+      auto &V = Op.Inputs[0];
+      if (!V.isConst() || V.Size != 4 ||
+          V.Provenance != ConstantAddressProvenance::Unknown ||
+          !Image.isDataAddress(V.ConstVal))
+        continue;
+      const auto *S = Image.findSymbolAt(V.ConstVal);
+      if (S && S->Name == Object && S->Size && !S->IsFunc && !S->IsSection &&
+          !S->IsBoundaryGuess && S->Origin == NameOrigin::Stated)
+        V.Provenance = ConstantAddressProvenance::DataAddress;
+    }
+}
+
 // Linux i386 passes bitmaps either in a regparm slot (the search
 // helpers) or on the stack (the fifth argument of the SMP dispatch).
 void bindBitmapAddress(const BinaryImage &Image, MedVar &V) {
@@ -2916,6 +2975,7 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
   ObjectBindings Objects;
   for (auto &F : Functions) {
     bindMachineLogHandle(Image, F);
+    bindBroadcastObject(Image, F);
     for (auto &B : F.Blocks)
       for (auto &Op : B.Ops) {
         if (Op.Dead || Op.Opcode != NdOp::CALL)
@@ -2926,6 +2986,8 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
           bindSmpOperands(Image, B, Op);
         else if (Op.IntegerCallSignature && Op.NumInputs == 4)
           Objects.collectHead(Image, F, Op);
+        else if (Op.IntegerCallSignature && Op.NumInputs == 3)
+          bindTraceText(Image, Op);
         if (Op.NumInputs == 2 && !Op.SourceCallHint &&
             !Op.ScalarCallSignature && Op.Inputs[0].isConst() &&
             Op.Inputs[1].Size == Image.getPointerSize() &&
@@ -2954,6 +3016,7 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
   ObjectBindings Objects;
   for (MedFunc &F : Functions) {
     bindMachineLogHandle(Image, F);
+    bindBroadcastObject(Image, F);
     std::optional<MedBlockIdIndex> Blocks;
     std::optional<VoidCallbackSites> Callbacks;
     for (MedCallInfo &CI : F.CallInfos) {
@@ -2988,6 +3051,9 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
         continue;
       if (!CI.IsIndirect && CI.Args.size() == 3)
         Objects.collectHead(Image, F, Op, &CI);
+      if (!CI.IsIndirect && CI.Args.size() == 2 && Op.IntegerCallSignature &&
+          Op.NumInputs == 3)
+        bindTraceText(Image, Op, &CI);
       if (Op.Output.Size || !Op.IntegerCallSignature ||
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)

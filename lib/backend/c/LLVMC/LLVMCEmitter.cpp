@@ -1401,6 +1401,16 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
             return Call && !Call->use_empty() &&
                    SelectedFunctions.contains(*Call->getFunction());
           });
+    // A saved library callback need not have a direct call to supply its
+    // header. writeForwardDecls leaves its declaration to that header even
+    // in a fragment containing only the address-taking body.
+    if (Fn.isDeclaration() && !Fn.isIntrinsic() && Fn.hasAddressTaken()) {
+      const char *Header = libc::headerFor(functionIdentifier(Fn), Opts.Format);
+      if (Header && !userDeclaresRoutine(cNameOfGlobal(Fn.getName(), true)) &&
+          (OnlyFunction ? SelectedGlobals.count(&Fn)
+                        : isReferencedByProjection(Fn)))
+        Headers.insert(Header);
+    }
     if (!SelectedFunctions.contains(Fn))
       continue;
     if (Fn.isDeclaration() && !Fn.isIntrinsic() &&
@@ -3574,7 +3584,9 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // synthesized LLVM declaration. The linker label must use that same
     // identity, including when another declaration already uses its stem.
     const llvm::StringRef CName = FunctionSymbolNames.at(&Fn);
-    if (!linksByLabel(CName, Name))
+    // A copy in the image has an address-qualified stem. A collision
+    // adds a second suffix; use the known identity, not a spelling guess.
+    if (!HeaderRoutineCopies.contains(&Fn) && !linksByLabel(CName, Name))
       return Spelled;
     llvm::raw_string_ostream Label(Spelled.first);
     Label << " __asm__(\"";
