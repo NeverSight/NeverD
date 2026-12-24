@@ -7802,6 +7802,126 @@ tokens and both extra requests (401 → 403 overall). No selection or
 repair call explains the changes in answers, P90 (+7.02%) or tokens
 (+1.46%). Do not infer a causal benefit or penalty from this panel.
 
+### Building a directed evidence graph during reads
+
+`--graph-read-study` is a **billable, opt-in** comparison with serial
+reads alone. It adds `readGraph` to the [candidate ID experiment](#selecting-locally-verified-candidate-ids).
+It does not change regular Auto, manual effort, the GUI or the public
+answer format.
+
+**Capture the source before the answer.** Each successful, ordered
+`read_project_file` receipt in a supported lookup contributes its call ID
+and path. A reference is confirmed only by the next requested read, never
+by a filesystem search. A failed, repeated, parallel or mismatched read
+invalidates the chain. The final CSV supplies the field names, physical
+column numbers and one-based record positions (including the header).
+The question supplies the direction. For example, given:
+
+```csv
+destination,origin
+Bay,Mill
+Pier,Bay
+Mill,Pier
+```
+
+a request for the destination of Mill maps column 2 to column 1. The
+edge from origin Mill to destination Bay belongs to record 2. Bay as an
+origin is a different role. It cannot be substituted for the requested
+origin, nor can the verifier follow another hop. A repeated source has
+no unique witness even if its targets agree. A missing or ambiguous
+requested source disables the check. The graph lives for this read chain
+only. Its audit event records source and row counts and column positions,
+not identifiers, cell values or the selected record.
+
+**Bind the draft, not the key.** The verifier reuses the directed binding
+index, CSV decoder and whole-answer proof. It can bind a complete pair of
+named assignments or a two-column projection with its own exact header
+and contiguous records, even in the opposite column order. For example,
+`origin: Mill, destination: Pier` contradicts the table. A bare pair
+between overlapping domains does not establish these roles. A supporting
+row must name a unique source and match its actual edge. Unseen targets,
+inconsistent support and competing conclusions do not qualify. All
+interpretation is private: the original answer and its fragment positions
+are preserved.
+
+A definite local check still comes first. An unresolved multi-clause
+answer without a provable candidate costs no extra model request. The
+private reader can only select a listed ID or abstain; it receives no
+graph, file or answer key in addition to the question, numbered draft,
+query field names and candidate references. Only a proven conflict
+allows a single hint-free recheck without tools at the original effort.
+The study reports `graphTurns`, `graphRows`, `graphChoices` and
+`graphRechecks` separately. A gain elsewhere cannot by itself qualify
+the graph. Exact visible answers and strict evidence are still scored
+independently of the local verdict.
+
+With a configured Morph Responses profile and an unused receipt path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --graph-read-study --paired-rounds 4 \
+  --samples graph-read.jsonl
+```
+
+**Offline calibration.** The prior 15 unbound lookups covered six inputs:
+nine unparsed answers and six role collisions. Only counters and digests
+survived. Simulated drafts on those inputs, with the recorded clause
+counts, tested explicit and reversed column order, incorrect supporting
+rows, abstentions, conflicts and repeated errors. They do not establish
+that the 15 original answers were recoverable. With correct scripted
+answers, the original serial executable and both arms sent identical
+requests: 86 per arm on the previous file panel, 94 on the new full
+panel. All ten new lookup projections, including two follow-ups, had
+independently checked field roles, chain lengths and table dimensions.
+
+**Four rounds: keep disabled.** Both arms used the same frozen Release
+build (dev `a63fa41f86` plus `7ebb38d616`) and `morph-dsv41flash-1214`
+on Responses. Each round repeated 32 new turns in balanced order:
+24 file turns (four follow-ups, eight direct lookups, 62 required reads)
+and eight text controls. There were 256 attempts, not 256 distinct
+questions. No paid calibration, replacement runs or changes to scoring.
+
+Across **all 128 pairs**, serial reads → graph trial gave 106 → 111
+exact answers, 100 → 105 confirmed strict passes and 6.568 → 5.774 s
+P90. One first-round serial answer lacked a complete usage receipt.
+It was not a pass and was not priced as zero. The table compares only
+the **127 fully metered pairs**. P90 is nearest-rank end-to-end time;
+tokens sum input and output over all requests, including assessments.
+Rows overlap.
+
+| Scope | Pairs | Visible correct | Strict passes | P90 (s) | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All metered | 127 | 106 → 111 | 100 → 105 | 6.550 → 5.774 | 321,722 → 310,730 |
+| File turns | 95 | 75 → 80 | 69 → 74 | 5.567 → 5.201 | 290,348 → 277,306 |
+| Explicit serial reads | 87 | 67 → 72 | 67 → 72 | 4.849 → 4.768 | 216,362 → 215,248 |
+| Direct lookups | 32 | 20 → 25 | 20 → 25 | 4.849 → 4.768 | 83,486 → 82,349 |
+| Overlapping lookup domains | 20 | 10 → 13 | 10 → 13 | 4.595 → 3.825 | 49,457 → 48,692 |
+| Ordering | 12 | 8 → 5 | 8 → 5 | 4.034 → 3.909 | 33,330 → 33,483 |
+| Unchanged controls | 40 | 39 → 39 | 33 → 33 | 8.453 → 8.464 | 105,360 → 95,482 |
+| Round 1 | 31 | 29 → 28 | 28 → 27 | 6.550 → 5.266 | 76,404 → 73,224 |
+| Round 2 | 32 | 25 → 28 | 23 → 26 | 5.558 → 5.676 | 83,082 → 81,918 |
+| Round 3 | 32 | 26 → 27 | 24 → 26 | 6.250 → 5.774 | 82,523 → 78,495 |
+| Round 4 | 32 | 26 → 28 | 25 → 26 | 6.588 → 6.111 | 79,713 → 77,093 |
+
+**What happened at the gate.** The trial built 40 graphs (32 direct
+lookups and eight follow-ups; 168 data rows). There were 33 local
+matches. Seven direct answers with overlapping roles could not be
+verified: two single clauses and five multi-clause replies without a
+provable candidate. None triggered a private request. The only ID
+selection request in the whole study was on a filter task; it abstained
+(169 tokens, 941 ms). There were no answer rechecks. Controlled tests,
+not this model run, exercised the graph's correction path.
+
+**Why not enable it?** Eleven answers improved and six regressed,
+including four losses on ordering tasks; strict passes gained 13 and
+lost eight. Both arms made 120 requests and used 74,544 input tokens on
+direct lookups. No graph correction explains the five additional exact
+answers. Overall metered P90 fell 11.85% but P95 rose from 7.123 to
+8.306 s. Unchanged controls accounted for 9,878 of the 10,992 tokens
+saved (3.42% overall). Incomplete metering, paired losses and no
+demonstrated graph correction fail the promotion criteria. These results
+do not show that the graph improved accuracy, latency or cost.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
