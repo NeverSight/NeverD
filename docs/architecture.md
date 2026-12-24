@@ -14970,6 +14970,14 @@ with the data-slot role has a symbol-value policy, which
 `DataSymbolBinding.cpp` asserts when it is compiled: `R_PPC_GLOB_DAT` and
 `R_PPC64_GLOB_DAT` had none, and one GOT slot of a GNU-linked PowerPC image
 refused every function of it.
+A call whose target is loaded through such a slot names the symbol as well.
+Position-independent code reaches a library's exported function pointer, or
+a table of them, through the GOT, and HighC's call-target printer reads the
+slot as every other load of it is read (`immutableSlotAddress`):
+`(*(void **)((uintptr_t)&hook.b[0]))()`. It printed the slot's own address
+before, a number of the original image that no rebuilt program has,
+`(**(void ***)(0x3FD8))()`, for each call of a hook or of a method table's
+member a library exports.
 ELF string-table reads share `getLinkedStringTable` for original and reconstructed
 headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol

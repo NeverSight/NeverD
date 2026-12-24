@@ -814,6 +814,72 @@ TEST_F(DataSymbolBindingTest, BoundSlotsHoldTheAddressesOfExternalFunctions) {
   }
 }
 
+// Position-independent code reaches a library's exported function pointer,
+// or a table of them, through the GOT: the cell holds the variable's
+// address, which the call loads its target from. The call names the
+// variable as every other load of the cell does. Before, it printed the
+// cell's own address, one of the original image that no rebuilt program
+// has: `(**(void ***)(0x3FD8))()`.
+TEST_F(DataSymbolBindingTest, CallsThroughExportedPointerVariablesNameThem) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    // Neither call passes an argument: what they test is the function they
+    // reach, through the variable and through the table's member.
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "exported-hook",
+        "int first(void) { return 5; }\n"
+        "int (*hook)(void) = first;\n"
+        "struct ops { int pad; int (*run)(void); } table = { 0, first };\n"
+        "int call_hook(void) { return hook() + 1; }\n"
+        "int call_table(void) { return table.run() + 2; }\n"
+        "void set_hooks(int (*f)(void)) { hook = f; table.run = f; }\n",
+        {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+         "common-page-size=" + Page}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    const auto C = source(*Loaded, false,
+                          {"first", "call_hook", "call_table", "set_hooks"});
+    EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+    // No call dereferences a number: each names an object the unit defines.
+    for (const char *Raw : {"*)(0x", "*)((uintptr_t)(*(void **)(0x"})
+      EXPECT_EQ(C.find(Raw), std::string::npos) << Raw << '\n' << C;
+    const auto Output = tmpFile(std::string(Target) + "-exported-hook.c");
+    std::ofstream(Output) << C;
+    const auto Program = tmpFile(std::string(Target) + "-exported-hook");
+    std::vector<std::string> Args = {"--target=" + std::string(Target), "-O2",
+                                     "-ffreestanding", "-fno-strict-aliasing",
+                                     Output.string()};
+    const bool RunNative = CanRunX64ELF && Loaded->Arch == Arch::X64;
+    if (RunNative) {
+      const auto Harness = tmpFile("exported-hook-main.c");
+      std::ofstream(Harness)
+          << "int call_hook(void); int call_table(void);\n"
+             "void set_hooks(int (*)(void));\n"
+             "static int other(void) { return 41; }\n"
+             "int main(void) {\n"
+             "  if (call_hook() != 6 || call_table() != 7)\n"
+             "    return 1;\n"
+             "  set_hooks(other);\n"
+             "  return call_hook() != 42 || call_table() != 43;\n"
+             "}\n";
+      Args.push_back(Harness.string());
+    } else {
+      Args.push_back("-c");
+    }
+    Args.push_back("-o");
+    Args.push_back(Program.string());
+    const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+    if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+      GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+    EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+    if (RunNative && Compile.ok())
+      EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  }
+}
+
 // A weak reference to a routine a header declares keeps its null test. The
 // header's declaration does not say the address may be null, so each view
 // says it: HighC tests a weak alias of the symbol, and LLVM C declares the

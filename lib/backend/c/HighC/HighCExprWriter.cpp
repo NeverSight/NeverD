@@ -8837,8 +8837,18 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
           !isExactAddressProvenance(Off->ConstProvenance)) {
         const HighExpr *Vptr = peelIntegerViewOps(Ptr);
         std::string SlotBase;
-        if (Vptr && Vptr->Kind == ExprKind::Load && !Vptr->Operands.empty() &&
-            Vptr->Operands[0]) {
+        // The table's address read from a slot the loader binds is the
+        // symbol's, as every other load of the slot prints it: a call
+        // through an exported table of a library, `ops.run(v)`, whose
+        // address position-independent code takes from the GOT.
+        if (const auto Bound = Vptr && Vptr->Kind == ExprKind::Load &&
+                                       !Vptr->Operands.empty() &&
+                                       Vptr->Operands[0]
+                                   ? immutableSlotAddress(*Vptr)
+                                   : std::nullopt) {
+          SlotBase = *Bound;
+        } else if (Vptr && Vptr->Kind == ExprKind::Load &&
+                   !Vptr->Operands.empty() && Vptr->Operands[0]) {
           // Address of the vfptr load is the object pointer.  If that
           // pointer is itself a field load, print the field; do not call
           // typedMemberAccess on the Load (offset-0 of TPtr would add `->p`).
@@ -8883,6 +8893,24 @@ std::string HighCWriter::indirectCalleeStr(const HighExpr &E,
         E.Type->Pointee->Kind == NdTypeKind::Func)
       return "(*" + exprStr(E) + ")";
     return UntypedCallee("(uintptr_t)(" + exprStr(E) + ")");
+  }
+  // The innermost load of a slot the loader binds reads its symbol's
+  // address, as every other load of the slot prints it. The slot's own
+  // address is one of the original image, which no rebuilt program has: a
+  // call through an exported function pointer of a library, `hook(v)`,
+  // whose address position-independent code takes from the GOT, called
+  // `(**(void ***)(0x3FD8))()`.
+  if (Depth >= 1) {
+    const HighExpr *Innermost = peelIntegerViewOps(&E);
+    for (unsigned Level = 1; Innermost && Level < Depth; ++Level)
+      Innermost = peelIntegerViewOps(Innermost->Operands[0].get());
+    if (const auto Bound =
+            Innermost ? immutableSlotAddress(*Innermost) : std::nullopt) {
+      if (Depth == 1)
+        return UntypedCallee(*Bound);
+      return UntypedCallee("(" + std::string(Depth - 1, '*') + "(void " +
+                           std::string(Depth, '*') + ")(" + *Bound + "))");
+    }
   }
   // A slot of the image the code calls through prints as its object.
   if (Depth == 1)
