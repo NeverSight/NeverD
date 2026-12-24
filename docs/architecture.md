@@ -25385,6 +25385,16 @@ error-detection code must hold, and a sector of Form 2 is no file's. It
 reads the primary volume descriptor and its directory tree; `identify`
 names the console, the volume and the boot file.
 
+The Object Inspector lists a disc image's tree as its Files table, an ISO
+9660 image's (`iso9660::Disc::walk`) and an Xbox disc's
+(`xbe::listXboxDisc`), and extracts a file by its path or its index. A
+record's CD-ROM XA attributes, from its system use area, say whether its
+file is held in Form 2 sectors, interleaved or a CD-DA track;
+`iso9660::Disc::readable` is the one place that decides which files are a
+run of data sectors to copy, for the loaders and the inspector alike. The
+walk lists no directory twice and none past the path limit, and a
+directory it cannot read is a problem of the listing, not its end.
+
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each
 segment at the address its header names, as code where the chip's

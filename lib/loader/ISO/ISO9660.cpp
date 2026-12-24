@@ -14,13 +14,17 @@
 
 #include "neverd/loader/Limits.h"
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <array>
 #include <cstring>
 #include <optional>
+#include <string>
 
 namespace neverd::iso9660 {
 namespace {
@@ -43,7 +47,12 @@ constexpr unsigned kBlockSizeAt = 128, kRootAt = 156;
 // A directory record's fields.
 constexpr unsigned kRecordMinBytes = 34, kExtentAt = 2, kSizeAt = 10;
 constexpr unsigned kFlagsAt = 25, kNameBytesAt = 32, kNameAt = 33;
-constexpr uint8_t kDirectoryFlag = 0x02;
+constexpr unsigned kUnitSizeAt = 26, kGapAt = 27;
+constexpr uint8_t kDirectoryFlag = 0x02, kMoreExtentsFlag = 0x80;
+// CD-ROM XA's part of a record's system use area: owner ids, attributes,
+// its signature and a file number.
+constexpr unsigned kXABytes = 14, kXAAttributesAt = 4, kXASignatureAt = 6,
+                   kXAReservedAt = 9;
 
 llvm::Error failure(const llvm::Twine &Message) {
   return llvm::createStringError(llvm::inconvertibleErrorCode(),
@@ -204,11 +213,31 @@ llvm::Expected<std::vector<Entry>> Disc::list(const Entry &Directory) const {
       // The first two name the directory itself and its parent.
       if (!(Name.size() == 1 && Name[0] <= 1)) {
         Entry E;
-        E.Name = key(llvm::StringRef(
-            reinterpret_cast<const char *>(Name.data()), Name.size()));
+        const llvm::StringRef Spelled(
+            reinterpret_cast<const char *>(Name.data()), Name.size());
+        E.Name = key(Spelled);
+        E.Identifier =
+            Spelled.take_until([](char C) { return C == ';'; }).str();
+        if (E.Identifier.size() > 1 && E.Identifier.back() == '.')
+          E.Identifier.pop_back();
         E.Extent = llvm::support::endian::read32le(Record.data() + kExtentAt);
         E.Size = llvm::support::endian::read32le(Record.data() + kSizeAt);
         E.Directory = Record[kFlagsAt] & kDirectoryFlag;
+        E.MoreExtents = Record[kFlagsAt] & kMoreExtentsFlag;
+        E.Interleaved = Record[kUnitSizeAt] || Record[kGapAt];
+        // The system use area follows the name and the byte that pads an
+        // even-length one.
+        const size_t SystemUse = kNameAt + Name.size() + (Name.size() % 2 == 0);
+        // Its last five bytes are reserved zeros, which tells it from a
+        // System Use Sharing Protocol entry that happens to hold "XA".
+        if (SystemUse + kXABytes <= Length &&
+            Record[SystemUse + kXASignatureAt] == 'X' &&
+            Record[SystemUse + kXASignatureAt + 1] == 'A' &&
+            llvm::all_of(Record.slice(SystemUse + kXAReservedAt,
+                                      kXABytes - kXAReservedAt),
+                         [](uint8_t B) { return B == 0; }))
+          E.XAAttributes = llvm::support::endian::read16be(
+              Record.data() + SystemUse + kXAAttributesAt);
         Entries.push_back(std::move(E));
       }
       At += Length;
@@ -246,10 +275,99 @@ llvm::Expected<Entry> Disc::find(llvm::StringRef Path) const {
   return Current;
 }
 
-llvm::Expected<std::vector<uint8_t>> Disc::read(const Entry &File,
-                                                uint64_t MaxBytes) const {
+llvm::Error Disc::readable(const Entry &File) const {
   if (File.Directory)
     return failure(File.Name + " is a directory");
+  if (File.MoreExtents)
+    return failure(File.Name +
+                   " goes on in another record of its directory, which this "
+                   "reader does not join");
+  const uint16_t Attributes = File.XAAttributes.value_or(0);
+  if (Attributes & xa::Audio)
+    return failure(File.Name + " is a CD-DA audio track, which holds no data "
+                               "sectors");
+  if (Attributes & xa::Form2)
+    return failure(File.Name + " is held in CD-ROM XA Form 2 sectors (audio "
+                               "or video), not in data sectors");
+  if (File.Interleaved || (Attributes & xa::Interleaved))
+    return failure(File.Name + "'s sectors interleave with those of others");
+  return llvm::Error::success();
+}
+
+std::optional<llvm::ArrayRef<uint8_t>> Disc::span(const Entry &File) const {
+  if (SectorLayout != Layout::Cooked)
+    return std::nullopt;
+  const uint64_t At = uint64_t(File.Extent) * kCookedBytes;
+  if (Bytes.size() < At || Bytes.size() - At < File.Size)
+    return std::nullopt;
+  return Bytes.slice(At, File.Size);
+}
+
+uint64_t Disc::dataOffset(uint32_t Sector) const {
+  switch (SectorLayout) {
+  case Layout::Cooked:
+    return uint64_t(Sector) * kCookedBytes;
+  case Layout::RawMode1:
+    return uint64_t(Sector) * kRawBytes + 16;
+  case Layout::RawMode2:
+    return uint64_t(Sector) * kRawBytes + 24;
+  }
+  llvm_unreachable("an unknown sector layout");
+}
+
+Listing Disc::walk(uint32_t MaxEntries) const {
+  Listing Out;
+  llvm::DenseSet<uint32_t> Listed{Root.Extent};
+  struct Pending {
+    std::string Path;
+    Entry Directory;
+    uint32_t Depth;
+  };
+  llvm::SmallVector<Pending, 16> Stack{{"", Root, 0}};
+  while (!Stack.empty()) {
+    Pending P = Stack.pop_back_val();
+    llvm::Expected<std::vector<Entry>> Entries = list(P.Directory);
+    if (!Entries) {
+      Out.Problems.push_back((P.Path.empty() ? "/" : P.Path) + ": " +
+                             llvm::toString(Entries.takeError()));
+      continue;
+    }
+    // What this directory holds, ahead of what the directories before it
+    // on the stack hold.
+    llvm::SmallVector<Pending, 16> Inner;
+    for (Entry &E : *Entries) {
+      if (Out.Items.size() >= MaxEntries) {
+        Out.Problems.push_back("the tree has more than " +
+                               std::to_string(MaxEntries) +
+                               " entries; the rest are not listed");
+        return Out;
+      }
+      std::string Path = P.Path + "/" + E.Identifier;
+      if (E.Directory) {
+        if (P.Depth + 1 >= limits::loader::kMaxISOPathDepth)
+          Out.Problems.push_back(
+              Path + " is deeper than " +
+              std::to_string(limits::loader::kMaxISOPathDepth) +
+              " names; what it holds is not listed");
+        else if (!Listed.insert(E.Extent).second)
+          Out.Problems.push_back(Path + " at sector " +
+                                 std::to_string(E.Extent) +
+                                 " is a directory listed before; it is not "
+                                 "listed again");
+        else
+          Inner.push_back({Path, E, P.Depth + 1});
+      }
+      Out.Items.push_back({std::move(Path), std::move(E)});
+    }
+    Stack.append(Inner.rbegin(), Inner.rend());
+  }
+  return Out;
+}
+
+llvm::Expected<std::vector<uint8_t>> Disc::read(const Entry &File,
+                                                uint64_t MaxBytes) const {
+  if (llvm::Error Refused = readable(File))
+    return std::move(Refused);
   if (File.Size > MaxBytes)
     return failure(File.Name + " is " + llvm::Twine(File.Size) +
                    " bytes, more than " + llvm::Twine(MaxBytes));

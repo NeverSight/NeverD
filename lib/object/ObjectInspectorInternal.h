@@ -159,6 +159,17 @@ llvm::Error inspectELF64LE(llvm::StringRef, Report &);
 llvm::Error inspectMachO(const llvm::object::MachOObjectFile &, Report &);
 llvm::Error inspectUniversal(const llvm::object::MachOUniversalBinary &,
                              const llvm::json::Object &Request, Report &);
+/// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
+llvm::Error inspectISO9660(llvm::StringRef File, Report &);
+llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);
+/// The bytes of the file \p Member names, by its path or by its index in
+/// the files table: a part of \p File where the image holds them in one
+/// run, else a copy kept in \p Copy.
+llvm::Expected<llvm::StringRef>
+extractISO9660File(llvm::StringRef File, const llvm::json::Value &Member,
+                   std::vector<uint8_t> &Copy);
+llvm::Expected<llvm::StringRef>
+extractXboxDiscFile(llvm::StringRef File, const llvm::json::Value &Member);
 
 llvm::json::Object inspectNativeBuffer(llvm::MemoryBufferRef Buffer,
                                        const llvm::json::Object &Request,

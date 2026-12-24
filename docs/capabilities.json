@@ -16055,16 +16055,30 @@
       "owner": "loader",
       "targets": [
         "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it, a PlayStation 2 disc's R5900 ELF file included",
-        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked"
+        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked",
+        "The tree of an ISO 9660 image, a PlayStation disc's or any other's, as the Object Inspector's files table: each entry's path, size, first sector, data offset and the kind its record and CD-ROM XA attributes give; a file extracted by its path or its index in the table"
       ],
       "docs": [
-        "docs/architecture.md"
+        "docs/architecture.md",
+        "docs/object-inspector.md"
       ],
       "limitations": [
         "Only the primary volume descriptor's tree is read: no Joliet or Rock Ridge names, and no other track of the disc.",
-        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is."
+        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is.",
+        "A file held in CD-ROM XA Form 2 or CD-DA sectors, interleaved with others or in more than one record is listed, and its extraction is refused by name."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.ADiscImageListsItsTreeAndGivesItsFiles",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",
@@ -16374,17 +16388,30 @@
       "owner": "loader",
       "targets": [
         "Original Xbox disc images: the default.xbe of the root of the XDVDFS volume, loaded as the XBE loader loads it",
-        "Images of the game partition, and images of the whole disc with the volume where the game partition lies"
+        "Images of the game partition, and images of the whole disc with the volume where the game partition lies",
+        "The tree of the XDVDFS volume as the Object Inspector's files table, each directory's entries by name; a file extracted by its path or its index in the table"
       ],
       "docs": [
-        "docs/architecture.md"
+        "docs/architecture.md",
+        "docs/object-inspector.md"
       ],
       "limitations": [
-        "Only the root's default.xbe is read: other files of the volume are not listed or extracted.",
+        "Only the root's default.xbe loads for decompiling; the Object Inspector lists and extracts the other files.",
         "The video partition of a whole disc's image and Xbox 360 discs' default.xex are not read.",
         "A volume whose directory links form a cycle or run past their table, or whose game runs past the image, does not load and says why."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AnXboxDiscListsItsTreeAndGivesItsFiles",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",

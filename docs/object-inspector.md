@@ -66,6 +66,24 @@ place), the Menus table (each item by its path through the menu, with its
 command id) and the Accelerators table (each key and the command id it
 sends). A Mach-O file set lists its
 images as the File Set Images table; each loads on its own.
+
+A disc image lists its volume's tree as the Files table: an ISO 9660 image
+(a PlayStation disc or any other, of 2048-byte sectors or of raw 2352-byte
+sectors) and the XDVDFS volume of an original Xbox disc. Each row gives an
+entry's path, its size, its first sector and where its data starts in the
+image, and for ISO 9660 the kind of data its record and CD-ROM XA
+attributes give. Extract a file by its path or its index in the table:
+
+```sh
+neverd objdump game.bin --table=files
+neverd objdump game.bin --member=/SLUS_007.70 --extract -o boot.exe
+```
+
+A file held in Form 2 sectors (XA audio, STR video), a CD-DA track, a file
+whose sectors interleave with others and a file recorded in more than one
+record are listed, and their extraction is refused by name. A directory
+reached again, a tree deeper than the path limit or a directory that
+cannot be read is a diagnostic, and the rest of the tree is listed.
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
@@ -173,8 +191,9 @@ enabled. The executable reports availability for its own build.
 | native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
-| native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | image | — | — | — | — | Boot file loaded by neverd decompile |
-| native | xbox-disc / xdvdfs | i386 | image | — | — | — | — | default.xbe loaded by neverd decompile |
+| native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
+| native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
+| native | iso9660 / iso9660,raw-mode1,raw-mode2 | — | container | Yes | Yes | — | — | Files of the primary volume's tree |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |

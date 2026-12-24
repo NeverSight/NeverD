@@ -68,7 +68,7 @@ bool hasPlayStationDisc(llvm::ArrayRef<uint8_t> Bytes) {
   return Disc->system() == kSystem;
 }
 
-llvm::Expected<DiscBoot> readDiscBoot(llvm::ArrayRef<uint8_t> Bytes) {
+llvm::Expected<DiscBoot> findDiscBoot(llvm::ArrayRef<uint8_t> Bytes) {
   llvm::Expected<iso9660::Disc> Disc = iso9660::Disc::open(Bytes);
   if (!Disc)
     return Disc.takeError();
@@ -102,6 +102,17 @@ llvm::Expected<DiscBoot> readDiscBoot(llvm::ArrayRef<uint8_t> Bytes) {
                     .take_until([](char C) { return C == ';'; })
                     .str();
   }
+  return Boot;
+}
+
+llvm::Expected<DiscBoot> readDiscBoot(llvm::ArrayRef<uint8_t> Bytes) {
+  llvm::Expected<DiscBoot> Found = findDiscBoot(Bytes);
+  if (!Found)
+    return Found.takeError();
+  DiscBoot Boot = std::move(*Found);
+  llvm::Expected<iso9660::Disc> Disc = iso9660::Disc::open(Bytes);
+  if (!Disc)
+    return Disc.takeError();
   llvm::Expected<iso9660::Entry> File = Disc->find(Boot.Path);
   if (!File)
     return File.takeError();

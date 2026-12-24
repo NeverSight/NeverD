@@ -314,6 +314,12 @@ inline constexpr uint32_t kMaxISODirectoryBytes = 4u << 20;
 inline constexpr uint32_t kMaxISOPathDepth = 32;
 inline constexpr uint32_t kMaxDiscBootFileBytes = 32u << 20;
 inline constexpr uint32_t kMaxDiscConfigBytes = 64u << 10;
+/// The most entries a listing of a disc image's tree gives (a DVD of the
+/// PlayStation 2 holds a few thousand files), and the largest file copied
+/// out of a raw image, whose sectors hold the file's data apart (a CD holds
+/// at most 870 MiB).
+inline constexpr uint32_t kMaxDiscEntries = 1u << 18;
+inline constexpr uint64_t kMaxDiscFileBytes = uint64_t(1) << 30;
 
 // lib/loader/XBE/XboxDisc.cpp
 /// The largest default.xbe read from an Xbox disc: the console has 64 MiB

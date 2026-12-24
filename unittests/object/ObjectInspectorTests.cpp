@@ -27,6 +27,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -953,6 +954,297 @@ TEST_F(ObjectInspector, NoOpExportAndSignedWriteRefusal) {
       query("certificate.exe",
             json::Object{{"action", "preview"}, {"plan", std::move(Plan)}});
   EXPECT_EQ(code(Denied), "input_signed");
+}
+
+// Disc images the tests lay out sector by sector. ISO 9660 writes a number
+// in both byte orders, the little-endian first.
+constexpr size_t kDiscSector = 2048;
+
+struct DiscBytes {
+  std::vector<uint8_t> B;
+  explicit DiscBytes(size_t Size) : B(Size, 0) {}
+  void put16(size_t At, uint16_t V) {
+    B[At] = uint8_t(V);
+    B[At + 1] = uint8_t(V >> 8);
+  }
+  void put32(size_t At, uint32_t V) {
+    for (unsigned I = 0; I < 4; ++I)
+      B[At + I] = uint8_t(V >> (8 * I));
+  }
+  void both16(size_t At, uint16_t V) {
+    put16(At, V);
+    B[At + 2] = uint8_t(V >> 8);
+    B[At + 3] = uint8_t(V);
+  }
+  void both32(size_t At, uint32_t V) {
+    put32(At, V);
+    for (unsigned I = 0; I < 4; ++I)
+      B[At + 4 + I] = uint8_t(V >> (8 * (3 - I)));
+  }
+  void text(size_t At, StringRef T) {
+    std::copy(T.begin(), T.end(), B.begin() + At);
+  }
+};
+
+// A directory record naming \p Name at sector \p Extent, with the CD-ROM XA
+// attributes \p XA in its system use area when given.
+std::vector<uint8_t> isoRecord(StringRef Name, uint32_t Extent, uint32_t Size,
+                               uint8_t Flags,
+                               std::optional<uint16_t> XA = std::nullopt) {
+  const size_t NameEnd = 33 + Name.size() + (Name.size() % 2 == 0);
+  DiscBytes R(NameEnd + (XA ? 14 : 0));
+  R.B[0] = uint8_t(R.B.size());
+  R.both32(2, Extent);
+  R.both32(10, Size);
+  R.B[25] = Flags;
+  R.both16(28, 1);
+  R.B[32] = uint8_t(Name.size());
+  R.text(33, Name);
+  if (XA) {
+    R.B[NameEnd + 4] = uint8_t(*XA >> 8);
+    R.B[NameEnd + 5] = uint8_t(*XA);
+    R.text(NameEnd + 6, "XA");
+  }
+  return R.B;
+}
+
+// A cooked image of a PlayStation disc: SYSTEM.CNF and the boot file it
+// names in the root, and a directory MOVIES that holds a stream in Form 2
+// sectors, a record LOOP naming MOVIES again, a file in two records and a
+// CD-DA track.
+std::vector<uint8_t> playStationImage(StringRef System = "PLAYSTATION") {
+  DiscBytes Image(28 * kDiscSector);
+  const size_t PVD = 16 * kDiscSector;
+  Image.B[PVD] = 1;
+  Image.text(PVD + 1, "CD001");
+  Image.B[PVD + 6] = 1;
+  std::fill_n(Image.B.begin() + PVD + 8, 64, ' ');
+  Image.text(PVD + 8, System);
+  Image.text(PVD + 40, "SLUS_00770");
+  Image.both32(PVD + 80, 28);
+  Image.both16(PVD + 128, kDiscSector);
+  const auto Root = isoRecord(StringRef("\0", 1), 18, kDiscSector, 0x02);
+  std::copy(Root.begin(), Root.end(), Image.B.begin() + PVD + 156);
+  Image.B[17 * kDiscSector] = 255;
+  Image.text(17 * kDiscSector + 1, "CD001");
+  const auto Directory = [&](uint32_t Sector, uint32_t Parent,
+                             std::vector<std::vector<uint8_t>> Records) {
+    Records.insert(Records.begin(),
+                   {isoRecord(StringRef("\0", 1), Sector, kDiscSector, 0x02),
+                    isoRecord(StringRef("\1", 1), Parent, kDiscSector, 0x02)});
+    size_t At = Sector * kDiscSector;
+    for (const auto &R : Records) {
+      std::copy(R.begin(), R.end(), Image.B.begin() + At);
+      At += R.size();
+    }
+  };
+  const std::string Config = "BOOT = cdrom:\\SLUS_007.70;1\r\n";
+  Directory(18, 18,
+            {isoRecord("MOVIES", 19, kDiscSector, 0x02),
+             isoRecord("SLUS_007.70;1", 21, 3000, 0),
+             isoRecord("SYSTEM.CNF;1", 20, uint32_t(Config.size()), 0)});
+  Directory(19, 18,
+            {isoRecord("INTRO.STR;1", 23, kDiscSector, 0, 0x3D55),
+             isoRecord("LOOP", 19, kDiscSector, 0x02),
+             isoRecord("PART.BIN;1", 25, kDiscSector, 0x80),
+             isoRecord("PART.BIN;1", 26, 100, 0),
+             isoRecord("TRACK.DA;1", 24, kDiscSector, 0, 0x4555)});
+  Image.text(20 * kDiscSector, Config);
+  for (size_t K = 0; K < 3000; ++K)
+    Image.B[21 * kDiscSector + K] = uint8_t(K * 7);
+  return Image.B;
+}
+
+// The same volume in raw sectors of Mode 2 Form 1, as a CD holds it.
+std::vector<uint8_t> rawImage(const std::vector<uint8_t> &Cooked) {
+  const auto BCD = [](uint32_t V) { return uint8_t((V / 10) << 4 | V % 10); };
+  const size_t Sectors = Cooked.size() / kDiscSector;
+  std::vector<uint8_t> Image(Sectors * 2352, 0);
+  for (size_t N = 0; N < Sectors; ++N) {
+    uint8_t *S = Image.data() + N * 2352;
+    std::fill_n(S + 1, 10, 0xFF);
+    const uint32_t Address = uint32_t(N) + 150;
+    S[12] = BCD(Address / 4500);
+    S[13] = BCD(Address / 75 % 60);
+    S[14] = BCD(Address % 75);
+    S[15] = 2;
+    S[18] = S[22] = 0x08;
+    std::copy_n(Cooked.data() + N * kDiscSector, kDiscSector, S + 24);
+    uint32_t Code = 0;
+    for (size_t I = 16; I < 2072; ++I) {
+      Code ^= S[I];
+      for (unsigned Bit = 0; Bit < 8; ++Bit)
+        Code = (Code >> 1) ^ (Code & 1 ? 0xD8018001u : 0);
+    }
+    for (unsigned I = 0; I < 4; ++I)
+      S[2072 + I] = uint8_t(Code >> (8 * I));
+  }
+  return Image;
+}
+
+TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
+  const auto Cooked = playStationImage();
+  write("disc.iso", toStringRef(Cooked));
+  write("disc.bin", toStringRef(rawImage(Cooked)));
+  write("other.iso", toStringRef(playStationImage("LINUX")));
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Files = [&](StringRef Name, std::vector<std::string> *Codes,
+                         json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", "files"}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Rows = Report.getArray("rows"))
+      for (const auto &R : *Rows) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    if (const auto *Found = Report.getArray("diagnostics"))
+      for (const auto &D : *Found)
+        Codes->push_back(
+            D.getAsObject()->getString("message").value_or("").str());
+    return Out;
+  };
+  const std::vector<Row> Tree{
+      {"/MOVIES", "", "Directory, sector 19"},
+      {"/SLUS_007.70", "0xbb8", "File, sector 21"},
+      {"/SYSTEM.CNF", "0x1d", "File, sector 20"},
+      {"/MOVIES/INTRO.STR", "0x800",
+       "Interleaved CD-ROM XA Form 2 file (audio or video), sector 23"},
+      {"/MOVIES/LOOP", "", "Directory, sector 19"},
+      {"/MOVIES/PART.BIN", "0x800",
+       "File whose data goes on in the next record, sector 25"},
+      {"/MOVIES/PART.BIN", "0x64", "File, sector 26"},
+      {"/MOVIES/TRACK.DA", "0x800", "CD-DA audio track, sector 24"}};
+  const std::vector<std::string> Loop{
+      "/MOVIES/LOOP at sector 19 is a directory listed before; it is not "
+      "listed again"};
+  for (StringRef Name : {"disc.iso", "disc.bin"}) {
+    std::vector<std::string> Problems;
+    json::Object Summary;
+    EXPECT_EQ(Files(Name, &Problems, &Summary), Tree) << Name.str();
+    EXPECT_EQ(Problems, Loop) << Name.str();
+    EXPECT_EQ(Summary.getString("format"), "psx-disc");
+    EXPECT_EQ(Summary.getString("profile"),
+              Name == "disc.iso" ? "iso9660" : "raw-mode2");
+    EXPECT_EQ(Summary.getString("boot"), "SLUS_007.70");
+    EXPECT_EQ(Summary.getString("console"), "playstation");
+    EXPECT_EQ(Summary.getString("volume"), "SLUS_00770");
+    // A file by its path, as SYSTEM.CNF spells it, and by its index.
+    std::vector<uint8_t> Boot(Cooked.begin() + 21 * kDiscSector,
+                              Cooked.begin() + 21 * kDiscSector + 3000);
+    unsigned Out = 0;
+    for (json::Value Member : {json::Value("/SLUS_007.70"),
+                               json::Value("slus_007.70;1"), json::Value(1)}) {
+      const std::string Output = path((Name + ".out" + Twine(Out++)).str());
+      const auto Done = query(Name, json::Object{{"action", "extract"},
+                                                 {"member", Member},
+                                                 {"output", Output}});
+      ASSERT_EQ(Done.getString("status"), "ok") << Name.str();
+      auto Written = MemoryBuffer::getFile(Output);
+      ASSERT_TRUE(Written);
+      EXPECT_EQ((*Written)->getBuffer(), toStringRef(Boot)) << Name.str();
+    }
+    // What is no run of data sectors is refused by name.
+    for (auto [Member, Why] :
+         {std::pair<StringRef, StringRef>{"/MOVIES/INTRO.STR", "Form 2"},
+          {"/MOVIES/TRACK.DA", "CD-DA audio track"},
+          {"/MOVIES/PART.BIN", "goes on in another record"},
+          {"/MOVIES", "is a directory"},
+          {"/MOVIES/NONE.BIN", "no NONE.BIN"}}) {
+      const auto Refused =
+          query(Name, json::Object{{"action", "extract"},
+                                   {"member", Member},
+                                   {"output", path("refused.out")}});
+      EXPECT_EQ(code(Refused), "invalid_selection") << Member.str();
+      EXPECT_TRUE(
+          StringRef(*Refused.getObject("diagnostic")->getString("message"))
+              .contains(Why))
+          << Member.str();
+      EXPECT_FALSE(sys::fs::exists(path("refused.out")));
+    }
+  }
+  // A file's bytes lie in one run of a cooked image only.
+  const auto Rows = query("disc.iso", json::Object{{"table", "files"}});
+  EXPECT_FALSE(row(Rows, 1).getArray("encoding")->empty());
+  EXPECT_TRUE(row(query("disc.bin", json::Object{{"table", "files"}}), 1)
+                  .getArray("encoding")
+                  ->empty());
+  // Any other volume is read the same way.
+  std::vector<std::string> Problems;
+  json::Object Summary;
+  EXPECT_EQ(Files("other.iso", &Problems, &Summary), Tree);
+  EXPECT_EQ(Summary.getString("format"), "iso9660");
+  EXPECT_FALSE(Summary.get("boot"));
+  EXPECT_EQ(code(query("disc.iso", json::Object{{"member", "/SYSTEM.CNF"}})),
+            "invalid_selection");
+}
+
+TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
+  // The volume's descriptor, the root's table of default.xbe and media,
+  // and media's table of intro.xmv and loop, which names the root again.
+  DiscBytes Volume(38 * kDiscSector);
+  const size_t Descriptor = 32 * kDiscSector;
+  for (size_t At : {Descriptor, Descriptor + 0x7EC})
+    Volume.text(At, "MICROSOFT*XBOX*MEDIA");
+  Volume.put32(Descriptor + 0x14, 33);
+  Volume.put32(Descriptor + 0x18, kDiscSector);
+  const auto Entry = [&](size_t At, uint16_t Left, uint16_t Right,
+                         uint32_t Sector, uint32_t Size, uint8_t Attributes,
+                         StringRef Name) {
+    Volume.put16(At, Left);
+    Volume.put16(At + 2, Right);
+    Volume.put32(At + 4, Sector);
+    Volume.put32(At + 8, Size);
+    Volume.B[At + 12] = Attributes;
+    Volume.B[At + 13] = uint8_t(Name.size());
+    Volume.text(At + 14, Name);
+  };
+  Entry(33 * kDiscSector, 5, 0, 34, kDiscSector, 0x10, "media");
+  Entry(33 * kDiscSector + 20, 0, 0, 35, 100, 0x20, "default.xbe");
+  Entry(34 * kDiscSector, 0, 7, 36, 50, 0x20, "intro.xmv");
+  Entry(34 * kDiscSector + 28, 0, 0, 33, kDiscSector, 0x10, "loop");
+  for (size_t K = 0; K < 50; ++K)
+    Volume.B[36 * kDiscSector + K] = uint8_t(0x40 + K);
+  write("xbox.iso", toStringRef(Volume.B));
+  const auto Report = query("xbox.iso", json::Object{{"table", "files"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  EXPECT_EQ(Report.getObject("summary")->getString("format"), "xbox-disc");
+  std::vector<std::pair<std::string, std::string>> Rows;
+  for (const auto &R : *Report.getArray("rows"))
+    Rows.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                    R.getAsObject()->getString("value").value_or("").str()});
+  EXPECT_EQ(Rows, (std::vector<std::pair<std::string, std::string>>{
+                      {"/default.xbe", "0x64"},
+                      {"/media", ""},
+                      {"/media/intro.xmv", "0x32"},
+                      {"/media/loop", ""}}));
+  ASSERT_EQ(Report.getArray("diagnostics")->size(), 1u);
+  EXPECT_EQ(
+      (*Report.getArray("diagnostics"))[0].getAsObject()->getString("message"),
+      "/media/loop at sector 33 is a directory listed before; it is "
+      "not listed again");
+  unsigned Out = 0;
+  for (json::Value Member : {json::Value("/MEDIA/INTRO.XMV"),
+                             json::Value("media\\intro.xmv"), json::Value(2)}) {
+    const std::string Output = path(("xbox.out" + Twine(Out++)).str());
+    const auto Done = query("xbox.iso", json::Object{{"action", "extract"},
+                                                     {"member", Member},
+                                                     {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(),
+              toStringRef(ArrayRef(Volume.B).slice(36 * kDiscSector, 50)));
+  }
+  EXPECT_EQ(code(query("xbox.iso", json::Object{{"action", "extract"},
+                                                {"member", "/media"},
+                                                {"output", path("dir.out")}})),
+            "invalid_selection");
 }
 
 } // namespace

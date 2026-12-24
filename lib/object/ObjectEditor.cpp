@@ -11,6 +11,8 @@
 
 #include "ObjectInspectorInternal.h"
 
+#include "neverd/loader/ISO/ISO9660.h"
+#include "neverd/loader/XBE/XboxDisc.h"
 #include "neverd/object/Limits.h"
 #include "neverd/object/PEChecksum.h"
 #include "neverd/patch/Limits.h"
@@ -644,6 +646,24 @@ json::Object extractNative(const std::filesystem::path &Path,
   auto File = snapshot(pathToUTF8(Path));
   if (!File)
     return failure("input_unavailable", toString(File.takeError()));
+  // A disc image's file, by its path or its index in the files table. Only
+  // the caller's output path is written, never a name the image gives.
+  const StringRef Image = (*File)->getBuffer();
+  const bool XboxDisc = xbe::hasXboxDisc(arrayRefFromStringRef(Image));
+  if (XboxDisc || iso9660::hasVolumeDescriptor(arrayRefFromStringRef(Image))) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a disc image's file by its path or its index");
+    std::vector<uint8_t> Copy;
+    Expected<StringRef> Data = XboxDisc
+                                   ? extractXboxDiscFile(Image, *Member)
+                                   : extractISO9660File(Image, *Member, Copy);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(*Data, Request.getString("output").value_or(""),
+                            Stop);
+  }
   auto Archive = llvm::object::Archive::create((*File)->getMemBufferRef());
   if (!Archive)
     return failure("unsupported_input", toString(Archive.takeError()));
