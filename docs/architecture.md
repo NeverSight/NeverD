@@ -5184,6 +5184,12 @@ lexers. It outlives the parser, including tokens expanded before a macro is
 redefined or removed. Published types, prototypes and diagnostics own their
 strings; neither parsing entry point retains the input or arena.
 
+The lexer classifies each declaration word once, sharing the spelling hash
+with the macro lookup. Macro expansion carries the replacement tokens' roles,
+not the invocation's. Only fixed spellings have lexical roles. The parser
+still resolves typedefs in the current library and decides whether a builtin
+alias can name a declarator at that position.
+
 A library's record ABI (`RecordABIs.def`) says what its data model does not:
 whether bit-fields go as Microsoft's compilers or the Itanium ABI place them,
 how far a scalar aligns in a record, four for long long and double under

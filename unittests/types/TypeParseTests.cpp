@@ -261,6 +261,51 @@ TEST(TypeParse, ARefusedDeclarationLeavesTheLibraryAsItWas) {
   EXPECT_EQ(Library.find("NEXT"), nullptr);
 }
 
+TEST(TypeParse, MacroReplacementsUseTheirOwnDeclarationRoles) {
+  const llvm::StringRef Source = R"(
+    #define API NTAPI
+    #define NTAPI __cdecl
+    #define QUAL __const__
+    #define ATTR _declspec(noreturn)
+    #define COUNT uint32_t
+    ATTR void API Stop(QUAL COUNT *value, int UINT);
+    #undef NTAPI
+    #undef QUAL
+    #define QUAL __volatile__
+    COUNT API Read(QUAL COUNT *value);
+  )";
+  // NTAPI is a convention in its own right, but its replacement takes
+  // precedence until #undef. A builtin alias can also be a parameter name.
+  for (bool Header : {false, true}) {
+    SCOPED_TRACE(Header);
+    TypeLibrary Library(DataModel::ILP32);
+    if (Header)
+      ASSERT_FALSE(readFreshHeader(Source, Library));
+    else
+      ASSERT_TRUE(parseCTypes(Source, Library).ok());
+    const auto *Stop = Library.findPrototype("Stop");
+    const auto *Read = Library.findPrototype("Read");
+    ASSERT_NE(Stop, nullptr);
+    ASSERT_NE(Read, nullptr);
+    EXPECT_EQ(Stop->Convention, CallingConvention::Cdecl);
+    EXPECT_EQ(Read->Convention, CallingConvention::Stdcall);
+    EXPECT_TRUE(Stop->NoReturn);
+    EXPECT_FALSE(Read->NoReturn);
+    ASSERT_EQ(Stop->Params.size(), 2u);
+    ASSERT_EQ(Read->Params.size(), 1u);
+    EXPECT_EQ(Stop->Params[1].Name, "UINT");
+    const auto &First = Stop->Params[0].Type->Element;
+    const auto &Second = Read->Params[0].Type->Element;
+    ASSERT_NE(First, nullptr);
+    ASSERT_NE(Second, nullptr);
+    EXPECT_EQ(First->TheBuiltin, Builtin::UInt);
+    EXPECT_TRUE(First->Const);
+    EXPECT_FALSE(First->Volatile);
+    EXPECT_TRUE(Second->Volatile);
+    EXPECT_FALSE(Second->Const);
+  }
+}
+
 TEST(TypeParse, StorageQualifiersKeepDeclaratorsAndKeywordBoundaries) {
   for (DataModel Model :
        {DataModel::ILP32, DataModel::LP64, DataModel::LLP64}) {
