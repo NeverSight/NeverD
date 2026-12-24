@@ -113,6 +113,10 @@ set(CAPSTONE_PPC_SUPPORT ON CACHE BOOL "" FORCE)
 set(CAPSTONE_SPARC_SUPPORT ON CACHE BOOL "" FORCE)
 set(CAPSTONE_XTENSA_SUPPORT ON CACHE BOOL "" FORCE)
 set(CAPSTONE_MIPS_SUPPORT       ON  CACHE BOOL "" FORCE)
+# The fork checks the host, backend set, callbacks and output mode before
+# selecting the native operand and Intel record paths.
+set(CAPSTONE_MIXED_NATIVE_OPERANDS ON CACHE BOOL "" FORCE)
+set(CAPSTONE_X86_WORD_TEMPLATES ON CACHE BOOL "" FORCE)
 # Select the output paths measured with the static Linux Clang decoder.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID STREQUAL "Clang"
    AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
