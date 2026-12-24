@@ -356,6 +356,9 @@ llvm::Error loadELF(llvm::object::ELFObjectFile<ELFT> &Obj, BinaryImage &Img,
         return E;
   } else {
     elf_loader::parsePLTImports(ELF, Tables, TableNames, Data, Size, Img);
+    // The functions bound into GOT slots outside the PLT's are imports too.
+    if (!IsRelocatable)
+      elf_loader::recordBoundFunctionImports(Img);
   }
   if (PPC32PLT.Count)
     if (auto E = elf_loader::readPPC32Linkage(Img, PPC32PLT))

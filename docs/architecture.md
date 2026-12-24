@@ -14991,6 +14991,20 @@ replays them when decoding resumes within a known block. Synthetic steps
 only advance the handle. A nested IT fails decoding and publishes no
 instruction.
 
+An ELF image's imports are the functions its dynamic relocations bind into
+GOT slots: those of `.rela.plt` (`parsePLTImports`), and those a `GLOB_DAT`
+relocation binds to a function symbol the image leaves undefined
+(`recordBoundFunctionImports`). Code compiled without a PLT calls through
+the second kind of slot, and a stub of `.plt.got` jumps through one, as
+`__cxa_finalize` is reached in every position-independent executable and
+`malloc` in a Rust one. Each slot is import storage either way; the import
+of its own lets the import-thunk scan pair the stub with the function it
+forwards to, so a call of the stub is a call of `malloc` with its prototype
+and not of an unnamed local function, and lets the import list hold every
+function the image takes from another module. A slot bound to an object, to
+a function the image defines itself, or to two names that disagree gets no
+import.
+
 The ELF loader pairs each ARM PLT entry with its import by decoding the GOT
 cell the entry's instructions compute (`findARMPLTVeneers`), in mixed ARM/Thumb
 images as in single-mode ones: the PLT is ARM code either way, and a Thumb
@@ -19088,8 +19102,8 @@ function the image defines, as a stub in `.plt.got` jumps through, is read
 the same way: a module loaded before may define the name too, so a jump
 through the slot calls the name, and a read of it is `&name`, not for
 certain the image's own function. On x86 the stubs that jump through such a
-slot, or through a slot only a `GLOB_DAT` relocation binds to an import,
-are in no stub list of the loader's: the route finds each stub of a PLT
+slot are in no stub list of the loader's, which pairs a stub with a function
+the image leaves undefined alone: the route finds each stub of a PLT
 section by the jump the loader's import-thunk scan reads
 (`forEachX86ImportThunk`) and calls it by the slot's name. A call of one
 does not return where the slot's name never returns wherever it is defined

@@ -11019,7 +11019,14 @@ bool isImageDataAt(const BinaryImage &Img, va_t Addr) {
   // A slot or veneer can only name an existing import. On a linked
   // kernel, probing every read-only symbol for an import thunk would scan
   // the entire function table once per symbol in a mixed RX load.
-  return Img.Imports.empty() || !Img.findImportAt(Addr);
+  if (Img.Imports.empty())
+    return true;
+  const Import *Imported = Img.findImportAt(Addr);
+  if (!Imported)
+    return true;
+  // ELF names no slot as COFF names `__imp_`: the GOT slot of an import is
+  // read as the data word it is, never by its bare address.
+  return Img.isELF() && Imported->IATAddr == Addr;
 }
 
 bool HighCWriter::isImageDataAddress(va_t Addr) const {

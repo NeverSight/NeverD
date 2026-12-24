@@ -115,6 +115,18 @@ void parsePLTImports(const llvm::object::ELFFile<ELFT> &ELF,
 
 /// Attach each ARM `.plt` veneer to the import it forwards to.
 ///
+/// List as imports the functions the dynamic linker binds into GOT slots
+/// that are no PLT's: the slots of GLOB_DAT relocations against function
+/// symbols the image leaves undefined. Code compiled without a PLT calls
+/// through such a slot, and a stub of `.plt.got` jumps through one; the
+/// slot is import storage either way (recordImportSlotBinding), and an
+/// import of its own lets the stub be paired with the function it forwards
+/// to and the image's import list hold every function it takes from another
+/// module. A slot an import already owns is left as it is, and a slot two
+/// relocations bind to different names gets none. Returns how many were
+/// added.
+size_t recordBoundFunctionImports(BinaryImage &Img);
+
 /// `parsePLTImports` names an import by the GOT cell the dynamic linker binds,
 /// which is the address every *data* reference to it uses.  Code references do
 /// not go there: they branch to the veneer, and on ARM so does the address a
