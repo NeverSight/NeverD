@@ -779,5 +779,144 @@ TEST(SBFCallXQualification, CallbackBorrowsAnActualReferenceChain) {
   check(Code, 31, CallXProofKind::Unresolved, {}, Data);
 }
 
+TEST(SBFCallXQualification, BorrowedPartsMustSurviveBothGuestBoundaries) {
+  Text Code{
+      encode(Opcode::CALL_REG, 4), // an unknown caller, no entry-closure proof
+      encode(Opcode::MOV64_REG, 1, 10),
+      encode(Opcode::ADD64_IMM, 1, 0, 0, -64),
+      encode(Opcode::MOV64_IMM, 2),
+      encode(Opcode::ST_DW_REG, 1, 2),
+      encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+      encode(Opcode::EXIT),
+      encode(Opcode::MOV64_REG, 6, 1), // 7: keep the descriptor
+      encode(Opcode::CALL_REG, 5),
+      encode(Opcode::MOV64_REG, 1, 6),
+      encode(Opcode::CALL_IMM, 0, 1, 0, 1),
+      encode(Opcode::EXIT),
+      encode(Opcode::LD_H_REG, 2, 1), // 12: test the borrowed count
+      encode(Opcode::JEQ64_IMM, 2, 0, 1),
+      encode(Opcode::CALL_REG, 3),
+      encode(Opcode::EXIT)};
+  check(Code, 14, CallXProofKind::PartsGuard);
+  CallXQualificationOptions O;
+  O.BorrowedFormatting = false;
+  check(Code, 14, CallXProofKind::Unresolved, O);
+  O.BorrowedFormatting = true;
+  O.PrivateFrames = false;
+  check(Code, 14, CallXProofKind::Unresolved, O);
+  Code[8] = encode(Opcode::ST_B_REG, 6, 5, 1);
+  check(Code, 14, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, GuardedPrivateWordsMustBeUnmodified) {
+  Text Code{encode(Opcode::CALL_REG, 5),
+            encode(Opcode::MOV64_IMM, 1),
+            encode(Opcode::ST_DW_REG, 10, 1, -48),
+            encode(Opcode::CALL_REG, 3),
+            encode(Opcode::LD_DW_REG, 6, 10, -48),
+            encode(Opcode::JNE64_IMM, 6, 0, 1),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 2, 7, 7),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT)};
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 8, CallXProofKind::VectorGuard);
+  check(Code, 8, CallXProofKind::Unresolved, O);
+  Code[3] = encode(Opcode::ST_B_REG, 10, 5, -46);
+  check(Code, 8, CallXProofKind::Unresolved);
+
+  // A repeated call on a guarded arm can also be ruled out locally.
+  // Here there is no pair load or vector layout to rely on.
+  Code[3] = encode(Opcode::CALL_REG, 2);
+  Code[7] = encode(Opcode::MOV64_REG, 2, 7);
+  check(Code, 8, CallXProofKind::LocalGuard);
+  check(Code, 8, CallXProofKind::Unresolved, O);
+  Code[1] = encode(Opcode::MOV64_IMM, 1, 0, 0, 1);
+  check(Code, 8, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, HeapRangeNeedsAFullCursorCommit) {
+  Text Code{encode(Opcode::CALL_REG, 5)};
+  llvm::append_range(Code, test::loadImm64(3, kHeapStart));
+  llvm::append_range(Code, Text{encode(Opcode::LD_DW_REG, 0, 3),
+                                encode(Opcode::ADD64_IMM, 0, 0, 0, -24),
+                                encode(Opcode::ST_DW_REG, 3, 0)});
+  llvm::append_range(Code, test::loadImm64(4, uint64_t(1) << 63));
+  llvm::append_range(
+      Code, Text{encode(Opcode::JEQ64_REG, 0, 4, 1), encode(Opcode::EXIT),
+                 encode(Opcode::LD_DW_REG, 3, 0, 7),
+                 encode(Opcode::CALL_REG, 3), encode(Opcode::EXIT)});
+  check(Code, 11, CallXProofKind::BoxGuard);
+  CallXQualificationOptions O;
+  O.FreshAllocations = false;
+  check(Code, 11, CallXProofKind::Unresolved, O);
+  Code[5] = encode(Opcode::ST_B_REG, 3, 0);
+  check(Code, 11, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, TaggedHelperMustWriteTheActualArgument) {
+  Text Code{encode(Opcode::CALL_REG, 5),
+            encode(Opcode::MOV64_REG, 6, 10),
+            encode(Opcode::ADD64_IMM, 6, 0, 0, -48),
+            encode(Opcode::MOV64_REG, 1, 6),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 3),
+            encode(Opcode::MOV64_REG, 1, 6),
+            encode(Opcode::CALL_IMM, 0, 1, 0, 4),
+            encode(Opcode::EXIT),
+            encode(Opcode::MOV64_IMM, 3), // 8: result producer
+            encode(Opcode::ST_DW_REG, 1, 3),
+            encode(Opcode::EXIT),
+            encode(Opcode::LD_DW_REG, 3, 1), // 11: consumer
+            encode(Opcode::JEQ64_IMM, 3, 0, 2),
+            encode(Opcode::LD_DW_REG, 2, 3, 7),
+            encode(Opcode::CALL_REG, 2),
+            encode(Opcode::EXIT)};
+  check(Code, 14, CallXProofKind::TaggedGuard);
+  CallXQualificationOptions O;
+  O.PrivateFrames = false;
+  check(Code, 14, CallXProofKind::Unresolved, O);
+  Code[9] = encode(Opcode::ST_DW_REG, 1, 3, 8);
+  check(Code, 14, CallXProofKind::Unresolved);
+}
+
+TEST(SBFCallXQualification, ZeroSitesIsNotAnAnalysisFailure) {
+  AnalyzeOptions Opts;
+  Opts.StopAfter = AnalysisStage::MedIR;
+  auto P = analyze(test::makeImage({encode(Opcode::EXIT)}, {}), Opts);
+  ASSERT_TRUE(bool(P)) << llvm::toString(P.takeError());
+  auto Empty = qualifyCallX(*P);
+  ASSERT_TRUE(bool(Empty)) << llvm::toString(Empty.takeError());
+  EXPECT_TRUE(Empty->Sites.empty());
+  EXPECT_EQ(callXQualificationJSON(*Empty).getInteger("unresolved"), 0);
+
+  Opts.StopAfter = AnalysisStage::Verification;
+  auto Low = analyze(test::makeImage({encode(Opcode::EXIT)}, {}), Opts);
+  ASSERT_TRUE(bool(Low)) << llvm::toString(Low.takeError());
+  auto Missing = qualifyCallX(*Low);
+  ASSERT_FALSE(bool(Missing));
+  EXPECT_EQ(llvm::toString(Missing.takeError()),
+            "CALLX qualification requires MedIR");
+
+  Opts.StopAfter = AnalysisStage::MedIR;
+  auto Open = analyze(
+      test::makeImage({encode(Opcode::CALL_IMM, 0, 2),
+                       encode(Opcode::CALL_REG, 4), encode(Opcode::EXIT)},
+                      {}),
+      Opts);
+  ASSERT_TRUE(bool(Open)) << llvm::toString(Open.takeError());
+  auto Unclosed = qualifyCallX(*Open);
+  ASSERT_FALSE(bool(Unclosed));
+  EXPECT_EQ(llvm::toString(Unclosed.takeError()),
+            "open call in the relocated CALLX closure");
+}
+
+TEST(SBFCallXQualification, SlotZeroIsAValidGuestTarget) {
+  auto Code = test::loadImm64(4, kBytecodeStart);
+  llvm::append_range(Code,
+                     Text{encode(Opcode::CALL_REG, 4), encode(Opcode::EXIT)});
+  check(Code, 2, CallXProofKind::SelectedRoute, {}, {}, 0);
+}
+
 } // namespace
 } // namespace neverd::sbf
