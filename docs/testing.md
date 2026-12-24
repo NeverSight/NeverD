@@ -5968,19 +5968,21 @@ comparisons, also record the process's `THP_enabled` state and the kernel's THP
 and defrag settings. Separate user CPU, system CPU and minor/major page faults
 in diagnostic runs: similar user CPU can conceal expensive kernel allocation
 work. Hold purge settings constant when isolating THP; do not change global
-kernel settings or mix instrumented and uninstrumented timings. NeverD builds
-mimalloc with `MI_ALLOW_THP=OFF` where the configuration names no value, and
-keeps a value it names, upstream's `DEFAULT` among them, as a build
-directory's cache keeps it; `-DMI_ALLOW_THP=FULL` at configure time or
-`MIMALLOC_ALLOW_THP=2` at runtime allows THP again. Qualified with the
-kernel's THP and defrag both at `madvise`, on cold fast-route reads of whole
-images and warm whole-image default-route decompiles, threaded and on one
-CPU: THP gave back no user CPU, while its faults, compacting and zeroing
-whole 2 MiB pages, cost the threaded runs several times the system CPU and
-up to twice the peak RSS, and their wall time a quarter to a half more. A
-sandbox that hides `/sys` from mimalloc runs without THP whatever the build
-says; compare both settings outside it. `NeverDWorkerTHPPolicy` checks the
-worker's default and each override.
+kernel settings or mix instrumented and uninstrumented timings. Setting
+`-DMI_ALLOW_THP=OFF` at configure time or `MIMALLOC_ALLOW_THP=0` at runtime can
+reduce memory and allocation stalls, but can also slow hot decompilation, and
+it acts on the whole process and the processes it starts. Qualify both cold
+and warm workloads before selecting it; NeverD retains the upstream default
+and preserves explicit choices. NeverD does build mimalloc to commit arena
+memory on demand on Linux (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`). With the
+kernel's THP and defrag both at `madvise`, upstream's eager commit cost
+threaded fast-route reads of whole images and whole-image default-route
+decompiles several times the system CPU, up to twice the peak RSS and a
+quarter to a half more wall time, and gave back no user CPU; committing on
+demand removes what turning THP off removes, without the process flag. A
+sandbox that hides `/sys` from mimalloc uses no THP whatever the build
+says; compare allocator settings outside it, with each setting named on
+both sides.
 
 The mimalloc worker collects free pages after a request-free interval matching
 its configured purge delay. Check full source output after idle collection,

@@ -33,9 +33,9 @@ def run(executable, library):
         with tempfile.TemporaryDirectory(prefix="neverd-thp-policy-") as directory:
             binary = Path(directory) / "arithmetic.evm"
             binary.write_text("0x600160020100", encoding="ascii")
-            # Without an override the worker runs with THP off, as NeverD
-            # builds mimalloc; an override allows it again.
-            for value, expected in ((None, 0), ("2", inherited), ("1", inherited), ("0", 0)):
+            # Without an override the worker keeps the process THP policy
+            # it inherits, as NeverD builds mimalloc; "0" disables it.
+            for value, expected in ((None, inherited), ("2", inherited), ("1", inherited), ("0", 0)):
                 if value is None:
                     os.environ.pop(option, None)
                 else:

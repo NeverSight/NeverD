@@ -6915,9 +6915,10 @@ executables instead import a shared mimalloc before their other dependencies;
 the matching redirection DLL overrides the dynamic CRT (`/MD` or `/MDd`),
 including later-loaded plugins. Both runtime DLLs travel with the executable.
 Applications embedding the SDK continue to own their allocator policy.
-Linux executables build mimalloc with transparent huge pages off
-(`MI_ALLOW_THP=OFF` where the configuration names no value) and keep the
-runtime `MIMALLOC_ALLOW_THP` override. Disabling transparent huge pages acts
+Linux executables preserve mimalloc's `MI_ALLOW_THP` build setting and the
+runtime `MIMALLOC_ALLOW_THP` override, and build mimalloc to commit arena
+memory on demand (`MI_DEFAULT_ARENA_EAGER_COMMIT=0`; the runtime
+`MIMALLOC_ARENA_EAGER_COMMIT` overrides it). Disabling transparent huge pages acts
 on that executable's process; loading the SDK does not impose this policy
 on its host or change system-wide kernel settings. On macOS, dependency
 initializers can allocate before the executable registers its malloc zone;
