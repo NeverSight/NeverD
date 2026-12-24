@@ -1245,8 +1245,8 @@ public:
   /// address or as a pointer the image holds; empty when it points to none
   /// or prints as a literal already.  With \p Count, the string is that many
   /// bytes, as the length a Go string passes beside its address says.
-  std::string stringArgumentNote(const HighExpr &Arg,
-                                 std::optional<uint64_t> Count = std::nullopt);
+  std::string stringArgumentNote(const HighExpr &Arg, llvm::StringRef External,
+                                 size_t Index, std::optional<uint64_t> Count);
   void collectUnknownOnlyNames(const HighFunc &Func);
   /// Full-width entry GPRs whose only use is to be stored. A context save
   /// stores the caller-saved bank this way; HighC then names those

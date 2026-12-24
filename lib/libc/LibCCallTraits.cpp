@@ -1019,7 +1019,7 @@ bool declaresVariadic(std::string_view Name, BinaryFormat Format,
   return isKnownFunction(Name) && varArgFixedCount(Name, Variant) > 0;
 }
 
-const LibCVariadicForward *libcVariadicForward(std::string_view Name) {
+static llvm::ArrayRef<LibCVariadicForward> variadicForwards() {
   using Kind = LibCVariadicForward::Kind;
 #define NEVERD_FIXED_PARAMETERS(...)                                           \
   {__VA_ARGS__},                                                               \
@@ -1062,31 +1062,41 @@ const LibCVariadicForward *libcVariadicForward(std::string_view Name) {
 #include "neverd/libc/LibCVariadicForwards.inc"
   };
 #undef NEVERD_FIXED_PARAMETERS
-  for (const LibCVariadicForward &Forward : Forwards)
+  return Forwards;
+}
+
+const LibCVariadicForward *libcVariadicForward(std::string_view Name) {
+  for (const LibCVariadicForward &Forward : variadicForwards())
     if (Forward.Name == Name)
       return &Forward;
   return nullptr;
 }
 
-std::optional<unsigned> vaListParameter(std::string_view Name,
-                                        LibCVariant Variant) {
-  if (wideFormatNeedsDeclaration(Name, Variant))
-    return std::nullopt;
-  // A va_list form takes the variadic routine's fixed parameters, then the
-  // va_list.
-  static const std::unordered_map<std::string_view, unsigned> Positions = [] {
-    std::unordered_map<std::string_view, unsigned> Map;
-#define LIBC_VA_LIST_FORM(Routine, ReturnType, TypeHeader, Form, ...)          \
-  Map.emplace(                                                                 \
-      Form, static_cast<unsigned>(                                             \
-                std::initializer_list<std::string_view>{__VA_ARGS__}.size()));
-#include "neverd/libc/LibCVariadicForwards.inc"
+const LibCVariadicForward *libcFormatRoutine(std::string_view Name,
+                                             LibCVariant Variant) {
+  static const auto Formats = [] {
+    std::unordered_map<std::string_view, const LibCVariadicForward *> Map;
+    for (const auto &Forward : variadicForwards())
+      if (Forward.TheKind == LibCVariadicForward::Kind::VaList) {
+        Map.emplace(Forward.Name, &Forward);
+        Map.emplace(Forward.Target, &Forward);
+      }
     return Map;
   }();
-  const auto It = Positions.find(Name);
-  if (It == Positions.end())
-    return std::nullopt;
+  const auto It = Formats.find(Name);
+  if (It == Formats.end() || !variadicIn(*It->second, Variant))
+    return nullptr;
   return It->second;
+}
+
+std::optional<unsigned> vaListParameter(std::string_view Name,
+                                        LibCVariant Variant) {
+  // A va_list form takes the variadic routine's fixed parameters, then the
+  // va_list.
+  if (const auto *Forward = libcFormatRoutine(Name, Variant);
+      Forward && Forward->Target == Name)
+    return Forward->FixedCount;
+  return std::nullopt;
 }
 
 } // namespace neverd::libc

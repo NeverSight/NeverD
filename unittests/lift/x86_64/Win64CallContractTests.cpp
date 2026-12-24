@@ -7258,6 +7258,8 @@ TEST(Win64CallContract, HeaderVariadicFixedPrefixCanOverflowToTheStack) {
   Debug.Fixed = 5;
   auto Image = makeImage(throughSlot(Text, Iat, true), {{Text, "forward_many"}},
                          {"fixture_variadic"});
+  ASSERT_TRUE(Image.recordImportStorageSlot(Iat, "fixture_variadic", 0,
+                                            ImportStorageEvidence::LoaderBind));
   for (bool LLVM : {false, true}) {
     SCOPED_TRACE(LLVM);
     llvm::LLVMContext Context;
@@ -7283,6 +7285,7 @@ TEST(Win64CallContract, HeaderVariadicFixedPrefixCanOverflowToTheStack) {
     } else {
       ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions, &Debug));
     }
+    ASSERT_NE(Source.find("fixture_variadic("), std::string::npos) << Source;
     source_call_execution_test::compileAndRun(Source + R"(
 int32_t fixture_variadic(int32_t first, int32_t count, int32_t fixed2,
                         int32_t fixed3, int32_t fixed4, ...) {

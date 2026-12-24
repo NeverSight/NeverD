@@ -1591,6 +1591,16 @@ conditional memory, invocation lifetime and both C routes remain open.
 
 ## CRT and catch-continuation repairs
 
+- Both C routes annotate PE formats in executable sections at the exact
+  fixed parameter shared by a variadic routine and its `va_list` form.
+  `_snwprintf` has a counted wide prototype; the source keeps its original
+  format address and open prototype. Win64 printf call sites use the full
+  immutable format to type promoted integer and pointer arguments. Only a
+  surplus stack suffix of literal integer zeros is omitted in C. Never trim
+  from the shortened comment, count '%' characters or discard frame stores.
+  Floating, positional and count-writing conversions keep the machine tail.
+  The preview does not authorize a native relocation or select a Windows
+  `swprintf` signature by name.
 - The i386 `_setjmp3` runtime prototype now owns its two fixed stack words
   and open DWORD tail before SSA. Both C routes preserve the buffer pointer,
   count and every recovered tail argument through direct, loaded-IAT and

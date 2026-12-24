@@ -33,6 +33,7 @@
 #include "llvm/Support/SourceMgr.h"
 
 #include <initializer_list>
+#include <string_view>
 
 using namespace neverd;
 
@@ -383,6 +384,222 @@ TEST(CSourcePresentation, KnownNarrowStringCallsDoNotRequireAWideLiteral) {
     // its one-byte prefix. The typed call above supplies the missing width.
     EXPECT_FALSE(imageStringLiteral(&Image, 0x2000));
   }
+}
+
+TEST(CSourcePresentation, WindowsFormatsInCodeKeepTheirAddressesOnBothRoutes) {
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::COFF;
+  Image.Bits = Bitness::Bits64;
+  Segment Code;
+  Code.VA = 0x2000;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Code.Data = {'%', 'd', 0, 0};
+  for (char16_t Ch : u"\\编号*/%d") {
+    Code.Data.push_back(static_cast<uint8_t>(Ch));
+    Code.Data.push_back(static_cast<uint8_t>(Ch >> 8));
+  }
+  Code.Size = Code.FileSz = Code.Data.size();
+  Section Text;
+  Text.VA = Code.VA;
+  Text.Flags = Code.Flags;
+  Text.Size = Text.FileSz = Code.Size;
+  Image.Sections.push_back(Text);
+  Image.Segments.push_back(std::move(Code));
+  EXPECT_FALSE(imageStringComment(&Image, 0x2004));
+  EXPECT_FALSE(imageStringLiteral(&Image, 0x2004));
+
+  HighFunc Function;
+  Function.Entry = 0x1000;
+  Function.Name = "render";
+  Function.ReturnType = NdType::makeVoid();
+  // The capacity and a variadic integer have the same bits as the format
+  // address. Neither is a second string. A name suffix is not a contract.
+  auto Call = [&](const char *Name, va_t Entry, va_t Format) {
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall(
+        Name, Entry,
+        {HighExpr::makeConst(0, 8), HighExpr::makeConst(0x2004, 8),
+         HighExpr::makeConst(Format, 8, ConstantAddressProvenance::Address),
+         HighExpr::makeConst(0x2004, 8)});
+    Function.Body.push_back(std::move(Statement));
+  };
+  Call("_snwprintf", 0x3000, 0x2004);
+  Call("_snprintf", 0x3010, 0x2000);
+  Call("custom_snwprintf", 0x3020, 0x2004);
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Diagnostic;
+  auto Module = llvm::parseAssemblyString(R"(
+    target datalayout = "e-p:64:64"
+    declare i32 @_snwprintf(i64, i64, i64, ...)
+    declare i32 @_snprintf(i64, i64, ptr, ...)
+    declare void @custom_snwprintf(i64, i64, i64, i64)
+    define void @render() {
+      call i32 (i64, i64, i64, ...) @_snwprintf(i64 0, i64 8196, i64 8196, i64 8196)
+      call i32 (i64, i64, ptr, ...) @_snprintf(i64 0, i64 8196, ptr inttoptr (i64 8192 to ptr), i64 8196)
+      call void @custom_snwprintf(i64 0, i64 8196, i64 8196, i64 8196)
+      ret void
+    }
+  )",
+                                          Diagnostic, Context);
+  ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+  for (bool LLVM : {false, true})
+    for (bool Comments : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      SCOPED_TRACE(Comments);
+      CEmitterOptions Options;
+      Options.TheArch = Image.Arch;
+      Options.Format = Image.Format;
+      Options.Image = &Image;
+      Options.EmitComments = Comments;
+      std::string Source;
+      llvm::raw_string_ostream Out(Source);
+      ASSERT_TRUE(
+          LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+               : HighCEmitter().emit({Function}, Out, Options));
+      EXPECT_NE(
+          Source.find("#if !defined(__MINGW32__) || !defined(_WSTDIO_DEFINED)\n"
+                      "extern int32_t _snwprintf(wchar_t *, size_t, const "
+                      "wchar_t *, ...);\n"
+                      "#endif"),
+          std::string::npos)
+          << Source;
+      const auto Start = Source.rfind("render(");
+      ASSERT_NE(Start, std::string::npos);
+      const llvm::StringRef Body = llvm::StringRef(Source).drop_front(Start);
+      EXPECT_TRUE(Body.contains("0x2004")) << Source;
+      EXPECT_TRUE(Body.contains("0x2000")) << Source;
+      EXPECT_EQ(Body.count(R"(/* UTF-16LE "\\编号* /%d" */)"),
+                Comments ? 1u : 0u)
+          << Source;
+      EXPECT_EQ(Body.count(R"(/* "%d" */)"), Comments ? 1u : 0u) << Source;
+    }
+
+  // Only the exact format slice, including its terminator, must be
+  // immutable. A zero from padding or a neighboring section cannot finish it.
+  const auto Preview = [&] {
+    return codeFormatStringComment(Image, 0x2004, "_vsnwprintf", 2);
+  };
+  ASSERT_TRUE(Preview());
+  EXPECT_FALSE(codeFormatStringComment(Image, 0x2004, "_snwprintf", 1));
+  EXPECT_FALSE(codeFormatStringComment(Image, 0x2004, "swprintf", 2));
+  Image.Sections.front().Size--;
+  EXPECT_FALSE(Preview());
+  Image.Sections.front() = Text;
+  Image.Sections.front().FileSz--;
+  EXPECT_FALSE(Preview());
+  Image.Sections.front() = Text;
+  Image.Sections.front().Flags = Text.Flags | SegmentFlags::Writable;
+  EXPECT_FALSE(Preview());
+  Image.Sections.front() = Text;
+  Image.DataPtrRelocSlots.insert(0x2008);
+  EXPECT_FALSE(Preview());
+  EXPECT_EQ(codeFormatStringComment(Image, 0x2000, "_snprintf", 2),
+            std::optional<std::string>("\"%d\""));
+}
+
+TEST(CSourcePresentation, WindowsPrintfRecoversOnlyTheConsumedScalarTail) {
+  auto Check = [](std::u16string_view Format, llvm::ArrayRef<uint64_t> Tail,
+                  unsigned Printed, llvm::ArrayRef<llvm::StringRef> Casts,
+                  SegmentFlags Extra = SegmentFlags::Executable,
+                  std::string Name = "_snwprintf") {
+    const bool Wide = Name == "_snwprintf";
+    BinaryImage Image;
+    Image.Arch = Arch::X64;
+    Image.Format = BinaryFormat::COFF;
+    Image.Bits = Bitness::Bits64;
+    Segment Data;
+    Data.VA = 0x2000;
+    Data.Flags = SegmentFlags::Readable | Extra;
+    for (char16_t C : Format) {
+      Data.Data.push_back(static_cast<uint8_t>(C));
+      if (Wide)
+        Data.Data.push_back(static_cast<uint8_t>(C >> 8));
+    }
+    Data.Data.insert(Data.Data.end(), Wide ? 2 : 1, 0);
+    Data.Size = Data.FileSz = Data.Data.size();
+    Section Sec;
+    Sec.VA = Data.VA;
+    Sec.Flags = Data.Flags;
+    Sec.Size = Sec.FileSz = Data.Size;
+    Image.Sections.push_back(Sec);
+    Image.Segments.push_back(std::move(Data));
+
+    HighFunc Function;
+    Function.Entry = 0x1000;
+    Function.Name = "render";
+    Function.ReturnType = NdType::makeVoid();
+    HighStmt Statement;
+    Statement.Kind = StmtKind::Call;
+    Statement.CallExpr = HighExpr::makeCall(
+        Name, 0x3000,
+        {HighExpr::makeConst(0, 8), HighExpr::makeConst(40, 8),
+         HighExpr::makeConst(0x2000, 8, ConstantAddressProvenance::Address)});
+    std::string IR = R"(
+      target datalayout = "e-p:64:64"
+      declare i32 @_snwprintf(i64, i64, ptr, ...)
+      define void @render() {
+        call i32 (i64, i64, ptr, ...) @_snwprintf(i64 0, i64 40, ptr inttoptr (i64 8192 to ptr))";
+    for (uint64_t Value : Tail) {
+      Statement.CallExpr->Operands.push_back(HighExpr::makeConst(Value, 8));
+      IR += ", i64 " + std::to_string(Value);
+    }
+    IR += ")\n ret void\n}";
+    Function.Body.push_back(std::move(Statement));
+    llvm::LLVMContext Context;
+    llvm::SMDiagnostic Diagnostic;
+    auto Module = llvm::parseAssemblyString(IR, Diagnostic, Context);
+    ASSERT_TRUE(Module) << Diagnostic.getMessage().str();
+    Module->getFunction("_snwprintf")->setName(Name);
+    for (bool LLVM : {false, true})
+      for (bool Comments : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        SCOPED_TRACE(Comments);
+        CEmitterOptions Options;
+        Options.TheArch = Image.Arch;
+        Options.Format = Image.Format;
+        Options.Image = &Image;
+        Options.EmitComments = Comments;
+        std::string Source;
+        llvm::raw_string_ostream Out(Source);
+        ASSERT_TRUE(
+            LLVM ? LLVMCEmitter().emit(*Module, Out, Options, nullptr, &Image)
+                 : HighCEmitter().emit({Function}, Out, Options));
+        const auto Start = Source.rfind(Name + "(");
+        ASSERT_NE(Start, std::string::npos);
+        if (!Wide)
+          EXPECT_NE(Source.find("#include <stddef.h>"), std::string::npos);
+        auto Call = llvm::StringRef(Source).drop_front(Start).split(';').first;
+        EXPECT_EQ(Call.count(','), 2u + Printed) << Call.str();
+        for (unsigned I = 0; I < 3; ++I)
+          Call = Call.split(',').second;
+        if (Casts.empty())
+          EXPECT_FALSE(Call.contains("(int32_t)")) << Call.str();
+        for (const auto Cast : Casts) {
+          EXPECT_TRUE(Call.split(',').first.contains(Cast)) << Call.str();
+          Call = Call.split(',').second;
+        }
+      }
+  };
+  Check(u"\\test%d", {9, 0, 0}, 1, {"(int32_t)"});
+  Check(u"%d", {0, 0, 0}, 1, {"(int32_t)"}, SegmentFlags::None);
+  Check(u"%ls", {9, 0, 0}, 1, {"(const wchar_t *)"}, SegmentFlags::Executable,
+        "snprintf");
+  Check(u"%% %*.*ls", {8, 0, 0}, 3,
+        {"(int32_t)", "(int32_t)", "(const wchar_t *)"});
+  Check(u"%s %S %p", {9, 8, 7}, 3,
+        {"(const wchar_t *)", "(const char *)", "(void *)"});
+  Check(u"%ld %I64u %u", {9, 0, 0}, 3,
+        {"(int32_t)", "(uint64_t)", "(uint32_t)"});
+  Check(u"%d", {9, 7, 0}, 3, {"(int32_t)"});
+  Check(u"%d %d", {9}, 1, {});
+  Check(u"%d %n", {9, 0, 0}, 3, {});
+  Check(u"%d", {9, 0, 0}, 3, {}, SegmentFlags::Writable);
+  Check(u"%d\x01", {9, 0, 0}, 3, {});
+  // The preview stops before the final directive. The parser cannot.
+  Check(std::u16string(80, u'x') + u"%d%d", {9, 0, 0}, 2,
+        {"(int32_t)", "(int32_t)"});
 }
 
 TEST(CSourcePresentation, TypedImageCallArgumentsRetainTheirStorageAddress) {

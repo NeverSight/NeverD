@@ -359,6 +359,11 @@ struct LibCVariadicForward {
 /// \p Name links to, or null when C cannot.
 const LibCVariadicForward *libcVariadicForward(std::string_view Name);
 
+/// The shared fixed prefix of a format routine or its va_list form.
+/// The last fixed parameter is the format. An ambiguous prefix is unknown.
+const LibCVariadicForward *libcFormatRoutine(std::string_view Name,
+                                             LibCVariant Variant);
+
 /// The position of the va_list parameter of the routine C name \p Name links
 /// to, where it is the va_list form of a variadic one: 2 for
 /// `vfprintf(FILE *, const char *, va_list)`.  Empty for any other routine.

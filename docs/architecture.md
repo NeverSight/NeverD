@@ -1970,6 +1970,30 @@ parameters select byte strings before a generic wide-string probe, so a
 one-character string beside another literal remains readable. Relocated,
 writable or oversized storage keeps its original address expression.
 
+For PE calls, a known format parameter can also point into executable
+storage. Both C routes keep the address and show the text in a comment.
+The exact routine or its `va_list` form supplies the parameter index and
+character width. For example, `_snwprintf` reads UTF-16LE after the buffer
+and count. The text and terminator must occupy one immutable, file-backed
+range without fixups. The preview does not turn code into data or choose
+between Windows `swprintf` signatures.
+
+For Win64 C output, the same immutable reader can supply the **complete**
+format from code or read-only data, even with comments off. The Windows CRT
+parser assigns promoted integer and pointer types to the unnamed arguments
+of known printf-family imports. It counts each width and precision `*`,
+skips `%%`, and uses Windows long and character widths. It does not infer
+types for scanf, va_list, positional, floating or count-writing conversions.
+An unsupported directive anywhere, a missing argument or an insufficient
+carrier invalidates the whole projection. Neither route parses display text.
+
+The first stack positions above Win64's home area can be address-taken locals
+initialized before the call. Both C writers omit an unused suffix only if
+it starts on the stack and consists entirely of integer zero constants.
+Required zeros, register arguments, nonconstant evaluations and mixed
+suffixes stay. This changes neither the recovered machine operands nor the
+stores themselves.
+
 LLVM recovery traps carry a `neverd.control-flow.failure` operand bundle with
 the original branch address and either an unproved indirect-target reason or
 a jump-table default reason. LLVM-C prints that distinction beside the trap.
@@ -16534,9 +16558,10 @@ function passes on, and the emitter passes a floating one into the routine's
 The whole register its own scan found went there as integer bits, which C
 places in integer registers, where printf reads no floating argument:
 `printf("%f %d\n", G, a)` printed `0.000000`. A routine of the image keeps
-the arguments its own parameters take. Win64 binds no formatted call; its
-calls pass a variadic double's bits in the integer slot, where the routine
-reads it.
+the arguments its own parameters take. Win64 does not use this pre-SSA
+formatted-call contract; its calls pass a variadic double's bits in the
+integer slot, where the routine reads it. Win64's integer and pointer
+projection takes place only in C output, as described above.
 
 Scalar floating return inference follows declared call results through complete
 low-byte views and PHI joins. A final integer result still takes precedence;

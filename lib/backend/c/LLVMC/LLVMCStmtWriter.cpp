@@ -18,6 +18,7 @@
 #include "../HeaderPrototype.h"
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
+#include "../WindowsPrintf.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/I386SegmentPair.h"
 #include "../render/X86/X64CallRCX.h"
@@ -7789,13 +7790,41 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
       NoteRecord(Parameter.second);
   }
   const unsigned Printed = RecordCall ? RecordCall->Parameters.size() : Limit;
+  const bool External =
+      !RecordCall && !SourceImport && !Opts.PreserveLLVMFunctionTypes &&
+      (!DirectCallee || DirectCallee->isDeclaration()) &&
+      Opts.Format == BinaryFormat::COFF && !userDeclaresRoutine(CalleeName);
+  const auto Printf = c_detail::windowsPrintfCall(
+      Img, External ? llvm::StringRef(CalleeName) : llvm::StringRef(), Printed,
+      [&](size_t I) -> c_detail::PrintfOperand {
+        const auto *Arg = Call.getArgOperand(I);
+        if (llvm::isa<llvm::UndefValue>(Arg) ||
+            Call.getAttributes()
+                .getParamAttr(I, LLVMSourceArgumentType)
+                .isValid())
+          return {};
+        const auto *T = Arg->getType();
+        const bool Pointer = T->isPointerTy() && !T->getPointerAddressSpace();
+        if (!Pointer && !T->isIntegerTy(32) && !T->isIntegerTy(64))
+          return {};
+        const auto *Bits = Arg;
+        if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
+            Pointer && Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr)
+          Bits = Cast->getOperand(0);
+        const unsigned Bytes = T->isIntegerTy(32) ? 4 : 8;
+        std::optional<va_t> Immediate;
+        if (const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
+            CI && CI->getBitWidth() == Bytes * 8)
+          Immediate = CI->getZExtValue();
+        return {Bytes, Pointer, Immediate};
+      });
   // A Go string passes its address and then its length, and has no
   // terminator: the text it holds reads beside its address, before the
   // comma, as many bytes as the length the call passes after it says.
   const bool GoStrings = Opts.EmitComments && !RecordCall && Img &&
                          Img->ExceptionMetadata.GoModule;
   std::string Note;
-  for (unsigned ArgIdx = 0; ArgIdx < Printed; ++ArgIdx) {
+  for (unsigned ArgIdx = 0; ArgIdx < Printf.Printed; ++ArgIdx) {
     Expr += Note;
     Note.clear();
     if (ArgIdx > 0)
@@ -7833,6 +7862,23 @@ std::string LLVMCWriter::callExpr(const llvm::CallBase &Call, bool Statement) {
             ? RecordCall->Parameters[ArgIdx].Pieces[0].Argument
             : ArgIdx;
     const llvm::Value *Operand = Call.getArgOperand(Source);
+    if (const auto *Expected = Printf.argument(ArgIdx)) {
+      const auto *Value = Operand;
+      if (Expected->Bytes == 4 &&
+          llvm::isa<llvm::ZExtInst, llvm::SExtInst>(Operand)) {
+        const auto *Inner = llvm::cast<llvm::CastInst>(Operand)->getOperand(0);
+        if (Inner->getType()->isIntegerTy(32))
+          Value = Inner;
+      }
+      bool Pointer = false;
+      const auto Text = callArgStr(Value, Call, ArgIdx, &Pointer);
+      auto Projected = c_detail::printfArgument(
+          *Expected, Text, Pointer || Value->getType()->isPointerTy());
+      Expr += libc::isPointerType(Expected->Type)
+                  ? imagePointerArgument(Operand, std::move(Projected))
+                  : std::move(Projected);
+      continue;
+    }
     bool PointerSpelling = false;
     std::string Argument = callArgStr(Operand, Call, ArgIdx, &PointerSpelling);
     if (auto Hint =
@@ -8782,7 +8828,28 @@ std::string LLVMCWriter::callArgStr(const llvm::Value *Arg,
       if (auto Name = DisplayEnum(Val))
         return *Name;
   }
-  return valueStr(Arg, PointerSpelling);
+  std::string Text = valueStr(Arg, PointerSpelling);
+  const auto *Direct = Call.getCalledFunction();
+  if (!Opts.EmitComments || !Img || Img->Format != BinaryFormat::COFF ||
+      (Direct && !Direct->isDeclaration()) ||
+      Text.find('"') != std::string::npos)
+    return Text;
+  // Unlike imageDataVA, a format operand can point into a code section.
+  // Only look through a pointer-width address, never a load or truncation.
+  const llvm::Value *Bits = Arg;
+  if (const auto *Cast = llvm::dyn_cast<llvm::Operator>(Arg);
+      Cast && Cast->getOpcode() == llvm::Instruction::IntToPtr &&
+      Arg->getType()->getPointerAddressSpace() == 0)
+    Bits = Cast->getOperand(0);
+  const auto *CI = llvm::dyn_cast<llvm::ConstantInt>(Bits);
+  const auto Address = CI ? codeSectionAddress(*CI) : std::nullopt;
+  if (!Address)
+    return Text;
+  const std::string Name = printedCalleeName(Call);
+  if (!userDeclaresRoutine(Name))
+    if (auto Note = codeFormatStringComment(*Img, *Address, Name, ArgIdx))
+      Text += " /* " + *Note + " */";
+  return Text;
 }
 
 bool LLVMCWriter::declaredParameterIsInteger(const llvm::CallBase &Call,

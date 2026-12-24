@@ -3109,6 +3109,11 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
       // A routine no header declares takes the prototype the C library tables
       // give it; its calls convert their arguments to its parameter types.
       if (const libc::LibCPrototype *Prototype = prototypeForSymbol(Symbol)) {
+        if (LinkLabel.empty() && !NoReturn) {
+          c_library::writeExtern(OS, *Prototype, Declared, Opts.TheArch,
+                                 Opts.Format);
+          continue;
+        }
         OS << "extern "
            << c_library::declaration(*Prototype, Declared, Opts.TheArch,
                                      Opts.Format);
