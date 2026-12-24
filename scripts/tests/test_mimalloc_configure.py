@@ -127,7 +127,8 @@ class MimallocConfigureTests(unittest.TestCase):
     def test_thp_settings_are_preserved(self):
         # A local interface target exposes the value delivered to the fork;
         # this fixture neither downloads nor compiles the allocator.
-        cases = [("Linux", None, "DEFAULT"), ("Darwin", None, "DEFAULT")]
+        # NeverD's own value, where the configuration names none, is OFF.
+        cases = [("Linux", None, "OFF"), ("Darwin", None, "OFF")]
         cases += [("Linux", choice, choice)
                   for choice in ("OFF", "ON", "FULL", "DEFAULT")]
         for platform, choice, expected in cases:

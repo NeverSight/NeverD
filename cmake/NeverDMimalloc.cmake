@@ -184,6 +184,15 @@ function(neverd_fetch_mimalloc)
   set(MI_OSX_INTERPOSE ON)
   # Preserve NeverD's CPU baseline (upstream otherwise enables ARMv8.1).
   set(MI_NO_OPT_ARCH ON)
+  # Transparent huge pages give NeverD's runs no user CPU back, and under the
+  # kernel's madvise defrag their faults compact and zero whole 2 MiB pages:
+  # several times the system CPU and about twice the peak RSS of a threaded
+  # run (docs/testing.md). A configuration that names no value takes OFF;
+  # a value it names is kept, as the runtime MIMALLOC_ALLOW_THP is.
+  if(NOT DEFINED CACHE{MI_ALLOW_THP})
+    set(MI_ALLOW_THP OFF CACHE STRING
+        "Enable transparent huge pages on Linux: OFF, ON, FULL, DEFAULT")
+  endif()
   # EXCLUDE_FROM_ALL also excludes upstream install rules, without replacing
   # CMake's install() command or breaking the parent installation.
   add_subdirectory("${neverd_mimalloc_SOURCE_DIR}"
