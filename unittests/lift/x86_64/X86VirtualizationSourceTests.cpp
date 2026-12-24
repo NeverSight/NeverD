@@ -7432,6 +7432,44 @@ TEST(X86LinuxKernelSource, SplitPushesRequireDisjointFrameSpills) {
   }
 }
 
+TEST(X86LinuxKernelSource, StackOnlySplitPushesExcludeAdjacentLocal) {
+  // A spill at the bottom of the local frame is adjacent to the last
+  // pushed word. Its address is known but it is not a variadic argument.
+  std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xec, 8};
+  const auto Loop = Code.size();
+  for (unsigned K = 0; K < 32; ++K)
+    Code.insert(Code.end(),
+                {0x83, 0xf8, uint8_t(K), 0x74, 4, 0x50, 0x83, 0xc4, 4});
+  Code.insert(Code.end(),
+              {0x89, 0x45, 0xf8, // mov [ebp-8],eax
+               0x85, 0xc0, 0x74, 4,    0x6a, 5,    0xeb,
+               2,    0x6a, 5,    0x8d, 0x45, 0xfc,    // lea eax,[ebp-4]
+               0x6a, 4,    0x6a, 3,    0x50, 0x6a, 1, // dynamic format
+               0xe8, 13,   0,    0,    0,    0x83, 0xc4,
+               20,   0x85, 0xc0, 0x0f, 0x84});
+  const auto End = Code.size();
+  Code.resize(End + 4);
+  llvm::support::endian::write32le(Code.data() + End, Loop - End - 4);
+  Code.insert(Code.end(), {0xc9, 0xc3});
+  const auto Size = Code.size();
+  Code.insert(Code.end(), {0x8b, 0x44, 0x24, 4, 0x03, 0x44, 0x24, 8, 0xc3});
+  auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+  I.Symbols.front().Size = Size;
+  I.addSymbol("trace_seq_printf", Entry + Size, 9, true).Origin =
+      NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 5u) << C.str();
+    EXPECT_EQ(Args[0].ConstVal, 1u);
+    EXPECT_EQ(Args[2].ConstVal, 3u);
+    EXPECT_EQ(Args[3].ConstVal, 4u);
+    EXPECT_EQ(Args[4].ConstVal, 5u);
+  });
+}
+
 TEST(X86LinuxKernelSource, BalancedPopsBeforeSplitPushesHaveACommonBase) {
   // One path pops a second earlier push. Neither popped word is an
   // argument. The loop prevents using the entry SP as an absolute base.

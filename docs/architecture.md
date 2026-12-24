@@ -19282,10 +19282,12 @@ together. The proof needs an entry seed and agreement on every backedge,
 including adjustments between joins. Reject ambiguous definitions,
 exceptional joins, overflow and exhausted work budgets. A proved offset
 identifies a slot in the original frame; it does not introduce a return
-address on a direct transfer to a cold fragment. On i386 the same proof
-can place the call SP after a shared push suffix. Use the resulting
-delta to check intervening frame spills byte for byte. An unknown or
-overlapping write still blocks the earlier argument.
+address on a direct transfer to a cold fragment. For a fixed i386 regparm
+tail the same proof can place the call SP after a shared push suffix.
+Use the resulting delta to check intervening frame spills byte for byte.
+An unknown or overlapping write still blocks the earlier argument.
+Do not extend an open variadic list this way: an adjacent frame local
+is not evidence of an extra argument.
 
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming

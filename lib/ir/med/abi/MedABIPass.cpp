@@ -3717,8 +3717,11 @@ void recoverCallAbi(
           // A split argument setup can contain a spill based on the entry
           // frame. Relative pushes alone cannot disprove that alias. Resolve
           // the loop-carried SP equations together, including the final push.
+          // Only a fixed regparm tail has a known end. A variadic call
+          // could otherwise consume a local adjacent to its final push.
           if (!D && KernelRegparm && !CI.IsIndirect && Blk.Preds.size() > 1 &&
-              CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs)
+              !HeaderVariadic && !OpenVariadicArity && CalleeRegArgs > 0 &&
+              CalleeArgs > CalleeRegArgs)
             D = StackDeltas.queryCyclicSP(Prev.Output);
           if (D) {
             CallSpDelta = *D;
