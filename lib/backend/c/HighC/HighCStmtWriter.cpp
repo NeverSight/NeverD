@@ -1286,6 +1286,12 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
           !AddressText.empty() && AddressText.front() == '&';
       MemoryLoadDestination LoadDestination;
       const auto DestinationType = DeclaredCTypes.find(DestName);
+      if (auto View = PrintfLoads.find(DestName);
+          View != PrintfLoads.end() &&
+          View->second.Destination == Stmt.Dst.get() &&
+          DestinationType != DeclaredCTypes.end() &&
+          DestinationType->second == View->second.View)
+        LoadDestination.IntegerView = View->second.View;
       if (Stmt.Val->Kind == ExprKind::Load &&
           (Stmt.Dst->Var.Kind == MedVar::Temp ||
            Stmt.Dst->Var.Kind == MedVar::Reg) &&
@@ -1354,6 +1360,8 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
            << ")";
       else if (auto Enum = enumConstDisplay(varName(Stmt.Dst->Var), *Stmt.Val))
         OS << *Enum;
+      else if (LoadDestination.IntegerView)
+        OS << ValueText;
       else if (std::optional<std::string> Converted =
                    DestinationType != DeclaredCTypes.end() && !DirectAddress
                        ? implicitIntegerConversion(*Stmt.Val,

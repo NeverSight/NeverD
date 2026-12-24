@@ -24,6 +24,7 @@
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
 #include "../WindowsPrintf.h"
+#include "../WindowsTag.h"
 #include "../render/MIPS/MIPSScalar.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -2461,6 +2462,140 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
                             Types, Arguments);
 }
 
+c_detail::WindowsPrintfCall HighCWriter::printfArguments(const HighExpr &E,
+                                                         llvm::StringRef Name,
+                                                         size_t Printed) const {
+  return c_detail::windowsPrintfCall(
+      Opts.Image, E.SourceCalleeType ? llvm::StringRef() : Name, Printed,
+      [&](size_t Index) -> c_detail::PrintfOperand {
+        if (Index >= E.Operands.size() || !E.Operands[Index])
+          return {};
+        const auto &Arg = *E.Operands[Index];
+        if (!Arg.Type ||
+            (Arg.Type->Kind != NdTypeKind::Int &&
+             Arg.Type->Kind != NdTypeKind::Ptr) ||
+            isUnknownCallOperand(&Arg))
+          return {};
+        std::optional<va_t> Immediate;
+        if (const auto *Value = unwrapIntegerView(&Arg);
+            Value && Value->Kind == ExprKind::Const &&
+            Value->ConstProvenance !=
+                ConstantAddressProvenance::AddressFragment &&
+            (!Value->ConstVal ||
+             Value->ConstProvenance != ConstantAddressProvenance::Scalar))
+          Immediate = constAddress(Arg);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+      });
+}
+
+// The register extension above a promoted int is not part of its value.
+static const HighExpr *
+printfValue(const HighExpr *Op, const libc::WindowsPrintfArgument &Expected) {
+  if (Expected.Bytes == 4 && Op->Operands.size() == 1 &&
+      (Op->Kind == ExprKind::Cast ||
+       (Op->Kind == ExprKind::UnaryOp &&
+        (Op->Op == NdOp::INT_ZEXT || Op->Op == NdOp::INT_SEXT)))) {
+    const auto *Inner = Op->Operands.front().get();
+    if (Inner && isPlainInteger(Inner->Type) && Inner->Type->Size == 4)
+      return Inner;
+  }
+  return Op;
+}
+
+static TypeRef printfIntegerView(const HighExpr &Value,
+                                 const libc::WindowsPrintfArgument &Expected) {
+  if (isPlainInteger(Value.Type) && Value.Type->SourceName.empty())
+    if (auto Signed = c_detail::printfIntegerSign(Expected, Value.Type->Size))
+      return NdType::makeInt(Value.Type->Size, *Signed);
+  return nullptr;
+}
+
+void HighCWriter::collectPrintfLoadTypes(const HighFunc &Func,
+                                         const HighExprSet &Calls) {
+  if (!Opts.Image || Opts.Format != BinaryFormat::COFF ||
+      Opts.TheArch != Arch::X64)
+    return;
+  // Exclude the argument *edge*, not its expression: a second use of a
+  // shared extension or variable must still veto the change of declaration.
+  llvm::SmallPtrSet<const ExprPtr *, 8> Arguments;
+  for (const auto *Call : Calls) {
+    if (Call->IsIndirectCall || Call->IntrinsicId != Intrinsic::None)
+      continue;
+    const auto Name = callIdentifier(*Call);
+    if (!libc::windowsPrintfRoutine(Name) || calledDefinition(*Call) ||
+        userDeclaresCallee(Name))
+      continue;
+    auto Printf = printfArguments(*Call, Name, debugCallArgLimit(*Call));
+    for (size_t I = 0; I < Printf.Tail.size(); ++I) {
+      const auto &Arg = Call->Operands[Printf.Fixed + I];
+      const auto *Value = printfValue(Arg.get(), Printf.Tail[I]);
+      if (Value->Kind != ExprKind::Var || Value->Var.Kind != MedVar::Temp)
+        continue;
+      const auto Local = varName(Value->Var);
+      if (ValueForward.count(Local) || CopyForward.count(Local) ||
+          AddressTakenNames.count(Local) || JoinPhiNames.count(Local))
+        continue;
+      if (auto View = printfIntegerView(*Value, Printf.Tail[I]);
+          View && PrintfLoads.emplace(Local, PrintfLoad{View}).second)
+        Arguments.insert(&Arg);
+    }
+  }
+  if (PrintfLoads.empty())
+    return;
+
+  HighExprSet Seen;
+  auto CheckUse = [&](const ExprPtr &Root) {
+    llvm::SmallVector<const HighExpr *, 16> Pending{Root.get()};
+    while (!Pending.empty() && !PrintfLoads.empty()) {
+      const HighExpr *E = Pending.pop_back_val();
+      if (!Seen.insert(E).second)
+        continue;
+      if (isNamedValueExpr(*E))
+        PrintfLoads.erase(varName(E->Var));
+      for (const auto &Output : E->IntrinsicOutputs)
+        PrintfLoads.erase(varName(Output));
+      E->forEachChildExpr([&](const ExprPtr &Child) {
+        if (!Arguments.count(&Child))
+          Pending.push_back(Child.get());
+      });
+    }
+  };
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    forEachRhsExprAndFilter(S, CheckUse);
+    if (!S.Dst || PrintfLoads.empty())
+      return;
+    if (S.Kind != StmtKind::Assign || S.Dst->Kind != ExprKind::Var ||
+        S.Dst->Var.Kind != MedVar::Temp) {
+      CheckUse(S.Dst);
+      return;
+    }
+    const auto It = PrintfLoads.find(varName(S.Dst->Var));
+    if (It == PrintfLoads.end())
+      return;
+    auto &Local = It->second;
+    if (Local.Destination || !S.Val || S.Val->Kind != ExprKind::Load ||
+        !isPlainInteger(S.Val->Type) || !S.Val->Type->SourceName.empty() ||
+        S.Val->Type->Size != Local.View->Size ||
+        S.Val->MemoryOrdering != NdMemoryOrdering::None ||
+        S.Val->MemoryAddressSpace != NdMemoryAddressSpace::Default) {
+      PrintfLoads.erase(It);
+      return;
+    }
+    Local.Destination = S.Dst.get();
+  });
+  std::erase_if(PrintfLoads,
+                [](const auto &It) { return !It.second.Destination; });
+}
+
+std::string HighCWriter::windowsTagText(const HighExpr &Arg) {
+  if (Arg.Kind != ExprKind::Const || !isPlainInteger(Arg.Type) ||
+      (Arg.Type->Size != 4 && Arg.Type->Size != 8) ||
+      (Arg.ConstProvenance != ConstantAddressProvenance::Unknown &&
+       Arg.ConstProvenance != ConstantAddressProvenance::Scalar))
+    return {};
+  return c_detail::windowsTagLiteral(Arg.ConstVal);
+}
+
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart && E.Operands.empty()) {
     if (Opts.TheArch != Arch::X86 || !CurrentFunc ||
@@ -3314,30 +3449,15 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
   if (Opts.Format == BinaryFormat::COFF && !Defined && !E.IsIndirectCall &&
       !userDeclaresCallee(Name))
     External = Name;
-  const auto Printf = c_detail::windowsPrintfCall(
-      Opts.Image,
-      !RecordCall && !E.SourceCalleeType ? External : llvm::StringRef(),
-      PrintedArgs, [&](size_t I) -> c_detail::PrintfOperand {
-        const auto Index = OperandIndex(I);
-        if (Index >= E.Operands.size() || !E.Operands[Index])
-          return {};
-        const auto &Arg = *E.Operands[Index];
-        if (!Arg.Type ||
-            (Arg.Type->Kind != NdTypeKind::Int &&
-             Arg.Type->Kind != NdTypeKind::Ptr) ||
-            isUnknownCallOperand(&Arg))
-          return {};
-        std::optional<va_t> Immediate;
-        if (const auto *Value = unwrapIntegerView(&Arg);
-            Value && Value->Kind == ExprKind::Const &&
-            Value->ConstProvenance !=
-                ConstantAddressProvenance::AddressFragment &&
-            (!Value->ConstVal ||
-             Value->ConstProvenance != ConstantAddressProvenance::Scalar))
-          Immediate = constAddress(Arg);
-        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
-      });
+  // The supported CRT calls have an integer prefix in source order.
+  const auto Printf = RecordCall || (Arity && Arity->FpFirst)
+                          ? c_detail::WindowsPrintfCall{PrintedArgs}
+                          : printfArguments(E, External, PrintedArgs);
   PrintedArgs = Printf.Printed;
+  const auto Tag = UsesWindowsTags && !RecordCall && !E.SourceCalleeType &&
+                           !External.empty() && PrintedArgs == E.Operands.size()
+                       ? c_detail::windowsTagIndex(External, PrintedArgs)
+                       : std::nullopt;
   // The string an argument points to reads beside it, before the comma.
   std::string Note;
   for (size_t I = 0; I < PrintedArgs; ++I) {
@@ -3438,6 +3558,16 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         continue;
       }
     }
+    if (Tag == I) {
+      if (auto Text = windowsTagText(*Op); !Text.empty()) {
+        Note.clear();
+        S += SourceRecorder && CurrentFunc
+                 ? SourceRecorder->expression(CurrentFunc->Entry, *Op,
+                                              std::move(Text))
+                 : Text;
+        continue;
+      }
+    }
     // A Go string passes its address and then its length, and has no
     // terminator: the length the call passes beside the address ends the
     // text the note reads, which would otherwise run on into the next
@@ -3454,19 +3584,19 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
           Count = Length->ConstVal;
     Note = stringArgumentNote(*Op, External, I, Count);
     if (const auto *Expected = Printf.argument(I)) {
-      // A register-extension around a 32-bit load is not part of the
-      // promoted int. Keep the load itself at its original width.
-      const HighExpr *Value = Op;
-      if (Expected->Bytes == 4 && Op->Operands.size() == 1 &&
-          (Op->Kind == ExprKind::Cast ||
-           (Op->Kind == ExprKind::UnaryOp &&
-            (Op->Op == NdOp::INT_ZEXT || Op->Op == NdOp::INT_SEXT)))) {
-        const auto *Inner = Op->Operands.front().get();
-        if (Inner && Inner->Type && Inner->Type->Kind == NdTypeKind::Int &&
-            Inner->Type->Size == 4)
-          Value = Inner;
+      const auto *Value = printfValue(Op, *Expected);
+      MemoryLoadDestination Read;
+      if (Value->Kind == ExprKind::Load)
+        Read.IntegerView = printfIntegerView(*Value, *Expected);
+      const auto Text = exprStr(*Value, 0, &Read);
+      // Unlike the register type, this also accounts for the declaration of
+      // an existing local, or the expression forwarded in its place.
+      if (auto Printed = printedIntegerType(*Value);
+          Printed && c_detail::printfIntegerSign(*Expected, Printed->first) ==
+                         Printed->second) {
+        S += Text;
+        continue;
       }
-      const auto Text = exprStr(*Value);
       S += c_detail::printfArgument(*Expected, Text,
                                     printsPointer(*Value, Text));
       continue;
@@ -9996,6 +10126,15 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
           equalSourceTypes(AddressType->Pointee, E.Type))
         return Access(bareLoad(
             "(*(" + memoryTypeName(E.Type) + " *)(" + Addr + "))", ParentPrec));
+    }
+    // Typed members, image objects and saved values above keep their own
+    // types. Only the raw scalar access can take the consumer's view.
+    if (Destination && Destination->IntegerView && UnalignedTypesWritten &&
+        E.MemoryOrdering == NdMemoryOrdering::None &&
+        E.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
+      const auto &View = Destination->IntegerView;
+      return typedText(E, bareLoad(memoryLoadExpr(View, Addr), ParentPrec),
+                       View->Size, View->IsSigned);
     }
     return Access(bareLoad(
         memoryLoadExpr(E.Type, Addr, E.MemoryOrdering, E.MemoryAddressSpace,

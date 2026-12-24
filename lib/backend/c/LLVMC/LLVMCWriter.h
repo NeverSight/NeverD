@@ -64,6 +64,10 @@ namespace neverd {
 
 class RelocationProvenanceIndex;
 
+namespace c_detail {
+struct WindowsPrintfCall;
+}
+
 using LLVMCInstructionAddresses =
     llvm::DenseMap<const llvm::Instruction *, std::optional<va_t>>;
 
@@ -798,6 +802,12 @@ public:
   /// whether the text is an address, as valueStr reports it.
   std::string callArgStr(const llvm::Value *Arg, const llvm::CallBase &Call,
                          unsigned ArgIdx, bool *PointerSpelling = nullptr);
+  c_detail::WindowsPrintfCall printfArguments(const llvm::CallBase &Call,
+                                              llvm::StringRef Name,
+                                              unsigned Printed) const;
+  void collectPrintfLoadTypes(const llvm::CallBase &Call);
+  /// A view of a single-consumer raw read. Does not retype the pointer or IR.
+  llvm::DenseMap<const llvm::Value *, TypeRef> PrintfLoadTypes;
   /// Whether the declaration written for \p Call's callee, or the type a
   /// call through a pointer casts it to, is its LLVM prototype, with an
   /// integer parameter at \p ArgIdx: C converts no address to it
@@ -1181,6 +1191,7 @@ public:
   bool NeedsUnalignedTypes = false;
   /// The aliases were declared; an access spelled through one needs that.
   bool UnalignedTypesWritten = false;
+  bool UsesWindowsTags = false;
   std::set<std::string> IntrinsicMappedNames;
   LLVMCAnalysisState Analysis;
   llvm::DominatorTree Dominators;

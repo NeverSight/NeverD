@@ -24,6 +24,7 @@
 #include "../StdcallImportPops.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
+#include "../WindowsTag.h"
 #include "../X86/Win32SSE2Math.h"
 #include "../dialect/CSyntax.h"
 #include "../pass/LLVMC/LLVMCBitTests.h"
@@ -726,7 +727,11 @@ void LLVMCWriter::writeModule(llvm::Module &Mod, const llvm::Function *Only) {
   if (!cTargetHasInt128(Opts.TheArch) &&
       (spellsInt128Keyword(Records) || spellsInt128Keyword(Rest)))
     OS << "#define __int128 _BitInt(128)\n\n";
+  if (UsesWindowsTags)
+    OS << c_detail::WindowsTagBegin;
   OS << Records << Rest;
+  if (UsesWindowsTags)
+    OS << c_detail::WindowsTagEnd;
   if (WritesMISA)
     OS << riscv::MISACEnd;
   if (isMIPS(Opts.TheArch) &&

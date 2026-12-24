@@ -1321,6 +1321,11 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
   }
 
   for (auto &[Name, Ty] : UsedVars) {
+    auto Printf = PrintfLoads.find(Name);
+    if (Printf != PrintfLoads.end() && Ty && Ty->Kind == NdTypeKind::Int &&
+        Ty->Size == Printf->second.View->Size && !Ty->IsEnum &&
+        Ty->SourceName.empty())
+      Ty = Printf->second.View;
     // A call's pointer parameter types the local's assignments and the
     // arguments it passes (PointerArgDestTypes): a transported source type
     // declares it only where C spells the two alike.
@@ -1395,6 +1400,13 @@ void HighCWriter::emitLocalDecls(const HighFunc &Func,
     emitIndent(1);
     auto ExplicitTy = ExplicitDeclarations.find(Name);
     EmitDeclaration(Name, Ty, ExplicitTy);
+    if (Opts.SourceMap && Printf != PrintfLoads.end() &&
+        Ty == Printf->second.View && ExplicitTy == ExplicitDeclarations.end()) {
+      const auto Id = highSourceVariableId(Printf->second.Destination->Var);
+      auto &Vars = Opts.SourceMap->Variables;
+      if (auto It = Vars.find({Func.Entry, Id}); It != Vars.end())
+        It->second.Type = Ty;
+    }
   }
   DeclaredCNames.insert(DeclaredNames.begin(), DeclaredNames.end());
   if (DeclaredNames.size() > Parameters)
@@ -3686,6 +3698,7 @@ void HighCWriter::collectTypedPointerArgDests(const HighFunc &Func) {
       }
     });
   });
+  collectPrintfLoadTypes(Func, StatementCalls);
   for (const HighExpr *Call : Calls) {
     if (const auto Function = indirectCallFunctionType(*Call)) {
       const HighExpr *Target = Call->IndirectTarget.get();
@@ -6994,6 +7007,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   FieldForwardTypes.clear();
   EnumDestTypes.clear();
   PointerArgDestTypes.clear();
+  PrintfLoads.clear();
   AmbiguousFrameAliases.clear();
   ValueForward.clear();
   AssignedValuesByName.clear();

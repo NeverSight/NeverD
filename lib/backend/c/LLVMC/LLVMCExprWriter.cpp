@@ -870,7 +870,9 @@ std::string LLVMCWriter::getName(const llvm::Value *V) {
     Variable.Id = SourceValueIds.at(V);
     Variable.Name = Name;
     Variable.Bytes = llvmAccessSize(Type);
-    if (Type->isFloatingPointTy())
+    if (auto View = PrintfLoadTypes.find(V); View != PrintfLoadTypes.end())
+      Variable.Type = View->second;
+    else if (Type->isFloatingPointTy())
       Variable.Type = NdType::makeFloat(Variable.Bytes);
     else if (Type->isIntegerTy() || Type->isPointerTy())
       Variable.Type = NdType::makeInt(Variable.Bytes);
@@ -936,6 +938,8 @@ TypeRef LLVMCWriter::statedVariableType(const llvm::Value *V) const {
 
 std::string LLVMCWriter::sourceVariableDeclaration(const llvm::Instruction &I,
                                                    llvm::StringRef Name) {
+  if (auto View = PrintfLoadTypes.find(&I); View != PrintfLoadTypes.end())
+    return declarationToC(View->second, Name.str()) + ";";
   std::string Text = typeToCLLVM(I.getType()) + " " + Name.str() + ";";
   if (const TypeRef Type = statedVariableType(&I))
     Text += " /* source type: " + declarationToC(Type, "") + " */";

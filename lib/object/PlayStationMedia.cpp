@@ -5,15 +5,19 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// The Object Inspector's reports of the original PlayStation's pictures
-/// (TIM) and sounds (VAG), as the console's public hardware descriptions
-/// give them: a TIM's pixels and palettes in the GPU's formats, each
-/// palette's picture extracted as a PNG file; a VAG's blocks of the SPU's
-/// ADPCM, extracted as a WAV file of 16-bit samples. The media table finds
-/// both kinds within any file, as games keep them in their archives.
+/// (TIM) and sounds (VAG), and the CD-ROM XA audio of its discs, as the
+/// console's public hardware description, psx-spx, gives them (its GPU
+/// colour, TIM, SPU ADPCM and CD-ROM XA ADPCM sections): a TIM's pixels and
+/// palettes in the GPU's formats, each palette's picture extracted as a PNG
+/// file; a VAG's blocks of the SPU's ADPCM, extracted as a WAV file of
+/// 16-bit samples; each audio channel of a stream of XA sectors, extracted
+/// as a WAV file. The media table finds TIMs and VAGs within any file, as
+/// games keep them in their archives.
 //===----------------------------------------------------------------------===//
 
 #include "ObjectInspectorInternal.h"
 
+#include "neverd/loader/ISO/ISO9660.h"
 #include "neverd/object/Limits.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -147,13 +151,15 @@ Expected<TIM> readTIM(StringRef File, uint64_t At) {
 }
 
 // A 16-bit colour of the GPU as red, green, blue and alpha: five bits a
-// channel, red lowest; 0x0000 draws nothing.
+// channel, red lowest; 0x0000 draws nothing, and a colour whose bit 15 asks
+// for semi-transparency is half transparent, as the GPU's first blending
+// mode draws it.
 void colour(uint16_t C, uint8_t *RGBA) {
   const auto Scale = [](unsigned V) { return uint8_t(V << 3 | V >> 2); };
   RGBA[0] = Scale(C & 0x1F);
   RGBA[1] = Scale((C >> 5) & 0x1F);
   RGBA[2] = Scale((C >> 10) & 0x1F);
-  RGBA[3] = C == 0 ? 0 : 255;
+  RGBA[3] = C == 0 ? 0 : (C & 0x8000) ? 128 : 255;
 }
 
 // The picture's pixels as rows of red, green, blue and alpha, with palette
@@ -296,11 +302,34 @@ Expected<VAG> readVAG(StringRef File, uint64_t At) {
   return Sound;
 }
 
-// The SPU's ADPCM filters: the share of the last sample and of the one
-// before it, in 64ths.
-constexpr int kPositive[] = {0, 60, 115, 98, 122};
-constexpr int kNegative[] = {0, 0, -52, -55, -60};
+// The ADPCM filters: the share of the last sample and of the one before it,
+// in 64ths, for each of the sixteen a block header can name. The SPU knows
+// five, the CD-ROM's XA decoder the first four; the others predict nothing,
+// as DuckStation's decoders give them.
+constexpr int kSPUPositive[16] = {0, 60, 115, 98, 122};
+constexpr int kSPUNegative[16] = {0, 0, -52, -55, -60};
+constexpr int kXAPositive[16] = {0, 60, 115, 98};
+constexpr int kXANegative[16] = {0, 0, -52, -55};
 
+// A sample from its nibble at full scale shifted right by the block's
+// range, a range of 13 to 15 acting as 9, and the prediction of the two
+// before it, each share floored to whole steps apart, then clamped; what
+// is kept for the next is the clamped sample.
+int adpcmSample(int Nibble, unsigned Range, int Positive, int Negative,
+                int &Old, int &Older) {
+  if (Range > 12)
+    Range = 9;
+  const int T = int16_t(uint16_t(Nibble << 12)) >> Range;
+  const int Sample = std::clamp(
+      T + ((Old * Positive) >> 6) + ((Older * Negative) >> 6), -0x8000, 0x7FFF);
+  Older = Old;
+  Old = Sample;
+  return Sample;
+}
+
+// The sound's samples, to the first block whose loop end flag (bit 0)
+// stops the voice; a block of flags 7, which VAG files end with, is no
+// sound, its nibbles a marker.
 Expected<std::vector<int16_t>> vagSamples(StringRef File, const VAG &Sound) {
   std::vector<int16_t> Out;
   Out.reserve(Sound.Count * kBlockSamples);
@@ -308,24 +337,16 @@ Expected<std::vector<int16_t>> vagSamples(StringRef File, const VAG &Sound) {
   for (uint64_t K = 0; K < Sound.Count; ++K) {
     const auto *Block = reinterpret_cast<const uint8_t *>(File.data()) +
                         Sound.Data + K * kBlockBytes;
-    unsigned Shift = Block[0] & 0xF;
-    const unsigned Filter = (Block[0] >> 4) & 0x7;
-    if (Filter > 4)
-      return failed("block " + Twine(K) + " names filter " + Twine(Filter) +
-                    ", which the SPU does not define");
-    // The SPU reads a range of 13 to 15 as 9.
-    if (Shift > 12)
-      Shift = 9;
+    if (Block[1] == 7)
+      break;
+    const unsigned Range = Block[0] & 0xF, Filter = Block[0] >> 4;
     for (unsigned S = 0; S < kBlockSamples; ++S) {
       const int Nibble = (Block[2 + S / 2] >> ((S & 1) * 4)) & 0xF;
-      const int T = int16_t(uint16_t(Nibble << 12)) >> Shift;
-      int Sample =
-          T + ((Old * kPositive[Filter] + Older * kNegative[Filter] + 32) >> 6);
-      Sample = std::clamp(Sample, -0x8000, 0x7FFF);
-      Older = Old;
-      Old = Sample;
-      Out.push_back(int16_t(Sample));
+      Out.push_back(int16_t(adpcmSample(Nibble, Range, kSPUPositive[Filter],
+                                        kSPUNegative[Filter], Old, Older)));
     }
+    if (Block[1] & 1)
+      break;
   }
   return Out;
 }
@@ -548,22 +569,13 @@ std::vector<int16_t> xaSamples(const std::vector<XASector> &Sectors,
       int16_t Units[8][kUnitSamples];
       for (unsigned U = 0; U < 8; ++U) {
         const uint8_t Header = Group[4 + U];
-        unsigned Range = Header & 0xF;
-        // A range of 13 to 15 acts as 9.
-        if (Range > 12)
-          Range = 9;
-        const unsigned Filter = (Header >> 4) & 3;
+        const unsigned Range = Header & 0xF, Filter = Header >> 4;
         const unsigned Side = Stereo ? U & 1 : 0;
         for (unsigned K = 0; K < kUnitSamples; ++K) {
           const int Nibble = (Group[16 + 4 * K + U / 2] >> ((U & 1) * 4)) & 0xF;
-          const int T = int16_t(uint16_t(Nibble << 12)) >> Range;
-          int Sample = T + ((Old[Side] * kPositive[Filter] +
-                             Older[Side] * kNegative[Filter] + 32) >>
-                            6);
-          Sample = std::clamp(Sample, -0x8000, 0x7FFF);
-          Older[Side] = Old[Side];
-          Old[Side] = Sample;
-          Units[U][K] = int16_t(Sample);
+          Units[U][K] =
+              int16_t(adpcmSample(Nibble, Range, kXAPositive[Filter],
+                                  kXANegative[Filter], Old[Side], Older[Side]));
         }
       }
       if (Stereo) {
@@ -580,6 +592,27 @@ std::vector<int16_t> xaSamples(const std::vector<XASector> &Sectors,
   }
   return Out;
 }
+// Why the media table does not read \p File: an image of sectors whose
+// framing lies between their data, a picture or sound crossing two of them
+// with it.
+std::optional<std::string> framed(StringRef File) {
+  if (iso9660::hasVolumeDescriptor(arrayRefFromStringRef(File))) {
+    Expected<iso9660::Disc> Disc =
+        iso9660::Disc::open(arrayRefFromStringRef(File));
+    if (!Disc) {
+      consumeError(Disc.takeError());
+      return std::nullopt;
+    }
+    if (Disc->layout() != iso9660::Layout::Cooked)
+      return "the disc image's raw sectors hold framing between their data; "
+             "extract its files, then read their media";
+    return std::nullopt;
+  }
+  if (xaSectors(File))
+    return "the stream's sectors hold subheaders between their data";
+  return std::nullopt;
+}
+
 } // namespace
 
 bool isPlayStationMedia(StringRef File) {
@@ -652,8 +685,14 @@ Error inspectPlayStationMedia(StringRef File, Report &Out) {
   return Error::success();
 }
 
+std::optional<std::string> mediaScanRefusal(StringRef File) {
+  return framed(File);
+}
+
 Error inspectPlayStationMediaScan(StringRef File, Report &Out) {
   Out.tables({{"media", "PlayStation Media"}});
+  if (std::optional<std::string> Why = framed(File))
+    return failed(*Why);
   bool More = false;
   const std::vector<Found> Items =
       scan(File, object::limits::kMaxMediaItems, More);
@@ -691,6 +730,8 @@ Expected<std::vector<uint8_t>> decodePlayStationMedia(StringRef File,
                              : "Choose a picture by its palette, or the "
                                "sound by 0");
   if (WithinFile) {
+    if (std::optional<std::string> Why = framed(File))
+      return failed(*Why);
     bool More = false;
     const std::vector<Found> Items =
         scan(File, object::limits::kMaxMediaItems, More);

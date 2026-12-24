@@ -321,8 +321,15 @@ TEST_F(InteropImportCAPI, AnExportReadsBackAsAnImport) {
             std::string::npos);
   EXPECT_NE(Script.find("\"doubles \\\"it\\\"\\nthen returns\""),
             std::string::npos);
+  // Java reads its Unicode escapes before its literals: a control character
+  // goes by its escape or in octal.
+  neverd_annotation_set(Session, Inc + 2, "tab\there\rcr\001x");
   const std::string Java =
       Export("ghidra-java").getString("text").value_or("").str();
+  EXPECT_NE(
+      Java.find("comment(" + hex(Inc + 2) + "L, \"tab\\there\\rcr\\001x\");"),
+      std::string::npos);
+  EXPECT_EQ(Java.find("\\u000"), std::string::npos);
   EXPECT_NE(Java.find("public class NeverDNames extends GhidraScript"),
             std::string::npos);
   EXPECT_NE(Java.find("name(" + hex(Inc) + "L, \"increment\");"),

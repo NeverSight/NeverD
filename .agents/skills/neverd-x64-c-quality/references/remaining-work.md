@@ -1599,8 +1599,15 @@ conditional memory, invocation lifetime and both C routes remain open.
   surplus stack suffix of literal integer zeros is omitted in C. Never trim
   from the shortened comment, count '%' characters or discard frame stores.
   Floating, positional and count-writing conversions keep the machine tail.
+  At a same-width raw integer read, use the format's signedness. A saved
+  load with one consumer can use it in its C declaration too. Do not change
+  the width of the memory access or retype a shared arithmetic input.
   The preview does not authorize a native relocation or select a Windows
   `swprintf` signature by name.
+- Windows driver tag literals belong to a documented integer argument, not
+  to all constants with printable bytes. Match both name and arity in
+  `WindowsTag.h`. Check literal order and spaces against the numeric value,
+  and leave pointer tags and raw WDF dispatches with hidden globals alone.
 - The i386 `_setjmp3` runtime prototype now owns its two fixed stack words
   and open DWORD tail before SSA. Both C routes preserve the buffer pointer,
   count and every recovered tail argument through direct, loaded-IAT and
