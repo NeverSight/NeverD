@@ -17,6 +17,7 @@
 #include "neverd/ir/med/IntrinsicShapes.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
@@ -47,6 +48,61 @@ struct KernelVaList {
   MedOp *Consumer = nullptr;
   bool Observed = false;
 };
+
+// A logger may trim the last byte of a bounded message. Linux vscnprintf
+// returns an int in [0, size) for a positive size <= INT_MAX. Check the
+// entire address interval, including buf - 1, without relying on a branch
+// to exclude an empty message. vsnprintf would not give this bound.
+bool formattedImageByte(const MedVar &Address, const KernelVaList &List,
+                        MedDefSiteIndex &Defs, EntryStackOffsetProof &Offsets,
+                        const BinaryImage &Image,
+                        llvm::SmallVectorImpl<MedDefSite> &Bases) {
+  const auto *Call = List.Consumer;
+  if (!Call || Call->Opcode != NdOp::CALL || Call->NumInputs != 5 ||
+      !Call->Inputs[0].isConst() || !Call->Inputs[1].isConst() ||
+      !Call->Inputs[2].isConst() ||
+      Offsets.offset(Call->Inputs[4]) != List.Base)
+    return false;
+  const auto Buffer = Call->Inputs[1].ConstVal;
+  const auto Count = Call->Inputs[2].ConstVal;
+  if (!Buffer || !Count || Count > INT32_MAX)
+    return false;
+
+  auto Definition = [&](const MedVar &Value, NdOp Opcode) -> const MedOp * {
+    const auto D = Defs.find(Value);
+    return D.Op && !D.Ambiguous && !D.Op->Dead && D.Op->Opcode == Opcode
+               ? D.Op
+               : nullptr;
+  };
+  const auto *Last = Definition(Address, NdOp::INT_ADD);
+  if (!Last || !Last->Inputs[1].isConst() ||
+      Last->Inputs[1].ConstVal != UINT64_MAX)
+    return false;
+  const auto Site = Defs.find(Last->Inputs[0]);
+  const auto *End = Site.Op;
+  if (!End || End->Dead || End->Opcode != NdOp::INT_ADD ||
+      !End->Inputs[0].isConst() || End->Inputs[0].ConstVal != Buffer)
+    return false;
+  const auto *Length = Definition(End->Inputs[1], NdOp::INT_SEXT);
+  if (!Length || Length->Inputs[0].Size != 4)
+    return false;
+  const auto *Low = Definition(Length->Inputs[0], NdOp::SUBBYTES);
+  if (!Low || !Low->Inputs[1].isConst() || Low->Inputs[1].ConstVal ||
+      Definition(Low->Inputs[0], NdOp::CALL) != Call)
+    return false;
+  const auto Target = Call->Inputs[0].ConstVal;
+  const auto *Data = Image.getSectionFor(Buffer - 1);
+  if (!Data || !Data->isReadable() || !Data->isWritable() ||
+      Data->isExecutable() || Count > Data->Size - (Buffer - Data->VA) ||
+      Image.statedFunctionNameAt(Target) != "vscnprintf" ||
+      Image.functionHasBytePatch(Target))
+    return false;
+  // Arithmetic normally consumes a scalar immediate. Here the same
+  // constant is the destination of the call that supplies the index.
+  if (Image.LoadsAtLinkAddress && !Image.IsRelocatable)
+    Bases.push_back(Site);
+  return true;
+}
 
 bool clearsOffsetWord(const MedOp &Op) {
   return Op.Opcode == NdOp::STORE && Op.Inputs[1].isConst() &&
@@ -263,6 +319,178 @@ static MedOp linuxVaLifetime(Intrinsic Id, const MedOp &At,
   return Op;
 }
 
+// The i386 displacement in buf[length - 1] can point at the *previous*
+// linked object. Keep the proven buffer as the base even when the two
+// objects acquire independent storage in C.
+static bool bindMessageBuffer(MedFunc &F, MedCallInfo &Use,
+                              const MedVar &Length, const MedVar &Last,
+                              const BinaryImage &Image,
+                              const MedBlockIdIndex &Blocks) {
+  auto &Buffer = Use.Args.front();
+  const auto &Count = Use.Args[1];
+  if (Image.IsRelocatable || !Image.LoadsAtLinkAddress)
+    return false;
+  auto BindObject = [&](MedVar &Pointer) -> const Symbol * {
+    if (!Pointer.isConst() || Pointer.Size != 4 || !Pointer.ConstVal ||
+        Pointer.Provenance != ConstantAddressProvenance::Unknown ||
+        !Image.isDataAddress(Pointer.ConstVal))
+      return nullptr;
+    const auto *S = Image.findSymbolAt(Pointer.ConstVal);
+    if (!S || !S->Size || S->IsFunc || S->IsSection || S->IsBoundaryGuess ||
+        S->Origin != NameOrigin::Stated)
+      return nullptr;
+    Pointer.Provenance = ConstantAddressProvenance::DataAddress;
+    return S;
+  };
+  const auto Original = Buffer;
+  const auto *Object = BindObject(Buffer);
+  if (!Object)
+    return false;
+
+  // Don't retag a scalar or unrelated push with the same bits. The format's
+  // pointer mask or the notifier's data slot must identify the occurrence.
+  for (auto &C : F.CallInfos) {
+    if (C.IsIndirect || C.SourceCallHint ||
+        !llvm::is_contained(C.Args, Original))
+      continue;
+    const auto *B = Blocks.first(C.BlockId);
+    if (!B || C.OpIdx < 0 || size_t(C.OpIdx) >= B->Ops.size())
+      continue;
+    auto &Op = F.Blocks[B - F.Blocks.data()].Ops[C.OpIdx];
+    if (Op.Opcode != NdOp::CALL)
+      continue;
+    if (Op.ExactArguments && Op.NumInputs == C.Args.size() + 1) {
+      for (unsigned K = 0; K < C.Args.size(); ++K)
+        if ((Op.ExactPointerInputs & (uint64_t{1} << K)) &&
+            C.Args[K] == Original && Op.Inputs[K + 1] == Original)
+          Op.Inputs[K + 1] = C.Args[K] = Buffer;
+    } else if (Op.NumInputs == 4 && C.Args.size() == 3 &&
+               C.Args.back() == Original && Op.Inputs[3] == Original &&
+               Image.statedFunctionNameAt(C.TargetAddr) ==
+                   "atomic_notifier_call_chain" &&
+               !Image.functionHasBytePatch(C.TargetAddr)) {
+      // Only the proven message gives the opaque payload an object.
+      Op.Inputs[3] = C.Args.back() = Buffer;
+    }
+  }
+
+  if (Length.Size != 4 || !Count.isConst() || !Count.ConstVal ||
+      Count.ConstVal > Object->Size || Count.ConstVal > INT32_MAX)
+    return false;
+  const auto Bias = MedVar::makeConst(Buffer.ConstVal - 1, 4,
+                                      ConstantAddressProvenance::DataAddress);
+  bool Changed = false;
+  for (auto &B : F.Blocks)
+    for (size_t I = 2; I < B.Ops.size(); ++I) {
+      auto &Add = B.Ops[I - 2];
+      const auto &Extend = B.Ops[I - 1];
+      const auto &Access = B.Ops[I];
+      if (Add.Opcode != NdOp::INT_ADD || Add.Inputs[0] != Length ||
+          Add.Inputs[1] != Bias || Extend.Opcode != NdOp::INT_ZEXT ||
+          Extend.Inputs[0] != Add.Output ||
+          !((Access.Opcode == NdOp::LOAD && Access.Output.Size == 1) ||
+            (Access.Opcode == NdOp::STORE && Access.Inputs[1].Size == 1)) ||
+          Access.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Access.Inputs[0] != Extend.Output)
+        continue;
+      Add.Inputs[0] = Last;
+      Add.Inputs[1] = Buffer;
+      Changed = true;
+    }
+  return Changed;
+}
+
+// regparm(3) vscnprintf takes the cursor by value as its first stack
+// argument. A guard may skip this block. Keep both lifetime operations in
+// the block, not at entry or at a (possibly nonexistent) common return.
+static bool recoverPushedList(MedFunc &F, const BinaryImage &Image,
+                              EntryStackOffsetProof &Offsets, int64_t First,
+                              const MedVar &Format) {
+  MedCallInfo *Use = nullptr;
+  for (auto &C : F.CallInfos)
+    for (const auto &Arg : C.Args) {
+      if (Arg.Size != 4 || Arg.isConst() || Offsets.offset(Arg) != First)
+        continue;
+      if (Use || C.IsIndirect || C.SourceCallHint || C.Args.size() != 4 ||
+          &Arg != &C.Args.back() || C.Args[2] != Format ||
+          Image.statedFunctionNameAt(C.TargetAddr) != "vscnprintf" ||
+          Image.functionHasBytePatch(C.TargetAddr))
+        return false;
+      Use = &C;
+    }
+  if (!Use)
+    return false;
+  MedBlockIdIndex Blocks(F);
+  const auto *B = Blocks.first(Use->BlockId);
+  if (!B || Use->OpIdx < 0 || size_t(Use->OpIdx) >= B->Ops.size())
+    return false;
+  auto &Ops = F.Blocks[B - F.Blocks.data()].Ops;
+  const size_t At = Use->OpIdx;
+  const auto &Call = Ops[At];
+  if (Call.Opcode != NdOp::CALL || Call.IsTailCall || Call.DoesNotReturn ||
+      Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+      Call.Inputs[0].ConstVal != Use->TargetAddr)
+    return false;
+  const auto SP = getTargetRegInfo(Arch::X86).StackPointer;
+  size_t I = At;
+  while (I && Ops[I - 1].Opcode == NdOp::COPY) {
+    const auto &Dest = Ops[--I].Output;
+    if (Dest.Kind == MedVar::Reg && Dest.RegOff == SP)
+      return false;
+  }
+  if (I < 2)
+    return false;
+  auto &Push = Ops[--I];
+  const auto &Adjust = Ops[I - 1];
+  if (Push.Opcode != NdOp::STORE || Push.NumInputs != 2 ||
+      Push.Inputs[1] != Use->Args.back() ||
+      Push.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+      Push.MemoryOrdering != NdMemoryOrdering::None ||
+      Adjust.Opcode != NdOp::INT_SUB || Adjust.Output != Push.Inputs[0] ||
+      !Adjust.Inputs[1].isConst() || Adjust.Inputs[1].ConstVal != 4)
+    return false;
+  const auto Home = Adjust.Output;
+  const auto Slot = Offsets.offset(Home);
+  if (Home.Kind != MedVar::Reg || Home.Size != 4 || Home.RegOff != SP ||
+      !Slot || *Slot > -4 || *Slot % 4)
+    return false;
+
+  // The value in the projected frame is not the caller's anonymous
+  // argument area. Read the real cursor initialized by va_start instead.
+  MedOp Read;
+  Read.Addr = Push.Addr;
+  Read.OriginSeq = Push.OriginSeq;
+  Read.Opcode = NdOp::LOAD;
+  Read.Output.Id = med_calling_conv_detail::nextValueId(F);
+  Read.Output.TheArch = Arch::X86;
+  Read.Output.Size = 4;
+  Read.addInput(Home);
+  Use->Args.back() = Read.Output;
+  Push = linuxVaLifetime(Intrinsic::X86LinuxVaStart, Push, Home);
+  auto End = linuxVaLifetime(Intrinsic::X86LinuxVaEnd, Call, Home);
+  auto Last = Read.Output;
+  ++Last.Id;
+  const bool Trim =
+      bindMessageBuffer(F, *Use, Call.Output, Last, Image, Blocks);
+  if (Trim) {
+    MedOp Index;
+    Index.Addr = Call.Addr;
+    Index.OriginSeq = Call.OriginSeq;
+    Index.Opcode = NdOp::INT_SUB;
+    Index.Output = Last;
+    Index.addInput(Call.Output);
+    Index.addInput(MedVar::makeConst(1, 4));
+    Ops.insert(Ops.begin() + At + 1, std::move(Index));
+  }
+  Ops.insert(Ops.begin() + At + 1, std::move(End));
+  Ops.insert(Ops.begin() + I + 1, std::move(Read));
+  for (auto &C : F.CallInfos)
+    if (C.BlockId == B->Id && C.OpIdx >= 0 && size_t(C.OpIdx) >= At)
+      C.OpIdx += &C == Use ? 1 : 2 + Trim;
+  F.NativeIntegerVaList = true;
+  return true;
+}
+
 // i386 passes every variadic argument on the stack, including in a regparm
 // kernel. The address just past the named words is the *value* of a
 // va_list. In a recompiled frame the corresponding local address is not a
@@ -295,6 +523,9 @@ void recoverI386LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   };
   const int64_t First = 4 * (Log->FixedCount + 1);
   const auto Format = F.Params[Log->formatIndex()];
+  if (F.IsVariadic && !Log->Scan &&
+      recoverPushedList(F, Image, Offsets, First, Format))
+    return;
   size_t Init = Ops.size(), Use = Ops.size();
   MedVar Home;
   std::optional<MedVar> Reload;
@@ -732,6 +963,7 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     }
     return true;
   };
+  llvm::SmallVector<MedDefSite, 2> MessageBases;
   bool HasExit = false;
   for (auto &B : F.Blocks) {
     if (!B.ExceptionalPreds.empty() || !B.ExceptionalSuccs.empty() ||
@@ -817,6 +1049,10 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
             Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size : Op.Output.Size;
         if (!At && !ContextAccess(Op) && !MessageSlot(Op, Bytes) &&
             !ImageAccess(Op, Bytes) &&
+            !(Guarded && Bytes == 1 &&
+              Op.MemoryOrdering == NdMemoryOrdering::None &&
+              formattedImageByte(Op.Inputs[0], *V, Defs, Offsets, Image,
+                                 MessageBases)) &&
             !((WalkCursor || Repeated || Form == Prefix::Clock ||
                Form == Prefix::Factory ||
                (Guarded && Op.Opcode == NdOp::LOAD)) &&
@@ -874,7 +1110,13 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (Scoped && Active)
       return;
   }
-  if (!HasExit || Next != Lists.size() ||
+  // A scoped list ends immediately after its returning consumer. The
+  // enclosing function may itself be non-returning. A cold caller probes
+  // this frame before interprocedural no-return propagation, so prove the
+  // exits on the current graph rather than relying on a cached flag.
+  if (!HasExit && !(Scoped && hasProvenNoReturnExit(F, Image.Arch, &Image)))
+    return;
+  if (Next != Lists.size() ||
       (WalkCursor && (!AdvanceGP || !AdvanceOverflow || !ReadSave)))
     return;
   // include/linux/fs_context.h: one bit per buffer slot in need_free.
@@ -915,6 +1157,12 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
     if (!Spills[I])
       return;
 
+  // Commit only after the complete frame proof, before compaction.
+  for (const auto &Site : MessageBases) {
+    auto &B = F.Blocks[Site.Block - F.Blocks.data()];
+    auto &Base = B.Ops[Site.Op - B.Ops.data()].Inputs[0];
+    Base.Provenance = ConstantAddressProvenance::DataAddress;
+  }
   const auto List = V->GP->Inputs[0];
   // DCE must keep stores. Replace the entire proved prologue now,
   // before the two C paths diverge, and retain every call's position.
@@ -937,6 +1185,14 @@ void recoverX64LinuxVaList(MedFunc &F, const BinaryImage &Image) {
   llvm::SmallDenseMap<Key, MedCallInfo *, 8> Calls;
   for (auto &CI : F.CallInfos)
     Calls.try_emplace(Key{CI.BlockId, CI.OpIdx}, &CI);
+  if (!MessageBases.empty()) {
+    auto &Buffer = V->Consumer->Inputs[1];
+    const int OpIdx = V->Consumer - V->Init->Ops.data();
+    if (auto *CI = Calls.lookup({V->Init->Id, OpIdx});
+        CI && !CI->Args.empty() && CI->Args.front() == Buffer)
+      CI->Args.front().Provenance = ConstantAddressProvenance::DataAddress;
+    Buffer.Provenance = ConstantAddressProvenance::DataAddress;
+  }
   for (auto *B : Touched) {
     size_t Out = 0;
     auto &Ops = B->Ops;

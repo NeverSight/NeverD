@@ -440,6 +440,227 @@ bool singleNameConversion(const BinaryImage &Image, const MedFunc &F,
   return Found;
 }
 
+// kernel/trace/trace.c splits a dynamic format at a string conversion.
+// trace_check_vprintf passes either str or (int precision, str). Check
+// which side of the star test reaches this call, including the alternate
+// edge that replaces the conversion by "%s". The saved parser index is
+// live across the call, not another argument of trace_seq_printf.
+std::optional<unsigned>
+bindTraceString(const BinaryImage &Image, const MedFunc &F, MedBlock &B,
+                const MedOp &Call, llvm::ArrayRef<MedVar> Args,
+                const MedBlockIdIndex &Blocks, MedStackDeltaCache &Stack) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || !Blocks.unique() ||
+      B.Preds.size() != 2 || !B.ExceptionalPreds.empty() || Args.size() < 4 ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Image.statedFunctionNameAt(F.Entry) != "trace_check_vprintf" ||
+      Image.functionHasBytePatch(F.Entry))
+    return std::nullopt;
+  auto &Defs = Stack.definitions();
+  auto Def = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    const auto D = Defs.find(V);
+    return D.Op && !D.Op->Dead && D.Op->Opcode == Code ? D.Op : nullptr;
+  };
+  const auto *Seq = Def(Args[0], NdOp::INT_ADD);
+  const auto *Fmt = Def(Args[1], NdOp::LOAD);
+  if (!Seq || !Seq->Inputs[1].isConst() || !Fmt ||
+      Defs.find(Args[1]).Block != &B)
+    return std::nullopt;
+  const auto *Field = Def(Fmt->Inputs[0], NdOp::INT_ADD);
+  if (!Field || Field->Inputs[0] != Seq->Inputs[0] ||
+      !Field->Inputs[1].isConst() || Field->Inputs[1] == Seq->Inputs[1])
+    return std::nullopt;
+  auto Buffer = [&](const MedVar &V) {
+    const auto *Load = Def(V, NdOp::LOAD);
+    const auto *At = Load ? Def(Load->Inputs[0], NdOp::INT_ADD) : nullptr;
+    return At && V.Size == 8 && At->Inputs[0] == Field->Inputs[0] &&
+           At->Inputs[1] == Field->Inputs[1] &&
+           Load->MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Load->MemoryOrdering == NdMemoryOrdering::None;
+  };
+
+  if (!Buffer(Args[1]))
+    return std::nullopt;
+  std::optional<bool> Star;
+  std::optional<int> Fallback;
+  for (int Id : B.Preds) {
+    const auto *P = Blocks.first(Id);
+    if (!P || P->Ops.empty() || !P->ExceptionalSuccs.empty())
+      return std::nullopt;
+    const auto &Br = P->Ops.back();
+    if (Br.Opcode == NdOp::COND_BR) {
+      const auto *Cmp = Def(Br.Inputs[1], NdOp::INT_NOTEQUAL);
+      if (Star || !Br.Inputs[0].isConst() || P->Succs.size() != 2 || !Cmp ||
+          Cmp->Inputs[0].Size != 1 || !Cmp->Inputs[1].isConst() ||
+          Cmp->Inputs[1].ConstVal)
+        return std::nullopt;
+      Star = Br.Inputs[0].ConstVal == B.StartAddr;
+    } else if (P->Succs.size() != 1)
+      return std::nullopt;
+    const MedOp *Term = nullptr;
+    bool Defined = false;
+    for (const auto &Op : llvm::reverse(P->Ops)) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::STORE && !Term) {
+        if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+            Op.MemoryOrdering != NdMemoryOrdering::None ||
+            !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 1 ||
+            Op.Inputs[1].ConstVal)
+          return std::nullopt;
+        Term = Def(Op.Inputs[0], NdOp::INT_ADD);
+        if (!Term || !Buffer(Term->Inputs[0]))
+          return std::nullopt;
+      } else if (Op.Opcode == NdOp::STORE || Op.Opcode == NdOp::CALL ||
+                 Op.Opcode == NdOp::INDIR_CALL) {
+        if (!Term)
+          return std::nullopt;
+        if (Op.Opcode == NdOp::STORE && P->Succs.size() == 1 &&
+            Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+            Op.MemoryOrdering == NdMemoryOrdering::None &&
+            Op.Inputs[0] == Term->Inputs[0] && Op.Inputs[1].isConst() &&
+            Op.Inputs[1].Size == 2 &&
+            Op.Inputs[1].ConstVal == ('%' | ('s' << 8)) &&
+            Term->Inputs[1].isConst() && Term->Inputs[1].ConstVal == 2)
+          Fallback = Id;
+        else if (Op.Opcode != NdOp::CALL || Op.NumInputs != 4 ||
+                 !Op.Inputs[0].isConst() || !Buffer(Op.Inputs[1]) ||
+                 Image.statedFunctionNameAt(Op.Inputs[0].ConstVal) !=
+                     "strncpy" ||
+                 Image.functionHasBytePatch(Op.Inputs[0].ConstVal))
+          return std::nullopt;
+        Defined = true;
+        break;
+      }
+    }
+    if (!Defined)
+      return std::nullopt;
+  }
+  // The unsafe-string path resets star. It must join the plain call.
+  if (!Star || *Star != !Fallback.has_value())
+    return std::nullopt;
+  const unsigned Count = *Star ? 4 : 3;
+  const auto String = Defs.find(Args[Count - 1]);
+  if (!String.Phi || String.Block != &B || Args[Count - 1].Size != 8)
+    return std::nullopt;
+  if (*Star) {
+    const auto *Len = Def(Args[2], NdOp::INT_ZEXT);
+    if (!Len || Len->Inputs[0].Size != 4 || Defs.find(Args[2]).Block != &B)
+      return std::nullopt;
+  }
+  for (const auto &Op : B.Ops) {
+    if (&Op == &Call)
+      break;
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::STORE) {
+      auto At = Stack.query(Op.Inputs[0]);
+      if (!At || *At > -int(Op.Inputs[1].Size))
+        return std::nullopt;
+    }
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
+        (Op.Output.Kind == MedVar::Reg &&
+         (Op.Output.RegOff == x86reg::R8 || Op.Output.RegOff == x86reg::R9 ||
+          (!*Star && Op.Output.RegOff == x86reg::RCX))))
+      return std::nullopt;
+  }
+  // After the failed read the replacement string reaches the same
+  // argument through a PHI. Only that incoming pointer is a relocation.
+  if (Fallback) {
+    auto &Phi = B.Phis[String.Phi - B.Phis.data()];
+    auto It = llvm::find_if(
+        Phi.Args, [&](const auto &A) { return A.first == *Fallback; });
+    if (It == Phi.Args.end() || !It->second.isConst() ||
+        !isX86LinuxLogData(Image, It->second.ConstVal, 1))
+      return std::nullopt;
+    It->second.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+  return Count;
+}
+
+// i386 spills the replacement string instead of merging it in a PHI.
+// The pushes already give the arity. Bind just the spill on the edge
+// that writes "%s\0" through the very field reloaded for the call.
+void bindStackedTraceString(const BinaryImage &Image, MedFunc &F,
+                            const MedBlock &B, llvm::ArrayRef<MedVar> Args,
+                            const MedBlockIdIndex &Blocks,
+                            MedStackDeltaCache &Stack) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || !Blocks.unique() ||
+      B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Image.statedFunctionNameAt(F.Entry) != "trace_check_vprintf" ||
+      Image.functionHasBytePatch(F.Entry))
+    return;
+  auto &Defs = Stack.definitions();
+  auto Def = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    const auto D = Defs.find(V);
+    return D.Op && !D.Op->Dead && D.Op->Opcode == Code ? D.Op : nullptr;
+  };
+  auto Address = [&](const MedOp &Op) {
+    const auto *Ext = Def(Op.Inputs[0], NdOp::INT_ZEXT);
+    return Ext ? Ext->Inputs[0] : Op.Inputs[0];
+  };
+  auto Plain = [](const MedOp &Op) {
+    return Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Op.MemoryOrdering == NdMemoryOrdering::None;
+  };
+  auto Field = [&](const MedVar &V) -> const MedOp * {
+    const auto *L = Def(V, NdOp::LOAD);
+    return L && V.Size == 4 && Plain(*L) ? Def(Address(*L), NdOp::INT_ADD)
+                                         : nullptr;
+  };
+  const auto *Fmt = Field(Args[1]);
+  const auto *Str = Def(Args[2], NdOp::LOAD);
+  if (!Fmt || !Fmt->Inputs[1].isConst() || !Str || !Plain(*Str) ||
+      Args[2].Size != 4 || Defs.find(Args[1]).Block != &B ||
+      Defs.find(Args[2]).Block != &B)
+    return;
+  const auto Slot = Stack.query(Str->Inputs[0]);
+  if (!Slot || *Slot > -4)
+    return;
+  auto Setup = [](const MedOp &Op) {
+    return Op.Dead || Op.Opcode == NdOp::INT_ADD ||
+           Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::COPY;
+  };
+  for (const auto &Op : B.Ops) {
+    if (&Op == Str)
+      break;
+    if (!Setup(Op))
+      return;
+  }
+  for (int Id : B.Preds) {
+    const auto *P = Blocks.first(Id);
+    if (!P || P->Succs.size() != 1 || !P->ExceptionalSuccs.empty())
+      continue;
+    auto &Ops = F.Blocks[P - F.Blocks.data()].Ops;
+    MedOp *Stores[3];
+    unsigned N = 0;
+    for (auto &Op : llvm::reverse(Ops)) {
+      if (Setup(Op) || Op.Opcode == NdOp::BRANCH)
+        continue;
+      if (Op.Opcode != NdOp::STORE || !Plain(Op) || !Op.Inputs[1].isConst())
+        break;
+      Stores[N++] = &Op;
+      if (N == 3)
+        break;
+    }
+    if (N != 3)
+      continue;
+    const auto &Zero = Stores[0]->Inputs[1];
+    const auto &Text = Stores[1]->Inputs[1];
+    auto &V = Stores[2]->Inputs[1];
+    const auto *End = Def(Address(*Stores[0]), NdOp::INT_ADD);
+    const auto Buf = Address(*Stores[1]);
+    const auto *Dst = Field(Buf);
+    if (Zero.Size == 1 && !Zero.ConstVal && Text.Size == 2 &&
+        Text.ConstVal == ('%' | ('s' << 8)) && End && End->Inputs[0] == Buf &&
+        End->Inputs[1].isConst() && End->Inputs[1].ConstVal == 2 && Dst &&
+        Dst->Inputs[0] == Fmt->Inputs[0] && Dst->Inputs[1] == Fmt->Inputs[1] &&
+        V.Size == 4 && Stack.query(Stores[2]->Inputs[0]) == Slot &&
+        isX86LinuxLogData(Image, V.ConstVal, 1))
+      V.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+}
+
 // A loop can select a first and a subsequent format in a private
 // stack word. The same call may be on the backedge. Require a full
 // constant store on every path into the loop and the same arity for
@@ -5749,7 +5970,11 @@ void recoverCallAbi(
           std::optional<unsigned> Count;
           if (Logger->FixedCount == 2) {
             const auto Target = Img->statedFunctionNameAt(CI.TargetAddr);
-            if (Target == "audit_log_format")
+            if (Target == "trace_seq_printf" && IntPartSlots.size() >= 4 &&
+                IntPartSlots[2] == 2 && IntPartSlots[3] == 3)
+              Count = bindTraceString(*Img, Func, Blk, Op, IntPart, BlockIds,
+                                      StackDeltas);
+            else if (Target == "audit_log_format")
               Count = stackedLogArity(*Img, *Logger, Func, Blk, Op, IntPart[1],
                                       BlockIds, StackDeltas, RelocationSymbols);
             else if (Target == "sscanf" && Logger->Scan &&
@@ -6641,6 +6866,11 @@ void recoverCallAbi(
       // result or the first caller's arity from a fallback declaration.
       if (Logger && CI.Args.size() >= Logger->FixedCount) {
         CI.VarArgFixedCount = Logger->FixedCount;
+        if (KernelRegparm && Logger->FixedCount == 2 && CI.Args.size() == 3 &&
+            !CI.Args[1].isConst() &&
+            Img->statedFunctionNameAt(CI.TargetAddr) == "trace_seq_printf")
+          bindStackedTraceString(*Img, Func, Blk, CI.Args, BlockIds,
+                                 StackDeltas);
         if (!CI.SourceCalleeType)
           CI.SourceCalleeType =
               x86LinuxLoggerType(*Logger, Img->getPointerSize());

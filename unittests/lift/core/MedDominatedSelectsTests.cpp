@@ -10,6 +10,7 @@
 #include "gtest/gtest.h"
 
 #include "neverd/ir/Limits.h"
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedIR.h"
 #include "neverd/lift/ARM/ARMRegs.h"
@@ -140,6 +141,97 @@ TEST(MedDominatedSelects, AnotherComparisonDecidesNothing) {
   Shape F(NdOp::INT_LESS, /*Join=*/false);
   EXPECT_FALSE(foldDominatedSelects(F.Func));
   EXPECT_EQ(F.selection().Opcode, NdOp::SELECT);
+}
+
+TEST(MedDominatedSelects, LoopReloadRequiresTheSameNonzeroWordOnEveryEdge) {
+  enum class Path {
+    Both,
+    ZeroEntry,
+    ZeroBackedge,
+    OtherSlot,
+    Partial,
+    Clobber,
+    Unknown,
+    Call,
+    Exceptional,
+    Volatile
+  };
+  for (Arch A : {Arch::X86, Arch::X64})
+    for (Path P : {Path::Both, Path::ZeroEntry, Path::ZeroBackedge,
+                   Path::OtherSlot, Path::Partial, Path::Clobber, Path::Unknown,
+                   Path::Call, Path::Exceptional, Path::Volatile}) {
+      SCOPED_TRACE(static_cast<int>(A));
+      SCOPED_TRACE(static_cast<int>(P));
+      MedFunc F;
+      F.Entry = 0x1000;
+      F.Blocks.resize(5);
+      for (int I = 0; I < 5; ++I) {
+        F.Blocks[I].Id = I;
+        F.Blocks[I].StartAddr = F.Entry + 16 * I;
+      }
+      auto &Start = F.Blocks[0], &Spill = F.Blocks[1], &Scan = F.Blocks[2],
+           &Repeat = F.Blocks[3], &Exit = F.Blocks[4];
+      const auto &Regs = getTargetRegInfo(A);
+      auto SP = entry(1);
+      SP.TheArch = A;
+      SP.Size = Regs.PointerSize;
+      SP.RegOff = Regs.StackPointer;
+      auto Old = entry(2);
+      Old.TheArch = A;
+      Old.Size = 4;
+      auto Dest = Old;
+      ++Dest.SSAVer;
+      auto X = value(3, 4), Slot = value(4, SP.Size), Other = value(5, SP.Size);
+      auto Check = value(6, 1), IsZero = value(7, 1), Again = value(8, 1);
+      auto Load = value(9, 4), Next = value(10, 4);
+      const auto Zero = MedVar::makeConst(0, 4);
+
+      Start.Succs = {1, 4};
+      Start.Ops = {
+          operation(NdOp::COPY, SP, {SP}),
+          operation(NdOp::INT_SUB, Slot, {SP, MedVar::makeConst(8, SP.Size)}),
+          operation(NdOp::INT_SUB, Other, {SP, MedVar::makeConst(12, SP.Size)}),
+          operation(P == Path::ZeroEntry ? NdOp::INT_NOTEQUAL : NdOp::INT_EQUAL,
+                    Check, {X, Zero}),
+          branch(Exit.StartAddr, Check)};
+      Spill.Preds = {0};
+      Spill.Succs = {2};
+      Spill.Ops = {operation(NdOp::STORE, {}, {Slot, X}),
+                   operation(NdOp::STORE, {}, {Other, Zero})};
+      Scan.Preds = {1, 3};
+      Scan.Succs = {3};
+      Scan.Ops = {operation(NdOp::LOAD, Load, {Slot}),
+                  operation(NdOp::INT_EQUAL, IsZero, {Load, Zero}),
+                  operation(NdOp::SELECT, Dest, {IsZero, Old, value(11, 4)})};
+      Repeat.Preds = {2};
+      Repeat.Succs = {2, 4};
+      Repeat.Ops.push_back(
+          operation(NdOp::LOAD, Next, {P == Path::OtherSlot ? Other : Slot}));
+      if (P == Path::Partial || P == Path::Clobber || P == Path::Unknown)
+        Repeat.Ops.push_back(
+            operation(NdOp::STORE, {},
+                      {P == Path::Unknown ? value(12, SP.Size) : Slot,
+                       MedVar::makeConst(0, P == Path::Partial ? 1 : 4)}));
+      if (P == Path::Call)
+        Repeat.Ops.push_back(
+            operation(NdOp::CALL, {}, {MedVar::makeConst(0x2000, SP.Size)}));
+      if (P == Path::Exceptional)
+        Scan.ExceptionalPreds.emplace_back();
+      if (P == Path::Volatile)
+        Scan.Ops.front().MemoryOrdering = NdMemoryOrdering::Acquire;
+      Repeat.Ops.push_back(operation(
+          P == Path::ZeroBackedge ? NdOp::INT_EQUAL : NdOp::INT_NOTEQUAL, Again,
+          {Next, Zero}));
+      Repeat.Ops.push_back(branch(Scan.StartAddr, Again));
+      Exit.Preds = {0, 3};
+      Exit.Ops = {ret(Zero)};
+      EXPECT_EQ(foldDominatedSelects(F), P == Path::Both);
+      EXPECT_EQ(Scan.Ops.front().Opcode, NdOp::LOAD);
+      EXPECT_EQ(Scan.Ops.back().Opcode,
+                P == Path::Both ? NdOp::COPY : NdOp::SELECT);
+      if (P == Path::Both)
+        EXPECT_EQ(Scan.Ops.back().Inputs[0], value(11, 4));
+    }
 }
 
 TEST(MedDominatedSelects, PredicatedShiftDoesNotReadIPOnTheSkippedEdge) {
