@@ -759,25 +759,37 @@ bool Slice::select(const Path &S) {
       return false;
     Route.push_back(Steps[N - 1].first);
   }
-  if (!G.charge(Route.size()))
-    return false;
   std::reverse(Route.begin(), Route.end());
-  CallXProof P;
-  auto M = G.initial();
-  RouteFacts Facts(G, P);
-  auto T = verifyRoute(G.P, Route, M, Facts);
-  if (!T) {
-    llvm::consumeError(T.takeError());
-    return false;
+  // A slice join may have retained the first of two equivalent
+  // abstract states, but only the other history is consistent. Try
+  // bypassing a contradictory guard once. This cannot prune a path
+  // or supply an exclusion; each attempt starts from scratch.
+  bool Repaired = false;
+  for (;;) {
+    if (Route.size() > kCallXQualificationRouteSteps || !G.charge(Route.size()))
+      return false;
+    CallXProof P;
+    auto M = G.initial();
+    RouteFacts Facts(G, P);
+    auto T = verifyRoute(G.P, Route, M, Facts);
+    if (!T) {
+      llvm::consumeError(T.takeError());
+      if (Repaired || !Facts.Reconsider || !Facts.Conflict ||
+          !detour(G, Route, *Facts.Reconsider, *Facts.Conflict + 1,
+                  Facts.Conflict, /*Feedback=*/false))
+        return false;
+      Repaired = true;
+      continue;
+    }
+    if (*T != Target)
+      return false;
+    P.Slot = S.PC;
+    P.TargetSlot = *Target;
+    P.Kind = CallXProofKind::SelectedRoute;
+    llvm::append_range(P.Witness, Route);
+    Selected = std::move(P);
+    return true;
   }
-  if (*T != Target)
-    return false;
-  P.Slot = S.PC;
-  P.TargetSlot = *Target;
-  P.Kind = CallXProofKind::SelectedRoute;
-  llvm::append_range(P.Witness, Route);
-  Selected = std::move(P);
-  return true;
 }
 
 bool Slice::run() {
