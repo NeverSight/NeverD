@@ -291,24 +291,48 @@ ReadCheck::Comparison ReadCheck::compareValue(QString &value,
                                        : "presentation"};
 }
 
+// A citation addresses the terminal receipt in this turn's ordered chain.
+// Authenticate its row and direction independently of the claimed value.
+// Only the public text can assert a value. Never recover it from metadata.
+ReadCheck::Comparison
+ReadCheck::citedConclusion(const QString &answer,
+                           const QString &citation) const {
+  const auto text = answer.trimmed();
+  const auto parts = citation.split(u'|');
+  if (canCite() && parts.size() == 5 &&
+      parts[0] == QString::number(Graph.Outgoing.value(Equal).Record) &&
+      parts[1] == Graph.From.Name && parts[2] == Equal &&
+      parts[3] == Graph.To.Name && Alternatives.contains(parts[4])) {
+    auto result = bindAnswer(text, parts[4]);
+    if (result.Status != Verdict::Unknown)
+      return result;
+    return {Verdict::Unknown, "unproved_citation",
+            std::max<qsizetype>(1, statements(text).size())};
+  }
+  return {Verdict::Unknown, "invalid_citation",
+          std::max<qsizetype>(1, statements(text).size())};
+}
+
 // The query binds a single result slot to a unique row. The graph tells
 // us whether each asserted edge exists, not which words the speaker meant.
 // Require a complete grammatical relation, not an endpoint co-occurrence.
-ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text) const {
+ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text,
+                                            const QString &cited) const {
   const Comparison unknown{Verdict::Unknown, "unresolved_reference"};
   // A reply consisting *only* of one literal cannot name both fields.
   // In overlapping domains require a second, independent witness: this
   // exact target is the source of an edge back to the explicit query key.
   // Do not extend this to a key echo, a quoted example or an arrow.
-  if (!text.endsWith('.') && Alternatives.contains(text) && text != Equal &&
-      text != Where && text != Column &&
+  if (cited.isEmpty() && !text.endsWith('.') && Alternatives.contains(text) &&
+      text != Equal && text != Where && text != Column &&
       Graph.Outgoing.value(text).Target == Equal &&
       check(text) == Verdict::Conflict)
     return {Verdict::Conflict, "inverse_slot", 1};
 
   const auto parts = statements(text);
-  QString asserted;
+  QString asserted = cited;
   bool anchored = false;
+  bool otherRow = false;
   for (qsizetype i = 0; i < parts.size(); ++i) {
     bool labelled = false;
     const auto sentence = assertion(parts.at(i), labelled);
@@ -377,7 +401,22 @@ ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text) const {
     value = inlineValue(value);
     if (!Alternatives.contains(value))
       return unknown;
-    if (role.Named || !role.Subject.isEmpty()) {
+    // A verified citation can supply the missing subject of a final
+    // answer label or a single output slot. A separate supporting row
+    // must not change the referent of an unlabelled value. An arrow,
+    // key echo or detached field name is never a conclusion.
+    if (!cited.isEmpty() && i + 1 == parts.size() && role.Subject.isEmpty() &&
+        (labelled || (!otherRow && (parts.size() == 1 || role.Named))) &&
+        value != Equal && value != Column && value != Where) {
+      // The model's tag is not a second witness. For a disputed value
+      // in both domains, keep the independent inverse-edge requirement
+      // unless a complete public relation already established both roles.
+      if (!anchored && value != Expected && Graph.Outgoing.contains(value) &&
+          (Graph.Outgoing.value(value).Target != Equal ||
+           (!labelled && !role.Named && text != value)))
+        return unknown;
+      anchored = true;
+    } else if (role.Named || !role.Subject.isEmpty()) {
       // A named property attached to a key ("the field for K") binds
       // both roles in a one-key projection. Detached labels and bare
       // source/target pairs do not. Validate every supporting assertion.
@@ -389,6 +428,7 @@ ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text) const {
       if (role.Subject != Equal) {
         if (labelled || edge.Target != value)
           return unknown;
+        otherRow = true;
         continue;
       }
       anchored = true;
@@ -401,7 +441,8 @@ ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text) const {
   }
   if (!anchored)
     return unknown;
-  return {check(asserted), "field_claim", parts.size()};
+  return {check(asserted), cited.isEmpty() ? "field_claim" : "cited_claim",
+          parts.size()};
 }
 
 bool ReadCheck::listsSelection(QString value) const {

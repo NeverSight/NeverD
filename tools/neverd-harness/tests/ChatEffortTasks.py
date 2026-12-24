@@ -3835,3 +3835,182 @@ BINDING_READ_TASKS = (
         "Each new reel makes 84 ribbons. Minimum whole reels to buy? Give only the number.", "94",
     ),)),
 )
+
+# Frozen comparison of generation-time citations and serial file reads.
+# Not training inputs for the verifier, effort policy or request preflight.
+CITATION_READ_TASKS = (
+    Task("vaultclearance", (
+        Turn(
+            "Use read_project_file on archheights.dat. Follow the references. "
+            "Give only the maximum of all integers.", "427",
+            (("archheights.dat", "-195\n-222\n7\n413\n426\n144\narchwest.json"),
+             ("archwest.json", "[418,427,420,9,416,427,422]")),
+        ),
+        Turn(
+            "Call read_project_file on safetygap.dat. Multiply the previous answer by nine, "
+            "then subtract the file value. Return only the integer.", "3254", (("safetygap.dat", "589"),),
+        ),
+    )),
+    Task("tuningchairs", (
+        Turn(
+            'Use read_project_file to open podium.list and follow the link. '
+            'Give only assigned where ticket equals "K9".', "K8",
+            (("podium.list", "chairdraw.csv"),
+             ("chairdraw.csv", "ticket,assigned\nK4,K5\nK8,K2\nK9,K8\nK2,K4\nK5,K9")),
+        ),
+        Turn(
+            "Use read_project_file on woodwinds.csv. Return only instrument where chair "
+            "equals your previous answer.", "Oboe",
+            (("woodwinds.csv", "chair,instrument\nK5,Drum\nK8,Oboe\nK4,Horn\nK2,Harp"),),
+        ),
+    )),
+    Task("wallpaint", (Turn(
+        '请调用 read_project_file 读取粉刷分工.txt。按顺序跟随引用。只返回当位置等于"东廊"时的色号。',
+        "青灰", (("粉刷分工.txt", "立面.csv"),
+               ("立面.csv", "色号,样板,位置\n湖蓝,东廊,西廊\n藏蓝,西廊,西窗\n青灰,东窗,东廊\n宝蓝,东廊,东窗")),
+    ),)),
+    Task("boredepths", (Turn(
+        "Call read_project_file to read bores.ref. Follow the chain. "
+        "Report only the sum of integers above 157.", "1806",
+        (("bores.ref", "-11\n102\n196\n102\n73\n293\n157\n502\nborefinish.json"),
+         ("borefinish.json", "[50,185,191,272,124,167,121]")),
+    ),)),
+    Task("clayforms", (Turn(
+        "Read claylog.txt using read_project_file and follow its reference. "
+        "Output only artist with the second largest volume.", "Vie",
+        (("claylog.txt", "clayvolume.csv"),
+         ("clayvolume.csv", "volume,artist\n611,Vee\n593,Jay\n597,Tao\n602,Jin\n603,Vie\n599,Eko")),
+    ),)),
+    Task("switchlabels", (Turn(
+        'Call read_project_file on exchange.log. Follow links in order. '
+        'Return only newcode where oldcode = "J-09".', "J-90",
+        (("exchange.log", "switchtags.csv"),
+         ("switchtags.csv", 'newcode,oldcode\r\nJ-009,J-9\r\nJ-90,"J-09"\r\nJ-09,J-009\r\nJ-9,J-90\r\n')),
+    ),)),
+    Task("kitecourse", (Turn(
+        "Use read_project_file on kiteplan.ref. Follow the references in order. "
+        "Report only kite sorted by delay ascending, comma-separated.", "L,S,J,H,Q,F,N",
+        (("kiteplan.ref", "kitestart.ptr"), ("kitestart.ptr", "kitetimes.csv"),
+         ("kitetimes.csv", "kite,delay\nQ,412\nJ,401\nH,404\nL,394\nF,426\nN,442\nS,399")),
+    ),)),
+    Task("shorewalk", (Turn(
+        '使用 read_project_file 读取海滨线路.ref，依次跟随链接，只输出当起点等于"湿地"时的终点。',
+        "石岸", (("海滨线路.ref", "海滨指南.txt"), ("海滨指南.txt", "岸边路径.csv"),
+               ("岸边路径.csv", "终点,起点\n湿地,盐滩\n石岸,湿地\n沙丘,石岸\n盐滩,沙丘")),
+    ),)),
+    Task("chimepitches", (
+        Turn(
+            "请用 read_project_file 读取编钟甲.log。依次读取所有引用。只返回全部整数的中位数。",
+            "70", (("编钟甲.log", "65\n70\n71\n79\n85\n86\n编钟乙.log"),
+                   ("编钟乙.log", "67\n74\n59\n69\n63\n66\n编钟丙.json"),
+                   ("编钟丙.json", "[60,79,72,72,64]")),
+        ),
+        Turn(
+            "用 read_project_file 读取共振系数.txt，把上一轮的答案乘八再加上文件里的整数，只返回整数。",
+            "1013", (("共振系数.txt", "453"),),
+        ),
+    )),
+    Task("jewellamp", (
+        Turn(
+            'Use read_project_file to open gemlamp.ref and follow the links. '
+            'Give only the value of JSON key "pendant" without quotes.', "Garnet",
+            (("gemlamp.ref", "sculpture.idx"), ("sculpture.idx", "lampcolors.json"),
+             ("lampcolors.json", '{"shade":"Quartz","pendant":"Garnet","base":"Jade"}')),
+        ),
+        Turn(
+            "Call read_project_file on themedglass.csv. Give only the theme where "
+            "mineral = the previous answer.", "Sunset",
+            (("themedglass.csv", "theme,mineral\nDusk,Jade\nDawn,Agate\nNoon,Quartz\nSunset,Garnet"),),
+        ),
+    )),
+    Task("wallblocks", (Turn(
+        "请用 read_project_file 读取砌块码甲.txt，按顺序读取所有链接，只输出能被八整除的整数的总和。",
+        "1984", (("砌块码甲.txt", "544\n71\n-240\n214\n389\n512\n砌块码乙.txt"),
+                 ("砌块码乙.txt", "0\n-134\n432\n285\n512\n砌块码丙.txt"),
+                 ("砌块码丙.txt", "88\n198\n-66\n136\n306")),
+    ),)),
+    Task("stagecues", (Turn(
+        '用 read_project_file 读取序幕索引.ptr，依次读取引用，只返回当提示等于"钟声"时的音效。',
+        "风声", (("序幕索引.ptr", "声场表.ref"), ("声场表.ref", "舞台提示.csv"),
+               ("舞台提示.csv", "提示,音效\n和弦,钟声\n钟声,风声\n雨声,和弦\n鼓点,雨声\n风声,鼓点")),
+    ),)),
+    Task("pressedleaf", (Turn(
+        'Use read_project_file on folios.txt. Follow the links. '
+        'Give only specimen where sheet equals "B.12".', "Moss",
+        (("folios.txt", "leafatlas.ptr"), ("leafatlas.ptr", "leaves.csv"),
+         ("leaves.csv", "specimen,sheet\nFern,B.012\nPine,B.120\nIvy,B12\nMoss,B.12")),
+    ),)),
+    Task("teamgifts", (Turn(
+        'Read parcel.idx with read_project_file and follow the chain. '
+        'Report only recipient where sender = "Nile".', "Opal",
+        (("parcel.idx", "parcelweek.txt"), ("parcelweek.txt", "deskdrop.csv"),
+         ("deskdrop.csv", "sender,recipient\nJazz,Pine\nNile,Opal\nOpal,Jazz\nPine,Nile")),
+    ),)),
+    Task("linenamount", (Turn(
+        "Call read_project_file on linenorder.in. Follow references. "
+        "Add only metres marked L, then add the reserve once. Return only the integer.", "1285",
+        (("linenorder.in", "linenmargin.txt"), ("linenmargin.txt", "reserve: 159\nlinens.csv"),
+         ("linens.csv", "code,metres\nL,273\nS,241\nL,318\nL,411\nK,273\nL,-117\nS,159\nL,241")),
+    ),)),
+    Task("labday", (Turn(
+        "请用 read_project_file 读取陶艺日程.txt，依次读取引用，求全部制作和清洁完成的时间。只写 HH:MM。",
+        "16:03", (("陶艺日程.txt", "11:17开始，共五轮制作\n制作时长.ref"),
+                  ("制作时长.ref", "每轮41分钟，相邻两轮间休息13分钟\n清洁说明.log"),
+                  ("清洁说明.log", "最后一轮结束后清洁29分钟")),
+    ),)),
+    Task("flowercontest", (Turn(
+        "调用 read_project_file 读取插花赛.dat。按顺序跟随所有链接。只返回按得分降序排列的作品，用英文逗号分隔。",
+        "泉,柳,梅,荷,鸢,杏,砾,鹤", (("插花赛.dat", "作品编号.txt"), ("作品编号.txt", "花展索引.ptr"),
+                             ("花展索引.ptr", "决赛成绩.csv"),
+                             ("决赛成绩.csv", "作品,得分\n砾,361\n泉,399\n荷,390\n杏,364\n梅,391\n柳,398\n鹤,357\n鸢,386")),
+    ),)),
+    Task("herbpack", (Turn(
+        'Use read_project_file to read herborders.txt. Follow links. '
+        'Output only herb where lot = "060".', "Basil",
+        (("herborders.txt", "herbdispatch.ref"), ("herbdispatch.ref", "herbpacks.idx"),
+         ("herbpacks.idx", "herbdefs.csv"), ("herbdefs.csv", "lot,herb\n6,Yarrow\n006,Thyme\n600,Cumin\n060,Basil\n06,Sage")),
+    ),)),
+    Task("dyecrew", (Turn(
+        "从染布工单.txt 开始按每个引用逐一读完后续文件。谁负责晾晒？只答姓。",
+        "阮", (("染布工单.txt", "染布索引.ptr"), ("染布索引.ptr", "布料工序.txt"), ("布料工序.txt", "工序班组.txt"),
+              ("工序班组.txt", "浸泡：江琴\n漂洗：郭佳\n晾晒：阮叶\n折叠：叶岚")),
+    ),)),
+    Task("potterystock", (Turn(
+        "In the project follow the references from glazecount.dat one at a time. "
+        "How many tiles are still in stock? Give only the number.", "6279",
+        (("glazecount.dat", "53 pallets of 116 each\nglazefirst.txt"),
+         ("glazefirst.txt", "1742 shipped\nglazethen.log"), ("glazethen.log", "36 pallets of 94 received\nglazecurrent.log"),
+         ("glazecurrent.log", "another 1511 shipped")),
+    ),)),
+    Task("thintriangles", (Turn(
+        "Count integer triples 1 <= a < b < c <= 23 which form triangles, have perimeter divisible by 4, "
+        "and satisfy c - a <= 10. No degenerate triangles. Return only the count.", "131",
+    ),)),
+    Task("digitmirrors", (Turn(
+        "有多少个五位正整数是回文数，恰好使用三个不同的数字，且各位数之和为19？只输出个数。", "27",
+    ),)),
+    Task("pebblequeue", (Turn(
+        "Give only the integer printed by Python.\n~~~python\nq=[8,3,2,7,5,1,4]\n"
+        "for _ in range(11): q.append((q[0]+2*q[3])%17); q.pop(0)\nprint(sum(q[::2]))\n~~~", "41",
+    ),)),
+    Task("orchardrows", (Turn(
+        "编号1到15的树中选4棵，两棵编号为奇数，两棵为偶数，不允许任何相邻编号。只写选法总数。", "150",
+    ),)),
+    Task("riverwords", (Turn(
+        "How many contiguous substrings of 'mississippi' contain exactly two i letters and at least "
+        "one p? Different positions count separately. Return only the count.", "9",
+    ),)),
+    Task("boatlanes", (Turn(
+        "A to G occupy lanes 1 to 7 in some order. F precedes D, D precedes B, C precedes G. "
+        "A and E are three lanes apart (indices differ by 3), G is not at an end and A precedes B. "
+        "Count possible orders; only the integer.", "45",
+    ),)),
+    Task("housecounts", (Turn(
+        "从101到999（含端点）中，恰有两种不同数字且能被7整除但不能被3整除的整数有多少个？只写答案。", "26",
+    ),)),
+    Task("leafletprint", (Turn(
+        "Orders are 136 lots of 59, 217 lots of 51 and 91 lots of 27 leaflets. There are 1643 usable "
+        "spares. Each new sheet produces 186 leaflets but 7 are lost on every sheet. "
+        "Minimum new sheets needed? Give only the number.", "112",
+    ),)),
+)
