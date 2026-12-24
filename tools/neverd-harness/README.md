@@ -7515,6 +7515,107 @@ and ten lost strict passes in comparable pairs. There is no evidence
 that locating claims caused the small net accuracy gain. The older
 11 malformed selections came from a different panel.
 
+### Selecting locally verified candidate IDs
+
+`--choice-read-study` is a **billable, opt-in** comparison with serial
+reads alone. It adds `readChoice` to the [fragment locator](#locating-answers-by-fragment-id)
+policy, not to normal Auto, manual effort or the GUI. The main model
+still answers normally. Neither this trial nor its scorer requires a
+structured public answer.
+
+1. **Enumerate before spending a request.** Only an unresolved multi-clause
+   answer after a verified ordered read chain reaches this step. For each
+   fragment, try the entire statement; for lookups also try the immediately
+   preceding explicit topic and its property. That is at most twice the
+   number of fragments minus one, not all pairs of words or file rows.
+   Named assignments can appear in either order. A reversed edge, an
+   isolated echo or an untyped edge between overlapping domains cannot
+   supply missing roles. The parser checks the complete query field name
+   even if it starts with a grammatical prefix.
+2. **Prove the whole draft locally.** Reuse the locator's exact value,
+   domain and direction checks and the whole-answer witness. A supporting
+   row or score must be true, a listed selection must preserve multiplicity,
+   and no competing assertion may be hidden. The witness still requires
+   one unambiguous claim. If no address qualifies, keep the original reply
+   without reserving a reader request. The audit records only a count and
+   a reason: `unbound`, `competing`, `unproved` or `ready`.
+3. **Ask only about endorsement.** The private reader receives the question,
+   the entire numbered draft, lookup field names when applicable and
+   references such as `["C1",2,3]` (source in fragment 2, target in 3) or
+   `["C1",2]` (a single conclusion). It sees no file rows beyond what the
+   question or draft quotes, tools, prior conversation, answer key or
+   local verdict. Return a listed ID such as `C1`, or `?` for a rejected
+   idea, example or uncertainty. A singleton is not automatic consent.
+   An unlisted ID, raw fragment indices, a proposed value, a tool call
+   or an incomplete receipt cannot confirm a claim.
+4. **Recheck only a proven conflict.** The private call shares the single
+   effort-judge slot, with a combined question and draft limit of 2,048
+   UTF-16 units, 128 output tokens and eight seconds. Only a conflict
+   established locally permits one tool-free answer retry at the original
+   effort, without the draft or a hint. A match does not rewrite the reply
+   or award points. Visible correctness still requires the exact answer;
+   strict passes also require complete usage, the entire ordered tool
+   chain with immediate forwarding and any correction verified.
+
+With a configured Morph Responses profile and a fresh output path:
+
+```sh
+python3 -B tools/neverd-harness/tests/ChatEffort.py build-release/bin/neverd-harness \
+  --live morph --study --choice-read-study --paired-rounds 4 \
+  --samples choice-read.jsonl
+```
+
+**Offline calibration.** The preceding run logged 13 unbound lookup
+selections on six inputs (eight initial role collisions and five unparsed
+answers). Neither the original draft nor the private reply was stored.
+Scripted variants on those inputs tested binding, abstention, contradictory
+echoes, unsupported roles, bad IDs and successful or failed correction.
+They do not establish that any of the 13 original answers was fixed.
+For correct scripted answers the old serial build and both arms sent
+identical requests: 86 per arm on the previous 24 file turns, 94 per
+arm on the new full panel. No paid calibration or answer-key tuning.
+
+**Four rounds: keep disabled.** The paid run used dev `a28f235f67` plus
+the implementation at `56bec65bb6`, a single frozen Release executable
+and `morph-dsv41flash-1214` on Responses. Both arms repeated the same
+32 new turns four times in balanced order. Each round included 24 file
+turns (four follow-ups, eight direct lookups, 62 required reads) and eight
+text controls. The 256 attempts yielded 128 fully metered pairs, not 128
+distinct questions. No dropped pairs or replacement runs. P90 uses the
+nearest rank of end-to-end times. Tokens include input and output across
+all requests. Arrows run from serial reads to the candidate-ID trial.
+
+| Scope | Pairs | Visible correct | Strict passes | P90 (s) | Tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All | 128 | 103 → 102 | 98 → 95 | 9.041 → 9.676 | 324,143 → 328,888 |
+| File turns | 96 | 73 → 70 | 68 → 63 | 6.757 → 7.291 | 283,543 → 287,427 |
+| Explicit serial reads | 88 | 66 → 62 | 66 → 62 | 6.662 → 6.496 | 220,757 → 221,402 |
+| Direct lookups | 32 | 18 → 15 | 18 → 15 | 5.657 → 6.855 | 84,256 → 85,666 |
+| Overlapping lookup domains | 20 | 14 → 11 | 14 → 11 | 5.260 → 6.496 | 50,215 → 51,464 |
+| Round 1 | 32 | 29 → 25 | 27 → 23 | 9.009 → 9.365 | 82,283 → 82,000 |
+| Round 2 | 32 | 24 → 27 | 22 → 25 | 8.163 → 7.200 | 81,326 → 84,693 |
+| Round 3 | 32 | 25 → 26 | 24 → 24 | 6.908 → 8.883 | 81,891 → 83,239 |
+| Round 4 | 32 | 25 → 24 | 25 → 23 | 9.643 → 10.197 | 78,643 → 78,956 |
+
+**What the gate did.** Of 84 local checks, 64 matched and 20 remained
+unknown. Two single-clause answers could not establish direction. All
+18 multi-clause menus were empty: 15 lookups had no binding (six role
+collisions and nine unparsed drafts), and three filtered computations
+lacked whole-answer proof. Zero private selections and zero rechecks:
+the paid run exercised skipping, **not** successful endorsement or
+correction. Four locally consistent replies in ordering tasks still
+missed the exact presentation required by the scorer.
+
+**Why this is not an improvement.** Ten previously correct pairs regressed
+and nine improved; strict passes lost eleven and gained eight. Direct
+lookups lost seven and gained four. Both arms forwarded all 248 expected
+reads and made 304 requests on explicit serial turns. Extra tool use on
+file controls outside that path cost five versus seven strict passes.
+Those controls and the text controls account for 4,100 of the 4,745 extra
+tokens and both extra requests (401 → 403 overall). No selection or
+repair call explains the changes in answers, P90 (+7.02%) or tokens
+(+1.46%). Do not infer a causal benefit or penalty from this panel.
+
 ### Comparing DeepSeek pre-compaction policies
 
 `ChatStudies.py` compares foreground only, immediate preparation with
