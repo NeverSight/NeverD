@@ -505,12 +505,8 @@ public:
 
   enum class Source { Owner, Guard, Peer };
 
-  std::optional<BTFIntegerCallback> callback(llvm::StringRef Caller,
-                                             unsigned Parameter,
-                                             llvm::ArrayRef<uint32_t> Offsets,
-                                             unsigned RegisterCount,
-                                             Source From) const {
-    const Entry *Owner = prototype(Functions.lookup(Caller));
+  const Entry *parameter(const Entry *Owner, unsigned Parameter,
+                         unsigned RegisterCount, Source From) const {
     // Only the prefix through the root selects its register. An aggregate
     // after it cannot shift that register; an implicit result pointer can.
     // A variadic owner may dispatch via a named parameter (e.g. a logger
@@ -521,12 +517,60 @@ public:
         (Owner->Value && !scalarBytes(Owner->Value, PointerBytes)) ||
         (From != Source::Owner &&
          !Owner->word((Owner->Count - 1) * BTFParamSize + 4)))
-      return std::nullopt;
+      return nullptr;
     for (unsigned I = 0; I < Parameter; ++I)
       if (!scalarBytes(Owner->word(I * BTFParamSize + 4), PointerBytes,
                        /*Parameter=*/true))
+        return nullptr;
+    return unqualified(Owner->word(Parameter * BTFParamSize + 4));
+  }
+
+  std::optional<BTFIntegerCallback>
+  containerCallback(llvm::StringRef Caller, unsigned Parameter,
+                    llvm::StringRef Receiver, llvm::StringRef LinkName,
+                    llvm::StringRef Container, uint32_t Field,
+                    uint32_t Distance, unsigned Limit) const {
+    const auto *Arg = parameter(prototype(Functions.lookup(Caller)), Parameter,
+                                Limit, Source::Owner);
+    const auto *Object = Records.lookup(Receiver);
+    const auto *Table = Records.lookup(Container);
+    if (!Arg || Arg->Kind != BTF_KIND_PTR || !Object ||
+        unqualified(Arg->Value) != Object || !Table ||
+        Table->Kind != BTF_KIND_STRUCT || Distance < PointerBytes)
+      return std::nullopt;
+    const auto *Link = pointerMember(Object, Field, LinkName);
+    const auto *Base = Link ? unqualified(Link->Value) : nullptr;
+    if (!Base || Base->Kind != BTF_KIND_STRUCT || !Base->Value)
+      return std::nullopt;
+    std::optional<uint32_t> Offset;
+    for (unsigned I = 0; I < Table->Count; ++I) {
+      const auto At = I * BTFMemberSize;
+      if (unqualified(Table->word(At + 4)) != Base)
+        continue;
+      const auto Bits = Table->word(At + 8);
+      if (Offset || (Table->Flag && Bits >> 24) || Bits % 8 ||
+          Bits / 8 < Distance || Bits / 8 > Table->Value ||
+          Base->Value > Table->Value - Bits / 8)
         return std::nullopt;
-    const Entry *T = unqualified(Owner->word(Parameter * BTFParamSize + 4));
+      Offset = Bits / 8;
+    }
+    if (!Offset)
+      return std::nullopt;
+    const auto *Method = pointerMember(Table, *Offset - Distance);
+    const auto *P = Method ? unqualified(Method->Value) : nullptr;
+    if (!P || P->Kind != BTF_KIND_FUNC_PROTO || !P->Count ||
+        unqualified(P->word(4)) != Arg)
+      return std::nullopt;
+    return callbackSignature(P, Limit, /*Member=*/true);
+  }
+
+  std::optional<BTFIntegerCallback> callback(llvm::StringRef Caller,
+                                             unsigned Parameter,
+                                             llvm::ArrayRef<uint32_t> Offsets,
+                                             unsigned RegisterCount,
+                                             Source From) const {
+    const Entry *Owner = prototype(Functions.lookup(Caller));
+    const Entry *T = parameter(Owner, Parameter, RegisterCount, From);
     for (uint32_t Offset : Offsets) {
       if (!T || T->Kind != BTF_KIND_PTR)
         return std::nullopt;
@@ -915,6 +959,15 @@ btfIntegerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
                    unsigned RegisterCount) {
   return Index.callback(Caller, Parameter, Offsets, RegisterCount,
                         BTFIntegerCallIndex::Source::Owner);
+}
+
+std::optional<BTFIntegerCallback>
+btfContainerCallback(const BTFIntegerCallIndex &Index, llvm::StringRef Caller,
+                     unsigned Parameter, llvm::StringRef Receiver,
+                     llvm::StringRef LinkName, llvm::StringRef Container,
+                     uint32_t Field, uint32_t Distance, unsigned Limit) {
+  return Index.containerCallback(Caller, Parameter, Receiver, LinkName,
+                                 Container, Field, Distance, Limit);
 }
 
 std::optional<BTFIntegerCallback>
