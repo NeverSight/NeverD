@@ -244,6 +244,21 @@ collectDataSymbolBindings(const BinaryImage &Image) {
   return Bindings;
 }
 
+void recordBoundObjectCells(BinaryImage &Image) {
+  Image.BoundObjectCells.clear();
+  std::map<va_t, DataSymbolBinding> Bindings;
+  // Bindings that conflict name no cell here; the emitter that needs them
+  // reports the conflict.
+  try {
+    Bindings = collectDataSymbolBindings(Image);
+  } catch (const std::invalid_argument &) {
+    return;
+  }
+  for (const auto &[Cell, Binding] : Bindings)
+    if (Binding.Immutable && Binding.Definition && !Binding.Addend)
+      Image.BoundObjectCells.emplace(Cell, *Binding.Definition);
+}
+
 std::map<va_t, std::string> collectCopiedDataObjects(const BinaryImage &Image) {
   std::map<va_t, std::string> Objects;
   if (!Image.isELF() || Image.IsRelocatable)

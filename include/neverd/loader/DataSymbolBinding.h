@@ -43,6 +43,11 @@ struct DataSymbolBinding {
 std::map<va_t, DataSymbolBinding>
 collectDataSymbolBindings(const BinaryImage &Image);
 
+/// Record \p Image's BoundObjectCells: each slot collectDataSymbolBindings
+/// binds, read-only once relocated, to an object the image defines, with no
+/// addend. An image whose bindings conflict records none.
+void recordBoundObjectCells(BinaryImage &Image);
+
 /// Objects whose storage is in the executable but whose initial contents
 /// come from another module through an admitted dynamic COPY relocation.
 /// Source emission must bind these objects externally, not initialize them

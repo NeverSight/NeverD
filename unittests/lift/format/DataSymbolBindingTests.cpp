@@ -880,6 +880,140 @@ TEST_F(DataSymbolBindingTest, CallsThroughExportedPointerVariablesNameThem) {
   }
 }
 
+// A call through an exported function pointer passes the arguments of the
+// routine the pointer starts at, as one through a pointer the code addresses
+// directly does. Position-independent code loads the pointer's address from
+// the GOT first, and the call then reads its target at that address:
+// `mov rax, [rip + hook@GOTPCREL]; call [rax]`. Before, no walk from the
+// call reached the variable past that first load, and a caller that only
+// passes its own arguments on took none: `int call_hook(void)`.
+TEST_F(DataSymbolBindingTest,
+       CallsThroughExportedPointerVariablesPassArguments) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "exported-args",
+        "int add3(int a, int b) { return a + 3 * b; }\n"
+        "int (*hook)(int, int) = add3;\n"
+        "struct ops { int pad; int (*run)(int, int); } table = { 0, add3 };\n"
+        "__attribute__((noinline)) int call_hook(int a, int b) {\n"
+        "  return hook(a, b) + 1;\n"
+        "}\n"
+        "__attribute__((noinline)) int call_table(int a, int b) {\n"
+        "  return table.run(a, b) + 2;\n"
+        "}\n"
+        "void set_hooks(int (*f)(int, int)) { hook = f; table.run = f; }\n"
+        // Their callers pass what the two take, as their summaries say
+        // before any body is lifted: by a call and by a tail call, each
+        // through the library's own stub of the exported function.
+        "int outer(int a, int b) {\n"
+        "  return call_hook(a, b) + call_table(b, a);\n"
+        "}\n"
+        "int outer_tail(int a, int b) { return call_hook(b, a); }\n"
+        // The routine this pointer starts at ignores its second parameter;
+        // one stored there later reads it, so the call passes what its
+        // caller set for it, never a zero.
+        "int ends(int a, int unused, int c) { (void)unused; return a + c; }\n"
+        "int (*hook3)(int, int, int) = ends;\n"
+        "__attribute__((noinline)) int call_hook3(int a, int b, int c) {\n"
+        "  return hook3(a, b + 1, c) + 1;\n"
+        "}\n"
+        "void set_hook3(int (*f)(int, int, int)) { hook3 = f; }\n",
+        {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+         "common-page-size=" + Page}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    // The loader names the cells the three variables' addresses come from,
+    // as a walk of the image's bindings now derives them.
+    EXPECT_EQ(Loaded->BoundObjectCells.size(), 3u);
+    std::map<va_t, va_t> Derived;
+    for (const auto &[Cell, Binding] : collectDataSymbolBindings(*Loaded))
+      if (Binding.Immutable && Binding.Definition && !Binding.Addend)
+        Derived.emplace(Cell, *Binding.Definition);
+    EXPECT_EQ(Loaded->BoundObjectCells, Derived);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C =
+          source(*Loaded, LLVM,
+                 {"add3", "call_hook", "call_table", "set_hooks", "outer",
+                  "outer_tail", "ends", "call_hook3", "set_hook3"});
+      EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+      // Each caller takes two parameters and passes them on in order.
+      for (const char *Name : {"call_hook", "call_table"}) {
+        SCOPED_TRACE(Name);
+        const std::string Body = functionBody(C, Name);
+        ASSERT_FALSE(Body.empty()) << C;
+        const std::vector<std::string> Parameters = parameterNames(Body);
+        ASSERT_EQ(Parameters.size(), 2u) << Body;
+        EXPECT_NE(Body.find("(" + llvm::join(Parameters, ", ") + ")"),
+                  std::string::npos)
+            << Body;
+      }
+      // Their callers take two parameters as well, which the summary of
+      // each forwarder told them before its body was lifted. The compiler
+      // below holds every call to the forwarders' prototypes.
+      for (const char *Name : {"outer", "outer_tail"}) {
+        SCOPED_TRACE(Name);
+        const std::string Body = functionBody(C, Name);
+        ASSERT_FALSE(Body.empty()) << C;
+        EXPECT_EQ(parameterNames(Body).size(), 2u) << Body;
+        EXPECT_NE(Body.find("call_hook("), std::string::npos) << Body;
+      }
+      const auto Output =
+          tmpFile(std::string(Target) +
+                  (LLVM ? "-exported-args-l.c" : "-exported-args.c"));
+      std::ofstream(Output) << C;
+      const auto Program = tmpFile(Output.stem().string());
+      std::vector<std::string> Args = {"--target=" + std::string(Target), "-O2",
+                                       "-ffreestanding", "-fno-strict-aliasing",
+                                       Output.string()};
+      // LLVM C leaves the variables' writable storage to the rest of the
+      // image: HighC's text is the whole program the harness runs.
+      const bool RunNative = !LLVM && CanRunX64ELF && Loaded->Arch == Arch::X64;
+      if (RunNative) {
+        const auto Harness = tmpFile("exported-args-main.c");
+        std::ofstream(Harness)
+            << "int call_hook(int, int); int call_table(int, int);\n"
+               "void set_hooks(int (*)(int, int));\n"
+               "int call_hook3(int, int, int);\n"
+               "void set_hook3(int (*)(int, int, int));\n"
+               "int outer(int, int); int outer_tail(int, int);\n"
+               "static int other(int a, int b) { return a - b; }\n"
+               "static int middle(int a, int b, int c) {\n"
+               "  (void)a; (void)c; return b;\n"
+               "}\n"
+               "int main(void) {\n"
+               "  if (call_hook(1, 2) != 8 || call_table(4, 5) != 21 ||\n"
+               "      outer(1, 2) != 15 || outer_tail(1, 2) != 6)\n"
+               "    return 1;\n"
+               "  set_hooks(other);\n"
+               "  if (call_hook(9, 2) != 8 || call_table(9, 2) != 9 ||\n"
+               "      outer(9, 2) != 3 || outer_tail(9, 2) != -6)\n"
+               "    return 2;\n"
+               "  if (call_hook3(1, 5, 9) != 11)\n"
+               "    return 3;\n"
+               "  set_hook3(middle);\n"
+               "  return call_hook3(1, 5, 9) != 7 ? 4 : 0;\n"
+               "}\n";
+        Args.push_back(Harness.string());
+      } else {
+        Args.push_back("-c");
+      }
+      Args.push_back("-o");
+      Args.push_back(Program.string());
+      const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+      if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+        GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+      EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+      if (RunNative && Compile.ok())
+        EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+    }
+  }
+}
+
 // A weak reference to a routine a header declares keeps its null test. The
 // header's declaration does not say the address may be null, so each view
 // says it: HighC tests a weak alias of the symbol, and LLVM C declares the
@@ -1488,8 +1622,9 @@ TEST(DataSymbolBindings, PowerPCGlobDatSlotsBindTheirSymbols) {
     for (const auto &Slot : Slots) {
       RelocationEntry Relocation;
       Relocation.Address = Slot.Slot;
-      Relocation.Type =
-          Is64 ? llvm::ELF::R_PPC64_GLOB_DAT : llvm::ELF::R_PPC_GLOB_DAT;
+      // Two enumerations: a conditional between them needs one type.
+      Relocation.Type = Is64 ? uint32_t(llvm::ELF::R_PPC64_GLOB_DAT)
+                             : uint32_t(llvm::ELF::R_PPC_GLOB_DAT);
       Relocation.Addend = Slot.Addend;
       Relocation.HasExplicitAddend = true;
       Relocation.SymbolName = Slot.Name;

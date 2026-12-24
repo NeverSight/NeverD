@@ -2028,7 +2028,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
       // bytes it ignores do not become an unknown incoming value.  An unread
       // slot below the last read one is still an argument position; the
       // callee cannot observe it, so it carries zero rather than whatever
-      // the caller left in the register.
+      // the caller left in the register.  The routine a function-pointer
+      // variable starts at is not the only one a call through the variable
+      // reaches: the program may store another there that reads the slot,
+      // as an application does into a library's hook.  Such a call passes
+      // the register its caller set for the slot on every path to it
+      // (`quote(text, type, &ch)` to a first routine that ignores `type`).
       for (int8_t I = 0; I < Count; ++I) {
         if (const uint8_t Vector = SlotVectorWidth(I)) {
           MOp.addInput(ndVarToMedVar(NdVar::reg(FPParamRegs[I], 16)));
@@ -2041,7 +2046,12 @@ void LowToMedConverter::applyCallRegisterEffect(MedBlock &Block, MedOp &MOp,
         }
         const uint8_t Width = R->second[ArgRegs[I] / 8];
         if (Width == 0) {
-          MOp.addInput(MedVar::makeConst(0, TRI.PointerSize));
+          const bool CallerSet = CallArgumentsFrom &&
+                                 static_cast<size_t>(I) < kTrackedArgSlots &&
+                                 ((DispatchCallDefinedArgs >> I) & 1);
+          MOp.addInput(
+              CallerSet ? ndVarToMedVar(NdVar::reg(ArgRegs[I], TRI.PointerSize))
+                        : MedVar::makeConst(0, TRI.PointerSize));
           continue;
         }
         const uint16_t Size = Width <= 1   ? 1
@@ -2630,7 +2640,10 @@ MedFunc LowToMedConverter::convertFunction(
        (Convention->VariadicFromSummary && CallVariadicFrom &&
         !CallVariadicFrom->empty()) ||
        (Convention->VariadicImportArgumentsInRegisters && Image) ||
-       (CallEntryVariadicArguments && !CallEntryVariadicArguments->empty()));
+       (CallEntryVariadicArguments && !CallEntryVariadicArguments->empty()) ||
+       // A call through a function-pointer variable passes what its caller
+       // set in a slot the variable's first routine ignores (bindCall).
+       (CallArgumentSources && !CallArgumentSources->empty()));
   auto ArgBit = [&](const NdVar &V) -> uint8_t {
     if (!V.isReg())
       return 0;
@@ -3362,7 +3375,8 @@ MedFunc LowToMedConverter::convertFunction(
             !importOwnRoutine(*Image, CallArgumentSources,
                               LOp.Inputs[0].Offset)))
         if (const std::optional<va_t> Source = pointerVariableArgumentsFrom(
-                CallArgumentSources, Low.Blocks, LB, LowOpIndex, LOp))
+                CallArgumentSources, Low.Blocks, LB, LowOpIndex, LOp,
+                &Image->BoundObjectCells))
           CallArgumentsFrom = *Source;
       if (LOp.Opcode == NdOp::CALL && LOp.NumInputs >= 1 &&
           LOp.Inputs[0].isConst() && Image)

@@ -14978,6 +14978,19 @@ slot as every other load of it is read (`immutableSlotAddress`):
 before, a number of the original image that no rebuilt program has,
 `(**(void ***)(0x3FD8))()`, for each call of a hook or of a method table's
 member a library exports.
+The call's arguments take the same route. The walk from a call to the
+function-pointer variable it goes through has to pass that first load, of the
+variable's address: the loader records the slots it binds to the image's own
+objects (`BinaryImage::BoundObjectCells`), `loadedCallSlot` follows one
+before SSA, and `resolveMedCallTarget` after it, where ARM's PC-relative slot
+address is first a constant. Before, such a call took nothing from the
+routine the variable starts at, and a caller that only passes its own
+arguments on became `int call_hook(void)`. That routine is not the only one
+the call reaches, since the program may store another in the variable. An
+argument position it ignores therefore passes the register the caller set
+for it, where a direct call's ignored position carries zero: an application
+stores its own `rl_filename_quoting_function`, which reads the match type
+that readline's routine ignores.
 ELF string-table reads share `getLinkedStringTable` for original and reconstructed
 headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol

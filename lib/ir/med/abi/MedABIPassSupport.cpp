@@ -1014,7 +1014,15 @@ resolveMedCallTargetImpl(const MedBlock &Block, size_t Before,
                                    Architecture, Image, Depth + 1);
       if (!Base || !Base->ThroughSlot || !consumeCallTargetWork(WorkRemaining))
         return std::nullopt;
-      const auto Pointer = readImmutableImagePointer(*Image, Base->Address);
+      auto Pointer = readImmutableImagePointer(*Image, Base->Address);
+      // A linked ELF image's cell the loader binds to an object of the
+      // image holds that object's address (BinaryImage::BoundObjectCells):
+      // the GOT cell position-independent code loads an exported function
+      // pointer's address from, before it loads the pointer to call it.
+      if (!Pointer)
+        if (const auto Cell = Image->BoundObjectCells.find(Base->Address);
+            Cell != Image->BoundObjectCells.end())
+          Pointer = Cell->second;
       if (Pointer) {
         llvm::APInt Slot(Address->Offset.getBitWidth(), *Pointer, false, true);
         Slot += Address->Offset;
