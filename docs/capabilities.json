@@ -16536,6 +16536,88 @@
       }
     },
     {
+      "id": "analysis.macho-fileset",
+      "kind": "analysis",
+      "status": "experimental",
+      "owner": "loader",
+      "targets": [
+        "Mach-O file sets (MH_FILESET), as Apple's base kernel collections are: each image an LC_FILESET_ENTRY names loaded on its own, chosen by its id or its position (archive_member, --archive-member), with its own segments, symbols and function starts at the file offsets the collection gives them",
+        "The collection's chained fixups for its images, of the kernel cache pointer formats DYLD_CHAINED_PTR_64_KERNEL_CACHE and DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE, applied to the image read, also where a chain runs on from another image's pointers; authenticated pointers kept as their signing recipes",
+        "A load row for each image, a File Set Images table in the object inspector, and the project files and analysis identity of the image that was read"
+      ],
+      "docs": [
+        "docs/architecture.md"
+      ],
+      "limitations": [
+        "One image is read at a time: the collection's images are not read as one image, and a pointer into another image's code names an address of no function of the image read.",
+        "A pageable or auxiliary kernel collection keeps its images' fixups with the images, of pointers that lead into the collections below it: such an image, and a pointer of a level other than the base collection's, are refused. A file set's image is not patched.",
+        "Validated on synthetic collections written from the format's sources; no Apple kernel collection was at hand."
+      ],
+      "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.IdentifyListsEachImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnImageLoadsWithTheCollectionsFixups",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.ALoadNamesItsImage",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.AnX86CollectionsChainsCountBytes",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDMachOFilesetTests",
+          "source": "unittests/loader/MachOFilesetTests.cpp",
+          "filter": "MachOFileset.APointerIntoAnotherCollectionIsRefused",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        }
+      ],
+      "public_surfaces": {
+        "c": [],
+        "python": [],
+        "cli": [],
+        "json": []
+      }
+    },
+    {
       "id": "analysis.esp-app-image",
       "kind": "analysis",
       "status": "experimental",

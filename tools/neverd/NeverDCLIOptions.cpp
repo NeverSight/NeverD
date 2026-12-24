@@ -621,7 +621,8 @@ cl::opt<std::string> LoadArchiveMember(
     "archive-member",
     cl::desc("Member of a static library to read, by its name, or by its id "
              "(ar.member.0x...) where two members share a name; the default "
-             "reads the library's only object file"),
+             "reads the library's only object file. For a Mach-O file set, "
+             "as a kernel collection is, the image to read, by its id"),
     cl::init(""), cl::value_desc("member"), cl::sub(LiftCmd),
     cl::sub(DecompileCmd), cl::sub(PatchCmd), cl::sub(InfoCmd),
     cl::sub(StringsCmd), cl::sub(XrefsCmd), cl::sub(PathsCmd),

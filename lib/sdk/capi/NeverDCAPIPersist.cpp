@@ -1892,14 +1892,16 @@ neverd::sdk::parseLoadOptions(llvm::StringRef Text) {
                               "Mach-O file, read by its own loader");
     Choice.MachOSlice = Slice->str();
   }
-  // The member of a static library, which its own format's loader reads.
+  // The member of a static library, or the image of a Mach-O file set,
+  // which its own format's loader reads.
   if (const auto *Field = Object->get(archive::kMemberKey)) {
     const auto Member = archive::parseMemberChoice(*Field);
     if (!Member || !Choice.MachOSlice.empty() ||
         (Loader && *Loader != AutomaticLoaderName))
       return loadOptionsError("archive_member names a member of a static "
-                              "library by its name, id or position, read by "
-                              "its own format's loader");
+                              "library by its name, id or position, or an "
+                              "image of a Mach-O file set by its id or "
+                              "position, read by its own format's loader");
     Choice.ArchiveMember = *Member;
   }
   // The x64 view of a hybrid PE image, which its own loader reads.

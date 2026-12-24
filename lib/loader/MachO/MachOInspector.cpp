@@ -10,6 +10,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "../../object/ObjectInspectorInternal.h"
+#include "MachOFileset.h"
 
 #include "neverd/loader/MachO/MachOLoaderUtils.h"
 
@@ -334,6 +335,10 @@ Error inspectMachO(const MachOObjectFile &Obj, Report &Out) {
               {"symbols", "Symbols"},
               {"relocations", "Relocations"},
               {"notes", "Notes"}});
+  // A file set's images, each of which loads on its own.
+  const bool Fileset = macho_loader::isFileset(Obj);
+  if (Fileset)
+    Out.tables({{"images", "File Set Images"}});
   if (Out.wants("headers")) {
     if (Obj.is64Bit())
       headers(Obj.getHeader64(), Out, Obj.getData().data(), Order);
@@ -384,6 +389,31 @@ Error inspectMachO(const MachOObjectFile &Obj, Report &Out) {
                 Name.take_front(End).str(), hex(Dylib.dylib.current_version),
                 commandName(LC.C.cmd).str() + ". Compatibility version: " +
                     hex(Dylib.dylib.compatibility_version)};
+      Row.Encoding = Out.fileSpan(LC.Ptr, LC.C.cmdsize);
+      Row.ByteOrder = Order;
+      Out.add(std::move(Row));
+    } else if (Fileset && Out.wants("images") &&
+               LC.C.cmd == MachO::LC_FILESET_ENTRY) {
+      if (LC.C.cmdsize < sizeof(MachO::fileset_entry_command))
+        return createStringError(inconvertibleErrorCode(),
+                                 "Short LC_FILESET_ENTRY");
+      const auto Entry = Obj.getFilesetEntryLoadCommand(LC);
+      if (Entry.entry_id.offset < sizeof(Entry) ||
+          Entry.entry_id.offset >= LC.C.cmdsize)
+        return createStringError(inconvertibleErrorCode(),
+                                 "Bad file set image id offset");
+      const auto Id =
+          StringRef(LC.Ptr, LC.C.cmdsize).drop_front(Entry.entry_id.offset);
+      const auto End = Id.find('\0');
+      if (End == StringRef::npos)
+        return createStringError(inconvertibleErrorCode(),
+                                 "Unterminated file set image id");
+      Field Row{"macho.image." + std::to_string(Current),
+                Id.take_front(End).str(), hex(Entry.vmaddr),
+                "Image of the file set, whose header is at file offset " +
+                    hex(Entry.fileoff) +
+                    "; it loads on its own "
+                    "(archive_member)"};
       Row.Encoding = Out.fileSpan(LC.Ptr, LC.C.cmdsize);
       Row.ByteOrder = Order;
       Out.add(std::move(Row));

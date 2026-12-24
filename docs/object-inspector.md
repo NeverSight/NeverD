@@ -151,6 +151,7 @@ enabled. The executable reports availability for its own build.
 | native | macho / thin | x86_64,arm64 | object,image | Yes | — | Yes | Yes | Unsigned, bounded NeverD LC_NOTE payload |
 | native | macho / universal | x86_64,arm64 | container | Yes | — | Yes | Yes | Exact selected slice, unsigned note payload |
 | native | macho / thin,universal | i386,arm64e,x86_64h | object,image,container | Yes | — | — | — | Read stored structures for the selected CPU subtype |
+| native | macho / fileset | x86_64,arm64,arm64e | container | Yes | — | — | — | Each image a base kernel collection names, on its own |
 | native | archive / ar | member | container | Yes | Yes | — | — | Embedded members only |
 | native | archive / thin-ar | member | container | Yes | — | — | — | External member records only |
 | native | raw / explicit-mapping | selected | image | Yes | — | — | — | Explicit processor and file/VA extent |

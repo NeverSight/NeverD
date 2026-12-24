@@ -15,6 +15,7 @@
 
 #include "DataInCode.h"
 #include "DyldCacheLoading.h"
+#include "MachOFileset.h"
 
 #include "neverd/Limits.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -176,6 +177,56 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
     return OpenOr.takeError();
 
   auto MachOObj = std::move(*OpenOr);
+  // A file set holds images, each read on its own: the one its member
+  // choice names, from its header's file offset, the collection kept for
+  // the fixups it holds for its images.
+  std::unique_ptr<llvm::object::MachOObjectFile> Collection;
+  std::string FilesetImage;
+  if (!Cache && macho_loader::isFileset(*MachOObj)) {
+    auto Entries = macho_loader::filesetEntries(*MachOObj);
+    if (!Entries)
+      return Entries.takeError();
+    if (FilesetMember.empty()) {
+      std::string Ids;
+      for (const auto &E : *Entries)
+        Ids += (Ids.empty() ? "" : ", ") + E.Id;
+      return llvm::createStringError(
+          llvm::inconvertibleErrorCode(),
+          "macho: the file is a Mach-O file set of " +
+              std::to_string(Entries->size()) +
+              " images; choose one (archive_member): " + Ids);
+    }
+    auto Entry = macho_loader::chooseFilesetEntry(*Entries, FilesetMember);
+    if (!Entry)
+      return Entry.takeError();
+    auto EntryObj = llvm::object::MachOObjectFile::create(
+        MachOObj->getMemoryBufferRef(), MachOObj->isLittleEndian(),
+        MachOObj->is64Bit(), 0, 0, Entry->FileOff);
+    if (!EntryObj)
+      return EntryObj.takeError();
+    if (macho_loader::isFileset(**EntryObj))
+      return llvm::createStringError(llvm::inconvertibleErrorCode(),
+                                     "macho: file set: its image " + Entry->Id +
+                                         " is a file set itself");
+    // A pageable or auxiliary kernel collection keeps each image's fixups
+    // with the image, of pointers that lead into the collections below it.
+    for (const auto &LC : (*EntryObj)->load_commands())
+      if (LC.C.cmd == LC_DYLD_CHAINED_FIXUPS)
+        return llvm::createStringError(
+            llvm::inconvertibleErrorCode(),
+            "macho: file set: its image " + Entry->Id +
+                " keeps its own chained fixups, as a pageable or auxiliary "
+                "kernel collection's images do, whose pointers lead into "
+                "other collections, which NeverD does not read");
+    Collection = std::move(MachOObj);
+    MachOObj = std::move(*EntryObj);
+    FilesetImage = Entry->Id;
+  } else if (!FilesetMember.empty()) {
+    return llvm::createStringError(
+        llvm::inconvertibleErrorCode(),
+        "a member is chosen, but the file is no static library or Mach-O "
+        "file set");
+  }
   const auto &Obj = *MachOObj;
 
   if (Cache && Obj.getHeader().filetype != MH_DYLIB &&
@@ -666,6 +717,15 @@ llvm::Expected<BinaryImage> MachOLoader::loadBufferImpl(
   if (!Img.MachOChainedFixupsError.empty())
     return llvm::make_error<llvm::StringError>(Img.MachOChainedFixupsError,
                                                llvm::inconvertibleErrorCode());
+  if (Collection) {
+    if (llvm::Error Failure = macho_loader::applyKernelCollectionFixups(
+            *Collection, Img.Raw, Img))
+      return std::move(Failure);
+    // The image is a member of the collection, as a static library's is:
+    // the project input names it, and its project files are its own. Its
+    // file offsets are the file's.
+    Img.ArchiveMember = std::move(FilesetImage);
+  }
   macho_loader::parseRuntimeFunctionSections(Sections, TextVMAddr, Img);
   macho_loader::parseExportTrie(BasePtr, FileSize, DyldInfo, TextVMAddr, Img);
   macho_loader::parseUUID(Obj, Img);
@@ -777,6 +837,50 @@ void MachOLoader::identify(llvm::MemoryBufferRef Buffer,
     return malformed(LoadRow::MachO,
                      llvm::make_error<llvm::StringError>(
                          "not a Mach-O file", llvm::inconvertibleErrorCode()));
+  // A row for every image of a file set, each read on its own.
+  if (macho_loader::isFileset(*Obj)) {
+    auto Entries = macho_loader::filesetEntries(*Obj);
+    if (!Entries)
+      return malformed(LoadRow::MachO, Entries.takeError());
+    for (const auto &E : *Entries) {
+      LoadCandidate Row;
+      Row.Row = LoadRow::FilesetEntry;
+      Row.Format = BinaryFormat::MachO;
+      Row.ArchiveMember = E.Id;
+      auto Image = llvm::object::MachOObjectFile::create(
+          Obj->getMemoryBufferRef(), Obj->isLittleEndian(), Obj->is64Bit(), 0,
+          0, E.FileOff);
+      if (!Image) {
+        Row.Description =
+            llvm::formatv(getLoadRowText(LoadRow::FilesetEntry).data(), E.Id,
+                          llvm::formatv(getLoadRowText(LoadRow::MachO).data(),
+                                        fileTypeName(0), cpuName(0))
+                              .str());
+        Row.Reason =
+            llvm::formatv(getLoadReasonText(LoadReason::Malformed).data(),
+                          llvm::toString(Image.takeError()))
+                .str();
+        Rows.push_back(std::move(Row));
+        continue;
+      }
+      const auto &I = **Image;
+      const uint32_t Type =
+          I.is64Bit() ? I.getHeader64().filetype : I.getHeader().filetype;
+      const uint32_t Cpu =
+          I.is64Bit() ? I.getHeader64().cputype : I.getHeader().cputype;
+      const uint32_t Subtype =
+          I.is64Bit() ? I.getHeader64().cpusubtype : I.getHeader().cpusubtype;
+      Row.Description =
+          llvm::formatv(getLoadRowText(LoadRow::FilesetEntry).data(), E.Id,
+                        llvm::formatv(getLoadRowText(LoadRow::MachO).data(),
+                                      fileTypeName(Type), cpuName(Cpu, Subtype))
+                            .str())
+              .str();
+      judge(I, Row);
+      Rows.push_back(std::move(Row));
+    }
+    return;
+  }
   LoadCandidate Row;
   Row.Row = LoadRow::MachO;
   Row.Format = BinaryFormat::MachO;
