@@ -14941,6 +14941,30 @@ kinds. Writable slots retain
 addressable storage and a symbolic initializer. Undefined data uses an opaque
 assembly-name alias in C, avoiding invented types and system-header conflicts.
 Defined data uses its existing image backing. TLS and IFUNC records are excluded.
+A function another module defines binds the same way, marked
+`DataSymbolBinding::Function`: an undefined `STT_FUNC` symbol a `GLOB_DAT`
+relocation names. Position-independent code takes the function's address
+from that slot, as `keep = malloc;` and a comparator passed to `qsort` do, so
+both views read the address: through an alias of the linker's name, which
+HighC names as code (`neverd_code_malloc`) and declares weak where the symbol
+is, or in LLVM C through the function's own declaration where the unit calls
+it. A writable slot starts at the address. Before, HighC read such a slot as
+a zero-initialized `qword` and the rebuilt program stored null. A function
+the image defines itself stays code the image owns. The null test of a weak
+reference, as `if (__cxa_finalize)` in every position-independent image, is
+never taken for decided. The symbol is one to the linker however many
+declarations name it, and a compiler takes its linkage from the first it
+meets, so a call's declaration that came first made the test of the weak
+alias always true. HighC therefore says the callee's declaration again,
+weak, beside the alias
+(`extern __typeof__(spare) spare __attribute__((weak));`), and LLVM emission
+makes the function's declaration weak whether a call or the slot declared it
+first, which LLVM C prints: for a routine a header declares, as that second
+declaration. Every relocation
+with the data-slot role has a symbol-value policy, which
+`DataSymbolBinding.cpp` asserts when it is compiled: `R_PPC_GLOB_DAT` and
+`R_PPC64_GLOB_DAT` had none, and one GOT slot of a GNU-linked PowerPC image
+refused every function of it.
 ELF string-table reads share `getLinkedStringTable` for original and reconstructed
 headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol
@@ -15028,7 +15052,10 @@ instruction.
 An ELF image's imports are the functions its dynamic relocations bind into
 GOT slots: those of `.rela.plt` (`parsePLTImports`), and those a `GLOB_DAT`
 relocation binds to a function symbol the image leaves undefined
-(`recordBoundFunctionImports`). Code compiled without a PLT calls through
+(`recordBoundFunctionImports`), on the architectures whose slot holds the
+address of the function's code and the rule was measured on
+(`NEVERD_ELF_EAGER_FUNCTION_SLOT`: x86, x86-64, ARM and AArch64; PowerPC64
+ELFv1 binds a descriptor's address there). Code compiled without a PLT calls through
 the second kind of slot, and a stub of `.plt.got` jumps through one, as
 `__cxa_finalize` is reached in every position-independent executable and
 `malloc` in a Rust one. Each slot is import storage either way; the import

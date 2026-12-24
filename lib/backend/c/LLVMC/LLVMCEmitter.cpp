@@ -3656,8 +3656,15 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     // its name (writeIncludes).
     const bool UserDeclared =
         Fn.isDeclaration() && userDeclaresRoutine(cNameOfGlobal(RawName, true));
-    if (libc::headerFor(Name, Opts.Format) && !UserDeclared)
+    if (libc::headerFor(Name, Opts.Format) && !UserDeclared) {
+      // The header declares the routine, but not that a weak reference's
+      // address may be null: a compiler would take `if (pthread_key_create)`
+      // for decided. Its declaration again, weak, says so.
+      if (Fn.isDeclaration() && Fn.hasExternalWeakLinkage())
+        OS << "extern __typeof__(" << Name << ") " << Name
+           << " __attribute__((weak));\n";
       continue;
+    }
     if (Opts.TheArch == Arch::X86 && Opts.Format == BinaryFormat::COFF &&
         Fn.isDeclaration() && !UserDeclared && Name == RawName &&
         c_stub::isWin32SSE2MathName(Name) &&
@@ -3707,6 +3714,10 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     }
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame"))
       OS << "__attribute__((ms_abi)) ";
+    // A weak reference's address is null where no module defines it, which
+    // its declaration says: the code tests it (`if (spare) spare();`).
+    if (Fn.isDeclaration() && Fn.hasExternalWeakLinkage())
+      OS << "__attribute__((weak)) ";
     // An i386 stdcall routine pops the arguments its calls push, which a C
     // compiler leaves to it only by its declaration: where its parameters
     // fill the slots its names spell (c_library::stdcallImportPops).

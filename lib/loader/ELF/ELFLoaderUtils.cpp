@@ -244,6 +244,14 @@ bool recordImportSlotBinding(uint32_t RelocType, va_t Slot,
                                      ImportStorageEvidence::LoaderBind);
 }
 
+bool isELFEagerFunctionSlot(Arch Target, uint32_t RelocType) {
+#define NEVERD_ELF_EAGER_FUNCTION_SLOT(TargetArch, Kind)                       \
+  if (Target == Arch::TargetArch && RelocType == Kind)                         \
+    return true;
+#include "ELFDynamicRelocations.def"
+  return false;
+}
+
 size_t recordBoundFunctionImports(BinaryImage &Img) {
   // What each bound slot is bound to: one name, or names that disagree.
   std::map<va_t, llvm::StringRef> Bound;
@@ -264,7 +272,8 @@ size_t recordBoundFunctionImports(BinaryImage &Img) {
     if (!R.ELF || !R.ELF->Symbol || R.SymbolName.empty() ||
         R.ELF->Symbol->isDefined() || !R.ELF->Symbol->isFunction() ||
         (R.HasExplicitAddend && R.Addend != 0) ||
-        !isELFSlotBinding(Img.Arch, R.Type) || Disagreeing.count(R.Address) ||
+        !isELFEagerFunctionSlot(Img.Arch, R.Type) ||
+        Disagreeing.count(R.Address) ||
         Img.ConflictingImportStorageSlots.count(R.Address) ||
         !Owned.insert(R.Address).second)
       continue;

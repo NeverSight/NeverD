@@ -33,6 +33,36 @@ bool isDataSlot(Arch Target, uint32_t Type) {
   return false;
 }
 
+// collectDataSymbolBindings asks each data slot's relocation how it values
+// its symbol, and an image with a relocation that has no answer is refused
+// whole: a GNU-linked PowerPC image was, whose GOT slots R_PPC_GLOB_DAT and
+// R_PPC64_GLOB_DAT bind. Each relocation of the one role has the other.
+struct RelocationRole {
+  Arch Target;
+  uint32_t Type;
+};
+constexpr RelocationRole kDataSlots[] = {
+#define NEVERD_ELF_DATA_SLOT(ISA, Reloc) {Arch::ISA, llvm::ELF::Reloc},
+#include "ELF/ELFDynamicRelocations.def"
+};
+constexpr RelocationRole kSymbolValues[] = {
+#define NEVERD_ELF_SYMBOL_VALUE(ISA, Reloc, Addend)                            \
+  {Arch::ISA, llvm::ELF::Reloc},
+#include "ELF/ELFDynamicRelocations.def"
+};
+constexpr bool everyDataSlotValuesItsSymbol() {
+  for (const RelocationRole &Slot : kDataSlots) {
+    bool Valued = false;
+    for (const RelocationRole &Value : kSymbolValues)
+      Valued |= Slot.Target == Value.Target && Slot.Type == Value.Type;
+    if (!Valued)
+      return false;
+  }
+  return true;
+}
+static_assert(everyDataSlotValuesItsSymbol(),
+              "a data slot relocation has no symbol-value policy");
+
 bool immutableSlot(const BinaryImage &Image, va_t Slot) {
   const unsigned Width = Image.getPointerSize();
   return Image.readVA(Slot, Width) &&
@@ -168,13 +198,20 @@ collectDataSymbolBindings(const BinaryImage &Image) {
     if (!MIPSRelative && !isDataSlot(Image.Arch, Relocation.Type))
       continue;
     const auto &Symbol = *Relocation.ELF->Symbol;
+    // A function another module defines binds as an object does: its slot
+    // holds its address. One the image defines is code the image owns, and
+    // a MIPS symbolic REL32 of one starts a pointer variable
+    // (collectExternalFunctionPointers).
+    const bool ExternalFunction =
+        !MIPSRelative && Symbol.isFunction() && !Symbol.isDefined();
     if (!Symbol.Name || Symbol.Name->empty() ||
         (Symbol.Type != llvm::ELF::STT_OBJECT &&
-         Symbol.Type != llvm::ELF::STT_NOTYPE) ||
+         Symbol.Type != llvm::ELF::STT_NOTYPE && !ExternalFunction) ||
         !Image.readVA(Relocation.Address, Image.getPointerSize()))
       continue;
     DataSymbolBinding Binding;
     Binding.Name = *Symbol.Name;
+    Binding.Function = ExternalFunction;
     Binding.Weak = Symbol.Binding == llvm::ELF::STB_WEAK &&
                    (!MIPSRelative || !Symbol.isDefined());
     Binding.Immutable = immutableSlot(Image, Relocation.Address);

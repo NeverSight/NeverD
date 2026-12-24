@@ -5349,8 +5349,10 @@ void HighCWriter::writeImageObjects() {
     const auto &Binding = DataSymbolBindings->at(Slot);
     if (Binding.Definition || ExternalDataNames.count(Binding.Name))
       continue;
+    // A function's alias says it names code: `neverd_code_malloc`.
+    const char *Kind = Binding.Function ? "neverd_code" : "neverd_data";
     const auto Identifier = GlobalIdentifierAllocator.allocate(
-        "neverd_data_" + Binding.Name, "neverd_data");
+        std::string(Kind) + "_" + Binding.Name, Kind);
     ExternalDataNames.emplace(Binding.Name, Identifier);
     // An untyped byte alias binds the linker's identity without inventing a
     // source type or colliding with declarations such as stdio's stdout.
@@ -5360,6 +5362,28 @@ void HighCWriter::writeImageObjects() {
     if (Binding.Weak)
       OS << " __attribute__((weak))";
     OS << ";\n";
+    if (!Binding.Weak)
+      continue;
+    // The symbol is one to the linker however many declarations name it,
+    // and a compiler takes its linkage from the first it meets. The unit's
+    // calls declared the function without saying its address may be null,
+    // so that met first, the test of the alias would be taken for decided:
+    // the callee's declaration again, weak, says it for both.
+    for (const auto &[Callee, Sources] : ExternalCallSources) {
+      // A builtin or an intrinsic has no declaration to say it again of.
+      if (!Sources.count(Binding.Name) || !UnitCallTargets.count(Callee) ||
+          DefinedFunctionsByIdentifier.count(Callee) ||
+          ImportSlotIdentifiers.count(Callee) ||
+          CIntrinsicNames.count(Callee) ||
+          llvm::StringRef(Callee).starts_with("__builtin_"))
+        continue;
+      const auto Declared = ExternalFunctionIdentifiers.find(Callee);
+      const std::string &Spelled = Declared != ExternalFunctionIdentifiers.end()
+                                       ? Declared->second
+                                       : Callee;
+      OS << "extern __typeof__(" << Spelled << ") " << Spelled
+         << " __attribute__((weak));\n";
+    }
   }
   if (ImageObjects.empty())
     return;

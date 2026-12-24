@@ -1996,6 +1996,11 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
         if (Callee) {
           if (Target == ImportedPlaceholder)
             Target = Callee;
+          // The function a weak symbol's placeholder becomes is weak too:
+          // its address is still null where no module defines it.
+          if (ImportedPlaceholder->hasExternalWeakLinkage() &&
+              Callee->isDeclaration() && Callee->hasExternalLinkage())
+            Callee->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
           ImportedPlaceholder->replaceAllUsesWith(Callee);
           ImportedPlaceholder->eraseFromParent();
           ImportedSymbolPlaceholders.erase(CalleeName);

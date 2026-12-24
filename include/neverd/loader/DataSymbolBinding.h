@@ -27,6 +27,12 @@ struct DataSymbolBinding {
   int64_t Addend = 0;
   bool Weak = false;
   bool Immutable = false;
+  /// The symbol is a function another module defines (an undefined STT_FUNC
+  /// symbol a linked ELF image's GLOB_DAT names): the slot holds the
+  /// function's address, as `&malloc` reads in code built without a PLT.
+  /// The slot is the function's import storage too, which a call through it
+  /// calls (elf_loader::recordBoundFunctionImports).
+  bool Function = false;
   bool operator==(const DataSymbolBinding &) const = default;
 };
 
