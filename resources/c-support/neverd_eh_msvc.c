@@ -304,6 +304,32 @@ static intptr_t stateOf(void *Frame) {
   return functionOf(Frame)->tries[Active - 1].high + 1;
 }
 
+/* The fields of a _JUMP_BUFFER (setjmp.h) that say where a jump goes on. */
+#if defined(_M_ARM64) || defined(__aarch64__)
+enum { JumpAddress = 0x68, JumpStack = 0x70 };
+#else
+enum { JumpAddress = 0x50, JumpStack = 0x10 };
+#endif
+
+/* The state an unwind past the frame leaves the function in: the floor, or
+   that of the setjmp a longjmp returns from. An activation further out that
+   made the same call runs on a stack above the translated frame. */
+static intptr_t leftState(const neverd_eh_msvc_function *Function, void *Frame,
+                          const neverd_exception_record *Record) {
+  const intptr_t Floor = NEVERD_SLOT(Frame, SlotFloor);
+  if (Record->ExceptionCode != 0x80000026 /* STATUS_LONGJUMP */ ||
+      !Record->NumberParameters)
+    return Floor;
+  const char *Buffer = (const char *)Record->ExceptionInformation[0];
+  const uintptr_t Address = *(const uintptr_t *)(Buffer + JumpAddress);
+  const uintptr_t Stack = *(const uintptr_t *)(Buffer + JumpStack);
+  for (intptr_t I = 0; I < Function->jump_count; ++I)
+    if (Function->jumps[I].address == Address &&
+        Stack <= (uintptr_t)parentOf(Frame))
+      return Function->jumps[I].state;
+  return Floor;
+}
+
 int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
                                  void *Context,
                                  neverd_dispatcher_context *Dispatch) {
@@ -323,7 +349,7 @@ int neverd_eh_msvc_frame_handler(neverd_exception_record *Record, void *Frame,
        invoke unwinds the rest. */
     const intptr_t To = (Record->ExceptionFlags & NeverdTargetUnwind)
                             ? Function->tries[NEVERD_SLOT(Frame, SlotTry)].low
-                            : NEVERD_SLOT(Frame, SlotFloor);
+                            : leftState(Function, Frame, Record);
     unwindStates(Function, parentOf(Frame), NEVERD_SLOT(Frame, SlotState), To);
     return NeverdContinueSearch;
   }
@@ -439,34 +465,6 @@ void *neverd_eh_msvc_throw_info(neverd_eh_msvc_throw *Info) {
   return Built;
 }
 
-#if defined(_M_ARM64) || defined(__aarch64__)
-/* An FH3 catch runs in the trampoline's native catch funclet. It cannot
-   re-enter the try that selected it. When its own caller has an enclosing
-   catch-all, give that scope a separate search frame while preserving the
-   original establisher address and the live exception object. */
-typedef struct {
-  const neverd_eh_msvc_handler *handler;
-  uintptr_t parent, result;
-} neverd_arm64_catch_call;
-
-static void arm64CatchBody(void *Opaque) {
-  neverd_arm64_catch_call *Call = (neverd_arm64_catch_call *)Opaque;
-  Call->result = Call->handler->block(0, Call->parent);
-}
-
-static int arm64EnclosingCatch(const neverd_eh_msvc_function *Function,
-                               const neverd_eh_msvc_try *Inner) {
-  for (intptr_t I = 0; I < Function->try_count; ++I) {
-    const neverd_eh_msvc_try *Outer = &Function->tries[I];
-    if (Outer->low == 0 && Inner->low > Outer->low &&
-        Inner->catch_high <= Outer->high && Outer->count == 1 &&
-        !Outer->handlers[0].type && !Outer->handlers[0].continuation_count)
-      return 1;
-  }
-  return 0;
-}
-#endif
-
 /* The catch funclet of the trampoline's FuncInfo: runs the translated catch
    block the handler chose, and resumes past the trampoline's call. */
 uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
@@ -485,23 +483,8 @@ uint64_t neverd_eh_msvc_catch(uint64_t Unused, uint64_t Frame) {
           ? Try->low
           : Try->high + 1;
   NEVERD_SLOT(Frame, SlotActiveTry) = NEVERD_SLOT(Frame, SlotTry) + 1;
-  uintptr_t Continuation;
-#if defined(_M_ARM64) || defined(__aarch64__)
-  const neverd_eh_msvc_function *Function = functionOf((void *)Frame);
-  if (NEVERD_SLOT(Frame, SlotFloor) == -1 && !Handler->continuation_count &&
-      !(Handler->adjectives & NEVERD_EH_MSVC_INDEPENDENT_CATCH_STATES) &&
-      arm64EnclosingCatch(Function, Try)) {
-    neverd_arm64_catch_call Call = {Handler, (uintptr_t)parentOf((void *)Frame),
-                                    0};
-    /* Only the new frame owns the rest of the unwind during this call. */
-    NEVERD_SLOT(Frame, SlotState) = -1;
-    NEVERD_SLOT(Frame, SlotActiveTry) = 0;
-    if (!neverd_eh_msvc_enter(arm64CatchBody, &Call, Function, Try->high + 1,
-                              -1, (void *)Call.parent, &Continuation, 0))
-      Continuation = Call.result;
-  } else
-#endif
-    Continuation = Handler->block(0, (uintptr_t)parentOf((void *)Frame));
+  uintptr_t Continuation =
+      Handler->block(0, (uintptr_t)parentOf((void *)Frame));
   /* A handler that lists its continuations takes the one whose index the
      block returned, as __CxxFrameHandler4 does. */
   if (Continuation < (uintptr_t)Handler->continuation_count)

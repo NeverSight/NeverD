@@ -117,7 +117,8 @@ constexpr auto SPARCArgs = registers<8, 6>();
 // words; on SPARC64 past 16 doublewords and six more, from the stack
 // pointer, which that ABI biases by 2047.
 constexpr int64_t SPARC32StackArgumentBase = 16 * 4 + 4 + 6 * 4;
-constexpr int64_t SPARC64StackArgumentBase = 2047 + 16 * 8 + 6 * 8;
+constexpr int64_t SPARC64StackArgumentBase =
+    stackPointerBias(Arch::SPARC64) + 16 * 8 + 6 * 8;
 constexpr auto SPARCSaved = registers<16, 16>();
 constexpr const char *SPARCNames[] = {
     "g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "o0", "o1", "o2",

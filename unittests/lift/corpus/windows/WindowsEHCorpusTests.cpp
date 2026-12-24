@@ -453,6 +453,25 @@ TEST(WindowsEHCorpus, GuardedDispatchRequiresACompleteBoundedFrame) {
     EH.GSCookie->Payload[0] = EH.GSCookie->CookieOffset | (Search ? 1 : 2);
     EXPECT_TRUE(Refused(EH));
   }
+  // A frame with destructors alone has nothing for the search to find, and
+  // its record leaves the handler out of that phase.  One that catches, or
+  // ends the program for a `noexcept` function, needs both; the unwind is
+  // what runs the destructors.
+  for (bool Unwind : {true, false})
+    for (bool NoExcept : {false, true}) {
+      SCOPED_TRACE(Unwind);
+      SCOPED_TRACE(NoExcept);
+      ExceptionFunction EH = *Owner;
+      EH.Cxx->TryBlocks.clear();
+      EH.Cxx->IsNoExcept = NoExcept;
+      EH.GSCookie->HasExceptionHandler = false;
+      EH.GSCookie->HasUnwindHandler = Unwind;
+      EH.GSCookie->Payload[0] = EH.GSCookie->CookieOffset | (Unwind ? 2 : 0);
+      EXPECT_EQ(Refused(EH), !Unwind || NoExcept);
+      // The record's bits are what its flags are read from.
+      EH.GSCookie->Payload[0] |= 1;
+      EXPECT_TRUE(Refused(EH));
+    }
   ExceptionFunction EH = *Owner;
   EH.GSCookie->Payload.clear();
   EXPECT_TRUE(Refused(EH));

@@ -204,6 +204,16 @@ public:
     return It != Ranges.end() && It->second == Normalized;
   }
 
+  bool intersects(va_t Begin, va_t End) const {
+    const auto Entry = std::lower_bound(Starts.begin(), Starts.end(), Begin);
+    if (Entry != Starts.end() && *Entry < End)
+      return true;
+    const auto Body = std::lower_bound(
+        Ranges.begin(), Ranges.end(), End,
+        [](const auto &Range, va_t Address) { return Range.first < Address; });
+    return Body != Ranges.begin() && std::prev(Body)->second > Begin;
+  }
+
 private:
   va_t normalize(va_t Addr) const {
     return normalizeCodeAddress(Addr, Img.Arch, Img.Mode);
@@ -332,11 +342,21 @@ void neverd::recordAbsolutePointerRelocations(
 
 unsigned neverd::recordDataInCode(BinaryImage &Img,
                                   llvm::ArrayRef<va_t> Objects) {
+  return recordDataInCode(Img, Objects, {});
+}
+
+unsigned neverd::recordDataInCode(BinaryImage &Img,
+                                  llvm::ArrayRef<va_t> Objects,
+                                  llvm::ArrayRef<DataInCodePool> Pools) {
   const CodeMetadata Code(Img);
   unsigned Recorded = 0;
   for (const va_t Addr : Objects)
     if (Img.isCodeAddress(Addr) && !Code.claims(Addr) && !Code.endsAt(Addr))
       Recorded += Img.DataInCode.insert(Addr).second;
+  for (const auto &Pool : Pools)
+    if (!Code.intersects(Pool.Begin, Pool.End))
+      for (va_t Addr : Pool.Starts)
+        Recorded += Img.DataInCode.insert(Addr).second;
   return Recorded;
 }
 

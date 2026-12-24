@@ -9,9 +9,20 @@
 #include <map>
 #include <optional>
 namespace neverd {
-bool completeLowSEHFrameCFG(const LowFunc &, const std::map<int, size_t> &,
-                            size_t &WorkRemaining,
-                            bool AllowResolvedDispatches = false);
+/// The jumps through a register or memory that a complete frame CFG may hold.
+enum class LowSEHDispatches : uint8_t {
+  None,
+  /// Those the resolver proved a table for.
+  Proved,
+  /// Also those it did not, for a proof that only source text uses.  The text
+  /// goes to the labels a dispatch by value lists (JumpTable::ValueDispatch)
+  /// and traps on any other value, or at once where nothing is known of the
+  /// target, so no path goes on from there.
+  Source
+};
+bool completeLowSEHFrameCFG(
+    const LowFunc &, const std::map<int, size_t> &, size_t &WorkRemaining,
+    LowSEHDispatches Dispatches = LowSEHDispatches::None);
 // The x87 context handle is the one function temporary a frame proof passes
 // over: only the X87Context intrinsics touch it, as their context operand, so
 // it never becomes an address, a stack or frame value, a branch target or a

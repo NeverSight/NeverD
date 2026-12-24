@@ -154,6 +154,28 @@ TEST(HighEntryScratchStores, AReadOnAnyPathBeforeTheOverwriteKeepsThePush) {
   EXPECT_FALSE(removed(Cycle));
 }
 
+// A function that stores both R10 and R11 as it was entered with them was not
+// called: it keeps the registers of the code it interrupted, RAX among them,
+// for whom its call may show them to.
+TEST(HighEntryScratchStores, AnInterruptedRoutinesSavesStay) {
+  const Frame X(Arch::X64);
+  for (BinaryFormat Format : {BinaryFormat::ELF, BinaryFormat::COFF})
+    for (const bool Both : {true, false}) {
+      SCOPED_TRACE(Both);
+      HighFunc F =
+          X.function({X.store(X.slot(8), X.rax()),
+                      X.store(X.slot(16), X.reg(x86reg::R10, 10)),
+                      X.store(X.slot(24), Both ? X.reg(x86reg::R11, 11)
+                                               : HighExpr::makeConst(0, 8)),
+                      X.call(), X.returning(HighExpr::makeConst(0, 8))});
+      F.FrameSize = 32;
+      elimUndefinedEntryScratchStores(F, Arch::X64, Format);
+      EXPECT_EQ(removed(F, 0), !Both);
+      EXPECT_EQ(removed(F, 1), !Both);
+      EXPECT_FALSE(removed(F, 2));
+    }
+}
+
 // i386 gives EAX no convention this pass may rely on (a regparm caller sets
 // it), so the store goes only by a proof that holds for any value: no call
 // before the overwrite (it may read an outgoing stack slot, or be setjmp),

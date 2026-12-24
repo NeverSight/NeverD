@@ -4020,18 +4020,25 @@ TEST(SysVCallContract, AnAlignmentPushReadsNoArgumentItsSlotHides) {
   const std::string Source = liftEntries(
       Img, {Helper, Seven, Sink, Aligned, Popped, Escaped, Stacked, Stored,
             ViaR10, Chained, Ordered, Merged, Joined, Returned, Xchged});
-  // A function that reads only R8 declares just it.
+  // An unread alignment push should keep only the argument of helper.
+  // In contrast, an observed R8 stays the fifth argument even if the
+  // function does not read the preceding four.
   EXPECT_EQ(declaredParameters(Source, "aligned"), 1u) << Source;
   EXPECT_EQ(declaredParameters(Source, "popped"), 1u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "escaped"), 1u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "stacked"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "escaped"), 5u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "stacked"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "stored"), 5u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "chained"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "chained"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "ordered"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "merged"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "joined"), 5u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "returned"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "returned"), 5u) << Source;
   EXPECT_EQ(declaredParameters(Source, "xchged"), 5u) << Source;
+  compileAndRun(liftEntries(Img, {Seven, Sink, Escaped, Stacked}) + R"(
+int main(void) {
+  return escaped(1, 2, 3, 4, 53) != 53 || stacked(5, 6, 7, 8, 97) != 97;
+}
+)");
 }
 
 TEST(SysVCallContract, AnAlignmentSlotPoppedBeforeReturningReadsNothing) {
@@ -4098,7 +4105,7 @@ TEST(SysVCallContract, APushedArgumentReachesOnlyAnImportThatMayReadIt) {
       {{Kill, "kill"}, {Printf, "printf"}});
   const std::string Source = liftEntries(Img, {PushKill, PushPrintf});
   EXPECT_EQ(declaredParameters(Source, "pushkill"), 2u) << Source;
-  EXPECT_EQ(declaredParameters(Source, "pushprintf"), 1u) << Source;
+  EXPECT_EQ(declaredParameters(Source, "pushprintf"), 5u) << Source;
 }
 
 TEST(SysVCallContract, AnAndReadsNoByteItsOtherOperandMasks) {

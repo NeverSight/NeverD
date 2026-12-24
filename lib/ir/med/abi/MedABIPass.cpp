@@ -56,6 +56,9 @@
 #include "neverd/loader/LinuxKernelTypes.h"
 #include "neverd/loader/ObjC/ObjCCallHints.h"
 #include "neverd/loader/ObjC/ObjCFormattedCalls.h"
+#include "neverd/loader/ReadOnlyBytes.h"
+#include "neverd/loader/RelocationProvenance.h"
+#include "neverd/loader/StringLiteralSymbols.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/ProloguePatterns.h"
 
@@ -1192,6 +1195,101 @@ std::optional<size_t> armPrintWords(const BinaryImage &Image, const MedVar &V,
     Words = std::max(Words, *Count);
   }
   return Words;
+}
+
+// A wide format must be read as whole code units. Looking for a zero byte
+// instead of a terminator would stop in the first ASCII character.
+std::optional<size_t>
+win64WidePrintWords(const BinaryImage &Image, va_t Address,
+                    const RelocationProvenanceIndex &Relocations) {
+  if (!Address || Address % 2)
+    return std::nullopt;
+  const bool InCode = Image.isCodeAddress(Address);
+  if (InCode && !paddedWideLiteralAt(Image, Address, &Relocations))
+    return std::nullopt;
+
+  llvm::SmallVector<uint16_t, 32> Units;
+  for (uint32_t I = 0; I <= limits::loader::kObjCFormattedCallsMaxUnits; ++I) {
+    const uint32_t Size = 2 * (I + 1);
+    if (Address > InvalidVA - Size)
+      return std::nullopt;
+    const auto *Word = Image.readVA(Address + 2 * I, 2);
+    if (!Word)
+      return std::nullopt;
+    const uint16_t Unit = llvm::support::endian::read16le(Word);
+    if (Unit) {
+      Units.push_back(Unit);
+      continue;
+    }
+    if (Units.empty() || Image.hasBytePatchIn(Address, Size) ||
+        !(InCode ? readImmutableCodeBytes(Image, Address, Size)
+                 : readImmutableImageBytes(Image, Address, Size)))
+      return std::nullopt;
+    const auto Types = objcFormatArgumentTypes(
+        Units, SourceCallTypeHint::FormatSyntax::Printf);
+    if (!Types || !llvm::all_of(*Types, [](const TypeRef &T) {
+          return T && (T->Kind == NdTypeKind::Ptr ||
+                       (T->Kind == NdTypeKind::Int && T->Size && T->Size <= 8));
+        }))
+      return std::nullopt;
+    return Types->size();
+  }
+  return std::nullopt;
+}
+
+// A nearby zero-initialized local can look like extra arguments in the
+// outgoing area. Only trim a surplus of zero words, never an explicit
+// nonzero argument, a source declaration, or an unknown format.
+void boundWin64WidePrintCalls(const BinaryImage &Image,
+                              std::vector<MedFunc> &Funcs) {
+  if (Image.abiFormat() != BinaryFormat::COFF)
+    return;
+  const size_t Registers =
+      getTargetRegInfo(Image.Arch).integerParamRegs(Image.abiFormat()).size();
+  std::optional<RelocationProvenanceIndex> Relocations;
+  for (auto &F : Funcs)
+    for (auto &Call : F.CallInfos) {
+      if (Call.SourceCallHint || Call.ArgumentsFromPrototype ||
+          Call.ArgumentsInCalleeRegisterOrder ||
+          Call.FloatingRegisterArgCount > 0 || Call.VarArgFixedCount <= 0 ||
+          Call.Args.size() <= Registers ||
+          Call.Args.size() <= static_cast<size_t>(Call.VarArgFixedCount))
+        continue;
+      const Import *I = Image.findImportAt(Call.TargetAddr);
+      if (!I ||
+          !(coff_loader::isX64CRTStdioProvider(I->Module) ||
+            coff_loader::isX86LegacyCRTProvider(I->Module) ||
+            llvm::StringRef(I->Module).equals_insensitive("ntoskrnl.exe") ||
+            llvm::StringRef(I->Module).equals_insensitive("ntdll.dll")))
+        continue;
+      const auto *Print = libc::libcVariadicForward(I->Name);
+      if (!Print || Print->TheKind != libc::LibCVariadicForward::Kind::VaList ||
+          !libc::variadicIn(*Print, libc::LibCVariant::Windows) ||
+          !Print->Name.ends_with("printf") ||
+          Print->FixedCount != Call.VarArgFixedCount ||
+          Print->Fixed[Print->FixedCount - 1] != "const wchar_t *")
+        continue;
+      const auto &Format = Call.Args[Print->FixedCount - 1];
+      if (!Format.isConst() || !isExactAddressProvenance(Format.Provenance))
+        continue;
+      if (!Relocations)
+        Relocations.emplace(Image);
+      const auto Count =
+          win64WidePrintWords(Image, Format.ConstVal, *Relocations);
+      if (!Count)
+        continue;
+      const size_t Used = Print->FixedCount + *Count;
+      if (Used < Registers || Used >= Call.Args.size() ||
+          !llvm::all_of(
+              llvm::ArrayRef(Call.Args).drop_front(Used),
+              [](const MedVar &V) { return V.isConst() && !V.ConstVal; }))
+        continue;
+      Call.Args.resize(Used);
+      if (Call.ArgReadBytes.size() > Used)
+        Call.ArgReadBytes.resize(Used);
+      if (Call.StackArgumentOffsets.size() > Used - Registers)
+        Call.StackArgumentOffsets.resize(Used - Registers);
+    }
 }
 
 // Win64 reserves four argument homes. A local printf can spill the
@@ -3936,8 +4034,15 @@ void recoverCallAbi(
 
       // Preserve an established absolute relation, including negative offsets
       // and overflow. Only a missing absolute relation may use the call-SP map.
+      // An open variadic tail has no end of its own: its position alone does
+      // not give it the frame local stored beside the last push.
+      const bool OpenKernelTail = KernelRegparm && !CI.IsIndirect &&
+                                  (HeaderVariadic || OpenVariadicArity);
       auto CallRelativeStackOffset =
           [&](const MedVar &Address) -> std::optional<int64_t> {
+        if (OpenKernelTail &&
+            addressedBelowItsStackPointer(Func, TRI, Address, &DefSites))
+          return std::nullopt;
         if (HaveCallSpDelta)
           if (auto Delta = StackDeltas.query(Address))
             return safety::detail::checkedStackOffset(*Delta, CallSpDelta,
@@ -4842,27 +4947,32 @@ void recoverCallAbi(
                                         unsigned MemoryOffset, unsigned Bytes,
                                         unsigned SlotBytes) {
         MedVar Lane;
-        Lane.Kind = MedVar::Temp;
-        Lane.Id = FreshId++;
-        Lane.SSAVer = 0;
-        Lane.Size = static_cast<uint16_t>(Bytes);
-        Lane.TheArch = TheArch;
-        MedOp Sub;
-        Sub.Opcode = NdOp::SUBBYTES;
-        Sub.Addr = Op.Addr;
-        Sub.Output = Lane;
-        Sub.addInput(Stored);
-        const unsigned NumericOffset = archLittleEndian(TheArch)
-                                           ? MemoryOffset
-                                           : Stored.Size - MemoryOffset - Bytes;
-        Sub.addInput(MedVar::makeConst(NumericOffset, 4));
-        CallLaneOps.push_back(std::move(Sub));
+        if (Bytes < Stored.Size) {
+          Lane.Kind = MedVar::Temp;
+          Lane.Id = FreshId++;
+          Lane.SSAVer = 0;
+          Lane.Size = static_cast<uint16_t>(Bytes);
+          Lane.TheArch = TheArch;
+          MedOp Sub;
+          Sub.Opcode = NdOp::SUBBYTES;
+          Sub.Addr = Op.Addr;
+          Sub.Output = Lane;
+          Sub.addInput(Stored);
+          const unsigned NumericOffset =
+              archLittleEndian(TheArch) ? MemoryOffset
+                                        : Stored.Size - MemoryOffset - Bytes;
+          Sub.addInput(MedVar::makeConst(NumericOffset, 4));
+          CallLaneOps.push_back(std::move(Sub));
+        } else {
+          Lane = Stored;
+        }
         if (Bytes < SlotBytes) {
           MedOp Widen;
           Widen.Opcode = NdOp::INT_ZEXT;
           Widen.Addr = Op.Addr;
-          Widen.Output = Lane;
+          Widen.Output.Kind = MedVar::Temp;
           Widen.Output.Id = FreshId++;
+          Widen.Output.TheArch = TheArch;
           Widen.Output.Size = static_cast<uint16_t>(SlotBytes);
           Widen.addInput(Lane);
           Lane = Widen.Output;
@@ -4871,15 +4981,22 @@ void recoverCallAbi(
         return Lane;
       };
 
-      // Integer outgoing stack stores of a DIRECT call, keyed by byte offset
-      // from the call SP and recorded at store granularity.  Apple's arm64 ABI
-      // packs two sub-8-byte integer stack arguments into one 8-byte slot (`int
-      // a@[sp+0], b@[sp+4]`), but the 8-byte-slot scan below keeps only one
-      // store per slot (dropping the other and mispositioning the survivor in
-      // the slot's low half).  The packing pass after the scan reconstructs
-      // each slot's full 8-byte value from these finer records so it matches
-      // what the callee reads (a single i64 it unpacks via trunc/lshr).
-      std::map<int64_t, MedVar> IntStackByOff;
+      // Slot zero in memory follows any home area. Its logical index
+      // follows the integer registers (the used prefix on i386, or the
+      // fixed prefix for Darwin variadic calls).
+      const int StackArgBase = StackAfterUsedRegisters ? FirstStackSlot
+                               : DarwinVarArgBase >= 0
+                                   ? DarwinVarArgBase
+                                   : static_cast<int>(IntParamRegs.size());
+      const int StackSlotBytes = CallLayout.SlotBytes;
+      // A direct callee can read one stack word written in pieces. On
+      // Darwin arm64, the end of a record and a following float can share
+      // a word even when the stores use different register banks.
+      struct StackByte {
+        const MedVar *Source = nullptr;
+        unsigned Offset = 0;
+      };
+      std::map<int, llvm::SmallVector<StackByte, 8>> PartialSlots;
       const bool ColdSysVStack =
           ColdX64 && !CI.IsIndirect && !OpenVariadicArity && !PatchedCallee &&
           !Op.IsTailCall && CalleeArgs > NumIntParamRegs &&
@@ -4911,22 +5028,9 @@ void recoverCallAbi(
           continue;
         const int64_t StackOff = *RelativeOffset;
 
-        int SlotSize = IntegerLayout.SlotBytes;
         if (StackOff < CallLayout.CallStackBase)
           continue;
-        int64_t SlotOff = StackOff - CallLayout.CallStackBase;
-        const int NumRegArgSlots = static_cast<int>(IntParamRegs.size());
-        // The argument index of the first stack slot [call_sp + 0]:
-        //  - stack arguments after the used registers (i386): arg
-        //    FirstStackSlot.
-        //  - variadic arguments on the stack (Darwin AArch64): arg NumFixed,
-        //    immediately after the fixed register prefix.
-        //  - other register ABIs: arg NumRegArgSlots (args 0..7 use x0-x7).
-        int StackArgBase = StackAfterUsedRegisters ? FirstStackSlot
-                           : DarwinVarArgBase >= 0 ? DarwinVarArgBase
-                                                   : NumRegArgSlots;
-        int SlotIdx = StackArgBase + static_cast<int>(SlotOff / SlotSize);
-
+        const int64_t SlotOff = StackOff - CallLayout.CallStackBase;
         // Record an FP/vector-register-valued outgoing store at store
         // granularity so packed floats are not collapsed by the slot model.
         // The reverse scan visits later stores first; keep the first seen
@@ -4934,6 +5038,11 @@ void recoverCallAbi(
         if (CI.IsIndirect && holdsFPRegisterValue(Prev.Inputs[1]) &&
             FPStackByOff.find(StackOff) == FPStackByOff.end())
           FPStackByOff[StackOff] = Prev.Inputs[1];
+
+        if (SlotOff / StackSlotBytes >= MaxArgs)
+          continue;
+        const int SlotIdx =
+            StackArgBase + static_cast<int>(SlotOff / StackSlotBytes);
 
         // For an indirect call the callee signature is unknown, so an argument
         // that happens to live in a callee-saved register (a loop-carried local
@@ -4943,9 +5052,7 @@ void recoverCallAbi(
         // incoming value of a scratch register (an alignment `push rax`).
         if (CI.IsIndirect &&
             (isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func) ||
-             isUndefinedIncomingScratch(TRI, TheArch, Convention,
-                                        DefaultIntegerLayout.Registers,
-                                        Prev.Inputs[1])))
+             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Prev.Inputs[1])))
           continue;
         // A cold continuation inherits the parent's nonvolatile GPRs.
         // A word pushed for a proved stack parameter is an argument,
@@ -4956,8 +5063,8 @@ void recoverCallAbi(
              (ColdRegparmStack && StackArgBase == CalleeRegArgs) ||
              (ColdSysVStack && StackArgBase == NumIntParamRegs &&
               SlotIdx < CalleeArgs)) &&
-            SlotOff % SlotSize == 0 && SlotIdx < RequiredWords &&
-            Prev.Inputs[1].Size == SlotSize;
+            SlotOff % StackSlotBytes == 0 && SlotIdx < RequiredWords &&
+            Prev.Inputs[1].Size == StackSlotBytes;
         if (!CI.IsIndirect && !RequiredKernelWord &&
             isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func)) {
           // A prologue register save spills the callee-save register's
@@ -4994,25 +5101,33 @@ void recoverCallAbi(
             continue;
         }
 
-        // Record sub-8-byte integer stores (direct call) at store granularity
-        // so the packing pass can rebuild an Apple-arm64 packed 8-byte slot
-        // holding two of them.  Not gated on FoundMask, so both halves of a
-        // packed slot are captured even though the slot scan below keeps only
-        // the first seen. Keep the first-seen per offset (reverse scan => last
-        // in program order, the value live at the call).  FP-register-valued
-        // stores are handled by FPStackByOff; 8-byte stores fill a slot whole
-        // and need no packing.
-        if (!CI.IsIndirect && SlotSize > 0 && Prev.Inputs[1].Size > 0 &&
-            Prev.Inputs[1].Size < SlotSize &&
-            !(Prev.Inputs[1].Kind == MedVar::Reg &&
-              isFPValueReg(Prev.Inputs[1].RegOff)) &&
-            IntStackByOff.find(StackOff) == IntStackByOff.end())
-          IntStackByOff[StackOff] = Prev.Inputs[1];
-
         if (SlotIdx >= 0 && SlotIdx < MaxArgs) {
           const MedVar &SV = Prev.Inputs[1];
-          int Lanes = SlotSize > 0 && SV.Size > SlotSize
-                          ? (SV.Size + SlotSize - 1) / SlotSize
+          // Walk backwards: the first writer of each byte wins. Do not
+          // reopen a slot already covered by a later whole-word store.
+          // Whole stores normally require no byte map at all.
+          if (!CI.IsIndirect &&
+              (SV.Size < StackSlotBytes || !PartialSlots.empty())) {
+            int InSlot = static_cast<int>(SlotOff % StackSlotBytes);
+            unsigned Read = 0;
+            for (int K = SlotIdx; K < MaxArgs && Read < SV.Size; ++K) {
+              const unsigned N =
+                  std::min<unsigned>(StackSlotBytes - InSlot, SV.Size - Read);
+              if (N < static_cast<unsigned>(StackSlotBytes) && !FoundMask[K])
+                PartialSlots.try_emplace(K, StackSlotBytes);
+              auto It = PartialSlots.find(K);
+              if (It != PartialSlots.end()) {
+                auto &Bytes = It->second;
+                for (unsigned I = 0; I < N; ++I)
+                  if (!Bytes[InSlot + I].Source)
+                    Bytes[InSlot + I] = {&SV, Read + I};
+              }
+              Read += N;
+              InSlot = 0;
+            }
+          }
+          int Lanes = StackSlotBytes > 0 && SV.Size > StackSlotBytes
+                          ? (SV.Size + StackSlotBytes - 1) / StackSlotBytes
                           : 1;
           // A single wide store covering several outgoing 4-byte slots is split
           // into one argument per slot when the callee takes a scalar at
@@ -5033,9 +5148,10 @@ void recoverCallAbi(
               // lane; that does not hide the other lanes of the wide store.
               if (FoundMask[SlotIdx + L])
                 continue;
-              const int Bytes = std::min<int>(SlotSize, SV.Size - L * SlotSize);
-              const MedVar Lane =
-                  ExtractStackLane(SV, L * SlotSize, Bytes, SlotSize);
+              const int Bytes =
+                  std::min<int>(StackSlotBytes, SV.Size - L * StackSlotBytes);
+              const MedVar Lane = ExtractStackLane(SV, L * StackSlotBytes,
+                                                   Bytes, StackSlotBytes);
               Found[SlotIdx + L] = Lane;
               FoundMask[SlotIdx + L] = true;
               FromStackScan[SlotIdx + L] = true;
@@ -5048,13 +5164,9 @@ void recoverCallAbi(
         }
       }
 
-      const int ReachingStackBase = StackAfterUsedRegisters ? FirstStackSlot
-                                    : DarwinVarArgBase >= 0
-                                        ? DarwinVarArgBase
-                                        : static_cast<int>(IntParamRegs.size());
       for (const auto &[Offset, Value] : ReachingStackStores) {
         const int64_t Slot =
-            ReachingStackBase +
+            StackArgBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         if (Slot < 0 || Slot >= MaxArgs || FoundMask[Slot])
           continue;
@@ -5062,8 +5174,7 @@ void recoverCallAbi(
         // is no argument of an indirect call.
         if (CI.IsIndirect &&
             (isIncomingRegisterSave(TRI, Value, &Func) ||
-             isUndefinedIncomingScratch(TRI, TheArch, Convention,
-                                        DefaultIntegerLayout.Registers, Value)))
+             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value)))
           continue;
         Found[Slot] = Value;
         FoundMask[Slot] = true;
@@ -5097,7 +5208,7 @@ void recoverCallAbi(
       bool MaterializedJoin = false;
       for (const auto &[Offset, Index] : StackJoins.Slots) {
         const int64_t Slot =
-            ReachingStackBase +
+            StackArgBase +
             (Offset - CallLayout.CallStackBase) / CallLayout.SlotBytes;
         if (Slot < 0 || Slot >= MaxArgs || Slot >= RequiredWords ||
             (FoundMask[Slot] && !NeedsStackBoundary))
@@ -5163,102 +5274,52 @@ void recoverCallAbi(
         }
       }
 
-      // Pack two AAPCS64-packed sub-8-byte integer stack arguments into one
-      // 8-byte slot value (Apple arm64 places e.g. `int a8@[sp+0], a9@[sp+4]`
-      // in a single slot).  The reverse slot scan above kept only one store per
-      // slot and put it in the low half, so reconstruct the slot's full 8-byte
-      // content from its constituent sub-stores (each zero-extended and shifted
-      // to its intra-slot byte position, then OR'd) -- this is exactly the i64
-      // the callee reads and unpacks.  Direct calls only: the callee models the
-      // slot as one i64 parameter; an indirect callee's packed integer overflow
-      // args are a separate, documented gap (ind-variadic-note family).
-      if (!CI.IsIndirect && !IntStackByOff.empty() && TRI.PointerSize > 0) {
-        const int PackSlotSize = TRI.PointerSize;
-        const int PackStackBase = StackAfterUsedRegisters ? FirstStackSlot
-                                  : DarwinVarArgBase >= 0
-                                      ? DarwinVarArgBase
-                                      : static_cast<int>(IntParamRegs.size());
-        std::map<int, std::vector<std::pair<int64_t, MedVar>>> BySlot;
-        for (auto &E : IntStackByOff) {
-          int Slot = PackStackBase + static_cast<int>(E.first / PackSlotSize);
-          int64_t Intra = E.first % PackSlotSize;
-          BySlot[Slot].push_back({Intra, E.second});
-        }
-        for (auto &S : BySlot) {
-          int Slot = S.first;
-          auto &Subs = S.second;
-          if (Slot < 0 || Slot >= MaxArgs)
+      // Rebuild only composite words. A lone narrow scalar retains its
+      // own width. Contiguous bytes from a store share one extraction.
+      for (const auto &[Slot, Bytes] : PartialSlots) {
+        if (!FromStackScan[Slot] || !FoundMask[Slot] ||
+            (!HeaderVariadic && CalleeArgs >= 0 && Slot >= CalleeArgs))
+          continue;
+        const auto First =
+            llvm::find_if(Bytes, [](StackByte B) { return B.Source; });
+        if (First == Bytes.end() || llvm::none_of(Bytes, [&](StackByte B) {
+              return B.Source && B.Source != First->Source;
+            }))
+          continue;
+        const auto Emit = [&](NdOp Opcode, const MedVar &L, const MedVar &R) {
+          MedOp Part;
+          Part.Opcode = Opcode;
+          Part.Addr = Op.Addr;
+          Part.Output.Kind = MedVar::Temp;
+          Part.Output.Id = FreshId++;
+          Part.Output.Size = CallLayout.SlotBytes;
+          Part.Output.TheArch = TheArch;
+          Part.addInput(L);
+          Part.addInput(R);
+          const MedVar Result = Part.Output;
+          CallLaneOps.push_back(std::move(Part));
+          return Result;
+        };
+        std::optional<MedVar> Acc;
+        for (unsigned I = 0; I < Bytes.size();) {
+          const auto &[Source, Offset] = Bytes[I];
+          if (!Source) {
+            ++I;
             continue;
-          if (!HeaderVariadic && CalleeArgs >= 0 && Slot >= CalleeArgs)
-            continue; // beyond the callee's arity: would be truncated anyway
-          if (Subs.size() < 2)
-            continue; // a lone sub-store is already the slot model's value
-          std::sort(Subs.begin(), Subs.end(),
-                    [](const std::pair<int64_t, MedVar> &A,
-                       const std::pair<int64_t, MedVar> &B) {
-                      return A.first < B.first;
-                    });
-          bool DistinctOffsets = true;
-          for (size_t I = 1; I < Subs.size(); ++I)
-            if (Subs[I].first == Subs[I - 1].first) {
-              DistinctOffsets = false;
-              break;
-            }
-          if (!DistinctOffsets)
-            continue;
-          auto freshSlotTemp = [&]() {
-            MedVar T;
-            T.Kind = MedVar::Temp;
-            T.Id = FreshId++;
-            T.SSAVer = 0;
-            T.Size = static_cast<uint16_t>(PackSlotSize);
-            T.TheArch = TheArch;
-            return T;
-          };
-          MedVar Acc;
-          bool HaveAcc = false;
-          for (auto &P : Subs) {
-            MedVar Z = freshSlotTemp();
-            MedOp ZOp;
-            ZOp.Opcode = NdOp::INT_ZEXT;
-            ZOp.Addr = Op.Addr;
-            ZOp.Output = Z;
-            ZOp.addInput(P.second);
-            CallLaneOps.push_back(std::move(ZOp));
-            MedVar Term = Z;
-            if (P.first != 0) {
-              MedVar Sh = freshSlotTemp();
-              MedOp ShOp;
-              ShOp.Opcode = NdOp::INT_LEFT;
-              ShOp.Addr = Op.Addr;
-              ShOp.Output = Sh;
-              ShOp.addInput(Z);
-              ShOp.addInput(
-                  MedVar::makeConst(static_cast<uint64_t>(P.first * 8), 4));
-              CallLaneOps.push_back(std::move(ShOp));
-              Term = Sh;
-            }
-            if (!HaveAcc) {
-              Acc = Term;
-              HaveAcc = true;
-            } else {
-              MedVar Or = freshSlotTemp();
-              MedOp OrOp;
-              OrOp.Opcode = NdOp::INT_OR;
-              OrOp.Addr = Op.Addr;
-              OrOp.Output = Or;
-              OrOp.addInput(Acc);
-              OrOp.addInput(Term);
-              CallLaneOps.push_back(std::move(OrOp));
-              Acc = Or;
-            }
           }
-          if (HaveAcc) {
-            Found[Slot] = Acc;
-            FoundMask[Slot] = true;
-            FromStackScan[Slot] = true;
-          }
+          unsigned End = I + 1;
+          while (End < Bytes.size() && Bytes[End].Source == Source)
+            ++End;
+          MedVar Term =
+              ExtractStackLane(*Source, Offset, End - I, StackSlotBytes);
+          const unsigned Shift =
+              archLittleEndian(TheArch) ? I : StackSlotBytes - End;
+          if (Shift != 0)
+            Term = Emit(NdOp::INT_LEFT, Term, MedVar::makeConst(Shift * 8, 4));
+          Acc = Acc ? Emit(NdOp::INT_OR, *Acc, Term) : Term;
+          I = End;
         }
+        Found[Slot] = *Acc;
       }
       // Walk transparent predecessor blocks until the last outgoing store. A
       // synthetic PHI is inserted at each join so recovered values dominate
@@ -5898,7 +5959,7 @@ void recoverCallAbi(
         // positions already hold stack arguments and must be retained.
         if (PrototypeArguments)
           for (int K = std::max(0, CalleeRegArgs);
-               K < ReachingStackBase && K < MaxArgs; ++K) {
+               K < StackArgBase && K < MaxArgs; ++K) {
             FoundMask[K] = false;
             Found[K] = MedVar();
             FromStackScan[K] = false;
@@ -6039,10 +6100,6 @@ void recoverCallAbi(
           ((Convention && Convention->PairAlignedWideArguments) ||
            LeadingGap) &&
           !CI.IsIndirect && CalleeArgs >= 0;
-      const int StackArgBase = StackAfterUsedRegisters ? FirstStackSlot
-                               : DarwinVarArgBase >= 0
-                                   ? DarwinVarArgBase
-                                   : static_cast<int>(IntParamRegs.size());
       if (NeedsStackBoundary) {
         // Restore the owner's actual values after local packing/forwarding.
         // Even a complete proof cannot certify a different value solely
@@ -6679,8 +6736,20 @@ void recoverCallAbi(
       // Reuse the trimming proof only. The declaration still comes
       // from the logger (int(bool, const char *, ...)), not printk.
       const int ExactPrefix = ModuleNames ? Logger->FixedCount : FormatPrefix;
-      const int Prefix = ExactPrefix ? ExactPrefix : CalleeRegArgs;
-      if (IntRegArgsApply && (OpenVariadicArity || ExactPrefix) && Img &&
+      // A printf-family import reads no more either. After a loop that prints
+      // with it, what the loop left in the registers past the format is known
+      // on no path.
+      const auto *ImportedPrint =
+          TheArch == Arch::X64 && Fmt == BinaryFormat::COFF &&
+                  (IsDirectImport || IsIndirectImport) && !PatchedCallee &&
+                  !PrototypeArguments && !Op.SourceCallHint
+              ? libc::libcPrintfFormat(CI.TargetName)
+              : nullptr;
+      const int Prefix = ExactPrefix     ? ExactPrefix
+                         : ImportedPrint ? int(ImportedPrint->ParamCount)
+                                         : CalleeRegArgs;
+      if (IntRegArgsApply &&
+          (OpenVariadicArity || ExactPrefix || ImportedPrint) && Img &&
           Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
           (StackPart.empty() || KernelLog) && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {
@@ -7682,8 +7751,10 @@ void med_calling_conv_detail::bindOmittedPrintWords(
 
 void med_calling_conv_detail::boundSourcePrintCalls(
     const BinaryImage &Image, std::vector<MedFunc> &Funcs) {
-  if (Image.Arch == Arch::X64)
+  if (Image.Arch == Arch::X64) {
     bindWin64PrintWords(Image, Funcs, Funcs);
+    boundWin64WidePrintCalls(Image, Funcs);
+  }
   if (Image.Arch == Arch::ARM)
     boundARMPrintCalls(Funcs, Image);
 }

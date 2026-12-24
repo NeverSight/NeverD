@@ -76,6 +76,18 @@ MedVar joinChain(MedFunc &F, int Levels, std::pair<int64_t, int64_t> Arms) {
   return Previous;
 }
 
+/// \p Value once more at the end of \p F, under a form that only the recursive
+/// proof of an offset follows.
+MedVar unmasked(MedFunc &F, const MedVar &Value) {
+  MedOp Mask;
+  Mask.Opcode = NdOp::INT_OR;
+  Mask.Output = rsp(Value.SSAVer + 1000);
+  Mask.addInput(Value);
+  Mask.addInput(MedVar::makeConst(0, 8, ConstantAddressProvenance::Scalar));
+  F.Blocks.back().Ops.push_back(Mask);
+  return Mask.Output;
+}
+
 std::optional<int64_t> deltaOf(const MedFunc &F, const MedVar &V,
                                bool Indexed) {
   MedDefSiteIndex Defs(F);
@@ -136,12 +148,18 @@ TEST(MedStackDelta, ResolvesEachJoinOfAChainOnce) {
   }
 }
 
-// One more join puts the live-in stack pointer past the depth limit.
-TEST(MedStackDelta, KeepsTheDepthLimitOfAJoinChain) {
+// One more join puts the live-in stack pointer past the depth of the proof
+// that follows any form.  Joins, copies and constant steps alone have one
+// distance to it however many there are; a chain of 65 that only that proof
+// can follow has no answer.
+TEST(MedStackDelta, ALongJoinChainHasOneDistance) {
   for (const bool Indexed : {false, true}) {
     MedFunc F;
     const MedVar Last = joinChain(F, 65, {16, 16});
-    EXPECT_EQ(deltaOf(F, Last, Indexed), std::nullopt) << "indexed=" << Indexed;
+    EXPECT_EQ(deltaOf(F, Last, Indexed), std::optional<int64_t>(-1040))
+        << "indexed=" << Indexed;
+    EXPECT_EQ(deltaOf(F, unmasked(F, Last), Indexed), std::nullopt)
+        << "indexed=" << Indexed;
   }
 }
 
@@ -173,7 +191,7 @@ TEST(MedStackDelta, RepeatedRootsKeepTheirOriginalDepthAllowance) {
     EXPECT_FALSE(Cache.query(rsp(0), 129));
   }
   MedFunc F;
-  const MedVar Last = joinChain(F, 65, {16, 16});
+  const MedVar Last = unmasked(F, joinChain(F, 65, {16, 16}));
   MedStackDeltaCache Cache(F, TRI);
   for (unsigned Repeat = 0; Repeat != 10; ++Repeat)
     EXPECT_FALSE(Cache.query(Last));

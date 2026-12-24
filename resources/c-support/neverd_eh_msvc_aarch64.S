@@ -53,7 +53,6 @@ neverd_eh_msvc_caught:
         .p2align 2
 .Lcatch:
         .seh_proc .Lcatch
-        .seh_handler __CxxFrameHandler3, @unwind, @except
         stp x29, x30, [sp, #-16]!
         .seh_save_fplr_x 16
         .seh_endprologue
@@ -66,10 +65,16 @@ neverd_eh_msvc_caught:
         .seh_endepilogue
         ret
         .seh_endfunclet
-        .seh_handlerdata
-        .rva .Lfunction
-        .text
         .seh_endproc
+
+// Goes to routine(buffer, frame) with the caller's return address and stack,
+// which the routine keeps in the buffer, and notes the address in *jump.
+        .globl neverd_eh_msvc_setjmp
+        .def neverd_eh_msvc_setjmp; .scl 2; .type 32; .endef
+        .p2align 2
+neverd_eh_msvc_setjmp:
+        str x30, [x2]
+        br x3
 
         .section .rdata,"dr"
         .p2align 2

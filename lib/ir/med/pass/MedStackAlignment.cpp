@@ -27,6 +27,7 @@
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
@@ -244,8 +245,98 @@ public:
   /// The offset of \p Value from the authenticated entry stack pointer.
   std::optional<int64_t> offset(const MedVar &Value) {
     Steps = 0;
+    Exhausted = false;
     llvm::SaveAndRestore Exact(ExactQuery, true);
-    return resolve(Value, 0);
+    const auto Offset = resolve(Value, 0);
+    return Offset || !Exhausted ? Offset : displacement(Value);
+  }
+
+  /// offset() for a value that only copies, constant displacements and joins
+  /// separate from the entry stack pointer. resolve() proves the inputs of a
+  /// join one inside another and charges each way to a shared input again, so
+  /// a run of joins, such as the one every protected scope of a function adds
+  /// to its frame pointer, uses up its allowance. Here each definition has
+  /// one distance to \p Value and is visited once: a second way to it must
+  /// agree, and every way must end at the entry stack pointer. A join cycle
+  /// that nothing enters defines no value an execution reads.
+  std::optional<int64_t> displacement(const MedVar &Value) {
+    if (!FollowJoins || OnlySeededRoots || AllowedDefinitions)
+      return std::nullopt;
+    Steps = 0;
+    std::map<Key, int64_t> Distances;
+    std::vector<MedVar> Work;
+    const auto Follow = [&](const MedVar &From,
+                            std::optional<int64_t> Distance) {
+      if (!Distance || !fitsPointerOffset(*Distance))
+        return false;
+      const auto [At, New] = Distances.try_emplace(key(From), *Distance);
+      if (New)
+        Work.push_back(From);
+      return At->second == *Distance;
+    };
+    std::optional<int64_t> Entry;
+    if (!Follow(Value, 0))
+      return std::nullopt;
+    while (!Work.empty()) {
+      const MedVar Current = Work.back();
+      Work.pop_back();
+      if (++Steps > kMaxProofSteps || Current.Size != AddressBytes ||
+          (Current.Kind != MedVar::Reg && Current.Kind != MedVar::Temp))
+        return std::nullopt;
+      const int64_t Distance = Distances.at(key(Current));
+      const auto Found = Definitions.find(key(Current));
+      ValueDefinition *Definition =
+          Found == Definitions.end() ? nullptr : &Found->second;
+      if (Definition && Definition->Ambiguous)
+        return std::nullopt;
+      if (Current.Kind == MedVar::Reg && Current.RegOff == TRI.StackPointer &&
+          authenticatedEntryLiveIn(Current, Definition)) {
+        if (Entry && *Entry != Distance)
+          return std::nullopt;
+        Entry = Distance;
+        continue;
+      }
+      if (!Definition || Definition->ProvenOffset || Definition->ProvenRange)
+        return std::nullopt;
+      if (const PhiNode *Phi = Definition->Join) {
+        if (!sameOccurrence(Phi->Output, Current) || Phi->Args.empty() ||
+            Phi->ExceptionalEntry)
+          return std::nullopt;
+        for (const auto &[Pred, Arg] : Phi->Args)
+          if (!Follow(Arg, Distance))
+            return std::nullopt;
+        continue;
+      }
+      const MedOp *Op = Definition->Op;
+      if (!Op || !sameOccurrence(Op->Output, Current) || Op->Dead ||
+          Op->RegistrationRoot != MedOp::RegistrationRootKind::None ||
+          Op->MemoryOrdering != NdMemoryOrdering::None ||
+          Op->MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          !Op->IntrinsicOutputs.empty())
+        return std::nullopt;
+      if (Op->Opcode == NdOp::COPY && Op->NumInputs == 1) {
+        if (!Follow(Op->Inputs[0], Distance))
+          return std::nullopt;
+        continue;
+      }
+      if ((Op->Opcode != NdOp::INT_ADD && Op->Opcode != NdOp::INT_SUB) ||
+          Op->NumInputs != 2)
+        return std::nullopt;
+      const unsigned BaseIndex =
+          Op->Opcode == NdOp::INT_ADD && Op->Inputs[0].isConst() ? 1 : 0;
+      const MedVar &Delta = Op->Inputs[1 - BaseIndex];
+      const auto Signed = safety::detail::signedStackConstant(Delta);
+      // A narrow immediate as in resolve(): only a nonnegative one has the
+      // same value under either extension.
+      if (!Signed || (Delta.Size != AddressBytes &&
+                      (Delta.Size > AddressBytes || *Signed < 0)))
+        return std::nullopt;
+      if (!Follow(Op->Inputs[BaseIndex],
+                  safety::detail::checkedStackOffset(
+                      Distance, *Signed, Op->Opcode == NdOp::INT_SUB)))
+        return std::nullopt;
+    }
+    return Entry;
   }
 
   // A join of SP versions may close over several overlapping loops, each
@@ -1212,8 +1303,11 @@ private:
                            std::optional<Key> Parent) -> bool {
       Deepest = std::max(Deepest, AtDepth);
       if (++Steps > kMaxProofSteps ||
-          AtDepth > limits::ir::kMedStackAlignmentResolveDepthLimit ||
-          Value.Size != AddressBytes ||
+          AtDepth > limits::ir::kMedStackAlignmentResolveDepthLimit) {
+        Exhausted = true;
+        return false;
+      }
+      if (Value.Size != AddressBytes ||
           (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp))
         return false;
       const Key K = key(Value);
@@ -1394,8 +1488,10 @@ private:
       for (const FailedRoot &Failed : Known->second)
         if (sameOccurrence(Value, Failed.Occurrence) && Depth == Failed.Depth &&
             (!Failed.OutOfSteps || Steps >= Failed.Steps) &&
-            OuterLookedAt(Failed.LookedAt) == Failed.Outer)
+            OuterLookedAt(Failed.LookedAt) == Failed.Outer) {
+          Exhausted |= Failed.Exhausted;
           return std::nullopt;
+        }
     if (RootLookedAt.size() != Definitions.size())
       RootLookedAt.resize(Definitions.size());
     RootLooking = true;
@@ -1424,6 +1520,7 @@ private:
     Failed.Depth = Depth;
     Failed.OutOfSteps = Steps > kMaxProofSteps;
     Failed.Steps = EntrySteps;
+    Failed.Exhausted = Exhausted;
     Failed.LookedAt.assign(RootLookedAtList.begin(), RootLookedAtList.end());
     llvm::sort(Failed.LookedAt);
     Failed.Outer = OuterLookedAt(Failed.LookedAt);
@@ -1469,10 +1566,12 @@ private:
       const bool WideAddress =
           FollowJoins && AddressBytes == 4 && Value.Size == sizeof(uint64_t);
       // Keep the per-query work limit even when shared inputs reuse a proof.
-      if (++Steps > kMaxProofSteps)
+      if (++Steps > kMaxProofSteps ||
+          Depth > ::neverd::limits::ir::kMedStackAlignmentResolveDepthLimit) {
+        Exhausted = true;
         return std::nullopt;
-      if (Depth > ::neverd::limits::ir::kMedStackAlignmentResolveDepthLimit ||
-          (Value.Size != AddressBytes && !WideAddress) ||
+      }
+      if ((Value.Size != AddressBytes && !WideAddress) ||
           (Value.Kind != MedVar::Reg && Value.Kind != MedVar::Temp) ||
           (AllowedDefinitions && Value.TheArch != Architecture))
         return std::nullopt;
@@ -1601,6 +1700,25 @@ private:
           } else if (!OnlySeededRoots && Op.Opcode == NdOp::INT_AND) {
             if (auto Aligned = alignment(Op, Depth + 1))
               Result = Aligned->Offset;
+          } else if (!OnlySeededRoots && Op.Opcode == NdOp::INT_OR &&
+                     Op.NumInputs == 2 && Value.Size == AddressBytes &&
+                     Op.Inputs[0].Size == AddressBytes &&
+                     Op.Inputs[1].Size == AddressBytes) {
+            // A subword can be addressed by setting low bits of the
+            // containing word. Only bits fixed by the ABI are known.
+            // Bits already set do not increase the displacement.
+            const unsigned I = Op.Inputs[0].isConst() ? 0 : 1;
+            const auto &Mask = Op.Inputs[I];
+            if (stableScalarConstant(Mask) &&
+                Mask.ConstVal <
+                    guaranteedEntryStackAlignment(Architecture, Format, Entry))
+              if (auto Base = resolve(Op.Inputs[1 - I], Depth + 1)) {
+                const uint64_t Bits =
+                    static_cast<uint64_t>(*Base) +
+                    syntheticEntryStackResidue(Architecture, Format, Entry);
+                Result = safety::detail::checkedStackOffset(
+                    *Base, static_cast<int64_t>(Mask.ConstVal & ~Bits), false);
+              }
           }
         }
       }
@@ -1635,6 +1753,7 @@ private:
     /// Whether the proof ran out of steps, and the steps taken before it.
     bool OutOfSteps = false;
     size_t Steps = 0;
+    bool Exhausted = false;
     llvm::SmallVector<unsigned, 4> Outer;
     std::vector<unsigned> LookedAt;
   };
@@ -1642,6 +1761,8 @@ private:
   /// The definitions the kept failed proofs looked at, in all.
   size_t FailedRootDefinitions = 0;
   bool ExactQuery = false;
+  /// Whether the current exact query met its limit of steps or depth.
+  bool Exhausted = false;
   unsigned ActiveJoins = 0;
   /// The single-input definitions active above the first join of an exact
   /// query, outermost first.
@@ -1879,6 +2000,13 @@ std::vector<MedVar> entryStackRealignmentRoots(const MedFunc &Func,
 }
 
 StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry) {
+  // A processor exception with an error code enters as a process does: the
+  // stack pointer 16-byte aligned, on no return address. The function's own
+  // unwind record says so.
+  if (Func.ExceptionMetadata &&
+      Func.ExceptionMetadata->CodeRange.Begin == Func.Entry &&
+      x64EntersBelowAnErrorCode(*Func.ExceptionMetadata))
+    return StackEntryKind::ProcessEntry;
   if (AtEntry != StackEntryKind::ProcessEntry)
     return AtEntry;
   for (const MedBlock &Block : Func.Blocks)
@@ -1936,6 +2064,41 @@ std::optional<int64_t> EntryStackOffsetProof::offset(const MedVar &Value) {
     Built = std::make_unique<Proof>(Func, Architecture, Format, Entry,
                                     /*FollowJoins=*/true);
   return Built->offset(Value);
+}
+
+int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,
+                         BinaryFormat Format) {
+  const int64_t Bias = stackPointerBias(Architecture);
+  if (!Bias || Func.FrameSize <= 0 || Func.SkippedSSA ||
+      Func.AnalystStackFrame || Func.IsVariadic ||
+      !Func.MutableStackParamHomes.empty() || Func.ExceptionMetadata)
+    return 0;
+
+  // A bias is a property of the register, not a reservation of memory.
+  // Use an aligned object ending at the ABI stack top only when every
+  // memory effect fits. Otherwise keep the register-relative allocation,
+  // including its residue. Neither case changes machine displacements.
+  EntryStackOffsetProof Proof(Func, Architecture, Format, Func.EntryKind);
+  bool SawAccess = false;
+  for (const auto &Block : Func.Blocks)
+    for (const auto &Op : Block.Ops) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+        return 0;
+      if (!opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        continue;
+      const bool Store = Op.Opcode == NdOp::STORE && Op.NumInputs == 2;
+      if ((!Store && (Op.Opcode != NdOp::LOAD || Op.NumInputs != 1)) ||
+          Op.MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return 0;
+      const auto At = Proof.offset(Op.Inputs[0]);
+      const uint16_t Width = Store ? Op.Inputs[1].Size : Op.Output.Size;
+      if (!At || !Width || *At < Bias - Func.FrameSize || *At > Bias - Width)
+        return 0;
+      SawAccess = true;
+    }
+  return SawAccess ? Bias : 0;
 }
 
 std::vector<std::optional<EntryStackOffsetRange>>

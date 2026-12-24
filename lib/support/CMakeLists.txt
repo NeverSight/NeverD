@@ -17,6 +17,7 @@ add_neverd_component_library(NeverDSupport
   ARM/ThumbITState.cpp
   AtomicOutput.cpp
   BinaryLoading.cpp
+  CloneModule.cpp
   HostMemory.cpp
   LLVMTargetInitialization.cpp
   StringScan.cpp

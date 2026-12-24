@@ -26,8 +26,9 @@ inline constexpr llvm::StringLiteral PadValueRefusal =
 /// of \p Function a volatile stack slot, as WinEH preparation does
 /// before code generation: each edge into the pad stores its value where the
 /// edge leaves, before the invoke that unwinds or the cleanup return, and
-/// each use reads the slot. Nothing when every pad PHI took a slot, or there
-/// is none; else why one cannot, and nothing changed.
+/// each use reads the slot. An edge that carries missing machine state stores
+/// that it does, and only a use of it reports it. Nothing when every pad PHI
+/// took a slot, or there is none; else why one cannot, and nothing changed.
 std::optional<std::string> slotExceptionPadValues(llvm::Function &Function);
 
 } // namespace neverd::llvmc

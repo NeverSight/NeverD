@@ -3,6 +3,175 @@
 Basis: `dev` at `8f1b084dd2` (2026-11-18) plus the commits named below.
 Update this file when an item closes or a new gap is proven.
 
+## Whole x64 images rebuilt from their exports (2026-12-23)
+
+Every x64 image of the Windows EH corpus was exported whole in both views,
+compiled with clang 23 and `-fasync-exceptions`, linked with the original
+import libraries, `resources/c-support` and Microsoft's vcruntime140, and run
+under Wine beside the original. At each of `-O0`, `-O1` and `-O2` the 132
+programs of either view (`seh_probe`, `cxx_eh_probe`, `nested_collided`, `xcpt4`,
+`xframe_eh_exe`) end with the original's status and transcript. Wine's own
+`__C_specific_handler` fails the originals too, so the Microsoft runtime has to
+stand beside each program. `NeverDSEHSourceRunTests` does the same in the
+repository for eleven programs of our own, some in assembler text.
+
+The corpus holds few faults and few odd jumps, so generated programs came next:
+SEH functions of random shape, built by eight compiler profiles (clang and two
+MSVC versions, `/Od` to `/O2`), exported and run in both views. Their failures
+were reduced and each cause fixed. Random control-flow graphs did the same for
+the LLVM C printer alone (`LLVMCValues.EveryBlockPrintsWhereItsPathsLead` holds
+what they taught). Both generators are private; a new failure needs a fixture or
+a drawing here.
+
+What a rebuild needs from its compiler:
+
+- `-fasync-exceptions`. Without it clang sees no fault in a `__try` and drops
+  the handler. A MinGW target needs `-fms-extensions` for `__try` as well.
+- For ARM, a clang that has `__try` for Thumb: 23.1 does, 21.1 does not.
+- `-force:multiple` for lld-link where a unit defines the thunk of an import it
+  also reads through its slot.
+
+Faults of clang itself, which the printed C avoids. MSVC has none of them:
+
+- A value or a constant live over a fault stays in a register the dispatch
+  overwrites: `optnone`, or `noinline` for the callers (`COFFSEHFaults.h`).
+- Code behind a jump out of a `__try` stays guarded: an empty `__try` where the
+  jump lands (`COFFSEHStates.h`).
+- `AbnormalTermination()` reads 0 in the inner of two `__finally`s that one exit
+  leaves: a clause no path reaches normally does not ask.
+- A `goto` out of a `__finally` crashes the compiler, and a `__finally` nested in
+  another reads the outer one's variables at a wrong place
+  (`COFFSEHTransfer.h`).
+- On 32-bit x86, inline assembly in a function that hands a realigned frame to
+  its handlers ends in "Interference usage of base pointer/frame pointer". The
+  divide error is a function of its own for that reason.
+
+An optimized original built by clang can have the first of these faults, so it is
+no reference for a program that keeps values over a fault. Write such a program
+with volatile objects, or compare with an unoptimized or an MSVC build.
+
+What the runs found:
+
+- `setjmp` was handed the original's frame. It takes the running function's own
+  EstablisherFrame (`MedSetjmpFrame.h`), and inside a C++ state the call goes
+  through `neverd_eh_msvc_setjmp` with an entry in the table's `jumps`.
+- HighC lost 110 functions' scopes in 58 images to its block layout. It now
+  tries three layouts, gathers the runs of a range and enters a `__try` from
+  outside through a selector. No scope is left out in x64, ARM or ARM64.
+- `attachSEHFinallyBodies` sent some exits past the wrong handlers. The
+  generated programs of `SEHExitRoutingTests.cpp` are the check to extend when a
+  new exit shape appears: reading the corpus found three of the eight errors.
+- An LLVM C handler that unwinds into its parent now returns the address, and
+  the parent's `__finally` goes there. The unwind passes a null result on, so what
+  the code there reads of the result register is zero. Where the handler always
+  resumes, the jump had lost every value its way assigns, and a function with one
+  range left its `__finally` by a bare `goto`, which crashes clang.
+- A GS record with the unwind bit alone is complete for a frame that only has
+  destructors.
+- A read nobody uses, `(void)*p`, and a write of what is there, `*p = *p`, were
+  dropped although a guarded one asks whether the page is good. Both stay in COFF
+  images (`MedProbingLoads.h`). ELF, Mach-O and Go output still drops them, and
+  with them Go's nil checks.
+- A load or store in guarded code was a plain access in LLVM C and native IR, so
+  a handler could see the memory in an order the program never had
+  (`MedLLVMGuardedAccesses.h`).
+- An operation lifted to several LLVM blocks, as a division with its check, left
+  everything behind it outside the `__try` (`MedLLVMBlockHomes.h`).
+- A failing division trapped with another exception code. It raises the divide
+  error on x86 and x64 Windows (`LLVMX86DivideError.h`).
+- HighC dropped a call whose result nobody reads where a cast stood around it.
+- The entry of an interrupt, and Go's `asyncPreempt` and `debugCall`, save the
+  registers of the code they interrupt. A function that stores both R10 and R11
+  as it was entered with them is one of these (`keepsInterruptedRegisters`): its
+  stores stay, and both views read the registers at its start.
+- A value the machine state does not give trapped in LLVM C each time its
+  `__try` was entered. It traps where the pad uses it (`slotExceptionPadValues`).
+- Frame proofs lost facts to the x87 hand-over, to jump tables in handler code,
+  to a scope over an epilogue or over no code, and to array writes beside the
+  saved frame. Each such function printed without its `__try` or kept a call of
+  `_local_unwind` C cannot make.
+- The runtime's own copy of `_local_unwind` in ntdll, ntoskrnl or a static C
+  runtime was a function like any other. Its code now identifies it.
+- A `__finally` with several jump targets prints one numbered transfer for all of
+  them.
+- LLVM C relocated an address again after a reload from the frame, passed raw
+  image addresses to `%s` on Win64, and ran a protected Itanium call that had
+  returned into its landing pad in 726 places of 36 Rust and C++ files.
+
+What the export of a whole kernel found next (ntoskrnl 19041, both views, and
+clang's syntax check of each):
+
+- A callback takes the frame of the function it guards. Where LLVM C had no
+  proof of that frame it passed the frame of the compiler that builds the C,
+  also to a callback that reads it. It now lowers no scope of such a function,
+  and HighC prints `#error` before a filter it would call without the frame. A
+  callback that only leaves its frame where a callee may take it reads it too.
+- An x64 function with a frame register keeps its EstablisherFrame over
+  `_alloca`. The proof took the move of RSP for a move of the frame, so HighC
+  called the filters of four kernel functions without a frame and LLVM C with
+  the wrong one.
+- A handler nested in an ARM64 handler takes the frame its parent took: X1, or
+  the X19 a `/GS` parent's handlers inherit. LLVM C passed 15 of them in the
+  corpus the compiler's frame and lowered no scope of the 15 `/GS` ones.
+- HighC's view of one function (`--func`, a session) prints no filter beside
+  it and called each with the exception pointers alone, dropping the stores
+  only the filter reads. The view now knows its filters' form
+  (`CEmitterOptions::KnownCallees`) and passes the frame as the whole image's
+  export does.
+- An x64 exception with an error code enters its handler with RSP on a 16-byte
+  boundary, not 8 past one as after a call. The handler's own unwind record
+  says so where a machine frame with the error-code bit is all that precedes
+  its first instruction (`x64EntersBelowAnErrorCode`), and the function is
+  then entered like a process: aligned, on no return address. The `movaps`
+  saves of 18 kernel entries (`KiPageFault`) failed their alignment check
+  before, 132 checks in HighC, and LLVM C ended each function there.
+- A block of a range that the optimizer laid out behind the range's end marker
+  printed behind the `__try` in LLVM C. Four kernel functions raised
+  `ExRaiseDatatypeMisalignment` outside the `__try` that catches it, three of
+  them in C that compiles. Such a range prints block by block
+  (`sehRangeLaidOutApart`).
+
+Open:
+
+- The ARM and ARM64 programs compile and link but have not run with these
+  exports. ARM64 C++ frames with nested tries, a `/GS` cookie or computed
+  continuations still refuse, and there is no bridge for ARM C++ frames at all.
+- LLVM C leaves 14 functions without their `__try`, each with its note: 10
+  clang-cl ARM64 `/O2` ones and 4 clang-cl x86 ones.
+- A user-mode function with `_alloca` and a scope table is left out whole in
+  both views. One built by clang fails the frame proof inside the function ("SP
+  is not stable from prologue through protected scope"), one built by MSVC the
+  check of the return slot of its probe call. The kernel's probe is
+  authenticated, so its functions of this kind come back.
+- 32-bit x86 programs do not come back as the original in either view. HighC names
+  filters it does not print and loses an `__except` arm's assignments, both views
+  shift the arguments of a cdecl `printf`, a frame with a constant filter is not
+  recognized, and LLVM C prints string data as an undefined `unk_400000`.
+- A native rewrite of a 32-bit registration frame still traps where a division
+  fails: the frame proof admits no inline assembly.
+- The save of RDI in a parent whose `__finally` clang outlined and called with
+  `rbp` stays in LLVM C and traps at entry: the callee takes a frame address, and
+  nothing proves what it reads.
+- HighC prints an image-relative index (`[r14 + rsi*4 + RVA]`, r14 the image base)
+  with the original's RVA.
+- Where a handler's unwind resumes the parent, HighC reads the result register as
+  the ordinary way left it, not as zero. Both views do the same to a callee-saved
+  register with several definitions: the machine finds the value it had at the
+  protected instruction. Hand-written code shows both. No caller in the corpus
+  reads such a result.
+- Where ordinary code of the parent calls such a handler directly, LLVM C ignores
+  the address it returns, and HighC prints the runtime call. The corpus and the
+  kernel hold no such call.
+- Two kernel routines the context-restore code jumps into (`HalpLMStubForVM`
+  and a part of `RtlRestoreContext`) still fail the alignment check of their
+  `movaps`: their records lay a saved context out, which says nothing of where
+  the stack pointer stands.
+- LLVM C prints 0 for a word of the processor's frame that a small entry only
+  reads (`neverd_interrupt_return(…, 0, 0, 0, 0)` in one kernel function):
+  the storage that stands for the frame holds no incoming word.
+- Not covered: a switch only a `_local_unwind` target leads to, and a `__finally`
+  whose handler unwinds into the middle of a try that lies in pieces.
+
 ## Runtime slots in read-only PE backings (2026-12-18)
 
 After `746fa182e9`, the HighC backing fold turned 576 reads in 96 images

@@ -129,14 +129,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
 
     // The incoming value of a scratch register that carries no argument is
     // undefined: storing it, as an alignment `push rax` does, passes nothing.
-    if (Scan.Convention && Scan.Convention->UndefinedIncomingScratchRegisters &&
-        Stored.Kind == MedVar::Reg && Stored.SSAVer == 0 &&
-        Stored.RegOff != Scan.SpRegOff && !preserved(Stored) &&
-        gprFamilyOf(Scan.TheArch, Stored.RegOff) &&
-        llvm::none_of(Layout.Registers, [&](uint64_t Reg) {
-          return gprFamilyOf(Scan.TheArch, Reg) ==
-                 gprFamilyOf(Scan.TheArch, Stored.RegOff);
-        }))
+    if (Scan.Function && holdsUndefinedIncomingScratch(
+                             *Scan.Function, Scan.TheArch, Format, Stored))
       return;
     // Nor does an indirect call take a prologue's save of a register's
     // incoming value (`push {r4, r6, r7, lr}` above the outgoing area).
@@ -541,7 +535,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
            detail::reachingRegisterAtCall(
                *CurMed, CurBlock, CallIdx, RegOff, getTargetRegInfo(TargetArch),
                Image ? Image->abiFormat() : BinaryFormat::Unknown, Out,
-               ParameterAtEntry);
+               ParameterAtEntry, registerWalks());
   };
   // A value this function sets: a constant, a parameter, or a definition
   // other than a register's incoming value.  A join is set when every value
@@ -1863,8 +1857,17 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
         FromABI.reserve(Recovered);
         const auto FloatingSignature =
             recoveredFloatingCallArguments(Call, *CI, TargetArch, Format);
+        // n32 passes a sign-extended pointer in a full-width GPR. Convert
+        // proven pointer operands using the same frame coordinates as
+        // loads and stores. Do not project arbitrary 64-bit arguments.
+        const unsigned BytePointers =
+            hasMIPS32BitAddressIn64BitGPR(TargetArch) && KnownImport &&
+                    !Call.SourceCallHint
+                ? importBytePointerCount(*Image, CI->TargetAddr, Recovered)
+                : 0;
         for (size_t K = 0; K < Recovered; ++K) {
-          ExprPtr Arg = medvarToExpr(CI->Args[K]);
+          ExprPtr Arg = K < BytePointers ? memoryAddressExpr(CI->Args[K], false)
+                                         : medvarToExpr(CI->Args[K]);
           // The callee reads only the low lane's scalar.
           const uint16_t Read =
               K < CI->ArgReadBytes.size() ? CI->ArgReadBytes[K] : 0;
@@ -2048,14 +2051,30 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
   // carries none.
   const bool ExactRegisters =
       SummarizedCallee && Ops[CallIdx].CalleeVectorArgs > 0;
+  // A fixed positional summary can observe a stack word beyond a hole.
+  // Keep a missing position unknown, not the end of the list. Only a
+  // recovered operand beyond it extends End. The writer can discard an
+  // unknown only after checking that the callee does not read it.
+  const int StackEnd = SummarizedCallee && !ExactRegisters && Convention &&
+                               Convention->StackArgumentSummary &&
+                               !Convention->StackArgumentsFollowUsedRegisters &&
+                               Ops[CallIdx].Opcode == NdOp::CALL &&
+                               !Scan.HeaderVariadic && !VariadicCallee &&
+                               Ops[CallIdx].CalleeVariadicFrom < 0
+                           ? Ops[CallIdx].CalleeStackArgs
+                           : 0;
   size_t End = 0;
   for (int K = 0; K < MaxArgs; ++K) {
     if (ExactRegisters && K >= ReadSlots &&
         K < static_cast<int>(ParamRegs.size()))
       continue;
-    if (K >= ReadSlots && (!Found[K] || Found[K]->Kind == ExprKind::Undef ||
-                           static_cast<size_t>(K) >= TargetLimit))
+    if (K >= ReadSlots && static_cast<size_t>(K) >= TargetLimit)
       break;
+    if (K >= ReadSlots && (!Found[K] || Found[K]->Kind == ExprKind::Undef)) {
+      if (K >= static_cast<int>(ParamRegs.size()) && K < StackEnd)
+        continue;
+      break;
+    }
     End = static_cast<size_t>(K) + 1;
   }
   for (size_t K = 0; K < End; ++K) {
@@ -2163,7 +2182,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       if (!Reaching && CurMed &&
           detail::reachingRegisterAtBlockEntry(
               *CurMed, CurBlock, Vector, getTargetRegInfo(TargetArch), LiveIn,
-              /*ParameterAtEntry=*/!AfterCall))
+              /*ParameterAtEntry=*/!AfterCall, registerWalks()))
         Reaching = LiveIn;
       ExprPtr Value = Reaching ? medvarToExpr(*Reaching)
                                : HighExpr::makeUndef(sizeof(double));
@@ -2228,11 +2247,20 @@ MedToHighConverter::untouchedParamRegister(uint64_t RegOff) const {
   return std::nullopt;
 }
 
+detail::FunctionLookups *MedToHighConverter::registerWalks() const {
+  if (!CurMed)
+    return nullptr;
+  if (!RegisterWalks)
+    RegisterWalks = detail::functionLookups(*CurMed);
+  return RegisterWalks.get();
+}
+
 bool MedToHighConverter::reachingRegAtBlockEntry(const MedBlock &B,
                                                  uint64_t RegOff,
                                                  MedVar &Out) const {
   return CurMed && detail::reachingRegisterAtBlockEntry(
-                       *CurMed, B, RegOff, getTargetRegInfo(TargetArch), Out);
+                       *CurMed, B, RegOff, getTargetRegInfo(TargetArch), Out,
+                       /*ParameterAtEntry=*/false, registerWalks());
 }
 
 bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,

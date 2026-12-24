@@ -240,6 +240,9 @@ inline bool isIncomingRegisterSave(const TargetRegInfo &TRI, const MedVar &V,
 /// general-purpose register qualifies; vector argument registers keep their
 /// values.  The incoming value is version 0 of the register, which no
 /// renaming made a local: HighIR's renamed locals are version 0 as well.
+/// The version alone does not make it one: MedSSA numbers a register's first
+/// write zero where no value enters in it, which may be a call's result
+/// (holdsUndefinedIncomingScratch).
 inline bool isUndefinedIncomingScratch(const TargetRegInfo &TRI, Arch TheArch,
                                        const CallArgumentConvention *Convention,
                                        llvm::ArrayRef<uint64_t> ArgRegs,

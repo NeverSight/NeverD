@@ -18,8 +18,11 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../lower/HighEntryStackOffsets.h"
 #include "CxxCleanupScope.h"
 #include "HighCFSimplifyDetail.h"
+#include "SEHFinallyBodiesDetail.h"
+#include "SEHRegionLayout.h"
 #include "X86/X86RegistrationDisplay.h"
 #include "X86/X86RegistrationFilter.h"
 #include "X86/X86RegistrationTry.h"
@@ -29,6 +32,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/high/MsvcTypeName.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X86RegistrationCallback.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
@@ -39,6 +43,7 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
@@ -47,6 +52,7 @@
 #include <cstdlib>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -155,6 +161,11 @@ struct AddressSet {
   /// The parts are ranges of one split scope: a plain union, not the two
   /// arms of a C++ cleanup diamond.
   bool SplitScope = false;
+  /// Only statements that may raise an exception belong to a side. Any other
+  /// runs the same within the region and outside it, wherever the compiler
+  /// scheduled its instruction.
+  bool OnlyRaising = false;
+  HighQuietAccess Quiet = nullptr;
 
   AddressSet(ExceptionAddressRange R) : Span(R) {}
   AddressSet(ExceptionAddressRange R, std::vector<ExceptionAddressRange> P)
@@ -204,7 +215,8 @@ void classifyStatement(const HighStmt &Stmt, const AddressSet &Range,
   // still uses Stmt.Addr — its fallthrough is not ElseBody, and
   // ignoring the cond would swallow the if when only the then-arm is
   // in range.
-  if (Stmt.Kind != StmtKind::IfElse)
+  if (Range.OnlyRaising ? highStmtMayFault(Stmt, Range.Quiet)
+                        : Stmt.Kind != StmtKind::IfElse)
     AddAddress(Stmt.Addr);
   if ((Stmt.Kind == StmtKind::SEHTry || Stmt.Kind == StmtKind::CxxTry ||
        Stmt.Kind == StmtKind::ItaniumTry) &&
@@ -438,6 +450,18 @@ bool extractAddressSlice(std::vector<HighStmt> &Statements,
                              IncludeFunctionEdgeUnknown, &Host);
 }
 
+/// Whether \p Stmts hold a statement of \p Range. A slice comes from one
+/// list: where a statement reaches out of the range, such as a branch whose
+/// arm is a loop, the slice is that branch's other arm and the rest stays.
+bool holdsStatementOf(const std::vector<HighStmt> &Stmts,
+                      const AddressSet &Range) {
+  bool Held = false;
+  walkStmts(Stmts, [&](const HighStmt &S) {
+    Held |= S.Addr != 0 && S.Addr != InvalidVA && Range.contains(S.Addr);
+  });
+  return Held;
+}
+
 struct RegionCandidate {
   /// This PE32 scope depends on the closed terminal-component proof. A failed
   /// extraction may not fall back to address containment that ignores the
@@ -592,15 +616,13 @@ primaryCxxTryRange(const std::vector<ExceptionAddressRange> &Ranges) {
 /// The runtime tries table SEH scopes in order and a C __try has a single
 /// handler, so scopes sharing one range are nested tries, the first
 /// innermost. Split each structured try holding several of them into nested
-/// single-clause tries. An inner clause keeps its handler out of line
-/// (structureExceptionRegions); one with a body is left as it is.
+/// single-clause tries. An inner clause keeps its handler out of line, or has
+/// it as a body the outer tries guard in vain, for it raises nothing
+/// (structureExceptionRegions).
 void nestSEHScopesSharingARange(std::vector<HighStmt> &Body) {
   walkStmts(Body, [](HighStmt &S) {
     if (S.Kind != StmtKind::SEHTry || !S.EHIsReducible ||
-        S.EHClauses.size() < 2 ||
-        S.EHClauseBodies.size() != S.EHClauses.size() ||
-        llvm::any_of(llvm::drop_end(S.EHClauseBodies),
-                     [](const auto &Arm) { return !Arm.empty(); }))
+        S.EHClauses.size() < 2 || S.EHClauseBodies.size() != S.EHClauses.size())
       return;
     for (size_t C = 0; C + 1 < S.EHClauses.size(); ++C) {
       HighStmt Inner;
@@ -610,7 +632,7 @@ void nestSEHScopesSharingARange(std::vector<HighStmt> &Body) {
       Inner.EHIsReducible = true;
       Inner.Body = std::move(S.Body);
       Inner.EHClauses.push_back(std::move(S.EHClauses[C]));
-      Inner.EHClauseBodies.emplace_back();
+      Inner.EHClauseBodies.push_back(std::move(S.EHClauseBodies[C]));
       S.Body.clear();
       S.Body.push_back(std::move(Inner));
     }
@@ -1303,7 +1325,8 @@ bool jumpEntersSlice(const std::vector<HighStmt> &Outside,
     for (const HighStmt &S : List) {
       if (Entered)
         return;
-      Entered = S.Kind == StmtKind::Goto && Labels.count(S.GotoTarget);
+      forEachJumpOf(S,
+                    [&](va_t Target) { Entered |= Labels.count(Target) != 0; });
       Self(Self, S.Body);
       Self(Self, S.ElseBody);
       for (const auto &Case : S.Cases)
@@ -1324,24 +1347,23 @@ bool jumpEntersSlice(const std::vector<HighStmt> &Outside,
 /// epilogue an `if` around the `__try` skips to.
 std::optional<size_t> enteredQuietTail(const std::vector<HighStmt> &Outside,
                                        const std::vector<HighStmt> &Slice,
-                                       va_t Entry) {
-  size_t Quiet = Slice.size();
-  while (Quiet && !highStmtMayFault(Slice[Quiet - 1]) &&
-         Slice[Quiet - 1].Body.empty() && Slice[Quiet - 1].ElseBody.empty() &&
-         Slice[Quiet - 1].Cases.empty() &&
-         Slice[Quiet - 1].DefaultBody.empty() &&
-         Slice[Quiet - 1].EHClauseBodies.empty())
-    --Quiet;
-  for (size_t Cut = std::max<size_t>(Quiet, 1); Cut < Slice.size(); ++Cut) {
+                                       va_t Entry, HighQuietAccess Quiet) {
+  size_t Tail = Slice.size();
+  while (Tail && !highStmtMayFault(Slice[Tail - 1], Quiet) &&
+         Slice[Tail - 1].Body.empty() && Slice[Tail - 1].ElseBody.empty() &&
+         Slice[Tail - 1].Cases.empty() && Slice[Tail - 1].DefaultBody.empty() &&
+         Slice[Tail - 1].EHClauseBodies.empty())
+    --Tail;
+  for (size_t Cut = std::max<size_t>(Tail, 1); Cut < Slice.size(); ++Cut) {
     if (Slice[Cut].Addr == Entry ||
         !jumpEntersSlice(Outside, {Slice[Cut]}, Entry))
       continue;
     const std::vector<HighStmt> Kept(
         Slice.begin(), Slice.begin() + static_cast<ptrdiff_t>(Cut));
-    const std::vector<HighStmt> Tail(
+    const std::vector<HighStmt> Rest(
         Slice.begin() + static_cast<ptrdiff_t>(Cut), Slice.end());
     if (jumpEntersSlice(Outside, Kept, Entry) ||
-        jumpEntersSlice(Tail, Kept, Entry))
+        jumpEntersSlice(Rest, Kept, Entry))
       return std::nullopt;
     return Cut;
   }
@@ -1395,27 +1417,103 @@ bool loadsForNobody(const HighStmt &S, const std::vector<HighStmt> &Whole) {
 /// hold a statement of that range that may raise an exception.
 bool guardedStatementLeftOut(const std::vector<HighStmt> &Stmts,
                              const ExceptionAddressRange &Range,
-                             const std::vector<HighStmt> &Whole) {
+                             const std::vector<HighStmt> &Whole,
+                             HighQuietAccess Quiet) {
   for (const HighStmt &S : Stmts) {
     if (S.Addr && S.Addr != InvalidVA && Range.contains(S.Addr) &&
-        highStmtMayFault(S) && !loadsForNobody(S, Whole))
+        highStmtMayFault(S, Quiet) && !loadsForNobody(S, Whole))
       return true;
     for (const auto *List : {&S.Body, &S.ElseBody, &S.DefaultBody})
-      if (guardedStatementLeftOut(*List, Range, Whole))
+      if (guardedStatementLeftOut(*List, Range, Whole, Quiet))
         return true;
     for (const SwitchCase &Case : S.Cases)
-      if (guardedStatementLeftOut(Case.Body, Range, Whole))
+      if (guardedStatementLeftOut(Case.Body, Range, Whole, Quiet))
         return true;
     for (const std::vector<HighStmt> &ClauseBody : S.EHClauseBodies)
-      if (guardedStatementLeftOut(ClauseBody, Range, Whole))
+      if (guardedStatementLeftOut(ClauseBody, Range, Whole, Quiet))
         return true;
   }
   return false;
 }
 
 bool guardedStatementLeftOut(const std::vector<HighStmt> &Stmts,
-                             const ExceptionAddressRange &Range) {
-  return guardedStatementLeftOut(Stmts, Range, Stmts);
+                             const ExceptionAddressRange &Range,
+                             HighQuietAccess Quiet) {
+  return guardedStatementLeftOut(Stmts, Range, Stmts, Quiet);
+}
+
+/// NEVERD_HIGH_FLOW_ORACLE: why a native region got no try statement.
+void reportRejectedRegion(const HighFunc &Func, const RegionCandidate &Region,
+                          llvm::StringRef Reason) {
+  if (!std::getenv("NEVERD_HIGH_FLOW_ORACLE"))
+    return;
+  llvm::errs() << "FLOWREJECT entry="
+               << llvm::utohexstr(Func.Entry, /*LowerCase=*/true) << " try=["
+               << llvm::utohexstr(Region.Range.Begin, true) << ","
+               << llvm::utohexstr(Region.Range.End, true)
+               << ") regions=" << Region.NativeRegionCount
+               << " reason=" << Reason << "\n";
+}
+
+/// \p Address as a base of its own width and a constant displacement from it.
+std::pair<const HighExpr *, int64_t>
+baseAndDisplacement(const HighExpr &Address) {
+  const HighExpr *E = &Address;
+  int64_t Displacement = 0;
+  const auto AsWide = [&](const ExprPtr &Inner) {
+    return Inner && Inner->Type && Address.Type &&
+           Inner->Type->Size == Address.Type->Size;
+  };
+  for (unsigned Depth = 0; Depth <= limits::kMaxIntegerViewUnwrapDepth;
+       ++Depth) {
+    if (E->Operands.empty() || !AsWide(E->Operands.front()))
+      break;
+    if ((E->Kind != ExprKind::Cast && E->Kind != ExprKind::BitCast) ||
+        E->Operands.size() != 1) {
+      if (E->Kind != ExprKind::BinOp || E->Operands.size() != 2 ||
+          (E->Op != NdOp::INT_ADD && E->Op != NdOp::INT_SUB) ||
+          !AsWide(E->Operands[1]) || E->Operands[1]->Kind != ExprKind::Const ||
+          Address.Type->Size > 8)
+        break;
+      const uint64_t Step = static_cast<uint64_t>(
+          llvm::SignExtend64(E->Operands[1]->ConstVal, 8 * Address.Type->Size));
+      Displacement = static_cast<int64_t>(
+          E->Op == NdOp::INT_ADD ? static_cast<uint64_t>(Displacement) + Step
+                                 : static_cast<uint64_t>(Displacement) - Step);
+    }
+    E = E->Operands.front().get();
+  }
+  return {E, Displacement};
+}
+
+/// Whether a statement of \p Stmts at an address of \p Range may raise.
+bool rangeMayRaise(const std::vector<HighStmt> &Stmts,
+                   const ExceptionAddressRange &Range, HighQuietAccess Quiet) {
+  bool Raises = false;
+  walkStmts(Stmts, [&](const HighStmt &S) {
+    Raises |= S.Addr && S.Addr != InvalidVA && Range.contains(S.Addr) &&
+              highStmtMayFault(S, Quiet);
+  });
+  return Raises;
+}
+
+/// Clang ends an ARM64 range one byte past a call's return address, which
+/// takes in the next instruction, where another `__try` may begin.  Two ranges
+/// that share only code raising nothing are apart: the first ends where the
+/// second begins.
+void separateQuietOverlaps(std::vector<RegionCandidate> &Candidates,
+                           const std::vector<HighStmt> &Body,
+                           HighQuietAccess Quiet) {
+  for (RegionCandidate &First : Candidates)
+    for (const RegionCandidate &Second : Candidates) {
+      if (First.Kind != StmtKind::SEHTry || Second.Kind != StmtKind::SEHTry ||
+          First.Range.Begin >= Second.Range.Begin ||
+          Second.Range.Begin >= First.Range.End ||
+          First.Range.End >= Second.Range.End ||
+          rangeMayRaise(Body, {Second.Range.Begin, First.Range.End}, Quiet))
+        continue;
+      First.Range.End = Second.Range.Begin;
+    }
 }
 
 /// The list and index of the try statement of \p Kind over \p Range.  A
@@ -1474,7 +1572,8 @@ bool loopJumpLeaves(const std::vector<HighStmt> &List, bool BreakOwned = false,
 bool absorbSplitTryPart(std::vector<HighStmt> &Body, StmtKind Kind,
                         const ExceptionAddressRange &TryRange,
                         const ExceptionAddressRange &Part,
-                        const ExceptionAddressRange &FunctionRange) {
+                        const ExceptionAddressRange &FunctionRange,
+                        HighQuietAccess Quiet) {
   std::vector<HighStmt> Slice;
   size_t SliceAt = 0;
   std::vector<HighStmt> *SliceHost = nullptr;
@@ -1482,10 +1581,12 @@ bool absorbSplitTryPart(std::vector<HighStmt> &Body, StmtKind Kind,
                            /*IncludeFunctionEdgeUnknown=*/false, &SliceHost) ||
       !SliceHost || Slice.empty())
     return false;
-  // Nothing falls into the part, and the part falls into nothing.
+  // Nothing falls into the part, the part falls into nothing, and none of it
+  // stays outside.
   const bool Isolated =
       SliceAt != 0 && highStmtEndsItsBlock((*SliceHost)[SliceAt - 1]) &&
-      highStmtEndsItsBlock(Slice.back()) && !loopJumpLeaves(Slice);
+      highStmtEndsItsBlock(Slice.back()) && !loopJumpLeaves(Slice) &&
+      !guardedStatementLeftOut(Body, Part, Quiet);
   auto Restore = [&] {
     SliceHost->insert(SliceHost->begin() + static_cast<ptrdiff_t>(SliceAt),
                       std::make_move_iterator(Slice.begin()),
@@ -1564,12 +1665,12 @@ std::optional<va_t> windowsClauseBodyTarget(const HighEHClause &Clause) {
 /// guarded range, except that with \p TryRange (the Windows SEH try the block
 /// becomes a clause body of) every SEH range must hold both the block and the
 /// try, or neither: a clause body is guarded by the trys around its statement,
-/// so the block keeps exactly the protection it had.
-std::optional<AddressSet>
-uniqueHandlerBlockRange(const MedFunc &Med, const ExceptionFunction &EH,
-                        va_t Target,
-                        const std::vector<RegionCandidate> &ProtectedRegions,
-                        const ExceptionAddressRange *TryRange = nullptr) {
+/// so the block keeps exactly the protection it had.  A block that raises
+/// nothing (\p Quiet) needs none, and may move past any of them.
+std::optional<AddressSet> uniqueHandlerBlockRange(
+    const MedFunc &Med, const ExceptionFunction &EH, va_t Target,
+    const std::vector<RegionCandidate> &ProtectedRegions,
+    const ExceptionAddressRange *TryRange = nullptr, bool Quiet = false) {
   if (Target == 0 || Target == InvalidVA)
     return std::nullopt;
 
@@ -1601,6 +1702,8 @@ uniqueHandlerBlockRange(const MedFunc &Med, const ExceptionFunction &EH,
   for (const auto &Range : Ranges) {
     if (!Range.isValid() || !EH.ownsCode(Range))
       return std::nullopt;
+    if (Quiet)
+      continue;
     for (const RegionCandidate &Candidate : ProtectedRegions) {
       const bool SameGuard = TryRange && Candidate.Kind == StmtKind::SEHTry &&
                              Candidate.Cover.empty();
@@ -1680,7 +1783,8 @@ std::map<va_t, ExprPtr> registrationFilterValues(const HighFunc &Func,
     std::vector<HighStmt> FilterBody;
     size_t At = 0;
     if (extractAddressSlice(Copy, *Range, EH.CodeRange, FilterBody, At,
-                            /*IncludeFunctionEdgeUnknown=*/false))
+                            /*IncludeFunctionEdgeUnknown=*/false) &&
+        !holdsStatementOf(Copy, *Range))
       Value = registrationFilterValue(FilterBody, Med);
   }
   return Values;
@@ -1953,8 +2057,91 @@ void reportUnprotectedGuardedCode(const HighFunc &Func, const char *Stage) {
   }
 }
 
+bool MedToHighConverter::staysMapped(const HighExpr &Address, uint64_t Size,
+                                     bool Write) {
+  if (!Size || Size > std::numeric_limits<uint16_t>::max())
+    return false;
+  const auto [Base, Displacement] = baseAndDisplacement(Address);
+  if (Base->Kind == ExprKind::Var) {
+    if (!CurMed || CurMed->FrameSize <= 0)
+      return false;
+    indexMedDefinitions();
+    return EntryStackOffsets->staysInPrivateFrame(Base->Var, Displacement,
+                                                  static_cast<unsigned>(Size),
+                                                  CurMed->FrameSize);
+  }
+  if (Base->Kind != ExprKind::Const || Displacement || !Image ||
+      !isAddressProvenance(Base->ConstProvenance))
+    return false;
+  const va_t VA = Base->ConstVal;
+  const Segment *Mapping = Image->getSegmentFor(VA);
+  return Mapping && Size <= Mapping->Size - (VA - Mapping->VA) &&
+         (Write ? Mapping->isWritable() &&
+                      !Image->readOnlyAfterRelocations(VA, Size)
+                : Mapping->isReadable());
+}
+
+bool MedToHighConverter::mayRaise(const MedOp &Op) {
+  if (Op.Dead || !opcodeMayRaise(Op.Opcode))
+    return false;
+  const uint16_t Bytes = Op.Opcode == NdOp::LOAD    ? Op.Output.Size
+                         : Op.Opcode == NdOp::STORE ? Op.Inputs[1].Size
+                                                    : 0;
+  if (!Bytes || !CurMed || CurMed->FrameSize <= 0)
+    return true;
+  indexMedDefinitions();
+  return !EntryStackOffsets->staysInPrivateFrame(Op.Inputs[0], 0, Bytes,
+                                                 CurMed->FrameSize);
+}
+
+bool MedToHighConverter::guardsAnything(const MedFunc &Med,
+                                        const ExceptionAddressRange &Range) {
+  // Code past a call that never returns is only entered by the runtime.
+  std::vector<bool> Reached(Med.Blocks.size(), false);
+  std::vector<size_t> Work;
+  const auto Reach = [&](int Block) {
+    if (Block < 0 || static_cast<size_t>(Block) >= Reached.size() ||
+        Reached[Block])
+      return;
+    Reached[Block] = true;
+    Work.push_back(static_cast<size_t>(Block));
+  };
+  for (size_t I = 0; I < Med.Blocks.size(); ++I)
+    if (!I || !Med.Blocks[I].ExceptionalPreds.empty())
+      Reach(static_cast<int>(I));
+  while (!Work.empty()) {
+    const MedBlock &Block = Med.Blocks[Work.back()];
+    Work.pop_back();
+    for (int Successor : Block.Succs)
+      Reach(Successor);
+  }
+  for (size_t I = 0; I < Med.Blocks.size(); ++I)
+    if (Reached[I] && llvm::any_of(Med.Blocks[I].Ops, [&](const MedOp &Op) {
+          return Range.contains(Op.Addr) && mayRaise(Op);
+        }))
+      return true;
+  return false;
+}
+
+MedVar MedToHighConverter::takeUnusedFlag(const HighFunc &Func,
+                                          const MedFunc &Med) const {
+  std::set<int> Ids;
+  for (const MedBlock &Block : Med.Blocks) {
+    for (const PhiNode &Phi : Block.Phis)
+      Ids.insert(Phi.Output.Id);
+    for (const MedOp &Op : Block.Ops)
+      Ids.insert(Op.Output.Id);
+  }
+  seh_finally::FuncletNames Names = seh_finally::firstFreeNames(Func.Body);
+  MedVar Flag = seh_finally::takeExitFlag(Names, TargetArch);
+  while (Ids.count(Flag.Id))
+    Flag = seh_finally::takeExitFlag(Names, TargetArch);
+  return Flag;
+}
+
 void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
                                                    const MedFunc &Med) {
+  LateTryEntries = 0;
   if (!Func.ExceptionMetadata)
     return;
   const ExceptionFunction &EH = *Func.ExceptionMetadata;
@@ -1991,18 +2178,29 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
       }
     dropUnenteredUnwindTails(Func.Body, Targets, Entered);
   }
+  // Where neither usual layout holds every region, the body is still a list of
+  // blocks with every jump explicit: a table's regions can be gathered, and
+  // entered at their start.
+  const bool RegionsFirst = Layout == SEHLayout::RegionsFirst && EH.SEH;
+  std::vector<MedVar> Selectors;
   size_t SplitCopyBudget = limits::kMaxRegistrationEHStateWork;
   const auto FilterValues =
       TargetArch == Arch::X86
           ? registrationFilterValues(Func, Med, EH, SplitCopyBudget)
           : std::map<va_t, ExprPtr>{};
 
+  const auto Quiet = [&](const HighExpr &Address, uint64_t Size, bool Write) {
+    return staysMapped(Address, Size, Write);
+  };
   std::vector<RegionCandidate> Candidates;
   unsigned Rejected = 0;
+  // Regions with nothing to protect, which need no statement.
+  unsigned Unneeded = 0;
   if (EH.ParseStatus == ExceptionParseStatus::Complete) {
     const RegistrationStateAnalysis *Registration =
         Med.RegistrationStates ? &*Med.RegistrationStates : nullptr;
     addSEHCandidates(EH, TargetArch, Candidates, Rejected);
+    separateQuietOverlaps(Candidates, Func.Body, Quiet);
     addRegistrationCandidates(EH, Registration, Candidates, Rejected);
     addCxxCandidates(EH, Med, Image, Registration, Candidates, Rejected);
     addCxxCleanupOnlyCandidates(EH, Registration, Candidates, Rejected);
@@ -2170,6 +2368,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     Processed[I] = true;
     RegionCandidate &Candidate = Candidates[I];
     if (hasCrossingRegions(Candidates, I)) {
+      reportRejectedRegion(Func, Candidate, "crosses another region");
       Rejected += Candidate.NativeRegionCount;
       continue;
     }
@@ -2186,6 +2385,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
         Clause.FilterValue = It->second;
       }
       if (!Complete) {
+        reportRejectedRegion(Func, Candidate, "no filter value");
         Rejected += Candidate.NativeRegionCount;
         continue;
       }
@@ -2244,16 +2444,11 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
         // A closed native CFG is not enough if earlier structuring scattered
         // its statements into several lists. Move the complete callback from
         // its actual entry, or restore the original function transactionally.
-        if (EH.Registration->hasCxxCallbackStack()) {
-          bool Left = SeparatedBodies[C].front().Addr != Clause.HandlerVA;
-          walkStmts(Func.Body, [&](const HighStmt &Stmt) {
-            Left |= Stmt.Addr != 0 && Stmt.Addr != InvalidVA &&
-                    Range->contains(Stmt.Addr);
-          });
-          if (Left) {
-            Complete = false;
-            break;
-          }
+        if ((EH.Registration->hasCxxCallbackStack() &&
+             SeparatedBodies[C].front().Addr != Clause.HandlerVA) ||
+            holdsStatementOf(Func.Body, *Range)) {
+          Complete = false;
+          break;
         }
       }
       if (!Complete) {
@@ -2267,97 +2462,150 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     // Split parts the anchor's statements contain come along with them,
     // such as a part that is the arm of a branch in the anchor range.
     std::vector<size_t> NestedParts;
-    AddressSet Union(Candidate.Range);
-    Union.SplitScope = true;
-    for (size_t Part : SplitParts[I])
-      if (!Processed[Part]) {
-        Union.Parts.push_back(Candidates[Part].Range);
-        NestedParts.push_back(Part);
-      }
-    if (!NestedParts.empty()) {
-      Union.Parts.push_back(Candidate.Range);
-      if (extractAddressSlice(Func.Body, Union, EH.CodeRange, ProtectedBody,
-                              InsertAt, /*IncludeFunctionEdgeUnknown=*/true,
-                              &Host) &&
-          Host) {
-        bool Stray = false;
-        walkStmts(Func.Body, [&](const HighStmt &S) {
-          for (size_t Part : NestedParts)
-            Stray |= S.Addr != 0 && Candidates[Part].Range.contains(S.Addr);
-        });
-        if (Stray) {
-          Host->insert(Host->begin() + static_cast<ptrdiff_t>(InsertAt),
-                       std::make_move_iterator(ProtectedBody.begin()),
-                       std::make_move_iterator(ProtectedBody.end()));
-          ProtectedBody.clear();
-          Host = nullptr;
-        }
-      } else {
-        Host = nullptr;
-      }
-      if (!Host)
-        NestedParts.clear();
-    }
-    AddressSet ProtectedAddresses{Candidate.Range, Candidate.Cover};
-    ProtectedAddresses.SplitScope = SplitRegistrationCxx;
-    const bool TerminalRegistration =
-        !Host && SplitRegistrationCxx &&
-        extractTerminalRegistrationTry(Func, Med, Candidate.TryLow,
-                                       Candidate.TryHigh, ProtectedBody,
-                                       InsertAt);
-    if (TerminalRegistration)
-      Host = &Func.Body;
-    if (Candidate.TerminalRegistration && !TerminalRegistration) {
-      Rejected += Candidate.NativeRegionCount;
-      continue;
-    }
-    if ((!Host &&
-         !extractAddressSlice(Func.Body, ProtectedAddresses, EH.CodeRange,
-                              ProtectedBody, InsertAt,
-                              /*IncludeFunctionEdgeUnknown=*/true, &Host)) ||
-        !Host) {
-      Rejected += Candidate.NativeRegionCount;
-      continue;
-    }
-    // A try joined from split parts may start with a part's statements: its
-    // entry, and the label it carries, is its first statement's address.
     va_t Entry = Candidate.Range.Begin;
-    if (!NestedParts.empty())
-      for (const HighStmt &S : ProtectedBody)
-        if (S.Addr && S.Addr != InvalidVA) {
-          Entry = S.Addr;
-          break;
-        }
-    // A jump from outside into the protected statements has no C spelling;
-    // keep that range unstructured instead of emitting one.  So is a guarded
-    // statement left outside the slice that may raise: in C it would run
-    // unprotected.
-    bool LeftOut = Candidate.Kind == StmtKind::SEHTry &&
-                   guardedStatementLeftOut(Func.Body, Candidate.Range);
-    if (SplitRegistrationCxx)
-      for (const auto &Part : Candidate.Cover)
-        LeftOut |= guardedStatementLeftOut(Func.Body, Part);
-    for (size_t Part : NestedParts)
-      LeftOut |= Candidate.Kind == StmtKind::SEHTry &&
-                 guardedStatementLeftOut(Func.Body, Candidates[Part].Range);
-    bool Entered = jumpEntersSlice(Func.Body, ProtectedBody, Entry);
-    for (const auto &Body : SeparatedBodies)
-      Entered |= jumpEntersSlice(Body, ProtectedBody, Entry);
     std::vector<HighStmt> QuietTail;
-    if (Entered && !LeftOut && Candidate.Kind == StmtKind::SEHTry &&
-        !SeparateRegistrationCxx && NestedParts.empty())
-      if (const auto Cut = enteredQuietTail(Func.Body, ProtectedBody, Entry)) {
-        const auto First = ProtectedBody.begin() + static_cast<ptrdiff_t>(*Cut);
-        QuietTail.assign(std::make_move_iterator(First),
-                         std::make_move_iterator(ProtectedBody.end()));
-        ProtectedBody.erase(First, ProtectedBody.end());
-        Candidate.Range.End = QuietTail.front().Addr;
-        Entered = false;
-      }
-    if (Entered || LeftOut) {
+    const auto PutBack = [&] {
       Host->insert(Host->begin() + static_cast<ptrdiff_t>(InsertAt),
                    std::make_move_iterator(ProtectedBody.begin()),
                    std::make_move_iterator(ProtectedBody.end()));
+      ProtectedBody.clear();
+      Host = nullptr;
+    };
+    if (RegionsFirst && Candidate.Kind == StmtKind::SEHTry) {
+      AddressSet Whole(Candidate.Range);
+      Whole.SplitScope = true;
+      for (size_t Part : SplitParts[I])
+        if (!Processed[Part])
+          Whole.Parts.push_back(Candidates[Part].Range);
+      if (!Whole.Parts.empty())
+        Whole.Parts.push_back(Candidate.Range);
+      gatherGuardedRuns(Func.Body, [&](const HighStmt &S) {
+        return classifyStatement(S, Whole) == RangeClass::Inside;
+      });
+    }
+    // Take the region's statements out of the body, or leave the body alone
+    // and say why they have no try statement.
+    const auto TakeRegion = [&](bool OnlyRaising,
+                                bool LateEntries) -> llvm::StringRef {
+      AddressSet Union(Candidate.Range);
+      Union.SplitScope = true;
+      Union.OnlyRaising = OnlyRaising;
+      Union.Quiet = Quiet;
+      for (size_t Part : SplitParts[I])
+        if (!Processed[Part]) {
+          Union.Parts.push_back(Candidates[Part].Range);
+          NestedParts.push_back(Part);
+        }
+      if (!NestedParts.empty()) {
+        Union.Parts.push_back(Candidate.Range);
+        if (extractAddressSlice(
+                Func.Body, Union, EH.CodeRange, ProtectedBody, InsertAt,
+                /*IncludeFunctionEdgeUnknown=*/!OnlyRaising, &Host) &&
+            Host) {
+          bool Stray = false;
+          walkStmts(Func.Body, [&](const HighStmt &S) {
+            for (size_t Part : NestedParts)
+              Stray |= S.Addr != 0 && Candidates[Part].Range.contains(S.Addr);
+          });
+          if (Stray)
+            PutBack();
+        } else {
+          Host = nullptr;
+        }
+        if (!Host)
+          NestedParts.clear();
+      }
+      AddressSet ProtectedAddresses{Candidate.Range, Candidate.Cover};
+      ProtectedAddresses.SplitScope = SplitRegistrationCxx;
+      ProtectedAddresses.OnlyRaising = OnlyRaising;
+      ProtectedAddresses.Quiet = Quiet;
+      const bool TerminalRegistration =
+          !Host && SplitRegistrationCxx &&
+          extractTerminalRegistrationTry(Func, Med, Candidate.TryLow,
+                                         Candidate.TryHigh, ProtectedBody,
+                                         InsertAt);
+      if (TerminalRegistration)
+        Host = &Func.Body;
+      if (Candidate.TerminalRegistration && !TerminalRegistration)
+        return "terminal component";
+      if ((!Host && !extractAddressSlice(
+                        Func.Body, ProtectedAddresses, EH.CodeRange,
+                        ProtectedBody, InsertAt,
+                        /*IncludeFunctionEdgeUnknown=*/!OnlyRaising, &Host)) ||
+          !Host)
+        return "scattered statements";
+      // A try joined from split parts may start with a part's statements, and
+      // one of raising statements only after others of its range: its entry,
+      // and the label it carries, is its first statement's address.
+      if (OnlyRaising || !NestedParts.empty())
+        for (const HighStmt &S : ProtectedBody)
+          if (S.Addr && S.Addr != InvalidVA) {
+            Entry = S.Addr;
+            break;
+          }
+      // A jump from outside into the protected statements has no C spelling;
+      // keep that range unstructured instead of emitting one.  So is a guarded
+      // statement left outside the slice that may raise: in C it would run
+      // unprotected.
+      bool LeftOut = Candidate.Kind == StmtKind::SEHTry &&
+                     guardedStatementLeftOut(Func.Body, Candidate.Range, Quiet);
+      if (SplitRegistrationCxx)
+        for (const auto &Part : Candidate.Cover)
+          LeftOut |= guardedStatementLeftOut(Func.Body, Part, Quiet);
+      for (size_t Part : NestedParts)
+        LeftOut |=
+            Candidate.Kind == StmtKind::SEHTry &&
+            guardedStatementLeftOut(Func.Body, Candidates[Part].Range, Quiet);
+      if (LeftOut) {
+        PutBack();
+        return "a guarded statement stays outside";
+      }
+      bool Entered = jumpEntersSlice(Func.Body, ProtectedBody, Entry);
+      for (const auto &Body : SeparatedBodies)
+        Entered |= jumpEntersSlice(Body, ProtectedBody, Entry);
+      if (Entered && Candidate.Kind == StmtKind::SEHTry &&
+          !SeparateRegistrationCxx && NestedParts.empty())
+        if (const auto Cut =
+                enteredQuietTail(Func.Body, ProtectedBody, Entry, Quiet)) {
+          const auto First =
+              ProtectedBody.begin() + static_cast<ptrdiff_t>(*Cut);
+          QuietTail.assign(std::make_move_iterator(First),
+                           std::make_move_iterator(ProtectedBody.end()));
+          ProtectedBody.erase(First, ProtectedBody.end());
+          Candidate.Range.End = QuietTail.front().Addr;
+          Entered = false;
+        }
+      if (Entered && LateEntries && Host == &Func.Body) {
+        Selectors.push_back(takeUnusedFlag(Func, Med));
+        enterRegionAtItsStart(Func.Body, InsertAt, ProtectedBody, Entry,
+                              Selectors.back());
+        Entered = false;
+      }
+      if (Entered) {
+        PutBack();
+        return "a jump enters the region";
+      }
+      return {};
+    };
+    llvm::StringRef Refusal =
+        TakeRegion(/*OnlyRaising=*/false, /*LateEntries=*/false);
+    if (Candidate.Kind == StmtKind::SEHTry && EH.SEH)
+      for (const auto &[OnlyRaising, LateEntries] :
+           {std::pair{true, false}, {false, true}, {true, true}}) {
+        if (Refusal.empty() || (LateEntries && !RegionsFirst))
+          break;
+        NestedParts.clear();
+        Refusal = TakeRegion(OnlyRaising, LateEntries);
+      }
+    // A range whose code is gone, as past a call that never returns, or
+    // raises nothing has nothing to protect.
+    if (!Refusal.empty() && Candidate.Kind == StmtKind::SEHTry && EH.SEH &&
+        !guardsAnything(Med, Candidate.Range)) {
+      Unneeded += Candidate.NativeRegionCount;
+      continue;
+    }
+    if (!Refusal.empty()) {
+      reportRejectedRegion(Func, Candidate, Refusal);
       Rejected += Candidate.NativeRegionCount;
       continue;
     }
@@ -2390,7 +2638,7 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     for (size_t Part : SplitParts[I]) {
       if (Processed[Part] ||
           !absorbSplitTryPart(Func.Body, Candidate.Kind, Candidate.Range,
-                              Candidates[Part].Range, EH.CodeRange))
+                              Candidates[Part].Range, EH.CodeRange, Quiet))
         continue;
       Processed[Part] = Absorbed[Part] = true;
       Candidate.NativeRegionCount += Candidates[Part].NativeRegionCount;
@@ -2473,15 +2721,23 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     std::vector<std::optional<va_t>> ClauseFallTo(ClauseTargets.size());
     for (size_t ClauseIndex = 0; ClauseIndex < ClauseTargets.size();
          ++ClauseIndex) {
-      if (!ClauseBodies[ClauseIndex].empty() ||
-          (NestedScopes && ClauseIndex + 1 != ClauseTargets.size()))
-        continue;
       std::optional<va_t> Target = ClauseTargets[ClauseIndex];
+      const bool Quiet =
+          RegionsFirst && Target && NestedScopes &&
+          llvm::any_of(Med.Blocks, [&](const MedBlock &Block) {
+            return Block.StartAddr == *Target &&
+                   llvm::none_of(Block.Ops,
+                                 [&](const MedOp &Op) { return mayRaise(Op); });
+          });
+      if (!ClauseBodies[ClauseIndex].empty() ||
+          (NestedScopes && !Quiet && ClauseIndex + 1 != ClauseTargets.size()))
+        continue;
       if (!Target || WindowsTargetUses[*Target] - JoinedParts != 1)
         continue;
       const auto HandlerRange = uniqueHandlerBlockRange(
           Med, EH, *Target, Candidates,
-          Candidate.Kind == StmtKind::SEHTry ? &Candidate.Range : nullptr);
+          Candidate.Kind == StmtKind::SEHTry ? &Candidate.Range : nullptr,
+          Quiet);
       if (!HandlerRange)
         continue;
       size_t HandlerAt = 0;
@@ -2491,6 +2747,15 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
               Func.Body, *HandlerRange, EH.CodeRange, HandlerBody, HandlerAt,
               /*IncludeFunctionEdgeUnknown=*/false, &HandlerHost))
         continue;
+      // A block whose branch holds code past its end, such as a loop, has no
+      // slice of its own. It stays where it is and the clause jumps to it.
+      if (HandlerHost && holdsStatementOf(Func.Body, *HandlerRange)) {
+        HandlerHost->insert(HandlerHost->begin() +
+                                static_cast<ptrdiff_t>(HandlerAt),
+                            std::make_move_iterator(HandlerBody.begin()),
+                            std::make_move_iterator(HandlerBody.end()));
+        continue;
+      }
       if (!HandlerBody.empty() && !highStmtEndsItsBlock(HandlerBody.back())) {
         if (!HandlerHost)
           llvm::report_fatal_error("handler slice extracted without its list");
@@ -2598,14 +2863,31 @@ void MedToHighConverter::structureExceptionRegions(HighFunc &Func,
     Func.StructuredExceptionRegions += Candidate.NativeRegionCount;
     RegionInstalled = true;
   }
-  Func.UnstructuredExceptionRegions += Rejected;
-  if (EH.SEH)
+  if (EH.SEH) {
+    enterTriesAtTheirStart(Func.Body, [&] {
+      return Selectors.emplace_back(takeUnusedFlag(Func, Med));
+    });
     nestSEHScopesSharingARange(Func.Body);
+    // What still enters a try past its start has no C form.
+    Rejected += static_cast<unsigned>(jumpsIntoTries(Func.Body));
+  }
+  LateTryEntries = static_cast<unsigned>(Selectors.size());
+  Func.UnstructuredExceptionRegions += Rejected;
+  // Without an address, so that no jump to the function's start runs them.
+  for (const MedVar &Selector : Selectors)
+    Func.Body.insert(Func.Body.begin(),
+                     seh_finally::setExitCode(Selector, 0, 0));
 
   // Without a provable lexical range, retain the native dispatch graph around
   // the original listing. Cleanup-only C++ still carries unwind actions;
   // this fallback does not grant a destructor scope or catch-all semantics.
+  // A complete table without a row, which clang writes for a `__try` around
+  // nothing that can raise, has no dispatch to retain.
+  const bool NoScopes = EH.ParseStatus == ExceptionParseStatus::Complete &&
+                        EH.SEH && EH.SEH->Scopes.empty() && !EH.Cxx &&
+                        !EH.Registration;
   if (Func.StructuredExceptionRegions == 0 && !Func.Body.empty() &&
+      (Rejected || !(Unneeded || NoScopes)) &&
       (EH.SEH || EH.Cxx || EH.Registration)) {
     HighStmt Try;
     Try.Kind = EH.Cxx ? StmtKind::CxxTry : StmtKind::SEHTry;

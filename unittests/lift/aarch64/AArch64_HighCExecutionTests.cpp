@@ -134,13 +134,11 @@ int minmax(int a) {
                        "minmax", {"minmax"});
 }
 
-// Ten doubles: eight in v0-v7 and two on the stack.  The callee's lift also
-// lists x0-x7, which it never reads, and the call passes a value for each;
-// the call passes the ones the definition declares.
+// Ten doubles: eight in v0-v7 and two on the stack. The callee's lift also
+// lists x0-x7, which it never reads. Neither C route should make these
+// padding positions live inputs of the single-argument caller.
 TEST_F(AArch64_HighCExecution, AStackDoubleCallPassesWhatTheCalleeDeclares) {
-  expectHighCRunsLikeSource(
-      {"-target", "aarch64-linux-gnu", "-ffp-contract=off"},
-      R"C(
+  const std::string Kernel = R"C(
 static double d10(double, double, double, double, double, double, double,
                   double, double, double) __attribute__((noinline));
 int sumd10(int a) {
@@ -153,8 +151,14 @@ static double d10(double a, double b, double c, double d, double e, double f,
   return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 +
          j * 10;
 }
-)C",
-      "sumd10", {"sumd10", "d10"}, {0, 1, 0x41, 0x1234});
+)C";
+  for (bool Route : {false, true}) {
+    SCOPED_TRACE(Route ? "LLVM C" : "HighC");
+    LLVMC = Route;
+    ASSERT_NO_FATAL_FAILURE(expectHighCRunsLikeSource(
+        {"-target", "aarch64-linux-gnu", "-ffp-contract=off"}, Kernel, "sumd10",
+        {"sumd10", "d10"}, {0, 1, 0x41, 0x1234}));
+  }
 }
 
 // Twelve variadic ints: x1-x7 and five on the stack, which the callee's

@@ -179,6 +179,38 @@ TEST(HeaderLibrary, TheKernelsReadsAsADriverDeclaresIt) {
   EXPECT_FALSE(Kernel->findPrototype("IoCreateDevice")->NoReturn);
 }
 
+TEST(HeaderLibrary, RuntimeMemoryImportsUseExplicitPointerSizedArguments) {
+  for (auto Id :
+       {HeaderLibrary::WindowsKernelX64, HeaderLibrary::WindowsKernelARM64,
+        HeaderLibrary::WindowsKernelX86, HeaderLibrary::WindowsUserX64,
+        HeaderLibrary::WindowsUserARM64, HeaderLibrary::WindowsUserX86}) {
+    SCOPED_TRACE(headerLibraryName(Id).str());
+    const TypeLibrary *Library = headerLibrary(Id);
+    ASSERT_NE(Library, nullptr);
+    const bool X86 = Id == HeaderLibrary::WindowsKernelX86 ||
+                     Id == HeaderLibrary::WindowsUserX86;
+    for (const char *Name :
+         {"RtlCopyMemory", "RtlMoveMemory", "RtlZeroMemory"}) {
+      if (X86 && llvm::StringRef(Name) == "RtlCopyMemory")
+        continue;
+      const FunctionDef *F = Library->findPrototype(Name);
+      ASSERT_NE(F, nullptr) << Name;
+      EXPECT_FALSE(F->Variadic);
+      const bool Zero = llvm::StringRef(Name) == "RtlZeroMemory";
+      ASSERT_EQ(F->Params.size(), Zero ? 2u : 3u);
+      EXPECT_EQ(F->Return->TheBuiltin, Builtin::Void);
+      EXPECT_EQ(F->Params[0].Type->Kind, TypeExprKind::Pointer);
+      if (!Zero)
+        EXPECT_EQ(F->Params[1].Type->Kind, TypeExprKind::Pointer);
+      EXPECT_EQ(F->Params.back().Type->Name, "SIZE_T");
+      for (const auto &P : F->Params)
+        EXPECT_EQ(Library->sizeOf(*P.Type), X86 ? 4u : 8u);
+      if (X86)
+        EXPECT_EQ(F->Convention, CallingConvention::Stdcall);
+    }
+  }
+}
+
 TEST(HeaderLibrary, DriverProvidersHaveExactConfigurationCallContracts) {
   for (auto Id :
        {HeaderLibrary::WindowsKernelX64, HeaderLibrary::WindowsKernelX86,

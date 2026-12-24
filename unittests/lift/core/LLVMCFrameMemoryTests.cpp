@@ -46,6 +46,78 @@ struct FrameFixture {
   }
 };
 
+TEST(LLVMCFrameMemory, AByteBorrowKeepsExactlyItsOverlappingStoresLive) {
+  for (bool Retain : {false, true}) {
+    SCOPED_TRACE(Retain);
+    FrameFixture F;
+    auto &B = F.B;
+    auto *First = F.address(F.Base, -48);
+    auto *Last = F.address(F.Base, -40);
+    auto *Other = F.address(F.Base, -32);
+    auto *A = B.CreateStore(B.getInt64(0), First);
+    auto *Z = B.CreateStore(B.getInt64(1), Last);
+    auto *Unrelated = B.CreateStore(B.getInt64(2), Other);
+    auto *Observed = B.CreateStore(B.getInt64(3), F.address(F.Base, -16), true);
+    auto Read =
+        F.Module.getOrInsertFunction("read_bytes", B.getVoidTy(), B.getPtrTy());
+    // An eight-byte span straddles two words. Its address is not the
+    // start of either word, so testing only exact slot equality is wrong.
+    auto *Call = B.CreateCall(Read, {F.address(F.Base, -45)});
+    if (Retain)
+      B.CreateCall(Read, {First});
+    B.CreateRet(B.getInt32(0));
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn,
+                           [&](const llvm::CallBase &Use, unsigned) {
+                             return &Use == Call ? 8u : 0u;
+                           });
+    EXPECT_FALSE(State.DeadFrameStores.count(A));
+    EXPECT_FALSE(State.DeadFrameStores.count(Z));
+    EXPECT_FALSE(State.DeadFrameStores.count(Observed));
+    EXPECT_EQ(State.DeadFrameStores.count(Unrelated), Retain ? 0u : 1u);
+  }
+}
+
+TEST(LLVMCFrameMemory, AByteBorrowCanUseASignExtendedFullPointer) {
+  for (bool Narrow : {false, true})
+    for (bool Known : {false, true}) {
+      SCOPED_TRACE(testing::Message() << Narrow << Known);
+      FrameFixture F;
+      auto &B = F.B;
+      if (!Narrow)
+        F.Module.setDataLayout("e-p:32:32");
+      auto *Local = B.CreateGEP(B.getInt8Ty(), F.Frame, B.getInt32(24));
+      auto *Save = B.CreateGEP(B.getInt8Ty(), F.Frame, B.getInt32(32));
+      auto *Init = B.CreateStore(B.getInt32(5), Local);
+      auto *Other = B.CreateStore(B.getInt64(7), Save);
+      auto *Pointer = B.CreatePtrToInt(Local, B.getInt32Ty());
+      auto *Carrier = B.CreateSExt(Pointer, B.getInt64Ty());
+      auto Read = F.Module.getOrInsertFunction("read_bytes", B.getVoidTy(),
+                                               B.getInt64Ty());
+      B.CreateCall(Read, {Carrier});
+      auto *Ret = B.CreateRet(B.getInt32(0));
+      LLVMCAnalysisState State;
+      const auto Borrow = [&](const llvm::CallBase &, unsigned) {
+        return Known ? 4u : 0u;
+      };
+      analyzeDeadFrameStores(State, *F.Fn, Borrow);
+      EXPECT_FALSE(State.DeadFrameStores.count(Init));
+      EXPECT_EQ(State.DeadFrameStores.count(Other), Known && !Narrow ? 1u : 0u);
+      ASSERT_EQ(State.FrameEscapes.size(), 1u);
+      EXPECT_EQ(State.FrameEscapes.front().BorrowedBytes,
+                Known && !Narrow ? 4u : 0u);
+      EXPECT_EQ(hasOnlyBoundedFrameAccesses(State, *F.Frame), Known && !Narrow);
+      // Never claim the full register's sign bits are a pointer.
+      EXPECT_FALSE(State.FramePointerLocations.count(Carrier));
+
+      // Using the very same carrier as an integer exposes the address.
+      B.SetInsertPoint(Ret);
+      Ret->setOperand(0, B.CreateTrunc(Carrier, B.getInt32Ty()));
+      analyzeDeadFrameStores(State, *F.Fn, Borrow);
+      EXPECT_FALSE(hasOnlyBoundedFrameAccesses(State, *F.Frame));
+    }
+}
+
 TEST(LLVMCFrameMemory, EntrySpillNeedsAFullOverwriteOnEveryReadingPath) {
   enum Case {
     All,
@@ -429,6 +501,69 @@ TEST(LLVMCFrameMemory, StraightLineStoreStillForwards) {
   analyzeStoreForwarding(State, *F.Fn);
   EXPECT_EQ(State.ForwardedLoads[Load], Value);
   EXPECT_EQ(State.DeadFrameStores.count(Store), 1u);
+}
+
+TEST(LLVMCFrameMemory, BitOffsetsNeedKnownZeroAddressBits) {
+  for (unsigned Width : {32u, 64u})
+    for (unsigned Mask : {4u, 12u, 16u})
+      for (bool Shifted : {false, true}) {
+        SCOPED_TRACE(::testing::Message()
+                     << Width << ":" << Mask << ":" << Shifted);
+        FrameFixture F;
+        auto &B = F.B;
+        if (Width == 32)
+          F.Module.setDataLayout("e-p:32:32");
+        F.Frame->setAlignment(llvm::Align(16));
+        auto *Origin = B.CreatePtrToInt(F.Frame, B.getIntNTy(Width));
+        auto *Base =
+            Shifted ? B.CreateAdd(Origin, B.getIntN(Width, 4)) : Origin;
+        auto *Address = B.CreateIntToPtr(
+            B.CreateOr(Base, B.getIntN(Width, Mask)), B.getPtrTy());
+        auto *Slot = B.CreateGEP(B.getInt8Ty(), F.Frame, B.getInt32(Mask));
+        auto *Store = B.CreateStore(B.getInt32(17), Slot);
+        auto *Load = B.CreateLoad(B.getInt32Ty(), Address);
+        B.CreateRet(Load);
+        ASSERT_FALSE(llvm::verifyModule(F.Module));
+        LLVMCAnalysisState State;
+        analyzeDeadFrameStores(State, *F.Fn);
+        analyzeStoreForwarding(State, *F.Fn);
+        if (!Shifted && Mask < 16) {
+          ASSERT_TRUE(State.FramePointerLocations.count(Address));
+          EXPECT_EQ(State.FramePointerLocations.at(Address).second, Mask);
+          EXPECT_EQ(State.ForwardedLoads[Load], Store->getValueOperand());
+        } else {
+          EXPECT_FALSE(State.FramePointerLocations.count(Address));
+          EXPECT_FALSE(State.ForwardedLoads.count(Load));
+          EXPECT_FALSE(State.DeadFrameStores.count(Store));
+        }
+      }
+}
+
+TEST(LLVMCFrameMemory, DisjointBitsOnAnAdjustedBaseAreAByteOffset) {
+  for (bool Disjoint : {false, true}) {
+    FrameFixture F;
+    auto &B = F.B;
+    F.Frame->setAlignment(llvm::Align(16));
+    auto *Adjusted = B.CreateAdd(F.Base, B.getInt64(-72));
+    auto *Bits = B.CreateOr(Adjusted, B.getInt64(12));
+    llvm::cast<llvm::PossiblyDisjointInst>(Bits)->setIsDisjoint(Disjoint);
+    auto *Address = B.CreateIntToPtr(Bits, B.getPtrTy());
+    auto *Store = B.CreateStore(B.getInt32(19), F.address(F.Base, -60));
+    auto *Load = B.CreateLoad(B.getInt32Ty(), Address);
+    B.CreateRet(Load);
+    LLVMCAnalysisState State;
+    analyzeDeadFrameStores(State, *F.Fn);
+    analyzeStoreForwarding(State, *F.Fn);
+    if (Disjoint) {
+      ASSERT_TRUE(State.FramePointerLocations.count(Address));
+      EXPECT_EQ(State.FramePointerLocations.at(Address).second, 12);
+      EXPECT_EQ(State.ForwardedLoads[Load], Store->getValueOperand());
+    } else {
+      EXPECT_FALSE(State.FramePointerLocations.count(Address));
+      EXPECT_FALSE(State.ForwardedLoads.count(Load));
+      EXPECT_FALSE(State.DeadFrameStores.count(Store));
+    }
+  }
 }
 
 TEST(LLVMCFrameMemory, NarrowedAddressCannotForwardFromOriginalFrame) {

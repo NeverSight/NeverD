@@ -467,12 +467,16 @@ collectClaimedCodeRanges(const BinaryImage &Img) {
 }
 
 void recordRelocatedLiteralTargets(BinaryImage &Img) {
-  if ((Img.Arch != Arch::X86 && Img.Arch != Arch::X64) ||
-      Img.CodePtrRelocSlots.empty())
+  if (Img.Arch != Arch::X86 && Img.Arch != Arch::X64)
     return;
   X86StringLiteralRuns Literals(Img);
   std::map<va_t, bool> Classified;
   std::vector<va_t> Objects;
+  std::vector<DataInCodePool> Pools;
+  Literals.collectPaddedWidePools(Pools);
+  for (const auto &Pool : Pools)
+    for (va_t Start : Pool.Starts)
+      Classified.emplace(Start, true);
   // Text alone is not enough: the shared literal decoder also requires every
   // path through its bytes and padding to end in a trap. Decide every target
   // before publishing any data objects or changing relocation classifications.
@@ -493,11 +497,11 @@ void recordRelocatedLiteralTargets(BinaryImage &Img) {
   }
   // With no proved literal, neither publication nor relocation reclassification
   // can change the image. Avoid building their image-wide code indices.
-  if (Objects.empty())
+  if (Objects.empty() && Pools.empty())
     return;
   // Existing code metadata, including a function's exclusive end, has priority
   // over this proof. Reuse the shared rules used for debug data objects.
-  recordDataInCode(Img, Objects);
+  recordDataInCode(Img, Objects, Pools);
   recordDataPointerTargets(Img, [&](va_t Addr) {
     const auto It = Classified.find(Addr);
     return It != Classified.end() && It->second && Img.DataInCode.count(Addr);

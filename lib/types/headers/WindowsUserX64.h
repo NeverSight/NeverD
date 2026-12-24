@@ -8,7 +8,7 @@
 // in LICENSES/mingw-w64-headers.txt and LICENSES/phnt.txt.  Do not edit;
 // generate it again.
 // Documented Windows exports are declared in scripts/windows_types/user_api.h.
-// 23970 types, 11151 prototypes, rendered by NeverD.
+// 23970 types, 11154 prototypes, rendered by NeverD.
 #pragma once
 
 #include <stdbool.h>
@@ -142662,6 +142662,7 @@ NTSTATUS RtlCopyExtendedContext(PCONTEXT_EX Destination, ULONG ContextFlags, PCO
 VOID RtlCopyLuid(PLUID DestinationLuid, PLUID SourceLuid);
 VOID RtlCopyLuidAndAttributesArray(ULONG Count, PLUID_AND_ATTRIBUTES Src, PLUID_AND_ATTRIBUTES Dest);
 NTSTATUS RtlCopyMappedMemory(PVOID Destination, PVOID Source, SIZE_T Length);
+VOID RtlCopyMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 VOID RtlCopyMemoryNonTemporal(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS RtlCopySecurityDescriptor(PSECURITY_DESCRIPTOR InputSecurityDescriptor, PSECURITY_DESCRIPTOR *OutputSecurityDescriptor);
 NTSTATUS RtlCopySid(ULONG DestinationSidLength, PSID DestinationSid, PSID SourceSid);
@@ -143091,6 +143092,7 @@ PVOID RtlLookupFirstMatchingElementGenericTableAvl(PRTL_AVL_TABLE Table, PVOID B
 PRUNTIME_FUNCTION RtlLookupFunctionEntry(DWORD64 ControlPc, PDWORD64 ImageBase, PUNWIND_HISTORY_TABLE HistoryTable);
 NTSTATUS RtlMakeSelfRelativeSD(PSECURITY_DESCRIPTOR AbsoluteSecurityDescriptor, PSECURITY_DESCRIPTOR SelfRelativeSecurityDescriptor, PULONG BufferLength);
 VOID RtlMapGenericMask(PACCESS_MASK AccessMask, PGENERIC_MAPPING GenericMapping);
+VOID RtlMoveMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS RtlMultiAppendUnicodeStringBuffer(PRTL_UNICODE_STRING_BUFFER Buffer, ULONG BufferCount, PCUNICODE_STRING Source);
 NTSTATUS RtlMultiByteToUnicodeN(PWCH UnicodeString, ULONG MaxBytesInUnicodeString, PULONG BytesInUnicodeString, PCSTR MultiByteString, ULONG BytesInMultiByteString);
 NTSTATUS RtlMultiByteToUnicodeSize(PULONG BytesInUnicodeString, PCSTR MultiByteString, ULONG BytesInMultiByteString);
@@ -143404,6 +143406,7 @@ NTSTATUS RtlWow64IsWowGuestMachineSupported(USHORT NativeMachine, PBOOLEAN IsWow
 NTSTATUS RtlWow64SetThreadContext(HANDLE ThreadHandle, PWOW64_CONTEXT ThreadContext);
 NTSTATUS RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR ValueName, ULONG ValueType, PVOID ValueData, ULONG ValueLength);
 NTSTATUS RtlZeroHeap(HANDLE HeapHandle, ULONG Flags);
+VOID RtlZeroMemory(VOID *Destination, SIZE_T Length);
 NTSTATUS RtlZombifyActivationContext(PACTIVATION_CONTEXT ActivationContext);
 BOOLEAN RtlpConvertCultureNamesToLCIDs(PCWSTR CultureNames, PCWSTR *Lcids);
 BOOLEAN RtlpConvertLCIDsToCultureNames(PCWSTR Lcids, PCWSTR *CultureNames);

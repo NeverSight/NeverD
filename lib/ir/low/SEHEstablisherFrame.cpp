@@ -11,6 +11,7 @@
 #include "neverd/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/X86/X87Context.h"
+#include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/low/SEHFrameProof.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
@@ -18,6 +19,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Errc.h"
+#include "llvm/Support/ErrorHandling.h"
 
 #include <algorithm>
 #include <limits>
@@ -71,8 +73,9 @@ bool chargeOperation(const LowOp &Op, size_t &WorkRemaining) {
 /// The constants one path through LowIR gives whole register and temporary
 /// views of at most 8 bytes, to decide a conditional branch on that path. A
 /// write it cannot evaluate drops every fact it overlaps. A call or an
-/// intrinsic, which can change registers it does not name, drops them all,
-/// and an instruction-local guard's effects only drop facts.
+/// intrinsic, which can change registers it does not name, drops them all
+/// unless it only moves the x87 state, and an instruction-local guard's
+/// effects only drop facts.
 class LowPathConstants {
 public:
   std::optional<uint64_t> value(const NdVar &V) const {
@@ -90,7 +93,7 @@ public:
 
   void step(const LowOp &Op, bool Guarded) {
     if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
-        Op.Opcode == NdOp::INTRINSIC) {
+        (Op.Opcode == NdOp::INTRINSIC && !lowIntrinsicMovesX87State(Op))) {
       Facts.clear();
       return;
     }
@@ -357,6 +360,72 @@ static bool setsLowFramePointer(const LowBlock &Block,
   return Displacement && *Displacement == FrameOffset;
 }
 
+/// Where the x64 epilogue that ends \p Block starts, or InvalidVA: at most one
+/// constant added to the stack pointer, or a displacement from the frame
+/// register put there, then pops and a return.  With the program counter in
+/// one the unwinder finishes it and calls no language handler, so a scope
+/// whose range covers it, as a compiler lays it out between two parts of a
+/// `__try`, does not guard it.
+static va_t lowSEHEpilogueStart(const LowBlock &Block, uint64_t FrameRegister,
+                                const TargetRegInfo &TRI) {
+  const auto &Insns = Block.InstructionBoundaries;
+  if (Insns.empty() || Insns.back().Control != LowInstructionControl::Return)
+    return InvalidVA;
+  const NdVar SP = NdVar::reg(TRI.StackPointer, 8);
+  enum class Step { Pop, Release, Other };
+  auto StepOf = [&](const LowInstructionBoundary &Insn) {
+    bool MovesSP = false, Pops = false, FromFrame = false;
+    std::set<uint64_t> Sums;
+    for (size_t I = Insn.FirstOp; I < Insn.FirstOp + Insn.OpCount; ++I) {
+      const LowOp &Op = Block.Ops[I];
+      switch (Op.Opcode) {
+      case NdOp::LOAD:
+        if (Pops || Op.Output.Size != 8 || Op.NumInputs == 0 ||
+            Op.Inputs[Op.NumInputs - 1] != SP)
+          return Step::Other;
+        Pops = true;
+        break;
+      case NdOp::STORE:
+      case NdOp::CALL:
+      case NdOp::INDIR_CALL:
+      case NdOp::INTRINSIC:
+        return Step::Other;
+      default:
+        break;
+      }
+      // The address of either form: the sum the stack pointer takes.
+      const bool Sum =
+          Op.Opcode == NdOp::INT_ADD && Op.Output.Size == 8 &&
+          Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+          (Op.Inputs[0] == SP ||
+           (FrameRegister && Op.Inputs[0] == NdVar::reg(FrameRegister, 8)));
+      if (Sum) {
+        FromFrame |= Op.Inputs[0] != SP;
+        if (Op.Output.isTemp())
+          Sums.insert(Op.Output.Offset);
+      }
+      if (!Op.Output.isReg() || !Op.Output.Size ||
+          Op.Output.Offset >= SP.Offset + SP.Size ||
+          Op.Output.Offset + Op.Output.Size <= SP.Offset)
+        continue;
+      if (MovesSP || Op.Output != SP ||
+          !(Sum || (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
+                    Op.Inputs[0].isTemp() && Sums.count(Op.Inputs[0].Offset))))
+        return Step::Other;
+      MovesSP = true;
+    }
+    if (!MovesSP || (Pops && FromFrame))
+      return Step::Other;
+    return Pops ? Step::Pop : Step::Release;
+  };
+  size_t Start = Insns.size() - 1;
+  while (Start > 0 && StepOf(Insns[Start - 1]) == Step::Pop)
+    --Start;
+  if (Start > 0 && StepOf(Insns[Start - 1]) == Step::Release)
+    --Start;
+  return Insns[Start].Address;
+}
+
 /// Windows resumes an in-function __except body with its establisher SP, not
 /// with the entry SP used for an independent ordinary machine-code root.
 /// Certify the fixed-frame case against both normalized unwind actions and the
@@ -367,6 +436,19 @@ static bool setsLowFramePointer(const LowBlock &Block,
 /// outside the protected range; its frame is then established from the
 /// frame register, and the handler resumes with the SP the range holds,
 /// which no protected block may write. That case has no fixed-SP seed.
+static LowSEHDispatches dispatchesOf(LowSEHFrameUse Use) {
+  switch (Use) {
+  case LowSEHFrameUse::InvocationIdentity:
+    return LowSEHDispatches::None;
+  case LowSEHFrameUse::AnalysisIdentity:
+    return LowSEHDispatches::Proved;
+  case LowSEHFrameUse::SourceIdentity:
+  case LowSEHFrameUse::SourceProjection:
+    return LowSEHDispatches::Source;
+  }
+  llvm_unreachable("unknown SEH frame use");
+}
+
 static llvm::Expected<LowSEHEstablisherFrame>
 proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
                 bool OrdinaryEntry, size_t &WorkRemaining,
@@ -441,7 +523,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
       Positions.emplace(Low.Blocks[B].Id, B);
     }
     if (!completeLowSEHFrameCFG(Low, Positions, WorkRemaining,
-                                Use != LowSEHFrameUse::InvocationIdentity))
+                                dispatchesOf(Use)))
       return Fail("incomplete decoded frame CFG");
     FrameCFG CFG;
     CFG.Preds.resize(N);
@@ -589,6 +671,10 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
   std::vector<bool> ProtectedBlock(N, false);
   // The end of the furthest SEH guarded range each protected block overlaps.
   std::vector<va_t> GuardedEnd(N, 0);
+  const auto Epilogue = [&](int B) {
+    return lowSEHEpilogueStart(Low.Blocks[B],
+                               HasFrameRegister ? FrameRegister : 0, TRI);
+  };
   std::vector<int> Work;
   auto AddProtectedBlocks = [&](va_t ScopeHandler) -> llvm::Expected<bool> {
     const size_t Before = Work.size();
@@ -700,6 +786,8 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
       if (!Charge(Guarded->second.size()))
         return Fail("frame propagation budget exhausted");
       for (int B : Guarded->second) {
+        if (Epilogue(B) == Low.Blocks[B].StartAddr)
+          continue;
         Work.push_back(B);
         ProtectedBlock[B] = true;
         GuardedEnd[B] = std::max(GuardedEnd[B], Range->End);
@@ -857,6 +945,7 @@ proveInFrameCFG(const LowFunc &Low, va_t Handler, const TargetRegInfo &TRI,
         Last = Insn.Address + Insn.Size;
     if (Last != InvalidVA && Last < Low.Blocks[B].EndAddr)
       CheckedEnd[B] = Last;
+    CheckedEnd[B] = std::min(CheckedEnd[B], Epilogue(static_cast<int>(B)));
   }
 
   // X64 CodeOffset is the byte offset of the prologue instruction end,
@@ -1118,8 +1207,9 @@ bool chargeTerminationWork(size_t &WorkRemaining, size_t Amount = 1) {
 /// EstablisherFrame argument. RtlVirtualUnwind takes that argument from the
 /// parent's SP at the unwound instruction when the parent has no frame
 /// register, so every instruction a scope guards must run with one certified
-/// SP. This repeats the unwind-action accounting of the in-function proof
-/// above, and the unit tests require both to agree.
+/// SP; with a frame register, that register must hold its one value. This
+/// repeats the unwind-action accounting of the in-function proof above, and
+/// the unit tests require both to agree.
 llvm::Expected<TerminationFrame>
 prepareTerminationFrame(const LowFunc &Low, const TargetRegInfo &TRI,
                         size_t &WorkRemaining,
@@ -1162,10 +1252,12 @@ prepareTerminationFrame(const LowFunc &Low, const TargetRegInfo &TRI,
       return Fail("noncanonical block identity");
     Positions.emplace(Low.Blocks[B].Id, B);
   }
-  // What the proof with a frame register gives only ever spells a `__finally`
-  // clause, as source text may follow a checked jump table.
+  // Where the runtime puts the establisher depends on the prologue and on the
+  // SP writes of the paths the function takes. What is made of the answer
+  // traps where a dispatch has no proved target, so those paths are the
+  // published ones.
   if (!completeLowSEHFrameCFG(Low, Positions, WorkRemaining,
-                              AllowFrameRegister))
+                              LowSEHDispatches::Source))
     return Fail("incomplete decoded CFG");
   Frame.Preds.resize(N);
   for (size_t B = 0; B < N; ++B) {
@@ -1239,10 +1331,14 @@ proveTerminationHandler(const LowFunc &Low, const TerminationFrame &Frame,
       const LowBlock &Block = Low.Blocks[B];
       if (Block.StartAddr >= Range->End || Block.EndAddr <= Range->Begin)
         continue;
-      GuardedEnd[B] =
-          std::max(GuardedEnd[B], std::min(Range->End, Block.EndAddr));
-      Work.push_back(static_cast<int>(B));
       Any = true;
+      const va_t Epilogue =
+          lowSEHEpilogueStart(Block, Frame.FrameRegister.value_or(0), TRI);
+      if (Epilogue == Block.StartAddr)
+        continue;
+      GuardedEnd[B] = std::max(GuardedEnd[B],
+                               std::min({Range->End, Block.EndAddr, Epilogue}));
+      Work.push_back(static_cast<int>(B));
     }
     if (!Any)
       return Fail("protected scope has no decoded code");
@@ -1370,9 +1466,14 @@ proveTerminationHandler(const LowFunc &Low, const TerminationFrame &Frame,
             Op.Output.Offset >= TRI.StackPointer + 8 ||
             Op.Output.Offset + Op.Output.Size <= TRI.StackPointer)
           continue;
-        if (!Frame.InPrologue[B] ||
-            Boundary.Address + Boundary.Size > PrologueEnd ||
-            Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
+        const bool InPrologue = Frame.InPrologue[B] &&
+                                Boundary.Address + Boundary.Size <= PrologueEnd;
+        // Past the prologue RtlVirtualUnwind takes the establisher from the
+        // frame register, so an allocation of a computed size (`_alloca`)
+        // moves SP and not the frame.
+        if (Frame.FrameRegister && !InPrologue)
+          continue;
+        if (!InPrologue || Op.Opcode != NdOp::INT_SUB || Op.Output.Size != 8 ||
             Op.Output.Offset != TRI.StackPointer || Op.NumInputs != 2 ||
             Op.Inputs[0] != NdVar::reg(TRI.StackPointer, 8) ||
             !Op.Inputs[1].isConst() || Op.Inputs[1].Size != 8)
@@ -1563,7 +1664,8 @@ collectLowSEHHomedArguments(const LowFunc &Low, Arch TargetArch) {
     if (!Budget--)
       return {};
     if (Op.Addr >= FirstProtected || Op.Opcode == NdOp::CALL ||
-        Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC ||
+        Op.Opcode == NdOp::INDIR_CALL ||
+        (Op.Opcode == NdOp::INTRINSIC && !lowIntrinsicMovesX87State(Op)) ||
         Op.Opcode == NdOp::RETURN || Op.Opcode == NdOp::BRANCH ||
         Op.Opcode == NdOp::COND_BR || Op.Opcode == NdOp::INDIR_BR)
       break;

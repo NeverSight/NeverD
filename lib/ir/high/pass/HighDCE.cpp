@@ -355,10 +355,11 @@ static bool readsLocal(const HighExpr &E, const VarKey &Key, unsigned Depth) {
 /// Whether \p Store writes back, unchanged, the bytes \p Load, the statement
 /// before it, read from the same address: `t = *(A); *(A) = t;`, as a stack
 /// probe (`or [rsp], 0`) lifts.  The address names the same bytes at both
-/// unless it reads t.  Atomic and non-default memory keeps the access.
+/// unless it reads t.  Atomic and non-default memory keeps the access, and so
+/// does a write that asks whether the page can be written.
 static bool restoresLoadedBytes(const HighStmt &Load, const HighStmt &Store) {
   if (Load.Kind != StmtKind::Assign || !Load.Dst || !Load.Val ||
-      !isLocalExpr(*Load.Dst) || !Load.Dst->Type ||
+      !isLocalExpr(*Load.Dst) || !Load.Dst->Type || Store.ObservedStore ||
       Store.MemoryOrdering != NdMemoryOrdering::None ||
       Store.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
@@ -691,19 +692,6 @@ void eliminateGotoToLoop(std::vector<HighStmt> &Stmts) {
 // Phase 8b: Eliminate dead constant conditions
 //===----------------------------------------------------------------------===//
 
-static bool exprHasCall(const HighExpr *E) {
-  if (!E)
-    return false;
-  if (E->Kind == ExprKind::Call)
-    return true;
-  bool Found = false;
-  E->forEachChildExpr([&](const ExprPtr &Op) {
-    if (!Found)
-      Found = exprHasCall(Op.get());
-  });
-  return Found;
-}
-
 static bool followingHasObservableWork(const std::vector<HighStmt> &Stmts,
                                        size_t After) {
   const size_t Begin = After + 1;
@@ -777,7 +765,7 @@ static void eliminateDeadConditions(std::vector<HighStmt> &Stmts,
   for (size_t I = 0; I < Stmts.size();) {
     auto &S = Stmts[I];
     if ((S.Kind == StmtKind::If || S.Kind == StmtKind::IfElse) &&
-        S.Body.empty() && S.ElseBody.empty() && !exprHasCall(S.Cond.get())) {
+        S.Body.empty() && S.ElseBody.empty() && !containsCall(S.Cond.get())) {
       // A skip-goto that lost its `goto` is `if (c) {} work;`. Erasing it
       // leaves `work` unconditional. invertSkipGotos still owns that shape.
       if (!followingHasObservableWork(Stmts, I)) {

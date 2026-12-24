@@ -188,6 +188,17 @@ most time. Each step is an instruction, its reason and the case it comes from.
   function without the fixup first, so that no build asks for a graph while
   the others run, removed the first lift's repeats (`c41b8090fd`). Pick the
   design from that split, not from the total.
+- **Time the function an accuracy change grew, not only the image.** After
+  eleven more jump tables of capstone's instruction decoder resolved, its
+  body went from 2,247 printed lines to 33,460 and the image's decompile
+  cost 28% more CPU. The profile put 17% of the run in the walks that
+  follow an argument register back from a call. Each walk searched the block
+  list for every successor it took and rebuilt the index of the function's
+  joins at every block it entered, which nothing had timed on a function of
+  4,138 blocks. One lookup object kept for the conversion, with the blocks
+  that reach a read of a register view found once per view, took that
+  function's conversion from about 16 s to under 10 s, with the same text on
+  1,098 corpus exports (`ac4794c077`).
 - **Then the constant.** Reading strings only from the byte runs that can hold
   one took a kernel image's string scan from 260 ms to 41 ms on one thread
   and 9.5 ms on eight (`e75c37d2bc`).

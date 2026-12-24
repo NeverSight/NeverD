@@ -19,6 +19,7 @@
 #include "neverd/ir/low/NdOpEmulator.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/ir/med/LowToMedError.h"
+#include "neverd/ir/med/MedCallTarget.h"
 #include "neverd/lift/MIPS/MIPSRegs.h"
 
 #include "llvm/Support/Error.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <set>
 #include <vector>
 
 using namespace neverd;
@@ -894,6 +896,182 @@ TEST(MIPSReturnTargets, NativeCallsRequireAnUnexposedAllocatedReturnSlot) {
   }
 }
 
+TEST(MIPSReturnTargets, SpilledGPAndCountRequireDisjointTransfers) {
+  enum class Case {
+    Valid,
+    SavedFP,
+    ByteStore,
+    GPOverlap,
+    SizeOverlap,
+    DynamicSize,
+    WrongGP,
+    UnknownCall,
+    UserPrototype
+  };
+  for (Arch A : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
+                 Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    const bool Wide = isMIPS64(A);
+    const bool N64 = isMIPSN64(A);
+    for (auto C : {Case::Valid, Case::SavedFP, Case::ByteStore, Case::GPOverlap,
+                   Case::SizeOverlap, Case::DynamicSize, Case::WrongGP,
+                   Case::UnknownCall, Case::UserPrototype}) {
+      SCOPED_TRACE(testing::Message() << getArchName(A) << int(C));
+      // A linked GP spilled before the branch, not a snapshot of the GOT.
+      // The first call has an adjacent but disjoint destination. The second
+      // reloads GP, the incoming source and a spilled length after the call.
+      std::vector<uint32_t> Code{
+          Wide ? 0x67bdffc0u : 0x27bdffc0u, // sp -= 64
+          Wide ? 0xffbf0038u : 0xafbf0038u, // save link
+          N64 ? 0x67213100u : 0x27213100u,  // [d]addiu at,t9,0x3100
+          N64 ? 0xffa10018u : 0xafa10018u,  // spill GP
+          N64 ? 0xffa50030u : 0xafa50030u,  // spill input a1
+          0x10000001,
+          0,                                // b; nop
+          N64 ? 0xdfa10018u : 0x8fa10018u,  // reload GP
+          N64 ? 0xdc39ff00u : 0x8c39ff00u,  // load t9 from GP - 256
+          Wide ? 0x64060008u : 0x24060008u, // a2 = 8
+          Wide ? 0xffa60010u : 0xafa60010u, // spill count
+          Wide ? 0x67a40028u : 0x27a40028u, // a0 = sp + 40
+          0x0320f809,
+          0, // jalr t9; nop
+          N64 ? 0xdfa10018u : 0x8fa10018u,
+          N64 ? 0xdfa50030u : 0x8fa50030u,
+          Wide ? 0xdfa60010u : 0x8fa60010u,
+          N64 ? 0xdc39ff00u : 0x8c39ff00u,
+          Wide ? 0x67a40020u : 0x27a40020u,
+          0x0320f809,
+          0,
+          Wide ? 0xdfbf0038u : 0x8fbf0038u,
+          0x03e00008,
+          Wide ? 0x67bd0040u : 0x27bd0040u};
+      if (C == Case::ByteStore)
+        Code[13] = 0xa3a00019; // sb zero,25(sp) in the delay slot
+      if (C == Case::GPOverlap)
+        Code[11] = (Code[11] & 0xffff0000) | 24;
+      if (C == Case::SizeOverlap)
+        Code[11] = (Code[11] & 0xffff0000) | 16;
+      if (C == Case::DynamicSize)
+        Code[9] = 0;
+      if (C == Case::SavedFP) {
+        Code[0] -= 16;
+        Code.back() += 16;
+        Code.insert(Code.begin() + 2, Wide ? 0xffbe0040u : 0xafbe0040u);
+        Code.insert(Code.end() - 3, Wide ? 0xdfbe0040u : 0x8fbe0040u);
+      }
+      auto Image = image(Code, A);
+      Image.MIPS.emplace();
+      Image.MIPS->HasDSP = Wide;
+      Image.MIPS->ABI = N64 ? MIPSABI::N64 : Wide ? MIPSABI::N32 : MIPSABI::O32;
+      Image.MIPS->PICGP = C == Case::WrongGP ? 0x4104 : 0x4100;
+      Import I;
+      I.Name = C == Case::UnknownCall ? "other" : "memmove";
+      I.IATAddr = 0x4000;
+      Image.Imports.push_back(std::move(I));
+      const auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&Image);
+      const std::set<va_t> Overrides{0x4000};
+      if (C == Case::UserPrototype)
+        Convert.setUserPrototypeCallees(&Overrides);
+      const bool Safe = C == Case::Valid || C == Case::SavedFP;
+      if (Wide && !Safe) {
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+        continue;
+      }
+      const auto Func = Convert.convert(Low, A, BinaryFormat::ELF);
+      unsigned Resolved = 0;
+      for (const auto &B : Func.Blocks)
+        for (size_t J = 0; J < B.Ops.size(); ++J)
+          if (B.Ops[J].Opcode == NdOp::INDIR_CALL)
+            if (const auto T =
+                    resolveMedCallTarget(B, J, B.Ops[J].Inputs[0], nullptr, A);
+                T && T->ThroughSlot && T->Address == 0x4000) {
+              if (isMIPSN32(A)) {
+                const auto &Load = B.Ops[T->LoadIndex];
+                ASSERT_EQ(Load.Opcode, NdOp::LOAD);
+                const auto &Slot = Load.Inputs[0];
+                EXPECT_TRUE(Slot.isConst() && Slot.ConstVal == T->Address &&
+                            isExactAddressProvenance(Slot.Provenance));
+                ASSERT_GT(T->LoadIndex, 0u);
+                const auto &Guard = B.Ops[T->LoadIndex - 1];
+                ASSERT_EQ(Guard.Opcode, NdOp::INTRINSIC);
+                ASSERT_EQ(Guard.Inputs[0].ConstVal,
+                          uint64_t(Intrinsic::RequireAligned));
+                EXPECT_EQ(Guard.Inputs[1], Slot);
+              }
+              ++Resolved;
+            }
+      EXPECT_EQ(Resolved, Safe ? 2u : 0u);
+    }
+  }
+}
+
+TEST(MIPSReturnTargets, ImportedDestinationMustEndBeforeTheSavedLink) {
+  enum class Case {
+    Adjacent,
+    Overlap,
+    DynamicSize,
+    UnknownCallee,
+    UserPrototype,
+    Published,
+    ClobberedSlot,
+    WrongDestination,
+    LaterEscape
+  };
+  for (Arch Target :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(Target));
+    for (auto C :
+         {Case::Adjacent, Case::Overlap, Case::DynamicSize, Case::UnknownCallee,
+          Case::UserPrototype, Case::Published, Case::ClobberedSlot,
+          Case::WrongDestination, Case::LaterEscape}) {
+      SCOPED_TRACE(static_cast<int>(C));
+      // Save the link at sp+24. Load a runtime target from its import
+      // slot, pass sp+16 as the destination, set the length in the slot.
+      std::vector<uint32_t> Words{
+          0x67bdffe0, 0xffbf0018,
+          0x67a40010, isMIPSN32(Target) ? 0x8c194000u : 0xdc194000u,
+          0x0320f809, 0x64060008,
+          0xdfbf0018, 0x03e00008,
+          0x67bd0020};
+      if (C == Case::Overlap)
+        Words[5] = 0x64060009;
+      if (C == Case::DynamicSize)
+        Words[5] = 0;
+      if (C == Case::Published)
+        Words.insert(Words.begin() + 1, 0xfcbd0000); // sd sp,0(a1)
+      if (C == Case::ClobberedSlot)
+        Words.insert(Words.begin() + 3, 0xfc054000); // sd a1,0x4000(zero)
+      if (C == Case::WrongDestination)
+        Words[2] = 0x67a40018;
+      if (C == Case::LaterEscape)
+        Words.insert(Words.begin() + 6, 0xfca20000); // sd v0,0(a1)
+      auto Image = image(Words, Target);
+      Image.MIPS.emplace();
+      Image.MIPS->HasDSP = true;
+      Image.MIPS->ABI = isMIPSN32(Target) ? MIPSABI::N32 : MIPSABI::N64;
+      Import I;
+      I.Name = C == Case::UnknownCallee ? "other" : "memcpy";
+      I.IATAddr = 0x4000;
+      Image.Imports.push_back(std::move(I));
+      const auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      Convert.setBinaryImage(&Image);
+      const std::set<va_t> Overrides{0x4000};
+      if (C == Case::UserPrototype)
+        Convert.setUserPrototypeCallees(&Overrides);
+      if (C == Case::Adjacent)
+        EXPECT_NO_THROW(Convert.convert(Low, Target, BinaryFormat::ELF));
+      else
+        EXPECT_THROW(Convert.convert(Low, Target, BinaryFormat::ELF),
+                     LowToMedConversionError);
+    }
+  }
+}
+
 TEST(MIPSReturnTargets, NativeCallsObserveOnlyReachingArgumentWrites) {
   for (Arch Target : {Arch::MIPS32, Arch::MIPS32EL, Arch::MIPS64N32,
                       Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL})
@@ -962,6 +1140,40 @@ TEST(MIPSReturnTargets, PartialStoresMustLeaveTheSavedLinkAndFramePrivate) {
       ASSERT_TRUE(Low.hasCompleteLiftCoverage());
       LowToMedConverter Convert;
       if (Base == 4 && Data == 5)
+        EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
+      else
+        EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
+                     LowToMedConversionError);
+    }
+  }
+}
+
+TEST(MIPSReturnTargets, FinalResultStoreCannotAffectAnEarlierCall) {
+  enum class Case { Output, Link, LaterCall, LaterRead, PublishedSP };
+  for (Arch A :
+       {Arch::MIPS64N32, Arch::MIPS64N32EL, Arch::MIPS64, Arch::MIPS64EL}) {
+    SCOPED_TRACE(getArchName(A));
+    for (auto C : {Case::Output, Case::Link, Case::LaterCall, Case::LaterRead,
+                   Case::PublishedSP}) {
+      SCOPED_TRACE(static_cast<int>(C));
+      std::vector<uint32_t> Code{
+          0x67bdffe0, 0xffbf0018, 0xffb00010, // save ra and s0
+          0x0320f809, 0x00c08025,             // jalr t9; move s0,a2
+          0xfe020000,                         // sd v0,0(s0)
+          0xdfb00010, 0xdfbf0018, 0x03e00008, 0x67bd0020};
+      if (C == Case::Link)
+        Code[5] = 0xffa20018;
+      if (C == Case::PublishedSP)
+        Code[5] = 0xfe1d0000;
+      if (C == Case::LaterCall)
+        Code.insert(Code.begin() + 6, {0x0320f809, 0});
+      if (C == Case::LaterRead)
+        Code.insert(Code.begin() + 6, 0xde030000); // ld v1,0(s0)
+      auto Image = image(Code, A);
+      auto Low = build(Image);
+      ASSERT_TRUE(Low.hasCompleteLiftCoverage());
+      LowToMedConverter Convert;
+      if (C == Case::Output)
         EXPECT_NO_THROW(Convert.convert(Low, A, BinaryFormat::ELF));
       else
         EXPECT_THROW(Convert.convert(Low, A, BinaryFormat::ELF),
@@ -2034,6 +2246,39 @@ TEST_P(MIPSControl, LinkIsVisibleToSlotAndSlotCannotTransferControl) {
   Ops.clear();
   EXPECT_THROW(Decode.liftUnitToLow(Unit, Ops), UnliftedInstruction);
   EXPECT_TRUE(Ops.empty());
+}
+
+TEST_P(MIPSControl, ZeroNonnegativeLinkHasNoCallBypass) {
+  Decoder Decode;
+  ASSERT_TRUE(Decode.init(GetParam()));
+  for (uint32_t Branch : {0x04110003u, 0x04130003u, 0x04910003u, 0x04930003u}) {
+    SCOPED_TRACE(Branch);
+    // bgezal[l] zero/a0,0x1010; addu a1,ra,zero
+    const auto Bytes = encode({Branch, 0x03e02821}, GetParam());
+    DecodedExecutionUnit Unit;
+    ASSERT_EQ(
+        Decode.decodeUnitForLift(Bytes.data(), Bytes.size(), 0x1000, Unit), 8);
+    std::vector<LowOp> Ops;
+    ASSERT_TRUE(Decode.liftUnitToLow(Unit, Ops));
+    ASSERT_FALSE(Ops.empty());
+    EXPECT_EQ(Ops.back().Opcode, NdOp::CALL);
+    EXPECT_EQ(Ops.back().Inputs[0].Offset, 0x1010u);
+    const bool Conditional = (Branch >> 21 & 31) != 0;
+    EXPECT_EQ(
+        std::any_of(Ops.begin(), Ops.end(),
+                    [](const LowOp &Op) { return Op.Opcode == NdOp::COND_BR; }),
+        Conditional);
+    if (Conditional)
+      continue;
+    BinaryImage Image;
+    Image.Arch = GetParam();
+    NdOpEmulator Emulator(Image);
+    Emulator.setStrictMode(true);
+    for (const auto &Op : Ops)
+      if (Op.Opcode != NdOp::CALL)
+        ASSERT_TRUE(Emulator.step(Op));
+    EXPECT_EQ(Emulator.getRegister(mipsreg::r(5)), 0x1008u);
+  }
 }
 
 TEST_P(MIPSControl, ZeroEqualityBranchesAlwaysExecuteTheirSlot) {

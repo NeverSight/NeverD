@@ -41,16 +41,19 @@ protected:
   }
 
   /// Expect the C of both routes, HighC and then the LLVM route's, to run
-  /// like \p Kernel built for System V x86-64 (expectHighCRunsLikeSource).
-  void expectBothRoutesRunLikeSource(const std::string &Kernel,
-                                     const std::string &Entry,
-                                     std::initializer_list<const char *> Names,
-                                     std::initializer_list<int> Values) {
+  /// like \p Kernel built for x86-64 (expectHighCRunsLikeSource).
+  void
+  expectBothRoutesRunLikeSource(const std::string &Kernel,
+                                const std::string &Entry,
+                                std::initializer_list<const char *> Names,
+                                std::initializer_list<int> Values,
+                                const std::vector<std::string> &TargetFlags = {
+                                    "-target", "x86_64-linux-gnu"}) {
     for (const bool Route : {false, true}) {
       SCOPED_TRACE(Route ? "LLVM C" : "HighC");
       LLVMC = Route;
-      ASSERT_NO_FATAL_FAILURE(expectHighCRunsLikeSource(
-          {"-target", "x86_64-linux-gnu"}, Kernel, Entry, Names, Values));
+      ASSERT_NO_FATAL_FAILURE(
+          expectHighCRunsLikeSource(TargetFlags, Kernel, Entry, Names, Values));
     }
   }
 
@@ -386,9 +389,7 @@ TEST_F(X86_64_CallAbi, AByteReadOfAParameterTakesTheWholeRegister) {
 // also lists the six integer argument registers, which it never reads; its
 // definition leaves them out, and so must its prototype and its calls.
 TEST_F(X86_64_CallAbi, AStackDoubleCalleeIsDeclaredAsItIsDefined) {
-  expectHighCRunsLikeSource(
-      {"-target", "x86_64-linux-gnu", "-ffp-contract=off"},
-      R"C(
+  const std::string Kernel = R"C(
 static double d10(double, double, double, double, double, double, double,
                   double, double, double) __attribute__((noinline));
 int sumd10(int a) {
@@ -401,15 +402,22 @@ static double d10(double a, double b, double c, double d, double e, double f,
   return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 +
          j * 10;
 }
-)C",
-      "sumd10", {"sumd10", "d10"}, {0, 1, 0x41, 0x1234});
+)C";
+  // The Mach-O object also needs the correct RIP-relative displacements
+  // to the literal pool used in the callee.
+  for (const char *Target : {"x86_64-linux-gnu", "x86_64-apple-macos11"}) {
+    SCOPED_TRACE(Target);
+    expectBothRoutesRunLikeSource(Kernel, "sumd10", {"sumd10", "d10"},
+                                  {0, 1, 0x41, 0x1234},
+                                  {"-target", Target, "-ffp-contract=off"});
+  }
 }
 
 // A 32-byte record passes on the stack, and the caller copies it there with
 // two 16-byte stores; the callee reads each field with a floating-point
 // memory operand.  The call passes one argument per eight-byte slot.
 TEST_F(X86_64_CallAbi, ARecordCopiedToTheStackPassesEverySlot) {
-  expectHighCRunsLikeSource({"-target", "x86_64-linux-gnu"}, R"C(
+  const std::string Kernel = R"C(
 typedef struct {
   double a, b, c, d;
 } H4;
@@ -425,9 +433,14 @@ int hfa4d(int x) {
 static double sh4(H4 s, double e) {
   return s.a + 2 * s.b + 3 * s.c + 4 * s.d + 5 * e;
 }
-)C",
-                            "hfa4d", {"hfa4d", "sh4", "H4"},
-                            {0, 1, -1, 0x10, 0x1234, 1000});
+)C";
+  expectBothRoutesRunLikeSource(Kernel, "hfa4d", {"hfa4d", "sh4", "H4"},
+                                {0, 1, -1, 0x10, 0x1234, 1000});
+  // Without contraction Clang can pair the last two fields in one
+  // aligned load. Its alignment check is not an escape of their address.
+  expectBothRoutesRunLikeSource(
+      Kernel, "hfa4d", {"hfa4d", "sh4", "H4"}, {0, 1, -1, 0x10, 0x1234, 1000},
+      {"-target", "x86_64-linux-gnu", "-ffp-contract=off"});
 }
 
 // A 48-byte record passes in memory, and the callee reads no register: its
@@ -919,6 +932,34 @@ int out_e(int a) {
                                 "out_e", {"out_e", "get"}, {0, 1, -1, 7, 1000});
 }
 
+// pass hands the routine a pointer names what get returned, on the stack in
+// both conventions. Its RAX is version zero, as RAX is where nothing defines
+// it, but it is get's result: neither C may leave the argument out as the
+// undefined value an alignment push stores.
+TEST_F(X86_64_CallAbi, AnIndirectCallTakesAResultFromTheStack) {
+  for (const char *Target : {"x86_64-linux-gnu", "x86_64-pc-windows-msvc"}) {
+    SCOPED_TRACE(Target);
+    expectBothRoutesRunLikeSource(R"C(
+typedef long long i64;
+typedef i64 (*fn)(i64, i64, i64, i64, i64, i64, i64);
+i64 get(i64 a) __attribute__((noinline));
+i64 all(i64, i64, i64, i64, i64, i64, i64) __attribute__((noinline));
+i64 pass(i64 a, fn f) __attribute__((noinline));
+i64 get(i64 a) { return a * 7 + 1; }
+i64 all(i64 a, i64 b, i64 c, i64 d, i64 e, i64 f, i64 g) {
+  return a + 3 * b + 5 * c + 7 * d + 11 * e + 13 * f + 17 * g;
+}
+i64 pass(i64 a, fn f) {
+  i64 v = get(a);
+  return f(1, 2, 3, 4, 5, 6, v) + 1;
+}
+int call_e(int a) { return (int)pass(a, all); }
+)C",
+                                  "call_e", {"call_e", "get", "all", "pass"},
+                                  {0, 1, -1, 7, 1000}, {"-target", Target});
+  }
+}
+
 /// The definition of \p Name in \p C, from the line that opens it to its
 /// closing brace; empty where \p C defines no such function.
 static std::string definitionOf(const std::string &C, const std::string &Name) {
@@ -993,6 +1034,117 @@ __asm__(".text\n"
         EXPECT_EQ(Body.find("unknown value"), std::string::npos) << Body;
         EXPECT_EQ(Body.find("unknown return value"), std::string::npos) << Body;
       }
+    }
+  }
+}
+
+// The entry of an interrupt, or a runtime's asyncPreempt, is not called: RAX,
+// R10, R11 and a vector register no argument comes in hold values of the code
+// it interrupted, and it saves them for that code.  Each C reads them from the
+// machine as the function is entered with them.
+TEST_F(X86_64_CallAbi, ARoutineThatIsNotCalledSavesTheInterruptedRegisters) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "cross-target compilation requires Clang";
+  struct Platform {
+    const char *Target, *Function, *Argument, *Vector;
+  };
+  for (const Platform &P :
+       {Platform{"x86_64-linux-gnu", ".type interrupted,@function", "rdi",
+                 "xmm8"},
+        Platform{"x86_64-pc-windows-msvc",
+                 ".def interrupted; .scl 2; .type 32; .endef", "rcx",
+                 "xmm4"}}) {
+    SCOPED_TRACE(P.Target);
+    const auto Source = tmpFile("interrupted.s");
+    const auto Object = tmpFile("interrupted.o");
+    std::ofstream(Source) << R"(
+        .text
+        .globl interrupted
+        )" << P.Function << R"(
+interrupted:
+        pushq %rbp
+        movq %rsp, %rbp
+        subq $0x80, %rsp
+        movq %rax, -0x8(%rbp)
+        movq %rdx, -0x10(%rbp)
+        movq %r8, -0x18(%rbp)
+        movq %r9, -0x20(%rbp)
+        movq %r10, -0x28(%rbp)
+        movq %r11, -0x30(%rbp)
+        movups %)" << P.Vector
+                          << R"(, -0x40(%rbp)
+        leaq -0x40(%rbp), %)"
+                          << P.Argument << R"(
+        callq look
+        movups -0x40(%rbp), %)"
+                          << P.Vector << R"(
+        movq -0x30(%rbp), %r11
+        movq -0x28(%rbp), %r10
+        movq -0x20(%rbp), %r9
+        movq -0x18(%rbp), %r8
+        movq -0x10(%rbp), %rdx
+        movq -0x8(%rbp), %rax
+        leaveq
+        retq
+)";
+    const auto Assembled =
+        exec(NEVERD_TEST_CLANG, {"-target", P.Target, "-c", Source.string(),
+                                 "-o", Object.string()});
+    ASSERT_EQ(Assembled.exitCode, 0) << Assembled.err;
+    for (const bool Route : {false, true}) {
+      SCOPED_TRACE(Route ? "LLVM C" : "HighC");
+      const auto Decompiled =
+          Route ? decompileToC(Object) : decompileToHighC(Object);
+      ASSERT_EQ(Decompiled.exitCode, 0) << Decompiled.err;
+      const auto Output = tmpFile(Route ? "decompiled.c" : "decompiled_high.c");
+      std::ifstream Input(Output);
+      const std::string C((std::istreambuf_iterator<char>(Input)),
+                          std::istreambuf_iterator<char>());
+      const std::string Body = definitionOf(C, "interrupted");
+      ASSERT_FALSE(Body.empty()) << C;
+      for (const char *Register : {"rax", "r10", "r11", P.Vector})
+        EXPECT_NE(Body.find("%%" + std::string(Register) + ", %0"),
+                  std::string::npos)
+            << Register << "\n"
+            << Body;
+      EXPECT_EQ(Body.find("__builtin_trap()"), std::string::npos) << Body;
+      if (neverd::test::cannotRunX86C(C) && !hostRunsProgramsWith(HostFlags))
+        continue;
+      const auto Driver = tmpFile("driver.c");
+      const auto Program = tmpFile("interrupted.exe");
+      std::ofstream(Driver) << R"C(
+#define TEXT_OF(X) #X
+#define TEXT(X) TEXT_OF(X)
+static unsigned long long seen[8];
+void look(const unsigned long long *saved) {
+  for (int i = 0; i < 8; i++)
+    seen[i] = saved[i];
+}
+__attribute__((naked)) static void enter(void) {
+  __asm__("movabsq $0x4444444444444444, %rax\n\t"
+          "movq %rax, %)C" << P.Vector
+                            << R"C(\n\t"
+          "movabsq $0x1010101010101010, %r10\n\t"
+          "movabsq $0x1111111111111111, %r11\n\t"
+          "movabsq $0x2222222222222222, %rax\n\t"
+          "jmp " TEXT(__USER_LABEL_PREFIX__) "interrupted");
+}
+int main(void) {
+  enter();
+  return seen[0] == 0x4444444444444444 && seen[1] == 0 &&
+                 seen[2] == 0x1111111111111111 &&
+                 seen[3] == 0x1010101010101010 && seen[7] == 0x2222222222222222
+             ? 0
+             : 1;
+}
+)C";
+      std::vector<std::string> HostArgs = HostFlags;
+      HostArgs.insert(HostArgs.end(),
+                      {"-O1", "-w", "-fno-strict-aliasing", Output.string(),
+                       Driver.string(), "-o", Program.string()});
+      const auto Built = exec(NEVERD_TEST_CLANG, HostArgs);
+      ASSERT_EQ(Built.exitCode, 0) << Built.err << C;
+      EXPECT_EQ(exec(Program.string(), {}).exitCode, 0) << Body;
     }
   }
 }

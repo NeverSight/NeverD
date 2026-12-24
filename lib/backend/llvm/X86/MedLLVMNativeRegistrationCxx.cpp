@@ -216,8 +216,7 @@ bool MedLLVMEmitter::emitNativeX86RegistrationCxx(
   auto CalleeName = [](va_t Target, llvm::StringRef ABI) {
     return "__nd_registration_" + ABI.str() + "_" + llvm::utohexstr(Target);
   };
-  if (!med_llvm_eh::canMaterializeExternalFunctionDeclaration(
-          *Mod, "__CxxFrameHandler3", PersonalityType))
+  if (!canDeclareRuntimeRoutine("__CxxFrameHandler3", PersonalityType))
     return false;
   for (const auto &Try : Cxx.TryBlocks)
     for (const auto &Catch : Try.Handlers)
@@ -539,8 +538,7 @@ bool MedLLVMEmitter::emitNativeX86RegistrationCxx(
       windows_eh_md::NativeProvenanceModel::X86RegistrationCxx;
   using Role = windows_eh_md::NativeProvenanceRole;
   auto *Personality = llvm::cast<llvm::Function>(
-      Mod->getOrInsertFunction("__CxxFrameHandler3", PersonalityType)
-          .getCallee());
+      declareRuntimeRoutine("__CxxFrameHandler3", PersonalityType).getCallee());
   Parent.setPersonalityFn(Personality);
   rewrite_source::setOriginalVA(*Personality, Runtime->RuntimeVA);
   Parent.setCallingConv(*EntryABI);

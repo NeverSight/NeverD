@@ -15,7 +15,7 @@
 // no x64 architecture macro or x64 context layout is used.
 // 30 records with incompatible source layouts or by-value
 // dependencies remain opaque (kernel_arm64_opaque.txt).
-// 6187 types, 2308 prototypes, rendered by NeverD.
+// 6187 types, 2311 prototypes, rendered by NeverD.
 #pragma once
 
 #include <stdbool.h>
@@ -34148,6 +34148,7 @@ NTSTATUS RtlConvertSidToUnicodeString(PUNICODE_STRING UnicodeString, PSID Sid, B
 LARGE_INTEGER RtlConvertUlongToLargeInteger(ULONG UnsignedInteger);
 LUID RtlConvertUlongToLuid(ULONG Val);
 VOID RtlCopyLuid(PLUID DestinationLuid, PLUID SourceLuid);
+VOID RtlCopyMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS RtlCopySid(ULONG DestinationSidLength, PSID DestinationSid, PSID SourceSid);
 VOID RtlCopyString(PSTRING DestinationString, const STRING *SourceString);
 VOID RtlCopyUnicodeString(PUNICODE_STRING DestinationString, PCUNICODE_STRING SourceString);
@@ -34287,6 +34288,7 @@ PVOID RtlLookupElementGenericTableFullAvl(PRTL_AVL_TABLE Table, PVOID Buffer, PV
 PRTL_DYNAMIC_HASH_TABLE_ENTRY RtlLookupEntryHashTable(PRTL_DYNAMIC_HASH_TABLE HashTable, ULONG_PTR Signature, PRTL_DYNAMIC_HASH_TABLE_CONTEXT Context);
 PVOID RtlLookupFirstMatchingElementGenericTableAvl(PRTL_AVL_TABLE Table, PVOID Buffer, PVOID *RestartKey);
 VOID RtlMapGenericMask(PACCESS_MASK AccessMask, PGENERIC_MAPPING GenericMapping);
+VOID RtlMoveMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS RtlMultiByteToUnicodeN(PWCH UnicodeString, ULONG MaxBytesInUnicodeString, PULONG BytesInUnicodeString, const CHAR *MultiByteString, ULONG BytesInMultiByteString);
 NTSTATUS RtlMultiByteToUnicodeSize(PULONG BytesInUnicodeString, const CHAR *MultiByteString, ULONG BytesInMultiByteString);
 PUNICODE_PREFIX_TABLE_ENTRY RtlNextUnicodePrefix(PUNICODE_PREFIX_TABLE PrefixTable, BOOLEAN Restart);
@@ -34375,6 +34377,7 @@ NTSTATUS RtlVolumeDeviceToDosName(PVOID VolumeDeviceObject, PUNICODE_STRING DosN
 ULONG RtlWalkFrameChain(PVOID *Callers, ULONG Count, ULONG Flags);
 PRTL_DYNAMIC_HASH_TABLE_ENTRY RtlWeaklyEnumerateEntryHashTable(PRTL_DYNAMIC_HASH_TABLE HashTable, PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 NTSTATUS RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR ValueName, ULONG ValueType, PVOID ValueData, ULONG ValueLength);
+VOID RtlZeroMemory(VOID *Destination, SIZE_T Length);
 VOID RtlpCheckListEntry(PLIST_ENTRY Entry);
 ULONG RtlxAnsiStringToUnicodeSize(PCANSI_STRING AnsiString);
 ULONG RtlxOemStringToUnicodeSize(PCOEM_STRING OemString);

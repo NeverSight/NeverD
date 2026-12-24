@@ -24,6 +24,7 @@
 #include "neverd/loader/SymbolDecoration.h"
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
 #include <functional>
@@ -77,6 +78,13 @@ inline std::string importCalleeCName(const BinaryImage &Img, va_t Addr) {
       Name = Imp->Name;
   return Name.empty() ? Name : cNameOfSymbol(Name, Img.Format, Img.Arch).str();
 }
+
+/// Number of leading pointer arguments borrowed for the byte count in
+/// the final argument, or zero for an unknown contract. Requires a proved
+/// import binding. A caller using the returned address or overriding the
+/// prototype cannot use this to establish nonescape.
+unsigned importBytePointerCount(const BinaryImage &Image, va_t Address,
+                                size_t Arity);
 
 /// Whether the import a call to \p Addr reaches, through its stub or its
 /// slot, is a compiler runtime routine that returns a double word on a target
@@ -369,11 +377,17 @@ struct ImportedCallSlotFacts {
 /// Extend ordinary import-slot lookup through preserved registers and exact
 /// private spills. Complete independently authenticated declarations own call
 /// effects; shared SourceFrameAnalysis owns reaching bytes and escape checks.
-/// These facts do not replace a cached runtime pointer with a fresh IAT load.
-ImportedCallSlotFacts
-importedCallSlotFacts(const LowFunc &Function, const BinaryImage &Image,
-                      const std::map<va_t, FloatingCallArguments> &Signatures,
-                      const std::map<va_t, va_t> *ArgumentSources = nullptr);
+/// A fixed integer/stack ABI can establish register preservation, but does
+/// not by itself prove that memory survived the call. TransferArgumentBytes
+/// gives the size of the argument words of a known byte transfer: either
+/// the exact callee pop or a register-only contract without a home area.
+/// Neither supplies the length being copied. Keep the original runtime load.
+ImportedCallSlotFacts importedCallSlotFacts(
+    const LowFunc &Function, const BinaryImage &Image,
+    const std::map<va_t, FloatingCallArguments> &Signatures,
+    const std::map<va_t, va_t> *ArgumentSources = nullptr,
+    llvm::function_ref<bool(va_t)> HasIntegerABI = {},
+    llvm::function_ref<unsigned(va_t)> TransferArgumentBytes = {});
 
 /// The routine whose arguments the indirect call \p Op passes, as
 /// \p ArgumentSources keys it by the address of the function-pointer variable

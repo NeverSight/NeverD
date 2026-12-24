@@ -17,11 +17,14 @@
 
 #include "neverd/Limits.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/CFGBuilder.h"
 #include "neverd/ir/low/SEHFrameProof.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/LowToMed.h"
+#include "neverd/ir/med/MedNoReturn.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/pipeline/Pipeline.h"
 
@@ -57,6 +60,9 @@ enum class Shape {
   /// `lea rbp, [rsp + 0x20]` after the allocation: the establisher is that
   /// register less its offset, the allocations' stack pointer.
   FrameRegister,
+  /// The same with `sub rsp, rcx` behind the prologue, an allocation of a
+  /// computed size as `_alloca` makes: the register stays where it was.
+  AllocatesBehindTheFrameRegister,
   /// A termination handler that calls a function with a stack argument.
   HandlerPassesAStackArgument,
   /// `test edx,edx; je <ret>` before the prologue: the entry block ends
@@ -106,6 +112,8 @@ BinaryImage makeTerminationImage(Shape Kind) {
   ExceptionAddressRange Guarded{Entry + 0x0d, Entry + 0x13};
   const bool ShrinkWrapped =
       Kind == Shape::ShrinkWrapped || Kind == Shape::ShrinkWrappedIntoScope;
+  const bool UsesFrameRegister = Kind == Shape::FrameRegister ||
+                                 Kind == Shape::AllocatesBehindTheFrameRegister;
   switch (Kind) {
   case Shape::Plain:
   case Shape::HandlerPassesAStackArgument:
@@ -180,6 +188,18 @@ BinaryImage makeTerminationImage(Shape Kind) {
     End = Entry + 0x25;
     Guarded = {Entry + 0x0f, Entry + 0x15};
     break;
+  case Shape::AllocatesBehindTheFrameRegister:
+    // push rbp in place of push rbx; lea rbp,[rsp+0x20]; sub rsp,rcx;
+    // call foo; nop; mov rax,[rbp+0x18]; mov dword [rax],100; lea rsp,[rbp];
+    // pop rbp; ret
+    place(D, 0x05, {0x55});
+    place(D, 0x0a,
+          {0x48, 0x8d, 0x6c, 0x24, 0x20, 0x48, 0x29, 0xcc, 0xe8, 0x29,
+           0,    0,    0,    0x90, 0x48, 0x8b, 0x45, 0x18, 0xc7, 0x00,
+           0x64, 0,    0,    0,    0x48, 0x8d, 0x65, 0x00, 0x5d, 0xc3});
+    End = Entry + 0x28;
+    Guarded = {Entry + 0x12, Entry + 0x18};
+    break;
   }
   // foo: ret
   place(D, 0x40, {0xc3});
@@ -231,7 +251,7 @@ BinaryImage makeTerminationImage(Shape Kind) {
   Parent.UnwindFlags = 3;
   Parent.PrologueSize = ShrinkWrapped ? 0x0e : 0x0a;
   Parent.Personality = ExceptionPersonality::CSpecificHandler;
-  if (Kind == Shape::FrameRegister) {
+  if (UsesFrameRegister) {
     Parent.PrologueSize = 0x0f;
     Parent.FrameRegister = 5;
     Parent.FrameOffset = 0x20;
@@ -242,7 +262,7 @@ BinaryImage makeTerminationImage(Shape Kind) {
       UnwindOperationKind::AllocateSmall, ShrinkWrapped ? 0x0e : 0x0a, 0x20));
   Parent.UnwindOperations.push_back(
       unwindOp(UnwindOperationKind::PushNonVolatile, ShrinkWrapped ? 0x0a : 6,
-               0, Kind == Shape::FrameRegister ? 5 : 3));
+               0, UsesFrameRegister ? 5 : 3));
   Parent.SEH.emplace();
   if (Kind == Shape::NestedExcept) {
     SEHScopeRecord Except;
@@ -393,6 +413,17 @@ TEST(SEHTerminationFrame, AFrameRegisterLocatesTheEstablisherBelowItsOffset) {
   EXPECT_EQ(terminationFrameError(Low, Funclet), "proved 40");
 }
 
+TEST(SEHTerminationFrame,
+     AnAllocationBehindTheFrameRegisterKeepsTheEstablisher) {
+  // `lea rbp, [rsp + 0x20]; sub rsp, rcx`: past the prologue the runtime takes
+  // the establisher from rbp, which the allocation leaves where it was.
+  const LowFunc Low = decodeParent(
+      makeTerminationImage(Shape::AllocatesBehindTheFrameRegister));
+  EXPECT_EQ(terminationFrameError(Low, Funclet), "proved 40");
+  EXPECT_EQ(collectLowSEHTerminationFrames(Low, Arch::X64),
+            (std::map<va_t, uint64_t>{{Funclet, 0x28}}));
+}
+
 TEST(SEHTerminationFrame, RejectsAHandlerThatTerminatesNoScope) {
   const BinaryImage Img = makeTerminationImage(Shape::Plain);
   const LowFunc Low = decodeParent(Img);
@@ -433,6 +464,45 @@ std::string decompileHighC(const BinaryImage &Img) {
   EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COpts));
   OS.flush();
   return Source;
+}
+
+/// The LLVM C of \p Img, which leaves out a body its emitter refuses, as a
+/// whole unit does.
+std::string decompileLLVMC(const BinaryImage &Img) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = Opts.SourceProjection = Opts.OmitRefusedLLVMBodies = true;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  if (!Result.LlvmModule)
+    return {};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions COpts;
+  COpts.TheArch = Arch::X64;
+  COpts.Format = BinaryFormat::COFF;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  COpts.RefusedDefinitions = &Refused;
+  EXPECT_TRUE(
+      LLVMCEmitter().emit(*Result.LlvmModule, OS, COpts, nullptr, &Img));
+  OS.flush();
+  return Source;
+}
+
+/// The definition of the function at \p Address in \p Source.
+std::string definitionOf(const std::string &Source, va_t Address) {
+  const std::string Marker =
+      "sub_" + llvm::utohexstr(Address, /*LowerCase=*/false) + "(";
+  for (size_t At = Source.find(Marker); At != std::string::npos;
+       At = Source.find(Marker, At + 1)) {
+    const size_t Line = Source.find('\n', At);
+    if (Line == std::string::npos || Source.compare(Line - 3, 3, ") {") != 0)
+      continue;
+    const size_t End = Source.find("\n}", Line);
+    return Source.substr(At, End == std::string::npos ? End : End + 2 - At);
+  }
+  return {};
 }
 
 // The parent function's text alone (the funclet still prints standalone in a
@@ -689,7 +759,55 @@ enum class LocalUnwindShape {
 
 constexpr va_t LocalUnwindStub = Entry + 0x180;
 
-BinaryImage makeLocalUnwindImage(LocalUnwindShape Kind) {
+/// Where the parent's local unwind comes from.
+enum class LocalUnwindRoutine {
+  /// An import of the runtime.
+  Import,
+  /// The image's own, as a program with the static runtime holds it: it calls
+  /// the unwinder through the import slot.
+  OwnThroughASlot,
+  /// The image's own, as ntdll and the kernel hold it, beside the unwinder
+  /// they export.
+  OwnBesideTheUnwinder,
+};
+
+constexpr va_t UnwinderSlot = Entry + 0x1000;
+constexpr va_t OwnUnwinder = Entry + 0x1c0;
+
+/// Puts a local unwind of the image's own at LocalUnwindStub, whose first 42
+/// bytes nothing else holds.
+void placeOwnLocalUnwind(BinaryImage &Img, LocalUnwindRoutine Routine) {
+  auto &D = Img.Segments.front().Data;
+  // mov [rsp+0x10],rdx; mov [rsp+8],rcx; sub rsp,0x28; xor r9d,r9d;
+  // xor r8d,r8d; mov rdx,[rsp+0x38]; mov rcx,[rsp+0x30]
+  place(D, 0x180, {0x48, 0x89, 0x54, 0x24, 0x10, 0x48, 0x89, 0x4c, 0x24, 0x08,
+                   0x48, 0x83, 0xec, 0x28, 0x45, 0x33, 0xc9, 0x45, 0x33, 0xc0,
+                   0x48, 0x8b, 0x54, 0x24, 0x38, 0x48, 0x8b, 0x4c, 0x24, 0x30});
+  if (Routine == LocalUnwindRoutine::OwnThroughASlot) {
+    // call [rip+slot]; nop; add rsp,0x28; ret
+    place(D, 0x19e,
+          {0xff, 0x15, 0x5c, 0x0e, 0, 0, 0x90, 0x48, 0x83, 0xc4, 0x28, 0xc3});
+    Import Unwinder;
+    Unwinder.Name = "RtlUnwind";
+    Unwinder.Module = "KERNEL32.dll";
+    Unwinder.IATAddr = UnwinderSlot;
+    Img.Imports.push_back(Unwinder);
+  } else {
+    // call unwinder; add rsp,0x28; ret
+    place(D, 0x19e, {0xe8, 0x1d, 0, 0, 0, 0x48, 0x83, 0xc4, 0x28, 0xc3});
+    Export Unwinder;
+    Unwinder.Name = "RtlUnwind";
+    Unwinder.Addr = OwnUnwinder;
+    Img.Exports.push_back(Unwinder);
+    D[OwnUnwinder - Entry] = 0xc3;
+    Img.Symbols.push_back(Symbol::makeFunc(OwnUnwinder, 1));
+  }
+  Img.Symbols.push_back(Symbol::makeFunc(LocalUnwindStub, 0x2a));
+}
+
+BinaryImage
+makeLocalUnwindImage(LocalUnwindShape Kind,
+                     LocalUnwindRoutine Routine = LocalUnwindRoutine::Import) {
   BinaryImage Img;
   Img.Arch = Arch::X64;
   Img.Bits = Bitness::Bits64;
@@ -699,7 +817,7 @@ BinaryImage makeLocalUnwindImage(LocalUnwindShape Kind) {
   Segment Text;
   Text.Name = ".text";
   Text.VA = Entry;
-  Text.Size = 0x181;
+  Text.Size = Routine == LocalUnwindRoutine::Import ? 0x181 : 0x1c1;
   Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
   Text.Data.assign(Text.Size, 0xcc);
   auto &D = Text.Data;
@@ -784,21 +902,25 @@ BinaryImage makeLocalUnwindImage(LocalUnwindShape Kind) {
   }
   // The local unwind import's stub.
   D[0x180] = 0xc3;
-  Img.Segments.push_back(std::move(Text));
   Section Code;
   Code.Name = ".text";
   Code.VA = Entry;
-  Code.Size = 0x181;
+  Code.Size = Text.Size;
   Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Segments.push_back(std::move(Text));
   Img.Sections.push_back(std::move(Code));
   Img.Symbols.push_back(Symbol::makeFunc(Entry, End - Entry));
   Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x40, 1));
   Img.Symbols.push_back(Symbol::makeFunc(Funclet, 0x20));
-  Import LocalUnwind;
-  LocalUnwind.Name = "_local_unwind";
-  LocalUnwind.Module = "VCRUNTIME140.dll";
-  Img.Imports.push_back(LocalUnwind);
-  EXPECT_TRUE(Img.recordImportStub(LocalUnwindStub, 0));
+  if (Routine == LocalUnwindRoutine::Import) {
+    Import LocalUnwind;
+    LocalUnwind.Name = "_local_unwind";
+    LocalUnwind.Module = "VCRUNTIME140.dll";
+    Img.Imports.push_back(LocalUnwind);
+    EXPECT_TRUE(Img.recordImportStub(LocalUnwindStub, 0));
+  } else {
+    placeOwnLocalUnwind(Img, Routine);
+  }
 
   ExceptionFunction Parent;
   Parent.CodeRange = {Entry, End};
@@ -1095,6 +1217,103 @@ size_t occurrences(const std::string &Text, const std::string &Needle) {
   return Count;
 }
 
+/// `__try { if (c) foo(); else bar(); } __except (1) {} return local;`: the
+/// handler does nothing, so it is where both calls go on.
+BinaryImage makeEmptyHandlerImage() {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0x60;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  auto &D = Text.Data;
+  // sub rsp,0x38; mov [rsp+0x20],edx; test ecx,ecx; je other;
+  // call foo; jmp done | other: call bar | done: nop
+  // mov eax,[rsp+0x20]; add rsp,0x38; ret
+  place(D, 0x00,
+        {0x48, 0x83, 0xec, 0x38, 0x89, 0x54, 0x24, 0x20, 0x85, 0xc9, 0x74, 0x07,
+         0xe8, 0x2f, 0,    0,    0,    0xeb, 0x05, 0xe8, 0x38, 0,    0,    0,
+         0x90, 0x8b, 0x44, 0x24, 0x20, 0x48, 0x83, 0xc4, 0x38, 0xc3});
+  const va_t End = Entry + 0x22;
+  // foo: ret; bar: ret
+  place(D, 0x40, {0xc3});
+  place(D, 0x50, {0xc3});
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0x60;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, End - Entry));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x40, 1));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x50, 1));
+  ExceptionFunction Parent;
+  Parent.CodeRange = {Entry, End};
+  Parent.Encoding = ExceptionEncoding::X64UnwindV1;
+  Parent.UnwindVersion = 1;
+  Parent.UnwindFlags = 1;
+  Parent.PrologueSize = 4;
+  Parent.Personality = ExceptionPersonality::CSpecificHandler;
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 4, 0x38));
+  Parent.SEH.emplace();
+  SEHScopeRecord Except;
+  Except.GuardedRange = {Entry + 0x0c, Entry + 0x18};
+  Except.Kind = SEHScopeKind::CatchAll;
+  Except.HandlerVA = Entry + 0x18;
+  Except.ContinuationVA = Entry + 0x18;
+  Parent.SEH->Scopes.push_back(Except);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Parent));
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+TEST(SEHTerminationFrame, AHandlerCodeAlsoReachesComputesTheStackPointer) {
+  // The dispatcher enters the block without running either predecessor's
+  // copies, so what the block reads of the frame starts at the entry SP.
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(makeEmptyHandlerImage(), Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Func = llvm::find_if(
+      Result.MedFuncs, [](const MedFunc &F) { return F.Entry == Entry; });
+  ASSERT_NE(Func, Result.MedFuncs.end());
+  const auto Handler = llvm::find_if(Func->Blocks, [](const MedBlock &B) {
+    return B.StartAddr == Entry + 0x18;
+  });
+  ASSERT_NE(Handler, Func->Blocks.end());
+  ASSERT_EQ(Handler->Preds.size(), 2u);
+  const uint64_t StackPointer = getTargetRegInfo(Arch::X64).StackPointer;
+  const auto IsStackPointer = [&](const MedVar &V) {
+    return V.Kind == MedVar::Reg && V.RegOff == StackPointer;
+  };
+  const auto Frame = llvm::find_if(Handler->Ops, [&](const MedOp &Op) {
+    return !Op.Dead && Op.Opcode == NdOp::INT_SUB && IsStackPointer(Op.Output);
+  });
+  ASSERT_NE(Frame, Handler->Ops.end());
+  ASSERT_EQ(Frame->NumInputs, 2u);
+  EXPECT_TRUE(IsStackPointer(Frame->Inputs[0]));
+  EXPECT_EQ(Frame->Inputs[0].SSAVer, 0);
+  ASSERT_TRUE(Frame->Inputs[1].isConst());
+  EXPECT_EQ(Frame->Inputs[1].ConstVal, 0x38u);
+  // Nothing in the block names a stack pointer another block computed.
+  for (const MedOp &Op : Handler->Ops)
+    for (unsigned I = 0; !Op.Dead && I < Op.NumInputs; ++I) {
+      const MedVar &In = Op.Inputs[I];
+      if (!IsStackPointer(In) || &Op == &*Frame)
+        continue;
+      EXPECT_EQ(In.SSAVer, Frame->Output.SSAVer);
+    }
+}
+
 TEST(SEHLocalUnwind, AReturnOutOfTheTryRunsTheFilledFinallyOnce) {
   // The local unwind becomes the jump it is. The clause runs the handler's
   // unwind work, as C runs a `__finally` for a return out of its `__try`; the
@@ -1251,6 +1470,227 @@ TEST(SEHLocalUnwind, AFrameItsCalleeNeverObservesPassesNothing) {
   EXPECT_EQ(P.find("_local_unwind"), std::string::npos) << P;
 }
 
+/// Where the parent and the handlers of makeFrameArrayImage find its array,
+/// and the slot that saves its frame.
+constexpr uint8_t FrameArrayAt = 0x20, SavedFrameAt = 0x30;
+
+/// The Guarded shape with MSVC's saved-frame slot and an array in the frame.
+/// The parent stores one byte at [rsp+Flag+\p From] before its `__try`, which
+/// the termination handler \p Handler guards.
+BinaryImage makeFrameArrayImage(llvm::ArrayRef<uint8_t> Handler,
+                                uint8_t From = FrameArrayAt) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0x181;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  auto &D = Text.Data;
+  // mov [rsp+0x10],rdx; push rbx; sub rsp,0x40; mov rbx,rdx;
+  // mov [rsp+0x30],rsp; mov eax,ecx; mov byte [rsp+rax+From],1;
+  // test ecx,ecx; jz work; mov rcx,[rsp+0x30]; lea rdx,[done];
+  // call _local_unwind; nop | work: call foo; nop | mov dword [rbx],100 |
+  // done: add rsp,0x40; pop rbx; ret
+  place(D, 0x00,
+        {0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48,
+         0x89, 0xd3, 0x48, 0x89, 0x64, 0x24, 0x30, 0x89, 0xc8, 0xc6, 0x44,
+         0x04, From, 0x01, 0x85, 0xc9, 0x74, 0x12, 0x48, 0x8b, 0x4c, 0x24,
+         0x30, 0x48, 0x8d, 0x15, 0x12, 0,    0,    0,    0xe8, 0x52, 0x01,
+         0,    0,    0x90, 0xe8, 0x2c, 0,    0,    0,    0x90, 0xc7, 0x03,
+         0x64, 0,    0,    0,    0x48, 0x83, 0xc4, 0x40, 0x5b, 0xc3});
+  // foo: ret
+  D[0x60] = 0xc3;
+  // set: mov byte [r8],1; ret
+  place(D, 0x70, {0x41, 0xc6, 0x00, 0x01, 0xc3});
+  std::copy(Handler.begin(), Handler.end(), D.begin() + (Funclet - Entry));
+  // The local unwind import's stub.
+  D[0x180] = 0xc3;
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0x181;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, 0x41));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x60, 1));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x70, 5));
+  Img.Symbols.push_back(Symbol::makeFunc(Funclet, Handler.size()));
+  Import LocalUnwind;
+  LocalUnwind.Name = "_local_unwind";
+  LocalUnwind.Module = "VCRUNTIME140.dll";
+  Img.Imports.push_back(LocalUnwind);
+  EXPECT_TRUE(Img.recordImportStub(LocalUnwindStub, 0));
+
+  ExceptionFunction Parent;
+  Parent.CodeRange = {Entry, Entry + 0x41};
+  Parent.Encoding = ExceptionEncoding::X64UnwindV1;
+  Parent.UnwindVersion = 1;
+  Parent.UnwindFlags = 3;
+  Parent.PrologueSize = 0x0a;
+  Parent.Personality = ExceptionPersonality::CSpecificHandler;
+  Parent.PersonalityVA = Entry + 0x170;
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 0x0a, 0x40));
+  Parent.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 6, 0, 3));
+  Parent.SEH.emplace();
+  SEHScopeRecord Finally;
+  Finally.GuardedRange = {Entry + 0x19, Entry + 0x35};
+  Finally.Kind = SEHScopeKind::Finally;
+  Finally.FilterOrFinallyVA = Funclet;
+  Finally.HandlerVA = Funclet;
+  Parent.SEH->Scopes.push_back(Finally);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Parent));
+
+  ExceptionFunction Callback;
+  Callback.CodeRange = {Funclet, Funclet + Handler.size()};
+  Callback.Encoding = ExceptionEncoding::X64UnwindV1;
+  Callback.UnwindVersion = 1;
+  Callback.PrologueSize = 5;
+  Callback.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 5, 0x20));
+  Callback.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 1, 0, 5));
+  Img.ExceptionMetadata.Functions.push_back(std::move(Callback));
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+/// `for (I = 0; I < 8; ++I) Array[I] ^= 9; *Counter = Array[1];`, whose store
+/// indexes from [rbp+\p From].
+std::vector<uint8_t> arrayHandler(uint8_t From = FrameArrayAt) {
+  // push rbp; sub rsp,0x20; mov rbp,rdx; xor edx,edx; lea r8,[rbp+0x20] |
+  // next: mov al,[r8]; xor al,9; mov [rbp+rdx+From],al; inc edx; inc r8;
+  // cmp edx,8; jb next | movzx ecx,byte [rbp+0x21]; mov rax,[rbp+0x58];
+  // mov [rax],ecx; add rsp,0x20; pop rbp; ret
+  return {0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x31, 0xd2,
+          0x4c, 0x8d, 0x45, 0x20, 0x41, 0x8a, 0x00, 0x34, 0x09, 0x88,
+          0x44, 0x15, From, 0xff, 0xc2, 0x49, 0xff, 0xc0, 0x83, 0xfa,
+          0x08, 0x72, 0xed, 0x0f, 0xb6, 0x4d, 0x21, 0x48, 0x8b, 0x45,
+          0x58, 0x89, 0x08, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+}
+
+/// A handler that calls set, which writes there, with
+/// `&Frame[From + AbnormalTermination()]` in R8.
+std::vector<uint8_t> elementHandler(uint8_t From) {
+  // push rbp; sub rsp,0x20; mov rbp,rdx; movzx eax,cl;
+  // lea r8,[rbp+rax+From]; call set; add rsp,0x20; pop rbp; ret
+  return {0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x0f,
+          0xb6, 0xc1, 0x4c, 0x8d, 0x44, 0x05, From, 0xe8, 0xdb,
+          0xff, 0xff, 0xff, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+}
+
+/// Whether both C views of \p Img print its local unwind as the jump it is.
+testing::AssertionResult unwindsAsAJump(const BinaryImage &Img) {
+  for (const bool LLVMC : {false, true}) {
+    const std::string P =
+        definitionOf(LLVMC ? decompileLLVMC(Img) : decompileHighC(Img), Entry);
+    if (P.find("__try {") == std::string::npos ||
+        P.find("_local_unwind(") != std::string::npos)
+      return testing::AssertionFailure()
+             << (LLVMC ? "LLVM C" : "HighC") << ":\n"
+             << P;
+  }
+  return testing::AssertionSuccess();
+}
+
+/// Whether neither view does: HighC prints the runtime's call, and LLVM C the
+/// call or no definition.
+testing::AssertionResult unwindsAsACall(const BinaryImage &Img) {
+  const std::string High = definitionOf(decompileHighC(Img), Entry);
+  if (High.find("_local_unwind(") == std::string::npos)
+    return testing::AssertionFailure() << "HighC:\n" << High;
+  const std::string P = definitionOf(decompileLLVMC(Img), Entry);
+  if (!P.empty() && P.find("_local_unwind(") == std::string::npos)
+    return testing::AssertionFailure() << "LLVM C:\n" << P;
+  return testing::AssertionSuccess();
+}
+
+TEST(SEHLocalUnwind, AnIndexIntoAFrameObjectStaysInThatObject) {
+  // The kernel's deferred routines unscramble a key in an array of the frame
+  // they unwind.  What indexes one object of the frame reaches no other, and
+  // so not the slot that saves the frame.
+  EXPECT_TRUE(unwindsAsAJump(makeFrameArrayImage(arrayHandler())));
+  EXPECT_TRUE(
+      unwindsAsAJump(makeFrameArrayImage(elementHandler(FrameArrayAt))));
+}
+
+TEST(SEHLocalUnwind, AnIndexFromTheFrameItselfMayReachItsSlot) {
+  // Nothing tells which object a number on top of the frame's own address
+  // reaches, and one on top of the slot's reaches the slot.
+  for (const uint8_t From : {uint8_t(0), SavedFrameAt}) {
+    SCOPED_TRACE(unsigned(From));
+    EXPECT_TRUE(unwindsAsACall(makeFrameArrayImage(arrayHandler(), From)));
+    EXPECT_TRUE(unwindsAsACall(makeFrameArrayImage(arrayHandler(From))));
+    EXPECT_TRUE(unwindsAsACall(makeFrameArrayImage(elementHandler(From))));
+  }
+  // A number taken from an object's address leaves the object.
+  // push rbp; sub rsp,0x20; mov rbp,rdx; movzx edx,cl; lea r8,[rbp+0x20];
+  // sub r8,rdx; mov byte [r8],9; add rsp,0x20; pop rbp; ret
+  const std::vector<uint8_t> Below = {0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89,
+                                      0xd5, 0x0f, 0xb6, 0xd1, 0x4c, 0x8d, 0x45,
+                                      0x20, 0x49, 0x29, 0xd0, 0x41, 0xc6, 0x00,
+                                      0x09, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+  EXPECT_TRUE(unwindsAsACall(makeFrameArrayImage(Below)));
+}
+
+TEST(SEHLocalUnwind, AFrameLeftInARegisterIsNoArgumentOfALaterCall) {
+  // `if (AbnormalTermination()) foo(); foo(); *Counter = 7;`: the second call
+  // finds the frame the runtime passed in RDX on one path, and what the first
+  // left there on the other.  The handler gave neither to it.
+  // push rbp; sub rsp,0x20; mov rbp,rdx; test cl,cl; jz next; call foo |
+  // next: call foo; mov rax,[rbp+0x58]; mov dword [rax],7; add rsp,0x20;
+  // pop rbp; ret
+  const std::vector<uint8_t> Leaves = {
+      0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x84, 0xc9,
+      0x74, 0x05, 0xe8, 0xcf, 0xff, 0xff, 0xff, 0xe8, 0xca, 0xff,
+      0xff, 0xff, 0x48, 0x8b, 0x45, 0x58, 0xc7, 0x00, 0x07, 0,
+      0,    0,    0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+  EXPECT_TRUE(unwindsAsAJump(makeFrameArrayImage(Leaves)));
+  // The same with `mov rdx,rbp` before the first call, which passes the frame.
+  const std::vector<uint8_t> Passes = {
+      0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x84, 0xc9, 0x74,
+      0x08, 0x48, 0x89, 0xea, 0xe8, 0xcc, 0xff, 0xff, 0xff, 0xe8, 0xc7,
+      0xff, 0xff, 0xff, 0x48, 0x8b, 0x45, 0x58, 0xc7, 0x00, 0x07, 0,
+      0,    0,    0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+  EXPECT_TRUE(unwindsAsACall(makeFrameArrayImage(Passes)));
+}
+
+/// The parent of makeFrameArrayImage that returns 5 past its `__try` and 7
+/// where it leaves that itself. Its handler unwinds to the first `return`, on
+/// every way out of it with \p Always and else only where `*Counter` is not
+/// zero.
+BinaryImage makeResumedImage(bool Always) {
+  // push rbp; sub rsp,0x20; mov rbp,rdx; mov rax,[rbp+0x58];
+  // cmp dword [rax],0; jz out (or nop); mov rcx,[rbp+0x30]; lea rdx,[done];
+  // call _local_unwind; nop | out: add rsp,0x20; pop rbp; ret
+  std::vector<uint8_t> Handler = {
+      0x55, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd5, 0x48, 0x8b,
+      0x45, 0x58, 0x83, 0x38, 0x00, 0x74, 0x11, 0x48, 0x8b, 0x4d,
+      0x30, 0x48, 0x8d, 0x15, 0x9f, 0xff, 0xff, 0xff, 0xe8, 0xdf,
+      0,    0,    0,    0x90, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3};
+  if (Always)
+    Handler[0x0f] = Handler[0x10] = 0x90;
+  BinaryImage Img = makeFrameArrayImage(Handler);
+  auto &D = Img.Segments.front().Data;
+  // The parent's own unwind goes to `left`.
+  D[0x25] = 0x18;
+  // mov eax,5; nop | left: mov eax,7; add rsp,0x40; pop rbx; ret
+  place(D, 0x35, {0xb8, 5, 0, 0, 0, 0x90});
+  place(D, 0x41, {0xb8, 7, 0, 0, 0, 0x48, 0x83, 0xc4, 0x40, 0x5b, 0xc3});
+  Img.Symbols.front().Size = 0x4c;
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = Entry + 0x4c;
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
 TEST(SEHLocalUnwind, AFinallyThatUnwindsToTheTargetLandsThereAsAJump) {
   // Only the parent's own exit names its epilogue in the Guarded shape, so the
   // exit owns it and no proof over the decoded CFG takes it as an independent
@@ -1280,6 +1720,165 @@ TEST(SEHLocalUnwind, AFinallyThatUnwindsToTheTargetLandsThereAsAJump) {
   const bool Leaves = P.find("goto ", Finally) != std::string::npos ||
                       P.find("return", Finally) != std::string::npos;
   EXPECT_TRUE(Leaves) << P;
+}
+
+TEST(SEHLocalUnwind, TheImagesOwnRoutineUnwindsAsTheImportedOneDoes) {
+  // ntdll, the kernel, the C runtimes and a program linked with the static
+  // runtime each hold the routine, here without a name for it. Its call is the
+  // same jump out of the try, in the parent and in a handler.
+  for (const LocalUnwindShape Kind :
+       {LocalUnwindShape::Guarded, LocalUnwindShape::NoCopy,
+        LocalUnwindShape::ReadsAScratchRegister,
+        LocalUnwindShape::ReturningFinally}) {
+    const std::string Imported =
+        parentText(decompileHighC(makeLocalUnwindImage(Kind)));
+    ASSERT_FALSE(Imported.empty());
+    for (const LocalUnwindRoutine Routine :
+         {LocalUnwindRoutine::OwnThroughASlot,
+          LocalUnwindRoutine::OwnBesideTheUnwinder}) {
+      const BinaryImage Img = makeLocalUnwindImage(Kind, Routine);
+      EXPECT_TRUE(isLowSEHLocalUnwindCallee(Img, LocalUnwindStub));
+      const std::string Own = parentText(decompileHighC(Img));
+      EXPECT_EQ(Own.find("sub_140001180("), std::string::npos) << Own;
+      EXPECT_EQ(Own, Imported);
+    }
+  }
+}
+
+TEST(SEHLocalUnwind, AHandlerThatUnwindsGoesOnInItsParent) {
+  // The routine never comes back to its call. It goes on in the frame the
+  // call names, though, which is that of the handler's caller: the parent's
+  // block does not end at its call of the handler.
+  const BinaryImage Img =
+      makeLocalUnwindImage(LocalUnwindShape::ReturningFinally);
+  for (const va_t Routine : {LocalUnwindStub, Entry + 0x40}) {
+    SCOPED_TRACE(Routine);
+    const auto Calls = [](va_t At, va_t Target) {
+      MedOp Call;
+      Call.Opcode = NdOp::CALL;
+      Call.addInput(MedVar::makeConst(Target, 8));
+      MedBlock Block;
+      Block.Id = 0;
+      Block.StartAddr = At;
+      Block.Ops.push_back(std::move(Call));
+      MedFunc Func;
+      Func.Entry = At;
+      Func.Blocks.push_back(std::move(Block));
+      return Func;
+    };
+    std::vector<MedFunc> Functions = {Calls(Funclet, Routine),
+                                      Calls(Entry, Funclet)};
+    Functions[0].Blocks[0].Ops[0].DoesNotReturn = true;
+    MedOp Return;
+    Return.Opcode = NdOp::RETURN;
+    Functions[1].Blocks[0].Ops.push_back(Return);
+    propagateInternalNoReturn(Functions, Arch::X64, {}, {}, &Img);
+    const bool Ends = Routine != LocalUnwindStub;
+    EXPECT_EQ(Functions[0].DoesNotReturn, Ends);
+    EXPECT_EQ(Functions[1].Blocks[0].Ops[0].DoesNotReturn, Ends);
+  }
+}
+
+// The runtime goes on where a local unwind ends with a null result, whichever
+// way printed C says that a handler resumes its parent: what the result
+// register held is gone.
+TEST(SEHLocalUnwind, AParentItsHandlerResumesFindsANullResult) {
+  for (const bool Always : {false, true}) {
+    SCOPED_TRACE(Always);
+    const std::string P =
+        definitionOf(decompileLLVMC(makeResumedImage(Always)), Entry);
+    EXPECT_EQ(P.find("neverd.seh: not lowered"), std::string::npos) << P;
+    EXPECT_EQ(P.find("__builtin_trap()"), std::string::npos) << P;
+    std::smatch Returned;
+    ASSERT_TRUE(
+        std::regex_search(P, Returned, std::regex("return (\\w+);\n\\}")))
+        << P;
+    const std::string Result = Returned[1];
+    // Each `__finally` that resumes the parent, and the parent's own unwind,
+    // whose handler resumes it elsewhere than that unwind goes.
+    const std::string Null = Result + " = 0;\n";
+    size_t Resumes = 0;
+    for (size_t At = P.find("__neverd_seh_restore(__neverd_seh_state");
+         At != std::string::npos;
+         At = P.find("__neverd_seh_restore(__neverd_seh_state", At + 1)) {
+      ++Resumes;
+      const size_t Clause = P.rfind("} __finally {", At);
+      const size_t Set = P.rfind(Null, At);
+      ASSERT_NE(Set, std::string::npos) << P;
+      EXPECT_LT(Clause, Set) << P;
+    }
+    EXPECT_GE(Resumes, 1u) << P;
+    EXPECT_EQ(occurrences(P, Null), Resumes + 1) << P;
+    EXPECT_EQ(P.find("resumes here */") != std::string::npos, Always) << P;
+    EXPECT_NE(P.find(Result + " = 5;"), std::string::npos) << P;
+    EXPECT_NE(P.find(Result + " = 7;"), std::string::npos) << P;
+  }
+}
+
+// `__try { foo(); return 0; } __finally { return 0; }`, as the kernel's
+// KiVerifyXcpt15 has it: one range that ends where the parent leaves it. The
+// `__finally` jumps out all the same, for which a C compiler for Windows has
+// no `goto`.
+TEST(SEHLocalUnwind, AFinallyWhoseHandlerAlwaysResumesLeavesByATransfer) {
+  BinaryImage Img = makeResumedImage(/*Always=*/true);
+  // call foo; mov rcx,[rsp+0x30]; lea rdx,[done]; call _local_unwind; nops
+  place(Img.Segments.front().Data, 0x19,
+        {0xe8, 0x42, 0,    0,    0,    0x48, 0x8b, 0x4c, 0x24, 0x30,
+         0x48, 0x8d, 0x15, 0x11, 0,    0,    0,    0xe8, 0x51, 0x01,
+         0,    0,    0x90, 0x90, 0x90, 0x90, 0x90, 0x90});
+  const std::string P = definitionOf(decompileLLVMC(Img), Entry);
+  EXPECT_EQ(occurrences(P, "} __finally {"), 1u) << P;
+  EXPECT_EQ(P.find("neverd.seh: not lowered"), std::string::npos) << P;
+  const size_t Finally = P.find("} __finally {");
+  const size_t Restore = P.find("__neverd_seh_restore(", Finally);
+  const size_t Jump = P.find("resumes here */", Finally);
+  ASSERT_NE(Restore, std::string::npos) << P;
+  ASSERT_NE(Jump, std::string::npos) << P;
+  EXPECT_LT(Restore, P.rfind("#else", Jump)) << P;
+}
+
+TEST(SEHLocalUnwind, OnlyTheRoutinesCodeMakesItTheImagesOwn) {
+  using R = LocalUnwindRoutine;
+  const auto Enters = [](R Routine, const auto &Change) {
+    BinaryImage Img = makeLocalUnwindImage(LocalUnwindShape::Guarded, Routine);
+    Change(Img, Img.Segments.front().Data);
+    return isLowSEHLocalUnwindCallee(Img, LocalUnwindStub);
+  };
+  for (const R Routine : {R::OwnThroughASlot, R::OwnBesideTheUnwinder}) {
+    EXPECT_TRUE(Enters(Routine, [](auto &, auto &) {}));
+    // A return value or an exception record, or the arguments swapped.
+    EXPECT_FALSE(Enters(Routine, [](auto &, auto &D) { D[0x190] = 0xc0; }));
+    EXPECT_FALSE(Enters(Routine, [](auto &, auto &D) { D[0x193] = 0xc9; }));
+    EXPECT_FALSE(Enters(Routine, [](auto &, auto &D) { D[0x198] = 0x30; }));
+    // Another callee.
+    EXPECT_FALSE(Enters(Routine, [](auto &, auto &D) { D[0x1a0] ^= 8; }));
+    // A symbol of the name says nothing about the code it names.
+    EXPECT_FALSE(Enters(Routine, [](auto &Img, auto &D) {
+      D[0x190] = 0xc0;
+      Img.Symbols.back().Name = "_local_unwind";
+      Img.Symbols.back().Origin = NameOrigin::Stated;
+    }));
+  }
+  // An unwinder of another name or from another module is not the system's.
+  EXPECT_FALSE(Enters(R::OwnThroughASlot, [](auto &Img, auto &) {
+    Img.Imports.back().Name = "RtlUnwindEx";
+  }));
+  EXPECT_FALSE(Enters(R::OwnThroughASlot, [](auto &Img, auto &) {
+    Img.Imports.back().Module = "application.dll";
+  }));
+  EXPECT_FALSE(Enters(R::OwnBesideTheUnwinder, [](auto &Img, auto &) {
+    Img.Exports.back().Name = "UnwindAll";
+  }));
+
+  // An import of the routine counts from the modules that export it alone.
+  for (const auto &[Module, Known] :
+       {std::pair{"ntoskrnl.exe", true}, std::pair{"NTDLL.DLL", true},
+        std::pair{"api-ms-win-crt-private-l1-1-0.dll", true},
+        std::pair{"application.dll", false}}) {
+    BinaryImage Img = makeLocalUnwindImage(LocalUnwindShape::Guarded);
+    Img.Imports.front().Module = Module;
+    EXPECT_EQ(isLowSEHLocalUnwindCallee(Img, LocalUnwindStub), Known) << Module;
+  }
 }
 
 constexpr va_t FilterCallback = Entry + 0x80;
@@ -1315,6 +1914,9 @@ enum class FilterShape {
   ACallsValueBesideAKeptFrame,
   /// The same, with the parent passing the kept frame on through memory.
   ACallsValueBesideAFrameThatLeaves,
+  /// Hands the address of the homed Counter in its EstablisherFrame to a
+  /// function that reads it: `__except (look(&Counter))`.
+  HandsItsFrameOn,
 };
 
 BinaryImage makeFilterImage(FilterShape Kind) {
@@ -1447,6 +2049,15 @@ BinaryImage makeFilterImage(FilterShape Kind) {
            0x8b, 0x45, 0x2c, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3});
     Length = 0x1f;
     break;
+  case FilterShape::HandsItsFrameOn:
+    // look: mov rax,[rcx]; mov eax,[rax]; ret
+    place(D, 0x50, {0x48, 0x8b, 0x01, 0x8b, 0x00, 0xc3});
+    // sub rsp,0x28; lea rcx,[rdx+0x38]; call look; add rsp,0x28; ret
+    place(D, 0x80,
+          {0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x4a, 0x38, 0xe8, 0xc3, 0xff,
+           0xff, 0xff, 0x48, 0x83, 0xc4, 0x28, 0xc3});
+    Length = 0x12;
+    break;
   }
   Img.Segments.push_back(std::move(Text));
   Section Code;
@@ -1458,6 +2069,8 @@ BinaryImage makeFilterImage(FilterShape Kind) {
   Img.Symbols.push_back(Symbol::makeFunc(Entry, End - Entry));
   Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x40, 1));
   Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x48, 6));
+  if (Kind == FilterShape::HandsItsFrameOn)
+    Img.Symbols.push_back(Symbol::makeFunc(Entry + 0x50, 6));
   Img.Symbols.push_back(Symbol::makeFunc(FilterCallback, Length));
 
   ExceptionFunction Parent;
@@ -1485,13 +2098,38 @@ BinaryImage makeFilterImage(FilterShape Kind) {
     Callback.CodeRange = {FilterCallback, FilterCallback + Length};
     Callback.Encoding = ExceptionEncoding::X64UnwindV1;
     Callback.UnwindVersion = 1;
-    Callback.PrologueSize = 6;
-    Callback.UnwindOperations.push_back(
-        unwindOp(UnwindOperationKind::AllocateSmall, 6, 0x20));
-    Callback.UnwindOperations.push_back(
-        unwindOp(UnwindOperationKind::PushNonVolatile, 2, 0, 5));
+    if (Kind == FilterShape::HandsItsFrameOn) {
+      Callback.PrologueSize = 4;
+      Callback.UnwindOperations.push_back(
+          unwindOp(UnwindOperationKind::AllocateSmall, 4, 0x28));
+    } else {
+      Callback.PrologueSize = 6;
+      Callback.UnwindOperations.push_back(
+          unwindOp(UnwindOperationKind::AllocateSmall, 6, 0x20));
+      Callback.UnwindOperations.push_back(
+          unwindOp(UnwindOperationKind::PushNonVolatile, 2, 0, 5));
+    }
     Img.ExceptionMetadata.Functions.push_back(std::move(Callback));
   }
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+/// \p Img with the personality routine LLVM C needs to lower its scopes.
+BinaryImage withPersonality(BinaryImage Img) {
+  Img.ExceptionMetadata.Functions.front().PersonalityVA = Entry + 0xb0;
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+/// \p Img with a frame register in its unwind data that its prologue never
+/// sets: the function has no establisher frame the proof can certify.
+BinaryImage withUnknownFrame(BinaryImage Img) {
+  ExceptionFunction &Parent = Img.ExceptionMetadata.Functions.front();
+  Parent.FrameRegister = 5;
+  Parent.UnwindOperations.insert(
+      Parent.UnwindOperations.begin(),
+      unwindOp(UnwindOperationKind::SetFramePointer, 0x0a));
   Img.ExceptionMetadata.rebuildIndex();
   return Img;
 }
@@ -1670,6 +2308,232 @@ TEST(SEHFilterValue, AKeptFrameThatLeavesKeepsTheTemporary) {
   const std::string E = exceptExpression(P);
   ASSERT_FALSE(E.empty()) << P;
   EXPECT_NE(E.find("sub_140001080("), std::string::npos) << P;
+}
+
+// --- A function the processor enters ---
+
+/// The handler of a processor exception: `push rbp; sub rsp,0x28;
+/// movaps [rsp+0x10],xmm0; movaps xmm1,[rsp+0x10]; add rsp,0x28; pop rbp;
+/// add rsp,8; iretq`, below a machine frame with or without an error code.
+BinaryImage makeExceptionEntryImage(bool ErrorCode) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0x40;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  place(Text.Data, 0x00, {0x55, 0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x44, 0x24,
+                          0x10, 0x0f, 0x28, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4,
+                          0x28, 0x5d, 0x48, 0x83, 0xc4, 0x08, 0x48, 0xcf});
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0x40;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, 0x1a));
+  ExceptionFunction Handler;
+  Handler.CodeRange = {Entry, Entry + 0x1a};
+  Handler.Encoding = ExceptionEncoding::X64UnwindV1;
+  Handler.UnwindVersion = 1;
+  Handler.PrologueSize = 5;
+  Handler.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 5, 0x28));
+  Handler.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 1, 0, 5));
+  UnwindOperation Machine = unwindOp(UnwindOperationKind::PushMachineFrame, 0);
+  Machine.OpInfo = ErrorCode;
+  Handler.UnwindOperations.push_back(Machine);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Handler));
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+TEST(ExceptionEntry, AnErrorCodeLeavesTheStackAligned) {
+  // Below the error code the stack pointer is 16-byte aligned, so the vector
+  // save 0x20 bytes under it after `push rbp; sub rsp,0x28` is aligned too:
+  // neither view may stop there.  The same code entered without the code
+  // really is misaligned, as it would be behind a call.
+  for (const bool ErrorCode : {true, false}) {
+    SCOPED_TRACE(ErrorCode ? "error code" : "no error code");
+    const BinaryImage Img = makeExceptionEntryImage(ErrorCode);
+    const std::string High = parentText(decompileHighC(Img));
+    ASSERT_FALSE(High.empty());
+    EXPECT_EQ(occurrences(High, "& 15) != 0)"), ErrorCode ? 0u : 2u) << High;
+    EXPECT_NE(High.find("neverd_interrupt_return("), std::string::npos) << High;
+    const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+    ASSERT_FALSE(LLVM.empty());
+    EXPECT_EQ(LLVM.find("neverd_interrupt_return(") != std::string::npos,
+              ErrorCode)
+        << LLVM;
+    EXPECT_EQ(LLVM.find("__builtin_trap()") != std::string::npos, !ErrorCode)
+        << LLVM;
+  }
+  // The handler returns to what the processor pushed above the error code.
+  const std::string High =
+      parentText(decompileHighC(makeExceptionEntryImage(true)));
+  EXPECT_NE(High.find("neverd_interrupt_return(var_8, (int64_t)var_10, var_18, "
+                      "var_20, "),
+            std::string::npos)
+      << High;
+}
+
+// --- The frame a callback takes ---
+
+TEST(SEHCallbackFrame, AFilterThatHandsItsFrameOnTakesIt) {
+  // The filter reads nothing through its EstablisherFrame itself: it passes
+  // the address of the homed Counter there to a function that does.  Both
+  // views call it with the frame their parent's storage stands for, 0x38
+  // bytes below that home.
+  const BinaryImage Img =
+      withPersonality(makeFilterImage(FilterShape::HandsItsFrameOn));
+  const std::string High = parentText(decompileHighC(Img));
+  EXPECT_NE(exceptExpression(High).find("sub_140001080("), std::string::npos)
+      << High;
+  EXPECT_NE(exceptExpression(High).find(", (frame_base - 40))"),
+            std::string::npos)
+      << High;
+  EXPECT_NE(High.find("stack_storage.var_10 = "), std::string::npos) << High;
+  const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+  EXPECT_NE(LLVM.find("__except (sub_140001080(GetExceptionInformation(), "
+                      "(void *)((char *)&frame0 + 16))) {"),
+            std::string::npos)
+      << LLVM;
+  EXPECT_NE(LLVM.find("*(uint64_t *)((char*)&frame0 + 72) = "),
+            std::string::npos)
+      << LLVM;
+  EXPECT_EQ(LLVM.find("seh_parent_frame"), std::string::npos) << LLVM;
+}
+
+TEST(SEHCallbackFrame, AFilterThatReadsItsFrameTakesItInLLVMC) {
+  const std::string LLVM =
+      definitionOf(decompileLLVMC(withPersonality(
+                       makeFilterImage(FilterShape::ReadsTheHomedArgument))),
+                   Entry);
+  EXPECT_NE(LLVM.find("__except (sub_140001080(GetExceptionInformation(), "
+                      "(void *)((char *)&frame0 + 16))) {"),
+            std::string::npos)
+      << LLVM;
+  EXPECT_EQ(LLVM.find("seh_parent_frame"), std::string::npos) << LLVM;
+}
+
+TEST(SEHCallbackFrame, ACallbackWhoseFrameIsNotKnownIsNotGivenAnother) {
+  // The unwind data names a frame register the prologue never sets, so no
+  // frame is certified, and the termination handler reads the Counter
+  // through the one it takes.  Neither view calls it with a frame of the
+  // compiler's making: HighC does not compile, and LLVM C prints no __try.
+  const BinaryImage Img =
+      withPersonality(withUnknownFrame(makeTerminationImage(Shape::Plain)));
+  const std::string High = parentText(decompileHighC(Img));
+  EXPECT_NE(High.find("#error \"the termination handler has no form in this "
+                      "function\"\n"),
+            std::string::npos)
+      << High;
+  const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+  ASSERT_FALSE(LLVM.empty());
+  EXPECT_NE(LLVM.find("neverd.seh: not lowered"), std::string::npos) << LLVM;
+  EXPECT_EQ(LLVM.find("__try {"), std::string::npos) << LLVM;
+  EXPECT_EQ(LLVM.find("sub_140001080("), std::string::npos) << LLVM;
+  // With its frame the same handler is called in its `__finally`.
+  const std::string Known = definitionOf(
+      decompileLLVMC(withPersonality(makeTerminationImage(Shape::Plain))),
+      Entry);
+  EXPECT_NE(Known.find("__finally {"), std::string::npos) << Known;
+  EXPECT_EQ(Known.find("neverd.seh: not lowered"), std::string::npos) << Known;
+  EXPECT_EQ(Known.find("seh_parent_frame"), std::string::npos) << Known;
+}
+
+TEST(SEHCallbackFrame, AViewOfOneFunctionCallsItsFilterWithTheFrame) {
+  // A view of one function prints no filter beside it.  It still passes the
+  // filter the frame it reads, and keeps the store the filter reads there,
+  // where it knows the filter's form; without that it can only pass the
+  // exception pointers.
+  const BinaryImage Img = makeFilterImage(FilterShape::HandsItsFrameOn);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  std::vector<HighFunc> View;
+  const HighFunc *Filter = nullptr;
+  for (const HighFunc &Func : Result.HighFuncs) {
+    if (Func.Entry == Entry)
+      View.push_back(Func);
+    if (Func.Entry == FilterCallback)
+      Filter = &Func;
+  }
+  ASSERT_EQ(View.size(), 1u);
+  ASSERT_NE(Filter, nullptr);
+  const auto Parent = [&](bool KnowsTheFilter) {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions COpts;
+    COpts.TheArch = Arch::X64;
+    COpts.Format = BinaryFormat::COFF;
+    if (KnowsTheFilter)
+      COpts.KnownCallees.push_back(Filter);
+    EXPECT_TRUE(HighCEmitter().emit(View, OS, COpts));
+    OS.flush();
+    return parentText(Source);
+  };
+  const std::string Known = Parent(true);
+  EXPECT_NE(exceptExpression(Known).find(", (frame_base - 40))"),
+            std::string::npos)
+      << Known;
+  EXPECT_NE(Known.find("stack_storage.var_10 = "), std::string::npos) << Known;
+  EXPECT_EQ(Known.find("#error"), std::string::npos) << Known;
+  const std::string Unknown = Parent(false);
+  EXPECT_NE(exceptExpression(Unknown).find("(GetExceptionInformation())"),
+            std::string::npos)
+      << Unknown;
+  EXPECT_EQ(exceptExpression(Unknown).find("frame_base"), std::string::npos)
+      << Unknown;
+}
+
+TEST(SEHCallbackFrame, AFilterTakingAFrameTheFunctionHasNotDoesNotCompile) {
+  // HighC calls a filter of the unit with what its definition takes.  One
+  // that takes the frame of a function without a certified frame would be
+  // called without it.
+  const BinaryImage Img = makeFilterImage(FilterShape::HandsItsFrameOn);
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  const auto Parent = [&] {
+    std::string Source;
+    llvm::raw_string_ostream OS(Source);
+    CEmitterOptions COpts;
+    COpts.TheArch = Arch::X64;
+    COpts.Format = BinaryFormat::COFF;
+    EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COpts));
+    OS.flush();
+    return parentText(Source);
+  };
+  const std::string Refusal =
+      "#error \"the exception filter's frame has no form in this function\"\n";
+  const std::string Known = Parent();
+  EXPECT_NE(exceptExpression(Known).find(", (frame_base - 40))"),
+            std::string::npos)
+      << Known;
+  EXPECT_EQ(Known.find(Refusal), std::string::npos) << Known;
+  for (HighFunc &Func : Result.HighFuncs)
+    Func.SEHTerminationFrameBytes.clear();
+  const std::string Unknown = Parent();
+  EXPECT_EQ(exceptExpression(Unknown).find("frame_base"), std::string::npos)
+      << Unknown;
+  const size_t At = Unknown.find(Refusal);
+  ASSERT_NE(At, std::string::npos) << Unknown;
+  // The line stands before the clause it refuses.
+  EXPECT_EQ(Unknown.compare(At + Refusal.size(), 16, "    } __except ("), 0)
+      << Unknown;
 }
 
 } // namespace

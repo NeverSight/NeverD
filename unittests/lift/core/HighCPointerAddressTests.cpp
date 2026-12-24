@@ -25961,6 +25961,49 @@ TEST(HighCPointerAddresses, MsvcCalleeTableOwnsExactAndSuffixNames) {
   EXPECT_EQ(msvcSpecialMemberStem('2'), nullptr);
 }
 
+TEST(HighCPointerAddresses, ADecoratedMemberStatesItsArgumentCount) {
+  // `this` comes first.
+  EXPECT_EQ(msvcMemberArgCount("??0Derived@@QEAA@XZ"), 1u);
+  EXPECT_EQ(msvcMemberArgCount("??0Derived@@QEAA@H@Z"), 2u);
+  EXPECT_EQ(msvcMemberArgCount("??1Derived@@UEAA@XZ"), 1u);
+  EXPECT_EQ(msvcMemberArgCount("?set@Derived@@QEAAXHPEBD@Z"), 3u);
+  // A static member and a plain function have none, and a variadic one, C's
+  // names and a cut-off decoration state no count.
+  EXPECT_EQ(msvcMemberArgCount("?make@Derived@@SAXH@Z"), std::nullopt);
+  EXPECT_EQ(msvcMemberArgCount("?make@@YAXH@Z"), std::nullopt);
+  EXPECT_EQ(msvcMemberArgCount("?log@Derived@@QEAAXPEBDZZ"), std::nullopt);
+  EXPECT_EQ(msvcMemberArgCount("Derived_ctor"), std::nullopt);
+  EXPECT_EQ(msvcMemberArgCount("??0Derived@@QEAA@H"), std::nullopt);
+  EXPECT_EQ(msvcMemberArgCount(""), std::nullopt);
+}
+
+TEST(HighCPointerAddresses, AConstructorCallPassesWhatItsNameStates) {
+  // A name's stem alone does not say how many arguments a constructor takes,
+  // so a word that need not be one is left out; Derived::Derived(int) states
+  // that it is.
+  for (const auto &[Symbol, Passed] :
+       {std::pair<const char *, bool>{"??0Derived@@QEAA@H@Z", true},
+        {"??0Derived@@QEAA@XZ", false}}) {
+    SCOPED_TRACE(Symbol);
+    HighFunc Func;
+    Func.Name = "caller";
+    Func.Entry = 0x140001000;
+    Func.ReturnType = NdType::makeVoid();
+    Func.Params = {{"arg0", NdType::makeInt(8)}, {"arg1", NdType::makeInt(8)}};
+    HighStmt Construct;
+    Construct.Kind = StmtKind::Call;
+    Construct.CallExpr = HighExpr::makeCall(
+        Symbol, 0x140002000,
+        {parameter(0), HighExpr::makeBinop(NdOp::INT_MULT, parameter(1),
+                                           HighExpr::makeConst(3, 8))});
+    Func.Body = {Construct};
+    const std::string Source = emitFunctions({Func});
+    EXPECT_NE(Source.find(Passed ? "arg0, (uint64_t)arg1 * 3);" : "arg0);"),
+              std::string::npos)
+        << Source;
+  }
+}
+
 TEST(HighCPointerAddresses, SingleQuestionMarkNameIsNotASpecialMember) {
   // `?BTreeIteratorFromSearchResult@...` names a routine starting with `B`;
   // only `??B` is a conversion operator. Read as one, it became
@@ -29056,6 +29099,93 @@ int main(void) {
 )c";
   for (llvm::StringRef Level : {"-O0", "-O2"})
     source_call_execution_test::compileAndRun(Program, {Level});
+}
+
+TEST(HighCPointerAddresses, AFailingDivisionRaisesTheErrorOfItsPlatform) {
+  // A handler tests the code of a divide error. Elsewhere the fault is a
+  // signal, and the trap stands for it.
+  for (const Arch TheArch : {Arch::X64, Arch::X86})
+    for (const BinaryFormat Format : {BinaryFormat::COFF, BinaryFormat::ELF}) {
+      SCOPED_TRACE(static_cast<int>(TheArch));
+      SCOPED_TRACE(static_cast<int>(Format));
+      HighFunc Func;
+      Func.Name = "div_check";
+      Func.ReturnType = NdType::makeVoid();
+      Func.Params = {{"dividend", NdType::makeInt(8, false)},
+                     {"divisor", NdType::makeInt(4, false)}};
+      HighStmt Check;
+      Check.Kind = StmtKind::Call;
+      auto Call = std::make_shared<HighExpr>();
+      Call->Kind = ExprKind::Call;
+      Call->IntrinsicId = Intrinsic::X86RequireDivPrecondition;
+      Call->Operands = {
+          parameter(0, Func.Params[0].Type), parameter(1, Func.Params[1].Type),
+          HighExpr::makeConst(static_cast<uint64_t>(X86DivKind::Unsigned), 1)};
+      Check.CallExpr = std::move(Call);
+      Func.Body.push_back(std::move(Check));
+      CEmitterOptions Options;
+      Options.TheArch = TheArch;
+      Options.Format = Format;
+      std::string Source;
+      llvm::raw_string_ostream OS(Source);
+      ASSERT_TRUE(HighCEmitter().emit({Func}, OS, Options));
+      const bool Windows = Format == BinaryFormat::COFF;
+      EXPECT_EQ(Source.find(") neverd_divide_error(divisor);") !=
+                    std::string::npos,
+                Windows)
+          << Source;
+      EXPECT_EQ(Source.find(") __builtin_trap();") == std::string::npos,
+                Windows)
+          << Source;
+    }
+}
+
+TEST(HighCPointerAddresses, AnObservedAccessIsOneVolatileAccess) {
+  // Such a read or write matters for its fault. The machine moves 16 bytes to
+  // and from any address; compilers move a 16-byte object of C, also a
+  // volatile one, with instructions that fault for its alignment alone.
+  const auto Observe = [](const char *Name, uint16_t Size) {
+    HighFunc Func = pointerFunction(Name, NdType::makeVoid());
+    const TypeRef Type = NdType::makeInt(Size, false);
+    Func.Params[1].Type = Func.Params[0].Type = NdType::makePtr(Type);
+    const auto Read = [&] {
+      ExprPtr Load =
+          HighExpr::makeLoad(parameter(0, Func.Params[0].Type), Type);
+      Load->SourceObservedLoad = true;
+      return Load;
+    };
+    HighStmt Unread;
+    Unread.Kind = StmtKind::ExprStmt;
+    Unread.Val = Read();
+    HighStmt Store;
+    Store.Kind = StmtKind::Store;
+    Store.StoreAddr = parameter(1, Func.Params[1].Type);
+    Store.StoreVal = Read();
+    Store.ObservedStore = true;
+    Func.Body = {std::move(Unread), std::move(Store)};
+    return Func;
+  };
+  std::string Source = emitFunctions({Observe("word", 8), Observe("wide", 16)});
+  for (const char *Unread :
+       {"(void)*(const volatile uint64_t *)(uintptr_t)(arg0);",
+        "(void)((const volatile struct __attribute__((packed, may_alias)) { "
+        "unsigned __int128 value; } *)(uintptr_t)(arg0))->value;"})
+    EXPECT_NE(Source.find(Unread), std::string::npos) << Source;
+  Source += R"(
+int main(void) {
+  _Alignas(16) unsigned char from[48], to[48];
+  for (int offset = 0; offset < 16; ++offset) {
+    for (int i = 0; i < 48; ++i)
+      from[i] = (unsigned char)(i * 5 + offset), to[i] = 0;
+    wide((void *)(from + offset), (void *)(to + 15 - offset));
+    if (__builtin_memcmp(from + offset, to + 15 - offset, 16))
+      return 1;
+  }
+  word((void *)from, (void *)(to + 8));
+  return __builtin_memcmp(from, to + 8, 8) != 0;
+}
+)";
+  compileAndRunCallOrdering(Source, /*TrapUndefined=*/true);
 }
 
 TEST(HighCPointerAddresses, X86DivPreconditionPeelsTypedIntegerView) {
@@ -45607,10 +45737,14 @@ TEST(LLVMCPointerAddresses, CorpusOptimizedSehResultIsAssignedOnBothPaths) {
     ASSERT_NE(ExceptCloseAt, std::string::npos) << Source;
     EXPECT_LT(ExceptCloseAt, SinkAt) << Source;
     // Parallel PHI copies use one temporary per edge. Both edge values must
-    // reach the same post-SEH sink, with each copy inside its own path.
+    // reach the same post-SEH sink, with each copy inside its own path.  The
+    // normal value's home may be frame memory, which the copy need not read
+    // back.
     if (SinkHome != NormalHome) {
-      const size_t CopyAt =
+      size_t CopyAt =
           Source.find(SinkHome + " = " + NormalHome + ";", NormalValue);
+      if (CopyAt == std::string::npos)
+        CopyAt = Source.find(SinkHome + " = -100;", NormalValue);
       ASSERT_NE(CopyAt, std::string::npos) << Source;
       EXPECT_TRUE(insidePrintedTry(Source, CopyAt)) << Source;
     }
@@ -48135,8 +48269,7 @@ TEST(HighCPointerAddresses, Win64TwelveArgumentCallKeepsEveryStackArgument) {
     Code.push_back(static_cast<uint8_t>(Rel >> (8 * I)));
   Code.insert(Code.end(), {0x48, 0x83, 0xc4, 0x68, 0xc3}); // add rsp; ret
   Code.resize(G - Entry, 0xcc);
-  // Read every positional input. A leaf that reads only the last stack
-  // word instead has a complete one-parameter native source declaration.
+  // Read every positional input, including all eight stack words.
   Code.insert(Code.end(), {0x48, 0x8b, 0x44, 0x24, 0x60, // mov rax,[rsp+60h]
                            0x48, 0x01, 0xc8,             // add rax,rcx
                            0x48, 0x01, 0xd0,             // add rax,rdx
@@ -48154,9 +48287,16 @@ TEST(HighCPointerAddresses, Win64TwelveArgumentCallKeepsEveryStackArgument) {
   const auto Args = lastCallArguments(HighC, "twelve");
   ASSERT_TRUE(Args) << HighC;
   ASSERT_EQ(Args->size(), 12u) << HighC;
+  // The omitted leaf has a fixed signature. It supplies the conversions
+  // that an open declaration would need explicit casts for.
+  EXPECT_NE(HighC.find("extern int64_t twelve(int64_t, int64_t, int64_t, "
+                       "int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, "
+                       "int64_t, int64_t, int64_t);"),
+            std::string::npos)
+      << HighC;
   for (size_t I = 0; I < Args->size(); ++I)
     EXPECT_EQ(llvm::StringRef((*Args)[I]).trim(),
-              "(uint64_t)" + std::to_string(I < 4 ? 0 : I - 3))
+              std::to_string(I < 4 ? 0 : I - 3))
         << HighC;
   llvm::LLVMContext Context;
   PipelineOptions Options;
@@ -51396,6 +51536,41 @@ TEST(HighCPointerAddresses, LoopTailThatFallsThroughStays) {
   EXPECT_EQ(Body.size(), 3u);
 }
 
+/// `__try { a = 9; } __except (1) { goto Handler; }`
+static HighStmt tryWithHandlerAt(va_t Addr, va_t Handler) {
+  HighStmt Try;
+  Try.Kind = StmtKind::SEHTry;
+  Try.Addr = Addr;
+  Try.Body = {assignConst(Addr, 1, 9)};
+  HighEHClause Clause;
+  Clause.Kind = HighEHClauseKind::SEHExcept;
+  Clause.HandlerVA = Handler;
+  Try.EHClauses = {Clause};
+  Try.EHClauseBodies = {{}};
+  return Try;
+}
+
+TEST(HighCPointerAddresses, LoopTailEndingInAHandlerEntryStays) {
+  // `while (1) { if (c) break; X: a = 1; } if (d) goto X; return; H:` The
+  // dispatcher enters H, which runs into whatever follows the list: the end
+  // of the tail is not its return.
+  HighStmt Break;
+  Break.Kind = StmtKind::Break;
+  HighStmt Leave;
+  Leave.Kind = StmtKind::If;
+  Leave.Addr = 0x1010;
+  Leave.Cond = HighExpr::makeConst(1, 1);
+  Leave.Body = {Break};
+  HighStmt Loop = endlessLoop({Leave, assignConst(0x1020, 1, 1)});
+  std::vector<HighStmt> Body = {tryWithHandlerAt(0x1000, 0x1040), Loop,
+                                condGoto(0x1030, 1, 0x1020), returnAt(0x1034),
+                                labelAnchor(0x1040)};
+  EXPECT_FALSE(moveLoopTailsToTheirBreak(Body));
+  EXPECT_EQ(Body.size(), 5u);
+  Body.front() = tryWithHandlerAt(0x1000, 0x1050);
+  EXPECT_TRUE(moveLoopTailsToTheirBreak(Body));
+}
+
 TEST(HighCPointerAddresses, LoopThatNeverRepeatsIsUnwrapped) {
   // `X: while (1) { Y: a = 1; if (c) goto Y; return; }` never reaches the
   // end of its body: the jump to Y works the same without the loop.
@@ -51436,6 +51611,19 @@ TEST(HighCPointerAddresses, LoopWithAnEnteredLabelAtItsEndIsNotUnwrapped) {
   std::vector<HighStmt> Body = {gotoAt(0x1000, 0x1030), Loop, returnAt(0x1050)};
   EXPECT_FALSE(unwrapLoopsThatNeverRepeat(Body));
   EXPECT_EQ(Body[1].Kind, StmtKind::DoWhile);
+}
+
+TEST(HighCPointerAddresses, LoopWithAHandlerEntryAtItsEndIsNotUnwrapped) {
+  // `while (1) { a = 1; return; H: }` with the handler of a `__try` at H:
+  // the dispatcher enters there and goes round.
+  std::vector<HighStmt> Body = {
+      tryWithHandlerAt(0x1000, 0x1030),
+      endlessLoop(
+          {assignConst(0x1020, 1, 1), returnAt(0x1024), labelAnchor(0x1030)})};
+  EXPECT_FALSE(unwrapLoopsThatNeverRepeat(Body));
+  EXPECT_EQ(Body.back().Kind, StmtKind::While);
+  Body.front() = tryWithHandlerAt(0x1000, 0x1050);
+  EXPECT_TRUE(unwrapLoopsThatNeverRepeat(Body));
 }
 
 TEST(HighCPointerAddresses, ArmEndingInAnEnteredLabelStillFallsThrough) {

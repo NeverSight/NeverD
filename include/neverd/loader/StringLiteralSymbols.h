@@ -27,6 +27,7 @@
 namespace neverd {
 
 struct BinaryImage;
+class RelocationProvenanceIndex;
 
 /// What the name of a string literal's symbol spells.
 struct StringLiteralName {
@@ -68,6 +69,12 @@ struct SymbolStringLiteral {
 /// than characters (`"\x01\x06\0\0\0\x05P..."`).
 std::optional<SymbolStringLiteral>
 symbolStringLiteralAt(const BinaryImage &Img, va_t Addr, llvm::StringRef Name);
+
+/// A complete, immutable wide string in linker padding at the exact start
+/// of an object the loader has already distinguished from executable code.
+std::optional<SymbolStringLiteral>
+paddedWideLiteralAt(const BinaryImage &Img, va_t Addr,
+                    const RelocationProvenanceIndex *Relocations = nullptr);
 
 /// The name of the image's own symbol at \p Addr that spells a literal, or
 /// an empty one.  Only MSVC names literals so, and only in COFF: a symbol

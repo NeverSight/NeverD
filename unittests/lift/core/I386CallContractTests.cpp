@@ -23,6 +23,7 @@
 #include "neverd/backend/c/CEmitterOptions.h"
 #include "neverd/backend/c/HighC/HighCEmitter.h"
 #include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
+#include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -595,6 +596,208 @@ TEST(I386CallContract, HeaderFloatingImportsDefineTheNormalizedX87Result) {
 #endif
       }
     }
+  }
+}
+
+TEST(I386CallContract, ARegisterHeldImportPopsOnEveryCall) {
+  class Header : public NullDebugContext {
+  public:
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Name) const override {
+      if (Name != "receive_word")
+        return std::nullopt;
+      FunctionSym F;
+      F.Name = Name.str();
+      F.ReturnType = NdType::makeInt(4, false);
+      F.Params = {{"value", F.ReturnType}};
+      F.CallConv = DebugCallConv::Stdcall;
+      F.PlatformConvention = true;
+      F.PrototypeLibrary = "test-windows-header";
+      F.PrototypeFromHeader = true;
+      return F;
+    }
+    std::optional<FunctionSym> resolveFunction(va_t VA) const override {
+      if (VA != Iat)
+        return std::nullopt;
+      auto F = resolvePrototype("receive_word");
+      F->Addr = VA;
+      return F;
+    }
+  } Debug;
+
+  // Save EDI and load the imported pointer just once. Each push uses
+  // the same four bytes, despite three consecutive indirect calls.
+  auto Image = makeImage({0x57, 0x8b, 0x3d, 0x00,
+                          0x30, 0x40, 0x00,       // push edi; mov edi, [Iat]
+                          0x6a, 11,   0xff, 0xd7, // push 11; call edi
+                          0x6a, 12,   0xff, 0xd7, // push 12; call edi
+                          0x6a, 13,   0xff, 0xd7, // push 13; call edi
+                          0x5f, 0xc3},            // pop edi; ret
+                         {"receive_word"});
+  ASSERT_TRUE(Image.recordImportStorageSlot(Iat, "receive_word", 0,
+                                            ImportStorageEvidence::LoaderBind));
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    Options.LiftMode = Options.SourceProjection = LLVM;
+    const auto Result = Pipeline().run(Image, Context, Options, &Debug);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Func = Result.MedFuncs.front();
+    EXPECT_EQ(Func.FrameSize, 8);
+    ASSERT_EQ(Func.CallInfos.size(), 3u);
+    for (const auto &Info : Func.CallInfos) {
+      EXPECT_TRUE(Info.ArgumentsFromPrototype);
+      EXPECT_EQ(Info.Args.size(), 1u);
+    }
+
+    CEmitterOptions COptions;
+    COptions.TheArch = Image.Arch;
+    COptions.Format = Image.Format;
+    COptions.Image = &Image;
+    std::string Source;
+    llvm::raw_string_ostream Out(Source);
+    if (LLVM) {
+      ASSERT_TRUE(Result.LlvmModule);
+      ASSERT_TRUE(LLVMCEmitter().emit(*Result.LlvmModule, Out, COptions, &Debug,
+                                      &Image));
+    } else {
+      ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, Out, COptions, &Debug));
+      // A captured target keeps its cleanup even though the call must
+      // not be re-spelled as another read of the slot.
+      EXPECT_NE(Source.find("stdcall"), Source.rfind("stdcall")) << Source;
+    }
+    source_call_execution_test::checkSyntax(
+        Source + R"(
+typedef uint32_t (__attribute__((stdcall)) *Expected)(uint32_t);
+_Static_assert(__builtin_types_compatible_p(__typeof__(&receive_word),
+                                            Expected), "stack ABI");
+)",
+        {"--target=i686-pc-windows-msvc", "-ffreestanding", "-Werror"});
+  }
+}
+
+TEST(I386CallContract, ASpilledImportSurvivesOnlyDisjointByteCalls) {
+  class Header : public NullDebugContext {
+  public:
+    std::optional<FunctionSym>
+    resolvePrototype(llvm::StringRef Name) const override {
+      if (Name != "RtlMoveMemory")
+        return std::nullopt;
+      auto Pointer = NdType::makePtr(NdType::makeVoid());
+      Pointer->Size = 4;
+      FunctionSym F;
+      F.Name = Name.str();
+      F.ReturnType = NdType::makeVoid();
+      F.Params = {{"destination", Pointer},
+                  {"source", Pointer},
+                  {"count", NdType::makeInt(4, false)}};
+      F.CallConv = DebugCallConv::Stdcall;
+      F.PlatformConvention = true;
+      F.PrototypeLibrary = "test-windows-header";
+      F.PrototypeFromHeader = true;
+      return F;
+    }
+    std::optional<FunctionSym> resolveFunction(va_t VA) const override {
+      if (VA != Iat)
+        return std::nullopt;
+      auto F = resolvePrototype("RtlMoveMemory");
+      F->Addr = VA;
+      return F;
+    }
+  } Debug;
+  enum class Case { Adjacent, Overlap, ByteWrite, DynamicSize };
+  for (auto C :
+       {Case::Adjacent, Case::Overlap, Case::ByteWrite, Case::DynamicSize}) {
+    SCOPED_TRACE(static_cast<int>(C));
+    // The spill at esp+12 starts exactly above all outgoing arguments.
+    // Each call pops 12 bytes. Recreate the area before the next reload.
+    std::vector<uint8_t> Code{0x83, 0xec, 0x28, 0xa1, 0,    0x30,
+                              0x40, 0,    0x89, 0x44, 0x24, 12};
+    for (int I = 0; I != 3; ++I) {
+      if (I) {
+        Code.insert(Code.end(), {0x83, 0xec, 12});
+        if (I == 1 && C == Case::ByteWrite)
+          Code.insert(Code.end(), {0xc6, 0x44, 0x24, 15, 0});
+        Code.insert(Code.end(), {0x8b, 0x44, 0x24, 12});
+      }
+      const uint8_t Dest = !I && C == Case::Overlap ? 15 : 16;
+      Code.insert(Code.end(), {0x8d, 0x4c, 0x24, Dest, 0x89, 0x0c, 0x24, 0x8d,
+                               0x4c, 0x24, 24, 0x89, 0x4c, 0x24, 4});
+      if (!I && C == Case::DynamicSize)
+        Code.insert(Code.end(), {0x89, 0x54, 0x24, 8});
+      else
+        Code.insert(Code.end(), {0xc7, 0x44, 0x24, 8, 8, 0, 0, 0});
+      Code.insert(Code.end(), {0xff, 0xd0});
+    }
+    Code.insert(Code.end(), {0x83, 0xc4, 28, 0xc3});
+    auto Image = makeImage(std::move(Code), {"RtlMoveMemory"});
+    Image.Imports.front().Module = "ntoskrnl.exe";
+    ASSERT_TRUE(Image.recordImportStorageSlot(
+        Iat, "RtlMoveMemory", 0, ImportStorageEvidence::LoaderBind));
+    llvm::LLVMContext Context;
+    PipelineOptions Options;
+    Options.EmitDumpOutput = false;
+    Options.OnlyFunctionEntries = {Text};
+    const auto Result = Pipeline().run(Image, Context, Options, &Debug);
+    ASSERT_TRUE(Result.Success) << Result.Error;
+    ASSERT_EQ(Result.MedFuncs.size(), 1u);
+    const auto &Calls = Result.MedFuncs.front().CallInfos;
+    ASSERT_EQ(Calls.size(), 3u);
+    EXPECT_TRUE(Calls.front().ArgumentsFromPrototype);
+    for (size_t I : {1u, 2u}) {
+      EXPECT_EQ(Calls[I].ArgumentsFromPrototype, C == Case::Adjacent);
+      if (C == Case::Adjacent)
+        EXPECT_EQ(Calls[I].Args.size(), 3u);
+    }
+  }
+}
+
+TEST(I386CallContract, AChangedStackOriginInvalidatesTheArgumentArea) {
+  auto Image = makeImage({0xc3}, {"RtlMoveMemory"});
+  Image.Imports.front().Module = "ntoskrnl.exe";
+  for (bool Switch : {false, true}) {
+    SCOPED_TRACE(Switch);
+    LowFunc F;
+    F.Entry = Text;
+    auto &B = F.Blocks.emplace_back();
+    B.Id = 0;
+    B.StartAddr = Text;
+    const auto Add = [&](NdOp Opcode, NdVar Out,
+                         std::initializer_list<NdVar> Args) {
+      auto &Op = B.Ops.emplace_back();
+      Op.Addr = Text + B.Ops.size();
+      Op.Opcode = Opcode;
+      Op.Output = Out;
+      for (auto Arg : Args)
+        Op.addInput(Arg);
+    };
+    // SP at the start of this block is the outgoing area. EBX keeps
+    // the spill address, even when the call uses a different stack.
+    const auto SP = NdVar::reg(x86reg::RSP, 4);
+    const auto Slot = NdVar::reg(x86reg::RBX, 4);
+    const auto Target = NdVar::reg(x86reg::RAX, 4);
+    const auto Arg = NdVar::reg(x86reg::RCX, 4);
+    Add(NdOp::LOAD, Target, {NdVar::dataAddress(Iat, 4)});
+    Add(NdOp::INT_ADD, Slot, {SP, NdVar::cst(12, 4)});
+    Add(NdOp::STORE, {}, {Slot, Target});
+    Add(NdOp::INT_ADD, Arg, {SP, NdVar::cst(16, 4)});
+    Add(NdOp::STORE, {}, {SP, Arg});
+    Add(NdOp::INT_ADD, Arg, {SP, NdVar::cst(8, 4)});
+    Add(NdOp::STORE, {}, {Arg, NdVar::cst(4, 4)});
+    if (Switch)
+      Add(NdOp::COPY, SP, {NdVar::reg(x86reg::RDX, 4)});
+    Add(NdOp::INDIR_CALL, {}, {Target});
+    Add(NdOp::LOAD, Target, {Slot});
+    Add(NdOp::INDIR_CALL, {}, {Target});
+    const auto Facts = importedCallSlotFacts(
+        F, Image, {}, nullptr, [](va_t VA) { return VA == Iat; },
+        [](va_t VA) { return VA == Iat ? 12u : 0u; });
+    EXPECT_EQ(Facts.Calls.size(), Switch ? 1u : 2u);
+    EXPECT_EQ(Facts.Reloads.size(), Switch ? 0u : 1u);
   }
 }
 

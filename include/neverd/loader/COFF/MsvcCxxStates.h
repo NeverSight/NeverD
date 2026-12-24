@@ -44,22 +44,29 @@ inline bool msvcSourceCxxPersonality(ExceptionPersonality Personality) {
          Personality != ExceptionPersonality::CxxFrameHandlerX86;
 }
 
-/// The x64 GS wrapper has one aligned slot, an exact payload and both
-/// phases of the language handler enabled. Shared with native validation.
-inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
+/// Whether the x64 GS wrapper's record is one aligned slot and the phases it
+/// enters the language handler in, with nothing else in its payload.
+inline bool hasExactX64GSCookieSlot(const ExceptionFunction &EH) {
   if (!EH.GSCookie)
     return false;
   const GSCookieInfo &Cookie = *EH.GSCookie;
   if (Cookie.ParseStatus != ExceptionParseStatus::Complete ||
       Cookie.CookieOffset <= 0 ||
       (static_cast<uint32_t>(Cookie.CookieOffset) & 7u) != 0 ||
-      !Cookie.HasExceptionHandler || !Cookie.HasUnwindHandler ||
       Cookie.HasAlignment || Cookie.AlignmentBaseOffset != 0 ||
       Cookie.Alignment != 0 || Cookie.Payload.size() != sizeof(uint32_t))
     return false;
-  const uint32_t Expected =
-      static_cast<uint32_t>(Cookie.CookieOffset) | uint32_t(3);
+  const uint32_t Expected = static_cast<uint32_t>(Cookie.CookieOffset) |
+                            (Cookie.HasExceptionHandler ? 1u : 0u) |
+                            (Cookie.HasUnwindHandler ? 2u : 0u);
   return readLE<uint32_t>(Cookie.Payload.data()) == Expected;
+}
+
+/// The x64 GS wrapper has one aligned slot, an exact payload and both
+/// phases of the language handler enabled. Shared with native validation.
+inline bool hasExactBoundedX64GSCookie(const ExceptionFunction &EH) {
+  return hasExactX64GSCookieSlot(EH) && EH.GSCookie->HasExceptionHandler &&
+         EH.GSCookie->HasUnwindHandler;
 }
 
 /// A missing dispatch or frame-protection requirement that must still

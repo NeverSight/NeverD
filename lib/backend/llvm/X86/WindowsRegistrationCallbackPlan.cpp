@@ -10,6 +10,7 @@
 #include "neverd/backend/Limits.h"
 #include "neverd/backend/llvm/LLVMSourceSEHFilter.h"
 #include "neverd/backend/llvm/WindowsEHMetadata.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -17,6 +18,7 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalAlias.h"
 #include "llvm/IR/GlobalVariable.h"
+#include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Errc.h"
@@ -374,7 +376,7 @@ prepareCallback(llvm::Function &Parent,
             SourceProjection && Return && sourceSEHFilterResult(*Return);
         if ((llvm::isa<llvm::CallInst>(Call) &&
              llvm::cast<llvm::CallInst>(Call)->isMustTailCall()) ||
-            Call->isInlineAsm() ||
+            (Call->isInlineAsm() && !x86DivideErrorDivisor(*Call, Arch::X86)) ||
             (Call->hasOperandBundles() && !SourceResult) ||
             Call->hasFnAttr(llvm::Attribute::ReturnsTwice))
           return reject("callback call depends on its original ABI context");
@@ -407,6 +409,9 @@ prepareCallback(llvm::Function &Parent,
       for (llvm::Use &Operand : Instruction.operands()) {
         if (auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction);
             Store && Seeds.count(Store) && Operand.getOperandNo() == 0)
+          continue;
+        // Inline assembly was judged with the call that names it.
+        if (llvm::isa<llvm::InlineAsm>(Operand.get()))
           continue;
         Inspect(Operand.get(), 0);
       }

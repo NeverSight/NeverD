@@ -368,9 +368,9 @@ stringLiteralAt(const BinaryImage *Img, const DebugContext *Dbg, va_t Addr,
   } else {
     Name = stringLiteralSymbolAt(*Img, Addr).str();
   }
-  if (Name.empty())
-    return std::nullopt;
-  const auto Literal = symbolStringLiteralAt(*Img, Addr, Name);
+  const auto Literal = Name.empty()
+                           ? paddedWideLiteralAt(*Img, Addr, Relocations)
+                           : symbolStringLiteralAt(*Img, Addr, Name);
   if (!Literal)
     return std::nullopt;
   const uint8_t *Bytes =
@@ -996,7 +996,13 @@ std::string declarationToCImpl(const TypeRef &Ty, llvm::StringRef Declarator,
   for (size_t I = 0; I < Ty->ParamTypes.size(); ++I) {
     if (I)
       Function += ", ";
-    Function += typeToC(Ty->ParamTypes[I], SourceNames);
+    // A projected callback can retain a validated abstract pointer
+    // declarator, including qualifiers that its ABI carrier does not have.
+    const auto &Param = Ty->ParamTypes[I];
+    Function += !SourceNames && Param->Kind == NdTypeKind::Ptr &&
+                        !Param->SourceName.empty()
+                    ? Param->SourceName
+                    : typeToC(Param, SourceNames);
   }
   if (Ty->FunctionVariadic)
     Function += ", ...";

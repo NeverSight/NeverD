@@ -25,6 +25,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <utility>
 
 namespace neverd {
 struct BinaryImage;
@@ -177,22 +178,44 @@ void markUnobservedBorrowedFrameStores(
     MedFunc &Func, Arch Architecture, BinaryFormat Format,
     const std::map<va_t, const MedFunc *> &Callees);
 
+/// In a source projection an explicit scalar call already passes its stack
+/// arguments. Omit the duplicate stores only when all memory observations
+/// (including borrowed byte spans) are known and miss those private words.
+void markUnreadStackArgumentStores(MedFunc &Func, const BinaryImage &Image,
+                                   const std::set<va_t> &UserPrototypes);
+
 /// After call argument recovery, omit each store of a scratch register's
 /// undefined incoming value (holdsUndefinedIncomingScratch), as an alignment
 /// `push rax` makes one, into the function's own frame below the entry stack
-/// pointer, where no load or stack variable of the function reads those
-/// bytes: they held no defined value before the store and hold none after
-/// it.  A store of the convention's variadic count register (System V's
-/// RAX), which carries nothing into a function that is not variadic, goes
-/// also where a call receives an address in its slot before anything may
-/// read the bytes, as for a local a routine fills through its address
-/// (`int x; get(&x, a); return x;`): a read then sees what the routine wrote
-/// or bytes the program never defined, as the local's would.  Any other
-/// store whose bytes the function reads back stays, so that the read fails
-/// where it uses the value.  A variadic function's register save area and a
-/// function an exception dispatcher enters keep theirs.
+/// pointer, where the function reads none of those bytes back: they held no
+/// defined value before the store and hold none after it.  Reading back is
+/// decided per byte along every path from the store, the edges an exception
+/// takes among them: a store that reuses the slot ends a byte's path, as in
+/// a local or spill slot such a push reserves.  A store of the register that
+/// returns a routine's result (RAX), which carries nothing into a function
+/// that is not variadic, goes also where a call receives an address in its
+/// slot first, as for a local a routine fills through its address (`int x;
+/// get(&x, a); return x;`): a read then sees what the routine wrote or bytes
+/// the program never defined, as the local's would.  Any other store whose
+/// bytes the function reads back stays, so that the read fails where it uses
+/// the value.  A variadic function's register save area stays, and in a
+/// function an exception dispatcher enters only the entry block's stores can
+/// go: any other block may hold registers the dispatcher set.  A function that
+/// keeps the registers of the code it interrupted (keepsInterruptedRegisters)
+/// was not called: its scratch registers hold values, and every store stays.
 void markUndefinedScratchStores(MedFunc &Func, Arch Architecture,
                                 BinaryFormat Format);
+
+/// The stores of \p Func into its own frame that leave nothing anyone reads
+/// back: no load on a path from the store, no stack variable, no access at an
+/// address in the slot no entry offset places and no code that is handed one
+/// finds the bytes. \p Elsewhere lists what other code reads of the frame,
+/// such as the callbacks of the function's own exception scopes: ranges of
+/// entry offsets, the end exclusive. \p Candidate limits the search.
+std::set<const MedOp *>
+unreadFrameStores(MedFunc &Func, Arch Architecture, BinaryFormat Format,
+                  llvm::ArrayRef<std::pair<int64_t, int64_t>> Elsewhere,
+                  llvm::function_ref<bool(const MedOp &)> Candidate);
 
 /// In source mode, mark each store that keeps a register round a loop as a
 /// PrologueSave, and give its reloads the value it stored.  A routine that
@@ -223,10 +246,13 @@ void markKeptRegisterSpills(MedFunc &Func, Arch Architecture,
 /// In source mode, mark each store that saves a callee-saved register's entry
 /// value into prologue storage as a PrologueSave.  Prologue storage is the
 /// function's own frame below the entry stack pointer, or on Win64 the home
-/// slots the caller hands it.  A save stays unmarked when anything but an
-/// unused restore of the same register reads its bytes, or when another store
-/// writes them. Win32 may reuse the word across the entry block boundary
-/// if the other write is before the save or after its unused restore.
+/// slots the caller hands it, where a function also keeps each argument it
+/// never reads.  A save stays unmarked when anything but an
+/// unused restore of the same register reads its bytes, when code that may
+/// read them receives their address, or when another store
+/// writes them.  A call of the function's own SEH callback hands it the frame
+/// base, not the object there. Win32 may reuse the word across the entry block
+/// boundary if the other write is before the save or after its unused restore.
 /// Operations keep their positions because call records index them.
 void markCalleeSavePrologueSaves(MedFunc &Func, Arch Architecture,
                                  BinaryFormat Format,

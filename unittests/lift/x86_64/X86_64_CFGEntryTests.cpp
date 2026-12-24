@@ -168,6 +168,18 @@ LowFunc continuationBindingLowFunc() {
 /// no handler data of its own, as MSVC /Od builds a catch block that handles
 /// no exception itself; \p Named = false leaves the owner's try no handler
 /// that names it.
+/// Whether \p Func gives its x87 state to the instruction at \p Address.
+bool handsX87StateOver(const LowFunc &Func, va_t Address) {
+  return llvm::any_of(Func.Blocks, [&](const LowBlock &Block) {
+    return llvm::any_of(Block.Ops, [&](const LowOp &Op) {
+      return Op.Addr == Address && Op.Opcode == NdOp::INTRINSIC &&
+             Op.NumInputs && Op.Inputs[0].isConst() &&
+             static_cast<Intrinsic>(Op.Inputs[0].Offset) ==
+                 Intrinsic::X87ContextExport;
+    });
+  });
+}
+
 BinaryImage continuationPipelineImage(bool ReturnAddress = true,
                                       bool DataLessFH4 = false,
                                       bool Named = true) {
@@ -1574,9 +1586,9 @@ TEST(CFGBuilderCoverage, FH4ContinuationRootsAreReadOncePerImage) {
 }
 
 TEST(CFGBuilderCoverage, AnImageWithoutTheLocalUnwindRoutineNeedsNoInventory) {
-  // Only a call to the local-unwind import names a local-unwind continuation.
-  // An image that imports no such routine has no such evidence, so its
-  // discovery completes without the module inventory, even with no budget.
+  // Only a call to the local-unwind routine names a local-unwind
+  // continuation. An image without such a call has no such evidence, so its
+  // discovery completes without an inventory, even with no budget.
   constexpr va_t SourceVA = 0x140001000;
   constexpr va_t OwnerVA = SourceVA + 0x100;
   constexpr va_t TargetVA = OwnerVA + 0x20;
@@ -1597,15 +1609,105 @@ TEST(CFGBuilderCoverage, AnImageWithoutTheLocalUnwindRoutineNeedsNoInventory) {
   EXPECT_TRUE(Roots.RootsByOwner.empty());
   EXPECT_TRUE(Roots.LocalUnwindsByOwner.empty());
 
-  // With the routine imported, the same budget leaves the inventory, and so
-  // the discovery, incomplete.
+  // An import that nothing calls names no continuation either.
   Import LocalUnwind;
   LocalUnwind.Name = "_local_unwind";
   LocalUnwind.Module = "VCRUNTIME140.dll";
   Img.Imports.push_back(LocalUnwind);
-  EXPECT_FALSE(pipeline_detail::collectWindowsEHContinuationRootsForTesting(
-                   Img, Bodies, Entries, size_t{0})
-                   .AnalysisComplete);
+  EXPECT_TRUE(pipeline_detail::collectWindowsEHContinuationRootsForTesting(
+                  Img, Bodies, Entries, size_t{0})
+                  .AnalysisComplete);
+}
+
+TEST(CFGBuilderCoverage, ACatchThatUsesX87StillReturnsItsContinuation) {
+  // A function that uses the x87 stack hands its state over just before it
+  // returns. That writes no register, so the returned address stays exact.
+  constexpr va_t CatchVA = 0x140001000;
+  constexpr va_t OwnerVA = CatchVA + 0x100;
+  constexpr va_t TargetVA = OwnerVA + 0x20;
+  BinaryImage Img = continuationPipelineImage();
+  const std::vector<uint8_t> Body{0xd9, 0xe8,              // fld1
+                                  0xdd, 0xd8,              // fstp st(0)
+                                  0x48, 0x8d, 0x05, 0x15,  // lea rax,TargetVA
+                                  0x01, 0x00, 0x00, 0xc3}; // ret
+  std::copy(Body.begin(), Body.end(), Img.Segments.front().Data.begin());
+  Img.KnownCodeRanges.front().second = CatchVA + Body.size();
+  Img.Symbols.front().Size = Body.size();
+  Img.ExceptionMetadata.Functions.front().CodeRange.End = CatchVA + Body.size();
+  const std::set<va_t> Entries{CatchVA, OwnerVA};
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(Arch::X64));
+  Dec.configureFor(Img);
+  CFGBuilder Builder;
+  Builder.setKnownFuncEntries(&Entries);
+  const std::vector<LowFunc> Bodies{Builder.build(Img, Dec, CatchVA, "catch"),
+                                    Builder.build(Img, Dec, OwnerVA, "owner")};
+  ASSERT_TRUE(handsX87StateOver(Bodies.front(), CatchVA + 11));
+  const auto Roots =
+      pipeline_detail::collectWindowsEHContinuationRootsForTesting(Img, Bodies,
+                                                                   Entries);
+  EXPECT_TRUE(Roots.AnalysisComplete);
+  EXPECT_EQ(Roots.RootsByOwner,
+            (std::map<va_t, std::set<va_t>>{{OwnerVA, {TargetVA}}}));
+}
+
+TEST(CFGBuilderCoverage, AnUnreadUnwindTargetWithholdsNoOtherContinuation) {
+  // One function computes the address it unwinds to, or names more addresses
+  // than the inventory may record. Its own target stays unknown; the
+  // continuation of a catch elsewhere does not depend on it.
+  constexpr va_t CatchVA = 0x140001000;
+  constexpr va_t OwnerVA = CatchVA + 0x100;
+  constexpr va_t TargetVA = OwnerVA + 0x20;
+  constexpr va_t UnwinderVA = CatchVA + 0x40, StubVA = CatchVA + 0xf0;
+  for (const bool Computed : {true, false}) {
+    SCOPED_TRACE(Computed);
+    BinaryImage Img = continuationPipelineImage();
+    std::vector<uint8_t> Body;
+    const auto CallStub = [&] {
+      const auto Rel = static_cast<uint32_t>(StubVA - UnwinderVA) -
+                       static_cast<uint32_t>(Body.size() + 5);
+      Body.insert(Body.end(), {0xe8, static_cast<uint8_t>(Rel), 0, 0, 0});
+    };
+    if (Computed) {
+      Body = {0x48, 0x8b, 0x12}; // mov rdx,[rdx]
+      CallStub();
+    } else {
+      for (int I = 0; I != 12; ++I) {
+        Body.insert(Body.end(), {0x48, 0x8d, 0x15, 0, 0, 0, 0}); // lea rdx,next
+        CallStub();
+      }
+    }
+    Body.push_back(0xc3);
+    ASSERT_LE(UnwinderVA + Body.size(), StubVA);
+    Segment &Text = Img.Segments.front();
+    std::copy(Body.begin(), Body.end(),
+              Text.Data.begin() + (UnwinderVA - Text.VA));
+    Text.Data[StubVA - Text.VA] = 0xc3;
+    Img.KnownCodeRanges.emplace_back(UnwinderVA, UnwinderVA + Body.size());
+    Img.Symbols.push_back(Symbol::makeFunc(UnwinderVA, Body.size()));
+    Import LocalUnwind;
+    LocalUnwind.Name = "_local_unwind";
+    LocalUnwind.Module = "VCRUNTIME140.dll";
+    Img.Imports.push_back(LocalUnwind);
+    ASSERT_TRUE(Img.recordImportStub(StubVA, 0));
+    const std::set<va_t> Entries{CatchVA, UnwinderVA, StubVA, OwnerVA};
+    Decoder Dec;
+    ASSERT_TRUE(Dec.init(Arch::X64));
+    CFGBuilder Builder;
+    Builder.setKnownFuncEntries(&Entries);
+    const std::vector<LowFunc> Bodies{
+        Builder.build(Img, Dec, CatchVA, "catch"),
+        Builder.build(Img, Dec, OwnerVA, "owner"),
+        Builder.build(Img, Dec, UnwinderVA, "unwinder")};
+    const auto Roots =
+        pipeline_detail::collectWindowsEHContinuationRootsForTesting(
+            Img, Bodies, Entries,
+            Computed ? std::nullopt : std::optional<size_t>{8});
+    EXPECT_TRUE(Roots.AnalysisComplete);
+    EXPECT_EQ(Roots.RootsByOwner,
+              (std::map<va_t, std::set<va_t>>{{OwnerVA, {TargetVA}}}));
+    EXPECT_TRUE(Roots.LocalUnwindsByOwner.empty());
+  }
 }
 
 TEST(CFGBuilderCoverage, ACatchReturnIsReadFromTheFuncletsAlone) {
@@ -1703,11 +1805,19 @@ TEST(CFGBuilderCoverage, LocalUnwindTargetRequiresExclusiveSameFrameUses) {
     Img.ExceptionMetadata.rebuildIndex();
     return Img;
   };
-  for (unsigned Mutation = 0; Mutation != 16; ++Mutation) {
+  for (unsigned Mutation = 0; Mutation != 17; ++Mutation) {
     SCOPED_TRACE(Mutation);
     auto Img = Make();
     if (Mutation == 1)
       Img.Segments[0].Data[0x11] = 0x8d; // lea rcx,[rsp+32]: wrong frame
+    if (Mutation == 16) {
+      // The caller uses the x87 stack, so it hands its state over just before
+      // the call. That keeps both arguments.
+      const std::array<uint8_t, 4> UseX87{0xd9, 0xe8,  // fld1
+                                          0xdd, 0xd8}; // fstp st(0)
+      std::copy(UseX87.begin(), UseX87.end(),
+                Img.Segments[0].Data.begin() + 0x1a);
+    }
     if (Mutation == 2)
       Img.Imports[0].Name = "unknown_callback";
     if (Mutation == 10)
@@ -1807,6 +1917,7 @@ TEST(CFGBuilderCoverage, LocalUnwindTargetRequiresExclusiveSameFrameUses) {
     }
     Decoder Dec;
     ASSERT_TRUE(Dec.init(Arch::X64));
+    Dec.configureFor(Img);
     std::set<va_t> Entries{Entry, Stub};
     if (Mutation == 6 || Mutation == 9)
       Entries.insert(Entry + 0x100);
@@ -1814,6 +1925,7 @@ TEST(CFGBuilderCoverage, LocalUnwindTargetRequiresExclusiveSameFrameUses) {
     Builder.setKnownFuncEntries(&Entries);
     LowFunc Low = Builder.build(Img, Dec, Entry, "unwind_frame");
     ASSERT_TRUE(Low.OrdinaryModuleAnalysisRoots.count(Target));
+    ASSERT_EQ(handsX87StateOver(Low, Entry + 0x15), Mutation == 16);
     if (Mutation == 4)
       Entries.insert(Target); // an independently published function entry
     std::vector<LowFunc> Bodies{Low};
@@ -1828,7 +1940,7 @@ TEST(CFGBuilderCoverage, LocalUnwindTargetRequiresExclusiveSameFrameUses) {
             Img, Bodies, Entries,
             Mutation == 5 ? std::optional<size_t>{0} : std::nullopt,
             /*CompleteModule=*/Mutation != 7);
-    if (Mutation != 0 && Mutation != 13 && Mutation != 14 && Mutation != 15) {
+    if (Mutation != 0 && Mutation < 13) {
       EXPECT_TRUE(Evidence.LocalUnwindsByOwner.empty());
       EXPECT_THROW(
           LowToMedConverter().convert(Low, Arch::X64, BinaryFormat::COFF),

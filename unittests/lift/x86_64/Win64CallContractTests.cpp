@@ -2773,9 +2773,6 @@ TEST(Win64CallContract, JoinedSourceObservationsKeepTheirCallCoordinates) {
 
 TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
   constexpr va_t Target = Text + 0x80;
-  constexpr llvm::StringLiteral StackLink =
-      ", take_stack) __asm__(__NEVERD_WIN64_STR(__USER_LABEL_PREFIX__) "
-      "\"take_stack\")";
   for (bool Stored : {false, true}) {
     std::vector<uint8_t> Code(0xa0, 0xcc);
     std::vector<uint8_t> Caller = {0x48, 0x83, 0xec, 0x38}; // sub rsp,38h
@@ -2829,7 +2826,15 @@ TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
                     std::string::npos,
                 !Stored);
       EXPECT_NE(Source.find("take_stack("), std::string::npos);
-      EXPECT_EQ(llvm::StringRef(Source).contains(StackLink), !LLVM);
+      // The callee body proves the fixed signature even where its fifth
+      // word needs an external provider. Do not give it an open alias.
+      const llvm::StringRef Declaration =
+          LLVM ? "uint64_t take_stack(uint64_t, uint64_t, uint64_t, uint64_t, "
+                 "uint64_t, uint64_t);"
+               : "extern int64_t take_stack(int64_t, int64_t, int64_t, "
+                 "int64_t, int64_t, int64_t);";
+      EXPECT_TRUE(llvm::StringRef(Source).contains(Declaration)) << Source;
+      EXPECT_FALSE(llvm::StringRef(Source).contains(", take_stack) __asm__("));
       for (llvm::StringRef Dialect : {"-std=gnu11", "-std=gnu2x"})
         source_call_execution_test::checkSyntax(
             Source, {"--target=x86_64-w64-windows-gnu", "-ffreestanding",
@@ -2875,7 +2880,8 @@ TEST(Win64CallContract, SourceCanBindOneOriginalOutgoingWordAtItsCall) {
             "__neverd_read_precall_word(&__neverd_precall, 0x" +
             llvm::utohexstr(Site) + "ULL, 32U";
         EXPECT_EQ(llvm::StringRef(Bound).contains(Read), !Stored);
-        EXPECT_EQ(llvm::StringRef(Bound).contains(StackLink), !LLVM);
+        EXPECT_TRUE(llvm::StringRef(Bound).contains(Declaration)) << Bound;
+        EXPECT_FALSE(llvm::StringRef(Bound).contains(", take_stack) __asm__("));
         EXPECT_EQ(llvm::StringRef(Bound).contains(
                       "const uint64_t link_base = 0x" +
                       llvm::utohexstr(Image.Base) + "ULL;"),

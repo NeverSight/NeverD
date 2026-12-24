@@ -29,9 +29,9 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MIPS/MIPSSourceVectors.h"
 #include "neverd/ir/med/MedABIPass.h"
-#include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedNoReturn.h"
+#include "neverd/ir/med/MedProbingLoads.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -348,8 +348,6 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
   // now recovered call sites, append the trailing stack parameters, and pad
   // every call to that arity.  The emitter spills these into the frame headroom
   // so the unchanged va_arg walk reads the caller's overflow arguments.
-  if (medStackProjection(Opts) == MedStackProjection::Source)
-    med_calling_conv_detail::boundSourcePrintCalls(Img, Result.MedFuncs);
   finalizeVariadicCallees(Result.MedFuncs, Img.Arch, Img.abiFormat(),
                           Img.Exports, &Img, &Result.callArgumentSources());
   if (Img.Arch == Arch::ARM)
@@ -405,6 +403,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
         !admitsRequestedFunctions(Img, Opts, Result, ModeName, Result.Error) ||
         !admitsSomeFunction(Img, Result, ModeName, Result.Error))
       return false;
+  } else {
+    markProbingLoads(Result.MedFuncs, Img);
   }
 
   if (Opts.SourceProjection && !Opts.PatchMode)

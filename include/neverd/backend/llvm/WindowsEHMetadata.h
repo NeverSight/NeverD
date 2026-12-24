@@ -34,6 +34,17 @@ inline constexpr llvm::StringLiteral
 /// `__finally` whose pad unwinds to the switch.
 inline constexpr llvm::StringLiteral
     HandlerResume("neverd.source.handler-resume");
+/// Source-only, on a termination handler that leaves by a local unwind into
+/// the function whose scope it ends: it returns the address it resumes that
+/// function at, or zero, and the `__finally` that calls it goes on there.
+inline constexpr llvm::StringLiteral
+    HandlerResumesParent("neverd.source.seh-handler-resumes");
+/// Source-only, on a function whose complete SEH scope table the IR states:
+/// every row that guards code the function holds has its range and handler
+/// there. Where none is left in what is printed, as for a table without a row
+/// or rows over code nothing reaches, printed C loses no `__try`.
+inline constexpr llvm::StringLiteral
+    SEHScopesLowered("neverd.source.seh-scopes-lowered");
 /// Source-only, on a function with Microsoft C++ tables: printed C states
 /// its calls in states through neverd_eh_msvc_invoke (emitSourceMsvcCxx).
 inline constexpr llvm::StringLiteral

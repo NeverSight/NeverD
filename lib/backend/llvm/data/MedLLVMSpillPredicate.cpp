@@ -1954,4 +1954,37 @@ bool MedLLVMEmitter::frameSlotReloadUsedLocally(const MedVar &StoreAddr) const {
   return SlotReloadUsedLocallyCache.at(*SK);
 }
 
+std::optional<uint64_t>
+MedLLVMEmitter::rebuiltStoredAddress(const MedVar &StoreAddr,
+                                     const MedVar &Stored) const {
+  const unsigned PointerSize = getTargetRegInfo(TargetArch).PointerSize;
+  if (!Img || usesOriginalImageStorage() || PointerSize == 0 ||
+      Stored.Size != PointerSize || frameSlotReloadUsedLocally(StoreAddr))
+    return std::nullopt;
+  const ConstantProvenanceSummary Occurrence =
+      summarizeConstantProvenance(Stored);
+  const bool AddressRelation =
+      Occurrence.Model == ConstantProvenanceSummary::ValueModel::Address;
+  if (Occurrence.hasExplicitProvenance() && !AddressRelation)
+    return std::nullopt;
+  // Address is producer evidence that this value is a complete address
+  // relation, so the width-aware arithmetic folder may follow it. Ordinary
+  // values keep to the COPY-only trace: a wider one would turn low integer
+  // coincidences into data pointers.
+  const std::optional<uint64_t> Address =
+      AddressRelation ? traceValueVA(Stored) : traceSSAConst(Stored);
+  if (!Address)
+    return std::nullopt;
+  // Reuse getVar's address intent instead of treating mapped bytes as evidence
+  // that a stored integer is a pointer. Exact address producers still
+  // authorize low-address objects.
+  const Segment *Seg = Img->getSegmentFor(*Address);
+  if ((!AddressRelation &&
+       !getVarHasDirectDataSymbolizationIntent(*Address, Stored.Size)) ||
+      !Seg || !Seg->isReadable() || Seg->isWritable() || Seg->isExecutable() ||
+      Seg->Data.empty())
+    return std::nullopt;
+  return Address;
+}
+
 } // namespace neverd

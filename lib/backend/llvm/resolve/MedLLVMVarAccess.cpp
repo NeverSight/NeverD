@@ -1387,6 +1387,14 @@ llvm::Value *MedLLVMEmitter::getVar(const MedVar &V,
           return Builder.CreatePtrToInt(Code, sizeToType(V.Size),
                                         "codeptr.entry");
 
+      // Even when the rest of a linked image stays at its original
+      // addresses, a literal in the executable mapping needs a data
+      // identity in source. A scalar with the same number does not.
+      if (V.Provenance == ConstantAddressProvenance::Address && Img &&
+          Img->DataInCode.count(V.ConstVal) && !isSlotTableInCode(V.ConstVal))
+        if (auto *Literal = resolveSymbolStringLiteral(V.ConstVal))
+          return Builder.CreatePtrToInt(Literal, sizeToType(V.Size), "literal");
+
       if (V.Provenance == ConstantAddressProvenance::Address && Img &&
           !usesOriginalImageStorage() && Img->isCodeAddress(V.ConstVal) &&
           !isSlotTableInCode(V.ConstVal)) {

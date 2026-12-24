@@ -1998,6 +1998,34 @@ std::optional<int64_t> relStackOff(const MedFunc &Func,
   return safety::detail::checkedStackOffset(*Base, Step->Delta, Step->Subtract);
 }
 
+bool addressedBelowItsStackPointer(const MedFunc &Func,
+                                   const TargetRegInfo &TRI, MedVar Address,
+                                   MedDefSiteIndex *Defs) {
+  int64_t Displacement = 0;
+  for (int Depth = 0;
+       Depth <= ::neverd::limits::ir::kMedABIPassSupportRelStackOffDepthLimit;
+       ++Depth) {
+    if (Address.isConst())
+      return false;
+    if (Address.Kind == MedVar::Reg && Address.RegOff == TRI.StackPointer)
+      return Displacement < 0;
+    const MedDefSite Site =
+        Defs ? Defs->find(Address) : findFuncDef(Func, Address);
+    if (Site.Ambiguous || Site.Phi || !Site.Op)
+      return false;
+    const auto Step = parseStackAddressStep(*Site.Op);
+    if (!Step)
+      return false;
+    const auto Next = safety::detail::checkedStackOffset(
+        Displacement, Step->Delta, Step->Subtract);
+    if (!Next)
+      return false;
+    Displacement = *Next;
+    Address = *Step->Base;
+  }
+  return false;
+}
+
 std::pair<va_t, va_t> RelocationSymbolIndex::kernelLogData() const {
   if (!LogData)
     LogData = x86LinuxLogData(Img);

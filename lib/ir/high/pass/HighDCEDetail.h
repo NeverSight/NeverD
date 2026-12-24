@@ -44,6 +44,17 @@ void countExprVarUses(const ExprPtr &E, VarKeyMap<int> &Uses,
 /// Reads and effects belong to their original statement. Without an ordering
 /// proof, expression propagation cannot move or duplicate them at a use.
 bool containsNonMovableEffect(const ExprPtr &E);
+/// Whether evaluating \p E makes a call, at any depth: a conversion of a
+/// call's result, or a part of it, makes the call as much as the result does.
+bool containsCall(const HighExpr *E);
+/// Nothing reads the value \p S assigns. Make \p S the statement of the calls
+/// and stores the value makes; \returns false where it makes none, and \p S
+/// can go.
+bool keepOnlyEffects(HighStmt &S);
+/// Nothing reads the value \p S assigns, a conversion of one read that must
+/// happen (HighExpr::SourceObservedLoad): make \p S the statement of that
+/// read. \returns false where the value is anything else.
+bool keepObservedRead(HighStmt &S);
 /// Return whether a use was replaced after the stability proof admitted it.
 bool inlineSingleDefs(std::vector<HighStmt> &Stmts,
                       const VarKeyMap<ExprPtr> &Defs);
@@ -71,7 +82,8 @@ void elimUnreadPrivateFrameStores(HighFunc &Func, Arch Architecture);
 /// nothing observes. Where \p Format's convention leaves the value undefined
 /// (an alignment `push rax`), the store goes unless the function reads one of
 /// its bytes back before it overwrites it. A scratch register the function
-/// takes no parameter in may still hold a value (i386 `push eax`): its store
+/// takes no parameter in may still hold a value (i386 `push eax`, and any in a
+/// function that keeps the registers of the code it interrupted): its store
 /// goes only if the function also makes no call and hands no frame address on
 /// before it has overwritten every byte it reads.
 void elimUndefinedEntryScratchStores(HighFunc &Func, Arch Architecture,

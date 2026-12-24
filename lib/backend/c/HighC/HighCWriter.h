@@ -16,6 +16,7 @@
 
 #include "../../AArch64OriginalMemory.h"
 #include "../CIdentifier.h"
+#include "../COFFSEHTransfer.h"
 #include "../CSourceRecorder.h"
 #include "../CValueAvailability.h"
 #include "../CallArgumentConstants.h"
@@ -49,6 +50,8 @@
 #include "llvm/ADT/StringMap.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <map>
@@ -64,6 +67,9 @@
 #include <vector>
 
 namespace neverd {
+namespace c_stub {
+enum class FaultCare : uint8_t;
+}
 
 namespace c_detail {
 struct WindowsPrintfCall;
@@ -218,15 +224,16 @@ public:
   /// Records the functions and objects the text names in the source map
   /// (HighCSourceNames.cpp).
   void recordSourceNames(const std::vector<HighFunc> &Funcs);
-  /// Declares a typedef of their own name for the records the signatures
-  /// point to, unless an ordinary identifier of the unit holds the name: a
+  /// Declares a typedef of their own name for records the signatures or
+  /// frame locals point to, unless a unit identifier holds the name: a
   /// routine it calls (\p CallTargets) or defines, or an object, as glibc's
   /// stat is a function beside its struct stat.  A routine a header the
   /// unit includes declares (calleeHeaders) leaves its records to the
   /// header, whose names for them the unit does not know: bionic's
   /// pthread_mutex_t is a typedef of an unnamed record.
   void writeSourceRecordDeclarations(const std::vector<HighFunc> &Funcs,
-                                     const std::set<std::string> &CallTargets);
+                                     const std::set<std::string> &CallTargets,
+                                     llvm::ArrayRef<TypeRef> FramePointers);
   /// The records the unit declares a typedef of their own name for, which
   /// it can spell by that name alone.
   std::set<std::string> RecordTypedefs;
@@ -277,7 +284,8 @@ public:
   void prepareExternalFunctionIdentifiers(const std::vector<HighFunc> &Funcs);
   std::string functionIdentifier(const HighFunc &Func) const;
   std::string functionIdentifier(llvm::StringRef SourceName) const;
-  void collectMemoryTypes(const std::vector<HighFunc> &Funcs);
+  /// Also return the pointer types of memory slots the preamble must name.
+  std::vector<TypeRef> collectMemoryTypes(const std::vector<HighFunc> &Funcs);
   std::optional<c_float::Conversion>
   floatToIntegerConversion(const HighExpr &E) const;
   bool MayHaveCursorBase = false;
@@ -322,7 +330,8 @@ public:
   /// number (no symbol sizes the target, so C declares no object for it).
   std::string relocatedTargetNote(va_t Slot) const;
   std::string memoryTypeName(const TypeRef &Ty) const;
-  void writeIncludes(const std::vector<HighFunc> &Funcs);
+  void writeIncludes(const std::vector<HighFunc> &Funcs,
+                     llvm::ArrayRef<TypeRef> FramePointers);
   void writeMemoryHelpers();
   void writeX87ContextHelpers(const std::vector<HighFunc> &Funcs);
   std::string renderX87ContextCall(const HighExpr &E);
@@ -447,7 +456,16 @@ public:
   TypeRef cxxScalarThrowType(const HighExpr &ThrowCall) const;
   void writeCExceptionRegion(const HighStmt &Stmt, int Indent);
   std::string sehFilterName(const HighEHClause &Clause);
+  /// The function at \p Entry in the form a call of it follows: one the unit
+  /// defines, else one of CEmitterOptions::KnownCallees.
+  const HighFunc *calleeFormAt(va_t Entry) const;
   std::optional<int64_t> sehFilterFrameOffset(const HighEHClause &Clause) const;
+  /// Whether the text of \p Func hands its frame to a filter's function.
+  bool sehFilterReadsFrame(const HighFunc &Func) const;
+  /// Whether the filter of \p Clause, a function of the unit, takes more than
+  /// its call can pass: the frame of a function whose storage does not stand
+  /// for it.
+  bool sehFilterLacksFrame(const HighEHClause &Clause) const;
   std::string sehFilterCallText(const HighEHClause &Clause);
   void writeUnstructuredSEHRegion(const HighStmt &Stmt, int Indent);
   /// The blocks the exception runtime enters for except clauses \p Entries of
@@ -512,6 +530,13 @@ public:
   /// The identifier the function's tables print under, once a call they
   /// cover is found.
   std::string MsvcFunctionTable;
+  /// The calls of setjmp in another state than the floor, which
+  /// neverd_eh_msvc_setjmp makes, by their place in the function's table of
+  /// them; and the states.
+  std::map<const HighExpr *, size_t> MsvcSetjmps;
+  std::vector<int32_t> MsvcSetjmpStates;
+  /// \p E, one of them, as it prints.
+  std::string msvcSetjmpText(const HighExpr &E, size_t Place);
   /// How far below the entry stack pointer the function's establisher frame
   /// lies, and that address in the C frame, as the invokes pass it.
   uint64_t MsvcEstablisherBytes = 0;
@@ -625,6 +650,9 @@ public:
   bool writeItaniumInvoke(const HighStmt &Stmt, int Indent);
   /// The call \p S makes as its value, read through an integer view or not.
   const HighExpr *itaniumStatementCall(const HighStmt &S) const;
+  /// Whether \p E is a compiler builtin that names a part of the function's
+  /// own frame: no code calls it, and it raises nothing.
+  static bool namesOwnFrame(const HighExpr &E);
   struct ItaniumClause {
     std::string Symbol;
     int64_t Filter = 0;
@@ -706,6 +734,13 @@ public:
   void decideTryExits(const std::vector<HighStmt> &Stmts,
                       const std::vector<va_t> &Continuation,
                       std::set<std::pair<va_t, va_t>> &Kept);
+  /// Find where the jumps of \p Func that leave a `__try` land in code Clang
+  /// would keep in that `__try` (SEHLandings, SEHLandingsBehind).
+  void planSEHStates(const HighFunc &Func);
+  static std::string sehTestLabel(unsigned Number);
+  /// The body of the loop \p Loop, whose head or test a `continue` in it goes
+  /// on with.
+  void writeLoopBody(const HighStmt &Loop, int Indent);
   /// Where the try \p Stmt, whose clause bodies are all empty, splits at a
   /// jump into its protected body: it prints as consecutive tries.
   std::optional<size_t> sehTrySplitPoint(const HighStmt &Stmt) const;
@@ -1113,7 +1148,8 @@ public:
   std::string indirectCalleeStr(const HighExpr &E,
                                 const TypeRef &ReturnType = nullptr,
                                 const TypeRef &FunctionType = nullptr,
-                                std::optional<uint8_t> Regparm = std::nullopt);
+                                std::optional<uint8_t> Regparm = std::nullopt,
+                                const libc::LibCPrototype *Prototype = nullptr);
   const HighExpr *unwrapIntegerView(const HighExpr *E) const;
   /// The instruction a call \p E of an intrinsic that keeps its operand was
   /// lifted from (`brk #0x3E8`, intrinsicInstructionText); empty for any
@@ -1471,9 +1507,8 @@ public:
                       uint64_t BBytes) const;
   std::optional<int64_t>
   certifiedFrameStorageDisplacement(const HighExpr &E) const;
-  /// Whether the alignment precondition \p Call always holds in C: its
-  /// address is a slot of the frame storage, whose layout gives the slot the
-  /// alignment the entry stack pointer's residue gives it in the machine.
+  /// Whether the ABI or the projected frame layout proves the alignment
+  /// precondition \p Call without observing a C object's address.
   bool frameStorageAlignmentHolds(const HighExpr &Call);
   /// The va_start forwarder \p Func is, as C prints it (`T f(named, ...)`):
   /// none where a source or debug signature declares its parameters.
@@ -1562,6 +1597,10 @@ public:
   /// text could not be shown to be an integer.
   std::optional<std::string> implicitIntegerConversion(const HighExpr &E,
                                                        const TypeRef &To);
+  /// The object of \p Type at \p Address as one C must read, or with
+  /// \p Write write, where the program does.
+  std::string observedObjectText(const TypeRef &Type, const HighExpr &Address,
+                                 bool Write);
   /// \p Value as stored to memory of type \p To with \p Ordering.
   std::string storedValueText(const HighExpr &Value, const TypeRef &To,
                               NdMemoryOrdering Ordering);
@@ -1846,22 +1885,89 @@ public:
   /// Tries whose empty __except arm resumes where the try falls through, so
   /// the arm prints no jump to its handler.
   std::set<const HighStmt *> FallthroughExceptArms;
+  /// The statements, and the loops and switches a `break` leaves, that
+  /// c_stub::writeSEHStateReset goes before or behind (planSEHStates).
+  std::set<const HighStmt *> SEHLandings;
+  std::set<const HighStmt *> SEHLandingsBehind;
+  /// The same for the test of a do-while that only such a `continue` reaches,
+  /// with the number of the label it jumps to at the end of the body.
+  std::map<const HighStmt *, unsigned> SEHLandingsAtTest;
+  /// The loop whose body is printing, which a `continue` goes on with.
+  const HighStmt *ContinuedLoop = nullptr;
   /// While the protected body of a __try prints: the labels where that try
   /// falls through.  A goto there leaves the body as `__leave` does.
   std::vector<va_t> LeaveTargets;
   /// tryLeaveTargets of the try statement writeStmts is about to print.
   std::vector<va_t> NextTryLeaveTargets;
-  /// The enclosing finally's single nonlocal destination, if any.
+  /// The `__finally` clause being printed, when its jumps leave for the code
+  /// around its try (FinallyTransfers).
+  struct FinallyClause {
+    llvm::ArrayRef<va_t> Exits;
+    /// See c_stub::finallyVariable.
+    unsigned Number = 0;
+    /// While a try of the clause prints that has a `__finally` of its own,
+    /// which a jump out runs on its way: the labels behind that try such
+    /// jumps go to first, by the number of the exit.
+    std::map<size_t, std::string> *Landings = nullptr;
+  };
+  FinallyClause LeftClause;
   bool FinallyReturns = false;
-  va_t FinallyResume = InvalidVA;
+  /// How many labels of FinallyClause::Landings the function has.
+  unsigned FinallyLandings = 0;
+  /// The number of \p Target among the exits of LeftClause, or 0.
+  size_t finallyExit(va_t Target) const;
+  /// The label that the clause's jumps to exit \p Number go to behind the
+  /// tries they leave.
+  const std::string &finallyLanding(size_t Number);
+  /// The statement by which Clang goes on at \p Target from here.
+  std::string finallyExitStatement(va_t Target);
+  c_stub::SEHTransfer finallyTransfer() const {
+    return {std::max<size_t>(LeftClause.Exits.size(), 1), LeftClause.Number};
+  }
+  /// What the statement of a `__try` with a `__finally` adds for Clang.
+  struct FinallyPlan {
+    /// The clause leaves for these labels of the code around, or by a return
+    /// where there are none (FinallyTransfers).
+    bool Transfer = false;
+    llvm::ArrayRef<va_t> Exits;
+    /// Jumps of the clause around the try out of it run this `__finally` on
+    /// their way.
+    bool LeavesAround = false;
+    /// The clause's one statement where the try itself keeps whether it ended
+    /// normally, which that statement asks.
+    const HighStmt *Test = nullptr;
+    /// The clause runs once, by whichever way comes first.
+    bool Once = false;
+
+    c_stub::SEHTransfer transfer(unsigned Number) const {
+      return {std::max<size_t>(Exits.size(), 1), Number};
+    }
+  };
+  /// The plan of \p Try inside a clause that leaves for \p Around, if any.
+  FinallyPlan planFinally(const HighStmt &Try,
+                          llvm::ArrayRef<va_t> Around) const;
+  /// The tries inside a `__finally` whose variables the function's own try
+  /// statement around them declares, with the numbers that tell them apart.
+  std::map<const HighStmt *, unsigned> NestedFinallies;
+  /// Declares them around \p Try. False where there are none.
+  bool declareNestedFinallies(const HighStmt &Try, const FinallyPlan &Plan,
+                              int Indent);
   std::set<const HighExpr *> RegistrationCaptures;
   bool isRegistrationCapture(const HighExpr &Call, bool EH4) const;
-  bool TrackTryFallthrough = false;
+  /// The variable that keeps whether the try whose body prints ended normally,
+  /// or empty.
+  std::string TryEndFlag;
+  /// The statement of the clause being printed that asks it, and its variable.
   const HighStmt *FinallyTest = nullptr;
-  // A present entry with no label resumes with a void return.
-  std::map<const HighStmt *, std::optional<va_t>> FinallyTransfers;
+  std::string FinallyTestFlag;
+  /// The labels outside its `__finally` that each try's jumps there go to, or
+  /// none where the clause returns from the void function.
+  std::map<const HighStmt *, llvm::SmallVector<va_t, 1>> FinallyTransfers;
   bool hasWin32HandlerContinuation(const HighFunc &Func) const;
   void planFinallyTransfer(const HighStmt &Stmt);
+  /// What \p Func, printed as C, asks of its compiler for a fault that enters
+  /// an `__except` (COFFSEHFaults.h).
+  c_stub::FaultCare careOverFaults(const HighFunc &Func) const;
   /// Labels already printed in the current function; C allows each once.
   std::set<va_t> EmittedLabels;
   bool HasCIntrinsics = false;
@@ -1876,6 +1982,8 @@ public:
   std::map<std::tuple<Intrinsic, uint32_t, NdMemoryAddressSpace>, std::string>
       X87ContextHelperNames;
   std::map<std::pair<Intrinsic, unsigned>, std::string> X86FPStateHelpers;
+  /// Raises a Windows program's divide error; empty where no division needs it.
+  std::string X86DivideErrorHelper;
   std::map<std::pair<Intrinsic, unsigned>, std::string> MIPSScalarHelpers;
   bool UsesX87Extended = false;
   /// Checked addition of the dynamic frame's outgoing call storage.
@@ -2046,6 +2154,9 @@ public:
     /// Call-site pointee (`ArgList* args`) kept even when PDB `Type` is richer
     /// (`TPtr`). Interior stores prefer this overlay (`values_` vs `p`).
     TypeRef CallType;
+    /// Largest constant byte count when every use of the address is a
+    /// noncapturing byte transfer. Zero for any other address use.
+    uint64_t BorrowedBytes = 0;
     bool AddressTaken = false;
     bool UsedAsMemory = false;
     /// A run-time choice (`(p & m) | (&slot & ~m)`, `csel` between slots)
@@ -2103,6 +2214,8 @@ public:
     uint64_t Size = 0;
   };
   std::map<int64_t, FrameRecordMember> FrameRecordMembers;
+  /// Entry displacement of the first byte of the emitted record.
+  int64_t FrameRecordStart = 0;
   /// The member at \p Addr that holds a record's pointer an out-parameter
   /// stores (collectFrameRecordMembers), read whole or at its address.
   const FrameRecordMember *statedFrameRecordMember(const HighExpr &Addr,
@@ -2112,7 +2225,7 @@ public:
   TypeRef outParameterRecordPointer(const HighExpr &Call, size_t Index) const;
   /// What each slot was named before frame storage replaced it.
   std::map<int64_t, std::string> FrameSlotNamesBeforeStorage;
-  void collectFrameRecordMembers(const HighFunc &Func, uint64_t FrameBaseOffset,
+  void collectFrameRecordMembers(const HighFunc &Func, int64_t FrameBaseOffset,
                                  uint64_t StorageSize);
   /// A type a member holds or a view reads: a float, a double, or an integer
   /// of a C scalar's width.

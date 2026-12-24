@@ -3429,14 +3429,21 @@ TEST(GoWriteBarriers, AStoringBarrierReadsItsGoroutine) {
   // value at entry ...
   EXPECT_NE(Text.find("%%r14"), std::string::npos) << Text;
   EXPECT_NE(Text.find("(g + 0x30)"), std::string::npos) << Text;
-  // ... and that read, the first statement, ends no prefix of frame
-  // addresses: the saves of R10 and R11, which nothing reads back, still go,
-  // while the frame word the function fills stays.
-  EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos) << Text;
-  EXPECT_EQ(Text.find("var_m20"), std::string::npos) << Text;
-  EXPECT_EQ(Text.find("var_m18"), std::string::npos) << Text;
+  // ... and the frame word the function fills stays.  Compiled code enters
+  // the barrier with live values in every register, so the saves of R10 and
+  // R11 read them, as they do the others a real barrier saves.
   EXPECT_NE(Text.find("stack_storage.var_m28 = "), std::string::npos) << Text;
   EXPECT_NE(Text.find("main_flush();"), std::string::npos) << Text;
+  const auto Reads = [](const std::string &C, llvm::StringRef Register) {
+    return std::regex_search(C, std::regex("__asm__ volatile\\(\"mov\\{q %%" +
+                                           Register.str() + ","));
+  };
+  const std::string Lifted = llvmCBody(T.Img, "runtime_gcWriteBarrier");
+  for (const std::string &C : {Text, Lifted}) {
+    EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+    EXPECT_TRUE(Reads(C, "r10")) << C;
+    EXPECT_TRUE(Reads(C, "r11")) << C;
+  }
 }
 
 namespace {

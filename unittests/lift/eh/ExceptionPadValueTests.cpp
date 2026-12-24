@@ -14,6 +14,7 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "../core/SourceCallExecution.h"
 #include "gtest/gtest.h"
 
 #include "neverd/Common.h"
@@ -177,6 +178,134 @@ finally.pad:
       << Function;
   EXPECT_NE(storeBefore(Function, "work(2);", "0xC"), std::string::npos)
       << Function;
+}
+
+/// Runs \p Unit with \p Main. The \p RaiseAt-th call of work raises, and the
+/// clause that runs then passes work the pad's value: SEEN(RaiseAt, Call) is
+/// that value, or -1 where no call raised. Asking for missing machine state
+/// ends the program: well once a call has raised, badly before.
+void run(const Printed &Unit, const std::string &Main) {
+  source_call_execution_test::compileAndRun(
+      R"(#include <setjmp.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdlib.h>
+static jmp_buf Pad, Out;
+static volatile int RaiseAt, Calls, Raised, Seen;
+void work(uint32_t Value) {
+  if (Raised) {
+    Seen = Value;
+    longjmp(Out, 1);
+  }
+  if (++Calls == RaiseAt) {
+    Raised = 1;
+    longjmp(Pad, 1);
+  }
+}
+#define SEEN(At, Call)                                                         \
+  (Calls = Raised = 0, RaiseAt = At, setjmp(Out) ? Seen : ((void)Call, -1))
+static void missing(int Signal) { _Exit(Raised ? 0 : 99); }
+static void endWhereMissing(void) {
+  signal(SIGILL, missing);
+#ifdef SIGTRAP
+  signal(SIGTRAP, missing);
+#endif
+}
+#define __try if (!setjmp(Pad))
+#define __finally if (Raised)
+#define AbnormalTermination() 1
+)" + Unit.Source +
+          Main,
+      {"-O0", "-Wno-everything"});
+}
+
+TEST(ExceptionPadValue, AMissingValueIsReportedWhereItIsUsed) {
+  // The first call has no value for the pad, the second has one. Only the
+  // clause that reads the value of the first can meet the failure.
+  const Printed Unit = print(R"ir(
+declare i32 @__neverd_source_unknown_i32() "neverd.source.unknown-value"
+define i32 @lost(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  %unknown = call i32 @__neverd_source_unknown_i32()
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %mid unwind label %pad
+mid:
+  invoke void @work(i32 2) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %done unwind label %pad
+done:
+  ret i32 0
+pad:
+  %v = phi i32 [ undef, %entry ], [ %unknown, %body ], [ 7, %mid ], [ 8, %end ]
+  %c = cleanuppad within none []
+  call void @work(i32 %v) [ "funclet"(token %c) ]
+  cleanupret from %c unwind to caller
+}
+)ir");
+  EXPECT_TRUE(Unit.Refused.empty())
+      << Unit.Refused.front().Name << ": " << Unit.Refused.front().Reason;
+  run(Unit, R"(
+int main(void) {
+  if (SEEN(0, lost(0)) != -1) return 1;
+  if (SEEN(2, lost(0)) != 7) return 2;
+  endWhereMissing();
+  SEEN(1, lost(0));
+  return 3;
+})");
+}
+
+TEST(ExceptionPadValue, AMissingValueStaysOneOnTheWayToItsPad) {
+  // A loop has the value from its second round on, and a choice may take the
+  // missing one: what the edge carries is no value only on those ways.
+  const Printed Unit = print(R"ir(
+declare i32 @__neverd_source_unknown_i32() "neverd.source.unknown-value"
+define i32 @carried(i32 %a, i32 %b) personality ptr @__C_specific_handler {
+entry:
+  %unknown = call i32 @__neverd_source_unknown_i32()
+  br label %loop
+loop:
+  %held = phi i32 [ %unknown, %entry ], [ %a, %again ]
+  %round = phi i32 [ 0, %entry ], [ %next, %again ]
+  %other = icmp eq i32 %b, 0
+  %chosen = select i1 %other, i32 9, i32 %held
+  %half = trunc i32 %held to i16
+  %low = zext i16 %half to i32
+  invoke void @llvm.seh.try.begin() to label %body unwind label %pad
+body:
+  invoke void @work(i32 1) to label %mid unwind label %pad
+mid:
+  invoke void @work(i32 2) to label %end unwind label %pad
+end:
+  invoke void @llvm.seh.try.end() to label %again unwind label %pad
+again:
+  %next = add i32 %round, 1
+  %more = icmp ult i32 %next, 2
+  br i1 %more, label %loop, label %done
+done:
+  ret i32 0
+pad:
+  %v = phi i32 [ %chosen, %loop ], [ %chosen, %body ], [ %low, %mid ], [ %held, %end ]
+  %c = cleanuppad within none []
+  call void @work(i32 %v) [ "funclet"(token %c) ]
+  cleanupret from %c unwind to caller
+}
+)ir");
+  EXPECT_TRUE(Unit.Refused.empty())
+      << Unit.Refused.front().Name << ": " << Unit.Refused.front().Reason;
+  const std::string Rounds = R"(
+int main(void) {
+  // Nothing asks for the value while no call raises.
+  if (SEEN(0, carried(5, 1)) != -1) return 1;
+  // The choice of the other value has one in the first round too.
+  if (SEEN(1, carried(5, 0)) != 9) return 2;
+  // The second round has the value, and its low half.
+  if (SEEN(3, carried(5, 1)) != 5) return 3;
+  if (SEEN(4, carried(0x10006, 1)) != 6) return 4;
+  endWhereMissing();
+)";
+  run(Unit, Rounds + "  SEEN(1, carried(5, 1));\n  return 5;\n}\n");
+  run(Unit, Rounds + "  SEEN(2, carried(5, 0));\n  return 6;\n}\n");
 }
 
 TEST(ExceptionPadValue, FrozenUndefinedEdgePrints) {

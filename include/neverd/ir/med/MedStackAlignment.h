@@ -22,7 +22,10 @@ namespace neverd {
 /// How execution reaches \p Func when the image says the kernel enters its
 /// address as \p AtEntry.  The kernel leaves no return address at a process
 /// entry point, so code there that returns was called instead: a test harness
-/// or a loader can call an image's entry point as a function.
+/// or a loader can call an image's entry point as a function.  A function
+/// whose own unwind record begins below the error code of a processor
+/// exception is entered like a process wherever it stands: with an aligned
+/// stack pointer and no return address (x64EntersBelowAnErrorCode).
 StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry);
 
 /// A synthetic PE32 runtime-entry definition, with its full register carrier.
@@ -40,12 +43,17 @@ void simplifyProvenStackAlignment(MedFunc &Func, Arch Architecture,
                                   StackEntryKind Entry = StackEntryKind::Call);
 
 /// The offset of \p Value from the authenticated entry stack pointer, when
-/// copies, constant additions and proven alignment masks define it from that
+/// copies, constant adjustments and proven low address bits define it from that
 /// pointer.
 std::optional<int64_t>
 entryStackOffset(const MedFunc &Func, const MedVar &Value, Arch Architecture,
                  BinaryFormat Format,
                  StackEntryKind Entry = StackEntryKind::Call);
+
+/// The register bias that may be omitted from both synthetic storage
+/// layouts. Zero unless every access fits in the allocated private bytes.
+int64_t privateFrameBias(const MedFunc &Func, Arch Architecture,
+                         BinaryFormat Format);
 
 /// entryStackOffset of each of \p Values, by one proof over \p Func.
 std::vector<std::optional<int64_t>>

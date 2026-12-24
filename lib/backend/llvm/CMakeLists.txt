@@ -88,12 +88,16 @@ add_neverd_component_library(NeverDBackendLLVM
   data/MedLLVMSpillPredicate.cpp
   data/MedLLVMSymbolizedPtr.cpp
   data/MedLLVMWritableData.cpp
+  eh/MedLLVMBlockHomes.cpp
   eh/MedLLVMExceptionMetadata.cpp
+  eh/MedLLVMGuardedAccesses.cpp
   eh/MedLLVMNativeCxxEH.cpp
   eh/MedLLVMNativeItaniumEH.cpp
   eh/MedLLVMNativeSEH.cpp
+  eh/MedLLVMRuntimeRoutine.cpp
   eh/MedLLVMSourceGo.cpp
   eh/MedLLVMSourceMsvcCxx.cpp
+  eh/SEHHandlerResume.cpp
   X86/MedLLVMRegistrationIncoming.cpp
   X86/MedLLVMRegistrationSEHProof.cpp
   X86/MedLLVMRegistrationSEHFrameStores.cpp

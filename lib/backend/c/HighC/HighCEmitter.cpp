@@ -29,6 +29,7 @@
 #include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86Bound.h"
 #include "../render/X86/X86DescriptorState.h"
+#include "../render/X86/X86DivideError.h"
 #include "../render/X86/X86FPStateHelpers.h"
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86ScalarSystem.h"
@@ -53,6 +54,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/CxxObjectActions.h"
@@ -663,6 +665,9 @@ std::string HighCWriter::functionIdentifier(llvm::StringRef SourceName) const {
   if (auto It = ExternalFunctionIdentifiers.find(Name);
       It != ExternalFunctionIdentifiers.end())
     return It->second;
+  // A builtin a pass calls is spelled as C spells it; no symbol names it.
+  if (SourceName.starts_with("__builtin_"))
+    return SourceName.str();
   // A reference keeps its symbol's exact C name, which it links by.
   auto [Spelled, First] = ReferenceIdentifiers.try_emplace(SourceName);
   if (First) {
@@ -695,9 +700,12 @@ HighCWriter::floatToIntegerConversion(const HighExpr &E) const {
   return Shape;
 }
 
-void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
+std::vector<TypeRef>
+HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
+  std::vector<TypeRef> FramePointers;
   std::set<std::string> Names;
   StackAllocationSizeHelper.clear();
+  X86DivideErrorHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
   FloatExtremaHelpers.clear();
@@ -785,6 +793,12 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         It->second = GlobalIdentifierAllocator.allocate(
             x86FPStateCHelper(E.IntrinsicId, Bytes), "nd_fp_state");
     }
+    if (E.Kind == ExprKind::Call &&
+        E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
+        raisesX86DivideError(Opts.TheArch, Opts.Format) &&
+        X86DivideErrorHelper.empty())
+      X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
+          X86DivideErrorCHelper, "nd_divide_error");
     if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::LZCOUNT &&
         !E.Operands.empty() && E.Operands[0]) {
       const unsigned Bits = countedBits(*E.Operands[0]);
@@ -945,6 +959,13 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
     // Shared expressions can have different memory spellings in each body.
     Seen.clear();
     collectNamedFrameSlots(Func);
+    // A debug pointer (e.g. a catch variable) can be recovered solely
+    // from loads and stores. It need not have a HighLocal. Reuse the
+    // slot's chosen type instead of guessing another debug coordinate.
+    if (Opts.EmitIncludes)
+      for (const auto &[Disp, Slot] : FrameSlots)
+        if (Slot.Type && Slot.Type->Kind == NdTypeKind::Ptr)
+          FramePointers.push_back(Slot.Type);
     // What this definition's analysis passes read before it collects its
     // slots again (writeFunctionProjection).
     if (!FrameAliases.empty())
@@ -1005,6 +1026,7 @@ void HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   DeclaredFrameAliases = std::move(Aliases);
 
   MemoryTypes = std::move(Names);
+  return FramePointers;
 }
 
 void HighCWriter::writeMemoryHelpers() {
@@ -1018,6 +1040,8 @@ void HighCWriter::writeMemoryHelpers() {
        << "    if (size > UINT64_MAX - " << Area << ") __builtin_trap();\n"
        << "    return size + " << Area << ";\n}\n\n";
   }
+  if (!X86DivideErrorHelper.empty())
+    writeX86DivideErrorCHelper(OS, X86DivideErrorHelper, Opts.TheArch);
   for (const auto &[Key, Name] : FloatToIntegerHelpers) {
     auto [Bits, FloatBits, Signed] = Key;
     c_float::writeConversion(
@@ -1935,7 +1959,8 @@ bool HighCWriter::isOwnFunctionName(llvm::StringRef Name,
          Names->count(("_" + Clean).str());
 }
 
-void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
+void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs,
+                                llvm::ArrayRef<TypeRef> FramePointers) {
   // Block copy/dispose helpers can carry the runtime's opaque
   // _Block_object pointer in debug types. Block.h does not declare this
   // private type, so provide only the incomplete name needed for pointer
@@ -2138,7 +2163,7 @@ void HighCWriter::writeIncludes(const std::vector<HighFunc> &Funcs) {
     if (Backing.Header)
       Headers.insert(ImageObjects.at(Backing.Base).Header);
 
-  writeSourceRecordDeclarations(Funcs, CallTargets);
+  writeSourceRecordDeclarations(Funcs, CallTargets, FramePointers);
   // A function whose address the code takes is declared as a callee is.
   for (const std::string &Symbol : AddressTakenFunctions) {
     const std::string Identifier = functionIdentifier(Symbol);
@@ -3153,7 +3178,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                                               Name))
         OS << "extern " << Library.PrototypeDeclaration;
       else
-        OS << debugExternPrototype(Library, Identifier, Name,
+        OS << debugExternPrototype(Library, Declared, Name,
                                    PairIntegerResults.count(Name) != 0)
            << LinkLabel;
       if (NoReturn)
@@ -3259,8 +3284,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                              Known->IntArgs >= 0 && Pops &&
                              *Pops == static_cast<unsigned>(Known->IntArgs) *
                                           pointerBytes(Opts.TheArch);
+        // The compiler knows a second return only by the declaration, and
+        // keeps no value in a register across the call then.
+        const bool ReturnsTwice =
+            !ImportSlot && libc::isReturnsTwiceFunction(Symbol);
         OS << "extern " << (Stdcall ? "__attribute__((stdcall)) " : "")
-           << Return << " " << Declared << "(";
+           << (ReturnsTwice ? "__attribute__((returns_twice)) " : "") << Return
+           << " " << Declared << "(";
         if (const auto Signature = RegisterRecordSignatures.find(Name);
             Signature != RegisterRecordSignatures.end()) {
           const auto Types =
@@ -5282,6 +5312,16 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
     // take them as whole words, which keeps each slot word-aligned: a group
     // that starts at a word does (sort's table, 8 bytes past a 16-byte
     // boundary, which a 16-byte access in it requires).
+    auto RequireAlignment = [&](va_t At, unsigned Align, bool Atomic) {
+      if (Align <= 1)
+        return;
+      if (!Backing.Words.empty() && (GroupBase % Align) % PointerBytes)
+        throw std::invalid_argument(
+            std::string(Atomic ? "an atomic" : "an aligned") +
+            " access in relocated image words at 0x" + llvm::utohexstr(At) +
+            " is less aligned in C than in the image");
+      Backing.Align = std::max(Backing.Align, Align);
+    };
     for (auto It = ImageObjects.lower_bound(GroupBase);
          It != ImageObjects.end() && It->first < GroupEnd; ++It) {
       const ImageObject &Obj = It->second;
@@ -5291,16 +5331,14 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
                                    kMaxAtomicAccessBytes)
               : 0,
           Obj.AlignedBytes));
-      if (Align <= 1)
-        continue;
-      if (!Backing.Words.empty() && (GroupBase % Align) % PointerBytes)
-        throw std::invalid_argument(
-            std::string(Obj.AtomicBytes ? "an atomic" : "an aligned") +
-            " access in relocated image words at 0x" +
-            llvm::utohexstr(It->first) +
-            " is less aligned in C than in the image");
-      Backing.Align = std::max(Backing.Align, Align);
+      RequireAlignment(It->first, Align, Obj.AtomicBytes != 0);
     }
+    // A named import can lose its load but retain its alignment guard.
+    // The address still lies in this group, without a separate object
+    // starting at that byte. Preserve the original residue in the backing.
+    for (auto It = GuardedAlignments.lower_bound(GroupBase);
+         It != GuardedAlignments.end() && It->first < GroupEnd; ++It)
+      RequireAlignment(It->first, It->second, false);
     Backing.Pad = Backing.UsesOriginalAddress ? 0 : GroupBase % Backing.Align;
     // A C library header's object is the header's, and the reads of its
     // members within it: its bytes are its address's, as aligned as the
@@ -6190,9 +6228,9 @@ void HighCWriter::writeAll(const std::vector<HighFunc> &Funcs) {
   prepareExternalFunctionIdentifiers(Funcs);
   collectGoStaticClosures(Funcs);
   collectGoExceptionReferences(Funcs);
-  collectMemoryTypes(Funcs);
+  const auto FramePointers = collectMemoryTypes(Funcs);
   discoverHiddenCxxThrowCtors(Funcs);
-  writeIncludes(Funcs);
+  writeIncludes(Funcs, FramePointers);
   NeedsAArch64ShadowStack = Opts.TheArch == Arch::AArch64 &&
                             llvm::any_of(Funcs, [](const HighFunc &Func) {
                               return !Func.Name.empty() &&

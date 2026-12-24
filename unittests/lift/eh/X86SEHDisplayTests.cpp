@@ -513,12 +513,17 @@ TEST(X86SEHDisplay, TheFlagClearedBeforeTheCallIsClearedInTheTry) {
   EXPECT_FALSE(has(Text, "sub_")) << Text;
 }
 
-// __try { *arg0 += 1; } __except (<filter>) { *arg0 += 4; }
-template <typename FilterFn> BinaryImage makeExcept(FilterFn EmitFilter) {
+/// `*arg0 += 1`
+void addOne(Frame &F) { F.addToArgument(1); }
+
+// __try { <guarded> } __except (<filter>) { *arg0 += 4; }
+template <typename FilterFn>
+BinaryImage makeExcept(FilterFn EmitFilter,
+                       void (*EmitGuarded)(Frame &) = addOne) {
   Frame F;
   F.prologue();
   F.level(0);
-  F.addToArgument(1);
+  EmitGuarded(F);
   F.level(-1);
   const size_t ToEnd = F.jumpForward();
   const va_t Filter = F.here();
@@ -1234,6 +1239,94 @@ TEST(X86SEHDisplay, ACallPastAReloadAfterAnotherBodyEntersTheFinally) {
   const std::string Text = analysisViewOfGuarded(F.build());
   EXPECT_EQ(count(Text, "} __finally {"), 2u) << Text;
   EXPECT_FALSE(has(Text, "not lowered")) << Text;
+}
+
+/// `guarded` as the IR a rewrite of the image works on.
+std::string rewritingViewOfGuarded(const BinaryImage &Img) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = true;
+  Opts.NoOpt = true;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  const auto *Function =
+      Result.LlvmModule ? Result.LlvmModule->getFunction("guarded") : nullptr;
+  if (!Function)
+    return {};
+  std::string Text;
+  llvm::raw_string_ostream OS(Text);
+  Function->print(OS);
+  return Text;
+}
+
+/// `*arg0 = arg1 / arg2`: mov eax, [ebp + 0xc]; cdq; idiv dword [ebp + 0x10];
+/// mov ecx, [ebp + 8]; mov [ecx], eax
+void divideArguments(Frame &F) {
+  F.bytes(
+      {0x8b, 0x45, 0x0c, 0x99, 0xf7, 0x7d, 0x10, 0x8b, 0x4d, 0x08, 0x89, 0x01});
+}
+
+/// `return arg1 / arg2`, as a filter.
+void divideInFilter(Frame &F) {
+  F.bytes({0x8b, 0x45, 0x0c, 0x99, 0xf7, 0x7d, 0x10, 0xc3});
+}
+
+// The processor raises the divide error where the division stands, so a
+// handler of its __try takes it. A trap instruction would hand the handler
+// another code, and C that calls through a variable for the assembly no code
+// at all.
+TEST(X86SEHDisplay, ADivisionRaisesItsErrorInsideItsTry) {
+  const BinaryImage Img = makeExcept(
+      [](Frame &F) {
+        F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
+      },
+      divideArguments);
+  for (const std::string &Text :
+       {decompileGuarded(Img), analysisViewOfGuarded(Img)}) {
+    const size_t Try = Text.find("__try {");
+    ASSERT_NE(Try, std::string::npos) << Text;
+    const size_t Raise = Text.find("neverd_divide_error(", Try);
+    ASSERT_NE(Raise, std::string::npos) << Text;
+    EXPECT_LT(Raise, Text.find("__except (", Try)) << Text;
+    EXPECT_FALSE(has(Text.substr(Try), "__builtin_trap()")) << Text;
+    EXPECT_FALSE(has(Text.substr(Try), "(void (*)(")) << Text;
+    EXPECT_EQ(count(Text, "__try {"), 1u) << Text;
+  }
+}
+
+// LLVM drops the pointer to a realigned frame around inline assembly in a
+// function that hands the frame to its handlers, and Clang then refuses the
+// text: the assembly stays in a function of its own.
+TEST(X86SEHDisplay, TheDivideErrorIsRaisedByAFunctionOfItsOwn) {
+  const std::string Text =
+      analysisViewOfGuarded(makeExcept(divideInFilter, divideArguments));
+  const size_t Helper = Text.find("void neverd_divide_error(uint32_t");
+  ASSERT_NE(Helper, std::string::npos) << Text;
+  const size_t Line = Text.rfind("static ", Helper);
+  ASSERT_NE(Line, std::string::npos) << Text;
+  EXPECT_TRUE(has(Text.substr(Line, Helper - Line), "__noinline__")) << Text;
+}
+
+// A rewrite proves what every instruction of a registration frame does to the
+// frame, and inline assembly has no such proof. The error stays a trap there.
+TEST(X86SEHDisplay, ARewriteOfAFrameHoldsNoAssembly) {
+  const std::string Text = rewritingViewOfGuarded(makeExcept(
+      [](Frame &F) {
+        F.bytes({0xb8, 1, 0, 0, 0, 0xc3}); // mov eax, 1; ret
+      },
+      divideArguments));
+  EXPECT_TRUE(has(Text, "call void @llvm.trap()")) << Text;
+  EXPECT_FALSE(has(Text, " asm ")) << Text;
+}
+
+// A filter is code of its own function, in which the divide error is as good
+// as any other instruction: the __try keeps its filter.
+TEST(X86SEHDisplay, AFilterThatDividesKeepsItsTry) {
+  const std::string Text = analysisViewOfGuarded(makeExcept(divideInFilter));
+  EXPECT_FALSE(has(Text, "not lowered")) << Text;
+  EXPECT_EQ(count(Text, "__try {"), 1u) << Text;
+  EXPECT_TRUE(has(Text, "neverd_divide_error(")) << Text;
 }
 
 // EAX keeps [ebp + 8] round a loop that only stores through it:

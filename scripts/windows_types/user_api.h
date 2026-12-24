@@ -14,4 +14,6 @@
 // https://learn.microsoft.com/windows/win32/seccng/processprng
 BOOL WINAPI ProcessPrng(PBYTE pbData, SIZE_T cbData);
 
+#include "rtl_memory.h"
+
 #endif // NEVERD_SCRIPTS_WINDOWS_TYPES_USER_API_H

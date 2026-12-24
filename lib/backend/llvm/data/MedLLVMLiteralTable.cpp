@@ -1745,6 +1745,14 @@ llvm::Value *MedLLVMEmitter::tryResolveSelectMergeTable(
       bool SawCycleSource = false;
       const std::set<ReadOnlyBaseIdentity> BasesBefore = Bases;
       for (const MedVar &Source : Sources) {
+        // The store has put the rebuilt address into the slot already.
+        if (auto Rebuilt = rebuiltStoredAddress(Def->Inputs[0], Source))
+          if (auto Base = readOnlyBaseIdentity(Source, *Rebuilt)) {
+            Bases.insert(*Base);
+            SawSymbolizedBase = true;
+            SawBaseSource = true;
+            continue;
+          }
         BaseProof SourceProof = walk(Source, Depth + 1, Seen);
         SawBaseSource |= SourceProof == BaseProof::HasBase;
         SawScalarSource |= SourceProof == BaseProof::NoBase;

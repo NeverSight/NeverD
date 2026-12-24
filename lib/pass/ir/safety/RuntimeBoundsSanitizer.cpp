@@ -6,6 +6,8 @@
 
 #include "neverd/pass/ir/safety/RuntimeBoundsSanitizer.h"
 
+#include "neverd/support/CloneModule.h"
+
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
@@ -20,7 +22,6 @@
 #include "llvm/Support/Error.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/TargetParser/Triple.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <limits>
@@ -284,7 +285,7 @@ applyRuntimeBoundsSanitizer(std::unique_ptr<llvm::Module> &Module,
   if (!Module)
     return failure(RuntimeBoundsSanitizerError::NullModule,
                    "runtime bounds sanitizer requires an owning module");
-  std::unique_ptr<llvm::Module> Candidate = llvm::CloneModule(*Module);
+  std::unique_ptr<llvm::Module> Candidate = cloneModule(*Module);
   std::vector<GuardTarget> Targets;
   RuntimeBoundsSanitizerResult Resolution =
       resolveTargets(*Candidate, Guards, Targets);

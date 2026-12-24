@@ -9,7 +9,10 @@
 ///
 //===----------------------------------------------------------------------===//
 
+#include "MedLLVMBlockHomes.h"
 #include "MedLLVMEHHelpers.h"
+#include "MedLLVMGuardedAccesses.h"
+#include "SEHHandlerResume.h"
 
 #include "neverd/backend/ExceptionRewriteContract.h"
 #include "neverd/backend/RewriteSourceIdentity.h"
@@ -20,12 +23,15 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/COFF/RuntimeProviders.h"
 #include "neverd/loader/ExceptionInfo.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/Constants.h"
@@ -41,6 +47,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <set>
@@ -53,6 +60,43 @@ namespace neverd {
 using med_llvm_eh::mdUInt;
 
 namespace {
+
+using SlotsReadAt = std::map<const llvm::BasicBlock *,
+                             llvm::SmallVector<llvm::AllocaInst *, 2>>;
+
+/// Which of \p Slots the code reads that is entered at each of \p Entries,
+/// before it writes them there.
+SlotsReadAt
+slotsReadFrom(llvm::ArrayRef<llvm::AllocaInst *> Slots,
+              const llvm::SmallPtrSetImpl<const llvm::BasicBlock *> &Entries) {
+  SlotsReadAt Read;
+  for (llvm::AllocaInst *Slot : Slots) {
+    // A block that reads first sees what it was entered with, and one that
+    // writes first lets no earlier value through.
+    llvm::SmallDenseMap<const llvm::BasicBlock *, const llvm::Instruction *, 8>
+        First;
+    for (const llvm::User *User : Slot->users())
+      if (const auto *Access = llvm::dyn_cast<llvm::Instruction>(User)) {
+        const llvm::Instruction *&Known = First[Access->getParent()];
+        if (!Known || Access->comesBefore(Known))
+          Known = Access;
+      }
+    llvm::SmallVector<const llvm::BasicBlock *, 8> Work;
+    llvm::SmallPtrSet<const llvm::BasicBlock *, 16> Reads;
+    for (const auto &[Block, Access] : First)
+      if (!llvm::isa<llvm::StoreInst>(Access) && Reads.insert(Block).second)
+        Work.push_back(Block);
+    while (!Work.empty()) {
+      const llvm::BasicBlock *Block = Work.pop_back_val();
+      if (Entries.contains(Block))
+        Read[Block].push_back(Slot);
+      for (const llvm::BasicBlock *Before : llvm::predecessors(Block))
+        if (!First.contains(Before) && Reads.insert(Before).second)
+          Work.push_back(Before);
+    }
+  }
+  return Read;
+}
 
 /// Whether \p Lifted, a callback lifted for printed C, takes a prefix of what
 /// the runtime passes as \p Expected names it: a callback lifts with the
@@ -100,9 +144,10 @@ bool hasSupportedSEHCallbackABI(const llvm::Function &Callback,
 }
 
 /// \p MayNotReturn admits a callback that never returns: a `__finally` that
-/// leaves by `longjmp` or ends the program.  The printed C calls it and says
-/// the path ends there; native output, whose clauses are written again from
-/// what the optimizer leaves, does not take one.
+/// leaves by `longjmp`, or a callback of either kind that ends the program.
+/// The printed C calls it and says the path ends there; native output, whose
+/// clauses are written again from what the optimizer leaves, does not take
+/// one.
 bool canPreserveSEHCallbackAcrossOptimization(const llvm::Function &Callback,
                                               bool MayNotReturn = false) {
   if (Callback.hasFnAttribute(llvm::Attribute::AlwaysInline) ||
@@ -121,11 +166,11 @@ bool canPreserveSEHCallbackAcrossOptimization(const llvm::Function &Callback,
          !Callback.hasFnAttribute(llvm::Attribute::OptimizeForDebugging);
 }
 
-/// Whether \p Callback, a Windows x64 termination handler or filter lifted
-/// from the image, reads the EstablisherFrame the runtime passes it in
-/// \p FrameRegister: a value derived from that register's entry value reaches
-/// memory, a call, a branch or the return.  A prologue save keeps the register
-/// for the epilogue, and emission leaves it out (MedOp::PrologueSave).
+/// Whether \p Callback, a termination handler or filter lifted from the
+/// image, reads the frame it gets in \p FrameRegister: a value derived from
+/// that register's entry value reaches memory, a call or its arguments, a
+/// branch or the return.  A prologue save keeps the register for the epilogue,
+/// and emission leaves it out (MedOp::PrologueSave).
 bool sehCallbackReadsFrame(const MedFunc &Callback, uint64_t FrameRegister) {
   using Key = std::pair<int, int>;
   auto KeyOf = [](const MedVar &Value) { return Key{Value.Id, Value.SSAVer}; };
@@ -172,6 +217,7 @@ bool sehCallbackReadsFrame(const MedFunc &Callback, uint64_t FrameRegister) {
   };
   std::map<Key, std::vector<const MedOp *>> OpUsers;
   std::map<Key, std::vector<const PhiNode *>> PhiUsers;
+  std::set<Key> Passed;
   std::set<Key> Derived;
   std::vector<Key> Work;
   auto Note = [&](const MedVar &Value) {
@@ -195,9 +241,17 @@ bool sehCallbackReadsFrame(const MedFunc &Callback, uint64_t FrameRegister) {
         }
     }
   }
+  for (const MedCallInfo &Call : Callback.CallInfos)
+    for (const MedVar &Argument : Call.Args)
+      if (!Argument.isConst()) {
+        Passed.insert(KeyOf(Argument));
+        Note(Argument);
+      }
   while (!Work.empty()) {
     const Key Value = Work.back();
     Work.pop_back();
+    if (Passed.count(Value))
+      return true;
     for (const MedOp *Op : OpUsers[Value]) {
       if (Observes(Op->Opcode)) {
         if (Op->PrologueSave && !Callback.RegistrationStates)
@@ -332,16 +386,54 @@ bool MedLLVMEmitter::sehCallbackReadsOnlyArguments(va_t Entry) {
   return true;
 }
 
+namespace {
+
+/// Clang ends a range one byte past the return address of its last call, which
+/// takes in the instruction there, where another `__try` may begin.  Scopes
+/// that share only instructions raising nothing are apart: the first ends where
+/// the second begins.  \p Func's metadata with such ranges set apart, or
+/// nullopt where there are none.
+std::optional<ExceptionFunction> separateQuietSEHOverlaps(const MedFunc &Func) {
+  const ExceptionFunction &EH = *Func.ExceptionMetadata;
+  std::optional<ExceptionFunction> Apart;
+  if (!EH.SEH)
+    return Apart;
+  const auto Raises = [&](const ExceptionAddressRange &Range) {
+    return llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
+      return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+        return Range.contains(Op.Addr) && opcodeMayRaise(Op.Opcode);
+      });
+    });
+  };
+  for (size_t I = 0; I < EH.SEH->Scopes.size(); ++I)
+    for (const SEHScopeRecord &Second : EH.SEH->Scopes) {
+      const ExceptionAddressRange &First =
+          (Apart ? *Apart : EH).SEH->Scopes[I].GuardedRange;
+      const va_t Begin = Second.GuardedRange.Begin;
+      if (First.Begin >= Begin || Begin >= First.End ||
+          First.End >= Second.GuardedRange.End || Raises({Begin, First.End}))
+        continue;
+      if (!Apart)
+        Apart = EH;
+      Apart->SEH->Scopes[I].GuardedRange.End = Begin;
+    }
+  return Apart;
+}
+
+} // namespace
+
 bool MedLLVMEmitter::emitNativeSEH(
     const MedFunc &Func, llvm::Function &LLVMFunc,
     const std::map<int, llvm::BasicBlock *> &OriginalBlockMap) {
   if (!Func.ExceptionMetadata)
     return false;
-  const ExceptionFunction &EH = *Func.ExceptionMetadata;
   // Printed C calls a callback with the arguments it reads.  ARM and AArch64
   // also hand a callback the parent's callee-saved registers, which a call
   // cannot pass, so there a callback must read nothing else of the parent.
   const bool SourceView = AnalysisRecoveryForSource;
+  const std::optional<ExceptionFunction> Apart =
+      SourceView ? separateQuietSEHOverlaps(Func) : std::nullopt;
+  const ExceptionFunction &EH = Apart ? *Apart : *Func.ExceptionMetadata;
   const bool RestoresRegisters =
       TargetArch == Arch::ARM || TargetArch == Arch::AArch64;
   const WindowsEHNativeSourceClassification Source =
@@ -349,11 +441,21 @@ bool MedLLVMEmitter::emitNativeSEH(
           EH, TargetArch, TargetFormat,
           SourceView ? WindowsEHNativeCapability::SourceIRLowering
                      : WindowsEHNativeCapability::IRLowering);
+  // clang writes a table without a row for a `__try` around nothing that can
+  // raise. It has no handler to lose.
+  if (SourceView && Source.Model == WindowsEHNativeSourceModel::SEH &&
+      Source.Reason == WindowsEHNativeSourceReason::EmptySEHScopeTable) {
+    LLVMFunc.addFnAttr(windows_eh_md::SEHScopesLowered);
+    return true;
+  }
   if (!Source.canLowerNativeIR() ||
       Source.Model != WindowsEHNativeSourceModel::SEH)
     return false;
 
   if (!med_llvm_eh::collectExactSourceCallAddresses(LLVMFunc, CallSiteAddrs))
+    return false;
+  auto Homes = med_llvm_eh::BlockHomes::build(LLVMFunc, OriginalBlockMap);
+  if (!Homes)
     return false;
   auto *I32Ty = llvm::Type::getInt32Ty(*Ctx);
   auto *PersonalityTy = llvm::FunctionType::get(I32Ty, {}, true);
@@ -385,8 +487,7 @@ bool MedLLVMEmitter::emitNativeSEH(
       }
     }
   }
-  if (!med_llvm_eh::canMaterializeExternalFunctionDeclaration(
-          *Mod, "__C_specific_handler", PersonalityTy))
+  if (!canDeclareRuntimeRoutine("__C_specific_handler", PersonalityTy))
     return false;
   const med_llvm_eh::I32ModuleFlagState AsyncFlagState =
       med_llvm_eh::classifyI32ModuleFlag(*Mod, "eh-asynch",
@@ -400,18 +501,26 @@ bool MedLLVMEmitter::emitNativeSEH(
   auto *FinallyCallbackTy = llvm::FunctionType::get(
       llvm::Type::getVoidTy(*Ctx), {llvm::Type::getInt8Ty(*Ctx), PtrTy}, false);
 
+  using ResumeTarget = std::pair<va_t, llvm::BasicBlock *>;
   struct Region {
     const SEHScopeRecord *Scope = nullptr;
     ExceptionAddressRange SemanticRange;
     llvm::BasicBlock *Handler = nullptr;
     llvm::Function *Callback = nullptr;
+    /// Where the callback finds the frame it takes: a byte of FrameAlloca, or,
+    /// where this function is itself a callback, an offset from the frame
+    /// argument it got.
+    std::optional<uint64_t> FrameOffset;
     std::optional<int64_t> InheritedFrameOffset;
-    std::optional<uint64_t> SourceFrameOffset;
     llvm::BasicBlock *UnwindDest = nullptr;
     int Parent = -1;
     std::set<llvm::BasicBlock *> Blocks;
     uint32_t SourceIndex = 0;
     llvm::mc_rewrite::RewriteWinEHSemanticToken SemanticToken;
+    /// Printed C: where the termination handler's result can say it resumes
+    /// (sehHandlerResumes), with the block there. An address outside this
+    /// function is where this function resumes its own parent then.
+    llvm::SmallVector<ResumeTarget, 1> Resumes;
   };
 
   auto FunctionAt = [&](va_t Address) -> llvm::Function * {
@@ -427,13 +536,92 @@ bool MedLLVMEmitter::emitNativeSEH(
     for (const MedBlock &Block : Func.Blocks) {
       if (Block.StartAddr != Address)
         continue;
-      auto It = OriginalBlockMap.find(Block.Id);
-      if (It == OriginalBlockMap.end() || !It->second ||
-          It->second->getParent() != &LLVMFunc)
-        return nullptr;
-      return It->second;
+      const auto Entry = Homes->entries().find(Block.Id);
+      return Entry == Homes->entries().end() ? nullptr : Entry->second;
     }
     return nullptr;
+  };
+
+  // A callback lifted from the image reads its parent's locals at the offsets
+  // the original frame gave them.  The lifted parent keeps that frame:
+  // FrameAlloca, whose byte FrameEntrySPOffset stands for the entry stack
+  // pointer.  Find in it the frame the runtime gave the original.  Any other
+  // callback gets llvm.localaddress(), the frame the host compiler makes, which
+  // holds none of these bytes: the output gate of native output refuses it for
+  // a callback that uses it, and printed C must not pass it to one.  Returns
+  // false for that.
+  const auto FindFrame = [&](Region &R) {
+    const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
+    const auto Arguments = TRI.integerParamRegs(TargetFormat);
+    if (R.Callback->arg_size() != 2 || Arguments.size() < 2)
+      return true;
+    const va_t Entry = R.Scope->FilterOrFinallyVA;
+    const auto Found = SEHCallbackBodies.find(Entry);
+    const MedFunc *Body =
+        Found == SEHCallbackBodies.end() || Found->second->Blocks.empty()
+            ? nullptr
+            : Found->second;
+    const bool KeepsFrame =
+        FrameAlloca && FrameAlloca->getParent() == &LLVMFunc.getEntryBlock() &&
+        FrameAlloca->isStaticAlloca();
+    const bool SourceARM =
+        SourceView && (TargetArch == Arch::ARM || TargetArch == Arch::AArch64);
+    // Printed C of an ARM callback can name an inherited register in place of
+    // an unused frame argument.
+    uint64_t Register = Arguments[1];
+    if (SourceARM && Body && Body->Params.size() == 2 &&
+        TRI.isCalleeSaveReg(Body->Params[1].RegOff))
+      Register = Body->Params[1].RegOff;
+    const bool Reads = Body && sehCallbackReadsFrame(*Body, Register);
+    if (TargetArch == Arch::X64) {
+      // The certified bytes below the entry stack pointer; with a frame
+      // register, those allocated before UWOP_SET_FPREG.
+      const auto Bytes = Func.SEHTerminationFrameBytes.find(Entry);
+      if (KeepsFrame && (Reads || !Body) &&
+          Bytes != Func.SEHTerminationFrameBytes.end() &&
+          Bytes->second <= FrameEntrySPOffset)
+        R.FrameOffset = FrameEntrySPOffset - Bytes->second;
+    } else if (const auto Inputs = Func.SEHFuncletRegisters.find(Entry);
+               SourceARM && Inputs != Func.SEHFuncletRegisters.end()) {
+      // The ARM runtime passes the entry stack pointer.  The ARM64 one calls
+      // with the registers of the protected code and passes its frame pointer.
+      const bool Named = Register != Arguments[1];
+      const auto Held = Inputs->second.find(
+          !Named && TargetArch == Arch::AArch64 ? TRI.FramePointer : Register);
+      if (!Named && TargetArch == Arch::ARM) {
+        if (KeepsFrame)
+          R.FrameOffset = FrameEntrySPOffset;
+      } else if (Held != Inputs->second.end()) {
+        using Kind = SEHFuncletRegisterValue::Kind;
+        const SEHFuncletRegisterValue &Value = Held->second;
+        const uint64_t Depth = 0 - static_cast<uint64_t>(Value.Offset);
+        if (Value.ValueKind == Kind::EntryStackOffset) {
+          if (KeepsFrame && Value.Offset <= 0 && Depth <= FrameEntrySPOffset)
+            R.FrameOffset = FrameEntrySPOffset - Depth;
+        } else if ((Value.ValueKind == Kind::EntryArgument ||
+                    Value.ValueKind == Kind::EntryRegister) &&
+                   Func.Params.size() == 2 && LLVMFunc.arg_size() == 2 &&
+                   Func.Params[1].RegOff == Value.RegOff &&
+                   (LLVMFunc.getArg(1)->getType()->isPointerTy() ||
+                    LLVMFunc.getArg(1)->getType()->isIntegerTy(TRI.PointerSize *
+                                                               8))) {
+          // This function is a callback, and its own frame argument, or the
+          // register it names for it, is what the nested callback gets.
+          R.InheritedFrameOffset = Value.Offset;
+        }
+      }
+    }
+    return !SourceView || !Reads || R.FrameOffset || R.InheritedFrameOffset;
+  };
+
+  auto HoldsCodeIn = [&](const ExceptionAddressRange &Range) {
+    return llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
+      const ExceptionAddressRange BlockRange{Block.StartAddr, Block.EndAddr};
+      return (BlockRange.isValid() && Range.overlaps(BlockRange)) ||
+             llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+               return Op.Addr != InvalidVA && Range.contains(Op.Addr);
+             });
+    });
   };
 
   std::vector<Region> Regions;
@@ -443,10 +631,18 @@ bool MedLLVMEmitter::emitNativeSEH(
   for (size_t ScopeIndex = 0; ScopeIndex < EH.SEH->Scopes.size();
        ++ScopeIndex) {
     const SEHScopeRecord &Scope = EH.SEH->Scopes[ScopeIndex];
+    // C places a scope by its blocks, whichever part of the code holds them.
     const std::optional<ExceptionAddressRange> SemanticRange =
-        getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
+        SourceView
+            ? getSemanticSEHGuardedRange(Scope, TargetArch, EH)
+            : getSemanticSEHGuardedRange(Scope, TargetArch, EH.CodeRange);
     if (Scope.ParseStatus != ExceptionParseStatus::Complete || !SemanticRange)
       return false;
+    // C holds a scope by the code it guards. A row over code nothing reaches,
+    // such as what stands behind a `return`, guards none, and its handler can
+    // be gone with that code.
+    if (SourceView && !HoldsCodeIn(*SemanticRange))
+      continue;
 
     Region R;
     R.Scope = &Scope;
@@ -454,7 +650,7 @@ bool MedLLVMEmitter::emitNativeSEH(
     R.SourceIndex = static_cast<uint32_t>(ScopeIndex);
     const auto SemanticToken = windows_eh_semantics::getSEHScopeSemanticToken(
         EH, TargetArch, R.SourceIndex, /*AllowRepeatedRanges=*/true,
-        /*AllowCookieCheck=*/SourceView);
+        /*AllowCookieCheck=*/SourceView, /*AllowFragments=*/SourceView);
     if (!SemanticToken)
       return false;
     R.SemanticToken = *SemanticToken;
@@ -468,33 +664,6 @@ bool MedLLVMEmitter::emitNativeSEH(
           (SourceView && RestoresRegisters &&
            !sehCallbackReadsOnlyArguments(Scope.FilterOrFinallyVA)))
         return false;
-      if (SourceView && TargetArch == Arch::ARM &&
-          R.Callback->arg_size() == 2) {
-        const auto Body = SEHCallbackBodies.find(Scope.FilterOrFinallyVA);
-        const auto &TRI = getTargetRegInfo(TargetArch);
-        if (Body != SEHCallbackBodies.end() &&
-            Body->second->Params.size() == 2 &&
-            TRI.isCalleeSaveReg(Body->second->Params[1].RegOff)) {
-          // A nested handler's explicit parent register is derived from
-          // this funclet's incoming frame, not this funclet's own stack.
-          const auto Inputs =
-              Func.SEHFuncletRegisters.find(Scope.FilterOrFinallyVA);
-          if (Inputs == Func.SEHFuncletRegisters.end())
-            return false;
-          const auto Held = Inputs->second.find(Body->second->Params[1].RegOff);
-          if (Held == Inputs->second.end() ||
-              Held->second.ValueKind !=
-                  SEHFuncletRegisterValue::Kind::EntryArgument ||
-              Func.Params.size() != 2 || LLVMFunc.arg_size() != 2 ||
-              Func.Params[1].RegOff != Held->second.RegOff ||
-              Held->second.RegOff != TRI.integerParamRegs(TargetFormat)[1] ||
-              (!LLVMFunc.getArg(1)->getType()->isPointerTy() &&
-               !LLVMFunc.getArg(1)->getType()->isIntegerTy(TRI.PointerSize *
-                                                           8)))
-            return false;
-          R.InheritedFrameOffset = Held->second.Offset;
-        }
-      }
     } else {
       R.Handler = BlockAt(Scope.HandlerVA);
       if (!R.Handler || R.SemanticRange.contains(Scope.HandlerVA))
@@ -504,7 +673,8 @@ bool MedLLVMEmitter::emitNativeSEH(
         if (!R.Callback || R.Callback == &LLVMFunc ||
             !hasSupportedSEHCallbackABI(*R.Callback, FilterCallbackTy,
                                         TargetArch, SourceView) ||
-            !canPreserveSEHCallbackAcrossOptimization(*R.Callback) ||
+            !canPreserveSEHCallbackAcrossOptimization(
+                *R.Callback, /*MayNotReturn=*/SourceView) ||
             (SourceView && !FilterReturnsValue(Scope.FilterOrFinallyVA)) ||
             (SourceView && RestoresRegisters &&
              !sehCallbackReadsOnlyArguments(Scope.FilterOrFinallyVA)))
@@ -512,40 +682,8 @@ bool MedLLVMEmitter::emitNativeSEH(
       }
     }
 
-    // A source callback can name an inherited GPR in place of an
-    // unused X1. Pass the address in the emulated frame, never the
-    // frame of the host compiler. For the normal X1 use the parent's
-    // frame pointer where the protected ranges prove it.
-    if (SourceView && TargetArch == Arch::AArch64 && R.Callback &&
-        R.Callback->arg_size() == 2) {
-      const auto Body = SEHCallbackBodies.find(Scope.FilterOrFinallyVA);
-      if (Body != SEHCallbackBodies.end() && Body->second->Params.size() == 2) {
-        const auto &TRI = getTargetRegInfo(TargetArch);
-        const auto Reg = Body->second->Params[1].RegOff;
-        const bool Inherited = TRI.isCalleeSaveReg(Reg);
-        const auto Inputs =
-            Func.SEHFuncletRegisters.find(Scope.FilterOrFinallyVA);
-        if (Inputs != Func.SEHFuncletRegisters.end() &&
-            (Inherited || Reg == TRI.integerParamRegs(TargetFormat)[1]) &&
-            FrameAlloca &&
-            FrameAlloca->getParent() == &LLVMFunc.getEntryBlock() &&
-            FrameAlloca->isStaticAlloca()) {
-          const auto Held =
-              Inputs->second.find(Inherited ? Reg : TRI.FramePointer);
-          if (Held != Inputs->second.end() &&
-              Held->second.ValueKind ==
-                  SEHFuncletRegisterValue::Kind::EntryStackOffset &&
-              Held->second.Offset <= 0) {
-            const uint64_t Depth =
-                0 - static_cast<uint64_t>(Held->second.Offset);
-            if (Depth <= FrameEntrySPOffset)
-              R.SourceFrameOffset = FrameEntrySPOffset - Depth;
-          }
-        }
-        if (Inherited && !R.SourceFrameOffset)
-          return false;
-      }
-    }
+    if (R.Callback && !FindFrame(R))
+      return false;
     bool HasBegin = false;
     bool HasEnd = false;
     for (const MedBlock &Block : Func.Blocks) {
@@ -568,11 +706,10 @@ bool MedLLVMEmitter::emitNativeSEH(
       } else if (!R.SemanticRange.contains(BlockRange)) {
         continue;
       }
-      auto It = OriginalBlockMap.find(Block.Id);
-      if (It == OriginalBlockMap.end() || !It->second ||
-          It->second->getParent() != &LLVMFunc)
+      const auto Emitted = Homes->blocksOf(Block.Id);
+      if (Emitted.empty())
         return false;
-      R.Blocks.insert(It->second);
+      R.Blocks.insert(Emitted.begin(), Emitted.end());
       HasBegin |= Block.StartAddr == R.SemanticRange.Begin;
       HasEnd |= Block.EndAddr == R.SemanticRange.End;
     }
@@ -583,6 +720,10 @@ bool MedLLVMEmitter::emitNativeSEH(
     if (R.Blocks.empty() || (!SourceView && (!HasBegin || !HasEnd)))
       return false;
     Regions.push_back(std::move(R));
+  }
+  if (Regions.empty()) {
+    LLVMFunc.addFnAttr(windows_eh_md::SEHScopesLowered);
+    return true;
   }
 
   // Native WinEH can express nested or disjoint intervals.  Crossing
@@ -627,9 +768,8 @@ bool MedLLVMEmitter::emitNativeSEH(
   // Complete every check that can reject the lowering before creating the
   // personality, declarations, funclets, or CFG edges. The commit phase below
   // consumes only this immutable plan and has no failure exits.
-  auto IsMayUnwindCall = [](const llvm::CallInst &Call) {
-    return !Call.doesNotThrow() && !Call.isMustTailCall() &&
-           !llvm::isa<llvm::IntrinsicInst>(Call);
+  auto IsMayUnwindCall = [&](const llvm::CallInst &Call) {
+    return med_llvm_eh::callMayUnwind(Call);
   };
   struct CallPlan {
     llvm::CallInst *Call = nullptr;
@@ -640,6 +780,8 @@ bool MedLLVMEmitter::emitNativeSEH(
     /// The region a local unwind's termination handler call ends, which the
     /// call has left; -1 for any other call.
     int Ended = -1;
+    /// Where that local unwind resumes the function.
+    va_t Target = InvalidVA;
   };
   auto IsProperAncestor = [&](int Ancestor, int Of) {
     for (int At = Regions[static_cast<size_t>(Of)].Parent; At >= 0;
@@ -648,6 +790,79 @@ bool MedLLVMEmitter::emitNativeSEH(
         return true;
     return false;
   };
+  auto InnermostAt = [&](const llvm::BasicBlock *Block) {
+    int Innermost = -1;
+    uint64_t InnermostSize = std::numeric_limits<uint64_t>::max();
+    for (size_t I = 0; I < Regions.size(); ++I) {
+      if (!Regions[I].Blocks.count(const_cast<llvm::BasicBlock *>(Block)) ||
+          Regions[I].SemanticRange.size() > InnermostSize)
+        continue;
+      Innermost = static_cast<int>(I);
+      InnermostSize = Regions[I].SemanticRange.size();
+    }
+    return Innermost;
+  };
+  // Printed C goes on where a termination handler's result says. The
+  // certificate over the parent and the handler (SEHHandlerUnwindTargets) says
+  // the unwind names this frame; without it, or with a block outside the
+  // scopes around the handler's own, the jump has no meaning in C. A result
+  // that names another function's code leaves this one, itself a handler, with
+  // the same result: the function it names holds the certificate.
+  const bool ResumesParent =
+      SourceView &&
+      LLVMFunc.hasFnAttribute(windows_eh_md::HandlerResumesParent);
+  if (SourceView && Img)
+    for (size_t I = 0; I < Regions.size(); ++I) {
+      Region &R = Regions[I];
+      const auto Body = SEHCallbackBodies.find(R.Scope->FilterOrFinallyVA);
+      if (R.Scope->Kind != SEHScopeKind::Finally ||
+          Body == SEHCallbackBodies.end())
+        continue;
+      for (va_t Target : med_llvm_eh::sehHandlerResumes(*Img, *Body->second,
+                                                        SEHCallbackBodies)) {
+        if (!EH.ownsCode(Target)) {
+          if (!ResumesParent)
+            return false;
+          R.Resumes.emplace_back(Target, nullptr);
+          continue;
+        }
+        llvm::BasicBlock *Block = BlockAt(Target);
+        if (!Block || !Func.SEHHandlerUnwindTargets.count(Target))
+          return false;
+        for (size_t J = 0; J < Regions.size(); ++J)
+          if (Regions[J].Blocks.count(Block) &&
+              !IsProperAncestor(static_cast<int>(J), static_cast<int>(I)))
+            return false;
+        R.Resumes.emplace_back(Target, Block);
+      }
+    }
+  // This function may itself be a handler that resumes its parent. The runtime
+  // ends every scope here that holds the call, and C runs their handlers before
+  // the return that stands for the call.
+  struct ReturnPlan {
+    llvm::ReturnInst *Return = nullptr;
+    int Region = -1;
+    va_t Target = InvalidVA;
+  };
+  llvm::SmallVector<ReturnPlan, 2> ReturnPlans;
+  if (ResumesParent)
+    for (llvm::BasicBlock &Block : LLVMFunc) {
+      auto *Return =
+          llvm::dyn_cast_or_null<llvm::ReturnInst>(Block.getTerminator());
+      if (!Return || !Return->getMetadata(windows_eh_md::HandlerResume))
+        continue;
+      const int Innermost = InnermostAt(&Block);
+      bool Ends = false;
+      for (int At = Innermost; At >= 0;
+           At = Regions[static_cast<size_t>(At)].Parent)
+        Ends |= Regions[static_cast<size_t>(At)].Scope->Kind ==
+                SEHScopeKind::Finally;
+      if (Ends)
+        ReturnPlans.push_back(
+            {Return, Innermost,
+             llvm::cast<llvm::ConstantInt>(Return->getReturnValue())
+                 ->getZExtValue()});
+    }
   // MedIR spells a local unwind as a call of each termination handler it
   // runs, at the runtime call's address (MedSEHLocalUnwindExit).  The runtime
   // calls the handler of row k with its scan already past k, so what the
@@ -681,39 +896,24 @@ bool MedLLVMEmitter::emitNativeSEH(
   llvm::SmallVector<CallPlan, 16> CallPlans;
   std::set<const llvm::CallInst *> PlannedCalls;
   std::set<va_t> PlannedAddresses;
-  for (const MedBlock &MedBB : Func.Blocks) {
-    auto BBIt = OriginalBlockMap.find(MedBB.Id);
-    if (BBIt == OriginalBlockMap.end())
-      continue;
-    llvm::BasicBlock *InitialBB = BBIt->second;
-    if (!InitialBB || InitialBB->getParent() != &LLVMFunc)
-      return false;
-
-    int Innermost = -1;
-    uint64_t InnermostSize = std::numeric_limits<uint64_t>::max();
-    for (size_t I = 0; I < Regions.size(); ++I) {
-      if (!Regions[I].Blocks.count(InitialBB) ||
-          Regions[I].SemanticRange.size() > InnermostSize)
-        continue;
-      Innermost = static_cast<int>(I);
-      InnermostSize = Regions[I].SemanticRange.size();
-    }
+  const auto PlanCalls = [&](int Home, llvm::BasicBlock *Block) {
+    const int Innermost = InnermostAt(Block);
     if (Innermost < 0)
-      continue;
+      return true;
 
     // The local unwind whose handler calls this block has reached, and the
     // last call met: an exit's calls follow one another to the block's end.
     const MedSEHLocalUnwindExit *Leaving = nullptr;
     const llvm::CallInst *Previous = nullptr;
-    for (llvm::Instruction &Inst : *InitialBB) {
+    for (llvm::Instruction &Inst : *Block) {
       auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
       if (!Call || !IsMayUnwindCall(*Call))
         continue;
       const llvm::CallInst *Before = std::exchange(Previous, Call);
       auto AddressIt = CallSiteAddrs.find(Call);
-      if (Call->getParent() != InitialBB || !Call->getNextNode() ||
-          AddressIt == CallSiteAddrs.end() ||
-          !EH.CodeRange.contains(AddressIt->second) ||
+      if (!Call->getNextNode() || AddressIt == CallSiteAddrs.end() ||
+          !(SourceView ? EH.ownsCode(AddressIt->second)
+                       : EH.CodeRange.contains(AddressIt->second)) ||
           !PlannedCalls.insert(Call).second)
         return false;
       const va_t Address = AddressIt->second;
@@ -728,7 +928,7 @@ bool MedLLVMEmitter::emitNativeSEH(
       LocalUnwindProgress &Progress = LocalUnwindCalls[&Exit];
       if ((Leaving && Leaving != &Exit) || PlannedAddresses.count(Address) ||
           Progress.Next >= Exit.Handlers.size() ||
-          (Progress.Block && Progress.Block != InitialBB) ||
+          (Progress.Block && Progress.Block != Block) ||
           (Progress.Last && Progress.Last != Before))
         return false;
       Leaving = &Exit;
@@ -744,7 +944,7 @@ bool MedLLVMEmitter::emitNativeSEH(
       if (Scope.Scope->Kind != SEHScopeKind::Finally ||
           Scope.Scope->FilterOrFinallyVA != Handler.Entry ||
           Call->getCalledFunction() != Scope.Callback ||
-          !Scope.Blocks.count(InitialBB))
+          !Scope.Blocks.count(Block))
         return false;
       // The rows the scan has yet to meet are the scopes around the one this
       // handler ends, and no others.
@@ -754,11 +954,22 @@ bool MedLLVMEmitter::emitNativeSEH(
             IsProperAncestor(static_cast<int>(I), Ended))
           return false;
       Progress.Next += 1;
-      Progress.Block = InitialBB;
+      Progress.Block = Block;
       Progress.Last = Call;
-      CallPlans.push_back({Call, Scope.Parent, Address, Ended});
+      CallPlans.push_back({Call, Scope.Parent, Address, Ended, Exit.Target});
     }
-  }
+    // An exit ends its MedIR block, so none of it follows in another.
+    return !Leaving ||
+           llvm::none_of(llvm::successors(Block), [&](llvm::BasicBlock *Next) {
+             const auto At = Homes->homes().find(Next);
+             return At != Homes->homes().end() && At->second == Home &&
+                    Homes->entries().at(Home) != Next;
+           });
+  };
+  for (const MedBlock &MedBB : Func.Blocks)
+    for (llvm::BasicBlock *Block : Homes->blocksOf(MedBB.Id))
+      if (!PlanCalls(MedBB.Id, Block))
+        return false;
   // Every call at a local unwind's address is one of its handler calls,
   // placed above, and an exit that was placed was placed whole.
   std::map<const MedSEHLocalUnwindExit *, size_t> LocalUnwindCallCounts;
@@ -796,7 +1007,7 @@ bool MedLLVMEmitter::emitNativeSEH(
         return false;
 
   llvm::FunctionCallee Personality =
-      Mod->getOrInsertFunction("__C_specific_handler", PersonalityTy);
+      declareRuntimeRoutine("__C_specific_handler", PersonalityTy);
   LLVMFunc.setPersonalityFn(
       llvm::cast<llvm::Constant>(Personality.getCallee()));
 
@@ -818,44 +1029,6 @@ bool MedLLVMEmitter::emitNativeSEH(
       R.Callback->addFnAttr(llvm::Attribute::OptimizeNone);
   }
 
-  // A callback lifted from the image reads its parent's locals at the offsets
-  // the original frame gave them, EstablisherFrame + k.  The lifted parent
-  // keeps that frame: FrameAlloca, whose byte FrameEntrySPOffset stands for
-  // the entry stack pointer.  Native output passes a callback that reads its
-  // frame the address there of the frame the runtime gave the original, the
-  // certified bytes below the entry stack pointer; with a frame register,
-  // those allocated before UWOP_SET_FPREG, where the runtime puts it.  Any
-  // other callback keeps llvm.localaddress(), which the output gate refuses
-  // for one that uses it.
-  const uint64_t FrameArgumentRegister =
-      TargetArch == Arch::X64
-          ? getTargetRegInfo(TargetArch).integerParamRegs(TargetFormat)[1]
-          : 0;
-  auto EmulatedFrameOffset = [&](const Region &R) -> std::optional<uint64_t> {
-    if (R.SourceFrameOffset)
-      return R.SourceFrameOffset;
-    const va_t Entry = R.Scope->FilterOrFinallyVA;
-    if (!FrameAlloca || FrameAlloca->getParent() != &LLVMFunc.getEntryBlock() ||
-        !FrameAlloca->isStaticAlloca())
-      return std::nullopt;
-    // The ARM source callback addresses the parent's saved registers
-    // relative to its entry SP. llvm.localaddress() would instead point
-    // at the frame the host compiler assigned the lifted function.
-    if (SourceView && TargetArch == Arch::ARM &&
-        Func.SEHFuncletRegisters.contains(Entry))
-      return FrameEntrySPOffset;
-    if (TargetArch != Arch::X64)
-      return std::nullopt;
-    const auto Bytes = Func.SEHTerminationFrameBytes.find(Entry);
-    if (Bytes == Func.SEHTerminationFrameBytes.end() ||
-        Bytes->second > FrameEntrySPOffset)
-      return std::nullopt;
-    const auto Body = SEHCallbackBodies.find(Entry);
-    if (Body != SEHCallbackBodies.end() && !Body->second->Blocks.empty() &&
-        !sehCallbackReadsFrame(*Body->second, FrameArgumentRegister))
-      return std::nullopt;
-    return FrameEntrySPOffset - Bytes->second;
-  };
   bool UsesEmulatedFrame = false;
   // The runtime calls a filter with the rewritten parent's frame, so a filter
   // that reads its frame is reached through an adapter: it recovers the
@@ -903,6 +1076,117 @@ bool MedLLVMEmitter::emitNativeSEH(
     return Adapter;
   };
 
+  // The flag of an abnormal end and the frame, as a termination handler takes
+  // them. A callback lifted for printed C takes the ones it reads, at the
+  // widths it reads them; x64's has the runtime's own type.
+  auto HandlerArguments = [&](const Region &R, llvm::IRBuilder<> &B) {
+    llvm::FunctionType *CallbackTy = R.Callback->getFunctionType();
+    llvm::SmallVector<llvm::Value *, 2> Args;
+    if (CallbackTy->getNumParams() > 0)
+      Args.push_back(llvm::ConstantInt::get(CallbackTy->getParamType(0), 1));
+    if (CallbackTy->getNumParams() > 1) {
+      llvm::Value *Frame = nullptr;
+      llvm::Type *Takes = CallbackTy->getParamType(1);
+      if (R.InheritedFrameOffset) {
+        // The frame this function took itself, as the number both take it as
+        // or as an address.
+        Frame = LLVMFunc.getArg(1);
+        const int64_t Offset = *R.InheritedFrameOffset;
+        if (Frame->getType()->isIntegerTy() && Frame->getType() == Takes) {
+          if (Offset < 0)
+            Frame = B.CreateSub(
+                Frame, llvm::ConstantInt::get(Takes, 0 - uint64_t(Offset)));
+          else if (Offset)
+            Frame = B.CreateAdd(Frame, llvm::ConstantInt::get(Takes, Offset));
+        } else {
+          if (Frame->getType()->isIntegerTy())
+            Frame = B.CreateIntToPtr(Frame, PtrTy);
+          if (Offset)
+            Frame = B.CreateGEP(llvm::Type::getInt8Ty(*Ctx), Frame,
+                                B.getInt64(Offset));
+        }
+      } else if (R.FrameOffset) {
+        Frame = B.CreateInBoundsGEP(llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
+                                    B.getInt64(*R.FrameOffset),
+                                    "seh.establisher.frame");
+        UsesEmulatedFrame = true;
+      } else
+        Frame = B.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
+            Mod, llvm::Intrinsic::localaddress));
+      if (Takes->isIntegerTy() && Frame->getType()->isPointerTy())
+        Frame = B.CreatePtrToInt(Frame, Takes);
+      Args.push_back(Frame);
+    }
+    return Args;
+  };
+
+  if (SourceView)
+    Homes->layOutTogether();
+
+  // Where this function, itself a handler, resumes its parent at a target:
+  // code outside every scope here.
+  std::map<va_t, llvm::BasicBlock *> Leaves;
+  auto LeaveFor = [&](va_t Target) {
+    llvm::BasicBlock *&Block = Leaves[Target];
+    if (!Block) {
+      Block = llvm::BasicBlock::Create(
+          *Ctx, "seh.leave." + std::to_string(Leaves.size() - 1), &LLVMFunc);
+      llvm::IRBuilder<> B(Block);
+      med_llvm_eh::returnHandlerResume(B, Target);
+    }
+    return Block;
+  };
+  for (Region &R : Regions)
+    for (auto &[Target, Block] : R.Resumes)
+      if (!Block)
+        Block = LeaveFor(Target);
+
+  // The runtime resumes this function with no result: a local unwind passes a
+  // null return value on (SEHLocalUnwindConvention::ResumeReturnValue). What
+  // the result register held before is gone on that way.
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> Resumed;
+  for (const Region &R : Regions)
+    for (const auto &[Target, Block] : R.Resumes)
+      Resumed.insert(Block);
+  if (SourceView)
+    for (const auto &[Handler, Target] : Func.SEHHandlerResumes)
+      if (const llvm::BasicBlock *Block = BlockAt(Target))
+        Resumed.insert(Block);
+  llvm::SmallSetVector<llvm::AllocaInst *, 8> ResultSlots;
+  if (!Resumed.empty())
+    for (const MedBlock &Block : Func.Blocks) {
+      const auto Holds = [&](const MedVar &V) {
+        if (V.Kind != MedVar::Reg ||
+            V.RegOff != getTargetRegInfo(TargetArch).IntReturnReg)
+          return;
+        if (const auto Slot = VarAllocs.find({V.Id, V.SSAVer});
+            Slot != VarAllocs.end())
+          ResultSlots.insert(Slot->second);
+      };
+      for (const PhiNode &Phi : Block.Phis)
+        Holds(Phi.Output);
+      for (const MedOp &Op : Block.Ops) {
+        Holds(Op.Output);
+        for (unsigned I = 0; I < Op.NumInputs; ++I)
+          Holds(Op.Inputs[I]);
+      }
+    }
+  const SlotsReadAt Results = slotsReadFrom(ResultSlots.getArrayRef(), Resumed);
+  const auto ResumeWithNoResult = [&](llvm::IRBuilder<> &B,
+                                      llvm::ArrayRef<ResumeTarget> Targets) {
+    llvm::SmallSetVector<llvm::AllocaInst *, 4> Read;
+    for (const auto &[Target, Block] : Targets)
+      if (const auto Slots = Results.find(Block); Slots != Results.end())
+        Read.insert(Slots->second.begin(), Slots->second.end());
+    for (llvm::AllocaInst *Slot : Read)
+      B.CreateStore(llvm::Constant::getNullValue(Slot->getAllocatedType()),
+                    Slot);
+  };
+
+  // The blocks of the termination handlers' pads that go on in the function's
+  // own code. The runtime has ended the scopes left on the way, so no range
+  // marker stands on those edges.
+  llvm::SmallPtrSet<const llvm::BasicBlock *, 8> ResumingPads;
   auto *TokenNone = llvm::ConstantTokenNone::get(*Ctx);
   for (size_t I = 0; I < Regions.size(); ++I) {
     Region &R = Regions[I];
@@ -922,43 +1206,23 @@ bool MedLLVMEmitter::emitNativeSEH(
           windows_eh_md::NativeProvenanceRole::RegionDispatch,
           EH.CodeRange.Begin, /*SourceVA=*/0, R.SourceIndex, /*Clause=*/0, Pad,
           R.Scope->FilterOrFinallyVA, static_cast<uint32_t>(R.Scope->Kind));
-      // A callback lifted for printed C takes the flag and the frame it reads,
-      // at the widths it reads them; x64's has the runtime's own type.
       llvm::FunctionType *CallbackTy = R.Callback->getFunctionType();
-      llvm::SmallVector<llvm::Value *, 2> Args;
-      if (CallbackTy->getNumParams() > 0)
-        Args.push_back(llvm::ConstantInt::get(CallbackTy->getParamType(0), 1));
-      if (CallbackTy->getNumParams() > 1) {
-        llvm::Value *Frame = nullptr;
-        if (R.InheritedFrameOffset) {
-          Frame = LLVMFunc.getArg(1);
-          if (Frame->getType()->isIntegerTy())
-            Frame = B.CreateIntToPtr(Frame, PtrTy);
-          Frame = B.CreateGEP(llvm::Type::getInt8Ty(*Ctx), Frame,
-                              B.getInt64(*R.InheritedFrameOffset));
-        } else if (const auto Offset = EmulatedFrameOffset(R)) {
-          Frame =
-              B.CreateInBoundsGEP(llvm::Type::getInt8Ty(*Ctx), FrameAlloca,
-                                  B.getInt64(*Offset), "seh.establisher.frame");
-          UsesEmulatedFrame = true;
-        } else
-          Frame = B.CreateCall(llvm::Intrinsic::getOrInsertDeclaration(
-              Mod, llvm::Intrinsic::localaddress));
-        if (CallbackTy->getParamType(1)->isIntegerTy())
-          Frame = B.CreatePtrToInt(Frame, CallbackTy->getParamType(1));
-        Args.push_back(Frame);
-      }
+      const auto Args = HandlerArguments(R, B);
       llvm::SmallVector<llvm::Value *, 1> BundleInputs{Pad};
       llvm::OperandBundleDef Funclet("funclet", BundleInputs);
       // Printed C: a handler that leaves by a local unwind into this function
       // on every way out resumes it at one block. The pad unwinds to a catch
       // whose pad returns there, which keeps that block's code; LLVM C prints
-      // a `goto` to it at the end of the `__finally` (HandlerResume).
+      // a `goto` to it at the end of the `__finally` (HandlerResume). A handler
+      // nested in it may resume elsewhere, which the result says.
       llvm::BasicBlock *Unwind = ParentDest;
       if (SourceView)
         if (const auto Resume =
                 Func.SEHHandlerResumes.find(R.Scope->FilterOrFinallyVA);
-            Resume != Func.SEHHandlerResumes.end())
+            Resume != Func.SEHHandlerResumes.end() &&
+            llvm::all_of(R.Resumes, [&](const auto &Entry) {
+              return Entry.first == Resume->second;
+            }))
           if (llvm::BasicBlock *ResumeAt = BlockAt(Resume->second)) {
             auto *ResumeBB = llvm::BasicBlock::Create(
                 *Ctx, "seh.resume.dispatch." + Suffix, &LLVMFunc);
@@ -979,21 +1243,34 @@ bool MedLLVMEmitter::emitNativeSEH(
                                    {llvm::ConstantPointerNull::get(
                                        llvm::cast<llvm::PointerType>(PtrTy))},
                                    "seh.resume.token");
+            ResumeWithNoResult(RPB, ResumeTarget{Resume->second, ResumeAt});
             RPB.CreateCatchRet(ResumePad, ResumeAt);
             Unwind = ResumeBB;
           }
+      llvm::Value *Result = nullptr;
       if (ParentDest) {
         // Every unwind edge out of the pad goes where its cleanupret does.
         auto *ContinueBB = llvm::BasicBlock::Create(
             *Ctx, "seh.finally.continue." + Suffix, &LLVMFunc);
-        B.CreateInvoke(CallbackTy, R.Callback, ContinueBB, Unwind, Args,
-                       {Funclet});
-        llvm::IRBuilder<> ContinueBuilder(ContinueBB);
-        ContinueBuilder.CreateCleanupRet(Pad, Unwind);
-      } else {
-        B.CreateCall(CallbackTy, R.Callback, Args, {Funclet});
-        B.CreateCleanupRet(Pad, Unwind);
-      }
+        Result = B.CreateInvoke(CallbackTy, R.Callback, ContinueBB, Unwind,
+                                Args, {Funclet});
+        B.SetInsertPoint(ContinueBB);
+      } else
+        Result = B.CreateCall(CallbackTy, R.Callback, Args, {Funclet});
+      // Any other handler that resumes this function says so in its result.
+      if (Unwind == ParentDest && !R.Resumes.empty())
+        ResumeWithNoResult(B, R.Resumes);
+      if (Unwind == ParentDest)
+        for (const auto &[Target, Block] : R.Resumes) {
+          auto *EndsBB = llvm::BasicBlock::Create(
+              *Ctx, "seh.finally.ends." + Suffix, &LLVMFunc);
+          B.CreateCondBr(B.CreateICmpEQ(Result, llvm::ConstantInt::get(
+                                                    Result->getType(), Target)),
+                         Block, EndsBB);
+          ResumingPads.insert(B.GetInsertBlock());
+          B.SetInsertPoint(EndsBB);
+        }
+      B.CreateCleanupRet(Pad, Unwind);
       R.UnwindDest = PadBB;
       continue;
     }
@@ -1013,8 +1290,8 @@ bool MedLLVMEmitter::emitNativeSEH(
                   llvm::cast<llvm::PointerType>(PtrTy)))
             : static_cast<llvm::Value *>(R.Callback);
     if (R.Scope->Kind == SEHScopeKind::Filter && R.Callback->arg_size() == 2)
-      if (const auto Offset = EmulatedFrameOffset(R)) {
-        Filter = FilterAdapter(R, *Offset);
+      if (R.FrameOffset) {
+        Filter = FilterAdapter(R, *R.FrameOffset);
         UsesEmulatedFrame = true;
       }
     auto *Pad = PB.CreateCatchPad(Switch, {Filter}, "seh.catch.pad.token");
@@ -1061,6 +1338,12 @@ bool MedLLVMEmitter::emitNativeSEH(
 
   // Replace each planned call with an invoke to its innermost active region.
   // Non-call hardware faults are covered by the asynchronous markers below.
+  struct EndedCall {
+    llvm::CallBase *Call = nullptr;
+    int Scope = -1;
+    va_t Target = InvalidVA;
+  };
+  llvm::SmallVector<EndedCall, 4> EndedCalls;
   for (const CallPlan &Plan : CallPlans) {
     llvm::CallInst *Call = Plan.Call;
     if (Plan.Ended >= 0) {
@@ -1084,8 +1367,10 @@ bool MedLLVMEmitter::emitNativeSEH(
             Regions[static_cast<size_t>(Plan.Ended)].SourceIndex,
             /*Clause=*/0);
       }
-      if (Plan.Region < 0)
+      if (Plan.Region < 0) {
+        EndedCalls.push_back({Call, Plan.Ended, Plan.Target});
         continue;
+      }
     }
     llvm::BasicBlock *CallBB = Call->getParent();
     llvm::Instruction *Next = Call->getNextNode();
@@ -1120,6 +1405,86 @@ bool MedLLVMEmitter::emitNativeSEH(
     for (Region &R : Regions)
       if (R.Blocks.count(CallBB))
         R.Blocks.insert(Cont);
+    if (Plan.Ended >= 0)
+      EndedCalls.push_back({Invoke, Plan.Ended, Plan.Target});
+  }
+
+  // A handler this function calls for its own local unwind may resume it
+  // elsewhere than that unwind goes. Its result says so in printed C, and the
+  // scopes left around the call end for the new target: each one's handler
+  // runs outside the scope it ends, as those of the first unwind do.
+  std::map<std::pair<int, va_t>, llvm::BasicBlock *> Unwinds;
+  std::function<void(const EndedCall &)> FollowResumes;
+  // Where the code of scope \p Next goes on for \p Block at \p Target: the
+  // calls of the handlers on the way, each outside the scope it ends.
+  std::function<llvm::BasicBlock *(int, va_t, llvm::BasicBlock *)> UnwindTo =
+      [&](int Next, va_t Target, llvm::BasicBlock *Block) {
+        while (Next >= 0 &&
+               !Regions[static_cast<size_t>(Next)].Blocks.count(Block) &&
+               Regions[static_cast<size_t>(Next)].Scope->Kind !=
+                   SEHScopeKind::Finally)
+          Next = Regions[static_cast<size_t>(Next)].Parent;
+        if (Next < 0 || Regions[static_cast<size_t>(Next)].Blocks.count(Block))
+          return Block;
+        const auto [Known, New] = Unwinds.try_emplace({Next, Target}, nullptr);
+        if (!New)
+          return Known->second;
+        const Region &R = Regions[static_cast<size_t>(Next)];
+        auto *CallBB = llvm::BasicBlock::Create(
+            *Ctx, "seh.unwind." + std::to_string(Next), &LLVMFunc);
+        Known->second = CallBB;
+        llvm::IRBuilder<> B(CallBB);
+        const auto Args = HandlerArguments(R, B);
+        llvm::CallBase *Call = nullptr;
+        llvm::BasicBlock *Cont = CallBB;
+        if (R.Parent >= 0) {
+          Cont = llvm::BasicBlock::Create(
+              *Ctx, "seh.unwind.cont." + std::to_string(Next), &LLVMFunc);
+          Call = B.CreateInvoke(
+              R.Callback->getFunctionType(), R.Callback, Cont,
+              Regions[static_cast<size_t>(R.Parent)].UnwindDest, Args);
+          B.SetInsertPoint(Cont);
+        } else
+          Call = B.CreateCall(R.Callback->getFunctionType(), R.Callback, Args);
+        for (size_t I = 0; I < Regions.size(); ++I)
+          if (IsProperAncestor(static_cast<int>(I), Next))
+            Regions[I].Blocks.insert({CallBB, Cont});
+        B.CreateBr(UnwindTo(R.Parent, Target, Block));
+        FollowResumes({Call, Next, Target});
+        return CallBB;
+      };
+  FollowResumes = [&](const EndedCall &Ended) {
+    auto *Invoke = llvm::dyn_cast<llvm::InvokeInst>(Ended.Call);
+    llvm::Instruction *After =
+        Invoke ? &*Invoke->getNormalDest()->getFirstInsertionPt()
+               : Ended.Call->getNextNode();
+    for (const auto &[Target, Block] :
+         Regions[static_cast<size_t>(Ended.Scope)].Resumes) {
+      if (Target == Ended.Target)
+        continue;
+      llvm::BasicBlock *At = After->getParent();
+      llvm::BasicBlock *Rest =
+          At->splitBasicBlock(After, At->getName() + ".seh.ends");
+      for (Region &R : Regions)
+        if (R.Blocks.count(At))
+          R.Blocks.insert(Rest);
+      At->getTerminator()->eraseFromParent();
+      llvm::IRBuilder<> B(At);
+      ResumeWithNoResult(B, ResumeTarget{Target, Block});
+      llvm::Value *Resumes = B.CreateICmpEQ(
+          Ended.Call, llvm::ConstantInt::get(Ended.Call->getType(), Target));
+      B.CreateCondBr(Resumes,
+                     UnwindTo(Regions[static_cast<size_t>(Ended.Scope)].Parent,
+                              Target, Block),
+                     Rest);
+    }
+  };
+  for (const EndedCall &Ended : EndedCalls)
+    FollowResumes(Ended);
+  for (const ReturnPlan &Plan : ReturnPlans) {
+    llvm::IRBuilder<> B(Plan.Return);
+    B.CreateBr(UnwindTo(Plan.Region, Plan.Target, LeaveFor(Plan.Target)));
+    Plan.Return->eraseFromParent();
   }
 
   llvm::Function *TryBegin = llvm::Intrinsic::getOrInsertDeclaration(
@@ -1182,7 +1547,7 @@ bool MedLLVMEmitter::emitNativeSEH(
           if (Term->getSuccessor(I) != Target || !IsNormalSuccessor(Term, I))
             continue;
           HasNormalPred = true;
-          if (!R.Blocks.count(Pred))
+          if (!R.Blocks.count(Pred) && !ResumingPads.contains(Pred))
             Entries.push_back({Pred, Target, I});
         }
       }
@@ -1323,24 +1688,26 @@ bool MedLLVMEmitter::emitNativeSEH(
         EH.CodeRange.Begin, Target.SourceVA, Target.Region, Target.Boundary);
   }
 
-  // A callback that reads the emulated frame sees at a fault every store
-  // made before it in protected code, and LLVM takes no plain load or store
-  // for one that can raise: each such access becomes volatile, as clang's
-  // -EHa makes those of a __try, except a register home's, which no callback
-  // can name, and a load of a global the image maps, which cannot fault.
-  // Printed C needs the same: the optimizer runs before it is printed, and
-  // the stores it would merge or drop no compiler of the C brings back.  The
-  // output gate finds the frame by its mark, which only native IR carries.
-  if (UsesEmulatedFrame) {
-    if (!SourceView)
-      FrameAlloca->setMetadata(
-          windows_eh_md::SEHEmulatedFrameAttachment,
-          llvm::MDNode::get(*Ctx, {mdUInt(*Ctx, EH.CodeRange.Begin, 64),
-                                   mdUInt(*Ctx, FrameEntrySPOffset, 64)}));
+  // The output gate finds the frame callbacks read by its mark, which only
+  // native IR carries.
+  if (UsesEmulatedFrame && !SourceView)
+    FrameAlloca->setMetadata(
+        windows_eh_md::SEHEmulatedFrameAttachment,
+        llvm::MDNode::get(*Ctx, {mdUInt(*Ctx, EH.CodeRange.Begin, 64),
+                                 mdUInt(*Ctx, FrameEntrySPOffset, 64)}));
+  // Only the scopes' markers and the calls have an edge into a handler, but
+  // any access of protected code can fault, and the handler sees the memory
+  // the accesses before the fault left.  Printed C needs that as well: the
+  // optimizer runs before it is printed, and no compiler of the C brings back
+  // the accesses it would merge or drop.
+  {
     std::set<llvm::BasicBlock *> Protected;
     for (const Region &R : Regions)
       Protected.insert(R.Blocks.begin(), R.Blocks.end());
-    med_llvm_eh::makeProtectedAccessesVolatile(Protected, FrameAlloca);
+    med_llvm_eh::makeGuardedAccessesVolatile(
+        Protected, FrameAlloca,
+        UsesEmulatedFrame ? med_llvm_eh::FrameReaders::Callbacks
+                          : med_llvm_eh::FrameReaders::Handlers);
   }
 
   if (AsyncFlagState == med_llvm_eh::I32ModuleFlagState::Absent)
@@ -1358,6 +1725,8 @@ bool MedLLVMEmitter::emitNativeSEH(
       LLVMFunc, exception_rewrite::SourceState::Complete,
       exception_rewrite::LoweringState::Complete, ProtectedCallCount,
       ProtectedCallCount, /*SkippedPads=*/0);
+  if (SourceView)
+    LLVMFunc.addFnAttr(windows_eh_md::SEHScopesLowered);
   return true;
 }
 

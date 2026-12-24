@@ -9,7 +9,7 @@
 // classes: phnt at 53fbbdc5b5d2b08761db1c7b26bfa8c820924356 (LICENSES/phnt.txt).
 // scripts/windows_types supplies declarations the DDK omits.
 // Do not edit; generate it again.
-// 5963 types, 2247 prototypes, rendered by NeverD.
+// 5963 types, 2249 prototypes, rendered by NeverD.
 #pragma once
 
 #include <stdbool.h>
@@ -33829,6 +33829,7 @@ PVOID __stdcall RtlLookupElementGenericTableFullAvl(PRTL_AVL_TABLE Table, PVOID 
 PRTL_DYNAMIC_HASH_TABLE_ENTRY __stdcall RtlLookupEntryHashTable(PRTL_DYNAMIC_HASH_TABLE HashTable, ULONG_PTR Signature, PRTL_DYNAMIC_HASH_TABLE_CONTEXT Context);
 PVOID __stdcall RtlLookupFirstMatchingElementGenericTableAvl(PRTL_AVL_TABLE Table, PVOID Buffer, PVOID *RestartKey);
 VOID __stdcall RtlMapGenericMask(PACCESS_MASK AccessMask, PGENERIC_MAPPING GenericMapping);
+VOID __stdcall RtlMoveMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS __stdcall RtlMultiByteToUnicodeN(PWCH UnicodeString, ULONG MaxBytesInUnicodeString, PULONG BytesInUnicodeString, const CHAR *MultiByteString, ULONG BytesInMultiByteString);
 NTSTATUS __stdcall RtlMultiByteToUnicodeSize(PULONG BytesInUnicodeString, const CHAR *MultiByteString, ULONG BytesInMultiByteString);
 PUNICODE_PREFIX_TABLE_ENTRY __stdcall RtlNextUnicodePrefix(PUNICODE_PREFIX_TABLE PrefixTable, BOOLEAN Restart);
@@ -33915,6 +33916,7 @@ NTSTATUS __stdcall RtlVolumeDeviceToDosName(PVOID VolumeDeviceObject, PUNICODE_S
 ULONG __stdcall RtlWalkFrameChain(PVOID *Callers, ULONG Count, ULONG Flags);
 PRTL_DYNAMIC_HASH_TABLE_ENTRY __stdcall RtlWeaklyEnumerateEntryHashTable(PRTL_DYNAMIC_HASH_TABLE HashTable, PRTL_DYNAMIC_HASH_TABLE_ENUMERATOR Enumerator);
 NTSTATUS __stdcall RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR ValueName, ULONG ValueType, PVOID ValueData, ULONG ValueLength);
+VOID __stdcall RtlZeroMemory(VOID *Destination, SIZE_T Length);
 ULONG __stdcall RtlxAnsiStringToUnicodeSize(PCANSI_STRING AnsiString);
 ULONG __stdcall RtlxOemStringToUnicodeSize(PCOEM_STRING OemString);
 ULONG __stdcall RtlxUnicodeStringToAnsiSize(PCUNICODE_STRING UnicodeString);

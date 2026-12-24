@@ -30,6 +30,7 @@
 #include "neverd/lift/X86/X86Regs.h"
 #include "neverd/loader/ExceptionInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
@@ -45,6 +46,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -479,6 +481,67 @@ TEST(TableSEHSourceScopes, RowsOverOneRangeNestInTableOrder) {
   }
 }
 
+// The runtime passes each callback the frame of the function it guards.  A
+// callback that only leaves that frame where a callee may take it reads it as
+// one that loads through it does: printed C hands it the frame its parent's
+// storage stands for, and never the frame of the compiler that builds the C.
+TEST(TableSEHSourceScopes, AHandlerThatHandsItsFrameOnTakesTheParents) {
+  for (const bool Certified : {true, false}) {
+    SCOPED_TRACE(Certified ? "certified frame" : "no certified frame");
+    std::vector<MedFunc> Unit =
+        withCallbackArguments(threeScopesOverOneRange(Leave::Branch));
+    MedFunc &Parent = Unit[0];
+    if (Certified) {
+      Parent.FrameSize = 0x28;
+      Parent.SEHTerminationFrameBytes[InnerFinallyVA] = 0x28;
+    }
+    // inner_finally calls may_throw with the frame it took.
+    MedFunc &Inner = Unit[1];
+    ASSERT_EQ(Inner.Entry, InnerFinallyVA);
+    ASSERT_EQ(Inner.Params.size(), 2u);
+    MedBlock &Body = Inner.Blocks.front();
+    Body.Ops.insert(Body.Ops.begin(), callOf(InnerFinallyVA, MayThrowVA));
+    MedCallInfo Call;
+    Call.BlockId = 0;
+    Call.OpIdx = 0;
+    Call.TargetAddr = MayThrowVA;
+    Call.Args = {Inner.Params[1]};
+    Inner.CallInfos.push_back(std::move(Call));
+
+    llvm::LLVMContext Context;
+    auto Module = emitUnit(Unit, Context, /*ForPrintedC=*/true);
+    ASSERT_NE(Module, nullptr);
+    const llvm::Function *Lowered = Module->getFunction("three_scopes_parent");
+    ASSERT_NE(Lowered, nullptr);
+    const Pads Found = padsOf(*Lowered);
+    if (!Certified) {
+      // No frame to hand on: the function keeps no scope at all.
+      EXPECT_TRUE(Found.Cleanup.empty()) << printed(*Lowered);
+      EXPECT_EQ(Found.Except, nullptr) << printed(*Lowered);
+      EXPECT_FALSE(Lowered->hasFnAttribute(windows_eh_md::SEHScopesLowered));
+      continue;
+    }
+    const llvm::BasicBlock *Pad = Found.cleanup("inner_finally");
+    ASSERT_NE(Pad, nullptr) << printed(*Lowered);
+    const llvm::CallBase *Run = nullptr;
+    for (const llvm::Instruction &Inst : *Pad)
+      if (const auto *Site = llvm::dyn_cast<llvm::CallBase>(&Inst))
+        if (Site->getCalledFunction() &&
+            Site->getCalledFunction()->getName() == "inner_finally")
+          Run = Site;
+    ASSERT_NE(Run, nullptr) << printed(*Lowered);
+    ASSERT_EQ(Run->arg_size(), 2u) << printed(*Lowered);
+    // Sixteen bytes into the storage: the frame is 0x28 bytes below the
+    // entry stack pointer, which stands 0x38 bytes into it.
+    llvm::APInt Offset(64, 0);
+    const llvm::Value *Base =
+        Run->getArgOperand(1)->stripAndAccumulateConstantOffsets(
+            Module->getDataLayout(), Offset, /*AllowNonInbounds=*/true);
+    EXPECT_TRUE(llvm::isa<llvm::AllocaInst>(Base)) << printed(*Lowered);
+    EXPECT_EQ(Offset.getZExtValue(), 0x10u) << printed(*Lowered);
+  }
+}
+
 // A table without such rows keeps the identity it had, and one with them has
 // an identity only where the caller takes their order.
 TEST(TableSEHSourceScopes, RepeatedRangesHaveAnIdentityOnlyOnRequest) {
@@ -910,10 +973,101 @@ TEST(TableSEHSourceScopes, AFinallyThatResumesItsParentEndsWithAGoto) {
     EXPECT_TRUE(Source.find("119", Defined) != std::string::npos ||
                 Source.find("0x77", Defined) != std::string::npos)
         << Source;
-    EXPECT_EQ(Source.find("__except"), Source.rfind("__except")) << Source;
+    const std::string_view Except = "__except (EXCEPTION_EXECUTE_HANDLER)";
+    EXPECT_NE(Source.find(Except), std::string::npos) << Source;
+    EXPECT_EQ(Source.find(Except), Source.rfind(Except)) << Source;
     EXPECT_EQ(Source.find("nothing printed here leads"), std::string::npos)
         << Source;
   }
+}
+
+// The runtime resumes the parent with a null result, so what the resumed code
+// reads of the result register is set on that way. A value of that register
+// which the code there does not read keeps its one definition: another one
+// would keep the unknown value its variable starts with, which a handler,
+// compiled without optimization, stores at its entry.
+TEST(TableSEHSourceScopes, AResumedParentReadsANullResult) {
+  constexpr va_t ResumedVA = ParentVA + 0x60;
+  constexpr va_t AfterVA = ParentVA + 0x70;
+  std::vector<MedFunc> Unit = threeScopesOverOneRange(Leave::Branch);
+  MedFunc &Parent = Unit.front();
+  const auto result = [](int Version) {
+    MedVar Value;
+    Value.Kind = MedVar::Reg;
+    Value.Id = 70;
+    Value.SSAVer = Version;
+    Value.Size = 8;
+    Value.RegOff = x86reg::RAX;
+    return Value;
+  };
+  const auto set = [&](va_t At, int Version, uint64_t Value) {
+    MedOp Copy;
+    Copy.Opcode = NdOp::COPY;
+    Copy.Addr = At;
+    Copy.Output = result(Version);
+    Copy.addInput(MedVar::makeConst(Value, 8));
+    return Copy;
+  };
+  const auto keep = [&](va_t At, int Version) {
+    MedOp Store;
+    Store.Opcode = NdOp::STORE;
+    Store.Addr = At;
+    Store.addInput(MedVar::makeConst(CounterVA, 8));
+    Store.addInput(result(Version));
+    return Store;
+  };
+  // The guarded code uses the register for itself. The code behind the scopes
+  // sets it and falls into the block the inner handler's unwind resumes, which
+  // reads it, and then sets it for the block after.
+  MedBlock &Body = Parent.Blocks[1];
+  Body.Ops.insert(Body.Ops.begin(),
+                  {set(GuardedBegin, 1, 0x11), keep(GuardedBegin + 2, 1)});
+  MedBlock &Target = Parent.Blocks[4];
+  Target.Ops = {set(TargetVA, 2, 0x22), branchTo(TargetVA + 8, ResumedVA)};
+  Target.Succs = {5};
+  MedBlock Resumed = blockAt(5, ResumedVA, AfterVA);
+  Resumed.Preds = {4};
+  Resumed.Succs = {6};
+  PhiNode Merged;
+  Merged.Output = result(3);
+  Merged.Args = {{4, result(2)}};
+  Resumed.Phis.push_back(std::move(Merged));
+  Resumed.Ops = {keep(ResumedVA, 3), set(ResumedVA + 4, 4, 0x44),
+                 branchTo(ResumedVA + 8, AfterVA)};
+  MedBlock After = blockAt(6, AfterVA, ParentVA + 0x80);
+  After.Preds = {5};
+  After.Ops = {keep(AfterVA, 4), returnAt(AfterVA + 8)};
+  Parent.Blocks.push_back(std::move(Resumed));
+  Parent.Blocks.push_back(std::move(After));
+  Parent.ExceptionMetadata->CodeRange = {ParentVA, ParentVA + 0x80};
+  Parent.SEHHandlerUnwindTargets = {ResumedVA};
+  Parent.SEHHandlerResumes = {{InnerFinallyVA, ResumedVA}};
+
+  llvm::LLVMContext Context;
+  auto Module = emitUnit(Unit, Context, /*ForPrintedC=*/true);
+  ASSERT_NE(Module, nullptr);
+  const llvm::Function *Function = Module->getFunction("three_scopes_parent");
+  ASSERT_NE(Function, nullptr);
+  unsigned Nulls = 0, Unknown = 0;
+  for (const llvm::BasicBlock &Block : *Function)
+    for (const llvm::Instruction &Instruction : Block) {
+      const auto *Store = llvm::dyn_cast<llvm::StoreInst>(&Instruction);
+      if (!Store)
+        continue;
+      Unknown += llvm::isa<llvm::CallInst>(Store->getValueOperand());
+      if (!Block.getName().starts_with("seh.resume.pad"))
+        continue;
+      ++Nulls;
+      EXPECT_TRUE(
+          llvm::cast<llvm::Constant>(Store->getValueOperand())->isNullValue());
+      // The slot is the one the resumed code reads.
+      EXPECT_TRUE(llvm::any_of(Store->getPointerOperand()->users(),
+                               [](const llvm::User *User) {
+                                 return llvm::isa<llvm::LoadInst>(User);
+                               }));
+    }
+  EXPECT_EQ(Nulls, 1u) << printed(*Function);
+  EXPECT_EQ(Unknown, 0u) << printed(*Function);
 }
 
 // The range markers and the blocks a call's continuation or a split leaves

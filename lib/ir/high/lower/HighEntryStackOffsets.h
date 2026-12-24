@@ -13,6 +13,7 @@
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 
 #include <algorithm>
 #include <bit>
@@ -36,11 +37,16 @@ namespace neverd::detail {
 /// linear in the input IR; queries do not re-expand shared predecessors.
 class HighEntryStackOffsets {
 public:
-  HighEntryStackOffsets(const MedFunc &Function, Arch Architecture)
+  HighEntryStackOffsets(const MedFunc &Function, Arch Architecture,
+                        BinaryFormat Format = BinaryFormat::Unknown)
       : Architecture(Architecture),
         StackPointer(getTargetRegInfo(Architecture).StackPointer),
         AddressBytes(getTargetRegInfo(Architecture).addressRegisterBytes()),
         Equations(Consume) {
+    if (hasMIPS32BitAddressIn64BitGPR(Architecture) &&
+        Format == BinaryFormat::ELF && Function.FrameSize > 0 &&
+        !Function.SkippedSSA && !Function.AnalystStackFrame)
+      WordStack.emplace(Function, Architecture, Format, Function.EntryKind);
     for (const MedBlock &Block : Function.Blocks) {
       for (const PhiNode &Phi : Block.Phis)
         if (auto [It, Added] = Phis.try_emplace(identity(Phi.Output), &Phi);
@@ -65,6 +71,13 @@ public:
   const PhiNode *uniquePhi(const MedVar &Value) const {
     const auto Found = Phis.find(identity(Value));
     return Found == Phis.end() ? nullptr : Found->second;
+  }
+
+  // An n32 ADDIU adjusts the low word and sign-extends it. Only the
+  // machine stack proof knows which such expressions are stack addresses;
+  // do not make a general low-word slice an affine HighIR coordinate.
+  std::optional<int64_t> wordStackOffset(const MedVar &V) {
+    return WordStack ? WordStack->offset(V) : std::nullopt;
   }
 
   std::optional<int64_t> offset(const MedVar &Value) {
@@ -93,10 +106,19 @@ public:
   /// alignment of the incoming stack pointer.
   bool inPrivateFrame(const MedVar &Address, unsigned Bytes, int64_t Size) {
     const auto At = coordinate(Address);
-    if (!At || !Bytes || Size <= 0)
-      return false;
-    const auto Range = extent(*At, Bytes);
-    return Range && Range->first >= -Size && Range->second <= 0;
+    return At && inAllocation(*At, Bytes, Size);
+  }
+
+  /// Whether \p Bytes from \p Displacement past \p Address lie in the
+  /// allocation of \p Size bytes. Nothing is printed from the answer, so the
+  /// number of definitions it rests on has no bound here: a frame register
+  /// merges at every `__except` a function resumes in.
+  bool staysInPrivateFrame(const MedVar &Address, int64_t Displacement,
+                           unsigned Bytes, int64_t Size) {
+    const auto At = solved(Address);
+    const auto Start =
+        At ? checkedAffineOffset(At->second, Displacement) : std::nullopt;
+    return Start && inAllocation({At->first, *Start}, Bytes, Size);
   }
 
   /// The offset of \p Value from \p Base where both are exact offsets from
@@ -170,22 +192,41 @@ private:
     return std::pair(*Low, *High);
   }
 
+  bool inAllocation(Coordinate At, unsigned Bytes, int64_t Size) const {
+    if (!Bytes || Size <= 0)
+      return false;
+    const auto Range = extent(At, Bytes);
+    return Range && Range->first >= -Size && Range->second <= 0;
+  }
+
+  const Node *solvedNode(const MedVar &Value) {
+    if (!Built)
+      build();
+    const auto Found = NodesByValue.find(view(Value));
+    return Found == NodesByValue.end() ? nullptr : &Nodes[Found->second];
+  }
+
+  /// What the solver knows of \p Value, however many definitions it rests on.
+  std::optional<Coordinate> solved(const MedVar &Value) {
+    if (!carrier(Value))
+      return std::nullopt;
+    if (entryStack(Value))
+      return Coordinate{0, 0};
+    const Node *N = solvedNode(Value);
+    return N ? N->At : std::nullopt;
+  }
+
   std::optional<Coordinate> coordinate(const MedVar &Value) {
     if (!carrier(Value))
       return std::nullopt;
     if (entryStack(Value))
       return Coordinate{0, 0};
-    if (!Built)
-      build();
-    const auto Found = NodesByValue.find(view(Value));
-    if (Found == NodesByValue.end())
-      return std::nullopt;
-    const Node &N = Nodes[Found->second];
+    const Node *N = solvedNode(Value);
     // Even a warm value needs its complete bounded dependency certificate.
     // Another query cannot turn a too-deep definition into a constant leaf.
-    if (N.Depth > static_cast<size_t>(limits::kCallArgStoreAddressDepth))
+    if (!N || N->Depth > static_cast<size_t>(limits::kCallArgStoreAddressDepth))
       return std::nullopt;
-    return N.At;
+    return N->At;
   }
 
   static Identity identity(const MedVar &V) {
@@ -498,6 +539,7 @@ private:
   uint64_t StackPointer;
   // n32 has four-byte C pointers but eight-byte SP/address registers.
   uint16_t AddressBytes;
+  std::optional<EntryStackOffsetProof> WordStack;
   std::map<Identity, const MedOp *> Definitions;
   std::map<Identity, const PhiNode *> Phis;
   // There is no evidence allowance in this source projection. Its work is

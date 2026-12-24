@@ -1,0 +1,280 @@
+//===- SEHSourceRunTests.cpp - Table SEH as runnable C -------------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Programs for x64 Windows about what a fault shows of guarded code, and
+/// programs whose functions under test are assembler text, as clang builds no
+/// such code: a `__finally` MSVC compiles to jump out of itself, a function
+/// profile-guided optimization lays out in two parts, a switch through a table
+/// of image-relative addresses. NeverD exports each whole program to HighC and
+/// to LLVM C. Built from that C alone at three levels, it must print what the
+/// original prints. The lane builds with clang and lld-link and runs the
+/// programs under Wine.
+//===----------------------------------------------------------------------===//
+
+#include "WindowsSourceLane.h"
+#include "gtest/gtest.h"
+
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Object/COFF.h"
+#include "llvm/Object/ObjectFile.h"
+#include "llvm/Support/Error.h"
+#include "llvm/Support/MemoryBuffer.h"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+using namespace neverd::windows_source;
+
+/// A program of the fixture directory.
+struct Program {
+  std::vector<std::string> Files;
+  /// What it prints last.
+  std::string LastLine;
+  /// How clang compiles the original. Optimized, it may itself keep a value
+  /// in a register that the dispatch of a fault overwrites.
+  std::string Level = "-O1";
+};
+
+/// The routines the programs and their exports import, by the DLL Windows and
+/// Wine export them from.
+constexpr ImportLibrary Imports[] = {
+    {"crt.lib", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nvprintf\nputs\nexit\n"
+                "abort\nmalloc\nfree\nmemcpy\nmemset\n"},
+    {"ntdll.lib", "LIBRARY ntdll.dll\nEXPORTS\nRtlCaptureContext\n"
+                  "RtlRestoreContext\nRtlUnwind\n__chkstk\n"},
+    {"vcruntime.lib",
+     "LIBRARY vcruntime140.dll\nEXPORTS\n__C_specific_handler\n"},
+};
+
+/// The import of `_local_unwind`, which a program that holds the routine
+/// itself does without.
+constexpr ImportLibrary UnwindImport[] = {
+    {"unwind.lib", "LIBRARY vcruntime140.dll\nEXPORTS\n_local_unwind\n"}};
+
+/// What every object with floating-point code refers to, and the division the
+/// compiler's runtime library holds: HighC divides 128 bits by 64 for DIV.
+constexpr const char *Shims = R"(int _fltused = 0;
+typedef unsigned __int128 Wide;
+static Wide divide(Wide A, Wide B, Wide *Rest) {
+  Wide Quotient = 0, Part = 0;
+  for (int Bit = 127; Bit >= 0; --Bit) {
+    Part = Part << 1 | (A >> Bit & 1);
+    if (Part >= B) {
+      Part -= B;
+      Quotient |= (Wide)1 << Bit;
+    }
+  }
+  *Rest = Part;
+  return Quotient;
+}
+Wide __udivti3(Wide A, Wide B) {
+  Wide Rest;
+  return divide(A, B, &Rest);
+}
+Wide __umodti3(Wide A, Wide B) {
+  Wide Rest;
+  divide(A, B, &Rest);
+  return Rest;
+}
+)";
+
+/// The function an export calls the program's entry point.
+std::optional<std::string> entryFunction(const std::string &Image) {
+  auto Binary = llvm::object::ObjectFile::createObjectFile(Image);
+  if (!Binary) {
+    llvm::consumeError(Binary.takeError());
+    return std::nullopt;
+  }
+  const auto *COFF =
+      llvm::dyn_cast<llvm::object::COFFObjectFile>(Binary->getBinary());
+  if (!COFF || !COFF->getPE32PlusHeader())
+    return std::nullopt;
+  return "sub_" +
+         llvm::utohexstr(COFF->getImageBase() +
+                         COFF->getPE32PlusHeader()->AddressOfEntryPoint);
+}
+
+/// Builds \p P, exports it whole in both views, builds each export at three
+/// levels, and runs all: each must print what the original prints.
+void expectExportsRunAsOriginal(const Program &P) {
+#if !defined(__linux__) || !defined(__x86_64__)
+  GTEST_SKIP() << "runs x64 Windows programs under Wine on x86-64 Linux";
+#else
+  std::string Missing;
+  const std::optional<Lane> Tools = findLane(NEVERD_TEST_CLANG, Missing);
+  if (!Tools)
+    GTEST_SKIP() << Missing;
+  const Scratch Dir("neverd-seh-source-run");
+  ASSERT_FALSE(Dir.Path.empty());
+  const std::string Include = Dir.file("include");
+  ASSERT_TRUE(writeHeaders(Include));
+  std::vector<std::string> Libraries;
+  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Libraries), "");
+  if (!llvm::is_contained(P.Files, "seh_own_unwind.s"))
+    ASSERT_EQ(makeImportLibraries(*Tools, Dir, UnwindImport, Libraries), "");
+
+  std::string Output;
+  const auto Compile = [&](const std::string &In, const std::string &Object,
+                           llvm::StringRef Level) {
+    return run(Tools->Clang,
+               {"--target=x86_64-pc-windows-msvc", "-fms-extensions",
+                "-fasync-exceptions", "-fno-strict-aliasing", "-Wno-everything",
+                "-isystem", Include, Level.str(), "-c", In, "-o", Object},
+               Dir, Output);
+  };
+  const auto Link = [&](const std::vector<std::string> &Objects,
+                        const std::string &Entry, const std::string &Image) {
+    // An export defines the thunk of an import a prototype is known for,
+    // which its library defines too.
+    std::vector<std::string> Args{"-nologo",         "-nodefaultlib",
+                                  "-entry:" + Entry, "-subsystem:console",
+                                  "-force:multiple", "-ignore:4006",
+                                  "-ignore:4088",    "-out:" + Image};
+    Args.insert(Args.end(), Objects.begin(), Objects.end());
+    Args.insert(Args.end(), Libraries.begin(), Libraries.end());
+    return run(Tools->Link, Args, Dir, Output);
+  };
+
+  const std::string ShimSource = Dir.file("shims.c");
+  const std::string Shim = Dir.file("shims.obj");
+  ASSERT_TRUE(writeFile(ShimSource, Shims));
+  ASSERT_EQ(Compile(ShimSource, Shim, "-O1"), 0) << Output;
+
+  std::vector<std::string> Objects{Shim};
+  for (const std::string &File : P.Files) {
+    Objects.push_back(Dir.file(File + ".obj"));
+    ASSERT_EQ(Compile(std::string(NEVERD_SEH_FIXTURE_DIR "/") + File,
+                      Objects.back(), P.Level),
+              0)
+        << Output;
+  }
+  const std::string Original = Dir.file("original.exe");
+  ASSERT_EQ(Link(Objects, "mainCRTStartup", Original), 0) << Output;
+  std::string Want;
+  ASSERT_EQ(runUnderWine(*Tools, Original, Dir, Want), 0) << Want;
+  ASSERT_TRUE(llvm::StringRef(Want).ends_with(P.LastLine + "\n")) << Want;
+  const std::optional<std::string> Entry = entryFunction(Original);
+  ASSERT_TRUE(Entry.has_value());
+
+  for (const bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC ? "LLVM C" : "HighC");
+    const std::string Stem = LLVMC ? "llvm" : "high";
+    const std::string C = Dir.file(Stem + ".c");
+    std::vector<std::string> Decompile{"decompile", "--language=c", "-o", C};
+    if (LLVMC)
+      Decompile.push_back("--llvm");
+    Decompile.push_back(Original);
+    ASSERT_EQ(run(NEVERD_BINARY, Decompile, Dir, Output), 0) << Output;
+    const auto Buffer = llvm::MemoryBuffer::getFile(C);
+    ASSERT_TRUE(static_cast<bool>(Buffer));
+    const llvm::StringRef Source = (*Buffer)->getBuffer();
+    // A function the export leaves out, or prints without its handlers.
+    for (const char *Loss :
+         {"neverd.not-decompiled", "neverd.seh: not lowered", "#error"})
+      EXPECT_FALSE(Source.contains(Loss)) << Loss << "\n" << Source.str();
+    for (const char *Level : {"-O0", "-O1", "-O2"}) {
+      SCOPED_TRACE(Level);
+      const std::string Object = Dir.file(Stem + Level + ".obj");
+      const std::string Image = Dir.file(Stem + Level + ".exe");
+      ASSERT_EQ(Compile(C, Object, Level), 0) << Output << Source.str();
+      ASSERT_EQ(Link({Object, Shim}, *Entry, Image), 0) << Output;
+      std::string Printed;
+      EXPECT_EQ(runUnderWine(*Tools, Image, Dir, Printed), 0) << Printed;
+      EXPECT_EQ(Printed, Want) << Source.str();
+    }
+  }
+#endif
+}
+
+/// `goto`s out of `__finally` blocks: one to a place inside the `__try`
+/// around it and two outside, whose handler runs first, and a handler that
+/// has a `__try` with a jumping `__finally` of its own.
+TEST(SEHSourceRuns, JumpsOutOfFinallyBlocksGoWhereTheyGoInTheOriginal) {
+  expectExportsRunAsOriginal(
+      {{"seh_local_unwinds.c", "seh_local_unwinds.s"}, "2 3 3: 2001 000e9c07"});
+}
+
+/// The same program with the unwind routine linked into it, as every image
+/// built with the static C runtime has it: only its code identifies it.
+TEST(SEHSourceRuns, AnUnwindRoutineOfTheImageItselfRunsTheSameHandlers) {
+  expectExportsRunAsOriginal(
+      {{"seh_local_unwinds.c", "seh_local_unwinds.s", "seh_own_unwind.s"},
+       "2 3 3: 2001 000e9c07"});
+}
+
+/// Scopes in the part of a function laid out apart from its entry, a filter
+/// that ends the program, and a guarded `__fastfail`.
+TEST(SEHSourceRuns, APartLaidOutApartKeepsItsScopes) {
+  expectExportsRunAsOriginal(
+      {{"seh_split.c", "seh_split.s"}, "stopped by the filter"});
+}
+
+/// A switch in a `__try` whose index a callee may have changed, through a
+/// table of image-relative addresses.
+TEST(SEHSourceRuns, ASwitchWithAnUnprovedIndexRunsInItsTry) {
+  expectExportsRunAsOriginal({{"seh_switch.c", "seh_switch.s"}, "5 9: -1"});
+}
+
+/// Reads whose value nobody uses, writes of what is there, and the values a
+/// handler finds of a function that faults between two changes of them.
+TEST(SEHSourceRuns, AFaultShowsWhatTheOriginalDidBeforeIt) {
+  expectExportsRunAsOriginal({{"seh_faults.c"}, "pointer 2 1001"});
+}
+
+/// The same with an original that keeps every variable in its frame.
+TEST(SEHSourceRuns, AFaultShowsWhatAnUnoptimizedOriginalDidBeforeIt) {
+  expectExportsRunAsOriginal({{"seh_faults.c"}, "pointer 2 1001", "-O0"});
+}
+
+/// Divisions, repeated string operations and atomic updates, which are
+/// several steps in LLVM IR and in C: what follows them stays guarded, and
+/// each fault has the code of the original's. Sixteen bytes at once, which a
+/// plain object of C moves only where it is aligned.
+TEST(SEHSourceRuns, WhatFollowsAGuardedOperationStaysGuarded) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal(
+        {{"seh_operations.c"}, "stopped 0 -1 -2", Level});
+  }
+}
+
+/// Callers that keep values over a callee whose handler takes a fault, which
+/// a rebuild may expand in them.
+TEST(SEHSourceRuns, CallersKeepTheirValuesOverAFault) {
+  expectExportsRunAsOriginal({{"seh_callers.c"}, "loop 100"});
+}
+
+/// Jumps out of a `__try`, handlers that branch, loop and leave for several
+/// places, and jump tables only a handler reaches.
+TEST(SEHSourceRuns, HandlersGoWhereTheyGoInTheOriginal) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_flow.c"}, "sum 770", Level});
+  }
+}
+
+/// Filters that alone read, or that write, locals of the function they
+/// belong to.
+TEST(SEHSourceRuns, FiltersReadTheFrameOfTheirFunction) {
+  for (const char *Level : {"-O0", "-O1"}) {
+    SCOPED_TRACE(Level);
+    expectExportsRunAsOriginal({{"seh_filters.c"}, "  = 4", Level});
+  }
+}
+
+/// x87 code in a function, in its handler and at a jump out of its `__try`:
+/// the state it hands over at each call leaves the frame facts alone.
+TEST(SEHSourceRuns, X87CodeKeepsTheFrameItsHandlersRead) {
+  expectExportsRunAsOriginal({{"seh_x87.c", "seh_x87.s"}, "9: 200 144"});
+}
+
+} // namespace

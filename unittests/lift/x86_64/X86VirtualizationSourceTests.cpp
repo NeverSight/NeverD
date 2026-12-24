@@ -2405,10 +2405,14 @@ TEST(X86SystemStateSource, SmapPreservesMemoryAccessOrderAcrossBothControls) {
         const auto Before = IR.find("load i32");
         const auto Open = IR.find("call void @llvm.x86.stac()");
         const auto During = IR.find("load i32", Before + 1);
-        const auto Store = IR.find("store i32");
+        // The store writes back the word the first load read.  In a Windows
+        // image that probes the page, and stays a write no compiler removes.
+        const auto Store = IR.find(
+            Format == BinaryFormat::COFF ? "store volatile i32" : "store i32");
         const auto Close = IR.find("call void @llvm.x86.clac()");
         const auto After = IR.find("load i32", During + 1);
         ASSERT_NE(After, std::string::npos) << IR;
+        ASSERT_NE(Store, std::string::npos) << IR;
         EXPECT_LT(Before, Open) << IR;
         EXPECT_LT(Open, During) << IR;
         EXPECT_LT(During, Store) << IR;
@@ -7652,40 +7656,44 @@ TEST(X86LinuxKernelSource, SplitPushesRequireDisjointFrameSpills) {
 
 TEST(X86LinuxKernelSource, StackOnlySplitPushesExcludeAdjacentLocal) {
   // A spill at the bottom of the local frame is adjacent to the last
-  // pushed word. Its address is known but it is not a variadic argument.
-  std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xec, 8};
-  const auto Loop = Code.size();
-  for (unsigned K = 0; K < 32; ++K)
+  // pushed word. Its address is known but it is not a variadic argument,
+  // however many joins the proof of the call's stack pointer crosses.
+  for (const unsigned Arms : {0u, 2u, 32u}) {
+    SCOPED_TRACE(Arms);
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xec, 8};
+    const auto Loop = Code.size();
+    for (unsigned K = 0; K < Arms; ++K)
+      Code.insert(Code.end(),
+                  {0x83, 0xf8, uint8_t(K), 0x74, 4, 0x50, 0x83, 0xc4, 4});
     Code.insert(Code.end(),
-                {0x83, 0xf8, uint8_t(K), 0x74, 4, 0x50, 0x83, 0xc4, 4});
-  Code.insert(Code.end(),
-              {0x89, 0x45, 0xf8, // mov [ebp-8],eax
-               0x85, 0xc0, 0x74, 4,    0x6a, 5,    0xeb,
-               2,    0x6a, 5,    0x8d, 0x45, 0xfc,    // lea eax,[ebp-4]
-               0x6a, 4,    0x6a, 3,    0x50, 0x6a, 1, // dynamic format
-               0xe8, 13,   0,    0,    0,    0x83, 0xc4,
-               20,   0x85, 0xc0, 0x0f, 0x84});
-  const auto End = Code.size();
-  Code.resize(End + 4);
-  llvm::support::endian::write32le(Code.data() + End, Loop - End - 4);
-  Code.insert(Code.end(), {0xc9, 0xc3});
-  const auto Size = Code.size();
-  Code.insert(Code.end(), {0x8b, 0x44, 0x24, 4, 0x03, 0x44, 0x24, 8, 0xc3});
-  auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
-  I.Symbols.front().Size = Size;
-  I.addSymbol("trace_seq_printf", Entry + Size, 9, true).Origin =
-      NameOrigin::Stated;
-  markLinkedKernel(I);
-  readX86LinuxPatchSites(I);
-  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-    ASSERT_EQ(F.CallInfos.size(), 1u);
-    const auto &Args = F.CallInfos.front().Args;
-    ASSERT_EQ(Args.size(), 5u) << C.str();
-    EXPECT_EQ(Args[0].ConstVal, 1u);
-    EXPECT_EQ(Args[2].ConstVal, 3u);
-    EXPECT_EQ(Args[3].ConstVal, 4u);
-    EXPECT_EQ(Args[4].ConstVal, 5u);
-  });
+                {0x89, 0x45, 0xf8, // mov [ebp-8],eax
+                 0x85, 0xc0, 0x74, 4,    0x6a, 5,    0xeb,
+                 2,    0x6a, 5,    0x8d, 0x45, 0xfc,    // lea eax,[ebp-4]
+                 0x6a, 4,    0x6a, 3,    0x50, 0x6a, 1, // dynamic format
+                 0xe8, 13,   0,    0,    0,    0x83, 0xc4,
+                 20,   0x85, 0xc0, 0x0f, 0x84});
+    const auto End = Code.size();
+    Code.resize(End + 4);
+    llvm::support::endian::write32le(Code.data() + End, Loop - End - 4);
+    Code.insert(Code.end(), {0xc9, 0xc3});
+    const auto Size = Code.size();
+    Code.insert(Code.end(), {0x8b, 0x44, 0x24, 4, 0x03, 0x44, 0x24, 8, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Size;
+    I.addSymbol("trace_seq_printf", Entry + Size, 9, true).Origin =
+        NameOrigin::Stated;
+    markLinkedKernel(I);
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Args = F.CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), 5u) << C.str();
+      EXPECT_EQ(Args[0].ConstVal, 1u);
+      EXPECT_EQ(Args[2].ConstVal, 3u);
+      EXPECT_EQ(Args[3].ConstVal, 4u);
+      EXPECT_EQ(Args[4].ConstVal, 5u);
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, BalancedPopsBeforeSplitPushesHaveACommonBase) {
@@ -9043,7 +9051,7 @@ TEST(X86LinuxKernelSource, KeepIndependentFlagRecheckBeforeBugOrWarn) {
           unsigned Observed = 0;
           for (const auto &Block : F.Blocks)
             for (const auto &Op : Block.Ops)
-              if (!Op.Dead && Op.SourceObservedLoad) {
+              if (!Op.Dead && Op.SourceObserved) {
                 EXPECT_EQ(Op.Opcode, NdOp::LOAD);
                 EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);
                 ++Observed;
@@ -9087,7 +9095,7 @@ TEST(X86LinuxKernelSource, PublishedSelfLinkIsReadBackBeforeWarning) {
           unsigned Observed = 0;
           for (const auto &B : F.Blocks)
             for (const auto &Op : B.Ops)
-              if (!Op.Dead && Op.SourceObservedLoad)
+              if (!Op.Dead && Op.SourceObserved)
                 ++Observed;
           EXPECT_EQ(Observed, Same ? 1u : 0u) << Text.str();
           EXPECT_EQ(Text.count("661: ud2"), 1u) << Text.str();
@@ -9125,7 +9133,7 @@ TEST(X86LinuxKernelSource, PausedReaderComparesItsOwnSequenceWord) {
         unsigned Observed = 0;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.SourceObservedLoad)
+            if (!Op.Dead && Op.SourceObserved)
               ++Observed;
         EXPECT_EQ(Observed, P == Path::Retry ? 2u : 0u) << Text.str();
       });
@@ -9153,7 +9161,7 @@ TEST(X86LinuxKernelSource, RecomputedFieldGuardRequiresTheSameDisplacement) {
         unsigned Observed = 0;
         for (const auto &Block : F.Blocks)
           for (const auto &Op : Block.Ops)
-            Observed += !Op.Dead && Op.SourceObservedLoad;
+            Observed += !Op.Dead && Op.SourceObserved;
         EXPECT_EQ(Observed, Same ? 2u : 0u) << Text.str();
         if (Same)
           EXPECT_GE(Text.count("volatile"), 2u) << Text.str();
@@ -10014,8 +10022,10 @@ TEST(X86LinuxKernelSource, BalancedNestedJoinsReadIncomingStackWords) {
 
 TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
   // A conditional arm below RET pushes three words on the existing
-  // 72-byte frame, then rejoins the loop. The third push needs 96 bytes.
-  // Restoring four words instead leaves the backedge offset unknown.
+  // 72-byte frame, then rejoins the loop. The third push needs 96 bytes
+  // on the first pass, whatever the arm restores. Restoring four words
+  // instead leaves the backedge offset unknown: the word read above the
+  // pushes is then no stack parameter.
   for (bool Balanced : {false, true}) {
     SCOPED_TRACE(Balanced);
     auto I = image(Arch::X64, BinaryFormat::ELF,
@@ -10027,11 +10037,10 @@ TEST(X86LinuxKernelSource, LoopPushesAfterEpilogueFitInFrame) {
                     0x24, 104,  0x48, 0x83, 0xc4, uint8_t(Balanced ? 24 : 32),
                     0xeb, 0xe9});
     checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
-      EXPECT_EQ(F.FrameSize >= 96, Balanced) << C.str();
-      if (Balanced) {
-        EXPECT_EQ(F.Params.size(), 7u) << C.str();
+      EXPECT_GE(F.FrameSize, 96) << C.str();
+      EXPECT_EQ(F.Params.size(), Balanced ? 7u : 6u) << C.str();
+      if (Balanced)
         EXPECT_FALSE(C.contains("no recovered")) << C.str();
-      }
     });
   }
 }
@@ -10862,7 +10871,7 @@ TEST(X86LinuxKernelSource, LockArgumentKeepsSequenceWordRecheck) {
       unsigned Observed = 0;
       for (const auto &B : F.Blocks)
         for (const auto &Op : B.Ops)
-          if (!Op.Dead && Op.SourceObservedLoad)
+          if (!Op.Dead && Op.SourceObserved)
             ++Observed;
       EXPECT_EQ(Observed, 2u) << Text.str();
       EXPECT_EQ(Text.count("const volatile "), 2u) << Text.str();
@@ -15983,7 +15992,7 @@ TEST(X86LinuxKernelSource, PreserveDiscardedReadbackBeforeUnlock) {
         unsigned Observed = 0;
         for (const auto &B : F.Blocks)
           for (const auto &Op : B.Ops)
-            if (!Op.Dead && Op.SourceObservedLoad) {
+            if (!Op.Dead && Op.SourceObserved) {
               EXPECT_EQ(Op.Opcode, NdOp::LOAD);
               EXPECT_EQ(Op.Output.Size, 1);
               EXPECT_EQ(Op.MemoryOrdering, NdMemoryOrdering::None);

@@ -24,6 +24,7 @@
 
 #include "../../AArch64ImmediateMemoryBase.h"
 #include "../MIPS/LLVMRecordABI.h"
+#include "../eh/SEHHandlerResume.h"
 
 #include "neverd/Common.h"
 #include "neverd/backend/ExceptionRewriteContract.h"
@@ -801,6 +802,12 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
     RetType = llvm::StructType::get(*Ctx, FieldTypes);
   }
 
+  const bool ResumesParent =
+      AnalysisRecoveryForSource && Img &&
+      !med_llvm_eh::sehHandlerResumes(*Img, Func, SEHCallbackBodies).empty();
+  if (ResumesParent)
+    RetType = llvm::Type::getIntNTy(*Ctx, TRI.PointerSize * 8);
+
   const bool DispatchFrame = Img && PreserveUnknownSourceValues &&
                              !Func.SourceTypeHint && !Func.AnalystStackFrame &&
                              x64DispatchFrame(*Img, Func.Entry).has_value();
@@ -833,6 +840,8 @@ llvm::Function *MedLLVMEmitter::declareFunc(const MedFunc &Func) {
   auto *FuncTy = llvm::FunctionType::get(RetType, ParamTypes, Func.IsVariadic);
   auto *LLVMFunc = llvm::Function::Create(
       FuncTy, llvm::GlobalValue::ExternalLinkage, EmittedName, Mod);
+  if (ResumesParent)
+    LLVMFunc->addFnAttr(windows_eh_md::HandlerResumesParent);
   // AArch64 hands result storage in X8, which the function takes as its last
   // parameter (detectIndirectResultParam): source C gives it a native entry
   // (stateAArch64IndirectResults).
@@ -1784,6 +1793,10 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
     }
   }
 
+  SEHCallbackBodies.clear();
+  for (const MedFunc &Func : Funcs)
+    SEHCallbackBodies.emplace(Func.Entry, &Func);
+
   // Pre-declare every function before emitting any body so a body can reference
   // a sibling that is emitted later — e.g. a function-pointer dispatch table
   // whose entries name leaf functions the (earlier-emitted) dispatcher
@@ -1809,10 +1822,7 @@ MedLLVMEmitter::emit(const std::vector<MedFunc> &Funcs, llvm::LLVMContext &LCtx,
   initializeCxxContinuationPlans(Funcs, BodyMask);
   planSourceMsvcCxx(Funcs, BodyMask);
   SourceGoFuncValues.clear();
-  SEHCallbackBodies.clear();
   SEHCallbackReadsOnlyArguments.clear();
-  for (const MedFunc &Func : Funcs)
-    SEHCallbackBodies.emplace(Func.Entry, &Func);
 
   // PE32 registration prologues push the executable runtime handler address.
   // An import veneer may intentionally have no lifted body. Its checked EH

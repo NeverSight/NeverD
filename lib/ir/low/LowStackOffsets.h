@@ -15,12 +15,13 @@
 #ifndef NEVERD_LIB_IR_LOW_LOWSTACKOFFSETS_H
 #define NEVERD_LIB_IR_LOW_LOWSTACKOFFSETS_H
 
+#include "../StackOffsetRange.h"
+
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/LowIR.h"
 
 #include <compare>
 #include <cstdint>
-#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -36,15 +37,6 @@ struct BinaryImage;
 // and range.  Base zero is the analysis' reference stack pointer; a stack
 // pointer loaded from anywhere else starts a base of its own, named after the
 // operation that loaded it, which only ever compares with itself.
-struct StackOffsetRange {
-  uint64_t Base = 0;
-  int64_t Lo = 0;
-  int64_t Hi = 0;
-  bool operator==(const StackOffsetRange &O) const {
-    return Base == O.Base && Lo == O.Lo && Hi == O.Hi;
-  }
-  bool operator!=(const StackOffsetRange &O) const { return !(*this == O); }
-};
 struct StackOffsetKey {
   VnodeSpace Space;
   uint64_t Offset;
@@ -71,9 +63,6 @@ struct StackFrameModel {
 
   StackFrameModel(const BinaryImage &Image, va_t Function);
 };
-constexpr int64_t kNoLowerBound = std::numeric_limits<int64_t>::min();
-constexpr int64_t kNoUpperBound = std::numeric_limits<int64_t>::max();
-
 /// Follows offsets through constant adjustments and full-width copies; any
 /// other write forgets what it overwrites.  A call keeps the stack pointer
 /// (the callee pops its own return address) and the registers the calling

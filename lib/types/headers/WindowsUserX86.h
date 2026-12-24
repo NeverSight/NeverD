@@ -8,7 +8,7 @@
 // in LICENSES/mingw-w64-headers.txt and LICENSES/phnt.txt.  Do not edit;
 // generate it again.
 // Documented Windows exports are declared in scripts/windows_types/user_api.h.
-// 23933 types, 11081 prototypes, rendered by NeverD.
+// 23933 types, 11083 prototypes, rendered by NeverD.
 #pragma once
 
 #include <stdbool.h>
@@ -142820,6 +142820,7 @@ PRTL_DYNAMIC_HASH_TABLE_ENTRY __stdcall RtlLookupEntryHashTable(PRTL_DYNAMIC_HAS
 PVOID __stdcall RtlLookupFirstMatchingElementGenericTableAvl(PRTL_AVL_TABLE Table, PVOID Buffer, PVOID *RestartKey);
 NTSTATUS __stdcall RtlMakeSelfRelativeSD(PSECURITY_DESCRIPTOR AbsoluteSecurityDescriptor, PSECURITY_DESCRIPTOR SelfRelativeSecurityDescriptor, PULONG BufferLength);
 VOID __stdcall RtlMapGenericMask(PACCESS_MASK AccessMask, PGENERIC_MAPPING GenericMapping);
+VOID __stdcall RtlMoveMemory(VOID *Destination, const VOID *Source, SIZE_T Length);
 NTSTATUS __stdcall RtlMultiAppendUnicodeStringBuffer(PRTL_UNICODE_STRING_BUFFER Buffer, ULONG BufferCount, PCUNICODE_STRING Source);
 NTSTATUS __stdcall RtlMultiByteToUnicodeN(PWCH UnicodeString, ULONG MaxBytesInUnicodeString, PULONG BytesInUnicodeString, PCSTR MultiByteString, ULONG BytesInMultiByteString);
 NTSTATUS __stdcall RtlMultiByteToUnicodeSize(PULONG BytesInUnicodeString, PCSTR MultiByteString, ULONG BytesInMultiByteString);
@@ -143129,6 +143130,7 @@ NTSTATUS __stdcall RtlWow64GetProcessMachines(HANDLE ProcessHandle, PUSHORT Proc
 NTSTATUS __stdcall RtlWow64IsWowGuestMachineSupported(USHORT NativeMachine, PBOOLEAN IsWowGuestMachineSupported);
 NTSTATUS __stdcall RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR ValueName, ULONG ValueType, PVOID ValueData, ULONG ValueLength);
 NTSTATUS __stdcall RtlZeroHeap(HANDLE HeapHandle, ULONG Flags);
+VOID __stdcall RtlZeroMemory(VOID *Destination, SIZE_T Length);
 NTSTATUS __stdcall RtlZombifyActivationContext(PACTIVATION_CONTEXT ActivationContext);
 BOOLEAN __stdcall RtlpConvertCultureNamesToLCIDs(PCWSTR CultureNames, PCWSTR *Lcids);
 BOOLEAN __stdcall RtlpConvertLCIDsToCultureNames(PCWSTR Lcids, PCWSTR *CultureNames);

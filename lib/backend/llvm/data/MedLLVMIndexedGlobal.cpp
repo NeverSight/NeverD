@@ -430,8 +430,12 @@ MedLLVMEmitter::tryResolveInductionGlobalPtr(const MedVar &AddrVar,
         }
         std::vector<MedVar> Sources;
         if (collectFrameReloadSources(*Def, Sources))
-          for (const MedVar &Source : Sources)
-            Work.emplace_back(Source, false);
+          for (const MedVar &Source : Sources) {
+            if (rebuiltStoredAddress(Def->Inputs[0], Source))
+              SawSymbolized = true;
+            else
+              Work.emplace_back(Source, false);
+          }
         continue;
       }
       switch (Def->Opcode) {

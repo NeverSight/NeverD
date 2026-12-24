@@ -3,7 +3,7 @@
 # second machine's constant entry dispatch is reached through the first
 # entry dispatch's edge without passing that dispatch, so its singleton reads
 # the first machine's provisional edge, which never becomes a published edge.
-# Nothing past the first entry dispatch may become reachable.
+# No table may be proved: each jump goes by value to the labels of its table.
 
   .text
   .globl jt_open_donor

@@ -18,6 +18,8 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
+#include <vector>
+
 namespace neverd {
 
 /// Whether storage is writable after loader relocation processing completes.
@@ -313,6 +315,18 @@ unsigned recordDataPointerTargets(BinaryImage &Img,
 /// code ends at one (an assembly routine's end label is no data).  Returns
 /// how many it recorded.
 unsigned recordDataInCode(BinaryImage &Img, llvm::ArrayRef<va_t> Objects);
+
+/// An inference that depends on a whole region being free of code. The
+/// object starts are inside [Begin, End); padding is not itself an object.
+struct DataInCodePool {
+  va_t Begin, End;
+  std::vector<va_t> Starts;
+};
+
+/// Publish the independent objects as above, and each pool as a unit. A
+/// claim on even one byte of a pool defeats the inference for all of it.
+unsigned recordDataInCode(BinaryImage &Img, llvm::ArrayRef<va_t> Objects,
+                          llvm::ArrayRef<DataInCodePool> Pools);
 
 } // namespace neverd
 

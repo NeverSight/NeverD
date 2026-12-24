@@ -19,6 +19,7 @@
 #include "neverd/backend/X86/X86UD0.h"
 #include "neverd/backend/llvm/MedLLVMEmitter.h"
 #include "neverd/backend/llvm/MedLLVMInstructionText.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/backend/llvm/X86/LLVMX86StackEffects.h"
 #include "neverd/backend/llvm/X86/LLVMX86X87StateAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX87NativeState.h"
@@ -131,6 +132,8 @@ bool MedLLVMEmitter::emitX86DebugTrap(const MedOp &Op, Intrinsic IC,
       }
       llvm::CallInst *Call = Builder.CreateCall(Callee, {Code});
       Call->setDoesNotReturn();
+      // The system ends the program without asking its handlers.
+      Call->setDoesNotThrow();
       return true;
     }
     // `int imm8` for every other vector.  The interrupt vector is an
@@ -1121,9 +1124,15 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
         llvm::BasicBlock::Create(*Ctx, "div.precondition.ok", Function);
     Builder.CreateCondBr(Overflow, Trap, Continue);
     Builder.SetInsertPoint(Trap);
-    llvm::Function *TrapFn =
-        llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap);
-    Builder.CreateCall(TrapFn, {});
+    // Rewriting a function with a registration frame proves that frame around
+    // every instruction, which no inline assembly passes.
+    const bool ProvesFrame = !AnalysisRecoveryForSource && CurMedFunc &&
+                             CurMedFunc->RegistrationStates;
+    if (raisesX86DivideError(TargetArch, TargetFormat) && !ProvesFrame)
+      createX86DivideError(Builder, Divisor, TargetArch);
+    else
+      Builder.CreateCall(
+          llvm::Intrinsic::getOrInsertDeclaration(Mod, llvm::Intrinsic::trap));
     Builder.CreateUnreachable();
     Builder.SetInsertPoint(Continue);
     return true;

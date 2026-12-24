@@ -2568,7 +2568,111 @@ MedFunc LowToMedConverter::convertFunction(
   RegVarMap.clear();
   TempVarMap.clear();
 
-  analyzeStack(Low);
+  // A callee-cleanup call changes the frame cursor as well as stack
+  // SSA. Compute both from the same import observation, including calls
+  // through an ABI-preserved register, without reloading the import slot.
+  ImportedCallSlotFacts CachedImports;
+  if (Image && Image->Arch == TheArch && Image->abiFormat() == Fmt) {
+    const auto Fixed = [&](va_t Address) {
+      return (CallEntryIntegerArguments &&
+              CallEntryIntegerArguments->count(Address)) ||
+             (CallEntryArgumentCounts &&
+              CallEntryArgumentCounts->count(Address) &&
+              (!CallEntryVariadicArguments ||
+               !CallEntryVariadicArguments->count(Address))) ||
+             (CallEntryStackSlots && CallEntryStackSlots->count(Address)) ||
+             (CalleePopMap && CalleePopMap->count(Address));
+    };
+    const bool HasFixed =
+        (CallEntryIntegerArguments && !CallEntryIntegerArguments->empty()) ||
+        (CallEntryArgumentCounts && !CallEntryArgumentCounts->empty()) ||
+        (CallEntryStackSlots && !CallEntryStackSlots->empty()) ||
+        (CalleePopMap && !CalleePopMap->empty());
+    const std::map<va_t, FloatingCallArguments> NoFloating;
+    using Check = llvm::function_ref<bool(va_t)>;
+    CachedImports = importedCallSlotFacts(
+        Low, *Image,
+        CallEntryFloatingArguments ? *CallEntryFloatingArguments : NoFloating,
+        CallArgumentSources, HasFixed ? Check(Fixed) : Check(),
+        [&](va_t Slot) -> unsigned {
+          if ((UserPrototypeCallees && UserPrototypeCallees->count(Slot)) ||
+              (CallEntryFloatingArguments &&
+               CallEntryFloatingArguments->count(Slot)) ||
+              (CallEntryVariadicArguments &&
+               CallEntryVariadicArguments->count(Slot)))
+            return 0;
+          const auto &TRI = getTargetRegInfo(TheArch);
+          const auto Layout = TRI.sourceIntegerArgumentLayout(Fmt);
+          const unsigned Word = TRI.PointerSize;
+          // Use the bound integer ABI, including an import counted by
+          // the platform tables when no SDK is installed. Its words fix
+          // the argument carriers, not the length of the transfer.
+          unsigned N = 0;
+          if (Layout.Registers.empty()) {
+            if (!CalleePopMap)
+              return 0;
+            const auto It = CalleePopMap->find(Slot);
+            if (It == CalleePopMap->end() || It->second <= 0 ||
+                It->second % Word)
+              return 0;
+            N = It->second / Word;
+          } else {
+            if (CallEntryArgumentCounts)
+              if (auto It = CallEntryArgumentCounts->find(Slot);
+                  It != CallEntryArgumentCounts->end()) {
+                if (It->second <= 0)
+                  return 0;
+                N = It->second;
+              }
+            if (CallEntryIntegerArguments)
+              if (auto It = CallEntryIntegerArguments->find(Slot);
+                  It != CallEntryIntegerArguments->end()) {
+                const auto &Params = It->second.Parameters;
+                if ((N && Params.size() != N) ||
+                    Params.size() > Layout.Registers.size())
+                  return 0;
+                N = Params.size();
+                for (unsigned I = 0; I < N; ++I)
+                  if (Params[I].Kind != SourceABICarrierKind::IntegerRegister ||
+                      Params[I].Register != Layout.Registers[I] ||
+                      Params[I].Bytes != Word)
+                    return 0;
+              }
+            if (N > Layout.Registers.size())
+              return 0;
+          }
+          return importBytePointerCount(*Image, Slot, N) ? N * Word : 0;
+        });
+  }
+  const auto PopAt = [&](va_t Target) -> uint32_t {
+    if (CalleePopMap)
+      if (auto It = CalleePopMap->find(Target); It != CalleePopMap->end())
+        return It->second;
+    return 0;
+  };
+  std::map<const LowOp *, uint32_t> CallPops;
+  if ((CalleePopMap && !CalleePopMap->empty()) ||
+      (TheArch == Arch::X86 && Low.RegistrationStates))
+    for (const auto &Block : Low.Blocks)
+      for (const auto &[Index, Op] : llvm::enumerate(Block.Ops)) {
+        if ((Op.Opcode != NdOp::CALL && Op.Opcode != NdOp::INDIR_CALL) ||
+            !Op.NumInputs)
+          continue;
+        if (TheArch == Arch::X86 && Low.RegistrationStates)
+          if (auto Pop = registrationCallStackPop(Low, Block, Op)) {
+            CallPops.emplace(&Op, *Pop);
+            continue;
+          }
+        if (Op.Inputs[0].isConst()) {
+          if (auto Pop = PopAt(Op.Inputs[0].Offset))
+            CallPops.emplace(&Op, Pop);
+        } else if (auto It = CachedImports.Calls.find({Block.Id, Index});
+                   It != CachedImports.Calls.end()) {
+          if (auto Pop = PopAt(It->second))
+            CallPops.emplace(&Op, Pop);
+        }
+      }
+  analyzeStack(Low, CallPops);
 
   // ARM ELF literal relocations proved at their ADD outputs
   // (LowToMedARM.cpp).
@@ -2713,12 +2817,6 @@ MedFunc LowToMedConverter::convertFunction(
   X86LinuxCalls::UnchangedGPRs CallbackTransit;
   bool HasMixedEfiCall = false;
 
-  const auto CachedImports =
-      Image && Image->Arch == TheArch && Image->abiFormat() == Fmt &&
-              CallEntryFloatingArguments
-          ? importedCallSlotFacts(Low, *Image, *CallEntryFloatingArguments,
-                                  CallArgumentSources)
-          : ImportedCallSlotFacts{};
   std::map<ImportedCallSlotFacts::Operation, MedVar> ImportSnapshots;
   for (const auto &[Load, Definition] : CachedImports.Reloads) {
     const ImportedCallSlotFacts::Operation Producer{Definition.BlockId,
@@ -4073,17 +4171,16 @@ MedFunc LowToMedConverter::convertFunction(
       // synthetic RETURN must stay next to the CALL, so argument recovery
       // recognizes the incoming stack rather than an ordinary call's stack.
       if ((MOp.Opcode == NdOp::CALL || MOp.Opcode == NdOp::INDIR_CALL) &&
-          MOp.NumInputs >= 1 && MOp.Inputs[0].isConst() && !TailCall) {
-        auto Pop = TheArch == Arch::X86 ? registrationCallStackPop(Low, LB, LOp)
-                                        : std::nullopt;
-        // A call through an import's slot (`call [__imp__Sleep@4]`) names
-        // the import as its stub does.
-        if (!Pop && CalleePopMap) {
-          const auto It = CalleePopMap->find(MOp.Inputs[0].ConstVal);
-          if (It != CalleePopMap->end())
-            Pop = It->second;
-        }
-        if (Pop && *Pop) {
+          MOp.NumInputs >= 1 && !TailCall) {
+        // A call that became direct during lowering can also name a
+        // callee whose return pops its arguments.
+        const auto Known = CallPops.find(&Physical);
+        const uint32_t Pop = Known != CallPops.end() ? Known->second
+                             : MOp.Inputs[0].isConst()
+                                 ? PopAt(MOp.Inputs[0].ConstVal)
+                             : RegisterCallSlot ? PopAt(RegisterCallSlot)
+                                                : 0;
+        if (Pop) {
           const auto &TRI = getTargetRegInfo(TheArch);
           MedVar Sp;
           Sp.Kind = MedVar::Reg;
@@ -4108,7 +4205,7 @@ MedFunc LowToMedConverter::convertFunction(
           Adj.Output = Sp;
           Adj.addInput(Sp);
           Adj.addInput(
-              MedVar::makeConst(static_cast<uint64_t>(*Pop),
+              MedVar::makeConst(static_cast<uint64_t>(Pop),
                                 static_cast<uint16_t>(TRI.PointerSize)));
           MB.Ops.push_back(Adj);
         }
@@ -4484,6 +4581,19 @@ MedFunc LowToMedConverter::convertFunction(
             for (uint64_t Reg : SavedMIPSFPRs)
               Op.addInput(ndVarToMedVar(NdVar::reg(Reg, 8)));
     buildSsa(Func, UnwindEvidence);
+    const auto MIPSByteTransfer = [&](va_t Slot) {
+      if (!Image || !Image->isELF() || Image->IsRelocatable ||
+          Image->functionHasBytePatch(Func.Entry) ||
+          (UserPrototypeCallees && UserPrototypeCallees->count(Slot)))
+        return false;
+      const auto *Imported = Image->findImportAt(Slot);
+      return Imported && Imported->IATAddr == Slot &&
+             importBytePointerCount(*Image, Slot, 3) != 0;
+    };
+    if (isMIPS(TheArch) && Physical && Image && Image->MIPS &&
+        Image->MIPS->PICGP)
+      recoverMIPSTransferSpills(Func, TheArch, *Image->MIPS->PICGP,
+                                MIPSByteTransfer);
     if (PPC32PIC)
       recoverPPC32PICAddresses(Func, *Image, PPC32Calls);
     if (isPowerPC64ELFv1(TheArch) ||
@@ -4538,7 +4648,7 @@ MedFunc LowToMedConverter::convertFunction(
                   (StaticAllocatorSlots && AllStaticCallsBound)
               ? &PrivateSaves
               : nullptr,
-          SavedMIPSFPRs);
+          SavedMIPSFPRs, MIPSByteTransfer, MIPSFrames);
       if (StaticAllocatorSlots && AllStaticCallsBound)
         Func.PreservesStaticAllocationBindings = PrivateSaves;
       if (!SavedMIPSFPRs.empty()) {
@@ -4836,7 +4946,10 @@ MedFunc LowToMedConverter::convertFunction(
       bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the
     // loads become dead, as for a call recovery takes from those stores.
-    if (forwardBoundCallStackArguments(Func))
+    // The Linux binders match a pushed word by its load at the call.
+    if (forwardBoundCallStackArguments(
+            Func, LinuxCalls ? BoundStackStores::SameStackPointer
+                             : BoundStackStores::Proven))
       debugVerifyMedFunc(Func, "forwardBoundCallStackArguments");
 
     eliminateFlags(Func);

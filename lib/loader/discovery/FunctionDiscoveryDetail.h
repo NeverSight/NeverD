@@ -24,8 +24,11 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <vector>
 
 namespace neverd {
+
+struct DataInCodePool;
 
 /// Snapshot established function bodies before heuristic discovery mutates
 /// symbols. Import instruction patterns inside a body are not new entries.
@@ -95,7 +98,12 @@ public:
   /// an int3, or an opcode the processor rejects.
   bool at(const Segment &Seg, size_t Offset);
 
+  /// Record only complete, immutable pools bracketed by unwind entries.
+  void collectPaddedWidePools(std::vector<DataInCodePool> &Pools);
+
 private:
+  bool trapsWithin(const Segment &Seg, size_t Offset, size_t RegionEnd);
+  bool endsInLeaves(const uint8_t *Bytes, size_t Size, va_t Address);
   struct Decoder;
   const BinaryImage &Img;
   std::unique_ptr<Decoder> Dec;

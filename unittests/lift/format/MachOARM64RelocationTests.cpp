@@ -503,6 +503,24 @@ TEST(MachORelocation, LocalUnsignedCompletesSubtractorPair) {
   }
 }
 
+TEST(MachORelocation, LocalUnsignedAlreadyIncludesTheSectionAddress) {
+  std::vector<uint8_t> Data(0x100);
+  constexpr uint32_t Offset = 0x20;
+  constexpr uint64_t Target = SectionVA + 0x48;
+  writeObject(Data, Offset, Target);
+  for (auto [A, CPU, Type] :
+       {std::tuple{Arch::X64, uint32_t(CPU_TYPE_X86_64),
+                   uint32_t(X86_64_RELOC_UNSIGNED)},
+        std::tuple{Arch::AArch64, uint32_t(CPU_TYPE_ARM64),
+                   uint32_t(ARM64_RELOC_UNSIGNED)}}) {
+    SCOPED_TRACE(CPU);
+    const RawRelocation Reloc{Offset, 1, false, 3, false, Type};
+    const auto Patched = applyRelocations(A, CPU, Data, {Reloc}, {});
+    ASSERT_FALSE(Patched.empty());
+    EXPECT_EQ(neverd::readLE<uint64_t>(Patched.data() + Offset), Target);
+  }
+}
+
 TEST(MachOX64Relocation, PCRelativeUsesEndOfFieldAddendAndTailSize) {
   struct Case {
     uint32_t Type;
@@ -515,7 +533,8 @@ TEST(MachOX64Relocation, PCRelativeUsesEndOfFieldAddendAndTailSize) {
     std::vector<uint8_t> Data(0x3000);
     constexpr uint32_t Offset = 0x40;
     constexpr int32_t Addend = 8;
-    writeObject(Data, Offset, Addend);
+    // The assembler has already biased the field by the trailing bytes.
+    writeObject(Data, Offset, Addend - static_cast<int32_t>(C.Tail));
     constexpr uint64_t Target = SectionVA + 0x180;
     const RawRelocation Reloc{Offset, 0, true, 2, true, C.Type};
 

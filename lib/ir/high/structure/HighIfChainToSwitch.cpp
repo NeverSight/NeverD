@@ -28,7 +28,8 @@
 
 namespace neverd {
 
-void recoverSwitchStatements(HighFunc &Func) {
+void recoverSwitchStatements(HighFunc &Func,
+                             const std::set<va_t> &DispatcherEntries) {
   for (size_t I = 0; I < Func.Body.size(); ++I) {
     if (Func.Body[I].Kind != StmtKind::If)
       continue;
@@ -239,8 +240,9 @@ void recoverSwitchStatements(HighFunc &Func) {
     if (I + 1 < Func.Body.size() && Func.Body[I].Kind == StmtKind::Switch) {
       auto &SwitchRef = Func.Body[I];
       if (switchAlwaysReturns(SwitchRef)) {
-        // Code after the switch is dead only up to the next goto target.
-        std::set<va_t> Targets;
+        // Code after the switch is dead only up to the next goto target, or
+        // to where an exception dispatcher enters.
+        std::set<va_t> Targets = DispatcherEntries;
         walkStmts(Func.Body, [&](const HighStmt &S) {
           if (S.Kind == StmtKind::Goto)
             Targets.insert(S.GotoTarget);
