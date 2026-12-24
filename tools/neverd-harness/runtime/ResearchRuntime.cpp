@@ -691,6 +691,7 @@ bool ResearchRuntime::start(const Project &project, const ModelProfile &profile,
   Access = options.Access;
   UseMemory = options.UseMemory && Access == ToolAccess::Full;
   UseAnalysisRole = options.UseAnalysisRole;
+  AdditionalInstructions = std::move(options.AdditionalInstructions);
   EagerTools = options.EagerTools;
   ReviewAllGaps = options.ReviewAllGaps;
   GenerateMemory = options.GenerateMemory && Access == ToolAccess::Full;
@@ -1214,6 +1215,18 @@ HarnessLoop *ResearchRuntime::node(const Task &task, SessionUsage *account) {
               "alongside tool calls when you have a concrete result or "
               "blocker. "
               "Use the user's language. Do not expose private reasoning.\n";
+        // Each request selects one role. Keep absent roles (including
+        // --empty-analysis-role) empty and never add preferences to history.
+        if (!system.isEmpty() && !AdditionalInstructions.isEmpty()) {
+          const auto extra =
+              "\nAdditional user instructions, subject to the rules above:\n" +
+              AdditionalInstructions + '\n';
+          system += extra;
+          if (!loop->ConversationSystem.isEmpty())
+            loop->ConversationSystem += extra;
+          if (!loop->CalculationSystem.isEmpty())
+            loop->CalculationSystem += extra;
+        }
         loop->start(system, prompt, session,
                     loop->SubagentIdentity.isEmpty() ? ToolHome : QString{},
                     std::move(seed));

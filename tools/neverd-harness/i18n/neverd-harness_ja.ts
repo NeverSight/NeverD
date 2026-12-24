@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>履歴で前の会話に戻る</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>履歴で次の会話に進む</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>ファイルを検索、または パス:行:列 を貼り付け</translation>
     </message>
@@ -5715,6 +5723,26 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>追加の指示</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>例：結論を先に述べ、根拠となるファイル名とアドレスを示してください。</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>NeverD の既定のプロンプトの後に指示を追加します。次のリクエストからすべてのプロジェクトに適用されます。</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>システムプロンプト</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>この内容はモデルに送信されます。パスワードや API キーを入力しないでください。</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>自動的に許可</translation>

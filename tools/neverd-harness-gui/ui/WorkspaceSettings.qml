@@ -31,6 +31,7 @@ Popup {
     readonly property bool edited: visible && (guiField.text !== backend.guiPath
         || (pendingAccess && pendingAccess !== backend.toolAccess)
         || sharingCheck.checked !== backend.sharing
+        || instructions.text !== backend.additionalInstructions
         || useMemoryCheck.checked !== backend.useMemory
         || generateMemoryCheck.checked !== backend.generateMemory
         || (objectApprovalMode.currentIndex === 1) !== backend.autoAddAnalysisObjects
@@ -39,10 +40,12 @@ Popup {
     readonly property bool narrow: width < 960
     // Keep the footer on the form's edges as the scroll view settles.
     readonly property int formInset: Math.max(narrow ? 24 : 48, Math.round((content.availableWidth - 720) / 2))
-    readonly property var names: [qsTr("General"), qsTr("Appearance"), qsTr("Memory"), qsTr("Archived conversations")]
+    readonly property var names: [qsTr("General"), qsTr("Appearance"), qsTr("System prompt"),
+                                  qsTr("Memory"), qsTr("Archived conversations")]
     readonly property var descriptions: [
         qsTr("Manage the model, permissions and local paths."),
         qsTr("Choose a language, theme and font sizes."),
+        qsTr("NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request."),
         qsTr("Choose what Harness remembers and shares across projects."),
         qsTr("Export, restore or permanently delete a conversation.")
     ]
@@ -68,6 +71,8 @@ Popup {
         saveError = ""
         appearancePage.load()
         originalAppearance = JSON.stringify(appearancePage.values())
+        instructions.text = backend.additionalInstructions
+        instructions.cursorPosition = 0
         sharingCheck.checked = backend.sharing
         useMemoryCheck.checked = backend.useMemory
         generateMemoryCheck.checked = backend.generateMemory
@@ -94,6 +99,9 @@ Popup {
             return
         if ((useMemoryCheck.checked !== backend.useMemory || generateMemoryCheck.checked !== backend.generateMemory) &&
             !backend.updateMemorySettings(useMemoryCheck.checked, generateMemoryCheck.checked))
+            return
+        if (instructions.text !== backend.additionalInstructions &&
+            !backend.updateAdditionalInstructions(instructions.text))
             return
         saveError = appearance.save(appearancePage.values())
         if (!saveError) close()
@@ -209,7 +217,7 @@ Popup {
                     id: search
                     objectName: "settingsSearch"
                     placeholderText: qsTr("Search settings")
-                    readonly property var sections: [generalTab, appearanceTab, memoryTab, archiveTab]
+                    readonly property var sections: [generalTab, appearanceTab, promptTab, memoryTab, archiveTab]
                         .filter(tab => tab.visible)
                     Keys.onPressed: event => {
                         if (inputMethodComposing || event.modifiers !== Qt.NoModifier
@@ -236,7 +244,7 @@ Popup {
                         width: parent.width
                         spacing: 1
                         Caption {
-                            visible: generalTab.visible || appearanceTab.visible
+                            visible: generalTab.visible || appearanceTab.visible || promptTab.visible
                             text: qsTr("Application")
                             font.weight: Font.Medium
                             Layout.topMargin: 16
@@ -262,6 +270,14 @@ Popup {
                                        qsTranslate("AppearanceSettings", "Conversation font size"),
                                        qsTranslate("AppearanceSettings", "Code font size")].join(" ")
                         }
+                        SectionButton {
+                            id: promptTab
+                            objectName: "settingsPrompt"
+                            number: 2
+                            glyph: "quote"
+                            glyphColor: Theme.chrome("RowIconList")
+                            keywords: instructionsLabel.text
+                        }
                         Caption {
                             visible: memoryTab.visible || archiveTab.visible
                             text: qsTr("Data")
@@ -273,7 +289,7 @@ Popup {
                         SectionButton {
                             id: memoryTab
                             objectName: "settingsMemory"
-                            number: 2
+                            number: 3
                             glyph: "bookmark"
                             glyphColor: Theme.chrome("RowIconTransform")
                             keywords: [sharingCheck.title, useMemoryCheck.title, generateMemoryCheck.title].join(" ")
@@ -281,14 +297,14 @@ Popup {
                         SectionButton {
                             id: archiveTab
                             objectName: "settingsArchive"
-                            number: 3
+                            number: 4
                             glyph: "archive"
                             glyphColor: Theme.chrome("RowIconLibrary")
                         }
                         Caption {
                             Layout.topMargin: 16
                             Layout.leftMargin: 8
-                            visible: !generalTab.visible && !appearanceTab.visible && !memoryTab.visible && !archiveTab.visible
+                            visible: search.sections.length === 0
                             text: qsTr("No matches")
                         }
                     }
@@ -456,7 +472,37 @@ Popup {
                         Layout.fillWidth: true
                     }
                     ColumnLayout {
-                        visible: settings.page === 2
+                        visible: settings.page === promptTab.number
+                        Layout.fillWidth: true
+                        spacing: Theme.spaceSmall
+                        Heading {
+                            id: instructionsLabel
+                            text: qsTr("Additional instructions")
+                        }
+                        ScrollPane {
+                            wheelInput.outerWheel: content.wheelInput
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.max(8 * Theme.baseMetrics.height, content.availableHeight * 0.5)
+                            TextArea {
+                                id: instructions
+                                objectName: "additionalInstructions"
+                                Accessible.name: instructionsLabel.text
+                                ContextMenu.menu: EditMenu { editor: instructions }
+                                placeholderText: qsTr("Example: Start with the conclusion, then cite file names and addresses.")
+                                placeholderTextColor: Theme.quiet
+                                color: Theme.text
+                                font.pointSize: Theme.basePointSize
+                                textFormat: TextEdit.PlainText
+                                wrapMode: TextEdit.Wrap
+                                selectByMouse: true
+                                padding: 12
+                                background: InputSurface { focused: instructions.activeFocus; hovered: instructions.hovered }
+                            }
+                        }
+                        Caption { text: qsTr("The model receives this text. Do not include passwords or API keys.") }
+                    }
+                    ColumnLayout {
+                        visible: settings.page === memoryTab.number
                         Layout.fillWidth: true
                         spacing: Theme.spaceLarge
                         Preference {
@@ -477,7 +523,7 @@ Popup {
                         }
                     }
                     ColumnLayout {
-                        visible: settings.page === 3
+                        visible: settings.page === archiveTab.number
                         Layout.fillWidth: true
                         spacing: 14
                         SearchBox {
@@ -549,7 +595,7 @@ Popup {
                 }
             }
             ColumnLayout {
-                visible: settings.page !== 3 || settings.edited || settings.saveError.length > 0
+                visible: settings.page !== archiveTab.number || settings.edited || settings.saveError.length > 0
                 Layout.fillWidth: true
                 Layout.leftMargin: settings.formInset
                 Layout.rightMargin: settings.formInset
@@ -565,11 +611,15 @@ Popup {
                     Layout.fillWidth: true
                     spacing: Theme.spaceSmall
                     ActionButton {
-                        visible: settings.page === 1
+                        objectName: "restoreWorkspaceDefaults"
+                        visible: settings.page === appearanceTab.number || settings.page === promptTab.number
                         Layout.maximumWidth: content.availableWidth * 0.35
                         text: qsTr("Restore defaults")
                         quiet: true
-                        onClicked: appearancePage.restoreDefaults()
+                        onClicked: {
+                            if (settings.page === promptTab.number) instructions.clear()
+                            else appearancePage.restoreDefaults()
+                        }
                     }
                     Item { Layout.fillWidth: true }
                     ActionButton {

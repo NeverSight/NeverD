@@ -261,6 +261,7 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
         !optional("sharing", &QJsonValue::isBool) ||
         !optional("lightTheme", &QJsonValue::isBool) ||
         !optional("guiPath", &QJsonValue::isString) ||
+        !optional("additionalInstructions", &QJsonValue::isString) ||
         !optional("mcpPath", &QJsonValue::isString)) {
       error = tr("The global configuration is invalid. Check %1.").arg(path);
       return false;
@@ -283,6 +284,8 @@ bool HarnessController::loadConfiguration(QJsonObject &config, QString &error) {
     AutoAddAnalysisObjects = config["autoAddAnalysisObjects"].toBool();
     LightTheme = config.value("lightTheme").toBool();
     GuiPath = config.value("guiPath").toString();
+    AdditionalInstructions =
+        config.value("additionalInstructions").toString().trimmed();
     McpPath = config.value("mcpPath").toString();
     if (config.contains("model")) {
       const auto profile =
@@ -623,6 +626,7 @@ bool HarnessController::saveSettings(QString &error) {
        {"toolAccess", toolAccess()},
        {"autoAddAnalysisObjects", AutoAddAnalysisObjects},
        {"guiPath", GuiPath},
+       {"additionalInstructions", AdditionalInstructions},
        {"mcpPath", McpPath},
        {"model", Profile.toJson()}},
       error);
@@ -1964,6 +1968,18 @@ bool HarnessController::updateToolAccess(const QString &mode) {
   for (auto *chat : std::as_const(SideChats))
     chat->chatRuntime()->clearExpertChecks();
   emit runChanged();
+  emit settingsChanged();
+  return true;
+}
+
+bool HarnessController::updateAdditionalInstructions(const QString &text) {
+  const auto previous = std::exchange(AdditionalInstructions, text.trimmed());
+  QString error;
+  if (!saveSettings(error)) {
+    AdditionalInstructions = previous;
+    emit operationError(error);
+    return false;
+  }
   emit settingsChanged();
   return true;
 }

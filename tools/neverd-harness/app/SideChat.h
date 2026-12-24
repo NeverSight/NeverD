@@ -64,6 +64,7 @@ public:
   QVariantMap contextUsage() const;
   ToolAccess Access = ToolAccess::Full;
   QString ToolHome, WorkerPath;
+  QString AdditionalInstructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   bool UseMemory = true, GenerateMemory = false;

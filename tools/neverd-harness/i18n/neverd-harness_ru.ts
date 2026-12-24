@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Назад к предыдущему диалогу в истории</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Вперёд к следующему диалогу в истории</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Поиск файлов или вставка пути в формате путь:строка:столбец</translation>
     </message>
@@ -5715,6 +5723,26 @@ Notes, scripts and reports appear here.</source>
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>Дополнительные инструкции</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>Пример: сначала сформулируй вывод, затем приведи имена файлов и адреса.</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>NeverD добавляет ваши инструкции после встроенного промпта. Они действуют во всех проектах со следующего запроса.</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>Системный промпт</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>Этот текст отправляется модели. Не указывайте пароли и ключи API.</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>Разрешать автоматически</translation>

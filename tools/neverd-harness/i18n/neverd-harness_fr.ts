@@ -2051,6 +2051,14 @@ Révision de l’analyse %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Revenir à la conversation précédente de l’historique</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Avancer à la conversation suivante de l’historique</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Rechercher un fichier ou coller chemin:ligne:colonne</translation>
     </message>
@@ -5715,6 +5723,26 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 </context>
 <context>
     <name>WorkspaceSettings</name>
+    <message>
+        <source>Additional instructions</source>
+        <translation>Instructions supplémentaires</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>Exemple : donnez d’abord la conclusion, puis indiquez les noms de fichiers et les adresses.</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>NeverD conserve son invite intégrée et y ajoute vos instructions pour tous les projets à partir de la prochaine requête.</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>Invite système</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>Ce texte est envoyé au modèle. N’y indiquez pas de mots de passe ni de clés API.</translation>
+    </message>
     <message>
         <source>Allow automatically</source>
         <translation>Autoriser automatiquement</translation>
