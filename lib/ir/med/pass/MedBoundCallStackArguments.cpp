@@ -84,27 +84,32 @@ std::optional<size_t> definitionBefore(const MedBlock &Block, size_t End,
 /// register plus a constant, where that block computes it so.
 std::optional<FrameSlot> frameSlot(const MedBlock &Block, size_t End,
                                    const MedVar &Address,
-                                   MedDefSiteIndex &Definitions) {
+                                   MedDefSiteIndex &Definitions,
+                                   BoundStackStores Stores) {
+  const bool Same = Stores == BoundStackStores::SameStackPointer;
   if (Address.Kind == MedVar::Reg)
     return FrameSlot{Address, 0};
   const auto Def = definitionBefore(Block, End, Address);
   if (!Def)
-    return slotBase({Address, 0}, Definitions);
+    return Same ? std::nullopt : slotBase({Address, 0}, Definitions);
   const MedOp &Op = Block.Ops[*Def];
   // The SSA key alone also matches a narrower view of the result.
   if (Op.Output.Size != Address.Size)
     return std::nullopt;
-  if (auto Step = addressStep(Op))
+  if (auto Step = addressStep(Op)) {
+    if (Same)
+      return Step->Base.Kind == MedVar::Reg ? Step : std::nullopt;
     return slotBase(*Step, Definitions);
+  }
   if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 &&
       Op.Inputs[0].Kind == MedVar::Reg && Op.Output.Size == Op.Inputs[0].Size)
     return FrameSlot{Op.Inputs[0], 0};
   // A lifted store can carry its address in 64 bits while the bound
   // argument load uses the native 32-bit address. Strip just that final
   // widening, not a view of a wider SP or arithmetic in the wider type.
-  if (Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 && Address.Size == 8 &&
-      Op.Inputs[0].Size == 4) {
-    auto Slot = frameSlot(Block, *Def, Op.Inputs[0], Definitions);
+  if (!Same && Op.Opcode == NdOp::INT_ZEXT && Op.NumInputs == 1 &&
+      Address.Size == 8 && Op.Inputs[0].Size == 4) {
+    auto Slot = frameSlot(Block, *Def, Op.Inputs[0], Definitions, Stores);
     if (Slot && nativeSP(Slot->Base))
       return Slot;
   }
@@ -138,12 +143,13 @@ bool mayWriteMemory(const MedOp &Op) {
 /// \p Block reads, where nothing between them may change it.
 std::optional<MedVar>
 storedValue(const MedBlock &Block, size_t At, MedDefSiteIndex &Definitions,
-            llvm::function_ref<bool(size_t)> CallPreserves = nullptr) {
+            llvm::function_ref<bool(size_t)> CallPreserves = nullptr,
+            BoundStackStores Stores = BoundStackStores::Proven) {
   const MedOp &Load = Block.Ops[At];
   if (Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
       !plainMemoryAccess(Load) || !Load.Output.Size)
     return std::nullopt;
-  auto Slot = frameSlot(Block, At, Load.Inputs[0], Definitions);
+  auto Slot = frameSlot(Block, At, Load.Inputs[0], Definitions, Stores);
   if (!Slot || (Slot->Base.Size != 4 && Slot->Base.Size != 8))
     return std::nullopt;
   const uint64_t Mask = Slot->Base.Size == 4 ? UINT32_MAX : UINT64_MAX;
@@ -153,7 +159,8 @@ storedValue(const MedBlock &Block, size_t At, MedDefSiteIndex &Definitions,
     if (Op.Opcode == NdOp::STORE) {
       if (Op.NumInputs != 2 || !plainMemoryAccess(Op))
         return std::nullopt;
-      const auto Stored = frameSlot(Block, I, Op.Inputs[0], Definitions);
+      const auto Stored =
+          frameSlot(Block, I, Op.Inputs[0], Definitions, Stores);
       if (!Stored || Stored->Base != Slot->Base ||
           Stored->Base.Size != Slot->Base.Size)
         return std::nullopt;
@@ -177,8 +184,8 @@ storedValue(const MedBlock &Block, size_t At, MedDefSiteIndex &Definitions,
       // Walk back over a push only at the exact definition of this SP.
       // An unknown adjustment, reload or partial write ends the proof.
       auto Step = addressStep(Op);
-      if (!Step || Step->Base.Kind != MedVar::Reg ||
-          Op.Output.Size != Slot->Base.Size)
+      if (Stores == BoundStackStores::SameStackPointer || !Step ||
+          Step->Base.Kind != MedVar::Reg || Op.Output.Size != Slot->Base.Size)
         return std::nullopt;
       Slot->Offset += Step->Offset;
       Slot->Base = Step->Base;
@@ -189,7 +196,7 @@ storedValue(const MedBlock &Block, size_t At, MedDefSiteIndex &Definitions,
 
 } // namespace
 
-bool forwardBoundCallStackArguments(MedFunc &Func) {
+bool forwardBoundCallStackArguments(MedFunc &Func, BoundStackStores Stores) {
   if (Func.SkippedSSA)
     return false;
   MedDefSiteIndex Definitions(Func);
@@ -211,7 +218,8 @@ bool forwardBoundCallStackArguments(MedFunc &Func) {
         const auto Load = definitionBefore(Block, C, Operand);
         if (!Load)
           continue;
-        if (const auto Value = storedValue(Block, *Load, Definitions)) {
+        if (const auto Value =
+                storedValue(Block, *Load, Definitions, nullptr, Stores)) {
           Operand = *Value;
           Changed = true;
         }

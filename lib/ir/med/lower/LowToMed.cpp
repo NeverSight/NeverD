@@ -4838,7 +4838,10 @@ MedFunc LowToMedConverter::convertFunction(
       bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the
     // loads become dead, as for a call recovery takes from those stores.
-    if (forwardBoundCallStackArguments(Func))
+    // The Linux binders match a pushed word by its load at the call.
+    if (forwardBoundCallStackArguments(
+            Func, LinuxCalls ? BoundStackStores::SameStackPointer
+                             : BoundStackStores::Proven))
       debugVerifyMedFunc(Func, "forwardBoundCallStackArguments");
 
     eliminateFlags(Func);

@@ -717,6 +717,15 @@ TEST(MedBoundCallStackArguments, ConsecutivePushesHaveDifferentSPVersions) {
                 {value(7, Bytes), value(2, Bytes), value(4, Bytes),
                  value(6, Bytes)})};
       Ops.back().IntegerCallSignature = Bound;
+      // Kept to the call's own stack pointer value, only the last push is
+      // the stored word. The earlier ones stay loads for a later binder.
+      MedFunc Kept = F;
+      ASSERT_TRUE(forwardBoundCallStackArguments(
+          Kept, BoundStackStores::SameStackPointer));
+      const auto &Loads = Kept.Blocks.front().Ops.back().Inputs;
+      EXPECT_EQ(Loads[1], Word(3));
+      EXPECT_EQ(Loads[2], value(4, Bytes));
+      EXPECT_EQ(Loads[3], value(6, Bytes));
       ASSERT_TRUE(forwardBoundCallStackArguments(F));
       const auto &Operands = Ops.back().Inputs;
       EXPECT_EQ(Operands[1], Word(3));
