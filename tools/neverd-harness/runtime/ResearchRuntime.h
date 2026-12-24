@@ -57,6 +57,7 @@ struct ResearchRunOptions {
   QString WorkerPath;
   QString ToolHome, GuiAttachment;
   QString UserPrompt;
+  QString AdditionalInstructions;
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   std::shared_ptr<const AnswerSchema> OutputSchema;
@@ -264,6 +265,7 @@ private:
   RequestObjectImport ImportObject;
   RequestThreadFork ForkThread;
   QString SessionId, ContextDirectory, UserPrompt;
+  QString AdditionalInstructions;
   bool SideConversation = false;
   QJsonObject Goal, GoalReport;
   QPointer<ModelClient> GoalReviewer;

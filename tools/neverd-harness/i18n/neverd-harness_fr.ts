@@ -5716,6 +5716,26 @@ Les notes, scripts et rapports s’affichent ici.</translation>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Additional instructions</source>
+        <translation>Instructions supplémentaires</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>Exemple : donnez d’abord la conclusion, puis indiquez les noms de fichiers et les adresses.</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>NeverD conserve son invite intégrée et y ajoute vos instructions pour tous les projets à partir de la prochaine requête.</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>Invite système</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>Ce texte est envoyé au modèle. N’y indiquez pas de mots de passe ni de clés API.</translation>
+    </message>
+    <message>
         <source>Allow automatically</source>
         <translation>Autoriser automatiquement</translation>
     </message>

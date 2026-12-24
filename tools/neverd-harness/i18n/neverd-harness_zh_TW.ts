@@ -5716,6 +5716,26 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Additional instructions</source>
+        <translation>附加指令</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>例如：先給出結論，再列出對應的檔名和位址。</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>保留 NeverD 內建提示詞，並在其後附加你的指令。從下一次請求起，套用至所有專案。</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>系統提示詞</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>這些內容會傳送給模型。請勿填寫密碼或 API 金鑰。</translation>
+    </message>
+    <message>
         <source>Allow automatically</source>
         <translation>自動允許</translation>
     </message>

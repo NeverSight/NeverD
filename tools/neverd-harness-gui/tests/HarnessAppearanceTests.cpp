@@ -11205,6 +11205,12 @@ ApplicationWindow {
             property bool useMemory: true
             property bool generateMemory: false
             property bool autoAddAnalysisObjects: false
+            property string additionalInstructions: ""
+            function updateAdditionalInstructions(value) {
+                if (busy) return false
+                additionalInstructions = value
+                return true
+            }
             property string dataDirectory: "workspace-data"
             objectName: "generalBackend"
             property string toolAccess: "full"
@@ -11350,6 +11356,9 @@ ApplicationWindow {
     QTRY_VERIFY(find("settingsAppearance"));
     QTRY_VERIFY(find("settingsSearch")->hasActiveFocus());
     QTest::keyClick(view, Qt::Key_Up);
+    QTRY_VERIFY(find("additionalInstructions"));
+    checkSectionInk(find("settingsPrompt"));
+    QTest::keyClick(view, Qt::Key_Up);
     QTRY_VERIFY(find("harnessLanguage"));
     find("settingsSearch")->setProperty("text", "archiv");
     QTRY_VERIFY(!find("settingsAppearance"));
@@ -11374,6 +11383,47 @@ ApplicationWindow {
     QCOMPARE(window->property("action").toString(), "restore:p/legacy");
     QTest::keyClick(view, Qt::Key_Escape);
     QTRY_VERIFY(!find("settingsSearch"));
+
+    // Saving is explicit. Changing pages keeps the draft, Cancel discards it.
+    const auto openPrompt = [&] {
+      QVERIFY(QMetaObject::invokeMethod(window.get(), "reopen"));
+      QTRY_VERIFY(find("settingsSearch"));
+      find("settingsSearch")->setProperty("text", "prompt");
+      QTRY_VERIFY(find("settingsPrompt") && !find("settingsArchive"));
+      QVERIFY(waitForFrame(*view));
+      click("settingsPrompt");
+      QTRY_VERIFY(find("additionalInstructions"));
+      click("clearSearch");
+    };
+    const QString extra = QStringLiteral("Cite evidence.\n先说结论。");
+    openPrompt();
+    auto *editor = find("additionalInstructions");
+    QVERIFY(editor);
+    QVERIFY(editor->property("text").toString().isEmpty());
+    editor->setProperty("text", extra);
+    click("settingsMemory");
+    click("settingsPrompt");
+    QCOMPARE(editor->property("text").toString(), extra);
+    QVERIFY(backend->property("additionalInstructions").toString().isEmpty());
+    backend->setProperty("busy", true);
+    click("saveWorkspaceSettings");
+    QVERIFY(find("additionalInstructions"));
+    backend->setProperty("busy", false);
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QCOMPARE(backend->property("additionalInstructions").toString(), extra);
+    openPrompt();
+    QCOMPARE(editor->property("text").toString(), extra);
+    click("restoreWorkspaceDefaults");
+    QVERIFY(editor->property("text").toString().isEmpty());
+    click("cancelWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    openPrompt();
+    QCOMPARE(editor->property("text").toString(), extra);
+    click("restoreWorkspaceDefaults");
+    click("saveWorkspaceSettings");
+    QTRY_VERIFY(!find("settingsSearch"));
+    QVERIFY(backend->property("additionalInstructions").toString().isEmpty());
   }
 
   void sidebarModelChangesDoNotNavigateOrCoverTheCloseButton() {

@@ -21,6 +21,7 @@ HARNESS_PROPERTY(QVariantList, files, filesChanged)
 HARNESS_PROPERTY(QVariantList, memory, objectChanged)
 HARNESS_PROPERTY(QVariantList, sharedMemory, objectChanged)
 HARNESS_PROPERTY(QString, guiPath, settingsChanged)
+HARNESS_PROPERTY(QString, additionalInstructions, settingsChanged)
 HARNESS_PROPERTY(bool, sharing, settingsChanged)
 HARNESS_PROPERTY(bool, useMemory, settingsChanged)
 HARNESS_PROPERTY(bool, generateMemory, settingsChanged)
@@ -157,6 +158,8 @@ HARNESS_ACTION(bool, updateSettings,
                (bool sharing, bool lightTheme, const QString &guiPath),
                (sharing, lightTheme, guiPath))
 HARNESS_ACTION(bool, updateToolAccess, (const QString &mode), (mode))
+HARNESS_ACTION(bool, updateAdditionalInstructions, (const QString &text),
+               (text))
 HARNESS_ACTION(bool, updateWorkspaceSettings,
                (bool sharing, bool lightTheme, const QString &guiPath,
                 bool autoAddObjects),
@@ -267,8 +270,8 @@ HARNESS_ACTION(bool, forkThread,
                (const QString &id, bool side, const QString &revision),
                (id, side, revision))
 HARNESS_ACTION(QVariantMap, previewPublicDraft, (bool side), (side))
-HARNESS_ACTION(bool, createPublicDraft, (bool side, const QVariantMap &selection),
-               (side, selection))
+HARNESS_ACTION(bool, createPublicDraft,
+               (bool side, const QVariantMap &selection), (side, selection))
 HARNESS_ACTION(QVariantMap, previewBranch, (const QString &id, bool side),
                (id, side))
 HARNESS_ACTION(bool, prepareReplyRecovery,

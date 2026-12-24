@@ -5716,6 +5716,26 @@ Notes, scripts and reports appear here.</source>
 <context>
     <name>WorkspaceSettings</name>
     <message>
+        <source>Additional instructions</source>
+        <translation>추가 지침</translation>
+    </message>
+    <message>
+        <source>Example: Start with the conclusion, then cite file names and addresses.</source>
+        <translation>예: 결론을 먼저 제시한 다음 근거가 되는 파일 이름과 주소를 나열하세요.</translation>
+    </message>
+    <message>
+        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
+        <translation>NeverD의 기본 프롬프트 뒤에 지침을 추가합니다. 다음 요청부터 모든 프로젝트에 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>System prompt</source>
+        <translation>시스템 프롬프트</translation>
+    </message>
+    <message>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>이 내용은 모델로 전송됩니다. 비밀번호나 API 키를 입력하지 마세요.</translation>
+    </message>
+    <message>
         <source>Allow automatically</source>
         <translation>자동으로 허용</translation>
     </message>

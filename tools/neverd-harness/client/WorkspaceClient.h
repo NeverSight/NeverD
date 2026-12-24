@@ -93,6 +93,8 @@ class WorkspaceClient final : public QObject {
   Q_PROPERTY(QString dataDirectory READ dataDirectory CONSTANT)
   Q_PROPERTY(int chatNameLimit READ chatNameLimit CONSTANT)
   Q_PROPERTY(QString guiPath READ guiPath NOTIFY settingsChanged)
+  Q_PROPERTY(QString additionalInstructions READ additionalInstructions NOTIFY
+                 settingsChanged)
   Q_PROPERTY(bool sharing READ sharing NOTIFY settingsChanged)
   Q_PROPERTY(bool useMemory READ useMemory NOTIFY settingsChanged)
   Q_PROPERTY(bool generateMemory READ generateMemory NOTIFY settingsChanged)
@@ -219,6 +221,7 @@ public:
                                   const QString &guiPath);
   Q_INVOKABLE QVariantMap manageTools(const QStringList &args);
   Q_INVOKABLE bool updateToolAccess(const QString &mode);
+  Q_INVOKABLE bool updateAdditionalInstructions(const QString &text);
   Q_INVOKABLE bool updateWorkspaceSettings(bool sharing, bool lightTheme,
                                            const QString &guiPath,
                                            bool autoAddObjects);
