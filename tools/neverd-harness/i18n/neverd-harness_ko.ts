@@ -4236,6 +4236,14 @@ Notes, scripts and reports appear here.</source>
         <translation>전문가를 시작할 수 없습니다. 모델, 도구 권한 및 에이전트 한도를 확인하세요.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>한 차례 수정을 마치면 다음 수정 전에 일괄 처리 시리즈를 일시 중지합니다.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>체크포인트의 SHA-256을 사용해 명시적으로 일시 중지한 일괄 처리 시리즈를 재개합니다.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>신뢰할 수 있는 프로젝트 일괄 작업 매니페스트를 실행하고 전체 재검증에 성공한 후에만 게시합니다.</translation>
     </message>

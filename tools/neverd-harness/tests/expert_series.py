@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from expert_batch import (
+    EXAMPLE,
     contents,
     path_json,
     run,
@@ -61,7 +62,7 @@ def series_last_request_rejected(w, server):
     series_last_request(w, server, width=4)
 
 
-def series(w, server):
+def series(w, server, *, supervisor=()):
     setup(w)
     preview = w.invoke("previewBatch", "series.json")
     assert preview["batches"] == ["first", "second", "fresh"]
@@ -103,7 +104,9 @@ def series(w, server):
         "60000",
         "--repair-reserve-tokens",
         "40000",
+        supervisor=supervisor,
     )
+    assert result.get("resumptions", 0) == int(bool(supervisor))
     assert result["accepted"] and result["batch_index"] == result["batch_count"] == 3
     assert result["count"] == result["passed"] == result["initial_passed"] == 4
     assert result["attempts"] == 2 and len(server.requests) == 3
@@ -141,6 +144,10 @@ def series(w, server):
     rolled = run(w, "series.json", "--rollback-release", c["release"])
     assert rolled["release"] == b["release"] == contents(w)[0]["release"]
     assert len(server.requests) == 3
+
+
+def series_supervised(w, server):
+    series(w, server, supervisor=(sys.executable, "-IB", EXAMPLE / "restart_series.py"))
 
 
 def series_interleaved(w, server):
@@ -190,7 +197,7 @@ def series_interleaved(w, server):
     assert prior["toolchain_sha256"] == a["toolchain_sha256"]
 
 
-def series_replay(w, server):
+def series_replay(w, server, *, restart=False):
     """A new rule breaks the old row and also fails a late, exact check."""
     setup(w)
     w.close()
@@ -258,7 +265,11 @@ else:
         return submit("correct_" + site, field="width", value=5)
 
     server.respond = respond
-    result = run(w, "series.json", "--attempts", "4", "--expert-tokens", "90000")
+    limits = ("--attempts", "4", "--expert-tokens", "90000")
+    if restart:
+        result = resume_replays(w, server, limits)
+    else:
+        result = run(w, "series.json", *limits)
     assert result["accepted"] and len(prompts) == result["attempts"] == 4
     assert result["round"] == 4 and len(result["releases"]) == 2
     assert len(list(w.book.rglob("subagent-*.json"))) == 1
@@ -275,6 +286,96 @@ else:
     for row in result["items"]:
         assert row["attempts"] == 2 and row["replay_checks"] == {"exact": 1}
     assert contents(w)[0]["previous"] == result["series_id"]
+
+
+def resume_replays(w, server, limits):
+    """Each run() is a different process, not another turn of the original one."""
+    args = ()
+    previous = []
+    for index in range(1, 4):
+        offset = len(server.requests)
+        result = run(w, "series.json", *limits, *args, "--pause-before-repair", code=3)
+        assert not result["accepted"] and not result["active"]
+        assert result["status"] == "paused" and result["attempts"] == index
+        assert result["round"] == index and result["batch_index"] == 2
+        assert contents(w)[0]["release"] == result["series_id"]
+        if index > 1:
+            assert result["batch_id"] == batch and result["tokens"] > tokens
+            assert server.requests[offset]["messages"][1:-1] == previous
+        batch, tokens = result["batch_id"], result["tokens"]
+        (transcript,) = w.book.rglob("subagent-*.json")
+        previous = [m for g in path_json(transcript)["groups"] for m in g["items"]]
+        calls = [c["id"] for m in previous for c in m.get("tool_calls", [])]
+        assert calls == [m["tool_call_id"] for m in previous if m["role"] == "tool"]
+        expected = ["initial", "recall", "delimiter", "correct_south"]
+        assert calls == expected[: (1, 3, 4)[index - 1]]
+        args = ("--resume-series", result["resume_sha256"])
+    offset = len(server.requests)
+    final = run(w, "series.json", *limits, *args)
+    assert server.requests[offset]["messages"][1:-1] == previous
+    assert final["batch_id"] == batch and final["tokens"] > tokens
+    assert final["resumptions"] == 3
+    assert not run(w, "series.json", *limits, *args, code=1)
+    return final
+
+
+def series_restarted(w, server):
+    series_replay(w, server, restart=True)
+
+
+def series_checkpoint_identity(w, server):
+    setup(w)
+    profile = dict(w.state["modelSettings"])
+    w.close()
+    limits = ("--attempts", "2", "--expert-tokens", "40000")
+    server.respond = lambda _: submit("rule1", field="width", value=5)
+    first = run(w, "series.json", *limits, "--pause-before-repair", code=3)
+    assert first["attempts"] == 1 and len(server.requests) == 1
+    token = first["resume_sha256"]
+    folder = Path(first["report"]).parent / "round-1"
+    checkpoint = folder / "resume.json"
+    assert sha256(checkpoint.read_bytes()).hexdigest() == token
+    pointer = w.book / "delivery/current.json"
+    original = pointer.read_bytes()
+    (thread,) = w.book.rglob("subagent-*.json")
+
+    def denied(key=token, budget=limits):
+        assert not run(w, "series.json", *budget, "--resume-series", key, code=1)
+        assert len(server.requests) == 1 and pointer.read_bytes() == original
+
+    denied("0" * 64)
+    denied(budget=("--attempts", "3", "--expert-tokens", "40000"))
+    for path in (
+        thread,
+        checkpoint,
+        w.book / "inputs/next-west.json",
+        w.book / "accept.py",
+        folder / "toolchain/widths.json",
+    ):
+        data = path.read_bytes()
+        try:
+            path.write_bytes(data + b" ")
+            denied()
+        finally:
+            path.write_bytes(data)
+
+    def use(settings):
+        w.open()
+        assert w.invoke("openProject", str(w.book))
+        assert w.invoke("updateModelSettings", settings, "", False, "")
+        w.close()
+
+    # Changing just the route would normally project old calls to public
+    # text. A resumed series may not silently fall back to that projection.
+    use(dict(profile, url=profile["url"].replace("127.0.0.1", "localhost")))
+    denied()
+    use(profile)
+    server.respond = lambda _: submit("rule2", field="separator", value="|")
+    done = run(w, "series.json", *limits, "--resume-series", token)
+    assert done["accepted"] and done["series_id"] == first["series_id"]
+    assert done["resumptions"] == 1 and len(done["releases"]) == 3
+    assert done["attempts"] == 2 and len(server.requests) == 2
+    assert not checkpoint.exists() and (folder / "resume.consumed.json").exists()
 
 
 def series_cutoff(w, server):
@@ -472,8 +573,11 @@ if __name__ == "__main__":
             series_last_request,
             series_last_request_rejected,
             series,
+            series_supervised,
             series_interleaved,
             series_replay,
+            series_restarted,
+            series_checkpoint_identity,
             series_cutoff,
             series_first_cutoff,
             series_invalid,

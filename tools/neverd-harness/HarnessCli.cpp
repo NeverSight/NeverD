@@ -18,6 +18,7 @@
 #include "platform/JsonStdio.h"
 #include "platform/Translation.h"
 #include "platform/WorkbenchSettings.h"
+#include "project/ProjectStore.h"
 #include "runtime/AnswerSchema.h"
 
 #include "neverd/plugin/Config.h"
@@ -223,6 +224,13 @@ void configureOptions(QCommandLineParser &parser) {
                     HarnessServer::tr("Run a trusted project batch manifest "
                                       "and publish only after full replay."),
                     "manifest"});
+  parser.addOption({"pause-before-repair",
+                    HarnessServer::tr("Pause a series before the next repair "
+                                      "after a completed repair round.")});
+  parser.addOption({"resume-series",
+                    HarnessServer::tr("Resume an explicitly paused batch "
+                                      "series using its checkpoint SHA-256."),
+                    "sha256"});
   parser.addOption({"rollback-release",
                     HarnessServer::tr("Restore the previous batch release only "
                                       "if this release ID is current."),
@@ -300,6 +308,10 @@ int run(const QString &home, QCommandLineParser &parser) {
                   {"tokenBudget", tokens}};
     if (reserve)
       assignment["repairReserveTokens"] = reserve;
+    if (parser.isSet("pause-before-repair"))
+      assignment["pauseBeforeRepair"] = true;
+    if (parser.isSet("resume-series"))
+      assignment["resumeSeries"] = parser.value("resume-series");
   }
   const auto project = parser.value("project");
   const auto object = parser.value("object");
@@ -361,6 +373,8 @@ int run(const QString &home, QCommandLineParser &parser) {
         QTextStream(stdout)
             << QJsonDocument(receipt).toJson(QJsonDocument::Compact)
             << Qt::endl;
+        if (receipt["status"] == "paused")
+          return QCoreApplication::exit(3);
         QCoreApplication::exit(
             receipt["status"] == "passed" && receipt["accepted"] == true ? 0
                                                                          : 1);
@@ -486,6 +500,12 @@ int main(int argc, char **argv) {
   const auto commands = parser.positionalArguments();
   const bool direct = parser.isSet("expert");
   const bool batch = parser.isSet("batch");
+  if ((parser.isSet("resume-series") || parser.isSet("pause-before-repair")) &&
+      (!batch || parser.isSet("rollback-release") ||
+       (parser.isSet("resume-series") &&
+        !neverd::harness::ProjectStore::validHash(
+            parser.value("resume-series")))))
+    parser.showHelp(2);
   if (parser.isSet("repair-reserve-tokens") &&
       (!batch || !parser.isSet("expert-tokens") ||
        parser.isSet("rollback-release")))

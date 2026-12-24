@@ -4236,6 +4236,14 @@ Notes, scripts and reports appear here.</source>
         <translation>Не удалось запустить эксперта. Проверьте модель, доступ к инструментам и лимиты агентов.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>После завершения цикла исправлений приостановить серию перед следующим исправлением.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>Возобновить явно приостановленную серию пакетов по SHA-256 контрольной точки.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>Запустить доверенный манифест пакета проекта и опубликовать результат только после полной повторной проверки.</translation>
     </message>

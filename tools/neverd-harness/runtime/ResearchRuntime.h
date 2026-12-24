@@ -13,6 +13,7 @@
 #include "HarnessLoop.h"
 #include "SessionUsage.h"
 
+#include <QByteArray>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QMap>
@@ -168,6 +169,8 @@ private:
     QString Name, Path, Brief;
     bool Resume = false;
     QJsonObject Seed;
+    QByteArray
+        ExpectedContext; // Bound once, when the resumed job gets its slot.
   };
   HarnessLoop *node(const Task &task, SessionUsage *account = nullptr);
   bool openRun(QString &error);

@@ -1975,12 +1975,17 @@ bool ResearchRuntime::prepareSubtask(Task &next, QString &issue) {
   // Only load a stored transcript once the child owns a slot. Rebind its
   // original object under today's scope, never guess a new sole object.
   if (next.Resume) {
-    if (!ProjectStore::readJson(next.Path, next.Seed, issue) ||
+    QByteArray digest;
+    if (!ProjectStore::readJson(next.Path, next.Seed, issue, false,
+                                next.ExpectedContext.isEmpty() ? nullptr
+                                                               : &digest) ||
+        digest != next.ExpectedContext ||
         !next.Seed.value("subagent").isObject()) {
       issue =
           "Cannot read saved subagent state. Check the original conversation.";
       return false;
     }
+    next.ExpectedContext.clear();
     const auto identity = next.Seed["subagent"].toObject();
     next.Brief = identity["brief"].toString();
     const auto id = identity["objectId"].toString();

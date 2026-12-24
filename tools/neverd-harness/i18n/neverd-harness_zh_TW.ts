@@ -4236,6 +4236,14 @@ Notes, scripts and reports appear here.</source>
         <translation>無法啟動專家。請檢查模型、工具權限及代理程式上限。</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>完成一輪修復後，在下次修復前暫停批次序列。</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>使用檢查點的 SHA-256 繼續已明確暫停的批次序列。</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>執行可信任的專案批次清單，僅在整批複驗通過後發佈。</translation>
     </message>

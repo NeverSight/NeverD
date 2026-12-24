@@ -4236,6 +4236,14 @@ Notes, scripts and reports appear here.</source>
         <translation>専門家を開始できません。モデル、ツールの権限、エージェント上限を確認してください。</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>修正を 1 回完了した後、次の修正の前にバッチ列を一時停止します。</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>チェックポイントの SHA-256 を使用して、明示的に一時停止したバッチ列を再開します。</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>信頼できるプロジェクトのバッチマニフェストを実行し、全件の再検証に合格した場合のみ公開します。</translation>
     </message>

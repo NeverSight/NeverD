@@ -182,8 +182,23 @@ bool ExpertBatch::start(const QJsonObject &settings, QString &error) {
     error = "Set finite attempt and token limits for the whole batch series.";
     return false;
   }
+  PauseBeforeRepair = settings["pauseBeforeRepair"].toBool();
+  if (Plan.Batches.isEmpty() &&
+      (PauseBeforeRepair || settings.contains("resumeSeries"))) {
+    error = "Only a version 2 batch series can pause or resume.";
+    return false;
+  }
   Clock.start();
+  if (settings.contains("resumeSeries"))
+    return resume(settings["resumeSeries"].toString(), error);
   return prepare(error);
+}
+
+void ExpertBatch::activate(const QJsonObject &state) {
+  Owner.ActiveBatch = this;
+  for (const auto &item : Plan.Items)
+    Owner.BatchNames.insert(item.Expert);
+  Owner.LastBatch = state;
 }
 
 bool ExpertBatch::prepare(QString &error, const QJsonObject &published) {
@@ -225,6 +240,8 @@ bool ExpertBatch::prepare(QString &error, const QJsonObject &published) {
     initial["batch_name"] = Plan.Batches[Step].Id;
     initial["releases"] = Releases;
     initial["tokens"] = Tokens;
+    if (Resumptions)
+      initial["resumptions"] = Resumptions;
     initial["attempt_limit_per_item"] = Limits.Attempts;
     initial["token_budget_per_item"] = Limits.TokenBudget;
     if (Step)
@@ -242,12 +259,8 @@ bool ExpertBatch::prepare(QString &error, const QJsonObject &published) {
     return false;
   if (Step && !Plan.advance(published, error))
     return false;
-  if (!Step) {
-    Owner.ActiveBatch = this;
-    for (const auto &item : Plan.Items)
-      Owner.BatchNames.insert(item.Expert);
-    Owner.LastBatch = initial;
-  }
+  if (!Step)
+    activate(initial);
   emit Owner.expertChanged();
   QtConcurrent::run([plan = Plan, dest = chain(), first = !Step] {
     return snapshot(plan, dest, first);
@@ -323,6 +336,10 @@ void ExpertBatch::scan() {
       return stop("blocked", error);
     if (Passed == Items.size())
       return publish();
+    // Only at a complete scan are all earlier calls paired, charged and
+    // settled. Never suspend a provider request, updater or publication.
+    if (PauseBeforeRepair && Attempts)
+      return pause();
     return repair();
   }
   const auto index = Cursor;
@@ -389,6 +406,10 @@ void ExpertBatch::repair() {
     if (!task.Resume && (!fix.Previous.isEmpty() || !fix.StagedRun.isEmpty()))
       return stop("blocked",
                   "The original expert transcript is missing: " + item.Expert);
+    task.ExpectedContext = ResumedContexts.take(item.Expert);
+    if (!task.ExpectedContext.isEmpty() && !task.Resume)
+      return stop("blocked",
+                  "The checkpointed expert is missing: " + item.Expert);
     task.Prompt =
         Plan.Task + "\nItem: " + item.Id +
         "\nThis attempt must fix the failing conversion or check. Submit the "
@@ -789,7 +810,7 @@ void ExpertBatch::finish(const QString &state, const QString &message,
   summary["active"] = false;
   summary["status"] = state;
   summary["accepted"] = state == "passed";
-  summary["elapsed_ms"] = Clock.elapsed();
+  summary["elapsed_ms"] = PriorElapsed + Clock.elapsed();
   summary["attempts"] = Attempts;
   summary["tokens"] = Tokens;
   summary["passed"] = Passed;
