@@ -103,6 +103,10 @@ void HarnessController::connectSideChat(SideChat *chat,
             if (session == activeSession())
               emit sideChatsChanged();
           });
+  connect(chat, &SideChat::previewDue, this, [this, chat](const QString &run) {
+    if (chat == sideChat())
+      manageCompaction(true, run, "prepare");
+  });
   connect(chat, &SideChat::finished, this, [this, projectId] {
     scheduleMemory();
     if (projectId == ActiveId)

@@ -3794,6 +3794,28 @@ priced as misses. Incomplete pricing contributes only a lower bound and a
 count of affected calls. A damaged or oversized ledger is unavailable, not
 a zero bill. This report does not modify the provider transcript.
 
+For time-varying contracts the local `usageReport(side, tariff)` operation
+also accepts this **illustrative** USD-per-million schedule. The current UI
+continues to use the single-rate card. Use the opaque `active.route` from an
+unpriced report for the same profile. Do not enter an API key, account name
+or endpoint in its place.
+
+```json
+{"version":2,"rates":[
+  {"route":"<active.route>","revision":"sample-a",
+   "from":"2026-01-01T00:00:00Z","until":"2026-01-01T08:00:00Z",
+   "hit":1,"miss":2,"output":3,"cacheWrite":4}
+]}
+```
+
+Intervals use UTC POST time, inclusive start and exclusive end. Overlap
+on a route, an empty revision or invalid rates reject the card. Gaps and
+other routes stay unknown. A separate write charge needs its own applicable
+rate; do not use this schedule when multiple TTL prices cannot be resolved.
+Output already includes reasoning. `session.priced` counts fully priced POSTs;
+`lowerUSD` is not a total when `unknown` is nonzero. Each priced interval
+appears as `priceRevision` on the matching POST.
+
 A model request that times out before any body or after only queue comments,
 loses its connection before generation, or gets HTTP 408, 429, 500, 502,
 503, 504 or 529 is sent again
@@ -5492,6 +5514,49 @@ text and total cost per unassisted correct task. Use `--usd-per-million HIT
 MISS OUTPUT` only with an applicable tariff. Unsettled previews leave total
 cost unknown. The study never enables pre-generation by default.
 
+### Reproducing the 32 and 10 public text cohorts
+
+`ChatRelease.py` runs two independent cohorts on one explicit saved route.
+The first includes six release checks, four cold recall trials, four
+compaction/cutoff/queue trials at 128 and 512 tokens, and 18 natural copy
+or edit cases. The second includes six exact continuation tasks and four
+correction/reopen tasks. Fixtures are test data, not runtime intent rules.
+Normal limits, stop receipts, public delivery, history and restart checks
+still apply. A correct-looking answer alone does not qualify.
+
+```sh
+tests=tools/neverd-harness/tests
+cli=build-harness/bin/neverd-harness
+python3 -IB "$tests/ChatRelease.py" "$cli" --self-test
+# Each --live command is billable; use a separate, new output directory.
+python3 -IB "$tests/ChatRelease.py" "$cli" --live morph --cohort 32 --output run32
+python3 -IB "$tests/ChatRelease.py" "$cli" --live morph --cohort 10 --output run10
+# Read-only, no provider access. Use the same executable and test checkout.
+python3 -IB "$tests/ChatRelease.py" "$cli" --verify run32
+python3 -IB "$tests/ChatRelease.py" "$cli" --verify run10
+# Require both cohorts, in order, on the same revision and scope.
+python3 -IB "$tests/ChatRelease.py" "$cli" --verify run32 run10
+```
+
+Keep each directory intact. The scope pins the CLI and runner hashes,
+ordered inputs, endpoint, protocol, alias, tariff fingerprint and campaign
+ID. The journal must settle every start in order. The verifier checks the
+sample and journal hashes, re-evaluates delivery, and requires a single
+reported model revision. Hashes detect accidental changes, not forgery.
+Do not combine partial runs or count a loopback result as live. For a
+release, both cohorts must pass on the same build, route and revision.
+`--tariff FILE` optionally applies the local rate schedule above at
+collection time; a complete cost per verified task includes all session
+POSTs, including failed attempts and routing. Without price coverage the
+cost is unknown, not zero.
+
+`ChatRelease`, `ChatStudies`, `ChatDeepSeek` and the NeverD recorder in
+`ChatArena` also accept `--live deepseek` with an independently configured
+allow-listed official route. Select it in the app first. Morph credentials,
+receipts and rates cannot establish support for official Flash, Pro or a
+different protocol. Unsupported or unmeasured capabilities remain unknown.
+No test command changes the saved profile.
+
 ### Opt-in text quality trials
 
 `NeverDHarness.ChatQuality` runs 131 loopback checks, including incomplete
@@ -5541,6 +5606,15 @@ English and Chinese samples in `deepSeekCompressionMeasurements`). It is not
 a tokenizer or a general change to byte accounting. The audit event
 `context_prose_preflight` records both estimates. Measured inputs, tool
 schemas, downshifts and real overflow recovery keep the original gates.
+
+The cold report separates plain, multiline, structured table and JSON
+bodies using the largest public field. It records target window, output
+reserve and envelope separately. `fitBeforeReductionRate` compares a
+matched full receipt with that remaining allowance, not the soft trigger.
+`calibration` compares raw error with leave-one-out median bias correction
+using only distinct, successful full controls in each bucket. Fewer than
+two controls give no predictive error estimate. These are measurements,
+not an instruction to apply an unverified multiplier on another model.
 
 Cold calibration is offline. Text trials record a hash of the full body
 after effort selection, its byte estimate and the current soft trigger.
@@ -7578,6 +7652,25 @@ by unassisted passes. Use `--usd-per-million HIT MISS OUT` only with a
 confirmed tariff. Missing receipts, pending previews and unmatched request
 counts leave total cost unknown. Cancelled previews and measured reuse are
 counted separately. The pilot does not turn on background spending.
+
+To opt into speculative spending, start the standalone runtime with
+`NEVERD_HARNESS_PREVIEW_SCHEDULE=adaptive`. Unset it to disable. In a
+DeepSeek-family plain main or side chat, two consecutive measured answers
+on the same profile provide growth and the previous user pause. A candidate
+is considered only if one more such increment reaches the existing soft
+threshold and the pause covered the last summary latency (answer latency
+until a summary is measured). Inspect `previewForecast` in context usage.
+Only a saved, active, unqueued chat may start work. Switching profiles,
+editing or reopening resets the forecast. Existing prefix/source checks
+still govern reuse. A failed or unfinished candidate never asks the next
+turn to wait, even with bounded join configured. This option is off by
+default and the fixed release cohorts do not inherit it.
+
+For a separate study add `--include-adaptive` to `ChatStudies.py`. It adds
+the adaptive arm and paces prior turns equally across arms in live runs.
+Compare first visible text P95, unassisted correctness, `previewHit`,
+`discardedSummaryCost` and priced POST coverage together. The synthetic
+loopback suite checks decisions, not provider latency or savings.
 
 For **automatic** compaction use the separate paired experiment:
 

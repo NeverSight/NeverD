@@ -335,6 +335,7 @@ def project(
     server,
     *,
     join=False,
+    adaptive=False,
     workspace=False,
     effort_judge=None,
     effort_budget=None,
@@ -347,7 +348,9 @@ def project(
         c.effort_judge = effort_judge
         c.effort_budget = effort_budget
         c.join_test = join
+        c.adaptive_test = adaptive
         c.service = service
+        c.protocol = model["protocol"]
         c.model = model["model"]
         c.endpoint = route(model, service)
         settings = dict(
@@ -529,7 +532,8 @@ def posts(events, model, prices, protocol=None, *, workspace=False):
             )
             if event.get("coldContext") and not tools:
                 result[-1].update(
-                    coldContext=event["coldContext"], textShape=calibration.text_shape(body)
+                    coldContext=event["coldContext"], textShape=calibration.text_shape(body),
+                    structure=calibration.structure(body),
                 )
         if kind == "source_boundary_retry":
             # Bind the runtime decision to the rejected POST. A completed
@@ -693,7 +697,17 @@ def task(name):
     return prompt, history, wanted, digest
 
 
-def trial(cli, version, model, service, name, server=None, prices=None):
+def bill(c, tariff):
+    # Do not export account/credential identifiers or the user's schedule.
+    report = c.invoke("usageReport", False, tariff)
+    check("session" in report)
+    return dict(
+        **report["session"],
+        revisions=sorted({p["priceRevision"] for p in report["posts"] if "priceRevision" in p}),
+    )
+
+
+def trial(cli, version, model, service, name, server=None, prices=None, *, tariff=None):
     joint = name == JOINT
     cap, last = budget(name)
     prompt, history, wanted, digest = task(name)
@@ -874,6 +888,7 @@ def trial(cli, version, model, service, name, server=None, prices=None):
             source="mock" if server else "live",
             suite=SUITE,
             contract=CONTRACT,
+            **(dict(billing=bill(c, tariff)) if tariff is not None else {}),
             sessionReceipt={k: totals.get(k) for k in ("requests", "input", "output", "unknown")},
             track="matched",
             model=c.model,

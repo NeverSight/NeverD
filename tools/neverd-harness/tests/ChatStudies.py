@@ -31,7 +31,7 @@ IDLE_MS = 1000
 TRACES = (("quick", 250, (135,)), ("reading", 2500, (155, 12)), ("pause", 10000, (175, 12, 16)))
 
 
-def schedule():
+def schedule(arms=ARMS):
     for i, (name, delay, sizes) in enumerate(TRACES):
         prompts = [
             (live.OLD + "\n" if not j else "")
@@ -40,11 +40,11 @@ def schedule():
             + "\nReply with exactly OK (no punctuation)."
             for j, size in enumerate(sizes)
         ]
-        for arm in ARMS[i:] + ARMS[:i]:
+        for arm in arms[i:] + arms[:i]:
             yield name, delay, prompts, arm
 
 
-def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
+def sample(cli, pin, model, server, prices, name, delay, prompts, arm, *, service="morph", paced=False):
     prepare = arm == "ready" or (arm == "idle" and delay > IDLE_MS)
     arrived, release = threading.Event(), threading.Event()
     if server:
@@ -60,23 +60,30 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
                 return super().__getitem__(i)
 
         replies = ["OK"] * len(prompts) + [live.replay.SUMMARY] * (1 + int(pending)) + [live.MARK]
-        server.plan = Replies(live.replay.protocol_reply("responses", text) for text in replies)
+        server.plan = Replies(live.replay.protocol_reply(model["protocol"], text) for text in replies)
         server.requests, server.times = [], []
         print("RUN", f"policy_trace_{name}_{arm}", flush=True)
 
-    with live.project(cli, model, "morph", pin["matched"]["output"], server) as c:
+    adaptive = arm == "adaptive"
+    with live.project(
+        cli, model, service, pin["matched"]["output"], server, adaptive=adaptive
+    ) as c:
         live.check(
             score.effort_policy(c.state["modelSettings"])
             == pin["matched"]["effort"]
         )
         posts, warm_ids, answers = [], set(), []
         for prompt in prompts:
+            if answers and paced and not server:
+                # Keep the prior reading interval identical across all arms.
+                time.sleep(delay / 1000)
             warm, _, _, events = live.ask(c, prompt)
             live.check(warm["status"] == "succeeded" and c.usage["canPrepare"])
-            posts.extend(live.posts(events, c.model, prices, "responses"))
+            posts.extend(live.posts(events, c.model, prices, c.protocol))
             warm_ids.add(warm["runId"])
             answers.append(warm["text"].strip())
         before = c.invoke("previewNextContext", False)
+        forecast = c.context().get("previewForecast") if adaptive else None
         live.check(not before["summary"] and before["turns"] == len(prompts))
         idle_start = time.monotonic()
         deadline = idle_start + delay / 1000
@@ -101,15 +108,19 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
         phases = c.usage.get("manualUsage", {})
         after = c.invoke("previewNextContext", False)
         manual = [e for e in c.events() if e.get("runId") not in warm_ids]
-        posts.extend(live.posts(manual, c.model, prices, "responses"))
+        posts.extend(live.posts(manual, c.model, prices, c.protocol))
         offset = round((time.monotonic() - begin) * 1000)
         row, _, first, events = live.ask(c, live.QUESTION)
         elapsed = round((time.monotonic() - begin) * 1000)
-        posts.extend(live.posts(events, c.model, prices, "responses"))
+        posts.extend(live.posts(events, c.model, prices, c.protocol))
         totals = c.usage.get("previewTotals", {})
         if totals.get("count"):
-            live.check(totals["count"] == 1 and prepare)
-            posts.append(preview.preview_post(totals, prices))
+            live.check(adaptive or (totals["count"] == 1 and prepare))
+            # The preview ledger aggregates a growing history. Never price
+            # multiple candidates as one cache read or as one successful hit.
+            if totals["count"] == 1:
+                posts.append(preview.preview_post(totals, None if c.protocol == "messages" else prices))
+            prepare = True
         reused = bool(phases.get("prepared"))
         requests = c.usage["sessionTotals"]["requests"]
         if server:
@@ -158,6 +169,8 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
             requests=requests,
             posts=posts,
             prepared=prepare,
+            forecast=forecast,
+            previewCount=totals.get("count", 0),
             reused=reused,
             previewUsed=totals.get("used", 0),
             cancelled=totals.get("cancelled", 0),
@@ -171,8 +184,8 @@ def sample(cli, pin, model, server, prices, name, delay, prompts, arm):
         return trial
 
 
-def report(rows):
-    return policy_report(rows, ARMS, [(case, arm) for case, _, _, arm in schedule()])
+def report(rows, arms=ARMS):
+    return policy_report(rows, arms, [(case, arm) for case, _, _, arm in schedule(arms)])
 
 
 def automatic_evidence(row):
@@ -249,8 +262,14 @@ def policy_report(rows, policies, trials):
             for r in group
         )
         measured = accounted and not metrics["missingUsage"]
+        if arm == "adaptive":
+            prepared = sum(r["previewCount"] for r in group)
+            used = sum(r["previewUsed"] for r in group)
+            metrics["previewHit"] = score.rate([True]*used + [False]*(prepared-used))
         if not measured:
             metrics["costPerQualified"] = metrics["totalCost"] = None
+            metrics["pricedPostCoverage"] = None
+            metrics["discardedSummaryCost"] = None
         cache_bands = {}
         for band in ("cold", "hit", "unknown"):
             bucket = [r for r in group if arena.cache_band(r) == band]
@@ -460,22 +479,27 @@ def check_holdout(cli, model, server):
 
 def run(args, model, server=None, output=None):
     cli = args.cli.resolve()
-    pin = arena.profile(cli, model)
+    service = args.live or "morph"
+    pin = arena.profile(cli, model, service=service)
     rows = []
     if server:
         check_holdout(cli, model, server)
-    for trace in schedule():
+    arms = (*ARMS, "adaptive") if args.include_adaptive else ARMS
+    for trace in schedule(arms):
         with live.attempt(output, f"{trace[0]}_{trace[-1]}", 180) as save:
-            row = sample(cli, pin, model, server, args.usd_per_million, *trace)
+            row = sample(
+                cli, pin, model, server, args.usd_per_million, *trace,
+                service=service, paced=args.include_adaptive,
+            )
             if save:
                 save(row)
         if not server:
             print(row["case"], row["product"], row["status"], flush=True)
         rows.append(row)
-    result = report(rows)
+    result = report(rows, arms)
     if server:
-        assert not report(rows[:-1])["paired"]
-        assert not report(rows + [rows[0]])["paired"]
+        assert not report(rows[:-1], arms)["paired"]
+        assert not report(rows + [rows[0]], arms)["paired"]
         assert [result["arms"][k]["reused"] for k in ARMS] == [0, 2, 1]
         assert result["arms"]["foreground"]["tokensPerQualified"] is not None
         assert result["arms"]["ready"]["tokensPerQualified"] is None
@@ -483,15 +507,19 @@ def run(args, model, server=None, output=None):
     return 0 if result["qualified"] else 1
 
 
-def main(runner=run, description=__doc__, *, join_study=False, shards=()):
+def main(runner=run, description=__doc__, *, join_study=False, shards=(), native=False):
     parser = argparse.ArgumentParser(description=description)
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--self-test", action="store_true")
-    modes.add_argument("--live", choices=["morph"])
+    # Custom studies must opt in after auditing all wire projections.
+    services = ("morph", "deepseek") if native or runner is run else ("morph",)
+    modes.add_argument("--live", choices=services)
     parser.add_argument("cli", type=Path)
     parser.add_argument("--samples", type=Path)
     if shards:
         parser.add_argument("--shard", choices=shards, help="one offline replay partition")
+    if runner is run:
+        parser.add_argument("--include-adaptive", action="store_true")
     if join_study:
         comparison = parser.add_mutually_exclusive_group()
         comparison.add_argument("--include-bounded", action="store_true")
@@ -523,7 +551,7 @@ def main(runner=run, description=__doc__, *, join_study=False, shards=()):
     signal.signal(signal.SIGALRM, expired)
     try:
         model = json.loads((Path.home() / ".nd_harness/config.json").read_bytes())["model"]
-        live.route(model, "morph")
+        live.route(model, args.live)
         with args.samples.open("x", encoding="utf-8") as output:
             return runner(args, model, output=output)
     except Exception as exc:

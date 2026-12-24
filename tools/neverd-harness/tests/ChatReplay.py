@@ -258,6 +258,7 @@ class Workspace:
         self.prefix_test = prefix_test
         self.policy_test = ""
         self.join_test = False
+        self.adaptive_test = False
         self.automatic_titles = False
         self.interactive_approvals = False
         self.book = root / "book"
@@ -277,6 +278,9 @@ class Workspace:
                 env.update(
                     NEVERD_HARNESS_CHAT_TEXT_ONLY="1", NEVERD_HARNESS_CHAT_POLICY=self.policy_test
                 )
+        env.pop("NEVERD_HARNESS_PREVIEW_SCHEDULE", None)
+        if self.adaptive_test:
+            env["NEVERD_HARNESS_PREVIEW_SCHEDULE"] = "adaptive"
         env.pop("NEVERD_HARNESS_PREVIEW_JOIN", None)
         if self.join_test:
             env["NEVERD_HARNESS_PREVIEW_JOIN"] = "bounded"
@@ -509,6 +513,7 @@ def case(name, plan, **settings):
         c.interactive_approvals = settings.pop("interactive_approvals", False)
         c.policy_test = settings.pop("policy_test", "")
         c.join_test = settings.pop("join_test", False)
+        c.adaptive_test = settings.pop("adaptive_test", False)
         if settings.get("protocol") in ("messages", "responses"):
             settings["url"] = f"http://127.0.0.1:{server.server_port}/{settings['protocol']}"
         try:

@@ -83,6 +83,9 @@ public:
   bool deferCompaction();
   bool awaitingConfirmation() const { return CompactIntent && !Running; }
   bool prepareSummary(const ModelProfile &profile, const QString &key);
+  bool previewDue() const {
+    return Forecast.value("due").toBool() && canPrepare();
+  }
   bool discardCompaction();
   void messageEdited(const QJsonObject &usage);
   static QVariantMap savedPreviewTotals(const QString &directory);
@@ -297,7 +300,10 @@ private:
   QPointer<HarnessLoop> Preview;
   PreparedChat Prepared;
   QJsonObject BackgroundUsage, TurnBackground;
-  QVariantMap PreviewTotals;
+  QVariantMap PreviewTotals, Forecast;
+  QElapsedTimer LastAnswer;
+  qint64 LastTokens = 0, SummaryMs = 0;
+  void forecastPreview(qint64 idleMs);
   SessionUsage SessionTotals;
   bool recordPreview(const QString &id, const QString &state,
                      const QJsonObject &phases = {});
