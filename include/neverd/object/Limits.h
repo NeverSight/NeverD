@@ -32,6 +32,10 @@ inline constexpr unsigned kMaxMenuDepth = 16;
 inline constexpr unsigned kMaxSFOValues = 4096;
 inline constexpr unsigned kMaxPackageEntries = 1u << 16;
 inline constexpr uint64_t kMaxPackageFileBytes = uint64_t(1) << 30;
+/// The highest sample rate a sound may give, and the most pictures and
+/// sounds the media table lists of one file.
+inline constexpr uint32_t kMaxSampleRate = 192000;
+inline constexpr unsigned kMaxMediaItems = 1u << 16;
 } // namespace neverd::object::limits
 
 #endif // NEVERD_OBJECT_LIMITS_H

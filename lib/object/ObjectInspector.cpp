@@ -866,6 +866,14 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                            *InputKind)))
     return failure("unsupported_input", "Unknown artifact input kind");
   const auto Magic = identify_magic(File);
+  // The pictures and sounds of the PlayStation within a file of any kind.
+  if (Out.wants("media") && InputKind != "raw") {
+    Out.Summary["format"] = "media-scan";
+    Out.Summary["file_kind"] = "scan";
+    if (auto Issue = inspectPlayStationMediaScan(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   if (InputKind == "raw") {
     if (auto Issue = inspectRaw(File, Request, Out))
       return failure("invalid_mapping", toString(std::move(Issue)));
@@ -933,6 +941,11 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                      "Extract a disc image's file to inspect it on its own");
     if (auto Issue =
             XboxDisc ? inspectXboxDisc(File, Out) : inspectISO9660(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  if (isPlayStationMedia(File)) {
+    if (auto Issue = inspectPlayStationMedia(File, Out))
       return failure("malformed", toString(std::move(Issue)));
     return Out.finish();
   }

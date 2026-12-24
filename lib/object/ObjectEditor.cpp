@@ -664,6 +664,21 @@ json::Object extractNative(const std::filesystem::path &Path,
     return publishExtracted(*Data, Request.getString("output").value_or(""),
                             Stop);
   }
+  // A PlayStation picture or sound as a PNG or WAV file: one the media table
+  // finds in any file, or the file's own.
+  const bool Scanned = Request.getString("table") == "media";
+  if (Scanned || isPlayStationMedia(Image)) {
+    const json::Value *Member = Request.get("member");
+    if (!Member)
+      return failure("invalid_selection",
+                     "Choose a picture or sound by its index");
+    Expected<std::vector<uint8_t>> Data =
+        decodePlayStationMedia(Image, *Member, Scanned);
+    if (!Data)
+      return failure("invalid_selection", toString(Data.takeError()));
+    return publishExtracted(toStringRef(*Data),
+                            Request.getString("output").value_or(""), Stop);
+  }
   if (isPlayStationPackage(Image)) {
     const json::Value *Member = Request.get("member");
     if (!Member)

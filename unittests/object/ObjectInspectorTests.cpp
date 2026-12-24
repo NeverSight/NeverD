@@ -19,6 +19,7 @@
 #include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/CRC.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -1477,6 +1478,183 @@ TEST_F(ObjectInspector, PlayStationParametersAndPackagesGiveTheirFields) {
                                                  {"output", path("i.out")}})),
             "invalid_selection");
   EXPECT_FALSE(sys::fs::exists(path("i.out")));
+}
+
+// A TIM: \p Mode 0 a picture of 4-bit indices with two palettes, 2 a
+// picture of 16-bit colours.
+std::string timPicture(unsigned Mode) {
+  PSBytes T;
+  T.le32(0x10).le32(Mode == 0 ? 8 : Mode);
+  if (Mode == 0) {
+    // Two palettes of sixteen colours: index k is red k in the first and
+    // blue k in the second; index 0 of the first draws nothing.
+    T.le32(12 + 16 * 2 * 2).le16(0).le16(480).le16(16).le16(2);
+    for (unsigned K = 0; K < 16; ++K)
+      T.le16(uint16_t(K));
+    for (unsigned K = 0; K < 16; ++K)
+      T.le16(uint16_t(K << 10 | 0x8000));
+    // Eight pixels a row in two halfwords, two rows.
+    T.le32(12 + 2 * 2 * 2).le16(320).le16(0).le16(2).le16(2);
+    T.le16(0x3210).le16(0x7654).le16(0xBA98).le16(0xFEDC);
+  } else {
+    T.le32(12 + 2 * 1 * 2).le16(0).le16(0).le16(2).le16(1);
+    T.le16(0x0000).le16(0x7FFF);
+  }
+  return T.S;
+}
+
+// A VAG of three blocks: silence, the samples 1 to 7 and -8 to -1 shifted
+// to full scale, and one of filter 1 that only carries the last sample on.
+std::string vagSound(unsigned SecondFilter = 1) {
+  PSBytes V;
+  V.raw("VAGp").be32(0x20).be32(0).be32(48).be32(22050).padTo(0x20);
+  V.raw("probe").padTo(0x30);
+  V.padTo(0x40);
+  // Shift 0 and filter 0: each nibble is a sample at full scale.
+  V.S.push_back(0);
+  V.S.push_back(0);
+  for (unsigned K = 0; K < 14; ++K)
+    V.S.push_back(char((2 * K + 1) % 16 | ((2 * K + 2) % 16) << 4));
+  V.S.push_back(char(SecondFilter << 4));
+  V.S.push_back(1);
+  V.padTo(0x60);
+  return V.S;
+}
+
+// The rows of red, green, blue and alpha a PNG file of stored deflate
+// blocks holds, its chunks' checks held.
+std::vector<uint8_t> pngPixels(StringRef File, unsigned &Width,
+                               unsigned &Height) {
+  std::vector<uint8_t> Stream, Out;
+  EXPECT_EQ(File.substr(0, 8), StringRef("\x89PNG\r\n\x1a\n", 8));
+  for (size_t At = 8; At + 12 <= File.size();) {
+    const uint32_t Size = support::endian::read32be(File.data() + At);
+    const StringRef Type = File.substr(At + 4, 4);
+    const auto Body = arrayRefFromStringRef(File.substr(At + 8, Size));
+    EXPECT_EQ(support::endian::read32be(File.data() + At + 8 + Size),
+              crc32(arrayRefFromStringRef(File.substr(At + 4, Size + 4))));
+    if (Type == "IHDR") {
+      Width = support::endian::read32be(Body.data());
+      Height = support::endian::read32be(Body.data() + 4);
+      EXPECT_EQ(Body[8], 8);
+      EXPECT_EQ(Body[9], 6);
+    } else if (Type == "IDAT") {
+      Stream.insert(Stream.end(), Body.begin(), Body.end());
+    }
+    At += 12 + Size;
+  }
+  for (size_t At = 2; At + 5 <= Stream.size();) {
+    const bool Last = Stream[At] & 1;
+    const size_t Size = Stream[At + 1] | Stream[At + 2] << 8;
+    Out.insert(Out.end(), Stream.begin() + At + 5,
+               Stream.begin() + At + 5 + Size);
+    At += 5 + Size;
+    if (Last)
+      break;
+  }
+  // Without each row's filter byte.
+  std::vector<uint8_t> Pixels;
+  for (unsigned Y = 0; Y < Height; ++Y) {
+    EXPECT_EQ(Out[Y * (Width * 4 + 1)], 0);
+    Pixels.insert(Pixels.end(), Out.begin() + Y * (Width * 4 + 1) + 1,
+                  Out.begin() + (Y + 1) * (Width * 4 + 1));
+  }
+  return Pixels;
+}
+
+TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
+  write("indexed.tim", timPicture(0));
+  write("direct.tim", timPicture(2));
+  write("probe.vag", vagSound());
+  write("bad.vag", vagSound(5));
+  const auto Rows = [&](StringRef Name, StringRef Table) {
+    std::vector<std::pair<std::string, std::string>> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found)
+        Out.push_back(
+            {R.getAsObject()->getString("name").value_or("").str(),
+             R.getAsObject()->getString("description").value_or("").str()});
+    return Out;
+  };
+  EXPECT_EQ(
+      Rows("indexed.tim", "pictures"),
+      (std::vector<std::pair<std::string, std::string>>{
+          {"palette 0", "8 by 2 pixels of 4bpp, 2 palettes, at 320,0 in VRAM"},
+          {"palette 1",
+           "8 by 2 pixels of 4bpp, 2 palettes, at 320,0 in VRAM"}}));
+  const auto Decode = [&](StringRef Name, json::Value Member,
+                          json::Object Extra = {}) {
+    json::Object Request{{"action", "extract"},
+                         {"member", std::move(Member)},
+                         {"output", path((Name + ".out").str())}};
+    for (auto &[Key, Value] : Extra)
+      Request[Key] = Value;
+    const auto Done = query(Name, Request);
+    EXPECT_EQ(Done.getString("status"), "ok") << Name.str();
+    auto Written = MemoryBuffer::getFile(path((Name + ".out").str()));
+    std::string Bytes = Written ? (*Written)->getBuffer().str() : "";
+    sys::fs::remove(path((Name + ".out").str()));
+    return Bytes;
+  };
+  // Palette 1 makes index k blue k, scaled from five bits to eight.
+  unsigned Width = 0, Height = 0;
+  auto Pixels = pngPixels(Decode("indexed.tim", 1), Width, Height);
+  ASSERT_EQ(Width, 8u);
+  ASSERT_EQ(Height, 2u);
+  ASSERT_EQ(Pixels.size(), 8u * 2 * 4);
+  for (unsigned K = 0; K < 16; ++K) {
+    const uint8_t *P = &Pixels[K * 4];
+    EXPECT_EQ(P[0], 0);
+    EXPECT_EQ(P[1], 0);
+    EXPECT_EQ(P[2], uint8_t(K << 3 | K >> 2)) << K;
+    EXPECT_EQ(P[3], 255) << K;
+  }
+  // Palette 0's index 0 is the colour 0x0000, which draws nothing.
+  Pixels = pngPixels(Decode("indexed.tim", 0), Width, Height);
+  EXPECT_EQ(Pixels[3], 0);
+  EXPECT_EQ(Pixels[4], uint8_t(1 << 3));
+  Pixels = pngPixels(Decode("direct.tim", 0), Width, Height);
+  EXPECT_EQ(Pixels, (std::vector<uint8_t>{0, 0, 0, 0, 255, 255, 255, 255}));
+  // A VAG's samples: silence, each nibble at full scale, then the last
+  // sample carried on by 60/64.
+  const std::string Wave = Decode("probe.vag", 0);
+  ASSERT_EQ(Wave.size(), 44u + 3 * 28 * 2);
+  EXPECT_EQ(StringRef(Wave).substr(0, 4), "RIFF");
+  EXPECT_EQ(support::endian::read32le(Wave.data() + 24), 22050u);
+  std::vector<int16_t> Samples;
+  for (size_t At = 44; At < Wave.size(); At += 2)
+    Samples.push_back(int16_t(support::endian::read16le(Wave.data() + At)));
+  for (unsigned K = 0; K < 28; ++K) {
+    EXPECT_EQ(Samples[K], 0);
+    EXPECT_EQ(Samples[28 + K], int16_t(((K + 1) % 16) << 12)) << K;
+  }
+  int Last = Samples[55];
+  for (unsigned K = 0; K < 28; ++K) {
+    Last = (Last * 60 + 32) >> 6;
+    EXPECT_EQ(Samples[56 + K], Last) << K;
+  }
+  EXPECT_EQ(code(query("bad.vag", json::Object{{"action", "extract"},
+                                               {"member", 0},
+                                               {"output", path("bad.out")}})),
+            "invalid_selection");
+  // Both kinds within another file, by their index in the media table.
+  std::string Archive(0x100, 'x');
+  Archive += timPicture(0);
+  Archive.resize(0x400, '\0');
+  Archive += vagSound();
+  Archive += "tail";
+  write("archive.bin", Archive);
+  const auto Report = query("archive.bin", json::Object{{"table", "media"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  std::vector<std::pair<std::string, std::string>> Media;
+  for (const auto &R : *Report.getArray("rows"))
+    Media.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                     R.getAsObject()->getString("value").value_or("").str()});
+  EXPECT_EQ(Media, (std::vector<std::pair<std::string, std::string>>{
+                       {"0x100", "TIM"}, {"0x400", "VAG"}}));
+  EXPECT_EQ(Decode("archive.bin", 1, json::Object{{"table", "media"}}), Wave);
 }
 
 } // namespace

@@ -3219,6 +3219,7 @@
       "targets": [
         "Local artifacts and profiles listed in the Object Inspector release matrix",
         "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables",
+        "PlayStation pictures and sounds: a TIM's pictures, each palette's as a PNG file, and a VAG's sound as a WAV file of its decoded SPU ADPCM; both kinds found within any file by the media table",
         "PlayStation metadata and packages: a PARAM.SFO's typed values; a PlayStation 3, PSP or PS Vita package's header and metadata, and a debug package's entries and files, decrypted with the key stream its header gives; a PlayStation 4 package's header, entries and PARAM.SFO, and its entries stored in the clear extracted"
       ],
       "docs": [
@@ -3235,6 +3236,17 @@
           "target": "NeverDObjectInspectorTests",
           "source": "unittests/object/ObjectInspectorTests.cpp",
           "filter": "ObjectInspector.PlayStationParametersAndPackagesGiveTheirFields",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.PlayStationPicturesAndSoundsDecode",
           "platforms": [
             "darwin",
             "linux",

@@ -97,6 +97,22 @@ from its ENTRY_NAMES or by its id and said to be encrypted or stored in the
 clear, and the values of its PARAM.SFO; an entry stored in the clear
 extracts by name or index, and an encrypted one, the PFS image of the
 title's files among them, is refused.
+
+The original PlayStation's pictures and sounds decode as the console's GPU
+and SPU read them. A TIM lists its pictures, one for each palette of a
+picture of 4-bit or 8-bit indices, and one picture of 16-bit or 24-bit
+colours; extract one by its palette as a PNG file, where the colour 0x0000
+draws nothing. A VAG lists its sound, and extracts as a WAV file of 16-bit
+samples, its ADPCM blocks decoded with the SPU's filters; a block that
+names a filter the SPU does not define is refused. The Media table finds
+both kinds within a file of any kind, as games keep them in their archives,
+each by its offset; extract one by its index in that table:
+
+```sh
+neverd objdump DATA.BIN --table=media
+neverd objdump DATA.BIN --table=media --member=3 --extract -o picture.png
+neverd objdump FACE.TIM --member=1 --extract -o face-palette1.png
+```
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
@@ -210,6 +226,9 @@ enabled. The executable reports availability for its own build.
 | native | param-sfo / psf | — | metadata | Yes | — | — | — | Typed values of a PlayStation title's PARAM.SFO |
 | native | ps-pkg / ps3,psp-vita | — | container | Yes | Yes | — | — | Header and metadata; a debug package's entries and files, whose key stream needs no key |
 | native | orbis-pkg / ps4 | — | container | Yes | Yes | — | — | Header, entries and PARAM.SFO; entries stored in the clear extracted |
+| native | ps-tim / 4bpp,8bpp,16bpp,24bpp,mixed | — | image | Yes | Yes | — | — | Pixels and palettes; each palette's picture as PNG |
+| native | ps-vag / vagp | — | sound | Yes | Yes | — | — | SPU ADPCM blocks; the sound as WAV |
+| native | media-scan / tim,vag | — | scan | Yes | Yes | — | — | TIM pictures and VAG sounds within any file, each as PNG or WAV |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |

@@ -168,6 +168,16 @@ llvm::Expected<llvm::StringRef>
 extractPlayStationPackageFile(llvm::StringRef File,
                               const llvm::json::Value &Member,
                               std::vector<uint8_t> &Copy);
+/// A PlayStation picture (TIM) or sound (VAG) by its header; its report;
+/// the pictures and sounds the media table finds within any file; and the
+/// PNG or WAV file one decodes to, by its palette or, \p WithinFile, by its
+/// index in the media table.
+bool isPlayStationMedia(llvm::StringRef File);
+llvm::Error inspectPlayStationMedia(llvm::StringRef File, Report &);
+llvm::Error inspectPlayStationMediaScan(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+decodePlayStationMedia(llvm::StringRef File, const llvm::json::Value &Member,
+                       bool WithinFile);
 /// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
 llvm::Error inspectISO9660(llvm::StringRef File, Report &);
 llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);
