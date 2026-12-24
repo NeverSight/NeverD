@@ -1196,7 +1196,8 @@ bool MedLLVMEmitter::emitX86Sideeffect(const MedOp &Op, Intrinsic IC,
     llvm::report_fatal_error(
         "x86 floating-point comparison intrinsic requires exact concrete "
         "emulation");
-  if (IC == Intrinsic::X86LinuxVaStart || IC == Intrinsic::X86LinuxVaEnd) {
+  if ((IC == Intrinsic::X86LinuxVaStart && !Op.Output.Size) ||
+      IC == Intrinsic::X86LinuxVaEnd) {
     if ((TargetArch != Arch::X64 && TargetArch != Arch::X86) ||
         Op.NumInputs != 2 || Op.Output.Size ||
         Op.Inputs[1].Size != (TargetArch == Arch::X64 ? 8 : 4) ||

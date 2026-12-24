@@ -13360,6 +13360,76 @@ TEST(X86LinuxKernelSource, TraceStringNeedsBothIncomingFormats) {
   }
 }
 
+TEST(X86LinuxKernelSource, I386RegisterListStartsAfterTheNamedWords) {
+  enum Input { First, Second, WrongFormat, OtherConsumer };
+  for (const auto P : {First, Second, WrongFormat, OtherConsumer}) {
+    SCOPED_TRACE(P);
+    // The LEA supplies a va_list *value*, not a pointer into a recreated
+    // stack frame. There is no local store of the cursor to rewrite.
+    const uint8_t Cursor = P == Second ? 16 : 12;
+    const uint8_t Format = P == WrongFormat ? 12 : 8;
+    auto I =
+        linkedSiteImage(Arch::X86, {0x55,   0x89, 0xe5,   0xb8, 1,
+                                    0,      0,    0, // frame, destination
+                                    0x8b,   0x55, Format, 0x8d, 0x4d,
+                                    Cursor, // mov edx,fmt; lea ecx,args
+                                    0xe8,   2,    0,      0,    0,
+                                    0xc9,   0xc3, 0xc3}, // call; leave; ret
+                        ".rodata", 8);
+    auto &Owner = I.Symbols.front();
+    Owner.Name = "rdt_last_cmd_printf";
+    Owner.Origin = NameOrigin::Stated;
+    Owner.Size = 21;
+    I.addSymbol(P == OtherConsumer ? "other" : "seq_buf_vprintf", Entry + 21, 1,
+                true)
+        .Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      EXPECT_EQ(F.NativeIntegerVaList, P == First) << C.str();
+      EXPECT_EQ(C.contains("__builtin_va_start("), P == First);
+      EXPECT_EQ(C.contains("__builtin_va_end("), P == First);
+      if (P == First) {
+        ASSERT_EQ(F.Params.size(), 1u);
+        EXPECT_TRUE(F.IsVariadic);
+        EXPECT_TRUE(C.contains("..."));
+        EXPECT_LT(C.rfind("__builtin_va_start("), C.rfind("seq_buf_vprintf("));
+        EXPECT_LT(C.rfind("seq_buf_vprintf("), C.rfind("__builtin_va_end("));
+      }
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386ListConsumersHaveSeparateBranchLifetimes) {
+  // A non-null stream takes the list in ECX. The fallback instead pushes
+  // it for the asmlinkage consumer. Neither call dominates the other.
+  auto I = linkedSiteImage(Arch::X86,
+                           {0x55, 0x89, 0xe5, 0x8b, 0x45, 8,
+                            0x8b, 0x55, 12,       // stream and fmt
+                            0x85, 0xc0, 0x74, 10, // test eax,eax; jz fallback
+                            0x8d, 0x4d, 16,   0xe8, 16,   0,
+                            0,    0,    0xc9, 0xc3, // seq_vprintf
+                            0x8d, 0x45, 16,   0x50, 0x52, 0xe8,
+                            5,    0,    0,    0, // vprintk
+                            0x58, 0x5a, 0xc9, 0xc3, 0xc3, 0xc3},
+                           ".rodata", 8);
+  auto &Owner = I.Symbols.front();
+  Owner.Name = "SEQ_printf";
+  Owner.Origin = NameOrigin::Stated;
+  Owner.Size = 37;
+  I.addSymbol("seq_vprintf", Entry + 37, 1, true).Origin = NameOrigin::Stated;
+  I.addSymbol("vprintk", Entry + 38, 1, true).Origin = NameOrigin::Stated;
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    EXPECT_TRUE(F.NativeIntegerVaList) << C.str();
+    EXPECT_TRUE(F.IsVariadic);
+    ASSERT_EQ(F.Params.size(), 2u);
+    EXPECT_EQ(C.count("__builtin_va_start("), 2u);
+    EXPECT_EQ(C.count("__builtin_va_end("), 2u);
+    EXPECT_TRUE(C.contains("..."));
+    EXPECT_FALSE(C.contains("__builtin_trap"));
+  });
+}
+
 TEST(X86LinuxKernelSource, I386TraceVaListIsTheThirdRegisterNotVarargs) {
   // The format and list are forwarded in EDX and ECX even though the
   // caller only sets up EAX. The omitted body must not imply cdecl.

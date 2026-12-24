@@ -2462,6 +2462,14 @@ HighCWriter::renderAArch64ResultCall(const HighExpr &E) {
 }
 
 std::string HighCWriter::renderCallExpr(const HighExpr &E) {
+  if (E.IntrinsicId == Intrinsic::X86LinuxVaStart && E.Operands.empty()) {
+    if (Opts.TheArch != Arch::X86 || !CurrentFunc ||
+        !CurrentFunc->UsesNativeVariadicStack || VaStartLastNamed.empty())
+      throw std::invalid_argument("invalid private Linux va_list");
+    const auto Name = memoryTemporary("__builtin_va_list", "args");
+    return "(__builtin_va_start(" + Name + ", " + VaStartLastNamed +
+           "), (uintptr_t)&" + Name + ")";
+  }
   if (E.IntrinsicId == Intrinsic::X86LinuxVaStart ||
       E.IntrinsicId == Intrinsic::X86LinuxVaEnd) {
     if ((Opts.TheArch != Arch::X64 && Opts.TheArch != Arch::X86) ||

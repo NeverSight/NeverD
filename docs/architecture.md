@@ -20292,6 +20292,12 @@ On i386, `trace_seq_vprintf`, `seq_vprintf` and `seq_buf_vprintf` each take
 three fixed register arguments, including the list itself. Only the last
 helper returns an integer status. Do not use the stack convention of
 `trace_seq_printf` for these calls.
+When the format is the named parameter and ECX points just past the
+named stack words, use a private native list. Its address is the result
+of the zero-operand MedIR `X86LinuxVaStart`; load the list value for the
+consumer and end it after that call. A stack-passed `vprintk` fallback
+must prove its own slot and lifetime. Neither branch starts a list on
+an early return or borrows a guest spill slot for compiler storage.
 Do not infer a count from a runtime format load or discard the saved
 parser index stores.
 
