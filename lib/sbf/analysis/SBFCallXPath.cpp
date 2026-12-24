@@ -16,12 +16,72 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <map>
 #include <optional>
 
 namespace neverd::sbf {
 namespace {
+
+/// Equalities between unknown register values along this particular path.
+/// Each member carries the complete set, so overwriting the register that
+/// introduced a copy doesn't break equality between the surviving copies.
+class PathEqualities {
+  using Members = std::bitset<kRegisterCount>;
+  std::array<Members, kRegisterCount> Groups{};
+
+public:
+  void forget(unsigned Reg) {
+    if (Groups[Reg].none())
+      return;
+    for (auto &Group : Groups)
+      Group.reset(Reg);
+    Groups[Reg].reset();
+  }
+
+  void join(unsigned A, unsigned B) {
+    Members Group = Groups[A] | Groups[B];
+    Group.set(A).set(B);
+    for (unsigned R = 0; R < kRegisterCount; ++R)
+      if (Group[R])
+        Groups[R] = Group;
+  }
+
+  void bind(MachineState &State, unsigned Reg, RegisterValue Constant) {
+    Members Group = Groups[Reg];
+    Group.set(Reg);
+    for (unsigned R = 0; R < kRegisterCount; ++R)
+      if (Group[R]) {
+        State.Registers[R] = Constant;
+        Groups[R].reset();
+      }
+  }
+
+  std::optional<bool> reflexiveResult(const MedInstruction &I) const {
+    if (I.Semantics.Source != OperandSourceKind::SourceRegister ||
+        !Groups[I.Dst][I.Src])
+      return I.reflexiveComparisonResult();
+    // Use the same predicate rules as a self-comparison. JSET still
+    // depends on the bits of the shared value.
+    MedInstruction Same = I;
+    Same.Src = Same.Dst;
+    return Same.reflexiveComparisonResult();
+  }
+
+  void transfer(const MedInstruction &I, const MachineState &Before) {
+    if (!I.Semantics.WritesDestination)
+      return;
+    const bool Copy = I.Op == Operation::Mov &&
+                      I.Width == kDoubleWordBitWidth &&
+                      I.Semantics.Source == OperandSourceKind::SourceRegister;
+    if (Copy && I.Dst == I.Src)
+      return;
+    forget(I.Dst);
+    if (Copy && Before[I.Src].ValueKind == RegisterValue::Kind::Unknown)
+      join(I.Dst, I.Src);
+  }
+};
 
 /// Route frames a value may address under frame discipline: bit D is the
 /// frame of the route's D-th active guest call, the first listed slot's frame
@@ -227,6 +287,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
         "callback step must precede the final CALLX");
+  PathEqualities Equalities;
   std::optional<FrameDiscipline> Frames;
   if (AssumeFrameDiscipline) {
     // The premise is checked on traces of programs whose automatic frames
@@ -302,6 +363,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
     if (It->Op == Operation::Exit) {
       if (Callers.empty() || Callers.back().ReturnSlot != Next)
         return llvm::createStringError("unmatched return at slot %zu", Slot);
+      // Restored registers name caller values, not their callee copies.
+      Equalities = {};
       ForgetFrame();
       llvm::copy(Callers.back().Saved,
                  State.Registers.begin() + kFirstCalleeSavedRegister);
@@ -330,6 +393,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         if (It->Call != CallKind::Internal && It->Call != CallKind::Indirect &&
             It->Call != CallKind::Syscall)
           return llvm::createStringError("unresolved call at slot %zu", Slot);
+        for (unsigned R = 0; R < callClobberedRegisterCount(It->Call); ++R)
+          Equalities.forget(R);
         // The contract supplies a normal return. The shared transfer applies
         // the appropriate clobbers and retains only certified scratch facts.
         // Under frame discipline a passed-over guest keeps unexposed frames.
@@ -351,6 +416,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         if (Callers.size() + 1 >= Program.Config.MaxCallDepth)
           return llvm::createStringError(
               "route exceeds the VM call depth at slot %zu", Slot);
+        // A guest descent starts a separate set of path-local equalities.
+        Equalities = {};
         Caller &Frame = Callers.emplace_back();
         Frame.ReturnSlot = Fallthrough;
         std::copy(State.Registers.begin() + kFirstCalleeSavedRegister,
@@ -383,7 +450,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
               : RegisterValue{
                     RegisterValue::Kind::Constant,
                     normalizeImmediate(It->Immediate, It->Semantics.Immediate)};
-      if (auto Reflexive = It->reflexiveComparisonResult())
+      if (auto Reflexive = Equalities.reflexiveResult(*It))
         Allowed = *Reflexive ? It->BranchTarget == Next : Next == Fallthrough;
       else if (Left.ValueKind == RegisterValue::Kind::Constant &&
                Right.ValueKind == RegisterValue::Kind::Constant)
@@ -402,11 +469,15 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
              (It->Op == Operation::Ne && Next == Fallthrough))) {
           if (Left.ValueKind == RegisterValue::Kind::Unknown &&
               Right.ValueKind == RegisterValue::Kind::Constant)
-            State.Registers[It->Dst] = Right;
+            Equalities.bind(State, It->Dst, Right);
           else if (RegisterSource &&
                    Right.ValueKind == RegisterValue::Kind::Unknown &&
                    Left.ValueKind == RegisterValue::Kind::Constant)
-            State.Registers[It->Src] = Left;
+            Equalities.bind(State, It->Src, Left);
+          else if (RegisterSource &&
+                   Left.ValueKind == RegisterValue::Kind::Unknown &&
+                   Right.ValueKind == RegisterValue::Kind::Unknown)
+            Equalities.join(It->Dst, It->Src);
         }
       }
     }
@@ -421,6 +492,7 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         continue;
       }
     }
+    Equalities.transfer(*It, State);
     if (AcrossCalls)
       applyTransfer(*It, State, Program.ExecutableImage,
                     ScratchLoadPolicy::ProvenValues);
