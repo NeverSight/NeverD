@@ -658,7 +658,9 @@ public:
   std::optional<std::string> invertedRelationalTextImpl(const llvm::Value *V);
   uint16_t llvmAccessSize(const llvm::Type *Ty) const;
   void noteAllocaStore(const llvm::AllocaInst *Slot, const llvm::Value *Stored);
-  void discoverSyntheticFrame(llvm::Function &Fn);
+  void
+  discoverFrameAndCalls(llvm::Function &Fn,
+                        llvm::SmallVectorImpl<const llvm::CallBase *> &Calls);
   void collectTypedHomes(llvm::Function &Fn);
   /// The pointer type the callee's prototype gives argument \p Index of
   /// \p Call: its debug information or the MSVC callee table.
@@ -813,6 +815,9 @@ public:
   void collectArgumentDomains(llvm::ArrayRef<const llvm::CallBase *> Calls);
   c_detail::ArgumentFlow<llvm::Value> ArgumentFlow;
   TypeRef argumentEnum(const llvm::Value *V) const;
+  std::string testConstant(const llvm::Value *Value, uint64_t Bits);
+  std::string switchLabel(const llvm::SwitchInst &Switch,
+                          const llvm::ConstantInt *Value, bool Normalize);
   std::string argumentOperand(const llvm::Instruction &Owner,
                               const llvm::Value *V);
   /// A view of a single-consumer raw read. Does not retype the pointer or IR.

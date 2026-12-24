@@ -1509,7 +1509,10 @@ bool LLVMCWriter::isReservedFrameName(llvm::StringRef Name) const {
   return false;
 }
 
-void LLVMCWriter::discoverSyntheticFrame(llvm::Function &Fn) {
+void LLVMCWriter::discoverFrameAndCalls(
+    llvm::Function &Fn, llvm::SmallVectorImpl<const llvm::CallBase *> &Calls) {
+  const bool ProjectCalls =
+      Opts.Format == BinaryFormat::COFF && !Opts.PreserveLLVMFunctionTypes;
   SyntheticFrame = nullptr;
   FrameBaseOffset = 0;
   const llvm::AllocaInst *Named = nullptr;
@@ -1518,8 +1521,13 @@ void LLVMCWriter::discoverSyntheticFrame(llvm::Function &Fn) {
   for (auto &BB : Fn) {
     for (auto &Inst : BB) {
       const auto *AI = llvm::dyn_cast<llvm::AllocaInst>(&Inst);
-      if (!AI)
+      if (!AI) {
+        if (ProjectCalls)
+          if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst);
+              Call && !Call->isInlineAsm() && !Call->arg_empty())
+            Calls.push_back(Call);
         continue;
+      }
       const auto *Arr = llvm::dyn_cast<llvm::ArrayType>(AI->getAllocatedType());
       if (!Arr || !Arr->getElementType()->isIntegerTy(8))
         continue;
@@ -3349,8 +3357,9 @@ LLVMCWriter::invertedRelationalTextImpl(const llvm::Value *V) {
       else if (LC && LC->isZero())
         Inner = RHS;
       if (Inner && (Ne || Eq)) {
-        if (integerComparisonNeedsNormalization(Inner->getType()) &&
-            !isNormalizedBoolean(Inner))
+        if ((!ArgumentFlow.empty() && !testConstant(Inner, 0).empty()) ||
+            (integerComparisonNeedsNormalization(Inner->getType()) &&
+             !isNormalizedBoolean(Inner)))
           return icmpInlineText(*ICmp, /*Invert=*/true);
         const llvm::Value *Shown = peelIntegerView(Inner);
         if (!Shown)
@@ -3484,8 +3493,9 @@ std::string LLVMCWriter::condStrImpl(const llvm::Value *V) {
       else if (LC && LC->isZero())
         Inner = RHS;
       if (Inner && (Ne || Eq)) {
-        if (integerComparisonNeedsNormalization(Inner->getType()) &&
-            !isNormalizedBoolean(Inner))
+        if ((!ArgumentFlow.empty() && !testConstant(Inner, 0).empty()) ||
+            (integerComparisonNeedsNormalization(Inner->getType()) &&
+             !isNormalizedBoolean(Inner)))
           return icmpInlineText(*ICmp);
         const llvm::Value *Shown = peelIntegerView(Inner);
         if (!Shown)
@@ -4716,10 +4726,18 @@ std::string LLVMCWriter::icmpInlineText(const llvm::ICmpInst &CI, bool Invert) {
     if (auto Text = scalarExpressionText(&CI, /*ForceExpression=*/true, Invert))
       return peelOperandWrap(*Text);
   const auto Predicate = Invert ? CI.getInversePredicate() : CI.getPredicate();
-  std::string LHS =
-      peelOperandWrap(comparedOperandText(CI.getOperand(0), CI.getOperand(1)));
-  std::string RHS =
-      peelOperandWrap(comparedOperandText(CI.getOperand(1), CI.getOperand(0)));
+  const auto Operand = [&](unsigned I) {
+    const auto *V = CI.getOperand(I);
+    const auto *Other = CI.getOperand(1 - I);
+    if (CI.isEquality() && !ArgumentFlow.empty())
+      if (const auto *C = llvm::dyn_cast<llvm::ConstantInt>(V);
+          C && C->getBitWidth() <= 64)
+        if (auto Text = testConstant(Other, C->getZExtValue()); !Text.empty())
+          return Text; // Keep grouping around a combination of flags.
+    return peelOperandWrap(comparedOperandText(V, Other));
+  };
+  std::string LHS = Operand(0);
+  std::string RHS = Operand(1);
   // Equality has higher precedence than bitwise operators in C.  Retain the
   // grouping of an inlined status-word bit test such as `(sw & C2) != 0`.
   auto GroupBitwise = [](const llvm::Value *V, std::string &Text) {

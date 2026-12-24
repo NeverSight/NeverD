@@ -937,6 +937,204 @@ static void checkArgumentFlow(
 }
 } // namespace
 
+namespace {
+HighStmt flowIf(ExprPtr Condition) {
+  HighStmt Hit;
+  Hit.Kind = StmtKind::Call;
+  Hit.CallExpr = HighExpr::makeCall("hit", 0x4000, {});
+  HighStmt S;
+  S.Kind = StmtKind::IfElse;
+  S.Cond = Condition;
+  S.Body = {Hit};
+  return S;
+}
+} // namespace
+
+TEST(CSourcePresentation, WindowsChoiceTestsAndSwitchFollowTheLocal) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(4, false)}};
+  const auto Zero = HighExpr::makeConst(0, 4);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr =
+      HighExpr::makeCall("ExAllocatePoolWithTag", 0x3000,
+                         {flowWord(2, 4), HighExpr::makeConst(64, 8), Zero});
+  HighStmt Switch;
+  Switch.Kind = StmtKind::Switch;
+  // The jump table can read a saved register through a same-width view.
+  Switch.SwitchExpr = HighExpr::makeBinop(NdOp::SUBBYTES, flowWord(3, 4), Zero);
+  Switch.Cases = {{0, {}, true}, {512, {Call}}, {12345, {}}};
+  F.Body = {
+      flowAssign(flowWord(2, 4), flowWord(0, 4, true)),
+      flowAssign(flowWord(3, 4), flowWord(2, 4)),
+      flowIf(HighExpr::makeBinop(NdOp::INT_LESS, HighExpr::makeConst(12345, 4),
+                                 Switch.SwitchExpr)),
+      flowIf(HighExpr::makeBinop(NdOp::INT_EQUAL, flowWord(2, 4), Zero)),
+      Call,
+      flowIf(HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Zero, flowWord(2, 4))),
+      Switch};
+  checkArgumentFlow(F, R"(
+      declare void @ExAllocatePoolWithTag(i32, i64, i32)
+      declare void @hit()
+      define void @render(i32 %arg0) {
+        %slot = alloca i32
+        store i32 %arg0, ptr %slot
+        %first = load i32, ptr %slot
+        %eq = icmp eq i32 %first, 0
+        br i1 %eq, label %a, label %b
+      a:
+        call void @hit()
+        br label %b
+      b:
+        %v = load i32, ptr %slot
+        call void @ExAllocatePoolWithTag(i32 %v, i64 64, i32 0)
+        %ne = icmp ne i32 0, %v
+        br i1 %ne, label %c, label %d
+      c:
+        call void @hit()
+        br label %d
+      d:
+        %selector = load i32, ptr %slot
+        switch i32 %selector, label %end [ i32 0, label %more
+            i32 512, label %more i32 12345, label %unknown ]
+      unknown:
+        call void @hit()
+        br label %end
+      more:
+        call void @ExAllocatePoolWithTag(i32 %v, i64 64, i32 0)
+        br label %end
+      end:
+        ret void
+      })",
+                    [](llvm::StringRef Source, llvm::StringRef Body) {
+                      EXPECT_TRUE(Body.contains("== NonPagedPool"));
+                      EXPECT_TRUE(Body.contains("NonPagedPool !=") ||
+                                  Body.contains("!= NonPagedPool"));
+                      EXPECT_TRUE(Body.contains("case NonPagedPool:"));
+                      EXPECT_TRUE(Body.contains("case NonPagedPoolNx:"));
+                      EXPECT_EQ(Body.count("case "), 3u);
+                      EXPECT_EQ(Source.count("#define NonPagedPool "), 1u);
+                      EXPECT_EQ(Source.count("pop_macro(\"NonPagedPool\")"),
+                                1u);
+                    });
+}
+
+TEST(CSourcePresentation, WindowsFlagTestsAreUsesNotNewEvidence) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(8, false)},
+              {"arg1", NdType::makeInt(8, false)}};
+  auto Flags = [] { return flowWord(0, 8, true); };
+  const auto Bit = HighExpr::makeConst(64, 8);
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr = HighExpr::makeCall("ExAllocatePool2", 0x3000,
+                                     {Flags(), Bit, HighExpr::makeConst(0, 8)});
+  auto Mask = HighExpr::makeBinop(NdOp::INT_AND, Flags(), Bit);
+  auto Other = HighExpr::makeBinop(NdOp::INT_AND, flowWord(1, 8, true), Bit);
+  HighStmt Switch;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = Flags();
+  Switch.Cases = {{64, {Call}}, {0x100000000ULL, {}}};
+  F.Body = {flowIf(Mask), Call,
+            flowIf(HighExpr::makeBinop(NdOp::INT_EQUAL, Flags(),
+                                       HighExpr::makeConst(66, 8))),
+            flowIf(Other), Switch};
+  checkArgumentFlow(
+      F, R"(
+      declare void @ExAllocatePool2(i64, i64, i64)
+      declare void @hit()
+      define void @render(i64 %arg0, i64 %arg1) {
+        %m = and i64 %arg0, 64
+        %set = icmp ne i64 %m, 0
+        br i1 %set, label %a, label %b
+      a:
+        call void @hit()
+        br label %b
+      b:
+        call void @ExAllocatePool2(i64 %arg0, i64 64, i64 0)
+        %combo = icmp eq i64 %arg0, 66
+        br i1 %combo, label %c, label %d
+      c:
+        call void @hit()
+        br label %d
+      d:
+        %other = and i64 %arg1, 64
+        %plain = icmp ne i64 %other, 0
+        br i1 %plain, label %e, label %f
+      e:
+        call void @hit()
+        br label %f
+      f:
+        switch i64 %arg0, label %end [ i64 64, label %more
+            i64 4294967296, label %special ]
+      special:
+        call void @hit()
+        br label %end
+      more:
+        call void @ExAllocatePool2(i64 %arg0, i64 64, i64 0)
+        br label %end
+      end:
+        ret void
+      })",
+      [](llvm::StringRef Source, llvm::StringRef Body) {
+        EXPECT_EQ(Body.count("& POOL_FLAG_NON_PAGED"), 1u);
+        EXPECT_TRUE(
+            Body.contains("= (POOL_FLAG_NON_PAGED | POOL_FLAG_UNINITIALIZED)"));
+        EXPECT_TRUE(Body.contains("case POOL_FLAG_NON_PAGED:"));
+        EXPECT_TRUE(Body.contains("case POOL_FLAG_SPECIAL_POOL:"));
+        EXPECT_FALSE(Body.contains(", POOL_FLAG_NON_PAGED,"));
+        EXPECT_EQ(Source.count("#define POOL_FLAG_NON_PAGED "), 1u);
+      });
+}
+
+TEST(CSourcePresentation, WindowsMaskTestKeepsTheLowByteAndRejectsAConflict) {
+  HighFunc F;
+  F.Params = {{"arg0", NdType::makeInt(8, false)}};
+  HighStmt Call;
+  Call.Kind = StmtKind::Call;
+  Call.CallExpr =
+      HighExpr::makeCall("ExAllocatePool2", 0x3000,
+                         {flowWord(0, 8, true), HighExpr::makeConst(64, 8),
+                          HighExpr::makeConst(0, 8)});
+  auto Byte = HighExpr::makeBinop(NdOp::SUBBYTES, flowWord(0, 8, true),
+                                  HighExpr::makeConst(0, 4));
+  Byte->Type = NdType::makeInt(1, false);
+  auto Mask =
+      HighExpr::makeBinop(NdOp::INT_AND, Byte, HighExpr::makeConst(64, 1));
+  for (bool Conflict : {false, true}) {
+    F.Body = {Call, flowIf(HighExpr::makeBinop(NdOp::INT_NOTEQUAL, Mask,
+                                               HighExpr::makeConst(0, 1)))};
+    std::string IR = R"(
+      declare void @ExAllocatePool2(i64, i64, i64)
+      declare void @untyped(i64)
+      declare void @hit()
+      define void @render(i64 %arg0) {
+        call void @ExAllocatePool2(i64 %arg0, i64 64, i64 0)
+        %byte = trunc i64 %arg0 to i8
+        %m = and i8 %byte, 64
+        %set = icmp ne i8 %m, 0
+        br i1 %set, label %a, label %b
+      a:
+        call void @hit()
+        br label %b
+      b:
+    )";
+    if (Conflict) {
+      HighStmt Raw;
+      Raw.Kind = StmtKind::Call;
+      Raw.CallExpr =
+          HighExpr::makeCall("untyped", 0x5000, {flowWord(0, 8, true)});
+      F.Body.push_back(Raw);
+      IR += "call void @untyped(i64 %arg0)\n";
+    }
+    IR += "ret void\n}";
+    checkArgumentFlow(F, IR, [&](llvm::StringRef Source, llvm::StringRef Body) {
+      EXPECT_EQ(Body.contains("& POOL_FLAG_NON_PAGED"), !Conflict);
+      EXPECT_EQ(Source.contains("#define POOL_FLAG_NON_PAGED "), !Conflict);
+    });
+  }
+}
+
 TEST(CSourcePresentation, WindowsFlagsFlowThroughCopiesAndMaskUpdates) {
   HighFunc F;
   F.Params = {{"arg0", NdType::makeInt(8, false)}};
@@ -1045,10 +1243,15 @@ TEST(CSourcePresentation, WindowsDeclaredEnumReachesJoinedLocals) {
   HighStmt Call;
   Call.Kind = StmtKind::Call;
   Call.CallExpr = HighExpr::makeCall("setMode", 0x3000, {flowWord(2, 4)});
-  F.Body = {Guard, flowAssign(flowWord(2, 4), flowWord(1, 4)), Call};
+  HighStmt Switch;
+  Switch.Kind = StmtKind::Switch;
+  Switch.SwitchExpr = flowWord(2, 4);
+  Switch.Cases = {{0, {Call}}, {1, {}}};
+  F.Body = {Guard, flowAssign(flowWord(2, 4), flowWord(1, 4)), Call, Switch};
   checkArgumentFlow(
       F, R"(
       declare void @setMode(i32)
+      declare void @hit()
       define void @render(i32 %arg0) {
         %slot = alloca i32
         %cond = icmp ne i32 %arg0, 0
@@ -1056,11 +1259,21 @@ TEST(CSourcePresentation, WindowsDeclaredEnumReachesJoinedLocals) {
         store i32 %choice, ptr %slot
         %v2 = load i32, ptr %slot
         call void @setMode(i32 %v2)
+        switch i32 %v2, label %done [ i32 0, label %again i32 1, label %other ]
+      other:
+        call void @hit()
+        br label %done
+      again:
+        call void @setMode(i32 %v2)
+        br label %done
+      done:
         ret void
       })",
       [](llvm::StringRef Source, llvm::StringRef Body) {
         EXPECT_TRUE(Body.contains("DefaultMode") && Body.contains("FirstMode"));
         EXPECT_FALSE(Body.contains("OtherSpelling"));
+        EXPECT_TRUE(Body.contains("case DefaultMode:"));
+        EXPECT_TRUE(Body.contains("case FirstMode:"));
         EXPECT_FALSE(Source.contains("#define DefaultMode "));
         EXPECT_TRUE(Body.contains("Mode t1;") ||
                     Body.contains("? DefaultMode : FirstMode"));
@@ -1134,19 +1347,33 @@ TEST(CSourcePresentation, WindowsPoolModifiersDoNotInventAZeroBase) {
   Call.CallExpr = HighExpr::makeCall(
       "ExAllocatePoolWithTag", 0x3000,
       {Arg, HighExpr::makeConst(0x100, 8), HighExpr::makeConst(0x206b6444, 8)});
-  F.Body = {flowAssign(flowWord(2, 4), Modified), Call};
+  auto Probe = HighExpr::makeBinop(NdOp::INT_AND, flowWord(2, 4),
+                                   HighExpr::makeConst(16, 4));
+  F.Body = {flowAssign(flowWord(2, 4), Modified), Call,
+            flowIf(HighExpr::makeBinop(NdOp::INT_EQUAL, Probe,
+                                       HighExpr::makeConst(0, 4)))};
   checkArgumentFlow(F, R"(
       declare void @ExAllocatePoolWithTag(i64, i64, i64)
+      declare void @hit()
       define void @render(i32 %arg0) {
         %flags = or i32 %arg0, 256
         %ext = zext i32 %flags to i64
         call void @ExAllocatePoolWithTag(i64 %ext, i64 256, i64 543908932)
+        %probe = and i32 %flags, 16
+        %absent = icmp eq i32 %probe, 0
+        br i1 %absent, label %a, label %done
+      a:
+        call void @hit()
+        br label %done
+      done:
         ret void
       })",
                     [](llvm::StringRef Source, llvm::StringRef Body) {
                       EXPECT_TRUE(Body.contains("| POOL_COLD_ALLOCATION"));
                       EXPECT_FALSE(Source.contains("NonPagedPool"));
                       EXPECT_EQ(Body.count("POOL_COLD_ALLOCATION"), 1u);
+                      EXPECT_TRUE(
+                          Body.contains("& POOL_RAISE_IF_ALLOCATION_FAILURE"));
                       EXPECT_TRUE(Body.contains("' kdD'"));
                     });
 }

@@ -3624,16 +3624,31 @@ bool argumentBitOperation(const HighExpr &E) {
           E.Op == NdOp::INT_XOR);
 }
 
-bool argumentView(const HighExpr &E) {
-  if (E.Operands.size() != 1 || !E.Operands[0] || !E.Type ||
+enum class ArgumentView { None, Full, Low };
+
+ArgumentView argumentView(const HighExpr &E) {
+  if (E.Operands.empty() || !E.Operands[0] || !E.Type ||
       E.Type->Kind != NdTypeKind::Int || !E.Operands[0]->Type ||
       E.Operands[0]->Type->Kind != NdTypeKind::Int)
-    return false;
+    return ArgumentView::None;
   const auto From = E.Operands[0]->Type->Size;
-  return ((E.Kind == ExprKind::Cast || E.Kind == ExprKind::BitCast) &&
-          From == E.Type->Size) ||
-         (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::INT_ZEXT && From == 4 &&
-          E.Type->Size == 8);
+  const auto To = E.Type->Size;
+  if (E.Operands.size() == 1) {
+    if ((E.Kind == ExprKind::BitCast && From == To) ||
+        (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::INT_ZEXT && From == 4 &&
+         To == 8))
+      return ArgumentView::Full;
+    if (E.Kind != ExprKind::Cast)
+      return ArgumentView::None;
+  } else if (E.Kind != ExprKind::BinOp || E.Op != NdOp::SUBBYTES ||
+             E.Operands.size() != 2 || !E.Operands[1] ||
+             E.Operands[1]->Kind != ExprKind::Const ||
+             E.Operands[1]->ConstVal) {
+    return ArgumentView::None;
+  }
+  return From == To  ? ArgumentView::Full
+         : From > To ? ArgumentView::Low
+                     : ArgumentView::None;
 }
 } // namespace
 
@@ -3659,6 +3674,13 @@ std::string HighCWriter::argumentOperand(const HighExpr &Owner,
   return floatOperandStr(Value, Precedence);
 }
 
+const std::string *HighCWriter::comparisonConstant(const HighExpr &E) const {
+  if (ComparisonTexts.empty())
+    return nullptr;
+  auto It = ComparisonTexts.find({E.Operands[0].get(), E.Operands[1].get()});
+  return It == ComparisonTexts.end() ? nullptr : &It->second;
+}
+
 void HighCWriter::collectArgumentDomains(const HighFunc &Func,
                                          llvm::ArrayRef<const HighExpr *> Calls,
                                          const HighExprSet &Expressions) {
@@ -3666,18 +3688,24 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
   if (WindowsArgumentDomains.empty() && !Dbg)
     return;
   // Each use has its own role, even when two arguments share an expression.
-  std::vector<std::pair<const HighExpr *, ArgumentDomain>> Uses;
+  llvm::SmallVector<std::pair<const HighExpr *, ArgumentDomain>, 8> Uses;
   bool HasDomain = false;
   for (const HighExpr *Call : Calls) {
-    const auto Limit = debugCallArgLimit(*Call);
+    std::optional<size_t> Limit;
     for (unsigned I = 0; I < Call->Operands.size(); ++I) {
       const auto *Arg = Call->Operands[I].get();
       if (!Arg || Arg->Kind == ExprKind::Const)
         continue;
       auto Domain = WindowsArgumentDomains.lookup({Call, I});
-      if (!Domain && I < Limit && Dbg && !Call->SourceCalleeType)
-        Domain = ArgumentDomain::parameter(c_detail::WindowsArgument::Raw,
-                                           enumTypeForCallArg(*Call, I));
+      if (!Domain && Dbg && !Call->SourceCalleeType) {
+        if (auto Type = enumTypeForCallArg(*Call, I)) {
+          if (!Limit)
+            Limit = debugCallArgLimit(*Call);
+          if (I < *Limit)
+            Domain =
+                ArgumentDomain::parameter(c_detail::WindowsArgument::Raw, Type);
+        }
+      }
       Uses.emplace_back(Arg, Domain);
       HasDomain |= bool(Domain);
     }
@@ -3687,17 +3715,32 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
 
   // Different reads (including both arms of a join) can name one C local.
   // Key its constraints by the first destination, not by a literal node.
-  std::map<std::string, std::vector<const HighStmt *>> Definitions;
+  struct Definition {
+    const HighExpr *Key = nullptr;
+    llvm::SmallVector<const HighStmt *, 2> Writes;
+  };
+  std::map<std::string, Definition> Definitions;
+  llvm::SmallVector<const HighStmt *, 4> Switches;
+  llvm::SmallVector<const HighExpr *, 8> Tests, Bits;
   walkStmts(Func.Body, [&](const HighStmt &S) {
     if (S.Kind == StmtKind::Assign && S.Dst && S.Val &&
-        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
-      Definitions[varName(S.Dst->Var)].push_back(&S);
-    else if (!stmtSuppressedAsDead(S) &&
-             !(S.Kind == StmtKind::Store && stmtHiddenFromC(S)))
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi)) {
+      auto &Def = Definitions[varName(S.Dst->Var)];
+      if (!Def.Key)
+        Def.Key = S.Dst.get();
+      Def.Writes.push_back(&S);
+    } else if (!stmtSuppressedAsDead(S) &&
+               !(S.Kind == StmtKind::Store && stmtHiddenFromC(S))) {
       forEachRhsExpr(S, [&](const ExprPtr &E) {
-        if (E->Kind != ExprKind::Call)
+        if (S.Kind == StmtKind::Switch && S.SwitchExpr == E)
+          Switches.push_back(&S);
+        else if (S.Cond == E && E->Kind == ExprKind::BinOp &&
+                 E->Op == NdOp::INT_AND)
+          Tests.push_back(E.get());
+        else if (E->Kind != ExprKind::Call)
           Uses.emplace_back(E.get(), ArgumentDomain{});
       });
+    }
   });
   c_detail::ArgumentFlow<HighExpr> Flow;
   const auto Require = [&](const HighExpr *E, ArgumentDomain Domain) {
@@ -3708,19 +3751,29 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
       Domain = {};
     if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
       const std::string Name = varName(E->Var);
-      const auto It = Definitions.find(Name);
-      if (It == Definitions.end())
-        return;
-      if (isReservedParamDisplayName(Name) || AddressTakenNames.count(Name) ||
-          statedVariableTypeNamed(Name) || !E->Type ||
-          E->Var.Size != E->Type->Size)
+      auto It = Definitions.find(Name);
+      // An input has a stable identity but no assignment to retype.
+      if (It == Definitions.end()) {
+        if (E->Var.Kind != MedVar::Param)
+          return;
+        It = Definitions.try_emplace(Name).first;
+        It->second.Key = E;
+      }
+      if ((!It->second.Writes.empty() && isReservedParamDisplayName(Name)) ||
+          AddressTakenNames.count(Name) || statedVariableTypeNamed(Name) ||
+          !E->Type || E->Var.Size != E->Type->Size ||
+          E->Var.Size != It->second.Key->Var.Size)
         Domain = {};
-      E = It->second.front()->Dst.get();
+      E = It->second.Key;
     } else if (argumentBitOperation(*E)) {
       if (!Domain.isMask())
         Domain = {};
-    } else if (!argumentView(*E)) {
-      return;
+    } else {
+      const auto View = argumentView(*E);
+      if (View == ArgumentView::None)
+        return;
+      if (View == ArgumentView::Low)
+        Domain = {}; // Truncation is not a copy, even for a mask.
     }
     Flow.require(E, Domain);
   };
@@ -3728,14 +3781,34 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
     Require(E, Domain);
   // Arithmetic, addresses and other untyped consumers do not supply
   // evidence for a domain and veto naming a shared producer.
-  for (const auto *E : Expressions)
-    if (E->Kind != ExprKind::Call && !argumentView(*E) &&
-        !argumentBitOperation(*E))
+  for (const auto *E : Expressions) {
+    if (E->Operands.empty() || E->Kind == ExprKind::Call)
+      continue;
+    if (argumentBitOperation(*E)) {
+      Bits.push_back(E);
+      continue;
+    }
+    if (E->Kind == ExprKind::BinOp && E->Operands.size() == 2 &&
+        E->Operands[0] && E->Operands[1] &&
+        (scalarArgumentLiteral(*E->Operands[0]) ||
+         scalarArgumentLiteral(*E->Operands[1]))) {
+      if (E->Op == NdOp::INT_EQUAL || E->Op == NdOp::INT_NOTEQUAL) {
+        Tests.push_back(E);
+        continue;
+      }
+      // A jump-table range check observes the selector. Its bound is
+      // an integer limit, not necessarily one of the alternatives.
+      if (E->Op == NdOp::INT_LESS || E->Op == NdOp::INT_LESSEQUAL ||
+          E->Op == NdOp::INT_SLESS || E->Op == NdOp::INT_SLESSEQUAL)
+        continue;
+    }
+    if (argumentView(*E) == ArgumentView::None)
       for (const auto &Operand : E->Operands)
         Require(Operand.get(), {});
+  }
   Flow.propagate([&](const HighExpr *E, ArgumentDomain Domain) {
     if (E->Kind == ExprKind::Var || E->Kind == ExprKind::Phi) {
-      const auto &Defs = Definitions.at(varName(E->Var));
+      const auto &Defs = Definitions.at(varName(E->Var)).Writes;
       for (const auto *S : Defs) {
         if (!S->Dst->Type || !S->Val->Type ||
             S->Dst->Type->Kind != NdTypeKind::Int ||
@@ -3757,8 +3830,8 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
   const auto Plan = [&](const HighExpr *Owner, const HighExpr *Value,
                         ArgumentDomain Domain, ConstantUse Use) {
     const auto *Literal = Value;
-    for (unsigned Depth = 0;
-         Depth < limits::kMaxIntegerViewUnwrapDepth && argumentView(*Literal);
+    for (unsigned Depth = 0; Depth < limits::kMaxIntegerViewUnwrapDepth &&
+                             argumentView(*Literal) == ArgumentView::Full;
          ++Depth)
       Literal = Literal->Operands[0].get();
     if (!scalarArgumentLiteral(*Literal))
@@ -3769,8 +3842,10 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
       LocalArgumentTexts.try_emplace(std::make_pair(Owner, Value),
                                      std::move(Text));
   };
-  for (const auto &[Name, Defs] : Definitions) {
-    const HighExpr *Dest = Defs.front()->Dst.get();
+  for (const auto &[Name, Def] : Definitions) {
+    if (Def.Writes.empty())
+      continue;
+    const HighExpr *Dest = Def.Key;
     auto Domain = Flow.lookup(Dest);
     if (!Domain)
       continue;
@@ -3780,18 +3855,105 @@ void HighCWriter::collectArgumentDomains(const HighFunc &Func,
         Domain.Role != c_detail::WindowsArgument::QuotaPool)
       View = NdType::makeInt(Domain.width(), false);
     ArgumentLocals.emplace(Name, ArgumentLocal{View, Dest});
-    for (const auto *S : Defs)
+    for (const auto *S : Def.Writes)
       Plan(Dest, S->Val.get(), Domain, ConstantUse::Assignment);
   }
-  for (const auto *E : Expressions) {
-    if (!argumentBitOperation(*E))
-      continue;
+  for (const auto *E : Bits) {
     if (auto Domain = Flow.lookup(E))
       for (const auto &Operand : E->Operands)
         if (Operand && Operand->Type && Operand->Type->Size == E->Type->Size)
           Plan(E, Operand.get(), Domain,
                E->Op == NdOp::INT_AND ? ConstantUse::AndOperand
                                       : ConstantUse::BitOperand);
+  }
+
+  // These are observations, never seeds. Resolve them only after every
+  // incompatible call or ordinary integer use has had a chance to veto.
+  const auto DomainOf = [&](const HighExpr *E) -> ArgumentDomain {
+    for (unsigned Depth = 0; Depth < limits::kMaxIntegerViewUnwrapDepth &&
+                             argumentView(*E) == ArgumentView::Full;
+         ++Depth)
+      E = E->Operands[0].get();
+    // A selector may have been saved before the original was passed.
+    // Follow only plain, single-definition copies. A conflict is final.
+    for (unsigned Depth = 0; Depth < limits::kMaxCopyForwardAliasDepth;
+         ++Depth) {
+      if (E->Kind != ExprKind::Var && E->Kind != ExprKind::Phi)
+        return Flow.lookup(E);
+      const auto It = Definitions.find(varName(E->Var));
+      if (It == Definitions.end() || !E->Type ||
+          E->Type->Kind != NdTypeKind::Int ||
+          E->Type->Size != It->second.Key->Var.Size)
+        return {};
+      const auto &Def = It->second;
+      if (Flow.constrained(Def.Key))
+        return Flow.lookup(Def.Key);
+      if (Def.Writes.size() != 1 || AddressTakenNames.count(It->first) ||
+          statedVariableTypeNamed(It->first) ||
+          isReservedParamDisplayName(It->first))
+        return {};
+      const auto *Source = Def.Writes.front()->Val.get();
+      if (!Source->Type || Source->Type->Size != E->Type->Size)
+        return {};
+      E = Source;
+    }
+    return {};
+  };
+  const auto TestDomain = [&](const HighExpr *E) -> ArgumentDomain {
+    if (E->Kind != ExprKind::BinOp || E->Op != NdOp::INT_AND)
+      return DomainOf(E);
+    if (E->Operands.size() != 2 || !E->Operands[0] || !E->Operands[1] ||
+        !E->Type)
+      return {};
+    const unsigned I = scalarArgumentLiteral(*E->Operands[0]) ? 0 : 1;
+    const auto *Mask = E->Operands[I].get();
+    const auto *Value = E->Operands[1 - I].get();
+    if (!scalarArgumentLiteral(*Mask) || !Value->Type ||
+        Mask->Type->Size != E->Type->Size || Value->Type->Size != E->Type->Size)
+      return {};
+    // A low-byte TEST reads the same flag bits, not a narrower enum.
+    // Keep the cast and never complement the mask at a different width.
+    const bool Low = argumentView(*Value) == ArgumentView::Low;
+    auto Domain = DomainOf(Low ? Value->Operands[0].get() : Value);
+    if (!Domain.isMask())
+      return {};
+    Plan(E, Mask, Domain, Low ? ConstantUse::LowMask : ConstantUse::AndOperand);
+    return Domain;
+  };
+  const auto TestText = [&](const HighExpr &Value, ArgumentDomain Domain,
+                            uint64_t Bits) {
+    const bool Masked =
+        Value.Kind == ExprKind::BinOp && Value.Op == NdOp::INT_AND;
+    return LocalConstants.constant(Domain, Bits, Value.Type->Size,
+                                   Masked ? ConstantUse::BitOperand
+                                          : ConstantUse::Test);
+  };
+  for (const auto *E : Tests) {
+    if (E->Op == NdOp::INT_AND) {
+      TestDomain(E);
+      continue;
+    }
+    const unsigned I = scalarArgumentLiteral(*E->Operands[0]) ? 0 : 1;
+    const auto &Literal = *E->Operands[I];
+    const auto &Value = *E->Operands[1 - I];
+    if (!Value.Type || Value.Type->Size != Literal.Type->Size)
+      continue;
+    if (auto Domain = TestDomain(&Value)) {
+      auto Text = TestText(Value, Domain, Literal.ConstVal);
+      if (!Text.empty())
+        ComparisonTexts.try_emplace(
+            std::make_pair(E->Operands[0].get(), E->Operands[1].get()),
+            std::move(Text));
+    }
+  }
+  for (const auto *S : Switches) {
+    const auto &Value = *S->SwitchExpr;
+    if (auto Domain = TestDomain(&Value))
+      for (const auto &C : S->Cases) {
+        auto Text = TestText(Value, Domain, C.Value);
+        if (!Text.empty())
+          CaseTexts.try_emplace(&C, std::move(Text));
+      }
   }
 }
 
@@ -3809,16 +3971,16 @@ void HighCWriter::collectTypedPointerArgDests(const HighFunc &Func) {
     else if (S.Val && S.Val->Kind == ExprKind::Call)
       StatementCalls.insert(S.Val.get());
     forEachRhsExpr(S, [&](const ExprPtr &Root) {
-      std::vector<ExprPtr> Pending{Root};
+      llvm::SmallVector<const HighExpr *, 8> Pending{Root.get()};
       while (!Pending.empty()) {
         const auto E = Pending.back();
         Pending.pop_back();
-        if (!E || !Seen.insert(E.get()).second)
+        if (!E || !Seen.insert(E).second)
           continue;
         if (E->Kind == ExprKind::Call)
-          Calls.push_back(E.get());
+          Calls.push_back(E);
         E->forEachChildExpr(
-            [&](const ExprPtr &Child) { Pending.push_back(Child); });
+            [&](const ExprPtr &Child) { Pending.push_back(Child.get()); });
       }
     });
   });
@@ -7132,6 +7294,8 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
   FieldForwardTypes.clear();
   ArgumentLocals.clear();
   LocalArgumentTexts.clear();
+  ComparisonTexts.clear();
+  CaseTexts.clear();
   LocalConstants = {};
   PointerArgDestTypes.clear();
   PrintfLoads.clear();

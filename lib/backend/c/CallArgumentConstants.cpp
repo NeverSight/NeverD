@@ -232,10 +232,17 @@ std::string WindowsConstants::constant(ArgumentDomain Domain, uint64_t Bits,
   const auto Role = Domain.Role;
   const auto &Parameter = Domain.Enum;
   const unsigned Width = Domain.width();
+  const bool Low = Use == ConstantUse::LowMask;
   const bool Operand =
-      Use == ConstantUse::BitOperand || Use == ConstantUse::AndOperand;
-  if (!Domain || Bytes < Width || (Operand && !Domain.isMask()))
+      Use == ConstantUse::BitOperand || Use == ConstantUse::AndOperand || Low;
+  if (!Domain || (Operand && !Domain.isMask()))
     return {};
+  if (Low) {
+    if (!Bytes || Bytes >= 8 || Bits >> (Bytes * 8))
+      return {};
+  } else if (Bytes < Width) {
+    return {};
+  }
   if (Parameter && !Operand)
     if (auto Name = enumeratorName(*Parameter, Bits))
       return *Name;
@@ -298,7 +305,9 @@ std::string WindowsConstants::constant(ArgumentDomain Domain, uint64_t Bits,
   };
   std::string Text;
   const auto Append = [&](Symbol S) {
-    Definitions.try_emplace(S.Name, Literal(S.Value));
+    auto [It, Added] = Definitions.try_emplace(S.Name);
+    if (Added)
+      It->second = Literal(S.Value);
     if (!Text.empty())
       Text += " | ";
     Text += S.Name;
@@ -330,7 +339,8 @@ std::string WindowsConstants::constant(ArgumentDomain Domain, uint64_t Bits,
     }
   if (!Text.empty() && Bits)
     Text += " | " + Literal(Bits);
-  if (Operand && Text.find(" | ") != std::string::npos)
+  if ((Operand || Use == ConstantUse::Test) &&
+      Text.find(" | ") != std::string::npos)
     Text = "(" + Text + ")";
   return Inverted ? "~" + Text : Text;
 }

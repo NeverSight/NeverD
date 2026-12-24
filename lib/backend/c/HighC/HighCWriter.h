@@ -840,6 +840,11 @@ public:
   c_detail::WindowsConstants LocalConstants;
   llvm::DenseMap<std::pair<const HighExpr *, const HighExpr *>, std::string>
       LocalArgumentTexts;
+  // Inverting a condition copies the comparison, not its operands.
+  llvm::DenseMap<std::pair<const HighExpr *, const HighExpr *>, std::string>
+      ComparisonTexts;
+  llvm::DenseMap<const SwitchCase *, std::string> CaseTexts;
+  const std::string *comparisonConstant(const HighExpr &E) const;
   c_detail::WindowsPrintfCall printfArguments(const HighExpr &Call,
                                               llvm::StringRef Name,
                                               size_t Printed) const;

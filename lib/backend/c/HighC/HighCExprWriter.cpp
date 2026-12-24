@@ -11815,7 +11815,8 @@ std::string HighCWriter::condStrImpl(const HighExpr &E) {
     return Z && Z->Kind == ExprKind::Const && Z->ConstVal == 0;
   };
   if (Cur && Cur->Kind == ExprKind::BinOp && Cur->Operands.size() == 2 &&
-      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL) {
+      Cur->Operands[0] && Cur->Operands[1] && Cur->Op == NdOp::INT_NOTEQUAL &&
+      !comparisonConstant(*Cur)) {
     if (IsZeroLike(Cur->Operands[1]))
       return condStr(*Cur->Operands[0]);
     if (IsZeroLike(Cur->Operands[0]))
@@ -12067,7 +12068,7 @@ std::string HighCWriter::invertCondStrImpl(const HighExpr &E) {
       std::string R = invertCondStr(*Cur->Operands[1]);
       return joinLogicalConditions(std::move(L), std::move(R), BoolOr);
     }
-    if (Cur->Op == NdOp::INT_EQUAL) {
+    if (Cur->Op == NdOp::INT_EQUAL && !comparisonConstant(*Cur)) {
       const HighExpr *X = nullptr;
       if (IsZeroLike(Cur->Operands[1]) && Cur->Operands[0])
         X = Cur->Operands[0].get();

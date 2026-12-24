@@ -2031,6 +2031,14 @@ through bitwise operations. A clear mask uses `~` only if its width and
 every cleared bit agree. A modifier in an expression does not imply a
 zero-valued base choice.
 
+Equality against an integer literal, a mask test and a switch selector
+can read that same domain. They cannot establish it. For example,
+`v2 == NonPagedPool` retains the named zero, but `(flags & mask) == 0`
+tests for absent bits, not a pool choice. An AND test on a low-byte view
+can name only bits present in that byte. It keeps the original read width.
+Case labels use the selector's domain and fall back to the original number
+for unknown choices. Combined flags stay grouped under equality.
+
 The constraints belong to the producer and its uses, never to a shared
 literal. Incompatible uses withdraw a proposed name even through copies
 and loop joins. LLVM-C follows direct, nonescaping scalar homes, not
