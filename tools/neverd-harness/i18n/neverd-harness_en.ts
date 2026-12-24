@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Back to visited conversation</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Forward to visited conversation</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Search files or paste path:line:column</translation>
     </message>

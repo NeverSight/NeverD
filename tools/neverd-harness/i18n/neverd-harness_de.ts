@@ -2051,6 +2051,14 @@ Analyserevision %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Zurück zur vorherigen Unterhaltung im Verlauf</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Vorwärts zur nächsten Unterhaltung im Verlauf</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Datei suchen oder Pfad:Zeile:Spalte einfügen</translation>
     </message>

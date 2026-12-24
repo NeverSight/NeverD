@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>الرجوع إلى المحادثة السابقة في السجل</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>التقدّم إلى المحادثة التالية في السجل</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>ابحث عن ملف أو ألصق المسار:السطر:العمود</translation>
     </message>

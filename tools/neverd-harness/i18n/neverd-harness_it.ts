@@ -2051,6 +2051,14 @@ Revisione dell’analisi %3 · %4</translation>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Torna alla conversazione precedente nella cronologia</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Vai alla conversazione successiva nella cronologia</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Cerca file o incolla percorso:riga:colonna</translation>
     </message>

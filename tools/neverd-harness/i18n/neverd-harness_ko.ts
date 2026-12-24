@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>방문 기록에서 이전 대화로 이동</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>방문 기록에서 다음 대화로 이동</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>파일 검색 또는 경로:줄:열 붙여넣기</translation>
     </message>

@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>Назад к предыдущему диалогу в истории</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>Вперёд к следующему диалогу в истории</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>Поиск файлов или вставка пути в формате путь:строка:столбец</translation>
     </message>

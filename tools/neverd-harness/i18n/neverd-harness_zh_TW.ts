@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>退回上一個瀏覽過的對話</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>前往下一個瀏覽過的對話</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>搜尋檔案或貼上「路徑:行號:欄號」</translation>
     </message>

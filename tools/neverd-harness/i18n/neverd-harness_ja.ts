@@ -2051,6 +2051,14 @@ Analysis revision %3 · %4</source>
 <context>
     <name>Main</name>
     <message>
+        <source>Back to visited conversation</source>
+        <translation>履歴で前の会話に戻る</translation>
+    </message>
+    <message>
+        <source>Forward to visited conversation</source>
+        <translation>履歴で次の会話に進む</translation>
+    </message>
+    <message>
         <source>Search files or paste path:line:column</source>
         <translation>ファイルを検索、または パス:行:列 を貼り付け</translation>
     </message>
