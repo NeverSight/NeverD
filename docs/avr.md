@@ -105,8 +105,9 @@ two bytes each above the two or three bytes of the return address.
   returns its high pair alone. A 32-bit argument is two parameters.
 - A variadic function, which takes all its arguments on the stack, is read
   as one that takes the argument registers first: its C names the stack
-  arguments it reads but not its variadic ones, and a caller that leaves the
-  argument registers alone can seem to take them as parameters.
+  arguments it reads but not its variadic ones, each in its place past the
+  nine register pairs. A call passes for those pairs what the registers
+  hold there, or zero; the caller takes none of them as a parameter.
 - A data address reached through a pointer prints as the image address it
   is, `0x800000` past the pointer, and an I/O register by its image address.
 - The LLVM C route (`--llvm`) refuses a function that reaches memory through
