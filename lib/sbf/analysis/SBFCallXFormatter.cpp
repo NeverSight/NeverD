@@ -1069,7 +1069,7 @@ void Forward::capture(const Link &L) {
       return;
     size_t Count = 0;
     for (size_t C : G.callers(Entry)) {
-      if (++Count > kCallXQualificationPrefix || !G.charge())
+      if (++Count > kCallXQualificationCaptureCallers || !G.charge())
         break;
       Slots Next{C};
       llvm::append_range(Next, Setup);
@@ -1181,11 +1181,11 @@ void Forward::walk(const Link &L, State Initial) {
         if (auto Choice = decide(*I, S.M)) {
           const bool Taken = *Choice;
           if (Taken && *I->BranchTarget < S.PC) {
-            if (++S.Laps > kCallXQualificationPrefix)
+            if (++S.Laps > kCallXQualificationLoopLaps)
               break;
-            if (S.Laps == kCallXQualificationSliceCallers) {
+            if (S.Laps == kCallXQualificationEagerLaps) {
               S.PC = *I->BranchTarget;
-              if (Deferred.size() < kCallXQualificationSliceCallers)
+              if (Deferred.size() < kCallXQualificationDeferredLoops)
                 Deferred.push_back(std::move(S));
               break;
             }

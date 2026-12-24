@@ -100,6 +100,13 @@ SBF_ANALYSIS_LIMIT(CallXQualificationCone, kCallXReturnedWordVisitLimit)
 SBF_ANALYSIS_LIMIT(CallXQualificationSliceVisits, 131'072)
 SBF_ANALYSIS_LIMIT(CallXQualificationSliceDepth, 8)
 SBF_ANALYSIS_LIMIT(CallXQualificationSliceCallers, 16)
+// Formatter discovery defers long counted loops while short bindings
+// compete for the same visit budget. Neither loop scheduling nor the
+// number of candidate callers is a limit on a proved instruction prefix.
+SBF_ANALYSIS_LIMIT(CallXQualificationCaptureCallers, 128)
+SBF_ANALYSIS_LIMIT(CallXQualificationEagerLaps, 16)
+SBF_ANALYSIS_LIMIT(CallXQualificationDeferredLoops, 16)
+SBF_ANALYSIS_LIMIT(CallXQualificationLoopLaps, 128)
 // Search bounds affect discovery only. Each complete producer route is
 // checked separately; no interrupted walk can become a target or exclusion.
 // A producer plus its consumer can each span a full reverse cone.
