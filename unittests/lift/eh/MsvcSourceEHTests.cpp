@@ -13,6 +13,7 @@
 /// C++ runtime DLLs Windows and Wine export, and runs the programs under Wine.
 //===----------------------------------------------------------------------===//
 
+#include "WindowsSourceLane.h"
 #include "gtest/gtest.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -40,23 +41,7 @@
 
 namespace {
 
-/// A scratch directory removed with its files.
-struct Scratch {
-  llvm::SmallString<128> Path;
-  Scratch() {
-    if (llvm::sys::fs::createUniqueDirectory("neverd-msvc-source-eh", Path))
-      Path.clear();
-  }
-  ~Scratch() {
-    if (!Path.empty())
-      (void)llvm::sys::fs::remove_directories(Path);
-  }
-  std::string file(llvm::StringRef Name) const {
-    llvm::SmallString<128> File(Path);
-    llvm::sys::path::append(File, Name);
-    return File.str().str();
-  }
-};
+using namespace neverd::windows_source;
 
 /// Save this linked image and its linker PDB if this configuration fails.
 /// A GoogleTest case runs several configurations in the same scratch directory.
@@ -86,35 +71,6 @@ auto keepFailedOriginal(const Scratch &Dir, std::string Configuration) {
       });
 }
 
-bool writeFile(const std::string &Path, llvm::StringRef Text) {
-  std::error_code EC;
-  llvm::raw_fd_ostream OS(Path, EC);
-  if (EC)
-    return false;
-  OS << Text;
-  return true;
-}
-
-/// Runs \p Program with \p Args; its exit status, with what it printed in
-/// \p Output.
-int run(llvm::StringRef Program, const std::vector<std::string> &Args,
-        const Scratch &Dir, std::string &Output) {
-  const std::string Captured = Dir.file("output.txt");
-  (void)llvm::sys::fs::remove(Captured);
-  std::vector<llvm::StringRef> Argv{Program};
-  for (const std::string &Arg : Args)
-    Argv.push_back(Arg);
-  std::optional<llvm::StringRef> Redirects[] = {
-      std::nullopt, llvm::StringRef(Captured), llvm::StringRef(Captured)};
-  std::string Error;
-  const int Status = llvm::sys::ExecuteAndWait(Program, Argv, std::nullopt,
-                                               Redirects, 240, 0, &Error);
-  Output = Error;
-  if (auto Buffer = llvm::MemoryBuffer::getFile(Captured))
-    Output += (*Buffer)->getBuffer().str();
-  return Status;
-}
-
 /// \p Source without its comments: the exception flow must be code.
 std::string withoutComments(const std::string &Source) {
   return std::regex_replace(
@@ -122,50 +78,16 @@ std::string withoutComments(const std::string &Source) {
       std::regex(R"(//[^\n]*)"), "");
 }
 
-/// The tools the lane builds and runs with.
-struct Lane {
-  std::string Clang, Link, Env, Wine;
-};
-
-/// The lane's tools: clang, the lld-link beside it or on the path, and Wine.
-std::optional<Lane> findLane(std::string &Missing) {
-  Lane Tools;
-  Tools.Clang = NEVERD_TEST_CLANG;
-  if (Tools.Clang.empty() || !llvm::sys::fs::can_execute(Tools.Clang)) {
-    Missing = "no host clang";
-    return std::nullopt;
-  }
-  llvm::SmallString<256> Real;
-  if (llvm::sys::fs::real_path(Tools.Clang, Real))
-    Real = Tools.Clang;
-  const llvm::StringRef Beside = llvm::sys::path::parent_path(Real);
-  if (auto Link = llvm::sys::findProgramByName("lld-link", {Beside}))
-    Tools.Link = *Link;
-  else if (auto OnPath = llvm::sys::findProgramByName("lld-link"))
-    Tools.Link = *OnPath;
-  auto Env = llvm::sys::findProgramByName("env");
-  auto Wine = llvm::sys::findProgramByName("wine64");
-  if (!Wine)
-    Wine = llvm::sys::findProgramByName("wine");
-  if (Tools.Link.empty() || !Env || !Wine) {
-    Missing = Tools.Link.empty() ? "no lld-link" : !Wine ? "no Wine" : "no env";
-    return std::nullopt;
-  }
-  Tools.Env = *Env;
-  Tools.Wine = *Wine;
-  return Tools;
-}
-
 /// The routines the fixtures and the support library import, by the DLL
 /// Windows and Wine export them from.
-constexpr const char *Imports[][2] = {
-    {"crt.def", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nputs\nexit\nabort\n"
+constexpr ImportLibrary Imports[] = {
+    {"crt.lib", "LIBRARY msvcrt.dll\nEXPORTS\nprintf\nputs\nexit\nabort\n"
                 "malloc\nfree\nmemcpy\nmemset\nfflush\n"},
-    {"vcruntime.def", "LIBRARY vcruntime140.dll\nEXPORTS\n__CxxFrameHandler3\n"
+    {"vcruntime.lib", "LIBRARY vcruntime140.dll\nEXPORTS\n__CxxFrameHandler3\n"
                       "_CxxThrowException\n__processing_throw\n"
                       "__std_terminate\n__std_type_info_destroy_list\n"
                       "__C_specific_handler\n"},
-    {"msvcp.def",
+    {"msvcp.lib",
      "LIBRARY msvcp140.dll\nEXPORTS\n?uncaught_exceptions@std@@YAHXZ\n"},
 };
 
@@ -179,24 +101,6 @@ void operator delete(void *p) noexcept { free(p); }
 extern "C" const void *const neverd_type_info_vftable[2]
     __asm__("??_7type_info@@6B@") = {0, 0};
 )cpp";
-
-/// The C library headers translated C includes, declaring what it calls.
-constexpr const char *Headers[][2] = {
-    {"stdio.h", "int printf(const char *, ...);\nint puts(const char *);\n"},
-    {"stdlib.h", "void abort(void);\nvoid exit(int);\n"
-                 "void *malloc(unsigned long long);\nvoid free(void *);\n"},
-    {"string.h", "void *memcpy(void *, const void *, unsigned long long);\n"
-                 "void *memset(void *, int, unsigned long long);\n"},
-    // What clang's mm_malloc.h, which its x86 intrinsic headers include,
-    // calls on Windows.
-    {"malloc.h",
-     "void *_aligned_malloc(unsigned long long, unsigned long long);\n"
-     "void _aligned_free(void *);\n"},
-    // The jmp_buf clang's intrin.h declares _setjmp with.
-    {"setjmp.h", "typedef struct { unsigned long long Part[2]; } "
-                 "neverd_jmp_buf_part;\n"
-                 "typedef neverd_jmp_buf_part jmp_buf[16];\n"},
-};
 
 /// The bytes of the PE \p Image as its headers and sections lay them out
 /// from \p Base, \p Size of them: what LLVM C reads as the original loaded
@@ -457,15 +361,6 @@ void expectRoutesRunAsOriginal(const MsvcFixture &F, const Scratch &Dir,
   }
 }
 
-/// A Windows program writes its stdout in text mode: lines end in CR LF.
-std::string withoutCarriageReturns(const std::string &Printed) {
-  std::string Lines;
-  for (size_t I = 0; I < Printed.size(); ++I)
-    if (Printed[I] != '\r' || I + 1 == Printed.size() || Printed[I + 1] != '\n')
-      Lines += Printed[I];
-  return Lines;
-}
-
 /// Builds \p F's fixture with MSVC, as __CxxFrameHandler4 tables (MSVC's own
 /// for x64) and as __CxxFrameHandler3 ones (/d2FH4-), at /Od and /O2, links
 /// every program with the Microsoft runtime and runs it on this host; the
@@ -476,7 +371,7 @@ std::string withoutCarriageReturns(const std::string &Printed) {
   if (!CL || Clang.empty() || !llvm::sys::fs::can_execute(Clang))
     GTEST_SKIP() << "needs cl, as the MSVC developer environment gives it, "
                     "and clang";
-  Scratch Dir;
+  const Scratch Dir("neverd-msvc-source-eh");
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Source = Dir.file("fixture.cpp");
   ASSERT_TRUE(writeFile(Source, F.Source));
@@ -564,28 +459,16 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
                   "natively on x64 Windows";
 #else
   std::string Missing;
-  const std::optional<Lane> Tools = findLane(Missing);
+  const std::optional<Lane> Tools = findLane(NEVERD_TEST_CLANG, Missing);
   if (!Tools)
     GTEST_SKIP() << Missing;
-  Scratch Dir;
+  const Scratch Dir("neverd-msvc-source-eh");
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Include = Dir.file("include");
-  ASSERT_FALSE(llvm::sys::fs::create_directories(Include));
-  for (const auto &[Name, Text] : Headers)
-    ASSERT_TRUE(writeFile(Include + "/" + Name, Text));
+  ASSERT_TRUE(writeHeaders(Include));
   std::vector<std::string> Libraries;
   std::string Output;
-  for (const auto &[Name, Text] : Imports) {
-    const std::string Def = Dir.file(Name);
-    ASSERT_TRUE(writeFile(Def, Text));
-    const std::string Library = Def.substr(0, Def.size() - 4) + ".lib";
-    ASSERT_EQ(run(Tools->Link,
-                  {"/lib", "/def:" + Def, "/machine:x64", "/out:" + Library},
-                  Dir, Output),
-              0)
-        << Output;
-    Libraries.push_back(Library);
-  }
+  ASSERT_EQ(makeImportLibraries(*Tools, Dir, Imports, Libraries), "");
   const std::string Source = Dir.file("fixture.cpp");
   const std::string ShimSource = Dir.file("shims.cpp");
   ASSERT_TRUE(writeFile(Source, F.Source));
@@ -622,16 +505,8 @@ void expectTranslatedRunsAsOriginal(const MsvcFixture &F) {
     Printed = Output;
     return Status;
   };
-  // A program that crashes ends at once rather than wait in winedbg.
   Steps.Run = [&](const std::string &Image, std::string &Printed) {
-    const int Status =
-        run(Tools->Env,
-            {"WINEDEBUG=-all",
-             "WINEDLLOVERRIDES=winedbg.exe=d;vcruntime140,msvcp140=b",
-             Tools->Wine, Image},
-            Dir, Printed);
-    Printed = withoutCarriageReturns(Printed);
-    return Status;
+    return runUnderWine(*Tools, Image, Dir, Printed);
   };
   Steps.COptions = {"-isystem", Include, "-DNEVERD_EH_MSVC_WINE_BUILTIN_CRT"};
   const std::string Shim = Dir.file("shims.obj");
@@ -1329,7 +1204,7 @@ fn main() {
     if (llvm::sys::fs::can_execute(Link))
       Linker = {"-C", "linker=" + Link.str().str()};
   }
-  Scratch Dir;
+  const Scratch Dir("neverd-msvc-source-eh");
   ASSERT_FALSE(Dir.Path.empty());
   const std::string Source = Dir.file("fixture.rs");
   ASSERT_TRUE(writeFile(Source, RustFixture));

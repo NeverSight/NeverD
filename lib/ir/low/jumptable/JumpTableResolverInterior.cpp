@@ -27,6 +27,7 @@
 #include "neverd/support/AArch64Literal.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 
 #include <algorithm>
@@ -397,8 +398,10 @@ namespace {
 
 /// What a value computes toward a jump through a table of code addresses: a
 /// constant, some number times a slot size, a table's address plus such a
-/// number, the slot read there, that 32-bit slot sign-extended, or the
-/// table's address plus that.  A value of no such form is not kept.
+/// number, the slot read there, that 32-bit slot sign-extended or, for the
+/// RVA a PE table holds, zero-extended, or the address one of these is
+/// relative to plus it: the table's own, or the image's base.  A value of no
+/// such form is not kept.
 struct TableReadValue {
   enum Kind : uint8_t {
     Constant,
@@ -406,6 +409,7 @@ struct TableReadValue {
     SlotAddress,
     Slot,
     ExtendedSlot,
+    ExtendedRVA,
     RelativeTarget
   };
   Kind K = Constant;
@@ -417,6 +421,10 @@ struct TableReadValue {
   va_t SlotReadAddr = InvalidVA;
   int SlotReadSeq = -1;
   uint32_t Scale = 1;
+  /// The use of the number the slot size multiplies: the slot's index.
+  JumpTableSelectorUseRef Index;
+  /// For RelativeTarget, whether the slot is relative to the image's base.
+  bool ImageRelative = false;
 };
 
 using TableReadKey = std::pair<bool, uint64_t>;
@@ -440,15 +448,19 @@ class TableReadState {
   std::map<TableReadKey, std::pair<TableReadValue, uint16_t>> Values;
   llvm::function_ref<bool(uint64_t)> Preserved;
   uint16_t Width;
+  std::optional<uint64_t> ImageBase;
 
   static bool isConstant(const std::optional<TableReadValue> &Value) {
     return Value && Value->K == K::Constant;
   }
 
 public:
+  /// \p ImageBase is what the RVAs of the image's tables are relative to,
+  /// in an image whose tables hold any.
   explicit TableReadState(llvm::function_ref<bool(uint64_t)> Preserved,
-                          uint16_t Width = sizeof(uint64_t))
-      : Preserved(Preserved), Width(Width) {}
+                          uint16_t Width = sizeof(uint64_t),
+                          std::optional<uint64_t> ImageBase = std::nullopt)
+      : Preserved(Preserved), Width(Width), ImageBase(ImageBase) {}
 
   /// Start with \p Constants in the whole registers they name.
   void seed(const std::map<uint64_t, uint64_t> &Constants) {
@@ -510,7 +522,13 @@ public:
         case K::Constant:
           return TableReadValue{K::Constant, Left->Value + Right->Value, 0};
         case K::Scaled:
-          return TableReadValue{K::SlotAddress, Right->Value, Left->Bytes};
+        case K::SlotAddress: {
+          // The table's displacement can be added after the index.
+          TableReadValue Address = *Left;
+          Address.K = K::SlotAddress;
+          Address.Value += Right->Value;
+          return Address;
+        }
         case K::Slot:
           if (Left->Bytes != Width)
             return std::nullopt;
@@ -519,6 +537,14 @@ public:
           if (Left->Value == Right->Value) {
             TableReadValue Target = *Left;
             Target.K = K::RelativeTarget;
+            return Target;
+          }
+          return std::nullopt;
+        case K::ExtendedRVA:
+          if (Right->Value == ImageBase) {
+            TableReadValue Target = *Left;
+            Target.K = K::RelativeTarget;
+            Target.ImageRelative = true;
             return Target;
           }
           return std::nullopt;
@@ -542,7 +568,8 @@ public:
           Result = TableReadValue{K::Constant, Left->Value * Right->Value, 0};
         break;
       }
-      auto Scale = [&](const std::optional<TableReadValue> &Factor)
+      auto Scale = [&](uint8_t Index,
+                       const std::optional<TableReadValue> &Factor)
           -> std::optional<TableReadValue> {
         if (!isConstant(Factor))
           return std::nullopt;
@@ -552,25 +579,35 @@ public:
                 : (Factor->Value < 8 ? uint64_t{1} << Factor->Value : 0);
         if (Bytes != sizeof(int32_t))
           return std::nullopt;
-        return TableReadValue{K::Scaled, 0, static_cast<uint16_t>(Bytes)};
+        TableReadValue Scaled{K::Scaled, 0, static_cast<uint16_t>(Bytes)};
+        Scaled.Index = {Op.Addr,   Op.Seq,
+                        Op.Opcode, JumpTableSelectorUseRef::ValueRole::Input,
+                        Index,     Op.Inputs[Index].Size};
+        return Scaled;
       };
-      Result = Scale(Right);
+      Result = Scale(0, Right);
       if (!Result && Op.Opcode == NdOp::INT_MULT)
-        Result = Scale(Left);
+        Result = Scale(1, Left);
       break;
     }
     case NdOp::LOAD: {
       const NdVar &Address = Op.NumInputs >= 2 ? Op.Inputs[1] : Op.Inputs[0];
       const auto At = valueOf(Address);
-      if (At && At->K == K::SlotAddress && Op.Output.Size == At->Bytes)
-        Result = TableReadValue{K::Slot, At->Value, At->Bytes, Op.Addr, Op.Seq};
+      if (At && At->K == K::SlotAddress && Op.Output.Size == At->Bytes) {
+        Result = At;
+        Result->K = K::Slot;
+        Result->SlotReadAddr = Op.Addr;
+        Result->SlotReadSeq = Op.Seq;
+      }
       break;
     }
-    case NdOp::INT_SEXT: {
+    case NdOp::INT_SEXT:
+    case NdOp::INT_ZEXT: {
       auto Slot = In(0);
+      const bool Signed = Op.Opcode == NdOp::INT_SEXT;
       if (Slot && Slot->K == K::Slot && Slot->Bytes == 4 &&
-          Op.Output.Size == 8) {
-        Slot->K = K::ExtendedSlot;
+          Op.Output.Size == 8 && (Signed || ImageBase)) {
+        Slot->K = Signed ? K::ExtendedSlot : K::ExtendedRVA;
         Result = Slot;
       }
       break;
@@ -580,8 +617,11 @@ public:
     }
     if (const auto Key = tableReadStorage(Op.Output, Width)) {
       Values.erase(*Key);
-      if (Result && (Op.Output.isTemp() || (Op.Output.Size == Width &&
-                                            Op.Output.Offset % Width == 0)))
+      // `movl table(%rcx,%rax,4), %ecx` writes the slot to half a register,
+      // which the next operation extends.
+      if (Result && (Op.Output.isTemp() ||
+                     (Op.Output.Offset % Width == 0 &&
+                      (Op.Output.Size == Width || Result->K == K::Slot))))
         Values.emplace(*Key, std::make_pair(*Result, Op.Output.Size));
     }
   }
@@ -593,8 +633,9 @@ public:
 std::optional<TableReadValue>
 tableReadTarget(const LowFunc &Func, const std::vector<size_t> &Chain,
                 const std::map<uint64_t, uint64_t> &Entry,
-                llvm::function_ref<bool(uint64_t)> Preserved, uint16_t Width) {
-  TableReadState State(Preserved, Width);
+                llvm::function_ref<bool(uint64_t)> Preserved, uint16_t Width,
+                std::optional<uint64_t> ImageBase) {
+  TableReadState State(Preserved, Width, ImageBase);
   State.seed(Entry);
   for (size_t Index : Chain) {
     const LowBlock &Block = Func.Blocks[Index];
@@ -612,15 +653,33 @@ tableReadTarget(const LowFunc &Func, const std::vector<size_t> &Chain,
   return std::nullopt;
 }
 
+/// Whether the runtime resumes this frame where an edge of \p Kind leads: the
+/// unwinder then gives the registers a call preserves what they held where the
+/// exception left it.
+bool resumesTheFrame(ExceptionalEdgeKind Kind) {
+  switch (Kind) {
+  case ExceptionalEdgeKind::SEHHandler:
+  case ExceptionalEdgeKind::ItaniumCleanupPad:
+  case ExceptionalEdgeKind::ItaniumCatchPad:
+  case ExceptionalEdgeKind::ItaniumSpecPad:
+    return true;
+  default:
+    return false;
+  }
+}
+
 /// The constants every path into each block leaves in a whole register:
 /// the address of a table hoisted out of a loop.  A block also entered
-/// another way, as \p Root says, starts with none.
+/// another way, as \p Root says, starts with none.  Where the runtime resumes
+/// the frame for an exception, those a call preserves hold what they did at
+/// every instruction it can leave, and no other register is known.
 std::vector<std::map<uint64_t, uint64_t>>
 blockEntryConstants(const LowFunc &Func,
                     llvm::function_ref<bool(uint64_t)> Preserved,
                     const std::function<bool(const LowBlock &)> &Root) {
   const size_t Count = Func.Blocks.size();
-  std::vector<std::map<uint64_t, uint64_t>> Entry(Count);
+  using Constants = std::map<uint64_t, uint64_t>;
+  std::vector<Constants> Entry(Count);
   std::vector<bool> Reached(Count, false);
   std::vector<size_t> Work;
   for (size_t B = 0; B < Count; ++B)
@@ -628,37 +687,50 @@ blockEntryConstants(const LowFunc &Func,
       Reached[B] = true;
       Work.push_back(B);
     }
+  // Keep in \p In what \p Other also says.
+  auto Narrow = [](Constants &In, const Constants &Other) {
+    return std::erase_if(In, [&](const auto &Held) {
+             const auto Found = Other.find(Held.first);
+             return Found == Other.end() || Found->second != Held.second;
+           }) != 0;
+  };
+  auto Enter = [&](int S, const Constants &With) {
+    if (S < 0 || static_cast<size_t>(S) >= Count || Root(Func.Blocks[S]))
+      return;
+    if (!Reached[S]) {
+      Reached[S] = true;
+      Entry[S] = With;
+      Work.push_back(S);
+    } else if (Narrow(Entry[S], With)) {
+      Work.push_back(S);
+    }
+  };
   while (!Work.empty()) {
     const size_t B = Work.back();
     Work.pop_back();
+    const LowBlock &Block = Func.Blocks[B];
+    const bool Resumes =
+        llvm::any_of(Block.ExceptionalSuccs, [](const ExceptionalEdge &Edge) {
+          return resumesTheFrame(Edge.Kind);
+        });
     TableReadState State(Preserved);
     State.seed(Entry[B]);
-    for (const LowOp &Op : Func.Blocks[B].Ops)
+    Constants Throughout = Entry[B];
+    for (const LowOp &Op : Block.Ops) {
+      if (Resumes)
+        Narrow(Throughout, State.constants());
       State.step(Op);
-    const std::map<uint64_t, uint64_t> Out = State.constants();
-    for (int S : Func.Blocks[B].Succs) {
-      if (S < 0 || static_cast<size_t>(S) >= Count || Root(Func.Blocks[S]))
-        continue;
-      std::map<uint64_t, uint64_t> &In = Entry[S];
-      if (!Reached[S]) {
-        Reached[S] = true;
-        In = Out;
-        Work.push_back(S);
-        continue;
-      }
-      bool Narrowed = false;
-      for (auto It = In.begin(); It != In.end();) {
-        const auto Other = Out.find(It->first);
-        if (Other == Out.end() || Other->second != It->second) {
-          It = In.erase(It);
-          Narrowed = true;
-        } else {
-          ++It;
-        }
-      }
-      if (Narrowed)
-        Work.push_back(S);
     }
+    const Constants Out = State.constants();
+    for (int S : Block.Succs)
+      Enter(S, Out);
+    if (!Resumes)
+      continue;
+    std::erase_if(Throughout,
+                  [&](const auto &Held) { return !Preserved(Held.first); });
+    for (const ExceptionalEdge &Edge : Block.ExceptionalSuccs)
+      if (resumesTheFrame(Edge.Kind))
+        Enter(Edge.BlockId, Throughout);
   }
   return Entry;
 }
@@ -763,6 +835,11 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
                    AuthoritativeCurrentFuncRange.has_value();
   if ((Img.Arch != Arch::X64 && !ARM) || !CurrentFuncRange)
     return false;
+  // MSVC's tables hold RVAs, which the jump adds to the image's base.
+  const std::optional<uint64_t> ImageBase =
+      Img.isCOFF() && !Img.IsRelocatable && Img.Arch == Arch::X64
+          ? std::optional<uint64_t>(Img.Base)
+          : std::nullopt;
   // The instruction starts of one linear decode of the function, made only
   // when a jump needs them.  They stand only while every instruction
   // recursive descent decoded there is one of them, which each round checks
@@ -834,13 +911,24 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     return TRI.isCallPreserved(Register, TRI.PointerSize, Format);
   };
   const llvm::function_ref<bool(uint64_t)> Preserved = IsPreserved;
-  // A block entered another way than from its predecessors starts with no
-  // known register.
+  // A block entered another way than from its predecessors, or than by the
+  // runtime resuming this frame in it, starts with no known register.
   auto Root = [&](const LowBlock &Block) {
-    return Block.Preds.empty() || !Block.ExceptionalPreds.empty() ||
-           Block.StartAddr == Func.Entry ||
-           OrdinaryCFGRoots.count(Block.StartAddr) ||
-           isKnownFunctionEntry(Block.StartAddr);
+    if (Block.StartAddr == Func.Entry ||
+        OrdinaryCFGRoots.count(Block.StartAddr) ||
+        isKnownFunctionEntry(Block.StartAddr))
+      return true;
+    // Only code it guards leads the runtime to a handler. While a complete
+    // table's handler has none, as when that code stands behind a jump not
+    // read yet, nothing enters it; the round that reads the jump asks again.
+    if (Block.ExceptionalPreds.empty())
+      return Block.Preds.empty() &&
+             (!CurrentExceptionalEntries.count(Block.StartAddr) ||
+              Func.ExceptionMetadata->ParseStatus !=
+                  ExceptionParseStatus::Complete);
+    return !llvm::all_of(
+        Block.ExceptionalPreds,
+        [](const ExceptionalEdge &Edge) { return resumesTheFrame(Edge.Kind); });
   };
 
   // The table read of the jump ending block \p B on the graph as it stands:
@@ -871,7 +959,8 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     std::vector<size_t> Chain{B};
     while (!ARM && Chain.size() <= limits::kMaxOwnLabelTableReadBlocks) {
       const LowBlock &Into = Func.Blocks[Chain.back()];
-      if (Into.Preds.size() != 1 || Into.StartAddr == Func.Entry)
+      if (Into.Preds.size() != 1 || !Into.ExceptionalPreds.empty() ||
+          Into.StartAddr == Func.Entry)
         break;
       const int Pred = Into.Preds.front();
       if (Pred < 0 || static_cast<size_t>(Pred) >= Func.Blocks.size() ||
@@ -882,7 +971,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     }
     std::reverse(Chain.begin(), Chain.end());
     const auto Target = tableReadTarget(Func, Chain, Entry[Chain.front()],
-                                        Preserved, TRI.PointerSize);
+                                        Preserved, TRI.PointerSize, ImageBase);
     if (!Target || Target->K != TableReadValue::RelativeTarget)
       return std::nullopt;
     return Target;
@@ -891,6 +980,73 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     // Inline ARM dispatches compute the entire address in the jump block.
     return ARM ? EntryState(Func.Blocks.size())
                : blockEntryConstants(Func, Preserved, Root);
+  };
+  // What a dispatch compares.  The slot of a table relative to itself is the
+  // same number in the lifted program.  An RVA names an address of the image
+  // and nothing in that program, so there the index is compared, which says
+  // the same: the image's slots, which nothing writes, name each one's label.
+  auto Compared = [](const TableReadValue &Target) {
+    return Target.ImageRelative
+               ? Target.Index
+               : JumpTableSelectorUseRef{
+                     Target.SlotReadAddr,
+                     Target.SlotReadSeq,
+                     NdOp::LOAD,
+                     JumpTableSelectorUseRef::ValueRole::Output,
+                     0,
+                     Target.Bytes};
+  };
+  // Whether an instruction of this function starts at \p Label, which can
+  // lie in a part of it the unwind data chains to it.  One that recursive
+  // descent has not decoded must start one of the linear decode of its part,
+  // up to the first of the function's \p Tables there.
+  auto StartsOwnInstruction = [&](va_t Label, const std::set<va_t> &Tables) {
+    if (!isValidTarget(Img, Label, CurrentFuncEntry))
+      return false;
+    if (Insns.count(Label))
+      return true;
+    std::pair<va_t, va_t> Part = *CurrentFuncRange;
+    if (Label < Part.first || Label >= Part.second) {
+      const ExceptionFunction *Chained =
+          Img.ExceptionMetadata.findFunction(Label);
+      if (!Chained)
+        return false;
+      Part = {Chained->CodeRange.Begin, Chained->CodeRange.End};
+    }
+    if (const auto First = Tables.lower_bound(Part.first);
+        First != Tables.end())
+      Part.second = std::min(Part.second, *First);
+    const std::set<va_t> *Starts =
+        LinearStarts(Part.first, Part.second, /*ExactEnd=*/false);
+    return Starts && Starts->count(Label);
+  };
+  // The labels the leading slots of the table of RVAs at \p Table name, one
+  // for each index.  Nothing proves how many slots the table has, so the
+  // first that names no instruction of this function ends it, as another of
+  // its \p Tables does.
+  auto RVALabels = [&](va_t Table, const std::set<va_t> &Tables) {
+    constexpr uint64_t SlotBytes = sizeof(uint32_t);
+    std::vector<va_t> Labels;
+    const Section *Holder = Img.getSectionFor(Table);
+    if (!Holder || Holder->isWritable())
+      return Labels;
+    const auto Next = Tables.upper_bound(Table);
+    for (va_t At = Table; Labels.size() < limits::kMaxJumpTableEntries;
+         At += SlotBytes) {
+      if ((Next != Tables.end() && At >= *Next) ||
+          Img.getSectionFor(At) != Holder ||
+          OverlapsInstruction(At, SlotBytes) ||
+          Img.hasRelocationProvenanceAt(At))
+        break;
+      const uint8_t *Bytes = Img.readVA(At, SlotBytes);
+      if (!Bytes)
+        break;
+      const va_t Label = *ImageBase + readLE<uint32_t>(Bytes);
+      if (!StartsOwnInstruction(Label, Tables))
+        break;
+      Labels.push_back(Label);
+    }
+    return Labels;
   };
   // A dispatch stands only while the graph still reads its table the same
   // way: code its labels reach can enter its blocks another way, with another
@@ -910,9 +1066,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
           continue;
         const auto Target = ReadTarget(B, Entry);
         if (Target && Target->Value == Read->second.Base &&
-            Target->SlotReadAddr == Read->second.Slot.Addr &&
-            Target->SlotReadSeq == Read->second.Slot.Seq &&
-            Target->Bytes == Read->second.Slot.ExpectedSize &&
+            Compared(*Target) == Read->second.Compared &&
             Target->Scale == Read->second.Scale)
           continue;
         InsnRecord &Rec = Insns.at(Address);
@@ -935,6 +1089,24 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
     bool Checked = false;
     std::optional<EntryState> EntryConstants;
     std::vector<va_t> Explore;
+    // The tables this function reads, one of RVAs ending where the next
+    // starts.
+    std::optional<std::set<va_t>> Tables;
+    auto KnownTables = [&]() -> const std::set<va_t> & {
+      if (Tables)
+        return *Tables;
+      Tables.emplace();
+      for (const auto &[Jump, Info] : ResolvedTableInfo)
+        if (Info.HasBaseAddr)
+          Tables->insert(Info.BaseAddr);
+      for (size_t B = 0; B < Func.Blocks.size(); ++B)
+        if (const auto &Ops = Func.Blocks[B].Ops;
+            !Ops.empty() && Ops.back().Opcode == NdOp::INDIR_BR &&
+            Insns.count(Ops.back().Addr))
+          if (const auto Read = ReadTarget(B, *EntryConstants))
+            Tables->insert(Read->Value);
+      return *Tables;
+    };
     for (size_t B = 0; B < Func.Blocks.size(); ++B) {
       const LowBlock &Block = Func.Blocks[B];
       if (Block.Ops.empty() || Block.Ops.back().Opcode != NdOp::INDIR_BR)
@@ -950,16 +1122,34 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       if (!Rec.IsBranch || !Rec.IsIndirect || Rec.IsCall || Rec.IsRet ||
           Rec.IsCond || !Rec.JumpTableTargets.empty() ||
           Rec.ScalarBranchInput ||
-          LostValidatedJumpTableBranches.count(Address) ||
           StackTableEvidenceIncompleteBranches.count(Address) ||
           IncompleteBranchMarkerEvidenceIncomplete || Withdrawn.count(Address))
         continue;
       if (!EntryConstants)
         EntryConstants = EntryValues();
+      // A table proved in an earlier round and lost since says that its
+      // proof no longer stands, not what the jump reads.  A dispatch by value
+      // does not rest on it: this round's graph shows the read, each slot
+      // names its label for itself, and no index domain is claimed.
       const auto Target = ReadTarget(B, *EntryConstants);
       if (!Target)
         continue;
       const va_t Base = Target->Value;
+      if (Target->ImageRelative) {
+        std::vector<va_t> Labels = RVALabels(Base, KnownTables());
+        if (Labels.size() < limits::kMinJumpTableEntries)
+          continue;
+        std::set<va_t> Distinct;
+        for (va_t Label : Labels)
+          if (Distinct.insert(Label).second)
+            Rec.JumpTableTargets.push_back(Label);
+        Explore.insert(Explore.end(), Distinct.begin(), Distinct.end());
+        Rec.ValueDispatch = true;
+        ResolvedTableInfo.erase(Address);
+        OwnLabelTableReads[Address] = {Base, Compared(*Target), Target->Scale,
+                                       std::move(Labels)};
+        continue;
+      }
       const Section *Holder = Img.getSectionFor(Base);
       // A table in the function's own bytes counts only where the walk from
       // its `lea` proved it one (so it was never decoded as a root), and
@@ -1094,11 +1284,7 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       Rec.ValueDispatch = true;
       ResolvedTableInfo.erase(Address);
       OwnLabelTableReads[Address] = {
-          Base,
-          JumpTableSelectorUseRef{
-              Target->SlotReadAddr, Target->SlotReadSeq, NdOp::LOAD,
-              JumpTableSelectorUseRef::ValueRole::Output, 0, Target->Bytes},
-          Target->Scale};
+          Base, Compared(*Target), Target->Scale, {}};
       Explore.insert(Explore.end(), Targets.begin(), Targets.end());
     }
     if (Explore.empty())
@@ -1109,6 +1295,10 @@ bool CFGBuilder::recoverOwnLabelTableBranches(const BinaryImage &Img,
       if (!ExploredAddrs.count(Label))
         explore(Img, Dec, Label);
     }
+    // The code behind a label can be the only code that takes the address of
+    // another part of the function, as a `return` in a `__try` does for the
+    // unwinder.
+    exploreAddressTakenRoots(Img, Dec);
     splitBlocks();
     rebuildBlocks(Func);
     Revalidate();
@@ -1249,6 +1439,30 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
     WithdrawTableJumps();
     return;
   }
+  // Resumes[B]: where the runtime can resume this frame with an exception
+  // that left it in B: the handler here, or behind a catch that is a function
+  // of its own.
+  std::vector<std::vector<size_t>> Resumes(Count);
+  if (Func.ExceptionMetadata && !Func.ExceptionMetadata->Registration) {
+    std::vector<size_t> BehindCatches;
+    if (CrossFunctionContinuationRoots)
+      for (va_t Target : *CrossFunctionContinuationRoots)
+        if (const auto At =
+                BlockAt.find(normalizeCodeAddress(Target, Img.Arch, Img.Mode));
+            At != BlockAt.end())
+          BehindCatches.push_back(At->second);
+    for (size_t B = 0; B < Count; ++B) {
+      const auto &Leaves = Func.Blocks[B].ExceptionalSuccs;
+      for (const ExceptionalEdge &Edge : Leaves)
+        if (const auto At = BlockAt.find(Edge.TargetVA);
+            resumesTheFrame(Edge.Kind) && At != BlockAt.end())
+          Resumes[B].push_back(At->second);
+      if (llvm::any_of(Leaves, [](const ExceptionalEdge &Edge) {
+            return Edge.Kind == ExceptionalEdgeKind::CxxCatch;
+          }))
+        llvm::append_range(Resumes[B], BehindCatches);
+    }
+  }
   // A table jump's block leaves only by the edges decided below.
   std::vector<bool> TableJumpBlock(Count, false);
   for (size_t J = UnprovedJumps; J < Jumps.size(); ++J)
@@ -1319,22 +1533,43 @@ void CFGBuilder::dispatchUnprovedBranchesByValue(const BinaryImage &Img,
     Reached.assign(Count, false);
     Written.assign(Count, ~uint64_t{0});
     std::vector<uint64_t> AtStart(Count, ~uint64_t{0});
-    std::vector<size_t> Work{Entry};
-    Reached[Entry] = true;
-    AtStart[Entry] = 0;
-    Written[Entry] = Writes[Entry];
+    std::vector<size_t> Work;
+    auto Enter = [&](size_t S, uint64_t With) {
+      const uint64_t Meet = AtStart[S] & With;
+      if (Reached[S] && Meet == AtStart[S])
+        return;
+      Reached[S] = true;
+      AtStart[S] = Meet;
+      Written[S] = Meet | Writes[S];
+      Work.push_back(S);
+    };
+    Enter(Entry, 0);
+    while (!Work.empty()) {
+      const size_t B = Work.back();
+      Work.pop_back();
+      Successors(B, [&](size_t S) { Enter(S, Written[B]); });
+    }
+    // Then the code only an exception leads to.  The runtime resumes the frame
+    // with the registers as they were where it left, which is at least what
+    // they were at the start of that block.  What the entry reaches without
+    // one is decided by those paths alone.
+    const std::vector<bool> Ordinary = Reached;
+    auto Leave = [&](size_t B) {
+      for (size_t S : Resumes[B])
+        if (!Ordinary[S])
+          Enter(S, AtStart[B]);
+    };
+    for (size_t B = 0; B < Count; ++B)
+      if (Ordinary[B])
+        Leave(B);
     while (!Work.empty()) {
       const size_t B = Work.back();
       Work.pop_back();
       Successors(B, [&](size_t S) {
-        const uint64_t Meet = AtStart[S] & Written[B];
-        if (Reached[S] && Meet == AtStart[S])
-          return;
-        Reached[S] = true;
-        AtStart[S] = Meet;
-        Written[S] = Meet | Writes[S];
-        Work.push_back(S);
+        if (!Ordinary[S])
+          Enter(S, Written[B]);
       });
+      Leave(B);
     }
     Needed.assign(Count, 0);
     for (bool Changed = true; Changed;) {

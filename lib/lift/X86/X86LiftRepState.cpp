@@ -71,12 +71,20 @@ void liftRepState(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
   else
     Registers = {C->Source ? x86reg::RSI : x86reg::RDI, x86reg::RCX,
                  C->Port ? x86reg::RDX : x86reg::RAX};
+  NdVar Third = NdVar::reg(Registers[2], C->Port ? 2 : Word);
+  // STOS stores and SCAS compares one element of the accumulator. The rest of
+  // it may never have been set.
+  if ((Id == Intrinsic::X86RepStosState || Id == Intrinsic::X86RepScasState) &&
+      Element < Word) {
+    Third = S.makeTemp(Word);
+    S.emit(NdOp::INT_ZEXT, Third,
+           {NdVar::reg(Registers[2], static_cast<uint16_t>(Element))});
+  }
   std::array<NdVar, 3> Results;
   Results[0] = S.makeTemp(Word);
   S.emitIntrinsic(Id, Results[0],
                   {NdVar::reg(Registers[0], Word),
-                   NdVar::reg(Registers[1], Word),
-                   NdVar::reg(Registers[2], C->Port ? 2 : Word), Status,
+                   NdVar::reg(Registers[1], Word), Third, Status,
                    NdVar::scalar(*Descriptor, X86RepDescriptorBytes)});
   // Bind every auxiliary SSA definition before committing any register write.
   for (unsigned I = 1; I < C->WordResults; ++I) {

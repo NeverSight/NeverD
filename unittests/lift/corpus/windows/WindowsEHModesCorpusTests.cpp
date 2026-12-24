@@ -93,11 +93,13 @@ selectUnique(ArrayRef<WindowsEHArtifactExpectation> Expectations,
   return Match;
 }
 
-/// The C the CLI prints for \p Input: HighC, or LLVM C with \p LLVMC.
+/// The C the CLI prints for \p Input: HighC, or LLVM C with \p LLVMC.  HighC
+/// follows the program's language unless \p Language names one.
 Expected<std::string> decompileToSource(const std::filesystem::path &Input,
                                         unsigned TimeoutSeconds = 120,
                                         ArrayRef<StringRef> Options = {},
-                                        bool LLVMC = false) {
+                                        bool LLVMC = false,
+                                        StringRef Language = "source") {
   SmallString<128> OutputPath;
   if (std::error_code EC = sys::fs::createTemporaryFile(
           "neverd-windows-eh-mode", "c", OutputPath))
@@ -119,10 +121,11 @@ Expected<std::string> decompileToSource(const std::filesystem::path &Input,
   const std::string InputString = Input.string();
   const std::string OutputString = OutputPath.str().str();
   SmallVector<StringRef, 10> Args{NEVERD_BINARY, "decompile", "--no-debug"};
+  const std::string LanguageOption = ("--language=" + Language).str();
   if (LLVMC)
     Args.push_back("--llvm");
   else
-    Args.append({"--no-opt", "--language=source"});
+    Args.append({"--no-opt", LanguageOption});
   Args.append({"-o", OutputString});
   Args.append(Options.begin(), Options.end());
   Args.push_back(InputString);
@@ -1949,7 +1952,13 @@ TEST(WindowsEHModesCorpus, Arm64ExceptSeesFrameBeforeClosingPairLoad) {
                                       {"--func=0x1400033C0"}, LLVMC);
       ASSERT_TRUE(static_cast<bool>(Source)) << toString(Source.takeError());
       const StringRef Text(*Source);
-      EXPECT_EQ(Text.count("no recovered"), Edit ? 2u : 0u);
+      // Behind a scope that goes on after the load, nothing proves the frame
+      // the filter reads. LLVM C calls no filter with another frame: it
+      // prints the function without its scopes.
+      const bool NoFrame = LLVMC && Edit == Unwind + 28;
+      EXPECT_EQ(Text.count("no recovered"), !Edit || NoFrame ? 0u : 2u);
+      EXPECT_EQ(Text.contains("neverd.seh: not lowered"), NoFrame);
+      EXPECT_FALSE(Text.contains("llvm_localaddress"));
       if (!Edit) {
         EXPECT_TRUE(
             Text.contains(LLVMC ? "(&frame0) = arg0;" : "var_m30 = arg0;"));
@@ -2218,8 +2227,10 @@ TEST(WindowsEHModesCorpus, Arm64LocalUnwindUsesProvenParentWord) {
           ASSERT_NE(At, StringRef::npos);
           const auto Clause = Text.substr(At).split('\n').first;
           EXPECT_TRUE(Clause.contains("GetExceptionInformation()"));
-          EXPECT_TRUE(Clause.contains("&frame0.var_m1E0 + 0)"));
+          EXPECT_TRUE(Clause.contains("(void *)((char *)&frame0 + 0)"));
         }
+        // Which is the address of the word that the handlers update.
+        EXPECT_TRUE(Text.contains("struct {\n        uint32_t var_m1E0;"));
       } else {
         EXPECT_TRUE(Text.contains("__except (stack_storage.var_m1E0 - 3)"));
       }
@@ -3059,10 +3070,12 @@ TEST(WindowsEHModesCorpus, EveryFinallyClauseOfXcpt4HoldsItsHandlerAsCode) {
       // No filter is left as a call of its own code, and an arm that starts
       // with a local unwind keeps it.
       EXPECT_FALSE(Source.contains("__except (sub_402901("));
-      const StringRef Try = "__try {";
+      // The statement that tells Clang a jump left a __try guards nothing.
+      const StringRef Try = "__try {", Reset = "__try { } __except (0) { }";
       for (size_t At = Source.find(Try); At != StringRef::npos;
            At = Source.find(Try, At + 1))
-        EXPECT_FALSE(Source.substr(At + Try.size()).ltrim().starts_with("}"))
+        EXPECT_FALSE(!Source.substr(At).starts_with(Reset) &&
+                     Source.substr(At + Try.size()).ltrim().starts_with("}"))
             << Source.substr(At, 80).str();
     }
     const StringRef Entry = "/* neverd.entry: ";
@@ -3217,6 +3230,343 @@ TEST(WindowsEHModesCorpus, ALabelGoesWithTheJumpThatAskedForIt) {
   EXPECT_EQ(occurrencesIn(Function, "} __finally {"), 2u) << Function;
   EXPECT_FALSE(StringRef(Function).contains("goto ")) << Function;
   EXPECT_FALSE(StringRef(Function).contains("\nL_")) << Function;
+}
+
+/// The C of the whole image \p Selector names, from either backend; empty,
+/// with a failure, when there is none.
+std::string sourceOf(const ArtifactSelector &Selector, bool LLVMC) {
+  auto ExpectationsOrErr = loadExpectations();
+  if (!ExpectationsOrErr) {
+    ADD_FAILURE() << toString(ExpectationsOrErr.takeError());
+    return {};
+  }
+  auto ExpectationOrErr = selectUnique(*ExpectationsOrErr, Selector);
+  if (!ExpectationOrErr) {
+    ADD_FAILURE() << toString(ExpectationOrErr.takeError());
+    return {};
+  }
+  auto OutputOrErr =
+      decompileToSource(std::filesystem::path(NEVERD_BINARY_CORPUS_ROOT) /
+                            (*ExpectationOrErr)->Path,
+                        /*TimeoutSeconds=*/600, {}, LLVMC, "c");
+  if (!OutputOrErr) {
+    ADD_FAILURE() << toString(OutputOrErr.takeError());
+    return {};
+  }
+  return *OutputOrErr;
+}
+
+/// The definition of `sub_<Address>` in \p Source, from the comments that
+/// lead it to its closing brace; empty, with a failure, when there is none.
+StringRef functionIn(StringRef Source, StringRef Address) {
+  const std::string Name = (" sub_" + Address + "(").str();
+  for (size_t At = Source.find(Name); At != StringRef::npos;
+       At = Source.find(Name, At + 1)) {
+    const size_t LineEnd = Source.find('\n', At);
+    if (LineEnd == StringRef::npos || Source[LineEnd - 1] != '{' ||
+        Source.substr(0, At).rsplit('\n').second.starts_with(" "))
+      continue;
+    const size_t Lead = Source.substr(0, At).rfind("\n\n");
+    const size_t End = Source.find("\n}\n", LineEnd);
+    if (End != StringRef::npos)
+      return Source.slice(Lead == StringRef::npos ? 0 : Lead + 2, End + 3);
+  }
+  ADD_FAILURE() << "no definition of sub_" << Address.str();
+  return {};
+}
+
+// A scope table guards address ranges.  Whatever order the compiler gave the
+// code, every one of them is a `__try` in the C: a scope that is left out is a
+// handler that never runs.
+TEST(WindowsEHModesCorpus, EveryScopeTableEntryIsATry) {
+  for (const ArtifactSelector &Selector :
+       {ArtifactSelector{"xcpt4", "msvc", "x86_64", "fh3", false, "o0"},
+        ArtifactSelector{"xcpt4", "msvc", "x86_64", "fh4", true, "o2"},
+        ArtifactSelector{"xcpt4", "msvc", "x86_64", "fh4", true, "o0", 2026},
+        ArtifactSelector{"seh_probe", "clang-cl", "x86_64", "fh3", true, "o2"},
+        ArtifactSelector{"xframe_eh_exe", "msvc", "x86_64", "fh4", true, "o2"},
+        ArtifactSelector{"xcpt4", "msvc", "aarch64", "native", false, "o0"},
+        ArtifactSelector{"xcpt4", "msvc", "aarch64", "native", true, "o2"},
+        ArtifactSelector{"xcpt4", "clang-cl", "aarch64", "native", false, "o0"},
+        ArtifactSelector{"xcpt4", "clang-cl", "aarch64", "native", false, "o2"},
+        ArtifactSelector{"xcpt4", "clang-cl", "aarch64", "native", true, "o2"},
+        ArtifactSelector{"xcpt4", "msvc", "arm", "native", false, "o2"},
+        ArtifactSelector{"xcpt4", "msvc", "arm", "native", true, "o0"}}) {
+    SCOPED_TRACE(Selector.Name.str() + " " + Selector.Toolchain.str() + " " +
+                 Selector.Architecture.str() + " " +
+                 (Selector.SecurityCookie ? "gs " : "no-gs ") +
+                 Selector.Optimization.str());
+    const std::string HighC = sourceOf(Selector, /*LLVMC=*/false);
+    EXPECT_FALSE(StringRef(HighC).contains("neverd.not-decompiled"));
+    const StringRef Header = "/* neverd.exception: ";
+    unsigned Tables = 0;
+    for (size_t At = HighC.find(Header.str()); At != std::string::npos;
+         At = HighC.find(Header.str(), At + 1)) {
+      const StringRef Comment =
+          StringRef(HighC).substr(At, HighC.find("*/", At) - At);
+      if (!Comment.contains("seh.scope["))
+        continue;
+      ++Tables;
+      EXPECT_TRUE(Comment.contains("fallback_regions=0\n")) << Comment.str();
+    }
+    EXPECT_GT(Tables, 3u);
+    // A filter runs while its `__try` is suspended and reads the parent's
+    // frame, whose address a guarded epilogue that cannot fault gives up.
+    if (Selector.Toolchain == "clang-cl")
+      EXPECT_FALSE(StringRef(HighC).contains("no recovered semantics"));
+    // LLVM C says so where it has no `__try` for a table.  The other targets
+    // still have some.
+    if (Selector.Architecture == "x86_64") {
+      const std::string LLVMC = sourceOf(Selector, /*LLVMC=*/true);
+      EXPECT_FALSE(StringRef(LLVMC).contains("neverd.seh: not lowered"));
+      EXPECT_FALSE(StringRef(LLVMC).contains("neverd.not-decompiled"));
+    }
+  }
+}
+
+/// Whether \p Source holds each of \p Parts after the one before it.
+testing::AssertionResult holdsInOrder(StringRef Source,
+                                      ArrayRef<StringRef> Parts) {
+  size_t At = 0;
+  for (StringRef Part : Parts) {
+    At = Source.find(Part, At);
+    if (At == StringRef::npos)
+      return testing::AssertionFailure()
+             << "no `" << Part.str() << "` in its place\n"
+             << Source.str();
+    At += Part.size();
+  }
+  return testing::AssertionSuccess();
+}
+
+// `setjmp` takes the frame a `longjmp` unwinds to.  The C passes its own
+// frame there: the parent's stack pointer would name a frame that is not on
+// the stack, and the unwind would run off its end.
+TEST(WindowsEHModesCorpus, SetjmpNamesTheFrameALongjmpUnwindsTo) {
+  for (StringRef Architecture : {"x86_64", "aarch64", "arm"})
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(Architecture.str());
+      SCOPED_TRACE(LLVMC);
+      const bool X64 = Architecture == "x86_64";
+      const std::string Source = sourceOf(
+          {"xcpt4", "msvc", Architecture, X64 ? "fh3" : "native", false, "o0"},
+          LLVMC);
+      SmallVector<StringRef, 0> Lines;
+      StringRef(Source).split(Lines, '\n');
+      unsigned Declared = 0, Calls = 0;
+      for (StringRef Line : Lines) {
+        if (!Line.contains("__intrinsic_setjmpex(") ||
+            Line.contains("return ")) // The import thunk only passes it on.
+          continue;
+        if (!Line.starts_with(" ")) {
+          ++Declared;
+          EXPECT_TRUE(Line.contains("__attribute__((returns_twice))"))
+              << Line.str();
+          continue;
+        }
+        ++Calls;
+        EXPECT_TRUE(
+            Line.contains(
+                LLVMC ? StringRef(", establisher")
+                : X64 ? StringRef(", (uint64_t)__builtin_frame_address(0)))")
+                      : StringRef("__builtin_sponentry())")) ||
+            Line.contains("(uint32_t)(uintptr_t)(&frame0."))
+            << Line.str();
+      }
+      EXPECT_EQ(Declared, 1u);
+      EXPECT_GE(Calls, 7u);
+      if (LLVMC)
+        EXPECT_TRUE(StringRef(Source).contains(
+            X64 ? "= __builtin_frame_address(0);"
+                : "__asm__(\"llvm.sponentry.p0\");"));
+    }
+}
+
+// A `longjmp` into a frame with destructors runs those between the state of
+// the call and that of the `setjmp`.  The frame's table says which state each
+// `setjmp` was in.  A frame that only destroys has a GS record without the
+// search bit, which is a complete record too.
+TEST(WindowsEHModesCorpus, ASetjmpInACxxStateHasItsEntryInTheTable) {
+  for (bool Guarded : {false, true})
+    for (bool LLVMC : {false, true}) {
+      SCOPED_TRACE(Guarded);
+      SCOPED_TRACE(LLVMC);
+      const std::string Text =
+          sourceOf({"xcpt4", "msvc", "x86_64", "fh3", Guarded, "o0"}, LLVMC);
+      const StringRef Source(Text);
+      EXPECT_FALSE(Source.contains("#error \"__GSHandlerCheck_EH"));
+      EXPECT_EQ(Source.contains("ehandler=0, uhandler=1"), Guarded);
+      EXPECT_EQ(Source.contains("neverd_eh_msvc_invoke_gs("), Guarded);
+      const size_t Table = Source.find(LLVMC ? "_eh_jumps[1] = {0};"
+                                             : "_eh_jumps[] = {{0, 0}};");
+      ASSERT_NE(Table, StringRef::npos);
+      const StringRef Name = Source.substr(0, Table).rsplit(' ').second;
+      EXPECT_TRUE(Source.contains((", " + Name + "_eh_jumps, 1};").str()));
+      EXPECT_TRUE(Source.contains(
+          LLVMC ? (", " + Name + "_eh_jumps, __intrinsic_setjmpex);").str()
+                : ("(void *)((uint64_t)__builtin_frame_address(0)), &" + Name +
+                   "_eh_jumps[0], (void *)__intrinsic_setjmpex)")
+                      .str()));
+    }
+}
+
+// Test85: `while (Counter) { __try { __try { ... } __finally { ... } ... }`
+// with the loop's head at the start of an outer `__finally` scope.  The
+// machine goes round without leaving that scope; a loop around the `__try`
+// would run its handler each time.
+TEST(WindowsEHModesCorpus, ALoopInsideAFinallyScopeStaysInItsTry) {
+  const std::string Source = sourceOf(
+      {"xcpt4", "msvc", "x86_64", "fh3", false, "o0"}, /*LLVMC=*/false);
+  EXPECT_TRUE(holdsInOrder(
+      functionIn(Source, "140004700"),
+      {"__attribute__((optnone))\n#endif\nint64_t sub_140004700(",
+       "    __try {\n        __try {\n            __try {\n"
+       "                while (1) {\n                    if (",
+       "__try {", "__try {", "== 10) {", "goto L_140004824;",
+       "} __except (EXCEPTION_EXECUTE_HANDLER) {", "continue;", "} __finally {",
+       "if (AbnormalTermination()) {",
+       "} __except (EXCEPTION_EXECUTE_HANDLER) {", "__leave;", "continue;",
+       "break;\n                }\n            } __finally {",
+       "if (AbnormalTermination()) {",
+       "        } __except (EXCEPTION_EXECUTE_HANDLER) {", "    } __finally {",
+       "if (AbnormalTermination()) {", "L_140004824:"}));
+  // Its handlers count through pointers that a fault must not lose, in LLVM C
+  // too.
+  EXPECT_TRUE(
+      functionIn(sourceOf({"xcpt4", "msvc", "x86_64", "fh3", false, "o0"},
+                          /*LLVMC=*/true),
+                 "140004700")
+          .contains("__attribute__((optnone))"));
+}
+
+// Test84: the body of the inner `__try` leaves both tries, so its handler
+// always runs with an abnormal termination.  Clang answers 0 there to
+// `AbnormalTermination()`, and so the C does not ask.
+TEST(WindowsEHModesCorpus, AHandlerThatIsNeverRunNormallyDoesNotAsk) {
+  const std::string Source =
+      sourceOf({"xcpt4", "msvc", "x86_64", "fh3", false, "o0", 2019},
+               /*LLVMC=*/false);
+  const StringRef Function = functionIn(Source, "1400045E0");
+  EXPECT_EQ(Function.count("AbnormalTermination()"), 1u) << Function.str();
+  // Nothing in it is read after a handler that only a fault enters.
+  EXPECT_FALSE(Function.contains("optnone"));
+  EXPECT_TRUE(holdsInOrder(
+      Function,
+      {"            v2 = 0;\n            goto L_140004641;\n"
+       "        } __finally {\n"
+       "            /* finally handler @ 0x140007D9A */\n"
+       "            v4 = *(uint32_t *)arg0 + 1;\n",
+       "    } __finally {\n        /* finally handler @ 0x140007DB8 */\n"
+       "        if (AbnormalTermination()) {",
+       "L_140004641:"}));
+}
+
+// Test85 of an ARM64 image has a try whose exits differ: one runs both
+// handlers, one the inner alone and goes round the loop, and the body's end
+// neither.
+TEST(WindowsEHModesCorpus, EachExitOfNestedTriesRunsTheHandlersItMust) {
+  const std::string Source = sourceOf(
+      {"xcpt4", "msvc", "aarch64", "native", true, "o2"}, /*LLVMC=*/false);
+  EXPECT_TRUE(holdsInOrder(
+      functionIn(Source, "140003F78"),
+      {"while (1) {", "t0 = 0;\n            __try {\n                __try {",
+       "== 10) {\n                        goto L_140003FB8;",
+       "== 1) {\n                        t0 = 1;\n"
+       "                        goto L_100000140003FA4;",
+       "} __finally {", "if (AbnormalTermination()) {",
+       "L_100000140003FA4:\n                if (t0) {\n"
+       "                    __leave;",
+       "t0 = 2;\n                __leave;\n            } __finally {",
+       "if (AbnormalTermination()) {",
+       "if (t0 == 1 || t0 == 2) {\n                continue;\n"
+       "            }\nL_140003FB8:",
+       "return 1;"}));
+}
+
+// A termination handler that unwinds on its own ends the unwind that called
+// it, for a place in the parent.  In LLVM C it is a function of its own,
+// which returns where that is, and 0 where it only ends.
+TEST(WindowsEHModesCorpus, LLVMCHandlersReturnWhereTheirOwnUnwindWent) {
+  const std::string Source =
+      sourceOf({"xcpt4", "msvc", "x86_64", "fh3", false, "o0", 2019},
+               /*LLVMC=*/true);
+  const StringRef Handler = functionIn(Source, "1400073C4");
+  EXPECT_FALSE(Handler.contains("local_unwind")) << Handler.str();
+  EXPECT_EQ(Handler.count("return 0x140003B0D;"), 1u) << Handler.str();
+  EXPECT_EQ(Handler.count("return 0;"), 1u) << Handler.str();
+  EXPECT_TRUE(
+      holdsInOrder(functionIn(Source, "140003A60"),
+                   {"} __finally {\n                if (!neverd_seh_normal) {\n"
+                    "                    v7 = sub_1400073C4(1, ",
+                    "if (((uint64_t)(v7) == 0x140003B0D)) {", "goto L_bb_12;",
+                    "} __finally {", "sub_140007418(1, ", "L_bb_12:\n"}));
+}
+
+// clang-cl ends a scope one byte past the return address of its last call,
+// which is where the next one begins.
+TEST(WindowsEHModesCorpus, LLVMCSeparatesScopesThatShareAQuietByte) {
+  for (StringRef Architecture : {"x86_64", "aarch64"}) {
+    SCOPED_TRACE(Architecture.str());
+    const bool X64 = Architecture == "x86_64";
+    const std::string Text = sourceOf({"seh_probe", "clang-cl", Architecture,
+                                       X64 ? "fh3" : "native", true, "o2"},
+                                      /*LLVMC=*/true);
+    const StringRef Source(Text);
+    EXPECT_FALSE(Source.contains("neverd.seh: not lowered"));
+    EXPECT_GT(Source.count("__try {"), 8u);
+  }
+}
+
+// An O2 build makes the handler it registers one `jmp [pointer]`, whose
+// address is all that names it.
+TEST(WindowsEHModesCorpus, ARegisteredForwarderIsAFunction) {
+  for (bool LLVMC : {false, true}) {
+    SCOPED_TRACE(LLVMC);
+    const std::string Source =
+        sourceOf({"xframe_eh_exe", "msvc", "x86_64", "fh4", true, "o2"}, LLVMC);
+    EXPECT_TRUE(functionIn(Source, "140001670").contains("return ("));
+  }
+}
+
+// The ARM64 runtime calls a termination handler with the registers of the
+// code it unwinds and, in X1, that frame's frame pointer.  A handler nested
+// in another handler is called for the outer handler's frame, whose pointer
+// is the one the outer handler took (`mov x29, x1`), or with the X19 the
+// outer handler inherited, which a guarded parent keeps 0x1F0 bytes below
+// it.  Both views give the nested handler that frame, and LLVM C never the
+// frame of the compiler that builds its C.
+TEST(WindowsEHModesCorpus, Arm64NestedHandlersTakeTheFrameTheirParentTook) {
+  struct Nesting {
+    bool Guarded;
+    StringRef Outer, Nested, Passed, Read;
+  };
+  for (const Nesting &N :
+       {Nesting{false, "14000B610", "14000B65C", "(void*)(uintptr_t)(arg1)",
+                "*(int8_t *)(arg1 + 0x37) = 1;"},
+        Nesting{true, "14000B848", "14000B890", "(arg1 - 0x1F0)",
+                "*(int8_t *)((uintptr_t)((arg1 - 0x1F0)) + 0x27) = 1;"}}) {
+    SCOPED_TRACE(N.Outer.str());
+    const ArtifactSelector Image{"xcpt4",  "msvc",    "aarch64",
+                                 "native", N.Guarded, "o0"};
+    const std::string LLVMC = sourceOf(Image, /*LLVMC=*/true);
+    const StringRef Lowered = functionIn(LLVMC, N.Outer);
+    EXPECT_TRUE(Lowered.contains("__try {")) << Lowered.str();
+    EXPECT_TRUE(
+        Lowered.contains(("sub_" + N.Nested + "(1, " + N.Passed + ");").str()))
+        << Lowered.str();
+    EXPECT_FALSE(Lowered.contains("llvm_localaddress")) << Lowered.str();
+    EXPECT_FALSE(Lowered.contains("neverd.seh: not lowered")) << Lowered.str();
+    EXPECT_FALSE(StringRef(LLVMC).contains("neverd.seh: not lowered"));
+
+    const std::string HighC = sourceOf(Image, /*LLVMC=*/false);
+    const StringRef Filled = functionIn(HighC, N.Outer);
+    EXPECT_TRUE(holdsInOrder(
+        Filled, {"__try {", "} __finally {",
+                 ("/* finally handler @ 0x" + N.Nested + " */").str(),
+                 "if (AbnormalTermination()) {", N.Read.str()}))
+        << Filled.str();
+    EXPECT_FALSE(Filled.contains("#error")) << Filled.str();
+  }
 }
 
 } // namespace

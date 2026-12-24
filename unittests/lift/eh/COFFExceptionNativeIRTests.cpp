@@ -4004,11 +4004,14 @@ TEST(COFFExceptionIR, RejectsRealLiftedAArch64FilterWithWidenedReturnABI) {
 /// callback.  The callback reads its parent's frame through its second
 /// argument or, when \p ReadsParentRegister, through the parent's x19 that
 /// the AArch64 runtime restores for it.  \p Params is how many of the
-/// runtime's two arguments the callback reads.
+/// runtime's two arguments the callback reads.  With \p KnownFrame the
+/// AArch64 parent's frame pointer stands 16 bytes below its entry stack
+/// pointer wherever the scope guards it: the frame the runtime passes.
 std::vector<MedFunc> sourceCallbackUnit(SEHScopeKind Kind,
                                         bool ReadsParentRegister,
                                         Arch Target = Arch::AArch64,
-                                        unsigned Params = 2) {
+                                        unsigned Params = 2,
+                                        bool KnownFrame = true) {
   constexpr va_t ParentVA = 0x140001000;
   constexpr va_t CallbackVA = 0x140002000;
   constexpr va_t MayThrowVA = 0x140003000;
@@ -4060,6 +4063,15 @@ std::vector<MedFunc> sourceCallbackUnit(SEHScopeKind Kind,
   Scope.ContinuationVA = Kind == SEHScopeKind::Finally ? 0 : Scope.HandlerVA;
   EH.SEH->Scopes.push_back(Scope);
   Parent.ExceptionMetadata = EH;
+  if (KnownFrame && Target == Arch::AArch64) {
+    Parent.FrameSize = 0x20;
+    SEHFuncletRegisterValue FramePointer;
+    FramePointer.ValueKind = SEHFuncletRegisterValue::Kind::EntryStackOffset;
+    FramePointer.Offset = -0x10;
+    Parent.SEHFuncletRegisters[CallbackVA]
+                              [getTargetRegInfo(Target).FramePointer] =
+        FramePointer;
+  }
 
   MedFunc Callback;
   Callback.Entry = CallbackVA;
@@ -4164,8 +4176,33 @@ TEST(COFFExceptionIR, SourceViewCallsAnAArch64CallbackOfItsArguments) {
     bool Calls = false;
     for (const llvm::BasicBlock &Block : *Parent)
       for (const llvm::Instruction &Inst : Block) {
-        if (const auto *Pad = llvm::dyn_cast<llvm::CatchPadInst>(&Inst))
-          Calls |= Pad->getArgOperand(0)->stripPointerCasts() == Callback;
+        if (const auto *Pad = llvm::dyn_cast<llvm::CatchPadInst>(&Inst)) {
+          // The runtime calls a filter itself. One that reads its frame runs
+          // behind an adapter that calls it with the same place in the
+          // storage the parent escapes.
+          const auto *Adapter = llvm::dyn_cast<llvm::Function>(
+              Pad->getArgOperand(0)->stripPointerCasts());
+          ASSERT_NE(Adapter, nullptr);
+          EXPECT_NE(Adapter, Callback);
+          for (const llvm::BasicBlock &Inner : *Adapter)
+            for (const llvm::Instruction &Step : Inner) {
+              const auto *Site = llvm::dyn_cast<llvm::CallBase>(&Step);
+              if (!Site || Site->getCalledFunction() != Callback)
+                continue;
+              llvm::APInt Offset(64, 0);
+              const llvm::Value *Base =
+                  Site->getArgOperand(1)->stripAndAccumulateConstantOffsets(
+                      Module->getDataLayout(), Offset,
+                      /*AllowNonInbounds=*/true);
+              const auto *Recovered = llvm::dyn_cast<llvm::CallBase>(Base);
+              ASSERT_NE(Recovered, nullptr);
+              ASSERT_NE(Recovered->getCalledFunction(), nullptr);
+              EXPECT_EQ(Recovered->getCalledFunction()->getIntrinsicID(),
+                        llvm::Intrinsic::localrecover);
+              EXPECT_EQ(Offset.getZExtValue(), 0x10u);
+              Calls = true;
+            }
+        }
         const auto *Run = llvm::dyn_cast<llvm::CallBase>(&Inst);
         if (!Run || Run->getCalledFunction() != Callback)
           continue;
@@ -4176,9 +4213,29 @@ TEST(COFFExceptionIR, SourceViewCallsAnAArch64CallbackOfItsArguments) {
         EXPECT_TRUE(Flag->getType()->isIntegerTy(32));
         EXPECT_EQ(Flag->getZExtValue(), 1u);
         EXPECT_TRUE(Run->getArgOperand(1)->getType()->isPointerTy());
+        // The frame pointer's place in the storage that stands for the
+        // parent's frame: 16 bytes below its entry stack pointer, at 0x20.
+        llvm::APInt Offset(64, 0);
+        const llvm::Value *Base =
+            Run->getArgOperand(1)->stripAndAccumulateConstantOffsets(
+                Module->getDataLayout(), Offset, /*AllowNonInbounds=*/true);
+        EXPECT_TRUE(llvm::isa<llvm::AllocaInst>(Base));
+        EXPECT_EQ(Offset.getZExtValue(), 0x10u);
         Calls = true;
       }
     EXPECT_TRUE(Calls);
+
+    // The callback reads its parent through that frame.  Without a proven
+    // one there is no frame to pass, and the parent stays without a __try.
+    llvm::LLVMContext Other;
+    auto Unproven = emitSourceView(
+        sourceCallbackUnit(Kind, false, Arch::AArch64, 2, /*KnownFrame=*/false),
+        Other);
+    ASSERT_NE(Unproven, nullptr);
+    expectVerifierClean(*Unproven);
+    ASSERT_NE(Unproven->getFunction("seh_callback_parent"), nullptr);
+    EXPECT_FALSE(
+        Unproven->getFunction("seh_callback_parent")->hasPersonalityFn());
   }
 }
 

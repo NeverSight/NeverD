@@ -4279,7 +4279,7 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
     settleByteDemand(Func, Demand, Count);
     for (auto *Read : Readbacks)
       if (!Demand.bytesRead(Read->Output))
-        Read->SourceObservedLoad = true;
+        Read->SourceObserved = true;
   }
 
   // A volatile bit test may be checked again by BUG_ON or WARN_ON.
@@ -4312,8 +4312,8 @@ void markX86LinuxObservedLoads(MedFunc &Func, Arch TheArch) {
           First->Displacement != Second->Displacement ||
           *First->Pointer != *Second->Pointer)
         continue;
-      First->Load->SourceObservedLoad = true;
-      Second->Load->SourceObservedLoad = true;
+      First->Load->SourceObserved = true;
+      Second->Load->SourceObserved = true;
     }
   }
 }

@@ -24,6 +24,7 @@
 #include "neverd/object/ELFLayout.h"
 #include "neverd/object/SectionNames.h"
 #include "neverd/support/BinaryEncoding.h"
+#include "neverd/support/CloneModule.h"
 #include "neverd/support/DwarfEH.h"
 #include "neverd/support/TargetCodegenInfo.h"
 
@@ -33,7 +34,6 @@
 #include "llvm/Support/MathExtras.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cstring>
@@ -454,7 +454,7 @@ PatchResult ELFPatcher::patch(const std::filesystem::path &InputPath,
         if (!parseLayout(Binary, Layout))
           return false;
 
-        auto CompileMod = llvm::CloneModule(Mod);
+        auto CompileMod = cloneModule(Mod);
         SourceFunctionPreparation SourcePreparation;
         std::string SourceDetail;
         if (!prepareSourceFunctionsForPatch(*CompileMod, CachedImage,

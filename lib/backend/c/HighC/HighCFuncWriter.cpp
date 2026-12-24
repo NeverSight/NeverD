@@ -17,6 +17,7 @@
 #include "../CIdentifier.h"
 #include "../COFFArm64RegisterLeaf.h"
 #include "../COFFRegisterThunk.h"
+#include "../COFFSEHFaults.h"
 #include "../COFFSEHTransfer.h"
 #include "../COFFWin32ContextReport.h"
 #include "../COFFWin32RegistrationPrologue.h"
@@ -739,6 +740,7 @@ void HighCWriter::collectLabelTargets(const HighFunc &Func) {
     for (const auto &Exit : Kept)
       FallthroughTryExits.erase(Exit);
   }
+  planSEHStates(Func);
   collectGotoTargets(Func.Body);
 }
 
@@ -2382,9 +2384,10 @@ void HighCWriter::collectNamedFrameSlots(const HighFunc &Func) {
     if (SharedFrameStorage.count(Slot.Name))
       Slot.AddressTaken = true;
   // The funclets an invoke runs read the frame at any offset from the
-  // establisher frame, a spill this body never reads back included: each slot
-  // is the frame's memory, which no copy forwarding stands in for.
-  if (!MsvcInvokes.empty() && !MsvcCatchFunclet)
+  // establisher frame, a spill this body never reads back included, and so
+  // does an SEH filter that is handed the frame: each slot is the frame's
+  // memory, which no copy forwarding stands in for.
+  if ((!MsvcInvokes.empty() && !MsvcCatchFunclet) || sehFilterReadsFrame(Func))
     for (auto &[Disp, Slot] : FrameSlots)
       Slot.AddressTaken = true;
   indexFrameSlotNames();
@@ -7164,6 +7167,7 @@ void HighCWriter::writeFunctionProjection(const HighFunc &Func) {
     Expr.forEachChildExpr([&](const ExprPtr &Child) { Self(Self, *Child); });
   };
   FinallyTransfers.clear();
+  FinallyLandings = 0;
   bool HasX87Wait = false;
   walkStmts(Func.Body, [&](const HighStmt &Stmt) {
     if (Stmt.Kind == StmtKind::SEHTry && Opts.Format == BinaryFormat::COFF)
@@ -7630,9 +7634,10 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
     // With an aligned Win32 registration frame, Clang can allocate the frame
     // base to a register reserved by inline assembly. Keep FWAIT in its real
     // protected instruction range rather than moving it to a helper.
-    if (Win32WaitFrame)
-      OS << "#if defined(__clang__) && "
-            "defined(_MSC_VER)\n__attribute__((optnone))\n#endif\n";
+    const c_stub::FaultCare Care =
+        Win32WaitFrame ? c_stub::FaultCare::InMemory : careOverFaults(Func);
+    if (!RecordEntry)
+      c_stub::writeFaultCare(OS, Care);
     if (isLocalWin64Definition(Func.Entry))
       OS << "static ";
     const auto UD0Entry = Opts.TheArch == Arch::X64
@@ -7640,8 +7645,11 @@ extern void __cdecl __neverd_eh_resume_jump(int32_t *, int32_t) __asm__("__longj
                               : std::nullopt;
     if (UD0Entry || Func.AArch64SVEContextRestore)
       OS << "__attribute__((naked)) ";
-    if (RecordEntry)
-      OS << RecordEntry->Declaration << ";\nstatic ";
+    if (RecordEntry) {
+      OS << RecordEntry->Declaration << ";\n";
+      c_stub::writeFaultCare(OS, Care);
+      OS << "static ";
+    }
     if (isMIPS(Opts.TheArch))
       OS << mips::sourceCompilerCAttribute(
           Opts.TheArch, Opts.Image,

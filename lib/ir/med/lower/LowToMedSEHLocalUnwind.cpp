@@ -14,7 +14,8 @@
 /// call it would fall through into the compiler's normal-path code and pass
 /// an interior code address.  Where the saved-frame protocol certifies the
 /// call (SEHLocalUnwindProtocol.h), it becomes what it does, before SSA: the
-/// handler calls, then a jump to the target.
+/// handler calls, then a jump to the target.  A termination handler's call
+/// that resumes the function it belongs to stays a call, and ends its path.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -27,6 +28,7 @@
 #include "neverd/loader/ExceptionFunction.h"
 #include "neverd/support/BinaryEncoding.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/Support/Error.h"
@@ -129,12 +131,11 @@ void settleLocalUnwindCalls(MedFunc &Func, const BinaryImage &Image,
     };
     for (MedOp &Op : Block.Ops) {
       if (Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst()) {
-        const Import *Imported =
-            Image.findImportStubAt(static_cast<va_t>(Op.Inputs[0].ConstVal));
-        const llvm::StringRef Name =
-            Imported ? stripLeadingUnderscores(Imported->Name)
-                     : llvm::StringRef();
-        if (isLowSEHLocalUnwindRoutine(Name)) {
+        const va_t Callee = static_cast<va_t>(Op.Inputs[0].ConstVal);
+        const Import *Imported = Image.findImportStubAt(Callee);
+        if (Imported ? isLowSEHLocalUnwindRoutine(
+                           stripLeadingUnderscores(Imported->Name))
+                     : isLowSEHLocalUnwindCallee(Image, Callee)) {
           if (Op.CalleeRegisterArgs <= 0)
             Op.CalleeRegisterArgs = 2;
           if (TargetWrite && TargetWrite->Opcode == NdOp::COPY &&
@@ -180,6 +181,23 @@ void settleLocalUnwindCalls(MedFunc &Func, const BinaryImage &Image,
       }
     }
   }
+}
+
+/// The address that the routine's call at \p Index of \p Block resumes at,
+/// where the block writes it to \p TargetReg as a constant.
+std::optional<uint64_t> resumedAddress(const MedBlock &Block, size_t Index,
+                                       uint64_t TargetReg) {
+  for (const MedOp &Op :
+       llvm::reverse(llvm::ArrayRef(Block.Ops).take_front(Index))) {
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      break;
+    if (Op.Output.Kind != MedVar::Reg || Op.Output.RegOff != TargetReg)
+      continue;
+    if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Inputs[0].isConst())
+      return Op.Inputs[0].ConstVal;
+    break;
+  }
+  return std::nullopt;
 }
 
 /// An ARM prologue may ask a helper to allocate its cookie. The call
@@ -292,11 +310,14 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   static const std::map<va_t, const LowFunc *> NoBodies;
   const std::map<va_t, const LowFunc *> &Bodies =
       SEHFrameCallees ? *SEHFrameCallees : NoBodies;
-  if (!SEHLocalUnwindExitsEnabled || !Low.ExceptionMetadata ||
-      !Low.ExceptionMetadata->SEH || Func.Blocks.empty() ||
-      (!CallsRoutine && !handlersCallLowSEHLocalUnwind(Low, *Image, Bodies)))
+  const ExceptionFunction *EH =
+      Low.ExceptionMetadata && Low.ExceptionMetadata->SEH
+          ? &*Low.ExceptionMetadata
+          : nullptr;
+  if (!SEHLocalUnwindExitsEnabled || Func.Blocks.empty() ||
+      (!CallsRoutine &&
+       (!EH || !handlersCallLowSEHLocalUnwind(Low, *Image, Bodies))))
     return;
-  const ExceptionFunction &EH = *Low.ExceptionMetadata;
   const TargetRegInfo &TRI = getTargetRegInfo(TargetArch);
   const llvm::ArrayRef<uint64_t> ArgRegs = TRI.integerParamRegs(TargetFormat);
   const uint16_t Pointer = static_cast<uint16_t>(TRI.PointerSize);
@@ -305,13 +326,17 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   size_t Work = limits::kMaxSEHEstablisherFrameWork;
   std::set<va_t> HandlerTargets;
   std::map<va_t, va_t> HandlerResumes;
-  auto Sites = certifyLowSEHLocalUnwinds(Low, *Image, TRI, Bodies, Work,
-                                         CallUnreadGPRs, /*Refused=*/nullptr,
-                                         &HandlerTargets, &HandlerResumes);
-  if (!Sites) {
-    // An uncertified call keeps its runtime form.
-    llvm::consumeError(Sites.takeError());
-    return;
+  std::vector<LowSEHLocalUnwind> Sites;
+  if (EH) {
+    auto Certified = certifyLowSEHLocalUnwinds(
+        Low, *Image, TRI, Bodies, Work, CallUnreadGPRs, /*Refused=*/nullptr,
+        &HandlerTargets, &HandlerResumes);
+    if (!Certified) {
+      // An uncertified call keeps its runtime form.
+      llvm::consumeError(Certified.takeError());
+      return;
+    }
+    Sites = std::move(*Certified);
   }
 
   std::map<va_t, int> BlockAt;
@@ -334,7 +359,8 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   // Each certified call this replaces: its block, its position there, the
   // target's block and the handlers the jump runs.  A target the exception
   // runtime enters as well keeps the runtime call: a block is one or the
-  // other.
+  // other.  A call that resumes another function, as a termination handler's
+  // does, has no target here: its path ends at it.
   struct Plan {
     const LowSEHLocalUnwind *Call = nullptr;
     int Site = -1;
@@ -344,10 +370,20 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   };
   std::vector<Plan> Plans;
   std::map<int, size_t> PlanAt;
-  for (const LowSEHLocalUnwind &Call : *Sites) {
+  // A second call in the same block follows one that never returns.
+  auto Add = [&](Plan P) {
+    if (const auto Earlier = PlanAt.find(P.Site); Earlier != PlanAt.end()) {
+      if (Plans[Earlier->second].Index < P.Index)
+        return;
+      Plans[Earlier->second].Site = -1;
+    }
+    PlanAt[P.Site] = Plans.size();
+    Plans.push_back(std::move(P));
+  };
+  for (const LowSEHLocalUnwind &Call : Sites) {
     const auto TargetBlock = BlockAt.find(Call.Target);
     std::optional<std::vector<Handler>> Handlers = unwindHandlers(
-        EH, TargetArch, Call.CallAddr, Call.ControlPc, Call.Target);
+        *EH, TargetArch, Call.CallAddr, Call.ControlPc, Call.Target);
     if (TargetBlock == BlockAt.end() || !Handlers ||
         !Func.Blocks[TargetBlock->second].ExceptionalPreds.empty())
       continue;
@@ -366,18 +402,35 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       }
     if (P.Site < 0 || !Unique)
       continue;
-    // A second call in the same block follows one that never returns.
-    if (const auto Earlier = PlanAt.find(P.Site); Earlier != PlanAt.end()) {
-      if (Plans[Earlier->second].Index < P.Index)
-        continue;
-      Plans[Earlier->second].Site = -1;
-    }
     P.Call = &Call;
     P.Target = TargetBlock->second;
     P.Handlers = std::move(*Handlers);
-    PlanAt[P.Site] = Plans.size();
-    Plans.push_back(std::move(P));
+    Add(std::move(P));
   }
+  auto Owns = [&](va_t Address) {
+    return (Low.ExceptionMetadata &&
+            Low.ExceptionMetadata->ownsCode(Address)) ||
+           llvm::any_of(Low.Blocks, [&](const LowBlock &Block) {
+             return Address >= Block.StartAddr && Address < Block.EndAddr;
+           });
+  };
+  if (CallsRoutine)
+    for (const MedBlock &Block : Func.Blocks)
+      for (size_t I = 0; I < Block.Ops.size(); ++I) {
+        const MedOp &Op = Block.Ops[I];
+        if (Op.Opcode != NdOp::CALL || !Op.NumInputs ||
+            !Op.Inputs[0].isConst() ||
+            !isLowSEHLocalUnwindCallee(*Image, Op.Inputs[0].ConstVal))
+          continue;
+        const auto Address = resumedAddress(Block, I, ArgRegs[1]);
+        if (!Address || Owns(static_cast<va_t>(normalizeCodeAddress(
+                            *Address, TargetArch, InstructionMode::Thumb))))
+          continue;
+        Plan P;
+        P.Site = Block.Id;
+        P.Index = I;
+        Add(std::move(P));
+      }
   std::erase_if(Plans, [](const Plan &P) { return P.Site < 0; });
   ModeledSEHLocalUnwindExits |=
       !Plans.empty() || !Func.SEHHandlerUnwindTargets.empty();
@@ -396,20 +449,33 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   for (size_t K = 0; K < Plans.size(); ++K)
     PlanAt[Plans[K].Site] = K;
 
-  // What runs: the blocks reached from the entry, from every block the
-  // exception runtime or a code address enters, and from any other block no
-  // edge enters, with each replaced call's block leading only to its target
-  // once \p Cut.
+  // What runs: the blocks reached from the entry, from every block a code
+  // address enters, and from any other block no edge enters, with each planned
+  // call's block leading only to its target once \p Cut.  A handler of code
+  // that does not run is entered by nothing: the walk reaches one from the
+  // code it handles.
   const size_t N = Func.Blocks.size();
+  auto HandlesOnly = [&](const MedBlock &Block) {
+    return !Block.ExceptionalPreds.empty() &&
+           !Low.OrdinaryModuleAnalysisRoots.count(Block.StartAddr) &&
+           !llvm::is_contained(Low.CodeRefTargets, Block.StartAddr) &&
+           llvm::all_of(Block.ExceptionalPreds, [&](const ExceptionalEdge &E) {
+             return E.BlockId >= 0 && static_cast<size_t>(E.BlockId) < N;
+           });
+  };
   std::vector<bool> Independent(N, false);
   for (const MedBlock &Block : Func.Blocks)
-    Independent[Block.Id] = Block.Id == 0 || Block.Preds.empty() ||
-                            !Block.ExceptionalPreds.empty() ||
-                            Low.ModuleAnalysisRoots.count(Block.StartAddr);
+    Independent[Block.Id] =
+        Block.Id == 0 ||
+        (!HandlesOnly(Block) &&
+         (Block.Preds.empty() || !Block.ExceptionalPreds.empty() ||
+          Low.ModuleAnalysisRoots.count(Block.StartAddr)));
   auto SuccsOf = [&](int B, bool Cut) -> std::vector<int> {
     if (Cut)
-      if (const auto It = PlanAt.find(B); It != PlanAt.end())
-        return {Plans[It->second].Target};
+      if (const auto It = PlanAt.find(B); It != PlanAt.end()) {
+        const Plan &P = Plans[It->second];
+        return P.Call ? std::vector<int>{P.Target} : std::vector<int>{};
+      }
     return Func.Blocks[B].Succs;
   };
   auto Reached = [&](bool Cut) {
@@ -469,8 +535,17 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       return;
 
   for (const Plan &P : Plans) {
-    const LowSEHLocalUnwind &Call = *P.Call;
     MedBlock &Site = Func.Blocks[P.Site];
+    // The call never returns: its block now leads only to the target.
+    for (int Succ : Site.Succs)
+      std::erase(Func.Blocks[Succ].Preds, Site.Id);
+    Site.Succs.clear();
+    if (!P.Call) {
+      Site.Ops.resize(P.Index + 1);
+      Site.Ops.back().DoesNotReturn = true;
+      continue;
+    }
+    const LowSEHLocalUnwind &Call = *P.Call;
     const uint32_t RemovedCallSite = Site.Ops[P.Index].CallSiteId;
     const auto At = [&](MedOp Op) {
       Op.Addr = Call.CallAddr;
@@ -551,9 +626,6 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
     Ops.push_back(At(std::move(Jump)));
     Site.Ops = std::move(Ops);
 
-    // The call never returns: its block now leads only to the target.
-    for (int Succ : Site.Succs)
-      std::erase(Func.Blocks[Succ].Preds, Site.Id);
     Site.Succs = {P.Target};
     Func.Blocks[P.Target].Preds.push_back(Site.Id);
     std::erase_if(Func.CallUnreadRegisters, [&](const auto &Entry) {
@@ -576,6 +648,7 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
       Block.ExceptionalSuccs.clear();
       Block.Preds.clear();
       Block.ExceptionalPreds.clear();
+      Func.ModuleAnalysisRoots.erase(Block.StartAddr);
       continue;
     }
     std::erase_if(Block.Preds, [&](int Id) { return Dead.count(Id); });
@@ -584,12 +657,13 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
     });
   }
   // A replaced call in code another one's jump left dead goes with it.
-  std::erase_if(
-      Func.SEHLocalUnwindExits, [&](const MedSEHLocalUnwindExit &Exit) {
-        return llvm::any_of(Plans, [&](const Plan &P) {
-          return P.Call->CallAddr == Exit.CallAddr && Dead.count(P.Site);
-        });
-      });
+  std::erase_if(Func.SEHLocalUnwindExits,
+                [&](const MedSEHLocalUnwindExit &Exit) {
+                  return llvm::any_of(Plans, [&](const Plan &P) {
+                    return P.Call && P.Call->CallAddr == Exit.CallAddr &&
+                           Dead.count(P.Site);
+                  });
+                });
   std::sort(Func.SEHLocalUnwindExits.begin(), Func.SEHLocalUnwindExits.end(),
             [](const MedSEHLocalUnwindExit &A, const MedSEHLocalUnwindExit &B) {
               return A.CallAddr < B.CallAddr;
@@ -605,7 +679,7 @@ void LowToMedConverter::modelSEHLocalUnwindExits(MedFunc &Func,
   for (MedSEHLocalUnwindExit &Exit : Func.SEHLocalUnwindExits) {
     const va_t Target = Exit.Target;
     Exit.OwnsTarget =
-        llvm::all_of(*Sites,
+        llvm::all_of(Sites,
                      [&](const LowSEHLocalUnwind &Call) {
                        return Call.Target != Target ||
                               (Call.OnlyExitsName &&

@@ -34,6 +34,12 @@ struct LLVMCAnalysisState {
   /// scalar-home loads need a separate reaching-store proof.
   std::map<const llvm::Value *, std::pair<const llvm::AllocaInst *, int64_t>>
       FramePointerLocations;
+  /// Addresses an access or a call takes that were read back from a scalar
+  /// carrying a frame's address, with the frames they may name.  A printer
+  /// that cannot resolve one spells it from the carrier, and so reaches only
+  /// the bytes the frame itself keeps.
+  std::map<const llvm::Value *, std::set<const llvm::AllocaInst *>>
+      CarriedFrameAddresses;
   /// Frame offsets reached through an ambiguous carrier stay in the backing
   /// array so named C locals cannot split a store from a read of its bytes
   /// when one of the two goes through the pointer.

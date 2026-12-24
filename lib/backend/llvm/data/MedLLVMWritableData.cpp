@@ -271,6 +271,211 @@ MedLLVMEmitter::writableDataSegOf(const MedVar &AddrVar,
   return Result;
 }
 
+MedLLVMEmitter::PointerAddressModel
+MedLLVMEmitter::pointerAddressModel(const MedVar &AddrVar,
+                                    uint64_t SegVA) const {
+  using PointerModelSeen = std::set<AddressProvenanceVarKey>;
+  // A pointer the program reads or computes as it runs (Runtime) needs no
+  // relocation. Beside an address of the image it leaves that one's model.
+  enum class Model { Runtime, Raw, Symbolized, Mixed };
+  auto mergePointerModels = [](Model Left, Model Right) {
+    if (Left == Right || Right == Model::Runtime)
+      return Left;
+    return Left == Model::Runtime ? Right : Model::Mixed;
+  };
+  // A store writes what getVar makes of a constant, so behind a frame reload
+  // (\p Stored) a constant getVar relocates is no raw one, with or without an
+  // owner. Constants of the address itself are for the resolvers to tell.
+  std::map<std::pair<AddressProvenanceVarKey, bool>, Model> PointerModelCache;
+  PointerModelSeen PointerModelActive;
+  bool SymbolizedReload = false;
+  std::function<Model(const MedVar &, int, bool)> modelOf =
+      [&](const MedVar &V, int Depth, bool Stored) -> Model {
+    const Model Unplaced = Stored ? Model::Runtime : Model::Raw;
+    if (Depth >
+        ::neverd::limits::backend::
+            kMedLLVMWritableDataMedLLVMEmitterTryResolveWritableDataPointerAddressModelDepthLimit)
+      return Model::Mixed;
+    if (V.isConst()) {
+      uint64_t ExactVA = 0;
+      uint64_t OwnerVA = InvalidVA;
+      if (!resolveMaterializableDataAddress(V, ExactVA, &OwnerVA) ||
+          OwnerVA == InvalidVA) {
+        if (Stored && dataOccurrenceSymbolizes(V))
+          return Model::Symbolized;
+        return Img->getSegmentFor(V.ConstVal) ? Model::Raw : Unplaced;
+      }
+      const Segment *OwnerSeg = Img->getSegmentFor(OwnerVA);
+      return OwnerSeg && OwnerSeg->VA == SegVA ? Model::Symbolized
+                                               : Model::Mixed;
+    }
+    const AddressProvenanceVarKey Key = addressProvenanceVarKey(V);
+    if (auto It = PointerModelCache.find({Key, Stored});
+        It != PointerModelCache.end())
+      return It->second;
+    if (!PointerModelActive.insert(Key).second)
+      return Model::Mixed;
+    auto finish = [&](Model Result) {
+      PointerModelActive.erase(Key);
+      PointerModelCache[{Key, Stored}] = Result;
+      return Result;
+    };
+    if (const PhiNode *Phi = lookupPhi(V)) {
+      std::optional<Model> Result;
+      for (const auto &[PredId, Arg] : Phi->Args) {
+        if (!phiIncomingEdgeFeasible(*Phi, PredId))
+          continue;
+        Model Arm = modelOf(Arg, Depth + 1, Stored);
+        // The copy on an edge keeps a constant without a role as it is.
+        if (Stored && Arm == Model::Symbolized && Arg.isConst() &&
+            !dataOccurrenceSymbolizes(Arg, true))
+          Arm = modelOf(Arg, Depth + 1, false);
+        Result = Result ? mergePointerModels(*Result, Arm) : Arm;
+      }
+      return finish(Result.value_or(Model::Mixed));
+    }
+    const MedOp *Def = lookupDef(V);
+    if (!Def)
+      return finish(Unplaced);
+    if (Def->Opcode == NdOp::LOAD) {
+      // A segment-relative LOAD returns a runtime FS/GS value.  Its numeric
+      // offset can coincide with a flat-image pointer-table slot, but that is
+      // not authority to classify the loaded value as already symbolized.
+      if (Def->MemoryAddressSpace != NdMemoryAddressSpace::Default)
+        return finish(Unplaced);
+      if (Def->NumInputs >= 1 &&
+          ptrTableUniqueSegment(Def->Inputs[0]).has_value())
+        return finish(Model::Symbolized);
+
+      // A frame reload has the same emitted addressing model as every exact
+      // reaching STORE source.  In particular, i386 commonly spills an
+      // already-symbolized `ptrtoint(@G + off)` and later indexes through the
+      // reload; classifying the LOAD as raw would rebase it against @G a second
+      // time.  Merge all proven reaching sources so mixed-path spills remain
+      // fail-closed/runtime-arbitrated rather than guessed.
+      std::vector<MedVar> Sources;
+      if (!collectFrameReloadSources(*Def, Sources) || Sources.empty())
+        return finish(Unplaced);
+      Model ReloadModel = Model::Runtime;
+      for (const MedVar &Source : Sources)
+        ReloadModel = mergePointerModels(
+            ReloadModel, rebuiltStoredAddress(Def->Inputs[0], Source)
+                             ? Model::Symbolized
+                             : modelOf(Source, Depth + 1, /*Stored=*/true));
+      SymbolizedReload |= ReloadModel == Model::Symbolized;
+      return finish(ReloadModel == Model::Runtime ? Unplaced : ReloadModel);
+    }
+    if (auto Forwarded = pointerPreservingInput(*Def))
+      return finish(modelOf(*Forwarded, Depth + 1, Stored));
+    auto mergeValueArms = [&](const MedVar &Left, const MedVar &Right) {
+      return mergePointerModels(modelOf(Left, Depth + 1, Stored),
+                                modelOf(Right, Depth + 1, Stored));
+    };
+    if (Def->Opcode == NdOp::SELECT && Def->NumInputs >= 3 &&
+        selectPreservesPointerValues(*Def))
+      return finish(mergeValueArms(Def->Inputs[1], Def->Inputs[2]));
+    if (Def->Opcode == NdOp::INT_OR && Def->NumInputs >= 2) {
+      MedVar Cond, ArmT, ArmF;
+      if (isMaskedSelectOr(*Def, Cond, ArmT, ArmF))
+        return finish(mergeValueArms(ArmT, ArmF));
+    }
+    switch (Def->Opcode) {
+    case NdOp::INT_ADD:
+    case NdOp::INT_SUB:
+    case NdOp::INT_OR:
+    case NdOp::INT_AND:
+    case NdOp::INT_XOR: {
+      bool SawSymbolized = false, SawRaw = false;
+      std::vector<MedVar> RawInputs;
+      for (uint8_t I = 0; I < Def->NumInputs; ++I) {
+        Model Input = modelOf(Def->Inputs[I], Depth + 1, Stored);
+        if (Input == Model::Mixed)
+          return finish(Input);
+        SawSymbolized |= Input == Model::Symbolized;
+        SawRaw |= Input == Model::Raw;
+        if (Input != Model::Symbolized)
+          RawInputs.push_back(Def->Inputs[I]);
+      }
+      if (SawSymbolized)
+        for (const MedVar &Raw : RawInputs)
+          if (!valueIsStableAddressOffset(Raw))
+            return finish(Model::Mixed);
+      return finish(SawSymbolized ? Model::Symbolized
+                    : SawRaw      ? Model::Raw
+                                  : Unplaced);
+    }
+    default:
+      return finish(Unplaced);
+    }
+  };
+  Model Result = modelOf(AddrVar, 0, /*Stored=*/false);
+  // Beside a reload that is relocated, the constants of the address itself
+  // count as getVar gives them too.
+  if (Result == Model::Mixed && SymbolizedReload &&
+      modelOf(AddrVar, 0, /*Stored=*/true) == Model::Symbolized)
+    Result = Model::Symbolized;
+  switch (Result) {
+  case Model::Symbolized:
+    return PointerAddressModel::Symbolized;
+  case Model::Mixed:
+    return PointerAddressModel::Mixed;
+  default:
+    return PointerAddressModel::Raw;
+  }
+}
+
+llvm::Value *MedLLVMEmitter::trySymbolizedPointer(const MedVar &AddrVar,
+                                                  uint64_t SegVA,
+                                                  llvm::Constant *Run,
+                                                  uint64_t RunStart,
+                                                  llvm::IRBuilder<> &Builder) {
+  // Classify the complete address expression rather than searching only one
+  // level for a PHI/SELECT.  Pointer merges routinely sit behind several
+  // COPY/cast/arithmetic forwarders; a shallow search would leave a raw arm
+  // at its stale image VA whenever another arm was already symbolized.
+  const PointerAddressModel Model = pointerAddressModel(AddrVar, SegVA);
+  if (Model == PointerAddressModel::Raw)
+    return nullptr;
+
+  llvm::Value *Raw = getVar(AddrVar, Builder);
+  if (!Raw)
+    return nullptr;
+  auto *PtrTy = llvm::PointerType::get(*Ctx, 0);
+  if (Model == PointerAddressModel::Symbolized)
+    return Raw->getType()->isPointerTy()
+               ? Raw
+               : Builder.CreateIntToPtr(Raw, PtrTy, "wrptr.symbolized");
+
+  const Segment *RunSeg = Img->getSegmentFor(RunStart);
+  uint64_t RunLen =
+      RunSeg ? (RunSeg->Size ? RunSeg->Size : RunSeg->Data.size()) : 0;
+  if (RunLen == 0)
+    return nullptr;
+  auto *I64Ty = llvm::Type::getInt64Ty(*Ctx);
+  llvm::Value *RawInt = Raw;
+  if (RawInt->getType()->isPointerTy())
+    RawInt = Builder.CreatePtrToInt(RawInt, I64Ty);
+  else if (RawInt->getType() != I64Ty)
+    RawInt = Builder.CreateZExtOrTrunc(RawInt, I64Ty);
+  llvm::Value *InOldRun = Builder.CreateAnd(
+      Builder.CreateICmpNE(RawInt, llvm::ConstantInt::get(I64Ty, 0)),
+      Builder.CreateAnd(
+          Builder.CreateICmpUGE(RawInt,
+                                llvm::ConstantInt::get(I64Ty, RunStart)),
+          Builder.CreateICmpULT(
+              RawInt, llvm::ConstantInt::get(I64Ty, RunStart + RunLen))));
+  llvm::Value *OldOff =
+      Builder.CreateSub(RawInt, llvm::ConstantInt::get(I64Ty, RunStart));
+  llvm::Value *Rebased = Builder.CreateGEP(llvm::Type::getInt8Ty(*Ctx), Run,
+                                           OldOff, "wrptr.rebased");
+  llvm::Value *AlreadySymbolized =
+      Raw->getType()->isPointerTy()
+          ? Raw
+          : Builder.CreateIntToPtr(Raw, PtrTy, "wrptr.relocated");
+  return Builder.CreateSelect(InOldRun, Rebased, AlreadySymbolized,
+                              "wrptr.mixed");
+}
+
 llvm::Value *MedLLVMEmitter::tryResolveWritableData(const MedVar &AddrVar,
                                                     uint16_t SizeHint,
                                                     llvm::IRBuilder<> &Builder,
@@ -309,178 +514,9 @@ llvm::Value *MedLLVMEmitter::tryResolveWritableData(const MedVar &AddrVar,
   // A compiler may merge two forms of the same writable-data pointer at a
   // MedIR PHI: one arm loaded from a relocated data-pointer table (already
   // emitted as ptrtoint(@writable_run + off)), and another arm materialized
-  // from an executable literal pool (still the original image VA).  MedIR
-  // phis are lowered through edge copies and allocas, so inspect the MedIR
-  // provenance here; the pre-optimization LLVM value is only an alloca load.
-  enum class PointerAddressModel { Raw, Symbolized, Mixed };
-  using PointerModelSeen = std::set<AddressProvenanceVarKey>;
-  auto mergePointerModels = [](PointerAddressModel Left,
-                               PointerAddressModel Right) {
-    if (Left == Right)
-      return Left;
-    return PointerAddressModel::Mixed;
-  };
-  std::map<AddressProvenanceVarKey, PointerAddressModel> PointerModelCache;
-  PointerModelSeen PointerModelActive;
-  std::function<PointerAddressModel(const MedVar &, int)> pointerAddressModel =
-      [&](const MedVar &V, int Depth) -> PointerAddressModel {
-    if (Depth >
-        ::neverd::limits::backend::
-            kMedLLVMWritableDataMedLLVMEmitterTryResolveWritableDataPointerAddressModelDepthLimit)
-      return PointerAddressModel::Mixed;
-    if (V.isConst()) {
-      uint64_t ExactVA = 0;
-      uint64_t OwnerVA = InvalidVA;
-      if (!resolveMaterializableDataAddress(V, ExactVA, &OwnerVA) ||
-          OwnerVA == InvalidVA)
-        return PointerAddressModel::Raw;
-      const Segment *OwnerSeg = Img->getSegmentFor(OwnerVA);
-      return OwnerSeg && OwnerSeg->VA == *SegVA
-                 ? PointerAddressModel::Symbolized
-                 : PointerAddressModel::Mixed;
-    }
-    const AddressProvenanceVarKey Key = addressProvenanceVarKey(V);
-    if (auto It = PointerModelCache.find(Key); It != PointerModelCache.end())
-      return It->second;
-    if (!PointerModelActive.insert(Key).second)
-      return PointerAddressModel::Mixed;
-    auto finish = [&](PointerAddressModel Result) {
-      PointerModelActive.erase(Key);
-      PointerModelCache[Key] = Result;
-      return Result;
-    };
-    if (const PhiNode *Phi = lookupPhi(V)) {
-      std::optional<PointerAddressModel> Result;
-      for (const auto &[PredId, Arg] : Phi->Args) {
-        if (!phiIncomingEdgeFeasible(*Phi, PredId))
-          continue;
-        PointerAddressModel Arm = pointerAddressModel(Arg, Depth + 1);
-        Result = Result ? mergePointerModels(*Result, Arm) : Arm;
-      }
-      return finish(Result.value_or(PointerAddressModel::Mixed));
-    }
-    const MedOp *Def = lookupDef(V);
-    if (!Def)
-      return finish(PointerAddressModel::Raw);
-    if (Def->Opcode == NdOp::LOAD) {
-      // A segment-relative LOAD returns a runtime FS/GS value.  Its numeric
-      // offset can coincide with a flat-image pointer-table slot, but that is
-      // not authority to classify the loaded value as already symbolized.
-      if (Def->MemoryAddressSpace != NdMemoryAddressSpace::Default)
-        return finish(PointerAddressModel::Raw);
-      if (Def->NumInputs >= 1 &&
-          ptrTableUniqueSegment(Def->Inputs[0]).has_value())
-        return finish(PointerAddressModel::Symbolized);
-
-      // A frame reload has the same emitted addressing model as every exact
-      // reaching STORE source.  In particular, i386 commonly spills an
-      // already-symbolized `ptrtoint(@G + off)` and later indexes through the
-      // reload; classifying the LOAD as raw would rebase it against @G a second
-      // time.  Merge all proven reaching sources so mixed-path spills remain
-      // fail-closed/runtime-arbitrated rather than guessed.
-      std::vector<MedVar> Sources;
-      if (!collectFrameReloadSources(*Def, Sources) || Sources.empty())
-        return finish(PointerAddressModel::Raw);
-      std::optional<PointerAddressModel> ReloadModel;
-      for (const MedVar &Source : Sources) {
-        PointerAddressModel SourceModel =
-            pointerAddressModel(Source, Depth + 1);
-        ReloadModel = ReloadModel
-                          ? mergePointerModels(*ReloadModel, SourceModel)
-                          : SourceModel;
-      }
-      return finish(ReloadModel.value_or(PointerAddressModel::Mixed));
-    }
-    if (auto Forwarded = pointerPreservingInput(*Def))
-      return finish(pointerAddressModel(*Forwarded, Depth + 1));
-    auto mergeValueArms = [&](const MedVar &Left, const MedVar &Right) {
-      return mergePointerModels(pointerAddressModel(Left, Depth + 1),
-                                pointerAddressModel(Right, Depth + 1));
-    };
-    if (Def->Opcode == NdOp::SELECT && Def->NumInputs >= 3 &&
-        selectPreservesPointerValues(*Def))
-      return finish(mergeValueArms(Def->Inputs[1], Def->Inputs[2]));
-    if (Def->Opcode == NdOp::INT_OR && Def->NumInputs >= 2) {
-      MedVar Cond, ArmT, ArmF;
-      if (isMaskedSelectOr(*Def, Cond, ArmT, ArmF))
-        return finish(mergeValueArms(ArmT, ArmF));
-    }
-    switch (Def->Opcode) {
-    case NdOp::INT_ADD:
-    case NdOp::INT_SUB:
-    case NdOp::INT_OR:
-    case NdOp::INT_AND:
-    case NdOp::INT_XOR: {
-      bool SawSymbolized = false;
-      std::vector<MedVar> RawInputs;
-      for (uint8_t I = 0; I < Def->NumInputs; ++I) {
-        PointerAddressModel Input =
-            pointerAddressModel(Def->Inputs[I], Depth + 1);
-        if (Input == PointerAddressModel::Mixed)
-          return finish(Input);
-        SawSymbolized |= Input == PointerAddressModel::Symbolized;
-        if (Input == PointerAddressModel::Raw)
-          RawInputs.push_back(Def->Inputs[I]);
-      }
-      if (SawSymbolized)
-        for (const MedVar &Raw : RawInputs)
-          if (!valueIsStableAddressOffset(Raw))
-            return finish(PointerAddressModel::Mixed);
-      return finish(SawSymbolized ? PointerAddressModel::Symbolized
-                                  : PointerAddressModel::Raw);
-    }
-    default:
-      return finish(PointerAddressModel::Raw);
-    }
-  };
-  auto resolveMixedPointerPhi = [&]() -> llvm::Value * {
-    // Classify the complete address expression rather than searching only one
-    // level for a PHI/SELECT.  Pointer merges routinely sit behind several
-    // COPY/cast/arithmetic forwarders; a shallow search would leave a raw arm
-    // at its stale image VA whenever another arm was already symbolized.
-    PointerAddressModel Model = pointerAddressModel(AddrVar, 0);
-    if (Model == PointerAddressModel::Raw)
-      return nullptr;
-
-    llvm::Value *Raw = getVar(AddrVar, Builder);
-    if (!Raw)
-      return nullptr;
-    auto *PtrTy = llvm::PointerType::get(*Ctx, 0);
-    if (Model == PointerAddressModel::Symbolized)
-      return Raw->getType()->isPointerTy()
-                 ? Raw
-                 : Builder.CreateIntToPtr(Raw, PtrTy, "wrptr.symbolized");
-
-    const Segment *RunSeg = Img->getSegmentFor(RunStart);
-    uint64_t RunLen =
-        RunSeg ? (RunSeg->Size ? RunSeg->Size : RunSeg->Data.size()) : 0;
-    if (RunLen == 0)
-      return nullptr;
-    auto *I64Ty = llvm::Type::getInt64Ty(*Ctx);
-    llvm::Value *RawInt = Raw;
-    if (RawInt->getType()->isPointerTy())
-      RawInt = Builder.CreatePtrToInt(RawInt, I64Ty);
-    else if (RawInt->getType() != I64Ty)
-      RawInt = Builder.CreateZExtOrTrunc(RawInt, I64Ty);
-    llvm::Value *InOldRun = Builder.CreateAnd(
-        Builder.CreateICmpNE(RawInt, llvm::ConstantInt::get(I64Ty, 0)),
-        Builder.CreateAnd(
-            Builder.CreateICmpUGE(RawInt,
-                                  llvm::ConstantInt::get(I64Ty, RunStart)),
-            Builder.CreateICmpULT(
-                RawInt, llvm::ConstantInt::get(I64Ty, RunStart + RunLen))));
-    llvm::Value *OldOff =
-        Builder.CreateSub(RawInt, llvm::ConstantInt::get(I64Ty, RunStart));
-    llvm::Value *Rebased = Builder.CreateGEP(llvm::Type::getInt8Ty(*Ctx), RunGV,
-                                             OldOff, "wrptr.rebased");
-    llvm::Value *AlreadySymbolized =
-        Raw->getType()->isPointerTy()
-            ? Raw
-            : Builder.CreateIntToPtr(Raw, PtrTy, "wrptr.relocated");
-    return Builder.CreateSelect(InOldRun, Rebased, AlreadySymbolized,
-                                "wrptr.mixed");
-  };
-  if (llvm::Value *P = resolveMixedPointerPhi())
+  // from an executable literal pool (still the original image VA).
+  if (llvm::Value *P =
+          trySymbolizedPointer(AddrVar, *SegVA, RunGV, RunStart, Builder))
     return P;
 
   auto i386WritableBlendAddr = [&](const MedVar &V) -> bool {

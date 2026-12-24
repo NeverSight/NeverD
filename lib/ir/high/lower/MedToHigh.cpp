@@ -70,6 +70,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_set>
+#include <utility>
 
 #define DEBUG_TYPE "neverd-med-to-high"
 
@@ -1061,8 +1062,7 @@ bool MedToHighConverter::memoryReadReachesCallTarget(const MedVar &Value,
   if (!ReadBlock)
     return false;
   const MedOp &Read = ReadBlock->Ops[ReadIdx];
-  if (Read.SourceObservedLoad ||
-      Read.MemoryOrdering != NdMemoryOrdering::None ||
+  if (Read.SourceObserved || Read.MemoryOrdering != NdMemoryOrdering::None ||
       Read.MemoryAddressSpace != NdMemoryAddressSpace::Default)
     return false;
   const uint64_t StackPointer = getTargetRegInfo(TargetArch).StackPointer;
@@ -2048,62 +2048,54 @@ HighFunc MedToHighConverter::convert(const MedFunc &Med, Arch TheArch) {
       EH->Registration)
     return convertOnce(Med, TheArch);
   // Reverse postorder can scatter a guarded range so that no __try holds it,
-  // which address order may keep whole.  The layout that leaves fewer guarded
-  // ranges unstructured is kept; on a tie reverse postorder stays.  How many
-  // gotos either prints never enters the choice.  The observers see only the
-  // conversion that is kept.
+  // which address order may keep whole, and folding the branches of either
+  // can leave a range in parts of two arms.  The first layout that leaves the
+  // fewest guarded ranges unstructured, and among those has the fewest tries
+  // that jumps enter late, is kept.  How many gotos any prints never enters
+  // the choice.  The observers see only the conversion that is kept.
+  const auto Restore =
+      llvm::make_scope_exit([&] { Layout = SEHLayout::ReversePostorder; });
+  const auto Unobserved = [&](SEHLayout As) {
+    auto Expression = std::exchange(ExpressionObserver, {});
+    auto Clone = std::exchange(ExpressionCloneObserver, {});
+    auto Statement = std::exchange(StatementObserver, {});
+    Layout = As;
+    HighFunc Func = convertOnce(Med, TheArch);
+    ExpressionObserver = std::move(Expression);
+    ExpressionCloneObserver = std::move(Clone);
+    StatementObserver = std::move(Statement);
+    return Func;
+  };
   const bool Observed =
       ExpressionObserver || ExpressionCloneObserver || StatementObserver;
-  if (Observed && ObservationReset) {
-    // Reverse postorder is kept unless it leaves a guarded range
-    // unstructured, so the observers watch it, and are told to forget it
-    // only when address order does better.
-    SEHAddressOrder = false;
-    HighFunc Func = convertOnce(Med, TheArch);
-    if (Func.UnstructuredExceptionRegions) {
-      auto Expression = std::move(ExpressionObserver);
-      auto Clone = std::move(ExpressionCloneObserver);
-      auto Statement = std::move(StatementObserver);
-      ExpressionObserver = {};
-      ExpressionCloneObserver = {};
-      StatementObserver = {};
-      SEHAddressOrder = true;
-      const HighFunc Ordered = convertOnce(Med, TheArch);
-      ExpressionObserver = std::move(Expression);
-      ExpressionCloneObserver = std::move(Clone);
-      StatementObserver = std::move(Statement);
-      if (Ordered.UnstructuredExceptionRegions <
-          Func.UnstructuredExceptionRegions) {
-        ObservationReset();
-        Func = convertOnce(Med, TheArch);
-      }
+  // Reverse postorder is usually kept, so observers that can be told to
+  // forget what they saw watch it, and another conversion only when it does
+  // better.
+  const bool Watched = Observed && ObservationReset;
+  Layout = SEHLayout::ReversePostorder;
+  HighFunc Func = Watched ? convertOnce(Med, TheArch)
+                          : Unobserved(SEHLayout::ReversePostorder);
+  SEHLayout Kept = SEHLayout::ReversePostorder;
+  const auto Misses = [&](const HighFunc &Converted) {
+    return std::pair(Converted.UnstructuredExceptionRegions, LateTryEntries);
+  };
+  auto Least = Misses(Func);
+  for (SEHLayout Next : {SEHLayout::AddressOrder, SEHLayout::RegionsFirst}) {
+    if (!Least.first && !Least.second)
+      break;
+    HighFunc Other = Unobserved(Next);
+    if (const auto Missed = Misses(Other); Missed < Least) {
+      Func = std::move(Other);
+      Least = Missed;
+      Kept = Next;
     }
-    SEHAddressOrder = false;
-    return Func;
   }
-  auto SavedExpression = std::move(ExpressionObserver);
-  auto SavedClone = std::move(ExpressionCloneObserver);
-  auto SavedStatement = std::move(StatementObserver);
-  ExpressionObserver = {};
-  ExpressionCloneObserver = {};
-  StatementObserver = {};
-  SEHAddressOrder = false;
-  HighFunc Func = convertOnce(Med, TheArch);
-  if (Func.UnstructuredExceptionRegions) {
-    SEHAddressOrder = true;
-    HighFunc Ordered = convertOnce(Med, TheArch);
-    if (Ordered.UnstructuredExceptionRegions <
-        Func.UnstructuredExceptionRegions)
-      Func = std::move(Ordered);
-    else
-      SEHAddressOrder = false;
-  }
-  ExpressionObserver = std::move(SavedExpression);
-  ExpressionCloneObserver = std::move(SavedClone);
-  StatementObserver = std::move(SavedStatement);
-  if (Observed)
+  if (Observed && !(Watched && Kept == SEHLayout::ReversePostorder)) {
+    if (Watched)
+      ObservationReset();
+    Layout = Kept;
     Func = convertOnce(Med, TheArch);
-  SEHAddressOrder = false;
+  }
   return Func;
 }
 
@@ -2317,8 +2309,8 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   // CFG. Publish those edges before control-flow cleanup can discard or move
   // their target statements; the funclet bodies are attached module-wide.
   const bool EarlyExceptionRegions =
-      SEHSharedFallthrough || SplitNestedFinally ||
-      !Func.CxxContinuationTargets.empty() ||
+      Layout == SEHLayout::RegionsFirst || SEHSharedFallthrough ||
+      SplitNestedFinally || !Func.CxxContinuationTargets.empty() ||
       (Med.ExceptionMetadata && Med.ExceptionMetadata->Registration &&
        Med.ExceptionMetadata->Registration->hasCxxCallbackStack());
   const auto &ReturnTRI = getTargetRegInfo(TargetArch);

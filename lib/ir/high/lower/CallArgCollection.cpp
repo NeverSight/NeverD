@@ -129,14 +129,8 @@ void collectSpilledStackArgs(const CallArgScan &Scan,
 
     // The incoming value of a scratch register that carries no argument is
     // undefined: storing it, as an alignment `push rax` does, passes nothing.
-    if (Scan.Convention && Scan.Convention->UndefinedIncomingScratchRegisters &&
-        Stored.Kind == MedVar::Reg && Stored.SSAVer == 0 &&
-        Stored.RegOff != Scan.SpRegOff && !preserved(Stored) &&
-        gprFamilyOf(Scan.TheArch, Stored.RegOff) &&
-        llvm::none_of(Layout.Registers, [&](uint64_t Reg) {
-          return gprFamilyOf(Scan.TheArch, Reg) ==
-                 gprFamilyOf(Scan.TheArch, Stored.RegOff);
-        }))
+    if (Scan.Function && holdsUndefinedIncomingScratch(
+                             *Scan.Function, Scan.TheArch, Format, Stored))
       return;
     // Nor does an indirect call take a prologue's save of a register's
     // incoming value (`push {r4, r6, r7, lr}` above the outgoing area).

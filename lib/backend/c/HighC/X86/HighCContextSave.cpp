@@ -36,8 +36,9 @@ bool HighCWriter::x64SavesUngivenRegister(
   // is not variadic.  One that stores the RAX it was entered with, and reads
   // none of the three, saves registers, as Go's asyncPreempt and debugCall
   // do for the code they interrupt: the argument registers stored beside it
-  // are saved, not taken.  The stores of R10 and R11 may be gone by now, as
-  // dead ones are.  Without RAX, four stored arguments are a constructor.
+  // are saved, not taken.  The store of one of R10 and R11 without the other
+  // may be gone by now, as dead ones are (keepsInterruptedRegisters).  Without
+  // RAX, four stored arguments are a constructor.
   return Use(x86reg::RAX) == X64EntryUse::Stored &&
          Use(x86reg::R10) != X64EntryUse::Read &&
          Use(x86reg::R11) != X64EntryUse::Read;

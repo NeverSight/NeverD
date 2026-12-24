@@ -25,6 +25,7 @@
 #include "neverd/backend/codegen/COFF/COFFReloc.h"
 #include "neverd/backend/codegen/COFF/COFFSourceImage.h"
 #include "neverd/object/PELayout.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -37,7 +38,6 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cassert>
@@ -401,7 +401,7 @@ PatchResult COFFPatcher::patch(const std::filesystem::path &InputPath,
           return false;
         }
 
-        auto CompileMod = llvm::CloneModule(Mod);
+        auto CompileMod = cloneModule(Mod);
         const bool SourceReplacement =
             InputKind == RewriteInputKind::ReplacementIR;
         if (SourceReplacement) {

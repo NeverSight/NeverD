@@ -1354,6 +1354,9 @@ private:
   void splitBlocks();
   void linkSuccessors(LowFunc &Func, const std::map<va_t, int> &AddrToBlock);
   void linkExceptionalSuccessors(LowFunc &Func);
+  /// Take from \p Func the `__except` blocks its scope table names for guarded
+  /// code the function does not hold, as behind a `return`.
+  void dropUnenteredSEHHandlers(LowFunc &Func);
   void classifyInsn(InsnRecord &Rec);
   /// A CALL to its next instruction may target a known no-return entry rather
   /// than form a get-PC pair. Preserve the decoded call and its ABI boundary.
@@ -3517,14 +3520,17 @@ private:
   /// guest dispatch as a function-pointer tail call would change semantics.
   std::set<va_t> LostValidatedJumpTableBranches;
   /// The table each jump recoverOwnLabelTableBranches dispatched by value
-  /// reads: its address, the read of the slot the dispatch compares, and
-  /// how many bytes each unit of displacement represents. The
-  /// table's address is no address of the lifted program, so neither is the
-  /// jump's value; the slot is the same number in both.
+  /// reads: its address, the value the dispatch compares, and how many bytes
+  /// each unit of displacement represents. The table's address is no address
+  /// of the lifted program, so neither is the jump's value. The slot is the
+  /// same number in both, and is what the dispatch compares, except for a
+  /// table of RVAs: there it is the index, and IndexLabels holds the label
+  /// that each one selects.
   struct OwnLabelTableRead {
     va_t Base = 0;
-    JumpTableSelectorUseRef Slot;
+    JumpTableSelectorUseRef Compared;
     uint32_t Scale = 1;
+    std::vector<va_t> IndexLabels;
   };
   std::map<va_t, OwnLabelTableRead> OwnLabelTableReads;
   /// Code references codeRefOnlyBasesOwnTables proved to be tables of this

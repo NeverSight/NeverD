@@ -83,6 +83,7 @@
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedSyscallConvention.h"
+#include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/libc/LibCFloatingArguments.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
@@ -1447,6 +1448,20 @@ HighCWriter::implicitIntegerConversion(const HighExpr &E, const TypeRef &To) {
   return Text;
 }
 
+std::string HighCWriter::observedObjectText(const TypeRef &Type,
+                                            const HighExpr &Address,
+                                            bool Write) {
+  const std::string Name = typeToC(Type);
+  const std::string Qualifiers = Write ? "volatile" : "const volatile";
+  if (Type && c_memory::assumesAlignment(Type->Size))
+    return c_memory::packedObject(Name, Qualifiers,
+                                  "(uintptr_t)(" + addrStr(Address) + ")");
+  // Before a pointer type the qualifiers would be those of its pointee.
+  const bool Pointer = Type && Type->Kind == NdTypeKind::Ptr;
+  return "*(" + (Pointer ? Name + " " + Qualifiers : Qualifiers + " " + Name) +
+         " *)(uintptr_t)(" + addrStr(Address) + ")";
+}
+
 std::string HighCWriter::storedValueText(const HighExpr &Value,
                                          const TypeRef &To,
                                          NdMemoryOrdering Ordering) {
@@ -2483,6 +2498,8 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         exprStr(*E.Operands[0]),
         E.IntrinsicId == Intrinsic::X86LinuxVaStart ? VaStartLastNamed : "");
   }
+  if (const auto Setjmp = MsvcSetjmps.find(&E); Setjmp != MsvcSetjmps.end())
+    return msvcSetjmpText(E, Setjmp->second);
   // A call that may unwind into a landing pad prints only in its thunk.
   if (!ItaniumCallSites.empty() && !RenderingItaniumThunk && E.CallSiteAddr &&
       !ItaniumCallOutsideBridge && ItaniumCallSites.count(E.CallSiteAddr))
@@ -4635,6 +4652,11 @@ bool HighCWriter::unknownCallOperand(const HighExpr *Op,
     return true;
   if (Inner->Kind != ExprKind::Var && Inner->Kind != ExprKind::Phi)
     return false;
+  // A field a thunk's call reads in place of an operand holds what the
+  // function stored there, though no statement assigns the field.
+  if (Inner->Var.Kind == MedVar::Temp &&
+      SubstitutedVarNames.count(Inner->Var.Id))
+    return false;
   // The unwinder hands a landing pad its exception object and selector; no
   // statement assigns them, but they are the pad's own values, not unknown.
   if (Inner->Var.Kind == MedVar::EHException ||
@@ -4981,7 +5003,15 @@ void HighCWriter::collectCapturedEntryRegisters(const HighFunc &Func) {
                    : X64EntryUse::Read;
       }))
     CallerSaved += CallerSavedParameters;
-  if (CallerSaved < kContextSaveCallerSaved) {
+  // LLVM C captures the registers of a function that keeps those of the code
+  // it interrupted, however few it stores.
+  const bool Interrupted =
+      keepsInterruptedRegisters(Opts.TheArch, [&](uint64_t Register) {
+        const auto Used = Uses.find(Register);
+        return Used != Uses.end() && Used->second.Capture &&
+               !Used->second.Parameter;
+      });
+  if (CallerSaved < kContextSaveCallerSaved && !Interrupted) {
     // The frame pointer alone is still a context's: a function that stores
     // the one it was entered with and reads it no other way keeps its
     // caller's frame, as Go's mcall, gosave and morestack do in gobuf.bp.
@@ -5661,6 +5691,13 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
   auto KeepExtra = [&](size_t I) {
     return I < Have && isCtorDisplayOperand(E.Operands[I].get());
   };
+  // A constructor or destructor passes the parameters its symbol states,
+  // whatever they look like: C runs the call, which needs them.
+  const size_t Stated =
+      Msvc && (Msvc->Kind == MsvcCalleeKind::Ctor ||
+               Msvc->Kind == MsvcCalleeKind::Dtor)
+          ? Clamp(msvcMemberArgCount(resolvedCallTarget(E)).value_or(0))
+          : 0;
   if (const auto Callee = debugCallee(E)) {
     if ((Callee->Name == Name && includesHeaderOf(Name)) ||
         libc::floatingCallArguments(*Callee, Opts.TheArch, Opts.Format, Dbg))
@@ -5708,19 +5745,20 @@ size_t HighCWriter::debugCallArgLimit(const HighExpr &E) const {
                                   : 0;
       if (Msvc && Msvc->ArityKind == MsvcArityKind::CtorDrop)
         return std::max(
-            msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra),
-            Declared);
+            {msvcPrintedArgLimit(*Msvc, Clamped, UnknownAt, KeepExtra),
+             Declared, Stated});
       if (Msvc && Msvc->ArityKind == MsvcArityKind::Fixed)
-        return std::max(std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs)),
-                        Declared);
+        return std::max({std::min(Clamped, static_cast<size_t>(Msvc->MaxArgs)),
+                         Declared, Stated});
       return std::max(Clamped, Declared);
     }
   }
   if (Msvc)
-    return std::max(msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra),
-                    Msvc->Kind == MsvcCalleeKind::Dtor
-                        ? msvcSyntheticFixedParameters(*Msvc)
-                        : size_t(0));
+    return std::max({msvcPrintedArgLimit(*Msvc, Have, UnknownAt, KeepExtra),
+                     Msvc->Kind == MsvcCalleeKind::Dtor
+                         ? msvcSyntheticFixedParameters(*Msvc)
+                         : size_t(0),
+                     Stated});
   // A routine with a C library prototype takes its parameters.
   if (const libc::LibCPrototype *Prototype = calleePrototype(E);
       Prototype && !Prototype->Variadic)
@@ -9898,8 +9936,7 @@ std::string HighCWriter::exprStrImpl(const HighExpr &E, int ParentPrec,
     if (E.Operands.empty())
       return "/* bad load */";
     if (E.SourceObservedLoad)
-      return "(*(const volatile " + typeToC(E.Type) + " *)(uintptr_t)(" +
-             addrStr(*E.Operands[0]) + "))";
+      return "(" + observedObjectText(E.Type, *E.Operands[0], false) + ")";
     // A plain access through an integer alias has exactly the alias's type:
     // `*(_QWORD *)p` is a uint64_t.
     auto Access = [&](std::string Text) {

@@ -179,6 +179,9 @@ inline constexpr size_t kPipelineLowIRAddressRetreatsBeforeJoin = 128;
 // inventories need at most 0.73 visits per operation (a Go arm64 runtime),
 // and only three Go arm64 arbitrations need more than the fixed allowance.
 inline constexpr size_t kPipelineLowIRAddressVisitsPerOp = 2;
+// The inventories the EH continuations need may record one address use for
+// this many operations of the module where that exceeds their fixed budget.
+inline constexpr size_t kPipelineLowIROpsPerAddressUse = 16;
 inline constexpr size_t kPipelineLowIRMaxOutgoingStackCells = 64;
 inline constexpr size_t kPipelineLowIRMaxBytes = size_t(256) << 20;
 // Table/stack proofs can dominate bodies only a few KiB long, so medium

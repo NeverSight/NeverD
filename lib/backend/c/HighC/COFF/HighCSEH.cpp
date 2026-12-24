@@ -7,14 +7,22 @@
 /// Keep native dispatch visible when its protected ranges are not reducible.
 //===----------------------------------------------------------------------===//
 
+#include "../../../../ir/high/pass/HighFlowGraph.h"
+#include "../../../../ir/high/structure/HighCFSimplifyDetail.h"
+#include "../../COFFSEHFaults.h"
+#include "../../COFFSEHStates.h"
 #include "../HighCWriter.h"
 
 #include "neverd/ir/TargetRegInfo.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/ADT/SparseBitVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringMap.h"
 
 #include <algorithm>
+#include <functional>
 #include <stdexcept>
 
 namespace neverd {
@@ -39,6 +47,476 @@ bool isSEHHandlerEntryBody(const HighEHClause &Clause,
 }
 
 } // namespace
+
+c_stub::FaultCare HighCWriter::careOverFaults(const HighFunc &Func) const {
+  using c_stub::FaultCare;
+  using Names = llvm::SparseBitVector<>;
+  // A `__finally`'s statements and a filter are functions of their own in C.
+  const auto RunsApart = [](const HighStmt &S, size_t Clause) {
+    return S.Kind == StmtKind::SEHTry &&
+           S.EHClauses[Clause].Kind == HighEHClauseKind::SEHFinally;
+  };
+  const std::function<bool(const HighExpr &)> Calls = [&](const HighExpr &E) {
+    if (E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
+        (E.IsIndirectCall || !c_stub::isCompilerKnownRoutine(E.CallTarget)))
+      return true;
+    bool Found = false;
+    E.forEachChildExpr(
+        [&](const ExprPtr &Child) { Found = Found || Calls(*Child); });
+    return Found;
+  };
+  // Whether \p List enters an `__except` around it by a call or a
+  // `__finally`, and whether it can fault at all.
+  bool Faults = false;
+  const std::function<bool(const std::vector<HighStmt> &)> CallsOut =
+      [&](const std::vector<HighStmt> &List) {
+        return llvm::any_of(List, [&](const HighStmt &S) {
+          if (stmtHiddenFromC(S))
+            return false;
+          bool Found = false;
+          forEachExpr(S, [&](const ExprPtr &E) { Found = Found || Calls(*E); });
+          Faults |= highStmtMayFault(S);
+          Found = Found || CallsOut(S.Body) || CallsOut(S.ElseBody) ||
+                  CallsOut(S.DefaultBody) ||
+                  llvm::any_of(S.Cases, [&](const SwitchCase &C) {
+                    return CallsOut(C.Body);
+                  });
+          for (size_t I = 0; I < S.EHClauseBodies.size() && !Found; ++I)
+            Found = RunsApart(S, I) ? !S.EHClauseBodies[I].empty()
+                                    : CallsOut(S.EHClauseBodies[I]);
+          return Found;
+        });
+      };
+  std::vector<const HighStmt *> Tries;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    if (S.Kind != StmtKind::SEHTry || !S.EHIsReducible ||
+        S.EHClauses.size() != S.EHClauseBodies.size() ||
+        llvm::none_of(S.EHClauses, [](const HighEHClause &Clause) {
+          return Clause.Kind == HighEHClauseKind::SEHExcept;
+        }))
+      return;
+    Faults = false;
+    if (!CallsOut(S.Body) && Faults)
+      Tries.push_back(&S);
+  });
+  if (Tries.empty())
+    return FaultCare::None;
+
+  llvm::StringMap<unsigned> Numbers;
+  const auto Number = [&](llvm::StringRef Name) {
+    return Numbers.try_emplace(Name, Numbers.size()).first->second;
+  };
+  const auto Slot = [&](const HighExpr &Address) -> std::optional<unsigned> {
+    if (const auto At = frameDisplacement(Address))
+      return Number("@" + std::to_string(*At));
+    return std::nullopt;
+  };
+  const std::function<void(const HighExpr &, Names &)> Read =
+      [&](const HighExpr &E, Names &Into) {
+        if (E.Kind == ExprKind::Var || E.Kind == ExprKind::Phi) {
+          // An address in the frame is computed again where it is used.
+          if (frameDisplacement(E))
+            return;
+          const std::string Name = copyForwardName(varName(E.Var));
+          Into.set(Number(Name));
+          // One that prints as the value it stands for reads what that reads.
+          if (const auto It = ValueForward.find(Name);
+              It != ValueForward.end() && It->second && It->second != &E)
+            Read(*It->second, Into);
+          return;
+        }
+        if (E.Kind == ExprKind::Load && !E.Operands.empty() && E.Operands[0])
+          if (const auto At = Slot(*E.Operands[0])) {
+            Into.set(*At);
+            return;
+          }
+        E.forEachChildExpr([&](const ExprPtr &Child) { Read(*Child, Into); });
+      };
+  const auto Written = [&](const HighStmt &S) -> std::optional<unsigned> {
+    if (S.Kind == StmtKind::Assign && S.Dst &&
+        (S.Dst->Kind == ExprKind::Var || S.Dst->Kind == ExprKind::Phi))
+      return Number(copyForwardName(varName(S.Dst->Var)));
+    return S.Kind == StmtKind::Store && S.StoreAddr ? Slot(*S.StoreAddr)
+                                                    : std::nullopt;
+  };
+
+  // What each statement still needs from before it.
+  const HighFlowGraph Flow(Func.Body, [&](const HighStmt &S) {
+    return (S.Kind == StmtKind::Goto && S.GotoTarget == InvalidVA) ||
+           isNoReturnCallStmt(S);
+  });
+  if (!Flow.Complete)
+    return FaultCare::InMemory;
+  std::vector<Names> Needs(Flow.Nodes.size());
+  std::vector<std::vector<size_t>> Before(Flow.Nodes.size());
+  std::vector<std::optional<unsigned>> Defines(Flow.Nodes.size());
+  std::vector<size_t> Work;
+  for (size_t N = 0; N < Flow.Nodes.size(); ++N) {
+    for (const size_t Next : Flow.Nodes[N].Successors)
+      Before[Next].push_back(N);
+    const HighStmt *S = Flow.Nodes[N].Statement;
+    if (!S || stmtHiddenFromC(*S))
+      continue;
+    forEachRhsExpr(*S, [&](const ExprPtr &E) { Read(*E, Needs[N]); });
+    if (S->Dst && S->Dst->Kind != ExprKind::Var &&
+        S->Dst->Kind != ExprKind::Phi)
+      Read(*S->Dst, Needs[N]);
+    Defines[N] = Written(*S);
+    Work.push_back(N);
+  }
+  while (!Work.empty()) {
+    const size_t N = Work.back();
+    Work.pop_back();
+    for (const size_t P : Before[N]) {
+      Names Kept = Needs[N];
+      if (Defines[P])
+        Kept.reset(*Defines[P]);
+      if ((Needs[P] |= Kept))
+        Work.push_back(P);
+    }
+  }
+
+  // Clang keeps in memory what a function apart shares with this one, and
+  // what the `__try` itself touches.
+  const std::function<void(const std::vector<HighStmt> &, Names &)> Touch =
+      [&](const std::vector<HighStmt> &List, Names &Into) {
+        walkStmts(List, [&](const HighStmt &S) {
+          if (stmtHiddenFromC(S))
+            return;
+          forEachExpr(S, [&](const ExprPtr &E) { Read(*E, Into); });
+          if (const auto Name = Written(S))
+            Into.set(*Name);
+        });
+      };
+  Names Shared;
+  walkStmts(Func.Body, [&](const HighStmt &S) {
+    for (size_t I = 0; I < S.EHClauses.size(); ++I) {
+      if (S.EHClauses[I].FilterValue)
+        Read(*S.EHClauses[I].FilterValue, Shared);
+      if (I < S.EHClauseBodies.size() && RunsApart(S, I))
+        Touch(S.EHClauseBodies[I], Shared);
+    }
+  });
+  // Where the code of clause \p I of \p Try begins.
+  const auto EntryOf = [&](const HighStmt &Try, size_t I) {
+    const std::vector<HighStmt> &Handler = Try.EHClauseBodies[I];
+    if (!Handler.empty()) {
+      const size_t Entry = Flow.NodeOf.at(&Handler.front());
+      // The label of a do-while enters its body.
+      return Handler.front().Kind == StmtKind::DoWhile
+                 ? Flow.Nodes[Entry].Successors.front()
+                 : Entry;
+    }
+    const auto Label = Flow.LabelAt.find(Try.EHClauses[I].HandlerVA);
+    return Label != Flow.LabelAt.end() ? Label->second
+                                       : Flow.ListNext.at(&Handler);
+  };
+  if (llvm::any_of(Tries, [&](const HighStmt *Try) {
+        Names InMemory = Shared;
+        Touch(Try->Body, InMemory);
+        for (size_t I = 0; I < Try->EHClauses.size(); ++I) {
+          if (Try->EHClauses[I].Kind != HighEHClauseKind::SEHExcept)
+            continue;
+          Names Lost = Needs[EntryOf(*Try, I)];
+          Lost.intersectWithComplement(InMemory);
+          if (!Lost.empty())
+            return true;
+        }
+        return false;
+      }))
+    return FaultCare::InMemory;
+
+  using c_stub::ConstantComputations;
+  using Constant = ConstantComputations::Kind;
+  ConstantComputations Constants(Flow.Nodes.size() + 1);
+  // Its first point is the function's entry; node N is point N + 1.
+  Constants.go(0, Flow.Entry + 1);
+  // An object of the program is named where it is read or written.
+  const auto NamesItself = [&](const HighExpr &Address) {
+    const auto Object = constAddress(Address);
+    return (Object && Opts.Image && Opts.Image->getSegmentFor(*Object)) ||
+           Slot(Address);
+  };
+  const std::function<void(const HighExpr &, size_t)> Need =
+      [&](const HighExpr &E, size_t At) {
+        if (const auto Place = frameDisplacement(E)) {
+          Constants.need(At, Constant::FrameAddress,
+                         static_cast<uint64_t>(*Place));
+          return;
+        }
+        const auto IsFloat = [](const HighExpr &Value) {
+          return Value.Type && Value.Type->Kind == NdTypeKind::Float;
+        };
+        switch (E.Kind) {
+        case ExprKind::Var:
+        case ExprKind::Phi:
+          if (const auto It =
+                  ValueForward.find(copyForwardName(varName(E.Var)));
+              It != ValueForward.end() && It->second && It->second != &E)
+            Need(*It->second, At);
+          return;
+        case ExprKind::Const:
+          if (IsFloat(E) ? E.ConstVal != 0
+                         : c_stub::isWideNumber(
+                               E.ConstVal, E.Type ? E.Type->Size : sizeof(va_t),
+                               Opts.TheArch))
+            Constants.need(At,
+                           isAddressProvenance(E.ConstProvenance)
+                               ? Constant::Address
+                               : Constant::Number,
+                           E.ConstVal);
+          return;
+        case ExprKind::Load:
+          if (!E.Operands.empty() && E.Operands[0] &&
+              NamesItself(*E.Operands[0]))
+            return;
+          break;
+        case ExprKind::Call:
+          if (!E.IsIndirectCall && DefinedFunctionsByAddress.count(E.CallAddr))
+            Constants.expand(At);
+          break;
+        case ExprKind::UnaryOp:
+        case ExprKind::Cast:
+          if (IsFloat(E) ||
+              (!E.Operands.empty() && E.Operands[0] && IsFloat(*E.Operands[0])))
+            Constants.need(At, Constant::Operation,
+                           static_cast<uint64_t>(E.Kind) << 32 |
+                               static_cast<uint64_t>(E.Op));
+          break;
+        case ExprKind::BinOp:
+          // A division by a number becomes a multiplication by another one.
+          if ((E.Op == NdOp::INT_DIV || E.Op == NdOp::INT_SDIV ||
+               E.Op == NdOp::INT_REM || E.Op == NdOp::INT_SREM) &&
+              E.Type && E.Type->Size > 4 && E.Operands.size() == 2 &&
+              E.Operands[1]->Kind == ExprKind::Const)
+            Constants.need(At, Constant::Operation, E.Operands[1]->ConstVal);
+          break;
+        default:
+          break;
+        }
+        E.forEachChildExpr([&](const ExprPtr &Child) { Need(*Child, At); });
+      };
+  for (size_t N = 0; N < Flow.Nodes.size(); ++N) {
+    for (const size_t Next : Flow.Nodes[N].Successors)
+      Constants.go(N + 1, Next + 1);
+    const HighStmt *S = Flow.Nodes[N].Statement;
+    if (!S || stmtHiddenFromC(*S))
+      continue;
+    forEachRhsExpr(*S, [&](const ExprPtr &E) {
+      if (E != S->StoreAddr || !NamesItself(*E))
+        Need(*E, N + 1);
+    });
+    if (S->Kind == StmtKind::SEHTry &&
+        S->EHClauses.size() == S->EHClauseBodies.size())
+      for (size_t I = 0; I < S->EHClauses.size(); ++I) {
+        const size_t Entry = EntryOf(*S, I) + 1;
+        walkStmts(S->Body, [&](const HighStmt &Guarded) {
+          Constants.go(Flow.NodeOf.at(&Guarded) + 1, Entry);
+        });
+      }
+  }
+  return llvm::any_of(Tries,
+                      [&](const HighStmt *Try) {
+                        for (size_t I = 0; I < Try->EHClauses.size(); ++I)
+                          if (Try->EHClauses[I].Kind ==
+                                  HighEHClauseKind::SEHExcept &&
+                              Constants.spanFault(EntryOf(*Try, I) + 1))
+                            return true;
+                        return false;
+                      })
+             ? FaultCare::InMemory
+             : FaultCare::NoInline;
+}
+
+std::string HighCWriter::sehTestLabel(unsigned Number) {
+  return "__neverd_seh_test_" + std::to_string(Number);
+}
+
+void HighCWriter::planSEHStates(const HighFunc &Func) {
+  SEHLandings.clear();
+  SEHLandingsBehind.clear();
+  SEHLandingsAtTest.clear();
+  // A region that is not reducible prints no `__try` (the SEHTry case).
+  const auto PrintsTry = [](const HighStmt &S) {
+    return S.Kind == StmtKind::SEHTry && S.EHIsReducible &&
+           S.EHClauses.size() == 1 && S.EHClauseBodies.size() == 1;
+  };
+  const auto IsExcept = [](const HighStmt &Try) {
+    return Try.EHClauses.front().Kind == HighEHClauseKind::SEHExcept;
+  };
+  bool Excepts = false;
+  walkStmts(Func.Body,
+            [&](const HighStmt &S) { Excepts |= PrintsTry(S) && IsExcept(S); });
+  if (!Excepts)
+    return;
+  const HighFlowGraph Flow(Func.Body, [&](const HighStmt &S) {
+    return (S.Kind == StmtKind::Goto && S.GotoTarget == InvalidVA) ||
+           isNoReturnCallStmt(S);
+  });
+  const auto Quiet = [&](const HighExpr &Address, uint64_t, bool) {
+    return frameDisplacement(Address).has_value();
+  };
+  c_stub::SEHStateFlow States;
+  for (const HighFlowGraph::Node &Node : Flow.Nodes)
+    States.add(Node.Statement && !stmtHiddenFromC(*Node.Statement) &&
+               highStmtMayFault(*Node.Statement, Quiet));
+  States.enter(static_cast<unsigned>(Flow.Entry));
+  // The node of a do-while is its test; its body is what is entered.
+  const auto Entered = [&](size_t N) {
+    const HighFlowGraph::Node &Node = Flow.Nodes[N];
+    return static_cast<unsigned>(Node.Statement && Node.Statement->Kind ==
+                                                       StmtKind::DoWhile
+                                     ? Node.Successors.front()
+                                     : N);
+  };
+
+  // The bodies a jump can leave: the `__try` of an `__except`, whose state it
+  // takes along, and a `__finally`, a function of its own in C.
+  struct Place {
+    size_t Around;
+    bool Guards;
+    bool Apart;
+  };
+  std::vector<Place> Places{{0, false, false}};
+  std::vector<size_t> PlaceOf(Flow.Nodes.size(), 0);
+  // Whether a jump from \p From to \p To takes the state of a `__try` along.
+  // One out of a `__finally` is made again in front of its try.
+  const auto LeavesATry = [&](size_t From, size_t To) {
+    std::set<size_t> Holding;
+    for (size_t P = To; Holding.insert(P).second; P = Places[P].Around)
+      ;
+    bool Leaves = false;
+    for (; !Holding.count(From); From = Places[From].Around)
+      Leaves = !Places[From].Apart && (Leaves || Places[From].Guards);
+    return Leaves;
+  };
+  // Where each jump lands: at a statement, whose label a goto names or whose
+  // head a `continue` goes on with, at the test of a do-while, or behind the
+  // loop or switch a `break` leaves.
+  enum class At { Statement, Test, Behind };
+  std::map<size_t, std::pair<size_t, At>> Jumps;
+  // The addresses that may have a label before the statement being read.
+  std::set<va_t> Seen;
+  const std::function<void(const std::vector<HighStmt> &, size_t,
+                           const HighStmt *, const HighStmt *,
+                           const std::vector<va_t> &)>
+      Walk = [&](const std::vector<HighStmt> &List, size_t In,
+                 const HighStmt *Loop, const HighStmt *Breaks,
+                 const std::vector<va_t> &Leave) {
+        for (size_t I = 0; I < List.size(); ++I) {
+          const HighStmt &S = List[I];
+          const size_t N = Flow.NodeOf.at(&S);
+          PlaceOf[N] = In;
+          const bool IsLoop = S.Kind == StmtKind::While ||
+                              S.Kind == StmtKind::DoWhile ||
+                              S.Kind == StmtKind::For;
+          const HighStmt *Continues = IsLoop ? &S : Loop;
+          const HighStmt *Left =
+              IsLoop || S.Kind == StmtKind::Switch ? &S : Breaks;
+          std::vector<va_t> OwnLeave;
+          if (S.Kind == StmtKind::Goto) {
+            const auto Label = Flow.LabelAt.find(S.GotoTarget);
+            if (Label != Flow.LabelAt.end() && !S.LeavesTry &&
+                !isFallthroughTryExit(S) &&
+                (S.AbnormalExit || !llvm::is_contained(Leave, S.GotoTarget)))
+              Jumps.emplace(N, std::pair(Label->second, At::Statement));
+          } else if (S.Kind == StmtKind::Break && Breaks) {
+            Jumps.emplace(N, std::pair(Flow.NodeOf.at(Breaks), At::Behind));
+          } else if (S.Kind == StmtKind::Continue && Loop) {
+            Jumps.emplace(N, std::pair(Flow.NodeOf.at(Loop),
+                                       Loop->Kind == StmtKind::DoWhile
+                                           ? At::Test
+                                           : At::Statement));
+          } else if (S.Kind == StmtKind::SEHTry) {
+            OwnLeave = tryLeaveTargets(List, I);
+            llvm::erase_if(OwnLeave, [&](va_t A) { return Seen.count(A); });
+          }
+          Seen.insert(S.Addr);
+          if (S.Kind == StmtKind::While)
+            Seen.insert(S.LoopHeaderAddr);
+          size_t Body = In;
+          const bool Try = PrintsTry(S);
+          if (Try) {
+            Body = Places.size();
+            Places.push_back({In, IsExcept(S), false});
+          }
+          const auto Starts = [&](const std::vector<HighStmt> &Part) {
+            if (!Part.empty())
+              States.enter(Entered(Flow.NodeOf.at(&Part.front())));
+          };
+          if (Try)
+            Starts(S.Body);
+          const bool Nested = S.Kind == StmtKind::SEHTry ||
+                              S.Kind == StmtKind::CxxTry ||
+                              S.Kind == StmtKind::ItaniumTry;
+          Walk(S.Body, Body, Continues, Left, Nested ? OwnLeave : Leave);
+          Walk(S.ElseBody, In, Loop, Breaks, Leave);
+          for (const SwitchCase &Case : S.Cases)
+            Walk(Case.Body, In, Loop, Left, Leave);
+          Walk(S.DefaultBody, In, Loop, Left, Leave);
+          for (size_t C = 0; C < S.EHClauseBodies.size(); ++C) {
+            const std::vector<HighStmt> &Clause = S.EHClauseBodies[C];
+            size_t Around = In;
+            if (Try && !IsExcept(S)) {
+              Around = Places.size();
+              Places.push_back({In, false, true});
+            }
+            Starts(Clause);
+            // An arm without a body goes on at its handler.
+            if (Try && Clause.empty() && IsExcept(S)) {
+              const auto Handler =
+                  Flow.LabelAt.find(S.EHClauses.front().HandlerVA);
+              States.enter(
+                  FallthroughExceptArms.count(&S) ||
+                          Handler == Flow.LabelAt.end()
+                      ? static_cast<unsigned>(Flow.ListNext.at(&Clause))
+                      : Entered(Handler->second));
+            }
+            Walk(Clause, Around, Loop, Breaks, {});
+          }
+        }
+      };
+  Walk(Func.Body, 0, nullptr, nullptr, {});
+
+  // Each place a jump out of a try lands is a point of its own, before the
+  // code there.
+  std::map<std::pair<size_t, At>, unsigned> LandingAt;
+  std::map<unsigned, std::pair<const HighStmt *, At>> Landings;
+  for (size_t N = 0; N < Flow.Nodes.size(); ++N) {
+    unsigned From = static_cast<unsigned>(N);
+    if (const auto Jump = Jumps.find(N);
+        Jump != Jumps.end() &&
+        LeavesATry(PlaceOf[N], PlaceOf[Jump->second.first])) {
+      const auto [Landing, New] = LandingAt.try_emplace(Jump->second, 0);
+      if (New) {
+        Landing->second = States.add();
+        Landings.emplace(Landing->second,
+                         std::pair(Flow.Nodes[Jump->second.first].Statement,
+                                   Jump->second.second));
+      }
+      States.go(From, Landing->second, true);
+      if (!New)
+        continue;
+      From = Landing->second;
+    }
+    for (const size_t Next : Flow.Nodes[N].Successors)
+      States.go(From, static_cast<unsigned>(Next));
+  }
+  for (const unsigned Point : States.landings()) {
+    const auto &[Stmt, Where] = Landings.at(Point);
+    switch (Where) {
+    case At::Statement:
+      SEHLandings.insert(Stmt);
+      break;
+    case At::Test:
+      SEHLandingsAtTest.emplace(Stmt, SEHLandingsAtTest.size() + 1);
+      break;
+    case At::Behind:
+      SEHLandingsBehind.insert(Stmt);
+      break;
+    }
+  }
+}
 
 std::string HighCWriter::sehFilterName(const HighEHClause &Clause) {
   if (Clause.Kind != HighEHClauseKind::SEHExcept || !Clause.FilterOrActionVA ||
@@ -116,6 +594,31 @@ HighCWriter::sehFilterFrameOffset(const HighEHClause &Clause) const {
       return -static_cast<int64_t>(At->second);
   }
   return std::nullopt;
+}
+
+bool HighCWriter::sehFilterReadsFrame(const HighFunc &Func) const {
+  bool Reads = false;
+  walkStmts(Func.Body, [&](const HighStmt &Stmt) {
+    Reads |= llvm::any_of(Stmt.EHClauses, [&](const HighEHClause &Clause) {
+      return sehFilterFrameOffset(Clause).has_value();
+    });
+  });
+  return Reads;
+}
+
+bool HighCWriter::sehFilterLacksFrame(const HighEHClause &Clause) const {
+  if (Clause.Kind != HighEHClauseKind::SEHExcept || !Clause.FilterOrActionVA ||
+      Clause.FilterValue)
+    return false;
+  const auto Found = DefinedFunctionsByAddress.find(Clause.FilterOrActionVA);
+  if (Found == DefinedFunctionsByAddress.end() || !Found->second)
+    return false;
+  // The call passes the exception pointers and, where the frame storage
+  // stands for it, the frame (sehFilterCallText).
+  const size_t Takes = emittedParamCount(*Found->second);
+  const size_t Passes =
+      (Takes != 0) + (FrameStorageActive && sehFilterFrameOffset(Clause));
+  return Takes > Passes;
 }
 
 std::string HighCWriter::sehFilterCallText(const HighEHClause &Clause) {

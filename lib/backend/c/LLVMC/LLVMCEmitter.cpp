@@ -42,6 +42,7 @@
 #include "../render/X86/X86Bound.h"
 #include "../render/X86/X86CompressExpand.h"
 #include "../render/X86/X86DescriptorState.h"
+#include "../render/X86/X86DivideError.h"
 #include "../render/X86/X86FPStateHelpers.h"
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86FourSource.h"
@@ -99,6 +100,7 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMWin64CallStackInput.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/LLVMX86ShadowStackAsm.h"
@@ -118,6 +120,7 @@
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/RelocationProvenance.h"
+#include "neverd/support/CloneModule.h"
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
@@ -144,7 +147,6 @@
 #include "llvm/Transforms/Scalar/ScalarizeMaskedMemIntrin.h"
 #include "llvm/Transforms/Scalar/Scalarizer.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
@@ -1080,9 +1082,10 @@ void LLVMCWriter::writeModuleBody(llvm::Module &Mod) {
   // thunks and descriptors the unit's functions pass to its routines.
   const llvm::Function *ItaniumRoutine =
       Mod.getFunction(llvmc::ItaniumInvokeRoutine);
-  llvm::SmallVector<const llvm::Function *, 3> MsvcRoutines;
+  llvm::SmallVector<const llvm::Function *, 4> MsvcRoutines;
   for (llvm::StringRef Name : {llvm::StringRef("neverd_eh_msvc_invoke"),
                                llvm::StringRef("neverd_eh_msvc_invoke_gs"),
+                               llvm::StringRef("neverd_eh_msvc_setjmp"),
                                llvm::StringRef("neverd_eh_msvc_throw_info")})
     if (const llvm::Function *Routine = Mod.getFunction(Name))
       MsvcRoutines.push_back(Routine);
@@ -1377,6 +1380,7 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
   std::map<std::string, ScalarIntegerThreeWay> IntegerThreeWays;
   std::map<std::string, ScalarUnary> ScalarUnaries;
   FPStateHelperNames.clear();
+  X86DivideErrorHelper.clear();
   AArch64MemoryHelpers.clear();
   SyscallHelperNames.clear();
   // The image's copy of an object a C library header declares (optarg, by
@@ -1597,6 +1601,10 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
               llvm::report_fatal_error(
                   "shadow stack read target/type mismatch");
           }
+          if (X86DivideErrorHelper.empty() &&
+              x86DivideErrorDivisor(*CI, Opts.TheArch))
+            X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
+                X86DivideErrorCHelper, "nd_divide_error");
           if (const SyscallConvention *Syscall =
                   modeledSyscallInlineAsm(Opts.TheArch, *CI)) {
             auto [It, Inserted] =
@@ -1913,6 +1921,8 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
                               Shape.Kind == llvm::Intrinsic::fptosi_sat,
                               FPToIntegerPolicy::Saturate});
   }
+  if (!X86DivideErrorHelper.empty())
+    writeX86DivideErrorCHelper(OS.stream(), X86DivideErrorHelper, Opts.TheArch);
   writeX86FPScalarValueCHelpers(OS, FPStateHelperNames);
   for (const auto &[Word, Name] : AArch64MemoryHelpers)
     writeAArch64AddressMemoryCHelper(
@@ -3711,6 +3721,10 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     }
     if (Fn.hasFnAttribute("neverd.x64_dispatch_frame"))
       OS << "__attribute__((ms_abi)) ";
+    // The compiler knows a second return only by the declaration, and keeps
+    // no value in a register across the call then.
+    if (Fn.isDeclaration() && Fn.hasFnAttribute(llvm::Attribute::ReturnsTwice))
+      OS << "__attribute__((returns_twice)) ";
     // An i386 stdcall routine pops the arguments its calls push, which a C
     // compiler leaves to it only by its declaration: where its parameters
     // fill the slots its names spell (c_library::stdcallImportPops).
@@ -4333,7 +4347,7 @@ bool emitWithoutDefinitions(LLVMCEmitter &Emitter, const llvm::Module &Mod,
                             llvm::raw_ostream &Out, const CEmitterOptions &Opts,
                             DebugContext *Dbg, const BinaryImage *Img) {
   llvm::ValueToValueMapTy Map;
-  std::unique_ptr<llvm::Module> Copy = llvm::CloneModule(Mod, Map);
+  std::unique_ptr<llvm::Module> Copy = cloneModule(Mod, Map);
   for (const auto &Definition : LeftOut) {
     llvm::Value *Copied = Map.lookup(Definition.first);
     llvm::cast<llvm::Function>(Copied)->deleteBody();
@@ -4466,7 +4480,7 @@ bool LLVMCEmitter::emit(llvm::Module &Mod, llvm::raw_ostream &Out,
   std::optional<llvm::ValueToValueMapTy> ValueMap(std::in_place);
   // The projection clones the whole module even for a single selected body.
   ValueMap->reserve(Mod.getInstructionCount());
-  auto Projection = llvm::CloneModule(Mod, *ValueMap);
+  auto Projection = cloneModule(Mod, *ValueMap);
   // Normalization can remove an otherwise unused frame_end/rsp_init marker.
   // Capture its display context on the private allocation before DCE so
   // debug stack offsets still name the same bytes after normalization.

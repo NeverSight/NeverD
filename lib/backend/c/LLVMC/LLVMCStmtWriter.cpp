@@ -85,6 +85,7 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/backend/llvm/X86/LLVMX86AddressSpaces.h"
 #include "neverd/backend/llvm/X86/LLVMX86DivRem.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/backend/llvm/X86/LLVMX86FPStateAsm.h"
 #include "neverd/backend/llvm/X86/LLVMX86SHA.h"
 #include "neverd/backend/llvm/X86/LLVMX86ShadowStackAsm.h"
@@ -1870,6 +1871,51 @@ bool LLVMCWriter::writeDeferredUnknownCopy(llvm::Instruction &Inst,
   return true;
 }
 
+/// Whether C moves a value of \p Type in one access of that size.
+static bool isScalarOfC(const llvm::Type &Type) {
+  return Type.isIntegerTy(8) || Type.isIntegerTy(16) || Type.isIntegerTy(32) ||
+         Type.isIntegerTy(64) || Type.isFloatTy() || Type.isDoubleTy() ||
+         Type.isPointerTy();
+}
+
+bool LLVMCWriter::isThroughPointer(const llvm::Value *Address) const {
+  if (Analysis.FramePointerLocations.count(Address) ||
+      Analysis.CarriedFrameAddresses.count(Address))
+    return false;
+  // An offset or an index leaves the access in the object it starts from.
+  llvm::SmallVector<const llvm::Value *, 4> Work{Address};
+  llvm::SmallPtrSet<const llvm::Value *, 8> Seen;
+  while (!Work.empty() &&
+         Seen.size() <
+             ::neverd::limits::backend::
+                 kLLVMCExprWriterLLVMCWriterPeelPointerOffsetSeenSizeLimit) {
+    const llvm::Value *V = Work.pop_back_val();
+    if (!Seen.insert(V).second)
+      continue;
+    if (llvm::isa<llvm::GlobalValue, llvm::AllocaInst>(V))
+      return false;
+    const auto *Op = llvm::dyn_cast<llvm::Operator>(V);
+    if (!Op)
+      continue;
+    const unsigned Code = Op->getOpcode();
+    if (Code == llvm::Instruction::Add || Code == llvm::Instruction::Or)
+      Work.push_back(Op->getOperand(1));
+    if (Code == llvm::Instruction::Add || Code == llvm::Instruction::Or ||
+        Code == llvm::Instruction::Sub ||
+        Code == llvm::Instruction::GetElementPtr ||
+        Code == llvm::Instruction::Freeze || llvm::Instruction::isCast(Code))
+      Work.push_back(Op->getOperand(0));
+  }
+  return true;
+}
+
+bool LLVMCWriter::isDiscardedRead(const llvm::LoadInst &Load) const {
+  return Load.isVolatile() && !Load.isAtomic() && Load.use_empty() &&
+         Load.getPointerAddressSpace() == 0 &&
+         (isScalarOfC(*Load.getType()) || Load.getType()->isIntegerTy(128)) &&
+         isThroughPointer(Load.getPointerOperand());
+}
+
 void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
   if (llvm_source_unknown::isValue(&Inst))
     return;
@@ -2070,10 +2116,16 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     OS << "}\n";
     return;
   }
+  // Every write to image data is volatile, and a named object needs no word of
+  // it. One through a pointer may be a touch, or stand where a fault shows what
+  // was written before: a Windows program can catch either.
   if (const auto *SI = llvm::dyn_cast<llvm::StoreInst>(&Inst);
       SI && SI->getPointerAddressSpace() == 0 &&
-      (SI->isAtomic() || (SI->isVolatile() &&
-                          SI->getValueOperand()->getType()->isIntegerTy(8)))) {
+      (SI->isAtomic() ||
+       (SI->isVolatile() && (SI->getValueOperand()->getType()->isIntegerTy(8) ||
+                             (Opts.Format == BinaryFormat::COFF &&
+                              isScalarOfC(*SI->getValueOperand()->getType()) &&
+                              isThroughPointer(SI->getPointerOperand())))))) {
     const llvm::Value *Address = SI->getPointerOperand();
     std::string AddressText;
     if (std::string Image = imageDataCName(Address); !Image.empty())
@@ -2085,8 +2137,13 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     if (!SI->isAtomic()) {
       // Merge stores can target device memory. Keep each byte observable.
       emitIndent(Indent);
-      OS << "*(volatile uint8_t*)(" << AddressText
-         << ") = " << valueStr(SI->getValueOperand()) << ";\n";
+      const llvm::Value *Stored = SI->getValueOperand();
+      const std::string Type = typeToCLLVM(Stored->getType());
+      if (Stored->getType()->isPointerTy())
+        OS << "*(" << Type << " volatile*)(";
+      else
+        OS << "*(volatile " << Type << "*)(";
+      OS << AddressText << ") = " << valueStr(Stored) << ";\n";
       return;
     }
     const char *Ordering = "__ATOMIC_RELAXED";
@@ -2127,12 +2184,16 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
     const std::string Type = typeToCLLVM(Load->getType());
     const llvm::Value *Address = Load->getPointerOperand();
     std::string AddressText;
+    // An object the unit declares has the alignment of its type.
+    bool Declared = true;
     if (std::string Image = imageDataCName(Address); !Image.empty())
       AddressText = "&" + Image;
     else if (const auto *Slot = asAllocaPointer(Address))
       AddressText = "&" + getName(Slot);
-    else
+    else {
       AddressText = valueStr(Address);
+      Declared = false;
+    }
     if (!OnlyFunction && !Load->isAtomic())
       if (const auto *Global = llvm::dyn_cast<llvm::GlobalVariable>(
               llvm::getUnderlyingObject(Address));
@@ -2142,11 +2203,26 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         // volatile scalar access without claiming its original alignment or
         // a separate scalar object's C effective type.
         emitIndent(Indent);
-        OS << getName(Load)
-           << " = ((const volatile struct __attribute__((packed, may_alias)) { "
-           << Type << " value; } *)(" << AddressText << "))->value;\n";
+        OS << getName(Load) << " = "
+           << c_memory::packedObject(Type, "const volatile",
+                                     "(" + AddressText + ")")
+           << ";\n";
         return;
       }
+    const uint64_t Bytes =
+        CurMod->getDataLayout().getTypeStoreSize(Load->getType());
+    if (!Load->isAtomic() && !Declared && c_memory::assumesAlignment(Bytes) &&
+        Load->getAlign().value() < Bytes) {
+      emitIndent(Indent);
+      if (isDiscardedRead(*Load))
+        OS << "(void)";
+      else
+        OS << getName(Load) << " = ";
+      OS << c_memory::packedObject(Type, "const volatile",
+                                   "(" + AddressText + ")")
+         << ";\n";
+      return;
+    }
     const std::string Pointer = "(" + Type +
                                 (Load->isVolatile() ? " volatile" : "") +
                                 "*)(" + AddressText + ")";
@@ -2160,6 +2236,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         Ordering = "__ATOMIC_SEQ_CST";
       OS << "__atomic_load(" << Pointer << ", &" << getName(Load) << ", "
          << Ordering << ");\n";
+    } else if (isDiscardedRead(*Load)) {
+      OS << "(void)*(" << Pointer << ");\n";
     } else if (RegistrationReads.contains(Load)) {
       OS << getName(Load) << " = __neverd_seh_load32(" << Pointer << ");\n";
     } else {
@@ -2847,10 +2925,17 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           return;
         if (writeRawMemoryCopy(Inst, Indent))
           return;
+        const std::string Type = typeToCLLVM(Stored->getType());
+        const std::string Pointer = valueStr(SI->getPointerOperand());
+        const uint64_t Bytes =
+            CurMod->getDataLayout().getTypeStoreSize(Stored->getType());
         emitIndent(Indent);
-        OS << "*(" << typeToCLLVM(SI->getValueOperand()->getType()) << "*)"
-           << valueStr(SI->getPointerOperand()) << " = "
-           << integerPointerOperandStr(SI->getValueOperand()) << ";\n";
+        if (SI->isVolatile() && c_memory::assumesAlignment(Bytes) &&
+            SI->getAlign().value() < Bytes)
+          OS << c_memory::packedObject(Type, "volatile", "(" + Pointer + ")");
+        else
+          OS << "*(" << Type << "*)" << Pointer;
+        OS << " = " << integerPointerOperandStr(Stored) << ";\n";
         if (DeferredUnknownFlags.count(Stored) &&
             !ObservedKnownBits.count(Stored) && !ReadingDeferredPayload)
           LastObservedStore = SI;
@@ -3494,7 +3579,7 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
             // replaced by the structured region's fallthrough. Later nested
             // regions can discover a goto that the reference scan predicted
             // would inline, so retain its position just like a full block.
-            writeBlockLabel(RegionBB);
+            writeBlockLabel(RegionBB, Indent + 1);
             for (llvm::Instruction &RegionInst :
                  *const_cast<llvm::BasicBlock *>(&RegionBB)) {
               if (&RegionInst == RegionBB.getTerminator() ||
@@ -3705,12 +3790,10 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         }
       }
       llvm::SmallVector<const llvm::BasicBlock *, 16> JoinRegion;
-      llvm::SmallVector<const llvm::BasicBlock *, 4> JoinSide;
       const llvm::BasicBlock *JoinArm = nullptr;
       const llvm::BasicBlock *JoinTarget = nullptr;
-      if (!Cond.empty() &&
-          laterTrueArmJoinsFallthrough(From, Else, JoinRegion, JoinSide,
-                                       JoinArm, JoinTarget)) {
+      if (!Cond.empty() && laterTrueArmJoinsFallthrough(From, Else, JoinRegion,
+                                                        JoinArm, JoinTarget)) {
         llvm::SmallPtrSet<const llvm::BasicBlock *, 16> JoinSet(
             JoinRegion.begin(), JoinRegion.end());
         for (const llvm::BasicBlock *Block : JoinRegion)
@@ -3726,7 +3809,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         emitIndent(Indent);
         OS << "} else {\n";
         {
-          llvm::SaveAndRestore<BracedLayout> InJoin(BracedRegion, {&JoinSet});
+          llvm::SaveAndRestore<BracedLayout> InJoin(BracedRegion,
+                                                    {&JoinSet, JoinTarget});
           for (const llvm::BasicBlock &RegionBB : *From->getParent()) {
             if (JoinSet.count(&RegionBB))
               writeBasicBlock(RegionBB, Indent + 1);
@@ -3734,12 +3818,16 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
         }
         emitIndent(Indent);
         OS << "}\n";
+        // An arm of the region laid out behind the join is done only if its
+        // branch printed it, which records it. Otherwise the branch jumps to
+        // it, and it prints at its own place.
         for (const llvm::BasicBlock *Block : JoinRegion)
           InlinedFallthroughBlocks.insert(Block);
-        for (const llvm::BasicBlock *Block : JoinSide)
-          InlinedFallthroughBlocks.insert(Block);
         InlinedFallthroughBlocks.insert(JoinArm);
-        ReferencedBlocks.erase(JoinTarget);
+        if (joinPrintsNext(From, JoinTarget))
+          ReferencedBlocks.erase(JoinTarget);
+        else
+          writeGoto(From, JoinTarget, Indent);
         return;
       }
       // A one-line default assign that the skip and the else-if both reach
@@ -4026,7 +4114,8 @@ void LLVMCWriter::writeInstructionImpl(llvm::Instruction &Inst, int Indent) {
           if (!LateCond.empty()) {
             emitIndent(Indent);
             OS << "if (" << condStr(Br->getCondition()) << ") {\n";
-            writeCondTrueEdge(From, Then, Indent + 1);
+            // The late block's statements follow the brace, not the next one.
+            writeCondTrueEdge(From, Then, Indent + 1, false);
             emitIndent(Indent);
             OS << "}\n";
             for (llvm::Instruction &LateInst :
@@ -6051,6 +6140,16 @@ bool LLVMCWriter::writeInlineAsmCall(llvm::CallInst &Call,
       throw std::invalid_argument("invalid owned REP completion assembly");
     emitIndent(Indent);
     OS << *Code;
+    return true;
+  }
+
+  if (const llvm::Value *Divisor = x86DivideErrorDivisor(Call, Opts.TheArch)) {
+    if (AfterCxxThrow)
+      return true;
+    if (X86DivideErrorHelper.empty())
+      llvm::report_fatal_error("the divide error has no helper in this unit");
+    emitIndent(Indent);
+    OS << X86DivideErrorHelper << "(" << valueStr(Divisor) << ");\n";
     return true;
   }
 
@@ -9313,7 +9412,7 @@ void LLVMCWriter::writeInvertedFalseSkip(const llvm::BasicBlock *From,
     }
     emitIndent(Indent);
     OS << "} else {\n";
-    writeBlockLabel(*SelDef);
+    writeBlockLabel(*SelDef, Indent + 1);
     WriteArm(SelDef, Indent + 1);
     emitIndent(Indent);
     OS << "}\n";
@@ -9340,7 +9439,9 @@ void LLVMCWriter::writeInvertedFalseSkip(const llvm::BasicBlock *From,
         straightLineFalseSkip(Check, CheckBr->getSuccessor(1)) &&
         printBranchTarget(CheckBr->getSuccessor(0)) ==
             printBranchTarget(Then)) {
-      writeInstruction(*const_cast<llvm::CondBrInst *>(CheckBr), Indent + 1);
+      for (llvm::Instruction &Inst : *const_cast<llvm::BasicBlock *>(Check))
+        if (!llvm::isa<llvm::AllocaInst>(&Inst))
+          writeInstruction(Inst, Indent + 1);
       InlinedFallthroughBlocks.insert(Check);
     } else {
       const bool FallsThrough =
@@ -10050,7 +10151,7 @@ void LLVMCWriter::writeInvoke(llvm::InvokeInst &Invoke, const std::string &Name,
         To = To->getTerminator()->getSuccessor(0);
       }
       if (To != It->second)
-        llvm::report_fatal_error(
+        throw std::runtime_error(
             "LLVMC EH invoke normal path changed before rendering");
       WriteNormalCopy(From, To);
       emitIndent(Indent);
@@ -10133,8 +10234,14 @@ std::string LLVMCWriter::windowsEHFilterExpr(const llvm::CatchSwitchInst &CS) {
       if (!Adapted)
         throw std::runtime_error("invalid Windows SEH filter adapter");
       Fn = Adapted->Filter;
-      EmulatedFrame = "(void *)((char *)" + valueStr(Adapted->Frame) + " + " +
-                      std::to_string(Adapted->Offset) + ")";
+      // The frame as one object: its first bytes may be a member's.
+      const uint64_t Begin =
+          Adapted->Frame == SyntheticFrame && FrameRecordBounds
+              ? FrameRecordBounds->first
+              : 0;
+      EmulatedFrame =
+          "(void *)((char *)&" + getName(Adapted->Frame) + " + " +
+          std::to_string(Adapted->Offset - static_cast<int64_t>(Begin)) + ")";
     }
     // A filter takes the arguments it reads: none, the exception pointers,
     // or those and the establisher frame, each a pointer or, as lifted, a
@@ -10229,6 +10336,19 @@ void LLVMCWriter::writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent) {
     OS << ";\n";
 }
 
+void LLVMCWriter::writeHandlerResumeValues(const llvm::BasicBlock &Dispatch,
+                                           int Indent) {
+  const llvm::BasicBlock *Pad =
+      *llvm::cast<llvm::CatchSwitchInst>(Dispatch.getTerminator())
+           ->handler_begin();
+  llvm::SaveAndRestore<const llvm::Instruction *> AtPad(EmittingInstruction,
+                                                        Pad->getTerminator());
+  for (const llvm::Instruction &Inst : *Pad)
+    if (!llvm::isa<llvm::CatchPadInst, llvm::CatchReturnInst>(Inst))
+      writeInstruction(const_cast<llvm::Instruction &>(Inst), Indent);
+  writePhiCopies(Pad, llvmcHandlerResumeTarget(&Dispatch), Indent);
+}
+
 void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
   llvm::BasicBlock *Dest = CR.getUnwindDest();
   // Continue unwinding into the enclosing handler (or the caller). A
@@ -10252,12 +10372,16 @@ void LLVMCWriter::writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent) {
   }
   if (OmitCleanupRetTo.count(Dest))
     return;
+  if (const llvm::BasicBlock *Resume = llvmcHandlerResumeTarget(Dest)) {
+    writeHandlerResumeValues(*Dest, Indent);
+    emitIndent(Indent);
+    OS << "goto " << blockLabel(Resume) << "; " << LLVMCHandlerResumeNote
+       << "\n";
+    return;
+  }
   emitIndent(Indent);
   if (!Dest)
     OS << "return; /* __finally */\n";
-  else if (const llvm::BasicBlock *Resume = llvmcHandlerResumeTarget(Dest))
-    OS << "goto " << blockLabel(Resume) << "; " << LLVMCHandlerResumeNote
-       << "\n";
   else if (llvm::isa<llvm::CatchSwitchInst>(Dest->getTerminator()))
     OS << "/* __finally */\n";
   else

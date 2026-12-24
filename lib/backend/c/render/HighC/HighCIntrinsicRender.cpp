@@ -76,14 +76,14 @@ std::string renderMemoryIntrinsicStatement(
     std::function<std::string(const HighExpr &)> ExprFn,
     std::function<std::string(const MedVar &)> VarFn, IsAliveFn IsAlive,
     SameWidthUnsignedFn SameWidthUnsigned, bool MsvcIntrinsics,
-    DisjointMemoryFn Disjoint) {
+    DisjointMemoryFn Disjoint, llvm::StringRef DivideError) {
   if (Call.Kind == ExprKind::Call &&
       Call.IntrinsicId == Intrinsic::RequireAligned)
     return renderAlignmentPrecondition(Call, std::move(ExprFn));
   return renderX86SegmentedIntrinsicStatement(
       TheArch, Call, PrimaryDst, std::move(ExprFn), std::move(VarFn),
       std::move(IsAlive), std::move(SameWidthUnsigned), MsvcIntrinsics,
-      std::move(Disjoint));
+      std::move(Disjoint), DivideError);
 }
 
 std::string MultiOutputRender::operator()(

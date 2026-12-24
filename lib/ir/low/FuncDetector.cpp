@@ -1444,6 +1444,20 @@ FuncDetector::detectImpl(const BinaryImage &Img, Decoder &Dec,
 // verifyFunctionDecode
 //===----------------------------------------------------------------------===//
 
+/// Whether \p Ops, an x86 `jmp [address]`, jump to what one writable word of
+/// the image's data holds: a tail call through a function pointer.  A jump
+/// table has an index, and the loader binds an import's word.
+static bool jumpsThroughDataWord(const BinaryImage &Img,
+                                 llvm::ArrayRef<LowOp> Ops) {
+  if (Ops.empty() || Ops.back().Opcode != NdOp::INDIR_BR ||
+      Ops.back().NumInputs < 1 || !Ops.back().Inputs[0].isConst())
+    return false;
+  const va_t Slot = Ops.back().Inputs[0].Offset;
+  const Section *Data = Img.getSectionFor(Slot);
+  return Data && Data->isWritable() && !Data->isExecutable() &&
+         !Img.findImportAt(Slot);
+}
+
 bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
                                         va_t Addr, bool KeepInconclusive,
                                         bool RequireCallableExit,
@@ -1742,8 +1756,10 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
             Worklist.push_back({BranchTarget, BranchMode});
           break;
         }
-        if (IsIndirect)
+        if (IsIndirect) {
+          SawCallableExit = SawCallableExit || jumpsThroughDataWord(Img, Ops);
           break;
+        }
         if (BranchTarget == InvalidVA)
           return !NeedsCallableExit;
         if (BranchTarget != Addr && Entries.count(BranchTarget) > 0) {

@@ -16,6 +16,7 @@
 #include "neverd/ir/high/X86/X86RegistrationFrame.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64WritebackMemory.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
@@ -358,7 +359,7 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
       auto Load = HighExpr::makeLoad(std::move(Address),
                                      NdType::makeInt(Op.Output.Size),
                                      Op.MemoryOrdering, Op.MemoryAddressSpace);
-      Load->SourceObservedLoad = Op.SourceObservedLoad;
+      Load->SourceObservedLoad = Op.SourceObserved;
       return Load;
     }
     break;
@@ -474,6 +475,8 @@ ExprPtr MedToHighConverter::medOpToExprImpl(const MedOp &Op) {
         HighExpr::makeCall(calleeDisplayName(CallTarget), CallTarget, {});
     Call->CallSiteAddr = Op.Addr;
     Call->IsTailCall = Op.IsTailCall;
+    Call->IsLocalUnwind =
+        Image && CallTarget && isLowSEHLocalUnwindCallee(*Image, CallTarget);
     if (Op.Output.Size)
       Call->Type = sourceCallResultType(Op);
     return Call;

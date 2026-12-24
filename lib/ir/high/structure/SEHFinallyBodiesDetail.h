@@ -15,6 +15,8 @@
 
 #include "neverd/ir/high/HighIR.h"
 
+#include "llvm/ADT/STLFunctionalExtras.h"
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -74,6 +76,22 @@ FuncletNames firstFreeNames(const std::vector<HighStmt> &Stmts);
 /// A variable number neither the parent nor a body attached so far uses.
 int takeFreeLocalId(FuncletNames &Names);
 
+/// A temporary of \p Size bytes with such a number.
+MedVar takeFreeLocal(FuncletNames &Names, Arch TargetArch, uint16_t Size);
+
+/// Such a temporary that says where control goes on past an edge of a `__try`.
+MedVar takeExitFlag(FuncletNames &Names, Arch TargetArch);
+
+/// The statement that sets where control goes on past an edge of a `__try`
+/// that C gives one place: `flag = code;`.
+HighStmt setExitCode(const MedVar &Flag, uint64_t Code, va_t Addr);
+
+/// `if (flag == code) { Then }`.
+HighStmt ifExitCode(const MedVar &Flag, uint64_t Code, HighStmt Then);
+
+/// A label for \p Addr that no statement has, added to \p Labels.
+va_t takeLabel(std::set<va_t> &Labels, va_t Addr);
+
 /// The parent's entry stack pointer, which the writer spells `frame_base`:
 /// the variable its body reads, or a fresh one numbered from \p Names.
 MedVar entryStackPointer(const HighFunc &Parent, Arch TargetArch,
@@ -112,7 +130,16 @@ public:
 
   /// Delete \p Handler's calls from the copies of the exits in \p Try that
   /// call it last, whose `__finally` now runs it, and keep their gotos jumps.
-  void runInClause(const HighStmt &Try, va_t Handler);
+  /// Returns those jumps.
+  std::set<const HighStmt *> runInClause(const HighStmt &Try, va_t Handler);
+
+  /// The handlers the copy that ends in \p Jump still calls, in order.
+  std::vector<va_t> handlersRun(const HighStmt &Jump) const;
+
+  /// Let a jump to \p Label, after a `__try`, end a copy as a jump to the
+  /// exit's target does: the exit goes on there once the handlers have run.
+  void land(va_t Label) { Landings.insert(Label); }
+  bool isLanding(va_t Label) const { return Landings.count(Label) != 0; }
 
   /// Find the copies again after the parent's statements changed.
   void rebuild();
@@ -143,6 +170,7 @@ private:
   std::set<va_t> Unstructured;
   /// The jump of each copy, and its exit's call address.
   std::map<const HighStmt *, va_t> Jumps;
+  std::set<va_t> Landings;
 };
 
 /// The addresses control reaches when it falls past \p Stmts[\p Index]: the
@@ -179,9 +207,11 @@ struct ProtectedExits {
   /// A region the writer does not print as one nests in the body.
   bool UnstructuredRegion = false;
 };
-ProtectedExits scanProtectedExits(HighStmt &Try, va_t Handler,
-                                  const std::set<va_t> &Continuation,
-                                  const UnwindExits &Exits);
+/// \p RunsClause says of a jump out of \p Try that the machine runs the
+/// try's own handler for it, as C runs the clause.
+ProtectedExits
+scanProtectedExits(HighStmt &Try, const std::set<va_t> &Continuation,
+                   llvm::function_ref<bool(const HighStmt &)> RunsClause);
 
 /// Replace each call in \p Stmts of a routine that unwinds to an address
 /// among \p Targets by the jump it makes: a `goto` that leaves any `__try`
@@ -193,9 +223,11 @@ void jumpLocalUnwinds(std::vector<HighStmt> &Stmts,
 /// Settle a handler's `return`s for a clause: each ends the clause, so what
 /// follows a branch that returns becomes that branch's other arm, a `return`
 /// code still follows jumps past that code, and what a return's value does
-/// stays.  False when one is left in a nested `__try`, which it could leave
-/// only as a jump.  The `return`s at \p Leaving leave the function itself, as
-/// an x86 `__finally` that returns does, and stay.
+/// stays.  One in a nested `__try` ends that try where the clause ends with
+/// it, and else jumps out of it, for which C runs the nested `__finally` as it
+/// does for the `return`.  False when one is left in a C++ try.  The
+/// `return`s at \p Leaving leave the function itself, as an x86 `__finally`
+/// that returns does, and stay.
 bool settleHandlerReturns(std::vector<HighStmt> &Body,
                           const std::set<va_t> *Leaving = nullptr);
 
@@ -208,9 +240,9 @@ void dropUnreadValues(std::vector<HighStmt> &Body);
 /// False when slots overlap at different widths.
 bool localizeHandlerFrame(std::vector<HighStmt> &Body, Arch TargetArch);
 
-/// Give copy number \p Copy of a handler's body in one parent labels of its
-/// own: C allows a function one definition of each.
-void relabelHandlerCopy(std::vector<HighStmt> &Body, uint64_t Copy);
+/// Give a copy of a handler's body labels that are not among its parent's
+/// \p Labels, and add them: C allows a function one definition of each.
+void relabelHandlerCopy(std::vector<HighStmt> &Body, std::set<va_t> &Labels);
 
 /// MSVC gives one `__try` a second range for the `__except` handler nested in
 /// it, placed after the try's normal-path copy.  When \p List[\p I]'s arm is

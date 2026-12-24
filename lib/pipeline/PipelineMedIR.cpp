@@ -45,6 +45,7 @@
 #include "neverd/ir/med/MedCallReturnReads.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
+#include "neverd/ir/med/MedProbingLoads.h"
 #include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/MedTypePass.h"
@@ -1322,8 +1323,10 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
       !Image.X86LinuxSites->Loggers.empty())
     for (auto &F : Result.MedFuncs)
       recoverX64LinuxVaList(F, Image);
-  if (!HasCallerBatch)
+  if (!HasCallerBatch) {
+    markProbingLoads(Result.MedFuncs, Image);
     return;
+  }
   // What preparation reads of each callee it may follow: kept with the
   // memo's conversion of an omitted body, else read here once.
   OmittedCalleeMemo *Memo = Result.CalleeSignatureMemo.get();
@@ -1535,6 +1538,7 @@ void prepareRecoveredSourceStackAccesses(const BinaryImage &Image,
                         Emitted);
     }
   });
+  markProbingLoads(Result.MedFuncs, Image);
 }
 
 void omitRefusedFunctions(PipelineResult &Result,
@@ -2035,11 +2039,11 @@ void Pipeline::buildMedIR(const BinaryImage &Img, const PipelineOptions &Opts,
     const bool AnalysisFrame =
         Opts.MedAnalysisOnly || (Opts.LiftMode && !Opts.EmitLiftedLLVM &&
                                  !Opts.PatchMode && !Opts.SourceProjection);
-    Local.setSEHFrameUse(!Opts.usesMachineMedIR()
-                             ? LowSEHFrameUse::SourceProjection
-                             : (AnalysisFrame
-                                    ? LowSEHFrameUse::AnalysisIdentity
-                                    : LowSEHFrameUse::InvocationIdentity));
+    Local.setSEHFrameUse(
+        !Opts.usesMachineMedIR()        ? LowSEHFrameUse::SourceProjection
+        : Opts.usesSourceDeclarations() ? LowSEHFrameUse::SourceIdentity
+        : AnalysisFrame                 ? LowSEHFrameUse::AnalysisIdentity
+                                        : LowSEHFrameUse::InvocationIdentity);
     Local.setSourceReturnProjectionEnabled(Opts.usesSourceDeclarations());
     Local.setGoSupportLowering(Opts.usesSourceDeclarations() &&
                                Opts.allowsAnalysisRecovery());

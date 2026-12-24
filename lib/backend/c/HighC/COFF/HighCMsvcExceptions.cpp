@@ -24,6 +24,8 @@
 
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/TargetRegInfo.h"
+#include "neverd/ir/med/MedSetjmpFrame.h"
+#include "neverd/libc/LibCNames.h"
 #include "neverd/loader/COFF/MsvcCxxStates.h"
 #include "neverd/loader/COFF/RTTI.h"
 #include "neverd/loader/COFF/X64UnwindFrame.h"
@@ -71,12 +73,18 @@ typedef struct neverd_eh_msvc_try {
     const neverd_eh_msvc_handler *handlers;
     intptr_t count;
 } neverd_eh_msvc_try;
+typedef struct neverd_eh_msvc_jump {
+    uintptr_t address;
+    intptr_t state;
+} neverd_eh_msvc_jump;
 typedef struct neverd_eh_msvc_function {
     const neverd_eh_msvc_unwind *unwind;
     intptr_t states;
     const neverd_eh_msvc_try *tries;
     intptr_t try_count;
     intptr_t terminates;
+    const neverd_eh_msvc_jump *jumps;
+    intptr_t jump_count;
 } neverd_eh_msvc_function;
 int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_msvc_function *function,
@@ -270,6 +278,8 @@ std::string HighCWriter::msvcThrowDescriptor(va_t ThrowInfo) const {
 
 void HighCWriter::collectMsvcInvokes(const HighFunc &Func) {
   MsvcInvokes.clear();
+  MsvcSetjmps.clear();
+  MsvcSetjmpStates.clear();
   MsvcFunctionTable.clear();
   MsvcEstablisherBytes = 0;
   MsvcEstablisherFrame.clear();
@@ -411,12 +421,46 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
       Starts.insert(S.LoopHeaderAddr);
   });
 
-  // Every call in a state is the value of its own statement, which
+  // A setjmp stays a call of the function, wherever it stands: it raises
+  // nothing, and a thunk that made it has returned by the time of the jump.
+  // The unwind of a longjmp that returns from it stops at its state, where
+  // that is not the one the function's invokes unwind to in any case.
+  auto IsSetjmp = [](const HighExpr &E) {
+    return E.Kind == ExprKind::Call && E.IntrinsicId == Intrinsic::None &&
+           !E.IsTailCall && E.CallSiteAddr &&
+           libc::isReturnsTwiceFunction(E.CallTarget);
+  };
+  auto NoteSetjmp = [&](const HighExpr &E) {
+    const int32_t State = StateAt(CallStateIP(E.CallSiteAddr));
+    if (State == MsvcFloor)
+      return;
+    const HighExpr *Frame = E.Operands.size() == kSetjmpFrameArgument + 1
+                                ? E.Operands[kSetjmpFrameArgument].get()
+                                : nullptr;
+    // A longjmp to a buffer that keeps no frame unwinds nothing.
+    if (Frame && Frame->Kind == ExprKind::Const && !Frame->ConstVal)
+      return;
+    if (Frame)
+      Frame = peelIntegerViewOps(Frame);
+    if (!Frame || !namesOwnFrame(*Frame) ||
+        Frame->CallTarget != establisherFrameBuiltin(Opts.TheArch))
+      refuse("the setjmp at " + hex(E.CallSiteAddr) +
+             " keeps a frame that is not known to be the function's");
+    if (!Record)
+      return;
+    MsvcSetjmps.emplace(&E, MsvcSetjmpStates.size());
+    MsvcSetjmpStates.push_back(State);
+  };
+
+  // Every other call in a state is the value of its own statement, which
   // writeItaniumInvoke prints.
   std::function<void(const HighExpr &, const HighExpr *)> CheckNested =
       [&](const HighExpr &E, const HighExpr *Statement) {
-        if (&E != Statement && E.Kind == ExprKind::Call &&
-            E.IntrinsicId == Intrinsic::None && !E.IsTailCall) {
+        if (IsSetjmp(E)) {
+          NoteSetjmp(E);
+        } else if (&E != Statement && E.Kind == ExprKind::Call &&
+                   E.IntrinsicId == Intrinsic::None && !E.IsTailCall &&
+                   !namesOwnFrame(E)) {
           if (!E.CallSiteAddr)
             refuse("a call no instruction makes cannot be told in a state");
           if (EH.GSCookie || Cxx.IsNoExcept ||
@@ -431,13 +475,14 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
       };
   walkStmts(Func.Body, [&](const HighStmt &S) {
     const HighExpr *Call = itaniumStatementCall(S);
-    if (Call && (Call->IntrinsicId != Intrinsic::None || Call->IsTailCall))
+    if (Call && (Call->IntrinsicId != Intrinsic::None || Call->IsTailCall ||
+                 namesOwnFrame(*Call)))
       Call = nullptr;
     forEachExpr(S, [&](const ExprPtr &E) {
       if (E)
         CheckNested(*E, Call);
     });
-    if (!Call)
+    if (!Call || IsSetjmp(*Call))
       return;
     if (!Call->CallSiteAddr)
       refuse("a call no instruction makes cannot be told in a state");
@@ -462,8 +507,18 @@ void HighCWriter::planMsvcInvokes(const HighFunc &Func, bool Record) {
     MsvcInvokes.emplace(&S, MsvcInvoke{State, std::move(Continuations)});
     ItaniumCallSites.insert(Call->CallSiteAddr);
   });
-  if (Record && !MsvcInvokes.empty())
+  // With no call to unwind from, no state is left.
+  if (MsvcInvokes.empty())
+    MsvcSetjmps.clear();
+  else if (Record)
     MsvcFunctionTable = functionIdentifier(Func) + "_eh";
+}
+
+std::string HighCWriter::msvcSetjmpText(const HighExpr &E, size_t Place) {
+  return "neverd_eh_msvc_setjmp((void *)(" + exprStr(*E.Operands[0]) +
+         "), (void *)(" + exprStr(*E.Operands[kSetjmpFrameArgument]) + "), &" +
+         MsvcFunctionTable + "_jumps[" + std::to_string(Place) + "], (void *)" +
+         callIdentifier(E) + ")";
 }
 
 void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
@@ -492,6 +547,10 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
     OS << "int neverd_eh_msvc_invoke_gs(void (*)(void *), void *, "
           "const neverd_eh_msvc_function *, intptr_t, intptr_t, void *, "
           "uintptr_t *, const void *, intptr_t, intptr_t);\n";
+  if (!MsvcSetjmps.empty())
+    OS << "intptr_t neverd_eh_msvc_setjmp(void *, void *, "
+          "neverd_eh_msvc_jump *, void *)\n"
+          "    __attribute__((returns_twice));\n";
   // Each function the tables or the throws name: the unit's definition, or
   // the address of the image's symbol (collectMsvcExceptionReferences),
   // declared before the tables.
@@ -623,10 +682,19 @@ void HighCWriter::writeMsvcSupport(const HighFunc &Func) {
        << Try.Handlers.size() << "}";
   }
   OS << "};\n";
+  if (!MsvcSetjmps.empty()) {
+    OS << "static neverd_eh_msvc_jump " << Table << "_jumps[] = {";
+    for (size_t I = 0; I < MsvcSetjmpStates.size(); ++I)
+      OS << (I ? ", " : "") << "{0, " << MsvcSetjmpStates[I] << "}";
+    OS << "};\n";
+  }
   OS << "static const neverd_eh_msvc_function " << Table << " = {" << Table
      << "_unwind, " << Cxx.UnwindMap.size() << ", "
      << (Cxx.TryBlocks.empty() ? std::string("0") : Table + "_tries") << ", "
-     << Cxx.TryBlocks.size() << ", " << (Cxx.IsNoExcept ? 1 : 0) << "};\n";
+     << Cxx.TryBlocks.size() << ", " << (Cxx.IsNoExcept ? 1 : 0);
+  if (!MsvcSetjmps.empty())
+    OS << ", " << Table << "_jumps, " << MsvcSetjmps.size();
+  OS << "};\n";
 }
 
 void HighCWriter::writeMsvcInvokeCall(const HighStmt &Stmt,

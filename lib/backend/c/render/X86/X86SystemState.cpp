@@ -40,6 +40,12 @@ std::string renderX86LinuxEntry(Arch A, uint64_t Register, uint16_t Bytes) {
   if (Carrier != Bytes)
     return std::string(Bytes == 1 ? "(uint8_t)" : "(uint16_t)") +
            renderX86LinuxEntry(A, Register, Carrier);
+  if (isX64EntryVector(A, Register, Bytes)) {
+    const auto Name = x64GuestEntryName(Register, Bytes);
+    return "({ unsigned __int128 __entry; __asm__ volatile(\"movdqu {%%" +
+           Name + ", %0|%0, " + Name + "}\" : \"=m\"(__entry) : : \"" + Name +
+           "\", \"memory\"); __entry; })";
+  }
   if (!isX86EntryGPR(A, Register, Bytes))
     throw std::invalid_argument("invalid x86 Linux entry register");
   // The compiler prologue has already installed the new frame pointer.
@@ -588,14 +594,20 @@ std::optional<uint64_t> x86LinuxEntryRegister(Arch TargetArch,
     if ((TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
         Asm->hasSideEffects() && !Asm->canThrow() && !Asm->isAlignStack() &&
         Asm->getDialect() == llvm::InlineAsm::AD_ATT && Call.arg_empty() &&
-        (Call.getType()->isIntegerTy(64) || Call.getType()->isIntegerTy(32)) &&
-        !Call.getNumOperandBundles() && !Call.doesNotReturn()) {
+        Call.getType()->isIntegerTy() && !Call.getNumOperandBundles() &&
+        !Call.doesNotReturn()) {
       const auto Bytes = Call.getType()->getIntegerBitWidth() / 8;
+      const auto Names = [&](uint64_t Register) {
+        return Asm->getConstraintString() ==
+               x64GuestEntryConstraint(Register, Bytes);
+      };
       for (uint64_t Register = x86reg::RAX; Register <= x86reg::R15;
            Register += 8)
-        if (isX86EntryGPR(TargetArch, Register, Bytes) &&
-            Asm->getConstraintString() ==
-                x64GuestEntryConstraint(Register, Bytes))
+        if (isX86EntryGPR(TargetArch, Register, Bytes) && Names(Register))
+          return Register;
+      for (unsigned I = 0; I < X64EntryVectors; ++I)
+        if (const uint64_t Register = x86reg::vectorReg(I);
+            isX64EntryVector(TargetArch, Register, Bytes) && Names(Register))
           return Register;
     }
     throw std::invalid_argument("invalid x86 guest entry capture");

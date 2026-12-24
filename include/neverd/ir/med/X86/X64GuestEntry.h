@@ -34,6 +34,14 @@ inline constexpr bool isX86EntryGPR(Arch A, uint64_t Reg, unsigned Size) {
           (A == Arch::X64 && (Size == 4 || Size == 8) && Reg <= x86reg::R15));
 }
 
+/// A whole SSE register, of the sixteen every x86-64 processor has.
+inline constexpr unsigned X64EntryVectors = 16;
+inline constexpr bool isX64EntryVector(Arch A, uint64_t Reg, unsigned Size) {
+  return A == Arch::X64 && Size == 16 && Reg >= x86reg::VectorBase &&
+         Reg < x86reg::vectorReg(X64EntryVectors) &&
+         (Reg - x86reg::VectorBase) % x86reg::VectorRegStride == 0;
+}
+
 /// Define high-byte live-ins from one physical input before SSA renaming.
 void bindX86EntryHighBytes(std::vector<MedOp> &Seeds,
                            llvm::function_ref<MedVar(uint64_t)> Word);
@@ -48,6 +56,33 @@ std::optional<uint32_t> i386LinuxEntryStackRead(const BinaryImage &Image,
 /// Physically observed Linux register inputs without a C parameter.
 llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
                                                     const MedFunc &Func);
+
+/// Whether a function that stores the registers \p StoresIncoming names as it
+/// was entered with them keeps the registers of the code it interrupted: the
+/// entry of an interrupt or exception does, and a runtime's own such entries
+/// (Go's asyncPreempt, and its write barrier, which compiled code enters with
+/// live values in every register).  Where a function is called the platform's
+/// way, R10 and R11 hold nothing in x86-64, and no compiler spills them there,
+/// as it does push RAX to make room.  Every scratch register then holds a
+/// value.
+inline bool
+keepsInterruptedRegisters(Arch TheArch,
+                          llvm::function_ref<bool(uint64_t)> StoresIncoming) {
+  return TheArch == Arch::X64 && StoresIncoming(x86reg::R10) &&
+         StoresIncoming(x86reg::R11);
+}
+
+/// The same of \p Func, whose stores say so.
+bool keepsInterruptedRegisters(const MedFunc &Func, Arch TheArch,
+                               BinaryFormat Format);
+
+/// The registers of the interrupted code that a function which keeps them
+/// (keepsInterruptedRegisters) stores and no parameter names: whole general
+/// registers and whole SSE registers, each as it was entered with it.  The
+/// frame pointer, which any function can read back, is not among them.  Empty
+/// for any other function.
+llvm::SmallVector<MedVar, 8>
+interruptedRegisters(const MedFunc &Func, Arch TheArch, BinaryFormat Format);
 
 } // namespace neverd
 

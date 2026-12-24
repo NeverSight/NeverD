@@ -97,7 +97,7 @@ struct HandlerRead {
 
 bool callsLocalUnwind(const BinaryImage &Img, const LowOp &Op) {
   return Op.Opcode == NdOp::CALL && Op.NumInputs && Op.Inputs[0].isConst() &&
-         isLowSEHLocalUnwindImport(Img, static_cast<va_t>(Op.Inputs[0].Offset));
+         isLowSEHLocalUnwindCallee(Img, static_cast<va_t>(Op.Inputs[0].Offset));
 }
 
 /// What the handler the runtime runs out of line at \p Entry, in the
@@ -642,7 +642,7 @@ class WordBorrows {
         if (*At != 0 || Call.IsIndirect)
           return false;
         if (Restored && I == 0 &&
-            isLowSEHLocalUnwindImport(Image, Call.TargetAddr))
+            isLowSEHLocalUnwindCallee(Image, Call.TargetAddr))
           continue;
         if (!Restored && I == 1 && F.ExceptionMetadata &&
             F.ExceptionMetadata->SEH &&
@@ -1327,7 +1327,7 @@ std::set<uint64_t> onlySaved(const MedFunc &Func, Arch TargetArch,
       return false;
     const va_t Target = static_cast<va_t>(Op.Inputs[0].ConstVal);
     return OwnHandlers.count(Target) ||
-           (Image && isLowSEHLocalUnwindImport(*Image, Target));
+           (Image && isLowSEHLocalUnwindCallee(*Image, Target));
   };
   const auto ToALocalUnwind = [&](const MedBlock &Block, size_t At) {
     const MedOp &Def = Block.Ops[At];
@@ -2429,7 +2429,7 @@ void exposeARMHandlerInputs(const BinaryImage &Image,
         !Parent.CallInfos.front().IsIndirect &&
         !Owners.contains(Parent.Entry) &&
         !Image.functionHasBytePatch(Parent.CallInfos.front().TargetAddr) &&
-        isLowSEHLocalUnwindImport(Image, Parent.CallInfos.front().TargetAddr))
+        isLowSEHLocalUnwindCallee(Image, Parent.CallInfos.front().TargetAddr))
       Standalone.insert(Parent.Entry);
     if (!Arm64 &&
         (Parent.Params.size() != 2 || Parent.Params[1].RegOff != Args[1]))

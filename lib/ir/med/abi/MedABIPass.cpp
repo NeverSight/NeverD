@@ -4275,9 +4275,7 @@ void recoverCallAbi(
         // incoming value of a scratch register (an alignment `push rax`).
         if (CI.IsIndirect &&
             (isIncomingRegisterSave(TRI, Prev.Inputs[1], &Func) ||
-             isUndefinedIncomingScratch(TRI, TheArch, Convention,
-                                        DefaultIntegerLayout.Registers,
-                                        Prev.Inputs[1])))
+             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Prev.Inputs[1])))
           continue;
         // A cold continuation inherits the parent's nonvolatile GPRs.
         // An incoming word pushed for a fixed regparm stack parameter
@@ -4397,8 +4395,7 @@ void recoverCallAbi(
         // is no argument of an indirect call.
         if (CI.IsIndirect &&
             (isIncomingRegisterSave(TRI, Value, &Func) ||
-             isUndefinedIncomingScratch(TRI, TheArch, Convention,
-                                        DefaultIntegerLayout.Registers, Value)))
+             holdsUndefinedIncomingScratch(Func, TheArch, Fmt, Value)))
           continue;
         Found[Slot] = Value;
         FoundMask[Slot] = true;
@@ -5908,8 +5905,20 @@ void recoverCallAbi(
       // Reuse the trimming proof only. The declaration still comes
       // from the logger (int(bool, const char *, ...)), not printk.
       const int ExactPrefix = ModuleNames ? Logger->FixedCount : FormatPrefix;
-      const int Prefix = ExactPrefix ? ExactPrefix : CalleeRegArgs;
-      if (IntRegArgsApply && (OpenVariadicArity || ExactPrefix) && Img &&
+      // A printf-family import reads no more either. After a loop that prints
+      // with it, what the loop left in the registers past the format is known
+      // on no path.
+      const auto *ImportedPrint =
+          TheArch == Arch::X64 && Fmt == BinaryFormat::COFF &&
+                  (IsDirectImport || IsIndirectImport) && !PatchedCallee &&
+                  !PrototypeArguments && !Op.SourceCallHint
+              ? libc::libcPrintfFormat(CI.TargetName)
+              : nullptr;
+      const int Prefix = ExactPrefix     ? ExactPrefix
+                         : ImportedPrint ? int(ImportedPrint->ParamCount)
+                                         : CalleeRegArgs;
+      if (IntRegArgsApply &&
+          (OpenVariadicArity || ExactPrefix || ImportedPrint) && Img &&
           Prefix > 0 && static_cast<size_t>(Prefix) < IntPart.size() &&
           (StackPart.empty() || KernelLog) && FoundFP.empty() &&
           IntPartSlots[Prefix - 1] == Prefix - 1) {

@@ -31,6 +31,7 @@
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedDominatedSelects.h"
 #include "neverd/ir/med/MedNoReturn.h"
+#include "neverd/ir/med/MedProbingLoads.h"
 #include "neverd/ir/med/MedTypePass.h"
 #include "neverd/loader/BinaryImage.h"
 #include "neverd/loader/FunctionDiscovery.h"
@@ -402,6 +403,8 @@ bool Pipeline::runPatchLiftMode(const BinaryImage &Img, llvm::LLVMContext &Ctx,
         !admitsRequestedFunctions(Img, Opts, Result, ModeName, Result.Error) ||
         !admitsSomeFunction(Img, Result, ModeName, Result.Error))
       return false;
+  } else {
+    markProbingLoads(Result.MedFuncs, Img);
   }
 
   if (Opts.SourceProjection && !Opts.PatchMode)

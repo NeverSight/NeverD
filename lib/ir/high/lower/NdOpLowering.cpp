@@ -24,11 +24,13 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/MedToHigh.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/MIPS/MIPSIntrinsicShapes.h"
 #include "neverd/ir/med/MedABIPass.h"
 #include "neverd/ir/med/MedByteDemand.h"
 #include "neverd/ir/med/MedIntrinsicOutputs.h"
 #include "neverd/ir/med/MedReturnValue.h"
+#include "neverd/ir/med/MedSetjmpFrame.h"
 #include "neverd/ir/med/X86/X86LinuxCall.h"
 #include "neverd/ir/med/X86/X86LinuxFormat.h"
 #include "neverd/libc/LibCNames.h"
@@ -216,6 +218,7 @@ void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
   S.Addr = CurOp.Addr;
   S.MemoryOrdering = CurOp.MemoryOrdering;
   S.MemoryAddressSpace = CurOp.MemoryAddressSpace;
+  S.ObservedStore = CurOp.SourceObserved;
   if (CurOp.NumInputs >= 2) {
     S.StoreAddr =
         sourcePointerOperand(CurOp, memoryAddressExpr(CurOp.Inputs[0]));
@@ -263,6 +266,23 @@ void MedToHighConverter::lowerStore(HighFunc &Func, const MedOp &CurOp) {
 // lowerCall
 //===----------------------------------------------------------------------===//
 
+/// The EstablisherFrame of the C function itself, as an integer.
+static ExprPtr establisherFrameExpr(Arch TheArch) {
+  std::vector<ExprPtr> Depth;
+  if (TheArch == Arch::X64)
+    Depth.push_back(
+        HighExpr::makeConst(0, 4, ConstantAddressProvenance::Scalar));
+  auto Frame = HighExpr::makeCall(establisherFrameBuiltin(TheArch).str(), 0,
+                                  std::move(Depth));
+  Frame->Type = NdType::makePtr(NdType::makeVoid());
+  auto Value = std::make_shared<HighExpr>();
+  Value->Kind = ExprKind::Cast;
+  Value->Type = Value->CastTo =
+      NdType::makeInt(getTargetRegInfo(TheArch).PointerSize, false);
+  Value->Operands.push_back(std::move(Frame));
+  return Value;
+}
+
 void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
                                    const MedOp &CurOp) {
   if (high_detail::appendAnalysisX87Call(Func, CurOp, [&](const MedVar &Value) {
@@ -295,6 +315,14 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   auto Args = collectCallArgs(CurBlock, CallIdx);
   if (Callee == "___error")
     Args.clear();
+  // longjmp unwinds to the frame setjmp keeps, which is the one this C
+  // function runs in, not the original's.
+  if (Image && CurMed && Args.size() > kSetjmpFrameArgument)
+    if (const auto *Info = CurMed->findCall(CurBlock.Id, CallIdx);
+        Info && Info->Args.size() == Args.size() &&
+        passesEstablisherFrame(*Image, *CurMed, CurOp,
+                               Info->Args[kSetjmpFrameArgument]))
+      Args[kSetjmpFrameArgument] = establisherFrameExpr(TargetArch);
   // An image linked at a fixed address relocates no immediate, so a string
   // argument arrives as a plain number.  A parameter the callee reads as a C
   // string makes it the address of that string.
@@ -361,6 +389,8 @@ void MedToHighConverter::lowerCall(HighFunc &Func, const MedBlock &CurBlock,
   auto CallExpr = HighExpr::makeCall(Callee, Target, std::move(Args));
   CallExpr->CallSiteAddr = CurOp.Addr;
   CallExpr->IsTailCall = CurOp.IsTailCall;
+  CallExpr->IsLocalUnwind =
+      Image && Target && isLowSEHLocalUnwindCallee(*Image, Target);
   CallExpr->SourceCallHint = CurOp.SourceCallHint;
   if (!CallExpr->IsIndirectCall && CurOp.IntegerCallSignature)
     CallExpr->I386Regparm =

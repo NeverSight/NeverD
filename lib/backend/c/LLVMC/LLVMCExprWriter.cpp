@@ -168,8 +168,40 @@ bool integerComparisonNeedsNormalization(const llvm::Type *Type) {
          !Type->isIntegerTy(64) && !Type->isIntegerTy(128);
 }
 
+/// Whether \p S has, outside its parentheses and literals, a quotient, a
+/// remainder or a right shift: what these give depends on the signs of their
+/// operands.
+bool dependsOnOperandSigns(const std::string &S) {
+  unsigned Depth = 0;
+  char Quote = 0;
+  for (size_t I = 0; I < S.size(); ++I) {
+    const char C = S[I];
+    if (Quote) {
+      if (C == '\\')
+        ++I;
+      else if (C == Quote)
+        Quote = 0;
+    } else if (C == '"' || C == '\'') {
+      Quote = C;
+    } else if (C == '(' || C == '[') {
+      ++Depth;
+    } else if (C == ')' || C == ']') {
+      Depth -= Depth != 0;
+    } else if (Depth == 0 &&
+               (C == '/' || C == '%' ||
+                (C == '>' && I + 1 < S.size() && S[I + 1] == '>'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// \p S as an unsigned int. The cast binds the first operand alone, which
+/// gives a sum, a difference or a product the same bits and nothing else.
 std::string unsignedCmpOperand(const std::string &S) {
-  return looksUnsignedCExpr(S) ? S : "(unsigned)" + S;
+  if (looksUnsignedCExpr(S))
+    return S;
+  return dependsOnOperandSigns(S) ? "(unsigned)(" + S + ")" : "(unsigned)" + S;
 }
 
 unsigned signedIntegerCarrierWidth(unsigned Width) {

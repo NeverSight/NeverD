@@ -234,8 +234,23 @@ TEST(X86RepState, LiftedStatusNormalizesEachArchitecturalFlag) {
         return Op.Opcode == NdOp::INTRINSIC;
       });
       ASSERT_NE(It, Ops.end());
+      const bool OneElement =
+          Id == Intrinsic::X86RepStosState || Id == Intrinsic::X86RepScasState;
       for (unsigned J = 0; J < 3; ++J)
-        EXPECT_EQ(It->Inputs[J + 1].Offset, Registers[Family][J]);
+        if (J != 2 || !OneElement)
+          EXPECT_EQ(It->Inputs[J + 1].Offset, Registers[Family][J]);
+      if (OneElement) {
+        // The instruction reads AL here; the rest of the accumulator may never
+        // have been set.
+        const auto Element =
+            std::find_if(Ops.begin(), It, [&](const LowOp &Op) {
+              return Op.Opcode == NdOp::INT_ZEXT && Op.Output == It->Inputs[3];
+            });
+        ASSERT_NE(Element, It);
+        EXPECT_TRUE(Element->Inputs[0].isReg());
+        EXPECT_EQ(Element->Inputs[0].Offset, x86reg::RAX);
+        EXPECT_EQ(Element->Inputs[0].Size, 1);
+      }
       for (unsigned Selected = 0; Selected != 7; ++Selected) {
         BinaryImage Image;
         Image.Arch = A;

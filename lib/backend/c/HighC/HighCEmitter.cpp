@@ -29,6 +29,7 @@
 #include "../render/X86/X86AtomicRmw.h"
 #include "../render/X86/X86Bound.h"
 #include "../render/X86/X86DescriptorState.h"
+#include "../render/X86/X86DivideError.h"
 #include "../render/X86/X86FPStateHelpers.h"
 #include "../render/X86/X86Flags.h"
 #include "../render/X86/X86ScalarSystem.h"
@@ -53,6 +54,7 @@
 #include "neverd/backend/c/render/CTypeFormat.h"
 #include "neverd/backend/c/render/X86/X86SegmentAsm.h"
 #include "neverd/backend/llvm/AArch64/AArch64SourceResultCall.h"
+#include "neverd/backend/llvm/X86/LLVMX86DivideError.h"
 #include "neverd/ir/SourceCallABI.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/high/CxxObjectActions.h"
@@ -650,6 +652,9 @@ std::string HighCWriter::functionIdentifier(llvm::StringRef SourceName) const {
   if (auto It = ExternalFunctionIdentifiers.find(Name);
       It != ExternalFunctionIdentifiers.end())
     return It->second;
+  // A builtin a pass calls is spelled as C spells it; no symbol names it.
+  if (SourceName.starts_with("__builtin_"))
+    return SourceName.str();
   // A reference keeps its symbol's exact C name, which it links by.
   auto [Spelled, First] = ReferenceIdentifiers.try_emplace(SourceName);
   if (First) {
@@ -687,6 +692,7 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
   std::vector<TypeRef> FramePointers;
   std::set<std::string> Names;
   StackAllocationSizeHelper.clear();
+  X86DivideErrorHelper.clear();
   FloatToIntegerHelpers.clear();
   RoundEvenHelpers.clear();
   FloatExtremaHelpers.clear();
@@ -774,6 +780,12 @@ HighCWriter::collectMemoryTypes(const std::vector<HighFunc> &Funcs) {
         It->second = GlobalIdentifierAllocator.allocate(
             x86FPStateCHelper(E.IntrinsicId, Bytes), "nd_fp_state");
     }
+    if (E.Kind == ExprKind::Call &&
+        E.IntrinsicId == Intrinsic::X86RequireDivPrecondition &&
+        raisesX86DivideError(Opts.TheArch, Opts.Format) &&
+        X86DivideErrorHelper.empty())
+      X86DivideErrorHelper = GlobalIdentifierAllocator.allocate(
+          X86DivideErrorCHelper, "nd_divide_error");
     if (E.Kind == ExprKind::UnaryOp && E.Op == NdOp::LZCOUNT &&
         !E.Operands.empty() && E.Operands[0]) {
       const unsigned Bits = countedBits(*E.Operands[0]);
@@ -1015,6 +1027,8 @@ void HighCWriter::writeMemoryHelpers() {
        << "    if (size > UINT64_MAX - " << Area << ") __builtin_trap();\n"
        << "    return size + " << Area << ";\n}\n\n";
   }
+  if (!X86DivideErrorHelper.empty())
+    writeX86DivideErrorCHelper(OS, X86DivideErrorHelper, Opts.TheArch);
   for (const auto &[Key, Name] : FloatToIntegerHelpers) {
     auto [Bits, FloatBits, Signed] = Key;
     c_float::writeConversion(
@@ -3082,7 +3096,7 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                                               Name))
         OS << "extern " << Library.PrototypeDeclaration;
       else
-        OS << debugExternPrototype(Library, Identifier, Name,
+        OS << debugExternPrototype(Library, Declared, Name,
                                    PairIntegerResults.count(Name) != 0)
            << LinkLabel;
       if (NoReturn)
@@ -3165,8 +3179,13 @@ void HighCWriter::writeForwardDecls(const std::vector<HighFunc> &Funcs) {
                              Known->IntArgs >= 0 && Pops &&
                              *Pops == static_cast<unsigned>(Known->IntArgs) *
                                           pointerBytes(Opts.TheArch);
+        // The compiler knows a second return only by the declaration, and
+        // keeps no value in a register across the call then.
+        const bool ReturnsTwice =
+            !ImportSlot && libc::isReturnsTwiceFunction(Symbol);
         OS << "extern " << (Stdcall ? "__attribute__((stdcall)) " : "")
-           << Return << " " << Declared << "(";
+           << (ReturnsTwice ? "__attribute__((returns_twice)) " : "") << Return
+           << " " << Declared << "(";
         if (const auto Signature = RegisterRecordSignatures.find(Name);
             Signature != RegisterRecordSignatures.end()) {
           const auto Types =

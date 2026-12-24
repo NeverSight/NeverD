@@ -496,7 +496,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       return LLVMFunc;
     }
 
-  if (Func.ReturnsNoValue)
+  if (Func.ReturnsNoValue &&
+      !LLVMFunc->hasFnAttribute(windows_eh_md::HandlerResumesParent))
     llvm_value_provenance::markReturnsNoValue(*LLVMFunc);
   // PUSHF/POPF assembly writes below the compiler's stack pointer. A memory
   // clobber does not reserve that footprint: SysV spills must use a real frame.
@@ -837,6 +838,19 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
 
   // Use the exact SSA identity, not the parameter fallback by register
   // number: a later clobber must never see this entry value.
+  const auto CaptureEntryRegister = [&](const MedVar &V, uint16_t Bytes) {
+    auto &Entry = CurFunc->getEntryBlock();
+    llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
+    auto *Word = B.getIntNTy(V.Size * 8);
+    auto *Type = llvm::FunctionType::get(B.getIntNTy(Bytes * 8), false);
+    auto *Read = llvm::InlineAsm::get(Type, X64GuestEntryAsm,
+                                      x64GuestEntryConstraint(V.RegOff, Bytes),
+                                      /*hasSideEffects=*/true);
+    auto *Slot = B.CreateAlloca(Word, nullptr, V.display());
+    B.CreateStore(B.CreateTruncOrBitCast(B.CreateCall(Read), Word), Slot);
+    VarAllocs[{V.Id, V.SSAVer}] = Slot;
+  };
+  bool Captured = false;
   if (PreserveUnknownSourceValues && Img &&
       (TargetArch == Arch::X64 || TargetArch == Arch::X86) &&
       (TargetFormat == BinaryFormat::ELF ||
@@ -848,22 +862,20 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
       CurFunc->addFnAttr(WindowsStartupAttribute);
       CurFunc->addFnAttr(llvm::Attribute::NoInline);
     }
-    for (const MedVar &V : Inputs) {
-      auto &Entry = CurFunc->getEntryBlock();
-      llvm::IRBuilder<> B(&Entry, Entry.getFirstInsertionPt());
-      auto *Word = B.getIntNTy(V.Size * 8);
-      const auto Bytes = TargetFormat == BinaryFormat::ELF
-                             ? x86LinuxEntryCaptureBytes(V.Size)
-                             : V.Size;
-      auto *Type = llvm::FunctionType::get(B.getIntNTy(Bytes * 8), false);
-      auto *Read = llvm::InlineAsm::get(
-          Type, X64GuestEntryAsm, x64GuestEntryConstraint(V.RegOff, Bytes),
-          /*hasSideEffects=*/true);
-      auto *Slot = B.CreateAlloca(Word, nullptr, V.display());
-      B.CreateStore(B.CreateTruncOrBitCast(B.CreateCall(Read), Word), Slot);
-      VarAllocs[{V.Id, V.SSAVer}] = Slot;
-    }
+    for (const MedVar &V : Inputs)
+      CaptureEntryRegister(V, TargetFormat == BinaryFormat::ELF
+                                  ? x86LinuxEntryCaptureBytes(V.Size)
+                                  : V.Size);
+    Captured = !Inputs.empty();
   }
+  // A function that no call entered keeps the registers of the code it
+  // interrupted; they hold what they held there.
+  if (PreserveUnknownSourceValues && !Captured && !MutablePlan)
+    for (const MedVar &V :
+         interruptedRegisters(Func, TargetArch, TargetFormat)) {
+      CurFunc->addFnAttr(llvm::Attribute::NoInline);
+      CaptureEntryRegister(V, V.Size);
+    }
 
   // Pre-pass: create allocas for ALL phi outputs *and* all op outputs across
   // ALL blocks *before* emitting any ops.  A block that appears earlier in

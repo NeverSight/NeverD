@@ -245,7 +245,7 @@ public:
   void setupFunction(llvm::Function &Fn);
   void emitFunctionDecls(llvm::Function &Fn);
   void scanReferencedBlocks(llvm::Function &Fn);
-  void writeBlockLabel(const llvm::BasicBlock &BB);
+  void writeBlockLabel(const llvm::BasicBlock &BB, int Indent);
   void planExpressionMaterialization(llvm::Function &Fn);
   void collectVectorGathers(llvm::Function &Fn);
   void markInlinable(llvm::Function &Fn);
@@ -276,7 +276,10 @@ public:
     std::string Clause;
     const llvm::CatchSwitchInst *Switch = nullptr;
     const llvm::CleanupPadInst *Cleanup = nullptr;
+    /// The clause's blocks in the order they print.
     std::vector<const llvm::BasicBlock *> Body;
+    /// The block that prints right behind the statement, if one does.
+    const llvm::BasicBlock *Follower = nullptr;
   };
   std::vector<EHWrapClause> collectWindowsEHWraps(const llvm::Function &Fn);
   void writeEHWrapOpen(const EHWrapClause &Clause, int Indent);
@@ -427,6 +430,12 @@ public:
   bool allocaStoreIsHidden(const llvm::AllocaInst *Slot,
                            const llvm::Value *Stored);
   bool instructionIsPrinted(const llvm::Instruction &Inst);
+  /// Whether \p Address leads through a pointer of the program, and not to an
+  /// object the unit names.
+  bool isThroughPointer(const llvm::Value *Address) const;
+  /// Whether \p Load reads one number through a pointer only for the access to
+  /// happen: C names no variable for what it reads.
+  bool isDiscardedRead(const llvm::LoadInst &Load) const;
   bool precedesInLayout(const llvm::BasicBlock *Earlier,
                         const llvm::BasicBlock *Later) const;
   bool isPrintPassthrough(const llvm::BasicBlock *BB);
@@ -558,10 +567,11 @@ public:
       const llvm::BasicBlock *&SkipTarget);
   /// True arm sits after a fallthrough that reaches the same join, and that
   /// join has no other entry. Both arms print as if/else and the join follows.
+  /// \p Region is what prints between the else's braces; an arm of it that is
+  /// laid out behind the join is not part of it.
   bool laterTrueArmJoinsFallthrough(
       const llvm::BasicBlock *From, const llvm::BasicBlock *Else,
       llvm::SmallVectorImpl<const llvm::BasicBlock *> &Region,
-      llvm::SmallVectorImpl<const llvm::BasicBlock *> &Side,
       const llvm::BasicBlock *&Arm, const llvm::BasicBlock *&Join);
   /// Two or more condition-only blocks share one false block. The last true
   /// edge is a straight arm to the same join that false block reaches, and
@@ -574,9 +584,9 @@ public:
   bool blockOnlyFeedsBranch(const llvm::BasicBlock *BB);
   bool conditionNeedsStatements(const llvm::BasicBlock *BB);
   std::string nestedConditionText(const llvm::BasicBlock *BB);
-  /// Next block's false edge rejoins this condition's true target, and its
-  /// true edge is a straight arm. Null when the block has a printed
-  /// statement, another entry, or a different rejoin.
+  /// Next block's false edge rejoins this condition's true target, which
+  /// prints behind it, and its true edge is a straight arm. Null when the
+  /// block has a printed statement, another entry, or a different rejoin.
   const llvm::BasicBlock *andRejoinTest(const llvm::BasicBlock *From,
                                         const llvm::BasicBlock *Else);
   /// Next block is only a conditional goto to \p Target, same as \p Pred.
@@ -630,8 +640,11 @@ public:
   const llvm::BasicBlock *sharedReturnEpilogue(const llvm::BasicBlock *Tail);
   bool storeFeedsPhiCallTail(const llvm::StoreInst *SI);
   /// One call laid out immediately before the header it branches to. Its
-  /// only predecessor is later, so the call prints on that back edge.
+  /// only way in comes from later code, so the call prints on that back edge.
   bool backEdgeCallBeforeHeader(const llvm::BasicBlock *BB);
+  /// Whether some way to \p BB prints no jump, because \p BB prints next
+  /// after the block it comes from. Blocks that only jump are no such block.
+  bool wayFallsInto(const llvm::BasicBlock *BB);
   /// Unconditional branch into an EH marker printed next by the main walk.
   /// Intervening handler blocks print later inside the exception clause.
   bool uncondBranchFallsIntoEHBoundary(const llvm::BasicBlock *From,
@@ -854,6 +867,10 @@ public:
                    int Indent);
   void writeCatchSwitch(llvm::CatchSwitchInst &CS, int Indent);
   void writeCleanupRet(llvm::CleanupReturnInst &CR, int Indent);
+  /// Writes what the catch \p Dispatch, by which a handler's local unwind
+  /// resumes the function (llvmcHandlerResumeTarget), computes, and the values
+  /// its edge to the resumed block selects.
+  void writeHandlerResumeValues(const llvm::BasicBlock &Dispatch, int Indent);
   std::string windowsEHFilterExpr(const llvm::CatchSwitchInst &CS);
   std::string SEHParentFrameName;
   std::string windowsCxxCatchType(const llvm::CatchPadInst &Pad);
@@ -1085,6 +1102,8 @@ public:
   CProjectionIdentifierAllocator GlobalIdentifierAllocator;
   std::string Win64CallABI;
   std::map<std::pair<Intrinsic, unsigned>, std::string> FPStateHelperNames;
+  /// Raises a Windows program's divide error; empty where no division needs it.
+  std::string X86DivideErrorHelper;
   std::map<uint32_t, std::string> AArch64MemoryHelpers;
   /// The helper each modeled supervisor call in the unit prints through.
   std::map<Intrinsic, std::string> SyscallHelperNames;
@@ -1150,6 +1169,9 @@ public:
   std::set<const llvm::CallInst *> CapturedX87StatusCalls;
   std::map<const llvm::BasicBlock *, std::string> BlockLabels;
   std::map<const llvm::BasicBlock *, size_t> DeferredBlockLabels;
+  /// The blocks at whose label Clang must be told that a jump there left an
+  /// `__except`'s `__try` (COFFSEHStates.h).
+  std::set<const llvm::BasicBlock *> SEHLandings;
   std::set<const llvm::BasicBlock *> ReferencedBlocks;
   /// The function each label table is defined in (collectLabelTables).
   llvm::DenseMap<const llvm::GlobalVariable *, const llvm::Function *>
@@ -1510,10 +1532,15 @@ public:
   /// Calls printed alone although their result has users. A copy that still
   /// reads one reads the undefined value the call left, zero.
   std::set<const llvm::Value *> UnassignedCallResults;
-  /// A range clause's first block that only jumps and whose jump the clause
-  /// prints, and whether it prints a goto: a clause otherwise leaves its
-  /// statement for the block printed next, without the edge's copies.
+  /// A clause's first block that only jumps, or its pad when the handler is a
+  /// block of the normal flow: the clause prints that jump, with a goto where
+  /// the value says so. It otherwise leaves its statement for the block printed
+  /// next, without the edge's copies.
   std::map<const llvm::BasicBlock *, bool> EHRangeHandlerJumps;
+  /// The clause each block of one prints in, and its place in that Body.
+  llvm::DenseMap<const llvm::BasicBlock *,
+                 std::pair<const EHWrapClause *, size_t>>
+      EHClausePlaces;
   /// PHIs in a continuation moved beyond the EH wrap need path-local copies.
   std::set<const llvm::BasicBlock *> EHMovedContinuationBlocks;
   /// Try-end labels whose normal incoming branch was actually printed as

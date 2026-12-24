@@ -114,12 +114,23 @@ inline bool isLowSEHLocalUnwindRoutine(llvm::StringRef Name) {
   return Name == "local_unwind" || Name == "jump_unwind";
 }
 
-/// Whether the loader identifies a direct local unwind import from a
-/// reviewed runtime provider. A matching symbol alone is insufficient.
-bool isLowSEHLocalUnwindImport(const BinaryImage &Image, va_t Target);
+/// Whether a direct call of \p Target enters a runtime local unwind routine:
+/// one a reviewed runtime provider exports, or the image's own, which its code
+/// proves. A matching symbol alone is insufficient.
+bool isLowSEHLocalUnwindCallee(const BinaryImage &Image, va_t Target);
 
-/// Whether \p Function calls a runtime local unwind routine at all, by its
-/// authenticated import: the cheap test before any proof.
+/// Whether a direct call of \p Target enters an authenticated `setjmp` that
+/// takes the calling function's EstablisherFrame after the jump buffer and
+/// keeps it there, where only `longjmp` reads it, to unwind back to that
+/// frame.
+bool isLowSEHFrameCapture(const BinaryImage &Image, va_t Target);
+
+/// Whether an operation of \p Opcode may raise an exception. Register
+/// arithmetic, comparisons, copies, direct branches and the return do not.
+bool opcodeMayRaise(NdOp Opcode);
+
+/// Whether \p Function calls a runtime local unwind routine at all
+/// (isLowSEHLocalUnwindCallee): the cheap test before any proof.
 bool callsLowSEHLocalUnwind(const LowFunc &Function, const BinaryImage &Image);
 
 /// The code addresses \p Function's local unwinds name on Windows ARM and
@@ -149,7 +160,8 @@ sehLocalUnwindConvention(const LowFunc &Function, const TargetRegInfo &TRI,
 /// leaves there, and its frame is the convention's TargetFrame itself or an
 /// exact reload of one frame slot that:
 ///  - every store the function makes to it fills with that TargetFrame;
-///  - no store of the function at an inexact frame address may reach;
+///  - no store of the function at an unknown distance from the frame itself
+///    or from the slot may reach;
 ///  - no callee may write as its home area;
 ///  - no out-of-line filter or termination handler of the function writes
 ///    through its EstablisherFrame, with every such handler's body in
@@ -162,24 +174,26 @@ sehLocalUnwindConvention(const LowFunc &Function, const TargetRegInfo &TRI,
 /// place a frame value may go: the frame its GS data names, XORed with a value
 /// of no frame, stored to the slot that data places, and read back only to be
 /// XORed with the same frame, which leaves the cookie.  This trusts that only
-/// in-bounds accesses reach a frame object, so a pointer to one never reaches
-/// the compiler's saved-frame slot, which only its own prologue protocol
-/// writes.  An argument register a direct callee provably never observes
-/// (\p Unread, the callee summaries' proof over complete bodies, which never
-/// covers a result register) passes it nothing; any other callee may read
-/// all its argument registers.  The function's roots and, where the
-/// convention says so, its handlers start with the callee-saved registers the
-/// body holds where it may leave for them on the body's stack pointer, which
-/// every such place inside a protected range must run on.  Any other shape
-/// refuses the function, and its calls keep their runtime form.  A call the
-/// conditions on the call itself exclude keeps its runtime form as well, with
-/// its reason in \p Refused when given.  \p HandlerTargets, when given,
-/// receives the addresses in the function its out-of-line termination handlers
-/// pass the routine with this frame and that nothing but such calls names: a
-/// handler's own local unwind names its target for no other entry.
-/// \p HandlerResumes, when given, receives each such termination handler that
-/// leaves by its local unwind on every way out, with the one target it names,
-/// when no row of the table guards that target.
+/// in-bounds accesses reach a frame object, so a pointer to one, or an index
+/// into one, never reaches the compiler's saved-frame slot, which only its own
+/// prologue protocol writes.  An argument register a direct callee provably
+/// never observes (\p Unread, the callee summaries' proof over complete
+/// bodies, which never covers a result register) passes it nothing.  Neither
+/// does one that a handler calls with but never puts a frame address in: that
+/// register holds the frame the runtime passed the handler, or what a callee
+/// left there.  Any other callee may read all its argument registers.  The
+/// function's roots and, where the convention says so, its handlers start with
+/// the callee-saved registers the body holds where it may leave for them on the
+/// body's stack pointer, which every such place inside a protected range must
+/// run on.  Any other shape refuses the function, and its calls keep their
+/// runtime form.  A call the conditions on the call itself exclude keeps its
+/// runtime form as well, with its reason in \p Refused when given.
+/// \p HandlerTargets, when given, receives the addresses in the function its
+/// out-of-line termination handlers pass the routine with this frame and that
+/// nothing but such calls names: a handler's own local unwind names its target
+/// for no other entry.  \p HandlerResumes, when given, receives each such
+/// termination handler that leaves by its local unwind on every way out, with
+/// the one target it names, when no row of the table guards that target.
 llvm::Expected<std::vector<LowSEHLocalUnwind>> certifyLowSEHLocalUnwinds(
     const LowFunc &Function, const BinaryImage &Image, const TargetRegInfo &TRI,
     const std::map<va_t, const LowFunc *> &Bodies, size_t &WorkRemaining,

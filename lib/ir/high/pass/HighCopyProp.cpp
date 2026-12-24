@@ -72,6 +72,71 @@ bool containsNonMovableEffect(const ExprPtr &E) {
   return false;
 }
 
+/// Whether \p Is holds for \p E or for an expression below it.
+template <typename Predicate>
+static bool anyExpr(const HighExpr *E, const Predicate &Is) {
+  std::vector<const HighExpr *> Worklist{E};
+  HighExprSet Seen;
+  while (!Worklist.empty()) {
+    const HighExpr *Current = Worklist.back();
+    Worklist.pop_back();
+    if (!Current || !Seen.insert(Current).second)
+      continue;
+    if (Is(*Current))
+      return true;
+    Current->forEachChildExpr(
+        [&](const ExprPtr &Operand) { Worklist.push_back(Operand.get()); });
+  }
+  return false;
+}
+
+/// A call that may do something. The builtin that names the return address
+/// (MedOp::ReturnAddressRead) only reads.
+static bool isEffectfulCall(const HighExpr &E) {
+  return E.Kind == ExprKind::Call && E.CallTarget != "__builtin_return_address";
+}
+bool containsCall(const HighExpr *E) { return anyExpr(E, isEffectfulCall); }
+
+/// What \p Value converts, or takes a part of: neither does anything itself.
+static ExprPtr convertedValue(ExprPtr Value) {
+  while (Value && !Value->Operands.empty() &&
+         (Value->Kind == ExprKind::Cast || Value->Kind == ExprKind::BitCast ||
+          (Value->Kind == ExprKind::UnaryOp && Value->Operands.size() == 1) ||
+          (Value->Kind == ExprKind::BinOp && Value->Op == NdOp::SUBBYTES &&
+           Value->Operands.size() == 2 && Value->Operands[1] &&
+           Value->Operands[1]->Kind == ExprKind::Const)))
+    Value = Value->Operands[0];
+  return Value;
+}
+
+bool keepObservedRead(HighStmt &S) {
+  ExprPtr Value = convertedValue(S.Val);
+  if (!Value || Value->Kind != ExprKind::Load || !Value->SourceObservedLoad)
+    return false;
+  S.Kind = StmtKind::ExprStmt;
+  S.Val = std::move(Value);
+  S.Dst = nullptr;
+  return true;
+}
+
+bool keepOnlyEffects(HighStmt &S) {
+  ExprPtr Value = convertedValue(S.Val);
+  if (Value && isEffectfulCall(*Value)) {
+    S.Kind = StmtKind::Call;
+    S.CallExpr = std::move(Value);
+    S.Dst = nullptr;
+    S.Val = nullptr;
+    return true;
+  }
+  if (!anyExpr(S.Val.get(), [](const HighExpr &X) {
+        return isEffectfulCall(X) || X.Kind == ExprKind::Store;
+      }))
+    return false;
+  S.Kind = StmtKind::ExprStmt;
+  S.Dst = nullptr;
+  return true;
+}
+
 void resolveCopyChains(VarKeyMap<ExprPtr> &Map) {
   for (auto &[Key, Val] : Map) {
     VarKeySet Visited{Key};

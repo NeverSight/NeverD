@@ -292,6 +292,7 @@ void analyzeDeadFrameStores(
   State.DeadFrameAllocas.clear();
   State.DeadFrameStores.clear();
   State.FramePointerLocations.clear();
+  State.CarriedFrameAddresses.clear();
   State.RawFrameLocations.clear();
   State.RawFrameExtents.clear();
   State.RawFrameLocationsInRecord.clear();
@@ -468,6 +469,8 @@ void analyzeDeadFrameStores(
     if (!Aliases.Incomplete && !Aliases.HasNonFrameAlternative &&
         !Aliases.UsesCarrierLoad && Aliases.Locations.size() == 1)
       State.FramePointerLocations.emplace(Ptr, *Aliases.Locations.begin());
+    if (Aliases.UsesCarrierLoad && !Aliases.Frames.empty())
+      State.CarriedFrameAddresses.emplace(Ptr, Aliases.Frames);
   };
   auto NoteLive = [&](const llvm::Value *Ptr, bool ExpandRecord,
                       const llvm::CallBase *Call = nullptr,

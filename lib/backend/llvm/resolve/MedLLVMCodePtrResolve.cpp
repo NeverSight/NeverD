@@ -2842,6 +2842,9 @@ llvm::Value *MedLLVMEmitter::tryResolveCodePtrTablePtr(
               Source, Depth + 1, Seen, /*DirectPhiConstant=*/false);
           if (SourceProof.Role == AddressRole::Invalid)
             return invalidProof();
+          if (SourceProof.Role == AddressRole::PointerTable &&
+              rebuiltStoredAddress(Def->Inputs[0], Source))
+            SourceProof.Model = AddressModel::Symbolized;
           if (!Merged)
             Merged = SourceProof;
           else if (Merged->Role != SourceProof.Role ||

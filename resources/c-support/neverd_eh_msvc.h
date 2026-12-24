@@ -105,6 +105,13 @@ typedef struct neverd_eh_msvc_try {
   intptr_t count;
 } neverd_eh_msvc_try;
 
+/* A call of setjmp the function makes: where the call goes on, and the state
+   it is made in. */
+typedef struct neverd_eh_msvc_jump {
+  uintptr_t address;
+  intptr_t state;
+} neverd_eh_msvc_jump;
+
 typedef struct neverd_eh_msvc_function {
   /* The unwind action of each state. */
   const neverd_eh_msvc_unwind *unwind;
@@ -117,6 +124,9 @@ typedef struct neverd_eh_msvc_function {
      and none of its try blocks takes ends the program, by terminate(), before
      any frame below unwinds. */
   intptr_t terminates;
+  /* The function's calls of neverd_eh_msvc_setjmp. */
+  const neverd_eh_msvc_jump *jumps;
+  intptr_t jump_count;
 } neverd_eh_msvc_function;
 
 /* Calls thunk(context) in state \p state of \p function, whose frame is
@@ -131,6 +141,16 @@ int neverd_eh_msvc_invoke(void (*thunk)(void *), void *context,
                           const neverd_eh_msvc_function *function,
                           intptr_t state, intptr_t floor, void *frame,
                           uintptr_t *continuation);
+
+/* Calls routine(buffer, frame), a setjmp that keeps the frame it returns to,
+   as the caller itself, and notes in *jump where the call goes on. A longjmp
+   that returns from it unwinds the function to jump->state and no further, as
+   the runtime does, which reads the state of the address the jump goes on
+   at. The function's body calls setjmp in no other way: a thunk has returned
+   by the time of the jump. */
+intptr_t neverd_eh_msvc_setjmp(void *buffer, void *frame,
+                               neverd_eh_msvc_jump *jump, void *routine)
+    __attribute__((returns_twice));
 
 /* For a fixed x64 GS wrapper, validate the translated frame against the
    live image cookie in both phases, before dispatching to any funclet. */

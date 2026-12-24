@@ -106,10 +106,19 @@ public:
   /// alignment of the incoming stack pointer.
   bool inPrivateFrame(const MedVar &Address, unsigned Bytes, int64_t Size) {
     const auto At = coordinate(Address);
-    if (!At || !Bytes || Size <= 0)
-      return false;
-    const auto Range = extent(*At, Bytes);
-    return Range && Range->first >= -Size && Range->second <= 0;
+    return At && inAllocation(*At, Bytes, Size);
+  }
+
+  /// Whether \p Bytes from \p Displacement past \p Address lie in the
+  /// allocation of \p Size bytes. Nothing is printed from the answer, so the
+  /// number of definitions it rests on has no bound here: a frame register
+  /// merges at every `__except` a function resumes in.
+  bool staysInPrivateFrame(const MedVar &Address, int64_t Displacement,
+                           unsigned Bytes, int64_t Size) {
+    const auto At = solved(Address);
+    const auto Start =
+        At ? checkedAffineOffset(At->second, Displacement) : std::nullopt;
+    return Start && inAllocation({At->first, *Start}, Bytes, Size);
   }
 
   /// The offset of \p Value from \p Base where both are exact offsets from
@@ -183,22 +192,41 @@ private:
     return std::pair(*Low, *High);
   }
 
+  bool inAllocation(Coordinate At, unsigned Bytes, int64_t Size) const {
+    if (!Bytes || Size <= 0)
+      return false;
+    const auto Range = extent(At, Bytes);
+    return Range && Range->first >= -Size && Range->second <= 0;
+  }
+
+  const Node *solvedNode(const MedVar &Value) {
+    if (!Built)
+      build();
+    const auto Found = NodesByValue.find(view(Value));
+    return Found == NodesByValue.end() ? nullptr : &Nodes[Found->second];
+  }
+
+  /// What the solver knows of \p Value, however many definitions it rests on.
+  std::optional<Coordinate> solved(const MedVar &Value) {
+    if (!carrier(Value))
+      return std::nullopt;
+    if (entryStack(Value))
+      return Coordinate{0, 0};
+    const Node *N = solvedNode(Value);
+    return N ? N->At : std::nullopt;
+  }
+
   std::optional<Coordinate> coordinate(const MedVar &Value) {
     if (!carrier(Value))
       return std::nullopt;
     if (entryStack(Value))
       return Coordinate{0, 0};
-    if (!Built)
-      build();
-    const auto Found = NodesByValue.find(view(Value));
-    if (Found == NodesByValue.end())
-      return std::nullopt;
-    const Node &N = Nodes[Found->second];
+    const Node *N = solvedNode(Value);
     // Even a warm value needs its complete bounded dependency certificate.
     // Another query cannot turn a too-deep definition into a constant leaf.
-    if (N.Depth > static_cast<size_t>(limits::kCallArgStoreAddressDepth))
+    if (!N || N->Depth > static_cast<size_t>(limits::kCallArgStoreAddressDepth))
       return std::nullopt;
-    return N.At;
+    return N->At;
   }
 
   static Identity identity(const MedVar &V) {

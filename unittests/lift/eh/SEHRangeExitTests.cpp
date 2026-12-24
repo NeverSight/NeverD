@@ -234,6 +234,56 @@ catch:
   EXPECT_EQ(jumpIntoATry(Function), "") << Function;
 }
 
+// Each way out of the handler's loop has a block of its own that only jumps.
+// The branch prints its copies and its goto; at the place of the block nothing
+// prints, where the loop goes on.
+TEST(SEHRangeExit, AWayOutOfAHandlersLoopPrintsOnce) {
+  const std::string Function = printedFunction(R"ir(
+declare i32 @next(i32)
+define i32 @loops(i32 %a) personality ptr @__C_specific_handler {
+entry:
+  invoke void @llvm.seh.try.begin() to label %body unwind label %dispatch
+body:
+  %got = invoke i32 @next(i32 %a) to label %end unwind label %dispatch
+handler:
+  br label %loop
+loop:
+  %at = phi i32 [ 0, %handler ], [ %more, %again ]
+  %sum = phi i32 [ 0, %handler ], [ %total, %again ]
+  %part = call i32 @next(i32 %at)
+  %total = add i32 %sum, %part
+  %enough = icmp sgt i32 %total, 7
+  br i1 %enough, label %leave, label %again
+leave:
+  br label %out
+again:
+  call void @work(i32 %at)
+  %more = add i32 %at, 1
+  %done = icmp eq i32 %more, %a
+  br i1 %done, label %last, label %loop
+last:
+  br label %out
+end:
+  invoke void @llvm.seh.try.end() to label %out unwind label %dispatch
+out:
+  %result = phi i32 [ %got, %end ], [ %total, %leave ], [ %total, %last ]
+  ret i32 %result
+dispatch:
+  %switch = catchswitch within none [label %catch] unwind to caller
+catch:
+  %caught = catchpad within %switch [ptr null]
+  catchret from %caught to label %handler
+}
+)ir",
+                                               "loops");
+  const llvm::StringRef Clause = braced(Function, "__except");
+  const llvm::StringRef Enough = braced(Clause, "if (");
+  ASSERT_TRUE(Enough.contains("goto ")) << Function;
+  const llvm::StringRef Behind =
+      Clause.drop_front(Enough.end() - Clause.begin()).ltrim();
+  EXPECT_TRUE(Behind.starts_with("work(")) << Function;
+}
+
 // A __finally range whose end goes on at a block printed later. A goto out
 // of the try would run the termination code, so the jump follows the
 // statement, which only the try's end reaches. Before, the try's end ran

@@ -9,6 +9,7 @@
 #ifndef NEVERD_IR_LOW_LOWINTRINSICEFFECTS_H
 #define NEVERD_IR_LOW_LOWINTRINSICEFFECTS_H
 
+#include "neverd/ir/X86/X87Context.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64AddressMemory.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64CPA.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
@@ -284,6 +285,22 @@ inline bool lowIntrinsicWritesOnlyItsOutput(const LowOp &Op) {
          Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
          intrinsicWritesOnlyItsOutput(
              static_cast<Intrinsic>(Op.Inputs[0].Offset));
+}
+
+/// Whether \p Op only moves the x87 state between the processor and the
+/// context a function that uses it keeps it in. The lifter takes the state
+/// into the context at every root (X87ContextBegin, which gives the context's
+/// handle in a temporary), and hands it over before each call and takes it
+/// back after (X87ContextExport, X87ContextRefresh). None of them traps, or
+/// writes a register or the program's memory, so a call reads its arguments
+/// as they were before the move.
+inline bool lowIntrinsicMovesX87State(const LowOp &Op) {
+  if (Op.Opcode != NdOp::INTRINSIC || !x87ContextLowShapeIsValid(Op, Arch::X64))
+    return false;
+  const auto Id = static_cast<Intrinsic>(Op.Inputs[0].Offset);
+  return (Id == Intrinsic::X87ContextBegin && Op.Output.isTemp()) ||
+         Id == Intrinsic::X87ContextExport ||
+         Id == Intrinsic::X87ContextRefresh;
 }
 
 /// Whether \p Op is an intrinsic that unconditionally traps: no state after

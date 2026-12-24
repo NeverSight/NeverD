@@ -325,6 +325,13 @@ inline constexpr auto kWindowsCRTPrototypes = std::to_array<LibCPrototype>({
         {"void *", "void *", "void *", "void *", "void *", "void *"}),
 });
 
+/// Whether the runtime routine \p Name returns the address of a variable the
+/// runtime keeps for the process or the thread: `errno` is `*_errno()`.
+constexpr bool returnsWindowsCRTVariable(std::string_view Name) {
+  return Name == "_errno" || Name == "__doserrno" || Name == "__iob_func" ||
+         Name.starts_with("__p__");
+}
+
 } // namespace neverd::libc
 
 #endif // NEVERD_LIBC_WINDOWSCRT_H

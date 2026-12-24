@@ -4804,8 +4804,9 @@ TEST_F(JTE_X86_64, TwoStateMachinesReadOnlyTheirOwnAdjacentTables) {
 // through the same table with an index loaded from memory.  The second machine
 // is entered only through that entry dispatch's provisional edge, so its
 // constant entry dispatch may read the overlay, but the first entry dispatch
-// stays unresolved and no block past it is reachable from the entry.
-TEST_F(JTE_X86_64, SecondMachineBehindAnOpenEntryDispatchStaysUnreachable) {
+// stays unproved, and with it every table: each of the three jumps goes by
+// value to the labels its table names, and nowhere else.
+TEST_F(JTE_X86_64, SecondMachineBehindAnOpenEntryDispatchProvesNoTable) {
   auto ImageOrErr =
       neverd::loadBinary(twoMachinesX64Obj("test_jumptable_open_donor.o"));
   ASSERT_TRUE(static_cast<bool>(ImageOrErr))
@@ -4833,19 +4834,42 @@ TEST_F(JTE_X86_64, SecondMachineBehindAnOpenEntryDispatchStaysUnreachable) {
       EntryDispatch = Op.Addr;
   ASSERT_NE(EntryDispatch, 0u);
   EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.count(EntryDispatch));
+  for (const neverd::JumpTable &Table : Low.JumpTables)
+    EXPECT_TRUE(Table.AnalysisOnly);
 
+  std::map<neverd::va_t, std::set<neverd::va_t>> LabelsOf;
+  for (const neverd::JumpTable &Dispatch : Low.ValueDispatches) {
+    EXPECT_TRUE(Dispatch.ValueDispatch);
+    EXPECT_EQ(Dispatch.Targets.size(), 5u);
+    EXPECT_TRUE(Low.UnsafeIndirectBranchAddresses.count(Dispatch.InsnAddr));
+    LabelsOf[Dispatch.InsnAddr] = {Dispatch.Targets.begin(),
+                                   Dispatch.Targets.end()};
+  }
+  EXPECT_EQ(LabelsOf.size(), 3u);
   std::set<int> Reached{EntryBlock->Id};
   std::vector<int> Work{EntryBlock->Id};
+  std::set<neverd::va_t> Dispatched;
   while (!Work.empty()) {
     const auto It = ById.find(Work.back());
     Work.pop_back();
-    if (It == ById.end())
-      continue;
-    EXPECT_LE(It->second->StartAddr, EntryDispatch);
-    for (int Succ : It->second->Succs)
+    ASSERT_NE(It, ById.end());
+    const neverd::LowBlock &Block = *It->second;
+    const bool Jumps =
+        !Block.Ops.empty() && Block.Ops.back().Opcode == neverd::NdOp::INDIR_BR;
+    std::set<neverd::va_t> Entered;
+    for (int Succ : Block.Succs) {
+      ASSERT_EQ(ById.count(Succ), 1u);
+      Entered.insert(ById.at(Succ)->StartAddr);
       if (Reached.insert(Succ).second)
         Work.push_back(Succ);
+    }
+    if (!Jumps)
+      continue;
+    const neverd::va_t Jump = Block.Ops.back().Addr;
+    Dispatched.insert(Jump);
+    EXPECT_EQ(Entered, LabelsOf[Jump]) << Jump;
   }
+  EXPECT_EQ(Dispatched.size(), 3u);
 }
 
 static fs::path narrowGuardX64Obj() {

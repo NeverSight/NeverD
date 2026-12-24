@@ -278,9 +278,12 @@ struct MedOp {
   /// Source views only: this LOAD reads the return address the call pushed,
   /// in a function that never overwrites it (markReturnAddressReads).
   bool ReturnAddressRead = false;
-  /// This source LOAD re-observes a machine word on a guarded path.
-  /// Keep both occurrences without adding an atomic ordering or alignment.
-  bool SourceObservedLoad = false;
+  /// This access counts as such, beyond the value it moves: a LOAD that
+  /// re-observes a machine word on a guarded path, a LOAD whose value nobody
+  /// reads but which may fault where the program notices, and the STORE of a
+  /// touch, which writes back what it read (MedProbingLoads.h). Keep every
+  /// occurrence without adding an atomic ordering or alignment.
+  bool SourceObserved = false;
   /// Source views only: a neutral atomic transaction whose unread old value
   /// permits addressing the compiled function's real CALL return slot.
   /// The complete access lies within that slot, at this byte offset. The

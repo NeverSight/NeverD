@@ -15,8 +15,10 @@
 #include "gtest/gtest.h"
 
 #include "neverd/backend/c/HighC/HighCEmitter.h"
+#include "neverd/backend/c/LLVMC/LLVMCEmitter.h"
 #include "neverd/decode/Decoder.h"
 #include "neverd/ir/low/CFGBuilder.h"
+#include "neverd/ir/low/SEHLocalUnwindProtocol.h"
 #include "neverd/ir/med/LowToMed.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/BinaryImage.h"
@@ -27,6 +29,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -38,6 +41,7 @@ constexpr va_t Entry = 0x401000;
 constexpr va_t Foo = Entry + 0x60;
 constexpr va_t Stub = Entry + 0x70;
 constexpr va_t Funclet = Entry + 0x80;
+constexpr va_t PersonalityStub = Entry + 0xb0;
 constexpr va_t ImportSlot = 0x402000;
 
 /// xcpt4's shapes as MSVC ARM compiles them.  Each homes its arguments with
@@ -51,6 +55,10 @@ enum class Shape {
   Literal,
   /// The handler returns from the `__finally`: its own `__jump_unwind`.
   HandlerUnwinds,
+  /// The same, of a function that returns 5 where nothing is raised.
+  HandlerUnwindsPastAResult,
+  /// The same with a handler that asks nothing before it unwinds.
+  HandlerAlwaysUnwindsPastAResult,
   /// A GS prologue: `bl __security_push_cookie` allocates four bytes more than
   /// the body's own arithmetic shows.
   Cookie,
@@ -121,6 +129,24 @@ ShapeCode codeOf(Shape S) {
             0x0c,
             {8, 8},
             0x1a};
+  case Shape::HandlerUnwindsPastAResult:
+    // push {r0, r1}; push {r7, lr}; mov r7, sp; bl foo; nop; movs r0, #5
+    // target: pop {r7}; ldr pc, [sp], #12
+    // Handler: as above, with movw r1, #0x100f
+    return {{0xb403, 0xb580, 0x466f, 0xf000, 0xf82b, 0xbf00, 0x2005, 0xbc80,
+             0xf85d, 0xfb0c},
+            {0xb510, 0xb150, 0x68fa, 0x2363, 0x6013, 0xf241, 0x010f, 0xf2c0,
+             0x0140, 0xf107, 0x0010, 0xf7ff, 0xffeb, 0xbd10},
+            {},
+            0x06,
+            0x0c,
+            {8, 8},
+            0x14};
+  case Shape::HandlerAlwaysUnwindsPastAResult: {
+    ShapeCode Code = codeOf(Shape::HandlerUnwindsPastAResult);
+    Code.Handler[1] = 0xbf00;
+    return Code;
+  }
   case Shape::Cookie:
     // push {r0, r1}; push {r7, lr}; bl helper; mov r7, sp
     // cbz r0, work; movw r1, #0x102b; movt r1, #0x40; add.w r0, r7, #0x14;
@@ -189,6 +215,9 @@ BinaryImage makeImage(Shape S) {
   place(Bytes, Foo - Entry, {0x4770});
   // stub: movw r12, #0x2000; movt r12, #0x40; ldr.w pc, [r12]
   place(Bytes, Stub - Entry, {0xf242, 0x0c00, 0xf2c0, 0x0c40, 0xf8dc, 0xf000});
+  // The same through the next slot.
+  place(Bytes, PersonalityStub - Entry,
+        {0xf242, 0x0c04, 0xf2c0, 0x0c40, 0xf8dc, 0xf000});
   place(Bytes, Funclet - Entry, Code.Handler);
   if (!Code.Helper.empty())
     place(Bytes, 0xa0, Code.Helper);
@@ -231,11 +260,18 @@ BinaryImage makeImage(Shape S) {
   Unwind.IATAddr = ImportSlot;
   Img.Imports.push_back(Unwind);
   EXPECT_TRUE(Img.recordImportStub(Stub, 0));
+  Import Personality;
+  Personality.Name = "__C_specific_handler";
+  Personality.Module = "VCRUNTIME140.dll";
+  Personality.IATAddr = ImportSlot + 4;
+  Img.Imports.push_back(Personality);
+  EXPECT_TRUE(Img.recordImportStub(PersonalityStub, 1));
 
   ExceptionFunction EH;
   EH.CodeRange = {Entry, Entry + Code.End};
   EH.Encoding = ExceptionEncoding::ARM32Unpacked;
   EH.Personality = ExceptionPersonality::CSpecificHandler;
+  EH.PersonalityVA = PersonalityStub;
   EH.PrologueSize = Code.GuardBegin;
   if (S == Shape::ExceptJoin)
     EH.PrologueSize = 6;
@@ -277,6 +313,28 @@ std::string decompileHighC(const BinaryImage &Img) {
   COpts.TheArch = Arch::ARM;
   COpts.Format = BinaryFormat::COFF;
   EXPECT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, COpts));
+  OS.flush();
+  return Source;
+}
+
+std::string decompileLLVMC(const BinaryImage &Img) {
+  llvm::LLVMContext Ctx;
+  PipelineOptions Opts;
+  Opts.EmitDumpOutput = false;
+  Opts.LiftMode = Opts.SourceProjection = Opts.OmitRefusedLLVMBodies = true;
+  auto Result = Pipeline().run(Img, Ctx, Opts);
+  EXPECT_TRUE(Result.Success) << Result.Error;
+  if (!Result.LlvmModule)
+    return {};
+  std::string Source;
+  llvm::raw_string_ostream OS(Source);
+  CEmitterOptions COpts;
+  COpts.TheArch = Arch::ARM;
+  COpts.Format = BinaryFormat::COFF;
+  std::vector<CEmitterOptions::RefusedDefinition> Refused;
+  COpts.RefusedDefinitions = &Refused;
+  EXPECT_TRUE(
+      LLVMCEmitter().emit(*Result.LlvmModule, OS, COpts, nullptr, &Img));
   OS.flush();
   return Source;
 }
@@ -328,6 +386,57 @@ void expectExitRunsTheClauseOnce(const std::string &P) {
   EXPECT_GT(P.find("= 100"), Finally) << P;
 }
 
+TEST(ARMSEHLocalUnwind, TheImagesOwnRoutineIsKnownByItsCode) {
+  // The static runtime's `__jump_unwind`.
+  const std::vector<uint8_t> Routine{
+      0x2d, 0xe9, 0x00, 0x48, // push.w {r11, lr}
+      0xeb, 0x46,             // mov r11, sp
+      0xec, 0xb0,             // sub sp, #0x1b0
+      0x00, 0x22,             // movs r2, #0
+      0x00, 0x23,             // movs r3, #0
+      0x0d, 0xf1, 0x10, 0x0c, // add.w r12, sp, #0x10
+      0x2c, 0xf0, 0x07, 0x0c, // bic r12, r12, #7
+      0xcd, 0xf8, 0x00, 0xc0, // str.w r12, [sp]
+      0x01, 0x93,             // str r3, [sp, #4]
+      0x00, 0xf0, 0x09, 0xf8, // bl stub
+      0xef, 0xe7,             // b routine
+  };
+  const auto Enters = [&](llvm::StringRef Unwinder, std::vector<uint8_t> Code) {
+    BinaryImage Img;
+    Img.Arch = Arch::ARM;
+    Img.Mode = InstructionMode::Thumb;
+    Img.Bits = Bitness::Bits32;
+    Img.Format = BinaryFormat::COFF;
+    Img.Base = 0x400000;
+    Code.resize(0x34, 0);
+    Segment Text;
+    Text.Name = ".text";
+    Text.VA = Entry;
+    Text.Size = Code.size();
+    Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+    Text.Data = std::move(Code);
+    Img.Segments.push_back(std::move(Text));
+    Import Imported;
+    Imported.Name = Unwinder.str();
+    Imported.Module = "KERNEL32.dll";
+    Imported.IATAddr = ImportSlot;
+    Img.Imports.push_back(Imported);
+    EXPECT_TRUE(Img.recordImportStub(Entry + 0x30, 0));
+    const bool Entered = isLowSEHLocalUnwindCallee(Img, Entry);
+    EXPECT_EQ(isLowSEHLocalUnwindCallee(Img, Entry | 1), Entered);
+    return Entered;
+  };
+  EXPECT_TRUE(Enters("RtlUnwindEx", Routine));
+  EXPECT_FALSE(Enters("RtlUnwind", Routine));
+  // Every instruction up to the call takes part in what it passes.
+  for (size_t I = 0; I + 2 < Routine.size(); ++I) {
+    SCOPED_TRACE(I);
+    std::vector<uint8_t> Changed = Routine;
+    Changed[I] ^= 0x04;
+    EXPECT_FALSE(Enters("RtlUnwindEx", Changed));
+  }
+}
+
 TEST(ARMSEHLocalUnwind, ATargetInMovwAndMovtIsAJumpRunningTheClauseOnce) {
   expectExitRunsTheClauseOnce(
       parentText(decompileHighC(makeImage(Shape::Movw))));
@@ -364,6 +473,36 @@ TEST(ARMSEHLocalUnwind, AHandlersOwnUnwindIsAJumpOutOfItsClause) {
                       P.find("return", Guard) != std::string::npos;
   EXPECT_TRUE(Leaves) << P;
   EXPECT_EQ(occurrences(P, "= 99"), 1u) << P;
+}
+
+// The runtime goes on where a local unwind ends with a null result: what R0
+// holds on the normal way there is gone where a handler resumes its parent.
+TEST(ARMSEHLocalUnwind, AParentItsHandlerResumesFindsANullResult) {
+  for (Shape S : {Shape::HandlerUnwindsPastAResult,
+                  Shape::HandlerAlwaysUnwindsPastAResult}) {
+    SCOPED_TRACE(static_cast<int>(S));
+    const std::string Source = decompileLLVMC(makeImage(S));
+    const std::string P = parentText(Source);
+    ASSERT_FALSE(P.empty()) << Source;
+    EXPECT_EQ(P.find("neverd.seh: not lowered"), std::string::npos) << P;
+    EXPECT_EQ(P.find("__builtin_trap()"), std::string::npos) << P;
+    std::smatch Returned;
+    ASSERT_TRUE(
+        std::regex_search(P, Returned, std::regex("return (\\w+);\n\\}")))
+        << P;
+    const std::string Result = Returned[1];
+    const size_t Finally = P.find("} __finally {");
+    const size_t Null = P.find(Result + " = 0;");
+    const size_t Resumes = P.find("__neverd_seh_restore(", Finally);
+    const size_t Normal = P.find(Result + " = 5;");
+    ASSERT_NE(Finally, std::string::npos) << P;
+    ASSERT_NE(Null, std::string::npos) << P;
+    ASSERT_NE(Resumes, std::string::npos) << P;
+    ASSERT_NE(Normal, std::string::npos) << P;
+    EXPECT_LT(Finally, Null) << P;
+    EXPECT_LT(Null, Resumes) << P;
+    EXPECT_LT(Resumes, Normal) << P;
+  }
 }
 
 MedFunc convertParent(const BinaryImage &Img) {

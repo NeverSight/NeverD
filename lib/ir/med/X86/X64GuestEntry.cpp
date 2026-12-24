@@ -10,8 +10,11 @@
 
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 
+#include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
+#include "neverd/ir/med/MedCallConvention.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
+#include "neverd/ir/med/MedPrologueSaves.h"
 #include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
 #include "neverd/loader/BinaryImage.h"
@@ -212,6 +215,46 @@ llvm::SmallVector<MedVar, 4> x86LinuxEntryRegisters(const BinaryImage &Image,
         Observe(Op.Inputs[I]);
     }
   }
+  return Result;
+}
+
+bool keepsInterruptedRegisters(const MedFunc &Func, Arch TheArch,
+                               BinaryFormat Format) {
+  return keepsInterruptedRegisters(TheArch, [&](uint64_t Register) {
+    return llvm::any_of(Func.Blocks, [&](const MedBlock &Block) {
+      return llvm::any_of(Block.Ops, [&](const MedOp &Op) {
+        return Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&
+               Op.Inputs[1].RegOff == Register &&
+               holdsUndefinedIncomingScratch(Func, TheArch, Format,
+                                             Op.Inputs[1]);
+      });
+    });
+  });
+}
+
+llvm::SmallVector<MedVar, 8>
+interruptedRegisters(const MedFunc &Func, Arch TheArch, BinaryFormat Format) {
+  llvm::SmallVector<MedVar, 8> Result;
+  if (Func.SkippedSSA || !keepsInterruptedRegisters(Func, TheArch, Format))
+    return Result;
+  const unsigned Word = getTargetRegInfo(TheArch).PointerSize;
+  const auto Observe = [&](const MedVar &V) {
+    if (V.Kind != MedVar::Reg || V.SSAVer != 0 || V.RegOff == x86reg::RBP ||
+        !(isX64EntryVector(TheArch, V.RegOff, V.Size) ||
+          (V.Size == Word && isX86EntryGPR(TheArch, V.RegOff, V.Size))) ||
+        llvm::is_contained(Result, V) ||
+        !isEntryLiveInValue(Func, V, V.RegOff) ||
+        llvm::any_of(Func.Params, [&](const MedVar &Param) {
+          return Param.RegOff == V.RegOff;
+        }))
+      return;
+    Result.push_back(V);
+  };
+  for (const MedBlock &Block : Func.Blocks)
+    for (const MedOp &Op : Block.Ops)
+      if (Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 && !Op.Dead &&
+          !Op.PrologueSave)
+        Observe(Op.Inputs[1]);
   return Result;
 }
 

@@ -30,6 +30,9 @@ enum class LowSEHFrameUse {
   /// Machine analysis may follow a closed, checked jump table, but still
   /// requires the frame identity of the original invocation.
   AnalysisIdentity,
+  /// C text requires that identity as well where it names the frame, and may
+  /// follow any dispatch: where the targets are not proved it traps.
+  SourceIdentity,
   SourceProjection
 };
 

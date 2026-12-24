@@ -79,6 +79,14 @@ MedFunc frameWithEntrySP(Arch Architecture = Arch::ARM) {
   return Func;
 }
 
+/// The value of \p Value under a form only the recursive proof follows, so a
+/// query of it keeps the limits of that proof.
+MedOp unmasked(MedVar Output, MedVar Value) {
+  return op(
+      NdOp::INT_OR, Output, Value,
+      MedVar::makeConst(0, Value.Size, ConstantAddressProvenance::Scalar));
+}
+
 TEST(MedStackAlignment, SettingBitsRequiresTheArchitecturalResidue) {
   for (Arch A : {Arch::X86, Arch::ARM, Arch::X64, Arch::SPARC64}) {
     SCOPED_TRACE(static_cast<unsigned>(A));
@@ -2493,6 +2501,8 @@ TEST(MedStackAlignment, BatchedQueriesRestoreStateAfterCyclesAndDepthRefusals) {
         Loop.Phis.push_back(Next);
         Deep = Next.Output;
       }
+      Loop.Ops.push_back(unmasked(temp(14, Architecture), Deep));
+      Deep = temp(14, Architecture);
       Func.Blocks.push_back(std::move(Loop));
       MedVar Narrow = temp(2, Architecture);
       Narrow.Size /= 2;
@@ -2625,19 +2635,18 @@ TEST(MedStackAlignment, ReusedJoinKeepsTheDepthOfItsNestedInputs) {
       Join.Output = temp(100, Architecture);
       Join.Args = {{0, reg(0, Architecture)}, {1, reg(0, Architecture)}};
       Block.Phis.push_back(Join);
-      MedVar Previous = Join.Output;
-      MedVar WithinLimit;
-      for (unsigned I = 0; I < limits::ir::kMedStackAlignmentResolveDepthLimit;
+      MedVar WithinLimit = Join.Output;
+      for (unsigned I = 1; I < limits::ir::kMedStackAlignmentResolveDepthLimit;
            ++I) {
         PhiNode Next;
         Next.Output = temp(200 + I, Architecture);
         // The second way in is cheap: only depth, not work, refuses.
-        Next.Args = {{0, Previous}, {1, reg(0, Architecture)}};
+        Next.Args = {{0, WithinLimit}, {1, reg(0, Architecture)}};
         Block.Phis.push_back(Next);
-        Previous = Next.Output;
-        if (I + 2 == limits::ir::kMedStackAlignmentResolveDepthLimit)
-          WithinLimit = Next.Output;
+        WithinLimit = Next.Output;
       }
+      const MedVar Previous = temp(101, Architecture);
+      Block.Ops.push_back(unmasked(Previous, WithinLimit));
       Func.Blocks.push_back(std::move(Block));
       // The shallow query can be reused at the last valid depth, but its
       // incoming SP still needs one more level than a deeper use permits.
@@ -2691,10 +2700,15 @@ TEST(MedStackAlignment, SharedJoinsKeepThePerQueryWorkLimit) {
       Asymmetric.Output = temp(200, Architecture);
       Asymmetric.Args = {{0, reg(0, Architecture)}, {1, WithinBudget}};
       Func.Blocks.back().Phis.push_back(Asymmetric);
-      std::vector<MedVar> Values = {WithinBudget,      Previous,
-                                    Asymmetric.Output, reg(0, Architecture),
-                                    WithinBudget,      Asymmetric.Output,
-                                    Previous};
+      const std::vector<MedVar> Joins = {
+          WithinBudget, Previous, Asymmetric.Output, reg(0, Architecture)};
+      const MedVar Over = temp(201, Architecture);
+      const MedVar OneOver = temp(202, Architecture);
+      Func.Blocks.back().Ops.push_back(unmasked(Over, Previous));
+      Func.Blocks.back().Ops.push_back(unmasked(OneOver, Asymmetric.Output));
+      std::vector<MedVar> Values = {
+          WithinBudget, Over,    OneOver, reg(0, Architecture),
+          WithinBudget, OneOver, Over};
       std::vector<std::optional<int64_t>> Expected = {
           0, std::nullopt, std::nullopt, 0, 0, std::nullopt, std::nullopt};
       for (bool Reversed : {false, true}) {
@@ -2711,10 +2725,104 @@ TEST(MedStackAlignment, SharedJoinsKeepThePerQueryWorkLimit) {
       }
       // An upper bound visits each shared join once, so the values the exact
       // proof leaves to its work limit still have one.
-      EXPECT_EQ(entryStackOffsetUpperBounds(Func, Values, Architecture, Format),
-                std::vector<std::optional<int64_t>>(Values.size(), 0));
+      EXPECT_EQ(entryStackOffsetUpperBounds(Func, Joins, Architecture, Format),
+                std::vector<std::optional<int64_t>>(Joins.size(), 0));
     }
   }
+}
+
+/// The number of joins one protected scope after another adds to a frame
+/// pointer in LongJoinChainsHaveOneDistanceToTheEntryStack.
+constexpr unsigned kProtectedScopes = 200;
+
+TEST(MedStackAlignment, LongJoinChainsHaveOneDistanceToTheEntryStack) {
+  enum Case {
+    Plain,
+    // A way into one of the joins has another distance, or none.
+    OtherOffset,
+    OtherValue,
+    NarrowValue,
+    // The last join also takes its own value back, unchanged or moved.
+    Loop,
+    MovingLoop,
+    // The runtime, and no edge, gives one of the joins its value.
+    ExceptionalEntry,
+    TwoDefinitions,
+    Cases
+  };
+  for (Arch Architecture : {Arch::X64, Arch::AArch64, Arch::X86, Arch::ARM})
+    for (BinaryFormat Format :
+         {BinaryFormat::COFF, BinaryFormat::ELF, BinaryFormat::MachO})
+      for (unsigned Case = 0; Case != Cases; ++Case) {
+        SCOPED_TRACE(testing::Message()
+                     << static_cast<int>(Architecture) << ":"
+                     << static_cast<int>(Format) << ":" << Case);
+        const unsigned Width = getTargetRegInfo(Architecture).PointerSize;
+        MedFunc Func = frameWithEntrySP(Architecture);
+        const MedVar Frame = temp(1, Architecture);
+        const MedVar Other = temp(2, Architecture);
+        Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Frame,
+                                        reg(0, Architecture),
+                                        MedVar::makeConst(64, Width)));
+        Func.Blocks[0].Ops.push_back(op(NdOp::INT_SUB, Other,
+                                        reg(0, Architecture),
+                                        MedVar::makeConst(72, Width)));
+        MedVar Last = Frame;
+        for (unsigned I = 0; I != kProtectedScopes; ++I) {
+          // Both the scope's own exit and its handler keep the frame pointer:
+          // each join has the one before it twice, once through a copy.
+          MedBlock Handler;
+          Handler.Id = Func.Blocks.size();
+          Handler.StartAddr = Func.Entry + 0x10 * Handler.Id;
+          const MedVar Kept = temp(1000 + I, Architecture);
+          Handler.Ops.push_back(op(NdOp::COPY, Kept, Last));
+          MedBlock After;
+          After.Id = Handler.Id + 1;
+          After.StartAddr = Handler.StartAddr + 0x10;
+          PhiNode Join;
+          Join.Output = temp(2000 + I, Architecture);
+          Join.Args = {{int(Handler.Id) - 1, Last}, {int(Handler.Id), Kept}};
+          if (I == kProtectedScopes / 2) {
+            if (Case == OtherOffset)
+              Join.Args.back().second = Other;
+            if (Case == OtherValue)
+              Join.Args.back().second =
+                  MedVar::makeUnspecified(Width, Architecture);
+            if (Case == NarrowValue)
+              Join.Args.back().second.Size /= 2;
+            if (Case == ExceptionalEntry)
+              Join.ExceptionalEntry = Frame;
+            if (Case == TwoDefinitions)
+              After.Ops.push_back(op(NdOp::COPY, Join.Output, Frame));
+          }
+          if (I + 1 == kProtectedScopes &&
+              (Case == Loop || Case == MovingLoop)) {
+            const MedVar Back = temp(3, Architecture);
+            After.Ops.push_back(
+                op(NdOp::INT_ADD, Back, Join.Output,
+                   MedVar::makeConst(Case == Loop ? 0 : 8, Width)));
+            Join.Args.emplace_back(int(After.Id), Back);
+          }
+          Last = Join.Output;
+          After.Phis.push_back(std::move(Join));
+          Func.Blocks.push_back(std::move(Handler));
+          Func.Blocks.push_back(std::move(After));
+        }
+        const MedVar Entry = temp(4, Architecture);
+        Func.Blocks.back().Ops.push_back(
+            op(NdOp::INT_ADD, Entry, Last, MedVar::makeConst(64, Width)));
+        const bool Proven = Case == Plain || Case == Loop;
+        const std::vector<MedVar> Values{Last, Entry, Frame, Last};
+        const std::vector<std::optional<int64_t>> Expected{
+            Proven ? std::optional<int64_t>(-64) : std::nullopt,
+            Proven ? std::optional<int64_t>(0) : std::nullopt, -64,
+            Proven ? std::optional<int64_t>(-64) : std::nullopt};
+        EXPECT_EQ(entryStackOffsets(Func, Values, Architecture, Format),
+                  Expected);
+        for (size_t I = 0; I < Values.size(); ++I)
+          EXPECT_EQ(entryStackOffset(Func, Values[I], Architecture, Format),
+                    Expected[I]);
+      }
 }
 
 TEST(MedStackAlignment, StackQueriesKeepDistinctValueKindsAndVersions) {
@@ -3027,12 +3135,12 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyAStartWithNoMoreSteps) {
       Func.Blocks.push_back(std::move(Block));
     }
     // One displacement above the join leaves its proof every step it needs;
-    // a second leaves one too few.
+    // one more operation leaves one too few.
     const MedVar Near = temp(300, Architecture);
     const MedVar Far = temp(301, Architecture);
     auto &Ops = Func.Blocks.back().Ops;
     Ops.push_back(op(NdOp::INT_ADD, Near, Join, MedVar::makeConst(8, Width)));
-    Ops.push_back(op(NdOp::INT_ADD, Far, Near, MedVar::makeConst(8, Width)));
+    Ops.push_back(unmasked(Far, Near));
     const BinaryFormat Format = BinaryFormat::ELF;
     EXPECT_EQ(entryStackOffset(Func, Join, Architecture, Format), 0);
     EXPECT_EQ(entryStackOffset(Func, Near, Architecture, Format), 8);

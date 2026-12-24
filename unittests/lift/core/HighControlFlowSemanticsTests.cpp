@@ -48,7 +48,6 @@ void foldCopyChains(HighFunc &);
 void foldMultiUseCopies(std::vector<HighStmt> &);
 void resolveRegAliases(std::vector<HighStmt> &);
 bool simplifyAllExprs(std::vector<HighStmt> &);
-void recoverSwitchStatements(HighFunc &);
 void cleanupGuardBeforeSwitch(HighFunc &);
 void eliminateGotoToLoop(std::vector<HighStmt> &);
 void removeUnreachableCode(std::vector<HighStmt> &);
@@ -6123,7 +6122,7 @@ TEST(HighControlFlowSemantics, RecoveredSwitchPreservesUnmatchedReturn) {
         result(0x1100 + 0x100 * Case, HighExpr::makeConst(Case + 10, 8)));
   for (uint64_t Input : {0, 1, 2, 3, 255})
     ASSERT_EQ(execute(F, Input), Input < 3 ? Input + 10 : 99);
-  recoverSwitchStatements(F);
+  recoverSwitchStatements(F, {});
   for (uint64_t Input : {0, 1, 2, 3, 255}) {
     SCOPED_TRACE(Input);
     EXPECT_EQ(execute(F, Input), Input < 3 ? Input + 10 : 99);
@@ -6154,10 +6153,38 @@ TEST(HighControlFlowSemantics, RecoveredSwitchKeepsJumpsToASharedTail) {
   };
   for (uint64_t Input : {0, 1, 2, 3, 255})
     ASSERT_EQ(execute(F, Input), Expected(Input));
-  recoverSwitchStatements(F);
+  recoverSwitchStatements(F, {});
   for (uint64_t Input : {0, 1, 2, 3, 255}) {
     SCOPED_TRACE(Input);
     EXPECT_EQ(execute(F, Input), Expected(Input));
+  }
+}
+
+TEST(HighControlFlowSemantics, RecoveredSwitchKeepsAHandlerBehindIt) {
+  // Every case returns, and no jump leads to what follows the last one.  It
+  // is dead only when no exception dispatcher enters it either.
+  for (bool Entered : {false, true}) {
+    SCOPED_TRACE(Entered);
+    HighFunc F;
+    for (unsigned Case = 0; Case < 3; ++Case) {
+      auto Branch = conditional(0x1000 + 4 * Case, 0x1100 + 0x100 * Case);
+      Branch.Cond = HighExpr::makeBinop(NdOp::INT_EQUAL, local(0),
+                                        HighExpr::makeConst(Case, 8));
+      F.Body.push_back(std::move(Branch));
+    }
+    F.Body.push_back(jump(0x100c, 0x1400));
+    for (unsigned Case = 0; Case < 4; ++Case)
+      F.Body.push_back(
+          result(0x1100 + 0x100 * Case, HighExpr::makeConst(Case + 10, 8)));
+    F.Body.push_back(result(0x1500, HighExpr::makeConst(77, 8)));
+    recoverSwitchStatements(F, Entered ? std::set<va_t>{0x1500}
+                                       : std::set<va_t>{});
+    ASSERT_FALSE(F.Body.empty());
+    EXPECT_EQ(F.Body.front().Kind, StmtKind::Switch);
+    ASSERT_EQ(F.Body.size(), Entered ? 2u : 1u);
+    EXPECT_EQ(F.Body.back().Addr, Entered ? 0x1500u : 0x1000u);
+    for (uint64_t Input : {0, 1, 2, 3, 255})
+      EXPECT_EQ(execute(F, Input), std::min<uint64_t>(Input, 3) + 10);
   }
 }
 
@@ -6188,7 +6215,7 @@ TEST(HighControlFlowSemantics, RecoveredSwitchKeepsFallthroughIntoACase) {
   };
   for (uint64_t Input : {0, 1, 2, 3})
     ASSERT_EQ(execute(F, Input), Expected(Input));
-  recoverSwitchStatements(F);
+  recoverSwitchStatements(F, {});
   for (uint64_t Input : {0, 1, 2, 3}) {
     SCOPED_TRACE(Input);
     EXPECT_EQ(execute(F, Input), Expected(Input));
@@ -9884,6 +9911,22 @@ TEST(HighControlFlowSemantics, TailCopiesStayInTheirTryProtection) {
   EXPECT_EQ(F.Body[1].Kind, StmtKind::Goto);
   EXPECT_TRUE(duplicateSmallReturnTails(F.Body));
   EXPECT_EQ(countKind(F, StmtKind::Goto), 0u);
+
+  // Another try's handler may be the jump itself: its label stays.
+  F = Build();
+  ASSERT_EQ(F.Body.front().Body.back().Kind, StmtKind::Goto);
+  const va_t Moved = F.Body.front().Body.back().Addr;
+  F.Body.front().EHClauseBodies = {{result(0x1010, local(1))}};
+  HighStmt Other = F.Body.front();
+  Other.Addr = 0x1040;
+  Other.Body = {assign(0x1040, 1, 3)};
+  Other.EHClauses.front().HandlerVA = Moved;
+  Other.EHClauseBodies = {{}};
+  F.Body.push_back(std::move(Other));
+  EXPECT_TRUE(hoistTryExitJumps(F.Body));
+  ASSERT_FALSE(F.Body.front().Body.empty());
+  EXPECT_EQ(F.Body.front().Body.back().Kind, StmtKind::Block);
+  EXPECT_EQ(F.Body.front().Body.back().Addr, Moved);
 
   // A handler that falls through would run the moved jump too.
   F = Build();

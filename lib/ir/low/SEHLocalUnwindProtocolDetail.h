@@ -66,6 +66,26 @@ std::set<va_t> armUnwindTargets(const LowFunc &Function,
                                 const BinaryImage &Image,
                                 const TargetRegInfo &TRI);
 
+/// The import whose address the loader stores at \p Slot, or nullptr.
+const Import *importInSlot(const BinaryImage &Image, va_t Slot);
+
+/// Whether \p Imported is \p Routine of the system's unwinder.
+bool isSystemUnwinder(const Import *Imported, llvm::StringRef Routine);
+
+/// Whether a direct call of \p Target enters \p Routine of the system's
+/// unwinder: its import, or the definition of it that the image exports.
+bool entersSystemUnwinder(const BinaryImage &Image, va_t Target,
+                          llvm::StringRef Routine);
+
+/// The local unwind routine the image itself holds at \p Address, without its
+/// leading underscores, or empty.  ntdll, the kernel, the C runtimes and a
+/// program linked with the static runtime each hold one, and all it does is
+/// call the unwinder with the frame and the target: its code says so, whatever
+/// it is named.
+llvm::StringRef x64OwnUnwindRoutine(const BinaryImage &Image, va_t Address);
+llvm::StringRef aarch64OwnUnwindRoutine(const BinaryImage &Image, va_t Address);
+llvm::StringRef armOwnUnwindRoutine(const BinaryImage &Image, va_t Address);
+
 /// What a Thumb function's literal pool holds at \p Address, for a load of
 /// \p Size bytes, or nullopt, as on any other architecture
 /// (ARM/SEHLocalUnwindARM.cpp).

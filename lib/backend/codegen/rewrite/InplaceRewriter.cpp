@@ -19,6 +19,7 @@
 #include "neverd/backend/llvm/WindowsSEHEmulatedFrame.h"
 #include "neverd/ir/intrinsics/AArch64/AArch64PAuth.h"
 #include "neverd/loader/MachO/MachOLoader.h"
+#include "neverd/support/CloneModule.h"
 #include "neverd/support/TargetCodegenInfo.h"
 
 #include "llvm/ADT/StringExtras.h"
@@ -28,7 +29,6 @@
 #include "llvm/Support/FileOutputBuffer.h"
 #include "llvm/Support/WithColor.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/Utils/Cloning.h"
 
 #include <algorithm>
 #include <cstring>
@@ -395,7 +395,7 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
   };
 
   for (auto &Plan : Plans) {
-    auto ClonedMod = llvm::CloneModule(Mod);
+    auto ClonedMod = cloneModule(Mod);
 
     for (auto &F : *ClonedMod) {
       if (F.isDeclaration())
@@ -547,7 +547,7 @@ PatchResult InplaceRewriter::rewrite(const std::filesystem::path &InputPath,
     Patcher->setImageContext(&Image);
 
     // Compile just the growers together, laid out at the new segment VA.
-    auto GrowMod = llvm::CloneModule(Mod);
+    auto GrowMod = cloneModule(Mod);
     for (auto &F : *GrowMod)
       if (!F.isDeclaration() && !GrowNames.count(F.getName().str()))
         F.deleteBody();
