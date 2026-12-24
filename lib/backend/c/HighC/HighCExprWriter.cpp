@@ -4252,7 +4252,74 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
     S = c_detail::sourceRecordValue(
         Defined->ReturnType, typeToC(Defined->ReturnType), typeToC(E.Type), S);
   }
+  // A callee declared as the register pair it returns in gives this call
+  // the record it reads of the two registers.
+  if (!E.IsIndirectCall && readsRegisterPair(E.Type) &&
+      RegisterPairCallees.count(callIdentifier(E)))
+    S = registerPairRecord(E.Type, S);
   return S;
+}
+
+bool HighCWriter::returnsRegisterPairs() const {
+  // The first register holds the low half of the double word on these
+  // targets, all little-endian. Win64 returns `__int128` through a pointer.
+  static_assert(archLittleEndian(Arch::X64) &&
+                archLittleEndian(Arch::AArch64) &&
+                archLittleEndian(Arch::X86) && archLittleEndian(Arch::ARM));
+  switch (Opts.TheArch) {
+  case Arch::X64:
+    return Opts.Format != BinaryFormat::COFF;
+  case Arch::AArch64:
+  case Arch::X86:
+  case Arch::ARM:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool HighCWriter::readsRegisterPair(const TypeRef &Type) const {
+  if (!Type || Type->Kind != NdTypeKind::Struct ||
+      !Type->RegisterReturnRecord || Type->Fields.size() != 2)
+    return false;
+  return llvm::all_of(Type->Fields, [&](const TypeRef &Member) {
+    return Member && Member->Kind == NdTypeKind::Int && Member->Size &&
+           Member->Size <= pointerBytes(Opts.TheArch);
+  });
+}
+
+bool HighCWriter::recordFillsRegisterPair(const TypeRef &Record) const {
+  // Where the second member starts the record's second word, each has its
+  // own. The x86-64 System V and AAPCS64 conventions return each of the two
+  // eightbytes of a record in its register, and Win32 returns a record of
+  // eight bytes in EDX:EAX. The i386 System V and ARM conventions return a
+  // record of two members through a pointer.
+  const bool OwnWords = Record->FieldOffsets.size() == 2 &&
+                        Record->FieldOffsets[1] == pointerBytes(Opts.TheArch);
+  switch (Opts.TheArch) {
+  case Arch::X64:
+  case Arch::AArch64:
+    return OwnWords;
+  case Arch::X86:
+    return Opts.Format == BinaryFormat::COFF && OwnWords;
+  default:
+    return false;
+  }
+}
+
+std::string HighCWriter::registerPairRecord(const TypeRef &Record,
+                                            const std::string &Call) const {
+  const unsigned Bytes = pointerBytes(Opts.TheArch);
+  const char *Pair = Bytes == 8 ? "unsigned __int128" : "uint64_t";
+  const auto Member = [&](unsigned Index) {
+    const TypeRef &Type = Record->Fields[Index];
+    std::string Register =
+        Index ? "(__neverd_pair >> " + std::to_string(Bytes * 8) + ")"
+              : "__neverd_pair";
+    return "(" + typeToC(Type) + ")" + Register;
+  };
+  return std::string("({ ") + Pair + " __neverd_pair = " + Call + "; (" +
+         typeToC(Record) + "){" + Member(0) + ", " + Member(1) + "}; })";
 }
 
 std::optional<std::pair<const HighExpr *, const HighCWriter::ImageObject *>>

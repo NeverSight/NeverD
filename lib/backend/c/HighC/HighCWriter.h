@@ -2400,6 +2400,26 @@ public:
   /// Functions keeping an image address as a value that no storage can back,
   /// with the first such address. Each refuses when it renders.
   std::map<const HighFunc *, va_t> UnbackedEscapes;
+  /// The callees outside the unit it declares as the pair of registers
+  /// they return in: every caller reads the two registers, as one integer
+  /// of both or as a record of two integer members, and each call builds
+  /// its own record from the pair (registerPairRecord). A C record of two
+  /// narrow members is one a compiler returns in the first register alone,
+  /// or through a pointer, where the callee filled both.
+  std::set<std::string> RegisterPairCallees;
+  /// Whether \p Type is a record of two integer members a call reads of the
+  /// two registers of a pair.
+  bool readsRegisterPair(const TypeRef &Type) const;
+  /// Whether a pair of this target's registers is an integer C returns in
+  /// those registers: `unsigned __int128` in RDX:RAX and X1:X0, `uint64_t`
+  /// in EDX:EAX and R1:R0.
+  bool returnsRegisterPairs() const;
+  /// Whether a C compiler for the target returns \p Record, one that
+  /// readsRegisterPair, with each member in its own register of the pair.
+  bool recordFillsRegisterPair(const TypeRef &Record) const;
+  /// The record \p Record built from the register pair \p Call returns.
+  std::string registerPairRecord(const TypeRef &Record,
+                                 const std::string &Call) const;
   /// Functions with a repeated image access past its mapped storage, with
   /// the first such address. Each refuses when it renders.
   std::map<const HighFunc *, va_t> UnmappedRepeatedAccesses;
