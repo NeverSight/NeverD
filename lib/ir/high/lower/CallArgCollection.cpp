@@ -535,7 +535,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
            detail::reachingRegisterAtCall(
                *CurMed, CurBlock, CallIdx, RegOff, getTargetRegInfo(TargetArch),
                Image ? Image->abiFormat() : BinaryFormat::Unknown, Out,
-               ParameterAtEntry);
+               ParameterAtEntry, registerWalks());
   };
   // A value this function sets: a constant, a parameter, or a definition
   // other than a register's incoming value.  A join is set when every value
@@ -2182,7 +2182,7 @@ MedToHighConverter::collectCallArgs(const MedBlock &CurBlock, size_t CallIdx,
       if (!Reaching && CurMed &&
           detail::reachingRegisterAtBlockEntry(
               *CurMed, CurBlock, Vector, getTargetRegInfo(TargetArch), LiveIn,
-              /*ParameterAtEntry=*/!AfterCall))
+              /*ParameterAtEntry=*/!AfterCall, registerWalks()))
         Reaching = LiveIn;
       ExprPtr Value = Reaching ? medvarToExpr(*Reaching)
                                : HighExpr::makeUndef(sizeof(double));
@@ -2247,11 +2247,20 @@ MedToHighConverter::untouchedParamRegister(uint64_t RegOff) const {
   return std::nullopt;
 }
 
+detail::FunctionLookups *MedToHighConverter::registerWalks() const {
+  if (!CurMed)
+    return nullptr;
+  if (!RegisterWalks)
+    RegisterWalks = detail::functionLookups(*CurMed);
+  return RegisterWalks.get();
+}
+
 bool MedToHighConverter::reachingRegAtBlockEntry(const MedBlock &B,
                                                  uint64_t RegOff,
                                                  MedVar &Out) const {
   return CurMed && detail::reachingRegisterAtBlockEntry(
-                       *CurMed, B, RegOff, getTargetRegInfo(TargetArch), Out);
+                       *CurMed, B, RegOff, getTargetRegInfo(TargetArch), Out,
+                       /*ParameterAtEntry=*/false, registerWalks());
 }
 
 bool MedToHighConverter::isCallArgSetupDef(const MedBlock &CallBlk,

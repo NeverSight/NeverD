@@ -2119,6 +2119,7 @@ HighFunc MedToHighConverter::convertOnce(const MedFunc &Med, Arch TheArch) {
   EntryOffsetDefsFor = nullptr;
   DynamicStackFor = nullptr;
   EntryStackOffsets.reset();
+  RegisterWalks.reset();
   SourceParameters = Med.SourceTypeHint
                          ? sourceABIParameters(*Med.SourceTypeHint)
                          : std::vector<SourceABIParameter>{};

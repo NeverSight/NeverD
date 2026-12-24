@@ -16,11 +16,17 @@
 #include "neverd/ir/med/MedCallLeftovers.h"
 #include "neverd/support/Parallel.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
+#include <utility>
+#include <vector>
 
 namespace neverd {
 namespace detail {
@@ -34,18 +40,83 @@ const MedBlock *blockOf(const MedFunc &Func, int Id) {
   return nullptr;
 }
 
-/// Whether \p Block, or a block it reaches, reads \p View before writing it:
-/// the reads the sub-register fixup keeps a view in step with writes to the
-/// whole register for.
-bool viewReadFrom(const MedFunc &Func, const MedBlock &Block,
-                  const MedVar &View) {
-  std::set<int> Seen{Block.Id};
-  std::vector<const MedBlock *> Pending{&Block};
-  while (!Pending.empty()) {
-    const MedBlock *Current = Pending.back();
-    Pending.pop_back();
+} // namespace
+
+/// The lookups of one function (VariadicStackArguments.h).
+class FunctionLookups {
+public:
+  explicit FunctionLookups(const MedFunc &Func) : Func(Func) {}
+
+  const MedFunc &Func;
+
+  /// The first block with \p Id, as blockOf finds it.
+  const MedBlock *block(int Id) {
+    if (!HasBlocks) {
+      HasBlocks = true;
+      FirstById.reserve(Func.Blocks.size());
+      for (const MedBlock &Block : Func.Blocks)
+        if (isKey(Block.Id))
+          FirstById.try_emplace(Block.Id, &Block);
+    }
+    if (!isKey(Id))
+      return blockOf(Func, Id);
+    const auto Found = FirstById.find(Id);
+    return Found == FirstById.end() ? nullptr : Found->second;
+  }
+
+  /// Every join of the function by its value.
+  const std::map<std::pair<int, int>, const PhiNode *> &joins() {
+    indexValues();
+    return Joins;
+  }
+
+  /// The values whose version zero a first write sets.
+  const std::set<std::pair<int, int>> &setValues() {
+    indexValues();
+    return SetValues;
+  }
+
+  /// Whether \p Block, or a block it reaches, reads \p View before writing
+  /// it: the reads the sub-register fixup keeps a view in step with writes
+  /// to the whole register for.
+  bool viewReadFrom(const MedBlock &Block, const MedVar &View) {
+    // Among blocks that share an id only the first is another's successor.
+    if (block(Block.Id) != &Block)
+      return readsViewFrom(Block, View);
+    const auto Key = std::make_pair(View.RegOff, View.Size);
+    auto Found = ViewReaders.find(Key);
+    if (Found == ViewReaders.end())
+      Found = ViewReaders.emplace(Key, blocksReachingRead(View)).first;
+    return Found->second.count(&Block);
+  }
+
+private:
+  static bool isKey(int Id) {
+    return Id != llvm::DenseMapInfo<int>::getEmptyKey() &&
+           Id != llvm::DenseMapInfo<int>::getTombstoneKey();
+  }
+
+  void indexValues() {
+    if (HasValues)
+      return;
+    HasValues = true;
+    for (const auto &Block : Func.Blocks) {
+      for (const auto &P : Block.Phis)
+        Joins.emplace(std::make_pair(P.Output.Id, P.Output.SSAVer), &P);
+      // A version-zero write other than the entry's self-copy is a family's
+      // first write, not its incoming value.
+      for (const auto &Op : Block.Ops)
+        if (Op.Output.Kind == MedVar::Reg && Op.Output.SSAVer == 0 &&
+            !(Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
+              Op.Inputs[0] == Op.Output))
+          SetValues.emplace(Op.Output.Id, 0);
+    }
+  }
+
+  /// Whether \p Block reads \p View before it writes that version.
+  static bool readsViewFirst(const MedBlock &Block, const MedVar &View) {
     std::set<int> Written;
-    for (const auto &Op : Current->Ops) {
+    for (const auto &Op : Block.Ops) {
       for (uint8_t I = 0; I < Op.NumInputs; ++I) {
         const MedVar &Input = Op.Inputs[I];
         if (Input.Kind == MedVar::Reg && Input.RegOff == View.RegOff &&
@@ -56,31 +127,76 @@ bool viewReadFrom(const MedFunc &Func, const MedBlock &Block,
           Op.Output.Size == View.Size)
         Written.insert(Op.Output.SSAVer);
     }
-    for (int Succ : Current->Succs)
-      if (Seen.insert(Succ).second)
-        if (const MedBlock *Next = blockOf(Func, Succ))
-          Pending.push_back(Next);
+    return false;
   }
-  return false;
+
+  /// viewReadFrom by a walk from \p Block.
+  bool readsViewFrom(const MedBlock &Block, const MedVar &View) {
+    std::set<int> Seen{Block.Id};
+    std::vector<const MedBlock *> Pending{&Block};
+    while (!Pending.empty()) {
+      const MedBlock *Current = Pending.back();
+      Pending.pop_back();
+      if (readsViewFirst(*Current, View))
+        return true;
+      for (int Succ : Current->Succs)
+        if (Seen.insert(Succ).second)
+          if (const MedBlock *Next = block(Succ))
+            Pending.push_back(Next);
+    }
+    return false;
+  }
+
+  /// The first blocks of their ids that viewReadFrom holds of: those that
+  /// read \p View first, and every block with a way to one.
+  llvm::DenseSet<const MedBlock *> blocksReachingRead(const MedVar &View) {
+    llvm::DenseMap<const MedBlock *, std::vector<const MedBlock *>> Entering;
+    llvm::DenseSet<const MedBlock *> Reaching;
+    std::vector<const MedBlock *> Pending;
+    for (const MedBlock &Block : Func.Blocks) {
+      if (block(Block.Id) != &Block)
+        continue;
+      for (int Succ : Block.Succs)
+        if (const MedBlock *Next = block(Succ))
+          Entering[Next].push_back(&Block);
+      if (readsViewFirst(Block, View) && Reaching.insert(&Block).second)
+        Pending.push_back(&Block);
+    }
+    while (!Pending.empty()) {
+      const MedBlock *Current = Pending.back();
+      Pending.pop_back();
+      const auto From = Entering.find(Current);
+      if (From == Entering.end())
+        continue;
+      for (const MedBlock *Pred : From->second)
+        if (Reaching.insert(Pred).second)
+          Pending.push_back(Pred);
+    }
+    return Reaching;
+  }
+
+  llvm::DenseMap<int, const MedBlock *> FirstById;
+  std::map<std::pair<int, int>, const PhiNode *> Joins;
+  std::set<std::pair<int, int>> SetValues;
+  std::map<std::pair<uint64_t, uint16_t>, llvm::DenseSet<const MedBlock *>>
+      ViewReaders;
+  bool HasBlocks = false;
+  bool HasValues = false;
+};
+
+std::shared_ptr<FunctionLookups> functionLookups(const MedFunc &Func) {
+  return std::make_shared<FunctionLookups>(Func);
 }
+
+namespace {
 
 /// Whether \p Phi joins, directly or through other joins, an unavailable
 /// register value. A function taking only a narrower view as its parameter
 /// never materializes the whole register's incoming value.
-bool joinsIncomingValue(const MedFunc &Func, const PhiNode &Phi) {
-  std::map<std::pair<int, int>, const PhiNode *> Joins;
-  std::set<std::pair<int, int>> SetValues;
-  for (const auto &Block : Func.Blocks) {
-    for (const auto &P : Block.Phis)
-      Joins.emplace(std::make_pair(P.Output.Id, P.Output.SSAVer), &P);
-    // A version-zero write other than the entry's self-copy is a family's
-    // first write, not its incoming value.
-    for (const auto &Op : Block.Ops)
-      if (Op.Output.Kind == MedVar::Reg && Op.Output.SSAVer == 0 &&
-          !(Op.Opcode == NdOp::COPY && Op.NumInputs >= 1 &&
-            Op.Inputs[0] == Op.Output))
-        SetValues.emplace(Op.Output.Id, 0);
-  }
+bool joinsIncomingValue(FunctionLookups &Lookups, const PhiNode &Phi) {
+  const MedFunc &Func = Lookups.Func;
+  const auto &Joins = Lookups.joins();
+  const auto &SetValues = Lookups.setValues();
   std::set<const PhiNode *> Seen{&Phi};
   std::vector<const PhiNode *> Pending{&Phi};
   const auto Unavailable = [&](const MedVar &Arg) {
@@ -107,17 +223,16 @@ bool joinsIncomingValue(const MedFunc &Func, const PhiNode &Phi) {
     if (Current->Args.empty() && !Current->ExceptionalEntry)
       return true;
     for (const auto &[Pred, Arg] : Current->Args) {
-      if (!blockOf(Func, Pred) || Unavailable(Arg))
+      if (!Lookups.block(Pred) || Unavailable(Arg))
         return true;
     }
   }
   return false;
 }
 
-} // namespace
-
-const PhiNode *registerPhi(const MedFunc &Func, const MedBlock &Block,
-                           uint64_t RegOff, const TargetRegInfo &TRI) {
+/// registerPhi for a walk that keeps \p Lookups from block to block.
+const PhiNode *registerPhiIn(FunctionLookups &Lookups, const MedBlock &Block,
+                             uint64_t RegOff, const TargetRegInfo &TRI) {
   auto OnRegister = [&](const PhiNode &Phi) {
     return Phi.Output.Kind == MedVar::Reg && Phi.Output.RegOff == RegOff &&
            Phi.Output.Size > 0;
@@ -133,25 +248,33 @@ const PhiNode *registerPhi(const MedFunc &Func, const MedBlock &Block,
   std::optional<bool> WidestJoinsIncoming;
   const auto WideUnmaterialized = [&] {
     if (!WidestJoinsIncoming)
-      WidestJoinsIncoming = joinsIncomingValue(Func, *Widest);
+      WidestJoinsIncoming = joinsIncomingValue(Lookups, *Widest);
     return *WidestJoinsIncoming;
   };
   const PhiNode *RequiredView = nullptr;
   for (const auto &Phi : Block.Phis)
     if (OnRegister(Phi) && Phi.Output.Size < Widest->Output.Size &&
         TRI.writeZeroExtends(RegOff, Phi.Output.Size) &&
-        viewReadFrom(Func, Block, Phi.Output) && WideUnmaterialized() &&
+        Lookups.viewReadFrom(Block, Phi.Output) && WideUnmaterialized() &&
         (!RequiredView || Phi.Output.Size > RequiredView->Output.Size))
       RequiredView = &Phi;
   for (const auto &Phi : Block.Phis)
     if (OnRegister(Phi) &&
         (Phi.Output.Size == Widest->Output.Size ||
          !TRI.writeZeroExtends(RegOff, Phi.Output.Size) ||
-         (viewReadFrom(Func, Block, Phi.Output) && WideUnmaterialized())))
+         (Lookups.viewReadFrom(Block, Phi.Output) && WideUnmaterialized())))
       return Phi.Output.Size == Widest->Output.Size && RequiredView
                  ? RequiredView
                  : &Phi;
   return Widest;
+}
+
+} // namespace
+
+const PhiNode *registerPhi(const MedFunc &Func, const MedBlock &Block,
+                           uint64_t RegOff, const TargetRegInfo &TRI) {
+  FunctionLookups Lookups(Func);
+  return registerPhiIn(Lookups, Block, RegOff, TRI);
 }
 
 namespace {
@@ -176,8 +299,11 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
                       uint64_t RegOff, const TargetRegInfo &TRI,
                       const BinaryFormat *Calls, uint16_t Size, MedVar &Out,
                       std::optional<MedVar> &Left, bool &ReachedEntry,
-                      bool ParameterAtEntry = false) {
-  auto blockById = [&](int Id) { return blockOf(Func, Id); };
+                      bool ParameterAtEntry = false,
+                      FunctionLookups *Shared = nullptr) {
+  FunctionLookups Own(Func);
+  FunctionLookups &Lookups = Shared && &Shared->Func == &Func ? *Shared : Own;
+  auto blockById = [&](int Id) { return Lookups.block(Id); };
 
   std::set<int> Visited;
   std::function<bool(const MedBlock &, MedVar &)> entryOf;
@@ -208,7 +334,7 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
   entryOf = [&](const MedBlock &Blk, MedVar &R) -> bool {
     if (!Visited.insert(Blk.Id).second)
       return false;
-    if (const PhiNode *Phi = registerPhi(Func, Blk, RegOff, TRI)) {
+    if (const PhiNode *Phi = registerPhiIn(Lookups, Blk, RegOff, TRI)) {
       R = Phi->Output;
       return true;
     }
@@ -283,18 +409,20 @@ bool registerEntering(const MedFunc &Func, const MedBlock &Block,
 
 bool reachingRegisterAtBlockEntry(const MedFunc &Func, const MedBlock &Block,
                                   uint64_t RegOff, const TargetRegInfo &TRI,
-                                  MedVar &Out, bool ParameterAtEntry) {
+                                  MedVar &Out, bool ParameterAtEntry,
+                                  FunctionLookups *Lookups) {
   std::optional<MedVar> Left;
   bool ReachedEntry = false;
   return registerEntering(Func, Block, RegOff, TRI, /*Calls=*/nullptr,
-                          /*Size=*/0, Out, Left, ReachedEntry,
-                          ParameterAtEntry);
+                          /*Size=*/0, Out, Left, ReachedEntry, ParameterAtEntry,
+                          Lookups);
 }
 
 bool reachingRegisterAtCall(const MedFunc &Func, const MedBlock &Block,
                             size_t CallIdx, uint64_t RegOff,
                             const TargetRegInfo &TRI, BinaryFormat Format,
-                            MedVar &Out, bool ParameterAtEntry) {
+                            MedVar &Out, bool ParameterAtEntry,
+                            FunctionLookups *Lookups) {
   const auto Size = static_cast<uint16_t>(TRI.PointerSize);
   for (size_t J = std::min(CallIdx, Block.Ops.size()); J-- > 0;) {
     const MedOp &Op = Block.Ops[J];
@@ -318,7 +446,7 @@ bool reachingRegisterAtCall(const MedFunc &Func, const MedBlock &Block,
   std::optional<MedVar> Left;
   bool ReachedEntry = false;
   if (registerEntering(Func, Block, RegOff, TRI, &Format, Size, Out, Left,
-                       ReachedEntry, ParameterAtEntry))
+                       ReachedEntry, ParameterAtEntry, Lookups))
     return true;
   if (!Left || ReachedEntry)
     return false;

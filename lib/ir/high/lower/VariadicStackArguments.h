@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace neverd {
@@ -29,6 +30,14 @@ struct TargetRegInfo;
 namespace neverd::detail {
 
 class HighEntryStackOffsets;
+
+/// What the walks that follow a register back from a block look up in one
+/// unchanged function: a block by its id, the function's joins, and the
+/// blocks a view of a register is read from.  Kept between the walks of one
+/// conversion, a function of thousands of blocks is searched once, not at
+/// every step of every walk.
+class FunctionLookups;
+std::shared_ptr<FunctionLookups> functionLookups(const MedFunc &Func);
 
 /// The value a stack slot holds: the bytes from \p Byte of \p Value, which a
 /// store wider than a slot writes across several.
@@ -54,9 +63,11 @@ const PhiNode *registerPhi(const MedFunc &Func, const MedBlock &Block,
 /// has one, else at function entry the copy that names its incoming value.
 /// With \p ParameterAtEntry, a register the function takes as a parameter
 /// and its entry holds no copy of enters as that parameter.
+/// \p Lookups, where given, are \p Func's (functionLookups).
 bool reachingRegisterAtBlockEntry(const MedFunc &Func, const MedBlock &Block,
                                   uint64_t RegOff, const TargetRegInfo &TRI,
-                                  MedVar &Out, bool ParameterAtEntry = false);
+                                  MedVar &Out, bool ParameterAtEntry = false,
+                                  FunctionLookups *Lookups = nullptr);
 
 /// The integer argument register at \p RegOff as the call at \p CallIdx of
 /// \p Block reads it: the block's last write to it before the call, else as
@@ -72,7 +83,8 @@ bool reachingRegisterAtBlockEntry(const MedFunc &Func, const MedBlock &Block,
 bool reachingRegisterAtCall(const MedFunc &Func, const MedBlock &Block,
                             size_t CallIdx, uint64_t RegOff,
                             const TargetRegInfo &TRI, BinaryFormat Format,
-                            MedVar &Out, bool ParameterAtEntry = false);
+                            MedVar &Out, bool ParameterAtEntry = false,
+                            FunctionLookups *Lookups = nullptr);
 
 /// The values the call at \p CallIdx in \p Block stores to the pointer-wide
 /// slots from the stack pointer it is made with up, in slot order as far as

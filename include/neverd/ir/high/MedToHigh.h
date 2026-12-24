@@ -40,6 +40,7 @@ struct DarwinVariadicStackValue;
 struct BinaryImage;
 struct CompareTreeSwitch;
 namespace detail {
+class FunctionLookups;
 class HighEntryStackOffsets;
 class HighSemanticSimplifier;
 } // namespace detail
@@ -726,6 +727,10 @@ private:
   /// conversion. A second conversion of the same MedFunc starts fresh.
   std::shared_ptr<detail::HighEntryStackOffsets> EntryStackOffsets;
   const MedFunc *EntryOffsetDefsFor = nullptr;
+  /// CurMed's lookups for the walks that follow a register back from a
+  /// block, kept for one immutable conversion (detail::FunctionLookups).
+  mutable std::shared_ptr<detail::FunctionLookups> RegisterWalks;
+  detail::FunctionLookups *registerWalks() const;
   const BinaryImage *Image = nullptr;
   std::function<TypeRef(const MedOp &, const MedVar &)> SourcePointerResolver;
   std::function<void(const MedOp &, const ExprPtr &)> ExpressionObserver;
