@@ -59,6 +59,15 @@ most time. Each step is an instruction, its reason and the case it comes from.
   `posix_fadvise(POSIX_FADV_DONTNEED)` on each variant's library before the
   first run, then alternate; read the anonymous mappings in
   `/proc/PID/smaps` when the file-backed ones still differ.
+- **A sandbox can hide what the kernel charges.** mimalloc reads `/sys` to
+  decide whether to use transparent huge pages, and the bench sandbox hides
+  it, so no sandboxed run ever used them and the board never showed their
+  cost. Outside the sandbox, with the kernel defragmenting madvised regions,
+  a threaded fast read of libsqlite3 spent 0.9 s of system CPU beside 0.8 s
+  of user CPU and twice the peak RSS; building mimalloc without them halved
+  its wall time and left the user CPU as it was (`4b35b04c03`). Time an
+  allocator or memory-policy change both inside and outside the sandbox,
+  and read system CPU and minor faults beside user CPU.
 - **Confirm the code runs in the request.** The MBA simplifier takes 0% of a
   default decompile; a change there matters only with the symbolic mode on. A
   1,500-view sample lacked the one function that reset a session cache and
