@@ -1393,11 +1393,12 @@ void markProbingLoads(std::vector<MedFunc> &Funcs, const BinaryImage &Image) {
     };
     for (const ExceptionFunction &EH : Image.ExceptionMetadata.Functions) {
       if (EH.SEH)
-        for (const SEHScopeRecord &Scope : EH.SEH->Scopes)
+        for (const SEHScopeRecord &Scope : EH.SEH->Scopes) {
           if (Scope.Kind == SEHScopeKind::Filter)
             GivenItsFrame(Scope.FilterOrFinallyVA).Exception = Arguments[0];
           else if (Scope.Kind == SEHScopeKind::Finally)
             GivenItsFrame(Scope.FilterOrFinallyVA);
+        }
       if (EH.Cxx) {
         for (const CxxUnwindAction &Action : EH.Cxx->UnwindMap)
           if (Action.Kind == CxxUnwindAction::ActionKind::Direct)
