@@ -21,10 +21,15 @@ None of the 36 sites has a new execution witness.
 | Experimental Orca interpretation | 6 | 4 | 7,565 |
 | Offline C++ checks over MedIR | 3 | 6 | 7,574 |
 
-Only the first two additions use the public worker alone with the appropriate
-inputs. The other 22 require separate checks and additional premises. The
-conditions are local to each result; the table does not assume they hold
-simultaneously or promote any result to a default call edge.
+At the time of this supplement only the first two additions used the public
+worker alone. The other 22 required separate checks and additional premises.
+The conditions are local to each result; the table does not assume they
+hold simultaneously or promote any result to a default call edge.
+
+The subsequent [native qualification query](sbf-callx-qualification.md)
+recovers the same targets and exclusions for these 36 keys, including the
+22 above, without consulting the supplement. It uses its own native
+derivations. The reports and assumptions below describe the original run.
 
 ## Release worker
 

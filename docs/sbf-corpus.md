@@ -48,6 +48,16 @@ Native objects are removed after recording their size and hash, including with
 `--retain-sources` and when compiler result collection fails. Sources and Rust
 probe inputs are kept only when explicitly requested.
 
+### Qualify CALLX sites without a trace
+
+Use [`--kinds callx-qualification`](sbf-callx-qualification.md) for the
+opt-in C++ analysis of a loaded program. It needs no saved registers,
+supplied path, target list or previous report. Its per-image output is
+`output.callx-qualification.json`; the batch counters are under
+`summary.callx_qualification`. Check the number of completed queries
+before comparing site counts. A conditional exclusion is not a target,
+and neither kind of result changes the default CFG.
+
 ### Check a recorded invocation
 
 Use `callx-trace` to compare a trusted LiteSVM register trace with NeverD's

@@ -8,6 +8,15 @@ add_neverd_component_library(NeverDSBF
   analysis/SBFCallXContexts.cpp
   analysis/SBFCallXContextFlow.cpp
   analysis/SBFCallXEntryClosure.cpp
+  analysis/SBFCallXFormatter.cpp
+  analysis/SBFCallXPayload.cpp
+  analysis/SBFCallXProjection.cpp
+  analysis/SBFCallXQualification.cpp
+  analysis/SBFCallXReserve.cpp
+  analysis/SBFCallXResult.cpp
+  analysis/SBFCallXRouteFacts.cpp
+  analysis/SBFCallXRouteSearch.cpp
+  analysis/SBFCallXSlice.cpp
   analysis/SBFCallXRelocatedClosure.cpp
   analysis/SBFCallXPath.cpp
   analysis/SBFCallXMemoryEffects.cpp

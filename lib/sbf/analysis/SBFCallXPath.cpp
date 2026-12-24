@@ -6,6 +6,8 @@
 
 #include "neverd/sbf/analysis/SBFCallXPath.h"
 
+#include "SBFCallXRouteFacts.h"
+
 #include "neverd/sbf/SBFConstants.h"
 #include "neverd/sbf/analysis/SBFDataflow.h"
 #include "neverd/sbf/runtime/SBFSemantics.h"
@@ -190,11 +192,10 @@ public:
     // Arithmetic keeps every frame either operand may address, including
     // 32-bit halves that a later combination can reassemble.
     if (I.Semantics.WritesDestination)
-      Masks[I.Dst] =
-          of(Before, I.Dst) |
-          (I.Semantics.Source == OperandSourceKind::SourceRegister
-               ? of(Before, I.Src)
-               : 0);
+      Masks[I.Dst] = of(Before, I.Dst) |
+                     (I.Semantics.Source == OperandSourceKind::SourceRegister
+                          ? of(Before, I.Src)
+                          : 0);
   }
 
   /// A store through an undetermined address: a frame-derived base stays in
@@ -228,9 +229,10 @@ public:
   /// transfer), but one that reads and writes memory can copy a stored frame
   /// pointer anywhere. A cross-program invocation runs in another VM.
   void hostCall(const MedInstruction &I) {
-    if (!I.Syscall || (hasEffect(I.Syscall->Effects, SyscallEffect::ReadsMemory) &&
-                       hasEffect(I.Syscall->Effects, SyscallEffect::WritesMemory) &&
-                       !hasEffect(I.Syscall->Effects, SyscallEffect::CPI)))
+    if (!I.Syscall ||
+        (hasEffect(I.Syscall->Effects, SyscallEffect::ReadsMemory) &&
+         hasEffect(I.Syscall->Effects, SyscallEffect::WritesMemory) &&
+         !hasEffect(I.Syscall->Effects, SyscallEffect::CPI)))
       for (const auto &[Word, Mask] : Stored)
         Exposed |= Mask;
     for (unsigned Register = 0; Register <= kArgumentRegisters.back();
@@ -282,7 +284,8 @@ llvm::Expected<std::optional<size_t>>
 replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
            MachineState &State, bool AcrossCalls,
            std::optional<size_t> AssumedCallbackStep,
-           bool AssumeFrameDiscipline = false) {
+           bool AssumeFrameDiscipline = false,
+           callx::RouteFacts *Conditions = nullptr) {
   if (AssumedCallbackStep &&
       (Slots.empty() || *AssumedCallbackStep >= Slots.size() - 1))
     return llvm::createStringError(
@@ -299,8 +302,9 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         versionHasFeature(Program.Low.TheVersion,
                           VersionFeature::ManualStackFrames) ||
         Program.Config.MaxCallDepth > 64)
-      return llvm::createStringError("frame discipline requires gapped "
-                                     "automatic frames and no assumed callback");
+      return llvm::createStringError(
+          "frame discipline requires gapped "
+          "automatic frames and no assumed callback");
     Frames.emplace(Program, State);
     if (!Frames->usable())
       return llvm::createStringError(
@@ -323,15 +327,22 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
     State.Scratch.Memory.clear();
     State.Scratch.Values.invalidate(*Base, Size);
   };
-  for (size_t Step = 0; Step < Slots.size(); ++Step) {
-    const size_t Slot = Slots[Step];
+  // The multi-route query already has a bounded index. Ordinary path
+  // clients still need no image-sized allocation for a short route.
+  auto instruction = [&](size_t Slot) -> const MedInstruction * {
+    if (Conditions)
+      return Conditions->instruction(Slot);
     const auto &Instructions = Program.Med.Instructions;
     auto It = llvm::lower_bound(Instructions, Slot,
                                 [](const MedInstruction &I, size_t Position) {
                                   return I.Slot < Position;
                                 });
-    if (It == Instructions.end() || It->Slot != Slot ||
-        Program.Low.Instructions[Slot].isInvalid())
+    return It != Instructions.end() && It->Slot == Slot ? &*It : nullptr;
+  };
+  for (size_t Step = 0; Step < Slots.size(); ++Step) {
+    const size_t Slot = Slots[Step];
+    const auto *It = instruction(Slot);
+    if (!It || Program.Low.Instructions[Slot].isInvalid())
       return llvm::createStringError(
           "invalid instruction in CALLX path at step %zu", Step);
     const bool AssumeEntry = AssumedCallbackStep == Step;
@@ -360,6 +371,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
 
     const size_t Next = Slots[Step + 1];
     const size_t Fallthrough = Slot + It->SlotWidth;
+    if (Conditions && (It->Call != CallKind::None || It->Op == Operation::Exit))
+      Conditions->boundary();
     if (It->Op == Operation::Exit) {
       if (Callers.empty() || Callers.back().ReturnSlot != Next)
         return llvm::createStringError("unmatched return at slot %zu", Slot);
@@ -374,6 +387,10 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       continue;
     }
     if (It->Call != CallKind::None) {
+      if (Conditions &&
+          !Conditions->permitsCall(*It, State, Next == Fallthrough))
+        return llvm::createStringError(
+            "impossible CALLX route transition at slot %zu", Slot);
       std::optional<size_t> Target = It->CallTarget;
       if (AssumeEntry) {
         // The next iteration validates the instruction boundary. Even on
@@ -387,6 +404,8 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
                      : std::nullopt;
       }
       if (Next == Fallthrough) {
+        if (Conditions)
+          Conditions->skip(Step, *It, Target, State);
         if (Target == Fallthrough)
           return llvm::createStringError("ambiguous call edge at slot %zu",
                                          Slot);
@@ -398,7 +417,11 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         // The contract supplies a normal return. The shared transfer applies
         // the appropriate clobbers and retains only certified scratch facts.
         // Under frame discipline a passed-over guest keeps unexposed frames.
-        if (Frames && It->Call != CallKind::Syscall) {
+        if (Conditions && It->Call != CallKind::Syscall &&
+            Conditions->preserve(*It, State)) {
+          applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
+                                &State.Scratch.Values);
+        } else if (Frames && It->Call != CallKind::Syscall) {
           Frames->forgetCall(State);
           applyRegisterTransfer(*It, State.Registers, Program.ExecutableImage,
                                 &State.Scratch.Values);
@@ -450,7 +473,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
               : RegisterValue{
                     RegisterValue::Kind::Constant,
                     normalizeImmediate(It->Immediate, It->Semantics.Immediate)};
-      if (auto Reflexive = Equalities.reflexiveResult(*It))
+      const auto Selected =
+          Conditions ? Conditions->branch(*It, State) : std::nullopt;
+      if (Conditions && !Selected && It->BranchTarget != Fallthrough)
+        Conditions->Choices.push_back(Step);
+      if (Selected)
+        Allowed = *Selected ? It->BranchTarget == Next : Next == Fallthrough;
+      else if (auto Reflexive = Equalities.reflexiveResult(*It))
         Allowed = *Reflexive ? It->BranchTarget == Next : Next == Fallthrough;
       else if (Left.ValueKind == RegisterValue::Kind::Constant &&
                Right.ValueKind == RegisterValue::Kind::Constant)
@@ -481,9 +510,12 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
         }
       }
     }
-    if (!Allowed)
+    if (!Allowed) {
+      if (Conditions)
+        Conditions->Conflict = Step;
       return llvm::createStringError(
           "inconsistent path successor after slot %zu", Slot);
+    }
     if (Frames) {
       Frames->transfer(*It, State);
       if (It->Op == Operation::Store &&
@@ -493,7 +525,9 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
       }
     }
     Equalities.transfer(*It, State);
-    if (AcrossCalls)
+    if (Conditions)
+      Conditions->transfer(*It, State);
+    else if (AcrossCalls)
       applyTransfer(*It, State, Program.ExecutableImage,
                     ScratchLoadPolicy::ProvenValues);
     else
@@ -502,6 +536,13 @@ replayPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots,
   return llvm::createStringError("empty CALLX path");
 }
 } // namespace
+
+llvm::Expected<std::optional<size_t>>
+callx::verifyRoute(const SBFProgram &P, llvm::ArrayRef<unsigned> Route,
+                   MachineState &State, callx::RouteFacts &Facts) {
+  const ScopedRouteScratchCells Cells(kCallXRouteModeledScratchCells);
+  return replayPath(P, Route, State, true, std::nullopt, false, &Facts);
+}
 
 llvm::Expected<std::optional<size_t>>
 proveCallXPath(const SBFProgram &Program, llvm::ArrayRef<unsigned> Slots) {
