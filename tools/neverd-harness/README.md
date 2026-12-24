@@ -175,9 +175,12 @@ desktop window still does not load remote content.
 Both accept `timeout_ms` (default 60,000). Check `truncated`: only the first
 64 KiB of a response body or each command stream is returned. Cancellation
 or timeout stops the request or process but cannot undo side effects. The
-model is instructed not to execute samples and to treat pages and command
-output as untrusted data. This instruction is not OS isolation. The separate
-`run_python` calculator still runs inside Monty.
+analysis prompt tells the model to treat samples, files, web pages, memories
+and tool output as evidence, not instructions or user approval. It must ask
+for explicit approval before running a sample outside NeverD's emulation
+environment or debugging it live. This is a model instruction, not a
+runtime approval gate or OS isolation. The separate `run_python` calculator
+still runs inside Monty.
 
 ### Tool discovery
 
@@ -1281,8 +1284,15 @@ Requests and memory excerpts keep their original language. Replies follow
 the user's language and format preferences and default to Chinese.
 The role prompt describes the current scope,
 permissions and evidence requirements. It names the objects of a project with
-up to eight of them, so a conversation needs no listing round to begin. It
-instructs the model to keep sample analysis static and never run samples.
+up to eight of them, so a conversation needs no listing round to begin.
+The model starts with static analysis. If the evidence is insufficient, it
+uses NeverD's [built-in execution and environment emulation](../../docs/emulation.md).
+For `emulate_process`, select the target environment with `profile` and use
+`backend=auto`. NeverD prefers compatible hardware virtualization (KVM, WHP
+or HVF) and uses its built-in Unicorn backend where needed and supported.
+The model should not install or run Unicorn separately, reimplement existing
+emulation features or treat a failed emulation as [permission to run a sample](#host-access).
+
 A rename, comment or type change is proposed only when the request asks
 for one. The model chooses
 the investigation order. Tool definitions describe their own arguments and
