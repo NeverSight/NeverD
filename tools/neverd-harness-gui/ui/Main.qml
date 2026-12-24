@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import NeverD.Harness
+import "ConversationHistory.js" as ConversationHistory
 
 ApplicationWindow {
     id: window
@@ -47,6 +48,35 @@ ApplicationWindow {
     property bool removeHasRecords: false
     property string lastProject: ""
     property string lastSession: ""
+    property var conversationVisits: ConversationHistory.empty()
+    property int pendingVisit: -1
+    readonly property int previousVisit: ConversationHistory.neighbor(conversationVisits, -1, backend.projects)
+    readonly property int nextVisit: ConversationHistory.neighbor(conversationVisits, 1, backend.projects)
+    readonly property bool canVisit: !!backend.activeId && pendingVisit < 0 && switchButton.enabled
+            && !editingFiles && !settingsDialog.visible && !chatSwitcher.visible && !filePicker.visible
+
+    function rememberConversation(projectId, sessionId) {
+        const destination = window.pendingVisit
+        if (destination >= 0 && !ConversationHistory.matches(conversationVisits.entries[destination], projectId, sessionId))
+            window.pendingVisit = -1
+        window.conversationVisits = ConversationHistory.visit(conversationVisits, projectId, sessionId, window.pendingVisit)
+    }
+    function retraceConversation(index) {
+        if (!canVisit || (index !== previousVisit && index !== nextVisit) || index < 0) return
+        const entry = conversationVisits.entries[index]
+        pendingVisit = index
+        try {
+            if (backend.selectSession(entry.projectId, entry.sessionId)
+                    && ConversationHistory.matches(entry, backend.activeId, backend.activeProject.sessionId || "")) {
+                // The workspace change usually records this synchronously; the
+                // repeated visit is harmless and preserves the forward path.
+                rememberConversation(backend.activeId, backend.activeProject.sessionId || "")
+                mainChat.focusComposer()
+            }
+        } finally {
+            pendingVisit = -1
+        }
+    }
     property string noticeText: ""
     property var sideViews: []
     property int sideIndex: 0
@@ -149,6 +179,7 @@ ApplicationWindow {
         Theme.backdrop = workspaceBackdrop
         lastProject = backend.activeId
         lastSession = backend.activeProject.sessionId || ""
+        rememberConversation(lastProject, lastSession)
         if (startupError) {
             failureText.text = startupError
             failureDialog.open()
@@ -562,6 +593,26 @@ ApplicationWindow {
                         anchors.bottom: parent.bottom
                         spacing: 0
                         readonly property bool inProject: backend.activeId.length > 0 && backend.previewTitle.length === 0
+                        TitleAction {
+                            objectName: "previousVisitedConversation"
+                            visible: !!backend.activeId && window.conversationVisits.entries.length > 1
+                            enabled: window.canVisit && window.previousVisit >= 0
+                            glyph: "back"
+                            hint: qsTr("Back to visited conversation")
+                            Accessible.name: hint
+                            focusPolicy: Qt.TabFocus
+                            onClicked: window.retraceConversation(window.previousVisit)
+                        }
+                        TitleAction {
+                            objectName: "nextVisitedConversation"
+                            visible: !!backend.activeId && window.conversationVisits.entries.length > 1
+                            enabled: window.canVisit && window.nextVisit >= 0
+                            glyph: "forward"
+                            hint: qsTr("Forward to visited conversation")
+                            Accessible.name: hint
+                            focusPolicy: Qt.TabFocus
+                            onClicked: window.retraceConversation(window.nextVisit)
+                        }
                         TitleAction {
                             visible: mainChat.canFind
                             glyph: "search"
@@ -1370,6 +1421,7 @@ ApplicationWindow {
                 filePicker.close()
                 window.lastProject = backend.activeId
                 window.lastSession = session
+                window.rememberConversation(backend.activeId, session)
                 window.sideViews = []
                 window.sideIndex = 0
                 // The panel shows a project's views; with none open it closes.
