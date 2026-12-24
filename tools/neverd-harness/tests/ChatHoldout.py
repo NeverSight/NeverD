@@ -415,12 +415,55 @@ def multilingual_tasks(draw):
                        family=family)
 
 
+def long_tasks(draw, output):
+    """Same draw across products. A restart is not a human next-day visit."""
+    fixtures = Path(__file__).parent / "fixtures"
+    prompts = json.loads((fixtures / "dialogue-v7.json").read_bytes())
+    extended = json.loads((fixtures / "dialogue-v8.json").read_bytes())
+    if prompts.keys() != extended.keys():
+        raise ValueError("language mismatch")
+    for lang, (update, copy) in extended.items():
+        acknowledge, ask = prompts[lang][3], prompts[lang][-1]
+        for family in ("middle", "revision", "restart", "continuation"):
+            name = f"long-{output}-{family}-{lang}"
+            codes = [digest([draw, name, i])[:10].upper() for i in range(258)]
+            if len(set(codes)) != len(codes):
+                raise ValueError("ambiguous draw")
+            middle = 112 + int(codes[-1][:2], 16) % 33
+            table = "\n".join(
+                f"| {'B' if i == middle else 'R' + str(i)} | {code} |"
+                for i, code in enumerate(codes[:-1])
+            )
+            steps = [("ask", table + "\n" + acknowledge, "OK")]
+            answer = codes[middle]
+            if family in ("revision", "restart"):
+                answer = codes[-1]
+                steps.append(("ask", update.format(b=answer), "OK"))
+            if family == "continuation":
+                # Long, non-periodic text. A real endpoint is never fault-injected.
+                # A 128-token trial must still fit in four windows. These
+                # non-periodic hex groups target about two output windows.
+                answer = " ".join(codes[:output // 4])
+                question = copy + "\n" + answer
+            else:
+                question = ask
+            steps.append(("reopen" if family == "restart" else "ask", question, answer))
+            (task,) = render({name: steps})
+            yield dict(task, language=lang, queryLanguage=lang, family=family)
+
+
 REGRESSION = "dialogue-holdout-v3"
 FRESH = "dialogue-holdout-v4"
 TRANSFER = "dialogue-holdout-v5"
 BLIND = score.BLIND_SUITE
 MULTILINGUAL = score.MULTILINGUAL
+LONG_DIALOGUE = score.LONG_DIALOGUE
 PANELS = {
+    LONG_DIALOGUE: (
+        lambda: (t for cap in (128, 512) for t in long_tasks("template", cap)),
+        "dialogue-v8/4bc62c",
+        "f8298934084a4fe5f013ab9aa8652cb9e4a6e82ba56ad37c2c0c1ff7ba904ede",
+    ),
     MULTILINGUAL: (
         lambda: multilingual_tasks("template"),
         "dialogue-v7/8cde41",
@@ -513,10 +556,15 @@ def exact(task, sample):
         elif expected == {"sameAs": 0}:
             expected = trace[0]["answer"].strip()
         status = "cancelled" if action == "cancel" else "succeeded"
+        strict = task.get("family") == "continuation" and step is task["script"][-1]
+        if strict and sample["track"] == "matched":
+            # A short direct response cannot demonstrate recovery at this cap.
+            correct &= any(p.get("limited") for p in posts if p["kind"] == "answer")
+            correct &= bool(posts and posts[-1]["kind"] == "continuation")
         correct &= (
             result["status"] == status
             and result["observed"]
-            and result["answer"].strip() == expected
+            and (result["answer"] if strict else result["answer"].strip()) == expected
             and n >= (2 if action in ("compact", "cut") else 1)
         )
     if count != len(sample["posts"]):
@@ -541,6 +589,11 @@ def fixture(task, server, arrival, release, protocol="responses"):
             answer = f"{int(task['taskDigest'][:8], 16) % 100_000_000:08d}"
         if step["action"] == "compact":
             replies.append(reply(live.replay.SUMMARY))
+        if task.get("family") == "continuation" and step is task["script"][-1]:
+            # Loopback only. Do not send a marker or force a fault on a live endpoint.
+            split = len(answer) // 2
+            replies.append(reply(answer[:split], True))
+            answer = answer[split:]
         if step["action"] == "cut":
             split = answer.index("，" if task["language"] == "zh" else ";") + 1
             replies.append(reply(answer[:split], True))

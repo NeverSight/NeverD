@@ -321,7 +321,7 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/ChatPolicy.py"
             "$<TARGET_FILE:neverd-harness>")
   set_tests_properties(NeverDHarness.ChatPolicy PROPERTIES LABELS "NeverDHarness" TIMEOUT 600)
-  foreach(suite BudgetTests Release)
+  foreach(suite BudgetTests Release ResumeTests LongPanelTests)
     add_test(NAME NeverDHarness.Chat${suite}
       COMMAND "${Python3_EXECUTABLE}" -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/Chat${suite}.py"
               "$<TARGET_FILE:neverd-harness>" --self-test)

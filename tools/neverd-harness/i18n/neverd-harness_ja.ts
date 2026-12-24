@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>報告された使用量が %1 トークンに達しました。</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>作業を再開</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>検証済みの出力：%1 · 原文の確認：%2 · 解除可能な保護：%3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>コンテキストの履歴 · 送信してもモデルが記憶したとは限りません。</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>要約モデルに送信：%1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

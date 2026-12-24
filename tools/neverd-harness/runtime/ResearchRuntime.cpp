@@ -2219,11 +2219,8 @@ void ResearchRuntime::restoreRejectedInput(QJsonObject &conversation) const {
 }
 QJsonObject ResearchRuntime::turnUsage(const QJsonArray &messages) const {
   auto usage = TurnUsage;
-  if (Root) {
-    const auto attempts = Root->contextAttempts(messages);
-    if (!attempts.isEmpty())
-      usage["contextAttempts"] = attempts;
-  }
+  if (Root)
+    Root->recordContextAttempts(usage, messages);
   return usage;
 }
 

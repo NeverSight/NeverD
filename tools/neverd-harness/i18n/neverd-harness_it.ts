@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>Il consumo segnalato ha raggiunto %1 token.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>Riprendi il lavoro</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>Risposte verificate: %1 · Originali da rivedere: %2 · Elementi rimovibili dai fissati: %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>Cronologia del contesto · L’invio non garantisce che il modello ricordi il contenuto.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>Inviato per il riepilogo: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

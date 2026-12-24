@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>По отчётам расход достиг %1 токенов.</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>Продолжить работу</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>Проверено ответов: %1 · Сверить с оригиналом: %2 · Можно открепить: %3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>История контекста · Отправка не гарантирует, что модель запомнила данные.</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>Отправлено для обобщения: %1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

@@ -1372,6 +1372,22 @@
         <source>Reported usage reached %1 tokens.</source>
         <translation>已回報用量達 %1 個 token。</translation>
     </message>
+    <message>
+        <source>Continue work</source>
+        <translation>繼續工作</translation>
+    </message>
+    <message>
+        <source>Verified outputs: %1 · Review originals: %2 · Removable pins: %3</source>
+        <translation>已驗證輸出：%1 · 待查原文：%2 · 可移除保護：%3</translation>
+    </message>
+    <message>
+        <source>Context timeline · Sending does not prove recall.</source>
+        <translation>上下文時間軸 · 已傳送不代表模型記住了內容。</translation>
+    </message>
+    <message>
+        <source>Sent to summarizer: %1</source>
+        <translation>已傳送給摘要模型：%1</translation>
+    </message>
 </context>
 <context>
     <name>ContextPicker</name>

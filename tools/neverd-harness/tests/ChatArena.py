@@ -112,6 +112,8 @@ def freeze(pins, source, suite=SUITE, *, draw=None):
             ):
                 raise ValueError("pin the exact version, model, route and budget")
             score.validate_budget(settings)
+            if suite == holdout.LONG_DIALOGUE and track == "matched" and settings["output"] not in (128, 512):
+                raise ValueError("register a separate matched panel at 128 or 512 tokens")
     plan = dict(
         suite=suite,
         source=source,
@@ -128,8 +130,15 @@ def freeze(pins, source, suite=SUITE, *, draw=None):
         if not isinstance(draw, str) or not re.fullmatch("[0-9a-f]{32}", draw):
             raise ValueError("invalid study draw")
         plan["draw"] = draw
-        make_tasks = holdout.multilingual_tasks if suite == holdout.MULTILINGUAL else holdout.blind_tasks
-        plan["tasks"] = list(make_tasks(draw))
+        if suite == holdout.LONG_DIALOGUE:
+            # Size the public corpus once, not per product. A defaults-only
+            # draw uses the compact corpus without changing any native cap.
+            reference = pins["neverd"]["matched"]
+            cap = reference["output"] if isinstance(reference, dict) else 128
+            plan["tasks"] = list(holdout.long_tasks(draw, cap))
+        else:
+            make_tasks = holdout.multilingual_tasks if suite == holdout.MULTILINGUAL else holdout.blind_tasks
+            plan["tasks"] = list(make_tasks(draw))
     if suite in (holdout.REGRESSION, holdout.FRESH, *DEFAULT_PANELS):
         # Pin the access mode as well as the budget. Omitting tool schemas
         # alone still leaves workbench instructions in the system message.
@@ -241,6 +250,9 @@ def qualify(plan, samples, tariffs=None):
         )
         if "script" in task:
             row["trace"] = sample["trace"]
+        if (plan["suite"] == holdout.LONG_DIALOGUE and sample.get("returnVisit") is not None
+                and task["family"] != "restart"):
+            raise ValueError("a return visit requires a scheduled reopen")
         for k in ("rescues", "returnVisit"):
             if k in sample:
                 row[k] = sample[k]
@@ -330,6 +342,31 @@ def revision_panels(rows):
     ]
 
 
+def family_metrics(rows):
+    metrics = score.measure(rows)
+    if rows[0]["suite"] == holdout.LONG_DIALOGUE:
+        delivered = [r for r in rows if r["status"] == "succeeded"]
+        metrics["verificationCoverage"] = score.rate(
+            [score.dialogue_proof(r) == (True, True) for r in delivered]
+        )
+        metrics["observedCuts"] = sum(
+            any(p.get("limited") and p["kind"] == "answer" for p in r["posts"]) for r in rows
+        )
+    return metrics
+
+
+def comparison(rows):
+    board = score.scoreboard(rows)
+    if rows[0]["suite"] == holdout.LONG_DIALOGUE:
+        # Never select a winning subset: the caller applies the same whole-panel
+        # completeness, route and evidence gate before exposing these pairs.
+        board["families"] = {
+            family: score.scoreboard([r for r in rows if r["family"] == family])["overall"]
+            for family in sorted({r["family"] for r in rows})
+        }
+    return board
+
+
 def evaluate(plan, samples, *, tariffs=None, defaults=None):
     scheduled, cells = qualify(plan, samples, tariffs)
     coverage = []
@@ -354,12 +391,12 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
                     [k in cells and cells[k]["passed"] and not cells[k]["manual"] for k in keys]
                 ),
             )
-            if plan["suite"] == holdout.MULTILINGUAL:
+            if plan["suite"] in (holdout.MULTILINGUAL, holdout.LONG_DIALOGUE):
                 if len(rows) != len(keys) or (track == "matched" and settings != reference):
                     info["qualifiedOfScheduled"] = None
                 else:
                     info["families"] = {
-                        family: score.measure([r for r in rows if r["family"] == family])
+                        family: family_metrics([r for r in rows if r["family"] == family])
                         for family in sorted({r["family"] for r in rows})
                     }
             if len(rows) != len(keys):
@@ -392,7 +429,7 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
                     else "budget-verified"
                 )
                 matched.extend(rows)
-    board = score.scoreboard(matched) if matched else None
+    board = comparison(matched) if matched else None
     # A shared alias is insufficient if the live server revision is unknown.
     reason = "no-complete-matched-arms"
     if board:
@@ -434,7 +471,7 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
         if len(products) > 1 and "neverd" in products and all(k in cells for k in keys):
             observed = [cells[k] for k in keys]
             if not score.evidence_gaps(observed):
-                experience = score.scoreboard(observed)
+                experience = comparison(observed)
                 if defaults is not None:
                     defaults.extend(observed)
     return dict(
@@ -446,6 +483,7 @@ def evaluate(plan, samples, *, tariffs=None, defaults=None):
             holdout.TRANSFER: "frozen-v5",
             holdout.BLIND: "frozen-v6",
             holdout.MULTILINGUAL: "frozen-v7",
+            holdout.LONG_DIALOGUE: "frozen-v8",
         }.get(plan["suite"], "regression"),
         coverage=coverage,
         offlineOnly=[t["case"] for t in plan["tasks"] if t["intervention"]],
@@ -531,6 +569,10 @@ def record(plan, cli, model, server=None, *, service="morph"):
     tracks = recording_tracks(plan)
     live.check(bool(tracks))
     pin = profile(cli, model, defaults="defaults" in tracks, service=service)
+    if plan["suite"] == holdout.LONG_DIALOGUE and "matched" in tracks:
+        cap = declared["matched"]["output"]
+        live.check(cap in (128, 512))
+        pin["matched"]["output"] = cap
     live.check(all(pin[k] == declared[k] for k in ("version", *tracks)))
     by_case = {t["case"]: t for t in plan["tasks"]}
     for row in roster(plan):
@@ -542,6 +584,8 @@ def record(plan, cli, model, server=None, *, service="morph"):
             prefix = "blind" if "toolAccess" in row else "holdout" if dialogue else "arena"
             if plan["suite"] in DEFAULT_PANELS:
                 prefix = f"panel_{row['track']}"
+                if plan["suite"] == holdout.LONG_DIALOGUE:
+                    prefix += f"_{row['output']}"
             print(f"RUN {prefix}_{row['case']}_{row['repeat']}", flush=True)
         else:
             signal.alarm(180 if dialogue else 150)
