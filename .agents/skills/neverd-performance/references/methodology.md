@@ -62,12 +62,20 @@ most time. Each step is an instruction, its reason and the case it comes from.
 - **A sandbox can hide what the kernel charges.** mimalloc reads `/sys` to
   decide whether to use transparent huge pages, and the bench sandbox hides
   it, so no sandboxed run ever used them and the board never showed their
-  cost. Outside the sandbox, with the kernel defragmenting madvised regions,
-  a threaded fast read of libsqlite3 spent 0.9 s of system CPU beside 0.8 s
-  of user CPU and twice the peak RSS; building mimalloc without them halved
-  its wall time and left the user CPU as it was (`4b35b04c03`). Time an
-  allocator or memory-policy change both inside and outside the sandbox,
-  and read system CPU and minor faults beside user CPU.
+  cost. Outside the sandbox, while the kernel backed mimalloc's eagerly
+  committed arena chunks with huge pages, a threaded fast read of
+  libsqlite3 spent 0.57 s of system CPU beside 0.8 s of user CPU and more
+  than twice the peak RSS; committing arena memory on demand removed both
+  and kept the user CPU (`01d88684a3`). An hour later the same comparison
+  tied, because the kernel had fallen back to small pages: read
+  `AnonHugePages` in `/proc/PID/smaps_rollup` before believing either
+  result. Time an allocator or memory-policy change inside and outside the
+  sandbox, name each setting on both sides, and read system CPU and minor
+  faults beside user CPU.
+- **Prefer a lever local to the cost over a process flag.** Turning THP off
+  removed the same cost (`4b35b04c03`), but `PR_SET_THP_DISABLE` covers
+  every mapping of the process, the emulator's included, and every process
+  it starts; the arena commit policy replaced it.
 - **Confirm the code runs in the request.** The MBA simplifier takes 0% of a
   default decompile; a change there matters only with the symbolic mode on. A
   1,500-view sample lacked the one function that reset a session cache and
