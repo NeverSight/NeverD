@@ -4,7 +4,8 @@ This directory holds the analysis and witness tooling of the Solana DEX CALLX co
 campaign. The campaign classifies the 7,574 indirect calls (`callx`) in the 72 SBF programs of
 the SBF corpus qualification ([docs/sbf-corpus.md](../../docs/sbf-corpus.md)). Each call gets a
 proven target, a proof that it is unreachable, an execution witness, or only a target upper
-bound. The current result and the meaning of every evidence class are in
+bound. The [7,538-site snapshot](../../docs/sbf-callx-snapshot.md) records the later campaign
+result. The earlier 7,017-site result and the meaning of its evidence classes are in
 [callx-memory-paths/REPORT.md](callx-memory-paths/REPORT.md). The commands that reproduce each
 class are in [callx-memory-paths/RECOVERY.md](callx-memory-paths/RECOVERY.md). Both are written
 in Chinese.
