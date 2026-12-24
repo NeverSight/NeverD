@@ -289,31 +289,42 @@ NameSpelling::NameSpelling(const TypeLibrary &Library, Language Lang,
                            bool CppToo, llvm::StringSet<> *TakenNames,
                            bool IncludeEnumerators)
     : Lang(Lang),
-      Reserved(CppToo && Lang == Language::C ? Language::Cpp : Lang) {
+      Reserved(CppToo && Lang == Language::C ? Language::Cpp : Lang),
+      Library(Library) {
   const std::vector<const LocalType *> All = Library.types();
   llvm::StringSet<> Taken;
   for (const LocalType *Type : All) {
     std::string Spelled =
         identifier(Type->Name, /*TypeName=*/true, Lang, Reserved);
-    if (!Taken.insert(Spelled).second) {
+    const auto Claim = [&](llvm::StringRef Name) {
+      if (TakenNames)
+        return Taken.insert(Name).second;
+      // Source names are unique. Only an earlier rename can have taken
+      // this type's own name, but a sanitized name can hit either kind.
+      if (Name == Type->Name)
+        return OriginalTypes.empty() || !OriginalTypes.contains(Name);
+      return !sourceType(Name);
+    };
+    if (!Claim(Spelled)) {
+      const std::string Base = Spelled + "_";
       unsigned Number = 2;
-      while (!Taken.insert(Spelled + "_" + std::to_string(Number)).second)
-        ++Number;
-      Spelled += "_" + std::to_string(Number);
+      do {
+        Spelled = Base + std::to_string(Number++);
+      } while (!Claim(Spelled));
     }
-    const bool Changed = Spelled != Type->Name;
-    if (Changed)
+    LastOrdinal = Type->Ordinal;
+    if (Spelled != Type->Name) {
       Renamed.push_back({Type->Name, Spelled});
-    if (Changed)
-      OriginalTypes[Spelled] = Type->Name;
-    Types[Type->Name] = Changed ? std::move(Spelled) : std::string();
+      OriginalTypes[Spelled] = Type;
+      RenamedTypes.try_emplace(Type->Ordinal, std::move(Spelled));
+    }
   }
   if (IncludeEnumerators)
     for (const LocalType *Type : All) {
       if (Type->Enum)
-        enumeration(*Type->Enum, type(Type->Name), Taken);
+        enumeration(*Type->Enum, type(*Type), Taken);
       if (Type->Record)
-        inlineEnums(*Type->Record, type(Type->Name), Taken);
+        inlineEnums(*Type->Record, type(*Type), Taken);
     }
   if (TakenNames)
     *TakenNames = std::move(Taken);
@@ -349,12 +360,16 @@ std::string NameSpelling::identifier(llvm::StringRef Name, bool TypeName,
 void NameSpelling::enumeration(const EnumDef &Enum, llvm::StringRef Owner,
                                llvm::StringSet<> &Taken) {
   std::vector<std::string> &Spelled = Enumerators[&Enum];
+  Spelled.reserve(Enum.Values.size());
+  const auto Claim = [&](llvm::StringRef Name) {
+    return !sourceType(Name) && Taken.insert(Name).second;
+  };
   for (const Enumerator &Value : Enum.Values) {
     std::string Name =
         identifier(Value.Name, /*TypeName=*/true, Lang, Reserved);
-    if (!Taken.insert(Name).second) {
+    if (!Claim(Name)) {
       Name = Owner.str() + "_" + Name;
-      while (!Taken.insert(Name).second)
+      while (!Claim(Name))
         Name += "_";
     }
     if (Name != Value.Name)
@@ -377,20 +392,27 @@ void NameSpelling::inlineEnums(const RecordDef &Record, llvm::StringRef Owner,
   }
 }
 
-std::string NameSpelling::type(llvm::StringRef Name) const {
-  auto Found = Types.find(Name);
-  if (Found == Types.end())
-    return identifier(Name, /*TypeName=*/true, Lang, Reserved);
-  // Known unchanged names need no second string or repeated normalization.
-  return Found->second.empty() ? Name.str() : Found->second;
+llvm::StringRef NameSpelling::type(const LocalType &Type) const {
+  if (const auto It = RenamedTypes.find(Type.Ordinal); It != RenamedTypes.end())
+    return It->second;
+  return Type.Name;
 }
 
-std::string NameSpelling::sourceType(llvm::StringRef Identifier) const {
-  if (const auto It = OriginalTypes.find(Identifier); It != OriginalTypes.end())
-    return It->second;
-  const auto It = Types.find(Identifier);
-  return It != Types.end() && It->second.empty() ? Identifier.str()
-                                                 : std::string();
+std::string NameSpelling::type(llvm::StringRef Name) const {
+  if (const LocalType *Type = Library.find(Name))
+    return type(*Type).str();
+  return identifier(Name, /*TypeName=*/true, Lang, Reserved);
+}
+
+const LocalType *NameSpelling::sourceType(llvm::StringRef Identifier) const {
+  if (!OriginalTypes.empty())
+    if (const LocalType *Type = OriginalTypes.lookup(Identifier))
+      return Type;
+  const LocalType *Type = Library.find(Identifier);
+  if (!Type || Type->Ordinal > LastOrdinal ||
+      RenamedTypes.contains(Type->Ordinal))
+    return nullptr;
+  return Type;
 }
 
 std::string NameSpelling::enumerator(const EnumDef &Enum, size_t Index) const {
@@ -952,12 +974,16 @@ EmbeddedCRenderer::EmbeddedCRenderer(const TypeLibrary &Library,
 EmbeddedCRenderer::~EmbeddedCRenderer() = default;
 
 std::string EmbeddedCRenderer::typeName(llvm::StringRef SourceName) const {
-  return Library.find(SourceName) ? Names->type(SourceName) : std::string();
+  if (const LocalType *Type = Library.find(SourceName))
+    return Names->type(*Type).str();
+  return {};
 }
 
 std::string
 EmbeddedCRenderer::sourceTypeName(llvm::StringRef Identifier) const {
-  return Names->sourceType(Identifier);
+  if (const LocalType *Type = Names->sourceType(Identifier))
+    return Type->Name;
+  return {};
 }
 
 const std::vector<std::pair<std::string, std::string>> &

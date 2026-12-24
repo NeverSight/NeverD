@@ -6478,15 +6478,15 @@ type or enumerator needs it. Scalar and parameter spelling use the same
 identifier rules directly. The deferred table still consumes the whole
 library in its canonical order, preserving collisions independently of
 which type is requested first. Shared embedded-name tables remain reusable.
-The naming table retains changed type spellings and an empty identity marker
-for each unchanged name. Repeated queries use that marker without normalizing
-the name again or retaining a second copy of it. Every type still takes its
-place in the ordinary namespace before enumerators, including unchanged
-identifiers and generated collision suffixes. Undeclared names follow the
-ordinary identifier rules.
-Name-map entries share an allocator owned by the table and are released with
-it. Returned spellings remain owned strings, and the library's canonical
-insertion order still decides collisions.
+The spelling table reuses the library's name index for unchanged types.
+Only changed spellings need an ordinal-to-identifier mapping and a reverse
+mapping. While assigning names, a library entry counts only once its ordinal
+has been processed: an earlier spelling can take a later type's name, and a
+renamed type no longer claims its original spelling. Enumerators then see
+all assigned type names, including generated suffixes. Only callers of
+`spelledNames` ask for a separate set of every occupied identifier.
+Undeclared names follow the ordinary identifier rules. Returned spellings
+remain owned strings.
 A name a program may also give a routine
 of its own decides only together with the module that exports it
 (`isNoReturnImport`, `WindowsNoReturnImports.inc`): the Universal CRT's
