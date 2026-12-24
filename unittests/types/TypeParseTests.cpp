@@ -1346,6 +1346,32 @@ TEST(TypeParse, MicrosoftLegacyDeclspecRejectsMalformedAttributes) {
   }
 }
 
+TEST(TypeParse, OnlyRetainedMembersImplyTheRecordAlignment) {
+  const TypeLibrary Library =
+      parsed(R"(
+    struct Gap { unsigned int : 1; char tail; };
+    union Choice { unsigned int : 1; char byte; };
+    struct Named { unsigned int flag : 1; char tail; };
+    #pragma pack(push, 2)
+    struct Packed { unsigned int : 1; char tail; };
+    struct Zero { unsigned int : 0; char tail; };
+    #pragma pack(pop)
+  )",
+             {}, DataModel::LLP64, RecordABI::Microsoft);
+  // An unnamed bitfield takes storage but leaves no member from which
+  // alignOf could infer its alignment. A zero-width field takes none.
+  const auto &Gap = recordOf(Library, "Gap");
+  ASSERT_EQ(Gap.Members.size(), 1u);
+  EXPECT_EQ(Gap.Members.front().BitOffset, 32u);
+  EXPECT_EQ(Gap.Alignment, 4u);
+  EXPECT_EQ(recordOf(Library, "Choice").Alignment, 4u);
+  EXPECT_EQ(recordOf(Library, "Packed").Alignment, 2u);
+  EXPECT_EQ(recordOf(Library, "Zero").Alignment, 0u);
+  const auto &Named = recordOf(Library, "Named");
+  EXPECT_EQ(Named.Alignment, 0u);
+  EXPECT_EQ(Library.alignOf(Named), 4u);
+}
+
 TEST(TypeParse, RequiredAlignmentSurvivesContainingRecordsAndRoundTrips) {
   // Clang's Microsoft ABI puts nested at 16 and tail at 32, even when an
   // intermediate record has no explicit alignment attribute of its own.

@@ -30,6 +30,7 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
   RecordDef Record;
   Record.Union = Draft.Union;
   Record.Pack = Draft.Pack;
+  Record.Members.reserve(Draft.Members.size());
   // A member aligns as its type, no further than the pack.
   const auto packed = [&](uint32_t Alignment) {
     return Draft.Pack ? std::min(Alignment, Draft.Pack) : Alignment;
@@ -37,6 +38,9 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
   uint64_t End = 0;    // In bits: where the next member may begin.
   uint64_t Widest = 0; // In bits: a union's widest alternative.
   uint32_t Alignment = 1;
+  // Track what alignOf(Record) would infer without walking the types
+  // again. Unnamed bitfields affect placement but leave no member.
+  uint32_t MemberAlignment = 1;
   bool RequiredAlignment = Draft.Alignment != 0;
   // Microsoft's run of bitfields in one storage unit.
   struct Run {
@@ -49,8 +53,9 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
   for (const DraftMember &Field : Draft.Members) {
     if (!Field.Type)
       continue;
-    const std::string Name =
-        Field.Name.empty() ? "an unnamed member" : Field.Name;
+    llvm::StringRef Name = Field.Name;
+    if (Name.empty())
+      Name = "an unnamed member";
     std::optional<uint64_t> Size = Library.sizeOf(*Field.Type);
     // A flexible array holds no bytes of its own.
     if (!Size && Field.Type->Kind == TypeExprKind::Array && !Field.Type->Count)
@@ -83,11 +88,11 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
     if (Rules == LayoutRules::MSVC && (Field.Alignment || Required))
       RequiredAlignment = true;
 
+    uint64_t Bit = 0, Storage = 0;
     if (Field.Bitfield) {
       const uint64_t Unit = *Size * 8;
       if (!Unit || Field.Width > Unit)
         return problem("bitfield " + Name + " is wider than its type");
-      uint64_t Bit = 0, Storage = 0;
       if (Draft.Union) {
         if (!Field.Width)
           continue;
@@ -133,30 +138,25 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
       }
       if (Field.Name.empty())
         continue;
-      Member Laid;
-      Laid.Name = Field.Name;
-      Laid.Type = Field.Type;
-      Laid.BitOffset = Bit;
-      Laid.BitWidth = Field.Width;
-      Laid.StorageBitOffset = Storage;
-      Laid.Comment = Field.Comment;
-      Record.Members.push_back(std::move(Laid));
-      continue;
+    } else {
+      Bits.Active = false;
+      if (Draft.Union) {
+        Widest = std::max(Widest, *Size * 8);
+      } else {
+        Bit = alignBits(End, Aligned);
+        End = Bit + *Size * 8;
+      }
+      Alignment = std::max(Alignment, Aligned);
     }
 
-    Bits.Active = false;
-    Member Laid;
+    MemberAlignment = std::max(MemberAlignment, Natural);
+    Member &Laid = Record.Members.emplace_back();
     Laid.Name = Field.Name;
     Laid.Type = Field.Type;
+    Laid.BitOffset = Bit;
+    Laid.BitWidth = Field.Bitfield ? Field.Width : 0;
+    Laid.StorageBitOffset = Storage;
     Laid.Comment = Field.Comment;
-    if (Draft.Union) {
-      Widest = std::max(Widest, *Size * 8);
-    } else {
-      Laid.BitOffset = alignBits(End, Aligned);
-      End = Laid.BitOffset + *Size * 8;
-    }
-    Alignment = std::max(Alignment, Aligned);
-    Record.Members.push_back(std::move(Laid));
   }
 
   // A declared alignment may only raise the record's.
@@ -171,7 +171,7 @@ llvm::Expected<RecordDef> layOutRecord(const TypeLibrary &Library,
   }
   // Keep a required alignment even when the members already imply it: a
   // containing record's pack must distinguish it from natural alignment.
-  if (RequiredAlignment || Alignment > Library.alignOf(Record))
+  if (RequiredAlignment || Alignment > packed(MemberAlignment))
     Record.Alignment = Alignment;
   return Record;
 }

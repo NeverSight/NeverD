@@ -5183,6 +5183,11 @@ record ABI does (`TypeLayout.h`):
   bitfields, and Go's unions, unaligned members and flexible arrays come
   back from their accessor methods.
 
+Record layout tracks the alignment implied by retained members as it places
+them. An unnamed bit-field can affect placement without leaving a member.
+Only the retained members contribute to the implied alignment, capped by
+the pack. Required alignment still propagates to containing records.
+
 C/C++ tokens borrow ordinary spellings from the input. A parse-local arena
 holds spliced directive lines and decoded literals, shared by nested macro
 lexers. It outlives the parser, including tokens expanded before a macro is
