@@ -388,6 +388,27 @@ TEST(SourceFrameAnalysis, ObservesInitializedPrefixesBeforeCallsAcrossTargets) {
   }
 }
 
+TEST(SourceFrameAnalysis, FramePointersNeedAllBytesAtTheLastTemporaryOffset) {
+  for (const auto Architecture : {Arch::X64, Arch::AArch64}) {
+    SCOPED_TRACE(int(Architecture));
+    StorageObservationFixture F(Architecture);
+    auto &Ops = F.Function.Blocks.front().Ops;
+    // The last byte below the exclusive end is a valid temporary byte,
+    // even when its offset coincides with a hash table's tombstone.
+    const auto Temp = NdVar::tmp(UINT64_MAX - 8, 8);
+    Ops[1] = op(NdOp::COPY, F.Pointer, {Temp}, 0x1004);
+    Ops.insert(Ops.begin() + 1, op(NdOp::COPY, Temp, {F.Stack}, 0x1004));
+    const auto Observed = F.query(Architecture, BinaryFormat::COFF);
+    ASSERT_EQ(Observed.size(), 1U);
+    EXPECT_EQ(Observed.front().FrameOffset, -64);
+    EXPECT_EQ(Observed.front().Bytes.size(), 18U);
+
+    Ops.insert(Ops.begin() + 2, op(NdOp::COPY, NdVar::tmp(UINT64_MAX - 1, 1),
+                                   {NdVar::scalar(0, 1)}, 0x1004));
+    EXPECT_TRUE(F.query(Architecture, BinaryFormat::COFF).empty());
+  }
+}
+
 TEST(SourceFrameAnalysis, StorageObservationsRejectUnprovenMemoryAndLifetimes) {
   for (const auto Architecture : {Arch::X64, Arch::AArch64}) {
     for (unsigned Mutation = 0; Mutation < 5; ++Mutation) {
@@ -1439,6 +1460,26 @@ TEST(SourceFrameAnalysis, BoundsDefinitionAndTransferWork) {
   F = FrameFixture{};
   F.Low.Blocks.resize(16385);
   EXPECT_FALSE(F.query());
+}
+
+TEST(SourceFrameAnalysis, OneSidedFrameTaintSurvivesEitherPredecessorOrder) {
+  const auto Carrier = NdVar::reg(a64reg::X9, 8);
+  const auto Unknown =
+      NdVar::reg(getTargetRegInfo(Arch::AArch64).FPReturnReg, 8);
+  for (unsigned Arm : {1U, 2U}) {
+    SCOPED_TRACE(Arm);
+    FrameFixture F;
+    F.diamond();
+    auto &Blocks = F.Low.Blocks;
+    // One arm reads a register with no entry identity. An ordinary integer
+    // on the other arm may escape, but a possible frame address may not.
+    Blocks[3 - Arm].Ops.front().Inputs[0] = Unknown;
+    auto &Join = Blocks.back().Ops;
+    Join.insert(Join.begin(), op(NdOp::STORE, {}, {X0, Carrier}, 0x1016));
+    ASSERT_TRUE(F.query());
+    Blocks[Arm].Ops.front().Inputs[0] = SP;
+    EXPECT_FALSE(F.query());
+  }
 }
 
 TEST(SourceFrameAnalysis, JoinsOnlyOrderedBytesOfOneDefinition) {

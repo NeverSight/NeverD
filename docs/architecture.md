@@ -13251,6 +13251,11 @@ The shared entry-stack proof owns offsets, and a separate value walk rejects
 external memory, frame escape and undefined inputs. Private frame/link spills
 may survive in the leaf: `SourceFrameAnalysis` checks the original LowIR byte
 identities, complete SP restoration and the current format's preserved bank.
+Register, temporary and stack byte facts use dense lookup tables. A control
+flow join charges both input sizes before merging. An identity survives only
+when both paths agree, but a possible frame address on either path remains
+a possible frame address. Neither the proof nor its budget depends on table
+iteration order.
 Saved registers cannot become declared scalar inputs or return values. Incoming
 x64 slots start above the pushed return address; ARM64 slots start at entry SP.
 ARM64 return control in LR is proved independently of the result in X0. Both source routes bind these
