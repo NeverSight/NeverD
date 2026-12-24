@@ -14979,6 +14979,20 @@ with the data-slot role has a symbol-value policy, which
 `DataSymbolBinding.cpp` asserts when it is compiled: `R_PPC_GLOB_DAT` and
 `R_PPC64_GLOB_DAT` had none, and one GOT slot of a GNU-linked PowerPC image
 refused every function of it.
+An absolute relocation binds an ordinary data word the same way where the
+image leaves its symbol undefined, marked `DataSymbolBinding::Word`: a
+variable's initializer (`int *p = &shared;`), a table's entry, a record's
+member, and the virtual table pointer every type_info begins with (`vtable
+for __cxxabiv1::__class_type_info + 16`). The file holds zero there, or a
+REL record's addend, and HighC defined the object from those bytes: a
+rebuilt read through the variable dereferenced null, and `dynamic_cast` on a
+class of an anonymous namespace called a method of a null table. The word
+keeps the name the listing gives it, where a slot that exists to hold a
+symbol's address is `got_<symbol>`. A field of an instruction, a word the
+image's own relocation resolved and a word two relocations name differently
+bind nothing, and none refuses the image. LLVM emission keeps a strong
+function's zero-addend word as the callable storage
+`collectExternalFunctionPointers` lists, so a word has one owner there.
 A call whose target is loaded through such a slot names the symbol as well.
 Position-independent code reaches a library's exported function pointer, or
 a table of them, through the GOT, and HighC's call-target printer reads the

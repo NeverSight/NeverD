@@ -4931,15 +4931,11 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
   // literal.  A target table may hold slots of its own.
   const unsigned PointerBytes = pointerBytes(Opts.TheArch);
   // Those slots and the ones a data symbol binds, in address order.  The
-  // image's sets are read where they are: it relocates tens of thousands.
-  std::set<va_t> BoundSlots;
-  for (const auto &[Slot, Binding] : *DataSymbolBindings) {
-    (void)Binding;
-    BoundSlots.insert(Slot);
-  }
+  // image's sets and the bindings are read where they are: an image
+  // relocates tens of thousands of the one and binds thousands of the
+  // other, a C++ program's type_infos among them.
   const std::set<va_t> *const SlotSets[] = {&Opts.Image->CodePtrRelocSlots,
-                                            &Opts.Image->DataPtrRelocSlots,
-                                            &BoundSlots};
+                                            &Opts.Image->DataPtrRelocSlots};
   // The first of them at or after Addr.
   auto NextSlot = [&](va_t Addr) -> std::optional<va_t> {
     std::optional<va_t> Next;
@@ -4947,6 +4943,9 @@ void HighCWriter::collectImageObjects(const std::vector<HighFunc> &Funcs) {
       if (const auto It = Slots->lower_bound(Addr);
           It != Slots->end() && (!Next || *It < *Next))
         Next = *It;
+    if (const auto Bound = DataSymbolBindings->lower_bound(Addr);
+        Bound != DataSymbolBindings->end() && (!Next || Bound->first < *Next))
+      Next = Bound->first;
     return Next;
   };
   auto SlotAfter = [&](va_t Slot) -> std::optional<va_t> {
@@ -5423,11 +5422,17 @@ void HighCWriter::writeImageObjects() {
         Opts.Image->CodePtrRelocSlots.count(Addr) ||
         Opts.Image->DataPtrRelocSlots.count(Addr) ||
         (Obj.CallSlot && !(Widths && Widths->at(Addr).has_value()));
+    // A slot that exists to hold a symbol's address is named for it; a
+    // data word an absolute relocation binds is a variable or an entry of
+    // its own, named as the listing names it.
     const auto Binding = DataSymbolBindings->find(Addr);
+    const bool Cell =
+        Binding != DataSymbolBindings->end() && !Binding->second.Word;
     Obj.Name = GlobalIdentifierAllocator.allocate(
-        Binding != DataSymbolBindings->end()
-            ? "got_" + Binding->second.Name
-            : makeDataName(Addr, PointerSlot, dataNameWidth(Addr, Obj)),
+        Cell ? "got_" + Binding->second.Name
+             : makeDataName(Addr,
+                            PointerSlot || Binding != DataSymbolBindings->end(),
+                            dataNameWidth(Addr, Obj)),
         "g");
   }
   // A pointer slot that names another object comes after the declarations
