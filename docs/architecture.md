@@ -19476,8 +19476,11 @@ does not shorten the helper's return type. On i386 the Linux atomic64
 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
-For an omitted SysV x86-64 callee, a full pair read can propose a common carrier for narrower uses,
-but the callee must define both words on every return. DCE keeps the
+For an omitted SysV x86-64 callee, a full pair read can propose a common
+carrier for narrower uses. An EAX and RDX observation can also propose it
+when an independent call leaves an RDX value that its caller reads.
+Neither proves a return type: the callee must define both whole words
+on every return. DCE keeps the
 second word across shared return blocks for that proof. A missing word
 is not zero. An unresolved pointer keeps its trapping expression, cast
 to a pointer rather than passed as an integer. Post-SSA return modeling
@@ -20203,8 +20206,13 @@ In `trace_check_vprintf`, the copied string conversion and its star guard
 distinguish the one-word and two-word dynamic `trace_seq_printf` suffixes.
 Check the iterator fields, terminator, incoming paths and actual argument
 setup. The unsafe-string fallback writes a new `%s` format; only its
-constant string input to the join is a relocation. Do not infer a count
-from a runtime format load or discard the saved parser index stores.
+constant string input to the join is a relocation. On i386 the pointer
+can join through a stack word instead of a PHI. Match its store to the
+word pushed at the call and both format writes to the reloaded field.
+The three inputs to `trace_seq_vprintf`, including the list itself, are
+fixed register arguments on i386, unlike the pushes for `trace_seq_printf`.
+Do not infer a count from a runtime format load or discard the saved
+parser index stores.
 
 Direct image accesses and field updates on an independent allocation in
 a device factory need not alias the private save area. Continue to check

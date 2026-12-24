@@ -577,6 +577,90 @@ bindTraceString(const BinaryImage &Image, const MedFunc &F, MedBlock &B,
   return Count;
 }
 
+// i386 spills the replacement string instead of merging it in a PHI.
+// The pushes already give the arity. Bind just the spill on the edge
+// that writes "%s\0" through the very field reloaded for the call.
+void bindStackedTraceString(const BinaryImage &Image, MedFunc &F,
+                            const MedBlock &B, llvm::ArrayRef<MedVar> Args,
+                            const MedBlockIdIndex &Blocks,
+                            MedStackDeltaCache &Stack) {
+  if (F.SkippedSSA || !F.CompleteLiftCoverage || !Blocks.unique() ||
+      B.Preds.size() != 2 || !B.ExceptionalPreds.empty() ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Image.statedFunctionNameAt(F.Entry) != "trace_check_vprintf" ||
+      Image.functionHasBytePatch(F.Entry))
+    return;
+  auto &Defs = Stack.definitions();
+  auto Def = [&](const MedVar &V, NdOp Code) -> const MedOp * {
+    const auto D = Defs.find(V);
+    return D.Op && !D.Op->Dead && D.Op->Opcode == Code ? D.Op : nullptr;
+  };
+  auto Address = [&](const MedOp &Op) {
+    const auto *Ext = Def(Op.Inputs[0], NdOp::INT_ZEXT);
+    return Ext ? Ext->Inputs[0] : Op.Inputs[0];
+  };
+  auto Plain = [](const MedOp &Op) {
+    return Op.MemoryAddressSpace == NdMemoryAddressSpace::Default &&
+           Op.MemoryOrdering == NdMemoryOrdering::None;
+  };
+  auto Field = [&](const MedVar &V) -> const MedOp * {
+    const auto *L = Def(V, NdOp::LOAD);
+    return L && V.Size == 4 && Plain(*L) ? Def(Address(*L), NdOp::INT_ADD)
+                                         : nullptr;
+  };
+  const auto *Fmt = Field(Args[1]);
+  const auto *Str = Def(Args[2], NdOp::LOAD);
+  if (!Fmt || !Fmt->Inputs[1].isConst() || !Str || !Plain(*Str) ||
+      Args[2].Size != 4 || Defs.find(Args[1]).Block != &B ||
+      Defs.find(Args[2]).Block != &B)
+    return;
+  const auto Slot = Stack.query(Str->Inputs[0]);
+  if (!Slot || *Slot > -4)
+    return;
+  auto Setup = [](const MedOp &Op) {
+    return Op.Dead || Op.Opcode == NdOp::INT_ADD ||
+           Op.Opcode == NdOp::INT_ZEXT || Op.Opcode == NdOp::COPY;
+  };
+  for (const auto &Op : B.Ops) {
+    if (&Op == Str)
+      break;
+    if (!Setup(Op))
+      return;
+  }
+  for (int Id : B.Preds) {
+    const auto *P = Blocks.first(Id);
+    if (!P || P->Succs.size() != 1 || !P->ExceptionalSuccs.empty())
+      continue;
+    auto &Ops = F.Blocks[P - F.Blocks.data()].Ops;
+    MedOp *Stores[3];
+    unsigned N = 0;
+    for (auto &Op : llvm::reverse(Ops)) {
+      if (Setup(Op) || Op.Opcode == NdOp::BRANCH)
+        continue;
+      if (Op.Opcode != NdOp::STORE || !Plain(Op) || !Op.Inputs[1].isConst())
+        break;
+      Stores[N++] = &Op;
+      if (N == 3)
+        break;
+    }
+    if (N != 3)
+      continue;
+    const auto &Zero = Stores[0]->Inputs[1];
+    const auto &Text = Stores[1]->Inputs[1];
+    auto &V = Stores[2]->Inputs[1];
+    const auto *End = Def(Address(*Stores[0]), NdOp::INT_ADD);
+    const auto Buf = Address(*Stores[1]);
+    const auto *Dst = Field(Buf);
+    if (Zero.Size == 1 && !Zero.ConstVal && Text.Size == 2 &&
+        Text.ConstVal == ('%' | ('s' << 8)) && End && End->Inputs[0] == Buf &&
+        End->Inputs[1].isConst() && End->Inputs[1].ConstVal == 2 && Dst &&
+        Dst->Inputs[0] == Fmt->Inputs[0] && Dst->Inputs[1] == Fmt->Inputs[1] &&
+        V.Size == 4 && Stack.query(Stores[2]->Inputs[0]) == Slot &&
+        isX86LinuxLogData(Image, V.ConstVal, 1))
+      V.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+}
+
 // A loop can select a first and a subsequent format in a private
 // stack word. The same call may be on the backedge. Require a full
 // constant store on every path into the loop and the same arity for
@@ -6782,6 +6866,11 @@ void recoverCallAbi(
       // result or the first caller's arity from a fallback declaration.
       if (Logger && CI.Args.size() >= Logger->FixedCount) {
         CI.VarArgFixedCount = Logger->FixedCount;
+        if (KernelRegparm && Logger->FixedCount == 2 && CI.Args.size() == 3 &&
+            !CI.Args[1].isConst() &&
+            Img->statedFunctionNameAt(CI.TargetAddr) == "trace_seq_printf")
+          bindStackedTraceString(*Img, Func, Blk, CI.Args, BlockIds,
+                                 StackDeltas);
         if (!CI.SourceCalleeType)
           CI.SourceCalleeType =
               x86LinuxLoggerType(*Logger, Img->getPointerSize());

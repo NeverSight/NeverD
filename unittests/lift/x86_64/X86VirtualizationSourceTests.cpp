@@ -12582,6 +12582,40 @@ TEST(X86LinuxKernelSource, OmittedPairResultKeepsNarrowAndScalarViews) {
   });
 }
 
+TEST(X86LinuxKernelSource, OmittedPairUsesEaxAndRdxThenRdxAlone) {
+  // A timespec-like pair: keep just the low half of the seconds, then
+  // use only the nanoseconds of a second call. Neither reads all of RAX.
+  // clang-format off
+  std::vector<uint8_t> Code{
+      0x53, 0x48, 0x89, 0xfb, 0xe8, 0, 0, 0, 0, // save pointer; call
+      0x48, 0x89, 0x53, 8, 0x0f, 0xc8, 0x89, 0x03, // rdx, bswap eax
+      0x48, 0x89, 0xdf, 0xe8, 0, 0, 0, 0,
+      0x48, 0x89, 0x53, 16, 0x31, 0xc0, 0x5b, 0xc3}; // rdx; return 0
+  const auto Target = Code.size();
+  Code.insert(Code.end(), {0x48, 0x8b, 0x07, 0x48, 0x8b, 0x57, 8, 0xc3});
+  // clang-format on
+  llvm::support::endian::write32le(Code.data() + 5, Target - 9);
+  llvm::support::endian::write32le(Code.data() + 21, Target - 25);
+  auto I = image(Arch::X64, BinaryFormat::ELF, std::move(Code));
+  I.Symbols.front().Size = Target;
+  I.addSymbol("read_pair", Entry + Target, 8, true).Origin = NameOrigin::Stated;
+  for (va_t Selected : {InvalidVA, Entry + Target})
+    checkKernelProjection(
+        I,
+        [](const MedFunc &F, llvm::StringRef Text) {
+          unsigned Seen = 0;
+          for (const auto &B : F.Blocks)
+            for (const auto &Op : B.Ops)
+              if (Op.Opcode == NdOp::CALL) {
+                ++Seen;
+                EXPECT_EQ(Op.Output.Size, 16u) << Text.str();
+              }
+          EXPECT_EQ(Seen, 2u);
+          EXPECT_FALSE(Text.contains("no recovered")) << Text.str();
+        },
+        Selected);
+}
+
 TEST(X86LinuxKernelSource, OmittedPairRequiresAWriteOnEveryExit) {
   // The first call reads only RAX. The second reads both words, but the
   // callee skips the write of EDX on one path. No pair is proven.
@@ -13322,6 +13356,73 @@ TEST(X86LinuxKernelSource, TraceStringNeedsBothIncomingFormats) {
         EXPECT_EQ(It->Args.size(), 3u) << C.str();
       else
         EXPECT_GE(It->Args.size(), 4u) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, I386TraceVaListIsTheThirdRegisterNotVarargs) {
+  // The format and list are forwarded in EDX and ECX even though the
+  // caller only sets up EAX. The omitted body must not imply cdecl.
+  auto I = image(Arch::X86, BinaryFormat::ELF,
+                 {0x83, 0xc0, 8, 0xe8, 1, 0, 0, 0, 0xc3, 0xc3});
+  I.Symbols.front().Size = 9;
+  I.addSymbol("trace_seq_vprintf", Entry + 9, 1, true).Origin =
+      NameOrigin::Stated;
+  checkKernelProjection(I, [](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Call = F.CallInfos.front();
+    ASSERT_EQ(Call.Args.size(), 3u) << C.str();
+    EXPECT_EQ(Call.VarArgFixedCount, -1);
+    EXPECT_EQ(Call.Args[1].RegOff, x86reg::RDX);
+    EXPECT_EQ(Call.Args[2].RegOff, x86reg::RCX);
+    EXPECT_FALSE(C.contains("...")) << C.str();
+    EXPECT_FALSE(C.contains("no recovered")) << C.str();
+  });
+}
+
+TEST(X86LinuxKernelSource, I386TraceStringRelocatesOnlyTheMatchingSpill) {
+  enum Case { Plain, OtherFormat, OtherField, OtherSlot, NotLinked };
+  for (auto K : {Plain, OtherFormat, OtherField, OtherSlot, NotLinked}) {
+    SCOPED_TRACE(K);
+    // clang-format off
+    std::vector<uint8_t> Code{
+        0x83, 0xec, 8, 0x89, 0x0c, 0x24, // str = ecx
+        0x85, 0xd2, 0x74, 2, 0xeb, 0,   // choose fallback or normal
+        0x8b, 0x48, uint8_t(K == OtherField ? 12 : 8),
+        0xc7, 0x44, 0x24, uint8_t(K == OtherSlot ? 4 : 0), 0, 0, 0, 0,
+        0x66, 0xc7, 1, '%', uint8_t(K == OtherFormat ? 'x' : 's'),
+        0xc6, 0x41, 2, 0}; // fmt[2] = 0
+    Code[11] = Code.size() - 12;
+    Code.insert(Code.end(), {
+        0xff, 0x34, 0x24, 0xff, 0x70, 8, 0x50, // str, iter->fmt, seq
+        0xe8, 4, 0, 0, 0, 0x83, 0xc4, 20, 0xc3, 0xc3});
+    // clang-format on
+    llvm::support::endian::write32le(Code.data() + 19, SiteTable);
+    const auto Log = Code.size() - 1;
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".rodata", 16);
+    I.LoadsAtLinkAddress = K != NotLinked;
+    I.Symbols.front().Name = "trace_check_vprintf";
+    I.Symbols.front().Size = Log;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol("trace_seq_printf", Entry + Log, 1, true).Origin =
+        NameOrigin::Stated;
+    I.Segments.back().Flags = SegmentFlags::Readable;
+    for (auto &S : I.Sections)
+      if (S.Name == ".rodata")
+        S.Flags = SegmentFlags::Readable;
+    std::copy_n("unsafe", 7, I.Segments.back().Data.begin());
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      ASSERT_EQ(F.CallInfos.front().Args.size(), 3u) << C.str();
+      bool Bound = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops)
+          if (Op.Opcode == NdOp::STORE && Op.Inputs[1].isConst() &&
+              Op.Inputs[1].ConstVal == SiteTable)
+            Bound |= Op.Inputs[1].Provenance ==
+                     ConstantAddressProvenance::DataAddress;
+      EXPECT_EQ(Bound, K == Plain) << C.str();
     });
   }
 }

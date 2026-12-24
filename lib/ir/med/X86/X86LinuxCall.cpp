@@ -153,7 +153,9 @@ extendedVoidParameters(llvm::StringRef Name, Arch TheArch) {
     if (Name == "on_each_cpu_cond_mask")
       return llvm::ArrayRef(Words).take_front(5);
     // drivers/base/core.c passes level, device and a va_format pointer.
-    if (Name == "__dev_printk")
+    // kernel/trace/trace_seq.c passes seq, fmt and a va_list by value.
+    // Unlike trace_seq_printf this is a fixed regparm call, not cdecl.
+    if (Name == "__dev_printk" || Name == "trace_seq_vprintf")
       return llvm::ArrayRef(Words).take_front(3);
     // kernel/panic.c: file, line, caller, taint, regs, args.
     if (Name == "__warn")
