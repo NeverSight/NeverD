@@ -142,11 +142,6 @@ inline constexpr auto kWindowsCRTPrototypes = std::to_array<LibCPrototype>({
                         {"const wchar_t *", "wchar_t **", "int"}, "stddef.h"),
     windowsCRTPrototype("_wcstoui64", "uint64_t",
                         {"const wchar_t *", "wchar_t **", "int"}, "stddef.h"),
-    // Unlike swprintf, the counted Windows form always takes its format
-    // after the buffer capacity, in both kernel and CRT callers.
-    windowsCRTPrototype("_snwprintf", "int",
-                        {"wchar_t *", "size_t", "const wchar_t *", "..."},
-                        "stddef.h"),
     // Bounds-checked wide strings (corecrt_wstring.h / sec_api/wchar_s.h).
     // errno_t is a 32-bit int; rsize_t is the target's size_t.
     windowsCRTPrototype("wcscat_s", "int",
