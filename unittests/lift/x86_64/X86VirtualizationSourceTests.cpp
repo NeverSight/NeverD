@@ -16608,17 +16608,18 @@ TEST(X86LinuxKernelSource, IndexedMapCheckNeedsABoundedSlotAndANamedMethod) {
     // that same index, then load a pointer and its mutable method.
     const uint8_t MaskOp = K == NoMask ? 0x09 : 0x21;
     const uint8_t MaskDst = K == OtherIndex ? 0xd1 : 0xd0;
-    auto I = image(
-        Arch::X64,
-        BinaryFormat::ELF, {0x8b,   7,       0x89, 0xc2, // mov eax,[rdi]; mov
-                                                         // edx,eax
-                            0x48,   0x83,    0xfa, 4,     0x48, 0x19,
-                            0xd2, // cmp rdx,4; sbb rdx,rdx
-                            MaskOp, MaskDst, 0x48, 0x8b,  4,    0xc5,
-                            0,      0,       0,    0, // mov rax,[table+rax*8]
-                            0x48,   0x8b,    0x40, Field, // mov rax,[rax+field]
-                            0xbe,   7,       0,    0,     0,    0xff,
-                            0xd0,   0xc3}); // scratch esi; call rax; ret
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x8b,   7,                // mov eax,[rdi]
+                    0x89,   0xc2,             // mov edx,eax
+                    0x48,   0x83,    0xfa, 4, // cmp rdx,4
+                    0x48,   0x19,    0xd2,    // sbb rdx,rdx
+                    MaskOp, MaskDst,          // and eax,edx
+                    0x48,   0x8b,    4,    0xc5,  0,
+                    0,      0,       0,              // mov rax,[table+rax*8]
+                    0x48,   0x8b,    0x40, Field,    // mov rax,[rax+field]
+                    0xbe,   7,       0,    0,     0, // mov esi,7 (scratch)
+                    0xff,   0xd0,                    // call rax
+                    0xc3});                          // ret
     llvm::support::endian::write32le(I.Segments.front().Data.data() + 17,
                                      Table);
     I.Symbols.front().Origin = NameOrigin::Stated;
