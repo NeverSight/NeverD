@@ -5,7 +5,6 @@ import hashlib
 import json
 import math
 from pathlib import Path
-import signal
 import sys
 import time
 
@@ -266,8 +265,10 @@ def run(args, model, server=None, output=None):
         accounting()
         print("PASS", len(replay.passed))
         return 0
-    signal.alarm(240)
-    with live.project(args.cli.resolve(), model, "morph", 1024, None) as c:
+    with (
+        live.attempt(output, "retention", 240) as save,
+        live.project(args.cli.resolve(), model, "morph", 1024, None) as c,
+    ):
         c.ask(live.STORY * 100 + live.UPDATE + " Reply only OK.")
         options = selection(c, False, live.UPDATE)
         options["focus"] = "保留公园的最新名称。"
@@ -287,18 +288,11 @@ def run(args, model, server=None, output=None):
             summary=any(row["phase"] == "summary" for row in report["posts"]),
             unpriced=report["session"]["unknown"] == totals["requests"],
         )
-        print(
-            json.dumps(
-                dict(
-                    version=hashlib.sha256(args.cli.read_bytes()).hexdigest(),
-                    checks=checks,
-                    usage=totals,
-                )
-            ),
-            file=output,
-            flush=True,
-        )
-        signal.alarm(0)
+        save(dict(
+            version=hashlib.sha256(args.cli.read_bytes()).hexdigest(),
+            checks=checks,
+            usage=totals,
+        ))
         return 0 if all(checks.values()) else 1
 
 
