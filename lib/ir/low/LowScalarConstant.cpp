@@ -42,23 +42,23 @@ std::optional<uint64_t> lowScalarConstantResult(
   };
   // AArch64 immediates can retain their encoded scalar width. Coerce only
   // literal operands here; callback lookups must still see their exact lane.
+  const auto NarrowLiteral = [&](const NdVar &V) {
+    return V.isConst() && V.Size && V.Size < Op.Output.Size;
+  };
   if (Op.NumInputs == 2 && Op.Output.Size > 1 &&
+      (NarrowLiteral(Op.Inputs[0]) || NarrowLiteral(Op.Inputs[1])) &&
       (Op.Opcode == NdOp::INT_ADD || Op.Opcode == NdOp::INT_SUB ||
        Op.Opcode == NdOp::INT_MULT || Op.Opcode == NdOp::INT_AND ||
        Op.Opcode == NdOp::INT_OR || Op.Opcode == NdOp::INT_XOR ||
        Op.Opcode == NdOp::INT_LEFT || Op.Opcode == NdOp::INT_RIGHT ||
        Op.Opcode == NdOp::INT_ASHR)) {
     LowOp Coerced = Op;
-    bool Changed = false;
     for (unsigned I = 0; I != 2; ++I)
-      if (Coerced.Inputs[I].isConst() && Coerced.Inputs[I].Size &&
-          Coerced.Inputs[I].Size < Op.Output.Size) {
+      if (NarrowLiteral(Coerced.Inputs[I])) {
         Coerced.Inputs[I].Offset &= Mask(Coerced.Inputs[I].Size);
         Coerced.Inputs[I].Size = Op.Output.Size;
-        Changed = true;
       }
-    if (Changed)
-      return lowScalarConstantResult(Coerced, ValueOf);
+    return lowScalarConstantResult(Coerced, ValueOf);
   }
   std::optional<uint64_t> Result;
   if (Op.NumInputs == 1 &&

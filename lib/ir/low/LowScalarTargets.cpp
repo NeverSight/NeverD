@@ -14,6 +14,9 @@
 #include "neverd/ir/low/CallRegisterEffects.h"
 #include "neverd/ir/low/LowScalarConstant.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <bit>
 #include <cstdint>
@@ -26,7 +29,7 @@
 
 namespace neverd {
 namespace {
-using Values = std::vector<uint64_t>;
+using Values = llvm::SmallVector<uint64_t, 1>;
 using Slot = std::pair<uint64_t, uint16_t>;
 using State = std::map<Slot, Values>;
 
@@ -35,18 +38,26 @@ uint64_t widthMask(uint16_t Size) {
 }
 
 void canonicalize(Values &V) {
+  if (V.size() < 2)
+    return;
   std::sort(V.begin(), V.end());
   V.erase(std::unique(V.begin(), V.end()), V.end());
 }
 
-Values readRegister(const State &S, const NdVar &V,
-                    bool NumericFragments = false) {
+// Stored covers are already sorted, unique and masked to the slot width.
+// Only a literal or a narrower slice needs its own storage. Consume a
+// borrowed cover before changing the state, including on a self-write.
+llvm::ArrayRef<uint64_t> readRegister(const State &S, const NdVar &V,
+                                      Values &Scratch,
+                                      bool NumericFragments = false) {
   if (!V.Size || V.Size > sizeof(uint64_t))
     return {};
   if (V.isConst() &&
       (NumericFragments ||
-       V.Provenance != ConstantAddressProvenance::AddressFragment))
-    return {V.Offset & widthMask(V.Size)};
+       V.Provenance != ConstantAddressProvenance::AddressFragment)) {
+    Scratch.push_back(V.Offset & widthMask(V.Size));
+    return Scratch;
+  }
   if (!V.isReg() || V.Offset > UINT64_MAX - V.Size)
     return {};
   auto I = S.upper_bound({V.Offset, UINT16_MAX});
@@ -56,11 +67,13 @@ Values readRegister(const State &S, const NdVar &V,
   const auto [Offset, Size] = I->first;
   if (Offset > V.Offset || V.Offset - Offset + V.Size > Size)
     return {};
-  Values Result = I->second;
-  for (auto &Bits : Result)
+  if (V.Size == Size)
+    return I->second;
+  Scratch = I->second;
+  for (auto &Bits : Scratch)
     Bits = (Bits >> ((V.Offset - Offset) * 8)) & widthMask(V.Size);
-  canonicalize(Result);
-  return Result;
+  canonicalize(Scratch);
+  return Scratch;
 }
 } // namespace
 
@@ -119,11 +132,14 @@ std::optional<ScalarValues> finiteOperandValues(
       return {};
     State Registers = *Entries[B], Temps;
     va_t Instruction = InvalidVA;
-    const auto Read = [&](const NdVar &V) {
+    const auto Read = [&](const NdVar &V,
+                          Values &Scratch) -> llvm::ArrayRef<uint64_t> {
       if (!V.isTemp())
-        return readRegister(Registers, V, NumericFragments);
+        return readRegister(Registers, V, Scratch, NumericFragments);
       const auto I = Temps.find({V.Offset, V.Size});
-      return I == Temps.end() ? Values{} : I->second;
+      if (I == Temps.end())
+        return {};
+      return I->second;
     };
     for (size_t Index = 0; Index < Blocks[B].Ops.size(); ++Index) {
       const auto &Op = Blocks[B].Ops[Index];
@@ -145,11 +161,12 @@ std::optional<ScalarValues> finiteOperandValues(
         for (unsigned Input : At->second) {
           if (!Spend(1) || Input >= Op.NumInputs)
             return {};
-          auto Value = Read(Op.Inputs[Input]);
+          Values Scratch;
+          const auto Value = Read(Op.Inputs[Input], Scratch);
           if (Value.empty())
             ValuesAt.Operands.erase({&Op, Input});
           else
-            ValuesAt.Operands[{&Op, Input}] = std::move(Value);
+            ValuesAt.Operands[{&Op, Input}].assign(Value.begin(), Value.end());
         }
       if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL ||
           Op.Opcode == NdOp::INTRINSIC || Op.Opcode == NdOp::ATOMIC_XCHG ||
@@ -189,15 +206,18 @@ std::optional<ScalarValues> finiteOperandValues(
       if (Out.Size <= sizeof(uint64_t) && Op.NumInputs <= 2 &&
           Op.MemoryOrdering == NdMemoryOrdering::None &&
           Op.MemoryAddressSpace == NdMemoryAddressSpace::Default) {
-        const auto A = Op.NumInputs ? Read(Op.Inputs[0]) : Values{};
-        const auto C = Op.NumInputs == 2 ? Read(Op.Inputs[1]) : Values{};
+        Values LeftScratch, RightScratch;
+        const auto A = Op.NumInputs ? Read(Op.Inputs[0], LeftScratch)
+                                    : llvm::ArrayRef<uint64_t>{};
+        const auto C = Op.NumInputs == 2 ? Read(Op.Inputs[1], RightScratch)
+                                         : llvm::ArrayRef<uint64_t>{};
         // AND with a small scalar mask bounds an otherwise unknown value.
         // Enumerate *all* submasks, including values whose target overlaps a
         // different instruction stream. Never filter a value by plausibility.
         if (Op.Opcode == NdOp::INT_AND && Op.NumInputs == 2 &&
             Op.Inputs[0].Size == Out.Size && Op.Inputs[1].Size == Out.Size &&
             (A.empty() || C.empty())) {
-          const Values &Masks = A.empty() ? C : A;
+          const auto Masks = A.empty() ? C : A;
           if (Masks.size() == 1 &&
               std::popcount(Masks.front()) <= std::countr_zero(MaxValues)) {
             const uint64_t Mask = Masks.front();
@@ -210,18 +230,23 @@ std::optional<ScalarValues> finiteOperandValues(
         } else if (!A.empty() && (Op.NumInputs == 1 || !C.empty()) &&
                    A.size() * std::max(size_t{1}, C.size()) <=
                        limits::kMaxScalarValueProduct) {
-          const Values Right = C.empty() ? Values{0} : C;
-          for (uint64_t L : A)
+          // Keep the scalar evaluator as the sole width/operation owner.
+          // The two literal slots are independent even for identical input
+          // registers. Only their bits change across the Cartesian product.
+          LowOp Constant = Op;
+          Constant.Inputs[0] = NdVar::cst(0, Op.Inputs[0].Size);
+          if (Op.NumInputs == 2)
+            Constant.Inputs[1] = NdVar::cst(0, Op.Inputs[1].Size);
+          const uint64_t Zero = 0;
+          const auto Right = C.empty() ? llvm::ArrayRef<uint64_t>(Zero) : C;
+          Result.reserve(A.size() * Right.size());
+          for (uint64_t L : A) {
+            Constant.Inputs[0].Offset = L;
             for (uint64_t R : Right) {
               if (!Spend(1))
                 return {};
-              // Keep the scalar evaluator as the sole width/operation owner.
-              // Substitute independent constants rather than comparing operand
-              // identities in the callback (both operands can be the same).
-              LowOp Constant = Op;
-              Constant.Inputs[0] = NdVar::cst(L, Op.Inputs[0].Size);
               if (Op.NumInputs == 2)
-                Constant.Inputs[1] = NdVar::cst(R, Op.Inputs[1].Size);
+                Constant.Inputs[1].Offset = R;
               auto Value =
                   lowScalarConstantResult(Constant, [](const NdVar &V) {
                     return V.isConst() ? std::optional<uint64_t>{V.Offset}
@@ -233,6 +258,7 @@ std::optional<ScalarValues> finiteOperandValues(
               }
               Result.push_back(*Value);
             }
+          }
         }
       }
     Unresolved:
@@ -301,12 +327,12 @@ std::optional<ScalarValues> finiteOperandValues(
           return {};
         if (!Register.isReg())
           continue;
-        auto Values = readRegister(*Entries[B], Register);
-        if (!Spend(Values.size()))
+        Values Scratch;
+        const auto Cover = readRegister(*Entries[B], Register, Scratch);
+        if (!Spend(Cover.size()))
           return {};
-        if (!Values.empty())
-          ValuesAt.Entries[&Blocks[B]].emplace_back(Register,
-                                                    std::move(Values));
+        if (!Cover.empty())
+          ValuesAt.Entries[&Blocks[B]].emplace_back(Register, Cover.vec());
       }
     }
   return ValuesAt;
