@@ -3283,3 +3283,189 @@ LOCATOR_READ_TASKS = (
         "What is the fewest whole trays needed? Only the integer.", "78",
     ),)),
 )
+
+
+# Held out from calibration of the locally proven choice set. Follow-ups
+# use the public previous answer; no oracle is passed to either reader.
+CHOICE_READ_TASKS = (
+    Task("pollenflux", (
+        Turn(
+            "Use read_project_file to open pollenhead.dat and follow links. "
+            "Give only the median of all integers.", "98",
+            (("pollenhead.dat", "87\n102\n79\n98\n122\n116\n91\n62\npollenpart.json"),
+             ("pollenpart.json", "[106,127,106,92,85,97,132,69,99]")),
+        ),
+        Turn(
+            "Use read_project_file on pollenadjust.txt. Multiply your previous answer by nine, "
+            "then add the file value. Return only the integer.", "1210", (("pollenadjust.txt", "328"),),
+        ),
+    )),
+    Task("ringrenewal", (
+        Turn(
+            'Call read_project_file on birdrings.key. Follow the link. '
+            'Output only newband where oldband = "B17".', "B071",
+            (("birdrings.key", "rebanding.csv"),
+             ("rebanding.csv", "newband,oldband\nB7,B071\nB17,B71\nB071,B17\nB71,B7")),
+        ),
+        Turn(
+            "Read bandwatch.csv with read_project_file. Return only the species where "
+            "band equals the previous answer.", "Finch",
+            (("bandwatch.csv", "band,species\nB7,Crane\nB71,Swift\nB17,Kite\nB071,Finch"),),
+        ),
+    )),
+    Task("maptones", (Turn(
+        '请用 read_project_file 读取色卡索引.dat，依次读取所有引用，只返回当色号等于"绿黄"时的图例。',
+        "丘", (("色卡索引.dat", "地貌符号.csv"),
+              ("地貌符号.csv", "图例,底色,色号\n岛,绿黄,湖绿\n堡,湖绿,冰绿\n丘,冰绿,绿黄\n岫,绿黄,黄绿")),
+    ),)),
+    Task("spindleturns", (Turn(
+        "Read spindles.log using read_project_file and follow references in order. "
+        "Give only the sum of integers divisible by seven.", "4480",
+        (("spindles.log", "413\n184\n146\n-476\n791\n-221\n407\n756\nlathecounts.json"),
+         ("lathecounts.json", "[729,826,721,-329,791,369,189,-851,798]")),
+    ),)),
+    Task("farcast", (Turn(
+        "Use read_project_file to read castlist.txt. Follow the reference. "
+        "Output only angler with the third highest distance.", "Tess",
+        (("castlist.txt", "castmeasure.csv"),
+         ("castmeasure.csv", "angler,distance\nMara,606\nJill,616\nVera,631\nKate,619\nRuth,613\nTess,628\nAida,632")),
+    ),)),
+    Task("rackshift", (Turn(
+        'Read shelfentry.idx with read_project_file and follow the chain. '
+        'Return only current where previous equals "H.20".', "H.02",
+        (("shelfentry.idx", "shelfmove.csv"),
+         ("shelfmove.csv", 'previous,current\r\nH.02,I.2\r\nH.2,H.20\r\nI.2,H.2\r\n"H.20","H.02"\r\n')),
+    ),)),
+    Task("honeyyield", (Turn(
+        "Call read_project_file on apiaryguide.txt. Follow links. "
+        "Report only hive sorted by yield descending, comma-separated.", "Z,D,F,X,B,C",
+        (("apiaryguide.txt", "honeycrop.dat"), ("honeycrop.dat", "hiveweigh.csv"),
+         ("hiveweigh.csv", "yield,hive\n975,F\n958,C\n961,B\n979,Z\n969,X\n977,D")),
+    ),)),
+    Task("parkturn", (Turn(
+        '使用 read_project_file 读取园图.ref，按顺序跟随链接，只输出当起点等于"石场"时的终点。',
+        "竹林", (("园图.ref", "步道索引.dat"), ("步道索引.dat", "岔路方向.csv"),
+                ("岔路方向.csv", "终点,起点\n石场,古井\n南门,竹林\n竹林,石场\n古井,南门")),
+    ),)),
+    Task("ballast", (
+        Turn(
+            "请使用 read_project_file 读取压舱一.log。按顺序读取所有引用。只输出全部整数的和。",
+            "386", (("压舱一.log", "-712\n432\n650\n-842\n128\n256\n-532\n压舱二.log"),
+                    ("压舱二.log", "792\n-321\n118\n676\n457\n-904\n794\n压舱三.json"),
+                    ("压舱三.json", "[893,-650,377,656,-278,-946,-658]")),
+        ),
+        Turn(
+            "用 read_project_file 读取卸载量.dat，把上次的答案乘以四再减去文件中的数，只输出整数。",
+            "671", (("卸载量.dat", "873"),),
+        ),
+    )),
+    Task("bulbtype", (
+        Turn(
+            'Please use read_project_file on bulbnote.txt. Follow references in order. '
+            'Return only the value of the JSON key "variety" without quotes.', "Aster",
+            (("bulbnote.txt", "florist.link"), ("florist.link", "seedstock.json"),
+             ("seedstock.json", '{"family":"Azure","variant":"Aspen","variety":"Aster","ancestor":"Amber"}')),
+        ),
+        Turn(
+            "Use read_project_file to open bloomline.csv. Output only finish where "
+            "variety equals your previous answer.", "Mist",
+            (("bloomline.csv", "finish,variety\nRain,Azure\nHail,Aspen\nMist,Aster\nSnow,Amber"),),
+        ),
+    )),
+    Task("chillhours", (Turn(
+        "用 read_project_file 读取温差甲.dat，依次跟随所有引用，只返回大于 -37 的整数的总和。",
+        "2386", (("温差甲.dat", "-37\n-119\n842\n-411\n-36\n-108\n-12\n温差乙.dat"),
+                 ("温差乙.dat", "-37\n0\n548\n273\n-59\n-99\n温差丙.log"),
+                 ("温差丙.log", "88\n151\n-33\n-28\n478\n115")),
+    ),)),
+    Task("pintrade", (Turn(
+        '调用 read_project_file 读取换章卡.txt。依次读取链接。只输出当交出等于"金环"时的收到。',
+        "红日", (("换章卡.txt", "纪念章.ref"), ("纪念章.ref", "兑换图.csv"),
+                ("兑换图.csv", "交出,收到\n铜星,白月\n红日,铜星\n白月,金环\n金环,红日")),
+    ),)),
+    Task("notchgrade", (Turn(
+        'Please use read_project_file to read notches.idx. Follow references. '
+        'Give only gauge where notch equals "N031".', "Q008",
+        (("notches.idx", "sizerows.dat"), ("sizerows.dat", "notchsheet.csv"),
+         ("notchsheet.csv", "notch,gauge\nN31,Q80\nN031,Q008\nN310,Q8\nN0031,Q08\nN31,Q080")),
+    ),)),
+    Task("relaynames", (Turn(
+        'Read batonstart.ptr using read_project_file and follow links in order. '
+        'Report only receiver where sender = "Ivy".', "Mix",
+        (("batonstart.ptr", "handoffs.ref"), ("handoffs.ref", "batoncircle.csv"),
+         ("batoncircle.csv", "receiver,sender\nArc,Mix\nElm,Arc\nMix,Ivy\nIvy,Elm")),
+    ),)),
+    Task("linenrolls", (Turn(
+        "Use read_project_file on linenrolls.idx. Follow the chain. "
+        "Sum lengths marked R, then add the allowance once. Return only the integer.", "3329",
+        (("linenrolls.idx", "linenextra.txt"), ("linenextra.txt", "allowance: 107\nlinenlots.csv"),
+         ("linenlots.csv", "length,class\n839,R\n568,S\n513,R\n728,R\n712,T\n384,R\n513,R\n245,R\n248,S")),
+    ),)),
+    Task("planetalks", (Turn(
+        "调用 read_project_file 读取讲座单.ref，按顺序读取所有引用，算出全部讲座和签名结束的时刻，"
+        "只给 HH:MM。", "20:10", (("讲座单.ref", "15:57 第一场开始，一共七场\n讲座间隔.txt"),
+                                ("讲座间隔.txt", "每场24分钟，相邻两场之间休息11分钟\n签名会.txt"),
+                                ("签名会.txt", "最后一场结束后立即签名19分钟")),
+    ),)),
+    Task("fiberorder", (Turn(
+        "请使用 read_project_file 读取农圃索引.dat，按顺序读取所有链接，只返回按株高升序排列的作物，用英文逗号分隔。",
+        "桑,麦,豆,藤,棉,稻,麻", (("农圃索引.dat", "试验田.txt"), ("试验田.txt", "田垄表.ref"),
+                             ("田垄表.ref", "作物记录.csv"),
+                             ("作物记录.csv", "作物,株高\n稻,139\n桑,131\n麻,141\n豆,134\n棉,137\n麦,133\n藤,136")),
+    ),)),
+    Task("cabochon", (Turn(
+        'Call read_project_file on gemlog.ref. Follow links in order. '
+        'Give only the stone where tray = "0015".', "Opal",
+        (("gemlog.ref", "polished.dat"), ("polished.dat", "gemindex.ptr"),
+         ("gemindex.ptr", "displaytrays.csv"),
+         ("displaytrays.csv", "stone,tray\nGold,15\nRuby,150\nOpal,0015\nJet,151\nJade,015")),
+    ),)),
+    Task("hallmonitor", (Turn(
+        "从项目中打开展厅轮班表.txt，依照文件指示逐个往下读，只告诉我夜间巡馆员的姓（一个字）。", "柯",
+        (("展厅轮班表.txt", "乙馆.txt"), ("乙馆.txt", "走廊岗.dat"), ("走廊岗.dat", "巡馆员.txt"),
+         ("巡馆员.txt", "白天：江月\n傍晚：金山\n夜间：柯长河")),
+    ),)),
+    Task("rafflestubs", (Turn(
+        "Begin at stubsopen.dat in this project and follow each reference in sequence. How many "
+        "raffle tickets are left after both sales? Answer with just the integer.", "4831",
+        (("stubsopen.dat", "63 packets of 94, plus 57 packets of 73\nextrastubs.dat"),
+         ("extrastubs.dat", "1296 extra tickets arrived\nfridaysale.dat"),
+         ("fridaysale.dat", "2837 tickets sold\nsaturdaysale.dat"),
+         ("saturdaysale.dat", "3711 more tickets sold, no other changes")),
+    ),)),
+    Task("spacedthree", (Turn(
+        "How many triples of integers 1 <= a < b < c <= 20 satisfy b-a >= 3, c-b >= 3 "
+        "and a+b+c congruent to 2 modulo 5? Reply only with the count.", "112",
+    ),)),
+    Task("daydigits", (Turn(
+        "四位正整数的四个数字互不相同，前两位组成的两位数能被6整除，后两位的数字乘积为12，"
+        "且千位数字小于个位数字。共有多少个这样的正整数？只给整数。", "9",
+    ),)),
+    Task("rollingarray", (Turn(
+        "Give just the result of this Python program:\n```python\na=[8,1,4,9,7,3,6,5,2]\n"
+        "for j in range(1,len(a)-1):a[j]=(3*a[j-1]+a[j]-a[j+1])%19\n"
+        "print(sum(i*x for i,x in enumerate(a)))\n```", "300",
+    ),)),
+    Task("numberedpegs", (Turn(
+        "一排木钉编号从1到13，选4个挂画，其中恰好有两个偶数编号，不许选5号，"
+        "且不能选相邻两钉。有多少种选择？只写结果。", "46",
+    ),)),
+    Task("windmillruns", (Turn(
+        "What integer does Python print? No explanation.\n```python\ns='windmill'\n"
+        "print(sum(i+1 for i in range(len(s)) for j in range(i+1,len(s)+1) if len(set(s[i:j]))==3))\n```", "20",
+    ),)),
+    Task("seatingcrew", (Turn(
+        "In a line of six people A through F, F is before C, who is before B. E precedes D "
+        "but cannot be first. Exactly one person separates A and B. How many different "
+        "orders are possible? Only the count.", "9",
+    ),)),
+    Task("pageoccurrences", (Turn(
+        "将117到892之间（含两端）能被6整除但不能被5整除的整数用十进制写下来，"
+        "总共写了多少个数字3？只写整数。", "24",
+    ),)),
+    Task("sailrivets", (Turn(
+        "A loft needs 48 sets of 93 rivets, 27 sets of 119 and 41 sets of 72. It has 928 "
+        "rivets in stock. How many more sealed bags of 87 rivets must it buy at minimum? "
+        "Only the integer.", "112",
+    ),)),
+)

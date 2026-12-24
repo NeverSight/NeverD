@@ -15,6 +15,7 @@
 #include "neverd/loader/Archive/StaticLibrary.h"
 #include "neverd/loader/ELF/SBFELFLoader.h"
 #include "neverd/loader/ESP/ESPAppImage.h"
+#include "neverd/loader/ISO/ISO9660.h"
 #include "neverd/loader/MachO/DyldSharedCache.h"
 #include "neverd/loader/NE/NEModule.h"
 #include "neverd/loader/PSX/PSXDisc.h"
@@ -865,6 +866,14 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                            *InputKind)))
     return failure("unsupported_input", "Unknown artifact input kind");
   const auto Magic = identify_magic(File);
+  // The pictures and sounds of the PlayStation within a file of any kind.
+  if (Out.wants("media") && InputKind != "raw") {
+    Out.Summary["format"] = "media-scan";
+    Out.Summary["file_kind"] = "scan";
+    if (auto Issue = inspectPlayStationMediaScan(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   if (InputKind == "raw") {
     if (auto Issue = inspectRaw(File, Request, Out))
       return failure("invalid_mapping", toString(std::move(Issue)));
@@ -923,15 +932,36 @@ json::Object inspectNativeBuffer(MemoryBufferRef Buffer,
                    "A PlayStation executable (PS-X EXE): neverd decompile "
                    "loads its program; the object inspector does not read "
                    "it");
-  if (xbe::hasXboxDisc(arrayRefFromStringRef(File)))
-    return failure("unsupported_input",
-                   "An original Xbox disc image: neverd decompile loads its "
-                   "default.xbe; the object inspector does not read it");
-  if (psx::hasPlayStationDisc(arrayRefFromStringRef(File)))
-    return failure("unsupported_input",
-                   "A PlayStation disc image: neverd decompile loads the "
-                   "boot file its SYSTEM.CNF names; the object inspector "
-                   "does not read it");
+  // A disc image's files: an Xbox disc first, whose game partition an
+  // image of the whole disc holds after a video partition of ISO 9660.
+  const bool XboxDisc = xbe::hasXboxDisc(arrayRefFromStringRef(File));
+  if (XboxDisc || iso9660::hasVolumeDescriptor(arrayRefFromStringRef(File))) {
+    if (Request.get("member") && !Out.wants("files"))
+      return failure("invalid_selection",
+                     "Extract a disc image's file to inspect it on its own");
+    if (auto Issue =
+            XboxDisc ? inspectXboxDisc(File, Out) : inspectISO9660(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  if (isXAStream(File)) {
+    if (auto Issue = inspectXAStream(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  if (isPlayStationMedia(File)) {
+    if (auto Issue = inspectPlayStationMedia(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
+  if (isPlayStationPackage(File)) {
+    if (Request.get("member"))
+      return failure("invalid_selection",
+                     "Extract a package's entry to inspect it on its own");
+    if (auto Issue = inspectPlayStationPackage(File, Out))
+      return failure("malformed", toString(std::move(Issue)));
+    return Out.finish();
+  }
   if (esp::isAppImage(arrayRefFromStringRef(File)))
     return failure("unsupported_input",
                    "An ESP app image: neverd decompile loads its segments; "

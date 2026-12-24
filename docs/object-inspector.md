@@ -66,6 +66,62 @@ place), the Menus table (each item by its path through the menu, with its
 command id) and the Accelerators table (each key and the command id it
 sends). A Mach-O file set lists its
 images as the File Set Images table; each loads on its own.
+
+A disc image lists its volume's tree as the Files table: an ISO 9660 image
+(a PlayStation disc or any other, of 2048-byte sectors or of raw 2352-byte
+sectors) and the XDVDFS volume of an original Xbox disc. Each row gives an
+entry's path, its size, its first sector and where its data starts in the
+image, and for ISO 9660 the kind of data its record and CD-ROM XA
+attributes give. Extract a file by its path or its index in the table:
+
+```sh
+neverd objdump game.bin --table=files
+neverd objdump game.bin --member=/SLUS_007.70 --extract -o boot.exe
+```
+
+A file held in Form 2 sectors (XA audio, STR video) or interleaved with
+others extracts from an image of raw sectors as its sector bodies, 2336
+bytes of each sector past its address, the subheader first; an image of
+2048-byte sectors does not keep them, and its extraction is refused. A
+CD-DA track and a file recorded in more than one record are listed, and
+their extraction is refused by name. A directory
+reached again, a tree deeper than the path limit or a directory that
+cannot be read is a diagnostic, and the rest of the tree is listed.
+
+A PARAM.SFO lists its values as the Parameters table, each key with its
+text, number or bytes. A PlayStation 3, PSP or PS Vita package
+(`\x7FPKG`) gives its header fields and its metadata packets, its content
+type, flags and title id named; its entry table and files are encrypted.
+A debug package's key stream follows from its header, so its Entries table
+lists them and its files extract by name or index; a retail package's keys
+are the console's, which the inspector does not hold. A PlayStation 4
+package (`\x7FCNT`) gives its header, its Entries table, each entry named
+from its ENTRY_NAMES or by its id and said to be encrypted or stored in the
+clear, and the values of its PARAM.SFO; an entry stored in the clear
+extracts by name or index, and an encrypted one, the PFS image of the
+title's files among them, is refused.
+
+The original PlayStation's pictures and sounds decode as the console's GPU
+and SPU read them. A TIM lists its pictures, one for each palette of a
+picture of 4-bit or 8-bit indices, and one picture of 16-bit or 24-bit
+colours; extract one by its palette as a PNG file, where the colour 0x0000
+draws nothing. A VAG lists its sound, and extracts as a WAV file of 16-bit
+samples, its ADPCM blocks decoded with the SPU's filters; a block that
+names a filter the SPU does not define is refused. The Media table finds
+both kinds within a file of any kind, as games keep them in their archives,
+each by its offset; extract one by its index in that table. A stream of
+CD-ROM XA sectors, as sector bodies of 2336 bytes or raw sectors of 2352,
+lists its audio channels by file and channel number, and each decodes to a
+WAV file, mono or stereo at 37800 or 18900 Hz; a channel of 8-bit ADPCM or
+with emphasis, which the public descriptions leave open, is refused:
+
+```sh
+neverd objdump DATA.BIN --table=media
+neverd objdump DATA.BIN --table=media --member=3 --extract -o picture.png
+neverd objdump FACE.TIM --member=1 --extract -o face-palette1.png
+neverd objdump game.bin --member=/MOVIES/INTRO.STR --extract -o intro.xa
+neverd objdump intro.xa --member=0 --extract -o intro.wav
+```
 A compressed member can have a physical storage range for its compressed
 bytes and decoded offsets for a member's fields. The same slice-relative
 offset in two slices identifies two different physical ranges.
@@ -173,8 +229,16 @@ enabled. The executable reports availability for its own build.
 | native | xbe / retail,debug,chihiro,beta | i386 | image | — | — | — | — | Sections and kernel imports loaded by neverd decompile |
 | native | psx / ps-x-exe | mipsel | image | — | — | — | — | Program and zero-filled region loaded by neverd decompile |
 | native | esp / esp32,esp32-s2,esp32-s3,esp32-c2,esp32-c3,esp32-c6,esp32-h2 | xtensa,riscv32 | image | — | — | — | — | Checked segments loaded by neverd decompile |
-| native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | image | — | — | — | — | Boot file loaded by neverd decompile |
-| native | xbox-disc / xdvdfs | i386 | image | — | — | — | — | default.xbe loaded by neverd decompile |
+| native | psx-disc / iso9660,raw-mode1,raw-mode2 | mipsel | container | Yes | Yes | — | — | Files of the volume's tree; the boot file loaded by neverd decompile |
+| native | xbox-disc / xdvdfs | i386 | container | Yes | Yes | — | — | Files of the volume's tree; default.xbe loaded by neverd decompile |
+| native | iso9660 / iso9660,raw-mode1,raw-mode2 | — | container | Yes | Yes | — | — | Files of the primary volume's tree |
+| native | param-sfo / psf | — | metadata | Yes | — | — | — | Typed values of a PlayStation title's PARAM.SFO |
+| native | ps-pkg / ps3,psp-vita | — | container | Yes | Yes | — | — | Header and metadata; a debug package's entries and files, whose key stream needs no key |
+| native | orbis-pkg / ps4 | — | container | Yes | Yes | — | — | Header, entries and PARAM.SFO; entries stored in the clear extracted |
+| native | ps-tim / 4bpp,8bpp,16bpp,24bpp,mixed | — | image | Yes | Yes | — | — | Pixels and palettes; each palette's picture as PNG |
+| native | ps-vag / vagp | — | sound | Yes | Yes | — | — | SPU ADPCM blocks; the sound as WAV |
+| native | xa-audio / bodies-2336,raw-2352 | — | sound | Yes | Yes | — | — | Audio channels of CD-ROM XA sectors, each as WAV |
+| native | media-scan / tim,vag | — | scan | Yes | Yes | — | — | TIM pictures and VAG sounds within any file, each as PNG or WAV |
 | sbf | elf / v0 | sbf | program | Yes | — | Yes | Yes | Nonloaded NeverD note with matched legacy VM layout |
 | sbf | elf / v1,v2,v3,v4 | sbf | program | Yes | — | — | — | Writer qualification pending for these versions |
 | evm | bytecode / raw,hex | evm | program | Yes | — | Yes | Yes | Empty plan copies the original bytes |

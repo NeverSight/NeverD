@@ -73,6 +73,33 @@ int runExport(neverd_session_t Sess) {
     return 1;
   }
 
+  // Another tool's format of what NeverD names.
+  if (ExportFmt >= FmtIDC) {
+    static const char *const Names[] = {
+        "idc", "idapython", "ghidra-xml", "ghidra-java", "map", "nm", "csv"};
+    const std::string Options =
+        std::string("{\"format\":\"") + Names[ExportFmt - FmtIDC] + "\"}";
+    const char *Result = neverd_interop_export_json(Sess, Options.c_str());
+    if (!Result) {
+      WithColor::error() << "export failed: " << takeLastError(Sess) << "\n";
+      return 1;
+    }
+    auto Parsed = json::parse(Result);
+    neverd_free_string(Result);
+    const json::Object *Report = Parsed ? Parsed->getAsObject() : nullptr;
+    if (!Report || !Report->getString("text")) {
+      if (!Parsed)
+        consumeError(Parsed.takeError());
+      WithColor::error() << "export failed: the report does not read\n";
+      return 1;
+    }
+    OS << *Report->getString("text");
+    if (const auto Dropped = Report->getInteger("dropped"); Dropped && *Dropped)
+      WithColor::warning() << *Dropped
+                           << " records have no place in the format\n";
+    return 0;
+  }
+
   if (ExportFmt == FmtDecompile || ExportFmt == FmtIR) {
     const char *Text = nullptr;
     if (OriginalCallState.getNumOccurrences())

@@ -53,7 +53,15 @@ enum ExportFormat {
   FmtStrings,
   FmtObjCMethods,
   FmtObjCMethodsSummary,
-  FmtSwiftMethods
+  FmtSwiftMethods,
+  // Names, comments and functions in another tool's format.
+  FmtIDC,
+  FmtIDAPython,
+  FmtGhidraXML,
+  FmtGhidraJava,
+  FmtMap,
+  FmtNm,
+  FmtCSV
 };
 
 /// How the `patch` subcommand rewrites the binary.

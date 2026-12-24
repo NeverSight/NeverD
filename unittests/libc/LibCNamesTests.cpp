@@ -12,6 +12,7 @@
 #include "neverd/libc/LibCStartup.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
 #include "neverd/libc/WindowsCRT.h"
+#include "neverd/libc/WindowsPrintf.h"
 #include "neverd/loader/AArch64LinuxKernel.h"
 #include "neverd/loader/BinaryImage.h"
 
@@ -307,6 +308,54 @@ TEST(VaListParameter, FollowsTheVariadicRoutinesFixedParameters) {
   EXPECT_FALSE(vaListParameter("strerror_r", LibCVariant::GNU).has_value());
   EXPECT_FALSE(vaListParameter("fprintf", LibCVariant::GNU).has_value());
   EXPECT_FALSE(vaListParameter("", LibCVariant::GNU).has_value());
+}
+
+TEST(VaListParameter, FormatRolesRequireAnExactUnambiguousRoutine) {
+  constexpr auto Windows = LibCVariant::Windows;
+  const auto *Wide = libcFormatRoutine("_snwprintf", Windows);
+  ASSERT_NE(Wide, nullptr);
+  EXPECT_EQ(Wide, libcFormatRoutine("_vsnwprintf", Windows));
+  EXPECT_EQ(vaListParameter("_vsnwprintf", Windows), 3u);
+  EXPECT_FALSE(vaListParameter("_snwprintf", Windows));
+  for (auto Name : {"custom_snwprintf", "swprintf", "vswprintf", "open"})
+    EXPECT_FALSE(libcFormatRoutine(Name, Windows)) << Name;
+  EXPECT_NE(libcFormatRoutine("vswprintf", LibCVariant::GNU), nullptr);
+}
+
+TEST(WindowsPrintf, UsesOnlyExactOutputRoutinesAndPromotedArguments) {
+  for (auto Name : {"printf", "sprintf", "_snprintf", "_snwprintf", "wprintf"})
+    ASSERT_NE(windowsPrintfRoutine(Name), nullptr) << Name;
+  for (auto Name : {"my_printf", "swprintf", "vsnprintf", "_vsnwprintf",
+                    "vprintf", "scanf", "sscanf", "wscanf"})
+    EXPECT_FALSE(windowsPrintfRoutine(Name)) << Name;
+
+  const auto Args = windowsPrintfArguments(
+      "%% %*.*s %ls %p %ld %08I32x %llu %Id %zu %hhu %c", false);
+  ASSERT_TRUE(Args);
+  const std::string_view Types[] = {
+      "int32_t", "int32_t",  "const char *", "const wchar_t *",
+      "void *",  "int32_t",  "uint32_t",     "uint64_t",
+      "int64_t", "uint64_t", "int32_t",      "int32_t"};
+  ASSERT_EQ(Args->size(), std::size(Types));
+  for (size_t I = 0; I < Args->size(); ++I)
+    EXPECT_EQ((*Args)[I].Type, Types[I]) << I;
+  EXPECT_EQ((*Args)[5].Bytes, 4u);
+  EXPECT_EQ((*Args)[7].Bytes, 8u);
+  const auto Strings = windowsPrintfArguments("%s %S %hs %ls %ws", true);
+  ASSERT_TRUE(Strings);
+  ASSERT_EQ(Strings->size(), 5u);
+  EXPECT_EQ((*Strings)[0].Type, "const wchar_t *");
+  EXPECT_EQ((*Strings)[1].Type, "const char *");
+  EXPECT_EQ((*Strings)[2].Type, "const char *");
+  EXPECT_EQ((*Strings)[3].Type, "const wchar_t *");
+  EXPECT_EQ((*Strings)[4].Type, "const wchar_t *");
+}
+
+TEST(WindowsPrintf, UnsupportedConversionsInvalidateTheEntireContract) {
+  for (auto Text : {"%d%", "%d%n", "%d %f", "%2$d", "%*3$d", "%*.*", "%I64s",
+                    "%wd", "%Lp", "%q", "%2147483648u"})
+    EXPECT_FALSE(windowsPrintfArguments(Text, true)) << Text;
+  EXPECT_FALSE(windowsPrintfArguments(std::string_view("%d\0%d", 5), false));
 }
 
 TEST(VarArgFixedCount, EmptyAndGarbage) {
@@ -970,6 +1019,22 @@ TEST(LibCPrototype, WindowsSetjmpKeepsItsCountedVariadicTail) {
   EXPECT_FALSE(libcArity("_setjmp3", LibCVariant::Windows));
   EXPECT_EQ(varArgFixedCount("_setjmp3", LibCVariant::GNU), 0u);
   EXPECT_EQ(varArgFixedCount("_setjmp3", LibCVariant::Darwin), 0u);
+}
+
+TEST(LibCPrototype, WindowsSnwprintfKeepsTheWideFormatAndOpenTail) {
+  const auto *Prototype = libcPrototype("_snwprintf", BinaryFormat::COFF);
+  ASSERT_NE(Prototype, nullptr);
+  EXPECT_TRUE(Prototype->Variadic);
+  EXPECT_EQ(Prototype->Return, "int");
+  ASSERT_EQ(Prototype->ParamCount, 3u);
+  EXPECT_EQ(Prototype->Params[0], "wchar_t *");
+  EXPECT_EQ(Prototype->Params[1], "size_t");
+  EXPECT_EQ(Prototype->Params[2], "const wchar_t *");
+  const auto *Forward = libcVariadicForward(Prototype->Name);
+  ASSERT_NE(Forward, nullptr);
+  EXPECT_EQ(Forward->FixedCount, Prototype->ParamCount);
+  for (unsigned I = 0; I < Prototype->ParamCount; ++I)
+    EXPECT_EQ(Forward->Fixed[I], Prototype->Params[I]);
 }
 
 TEST(LibCPrototype, WindowsDriverCRTUsesExactFixedParameters) {

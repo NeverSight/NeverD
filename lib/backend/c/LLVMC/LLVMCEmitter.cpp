@@ -116,6 +116,7 @@
 #include "neverd/libc/LibCResult.h"
 #include "neverd/libc/LibCVariadicArguments.h"
 #include "neverd/libc/MinGWHeaderFunctions.h"
+#include "neverd/libc/WindowsPrintf.h"
 #include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/RelocationProvenance.h"
 
@@ -1474,6 +1475,11 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
         // declares it, as a direct call does, and one the runtime's tables
         // type the header its prototype's types need (`FILE`).
         if (const auto *Call = llvm::dyn_cast<llvm::CallBase>(&Inst); Call) {
+          // %ls needs wchar_t even if the formatter itself is narrow.
+          if (Opts.Format == BinaryFormat::COFF && Opts.TheArch == Arch::X64 &&
+              !Headers.count("stddef.h") &&
+              libc::windowsPrintfRoutine(printedCalleeName(*Call)))
+            Headers.insert("stddef.h");
           if (const LibraryCallee Library = libraryCallee(*Call)) {
             if (!Library.Prototype)
               Headers.insert(libc::headerFor(Library.Name, Opts.Format));
@@ -3327,9 +3333,8 @@ void LLVMCWriter::writeImportCalleeDecls(llvm::Module &Mod) {
     return Weak.count(Name) ? "extern __attribute__((weak)) " : "extern ";
   };
   for (const auto &[Name, Prototype] : Typed) {
-    OS << Extern(Name)
-       << c_library::declaration(*Prototype, Name, Opts.TheArch, Opts.Format)
-       << ";\n";
+    c_library::writeExtern(OS, *Prototype, Name, Opts.TheArch, Opts.Format,
+                           Weak.count(Name));
     DeclaredCalleeNames.insert(Name);
   }
   for (const auto &[Name, Calls] : Imports) {
@@ -3652,11 +3657,8 @@ void LLVMCWriter::writeForwardDecls(llvm::Module &Mod) {
     if (Fn.isDeclaration() && !UserDeclared)
       if (const libc::LibCPrototype *Prototype =
               libc::libcPrototype(Name, Opts.Format)) {
-        OS << (Fn.hasExternalWeakLinkage() ? "extern __attribute__((weak)) "
-                                           : "extern ")
-           << c_library::declaration(*Prototype, Name, Opts.TheArch,
-                                     Opts.Format)
-           << ";\n";
+        c_library::writeExtern(OS, *Prototype, Name, Opts.TheArch, Opts.Format,
+                               Fn.hasExternalWeakLinkage());
         continue;
       }
     if (const MsvcCallee *Msvc =

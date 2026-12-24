@@ -4252,6 +4252,14 @@ Aquí aparecen las notas, los scripts y los informes.</translation>
         <translation>No se puede iniciar el experto. Revisa el modelo, los permisos de herramientas y los límites de agentes.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>Tras completar una ronda de correcciones, pausar la serie antes de la siguiente corrección.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>Reanudar una serie de lotes pausada explícitamente con el SHA-256 de su punto de control.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>Ejecutar un manifiesto de lote de confianza del proyecto y publicar solo tras volver a validar todo el lote.</translation>
     </message>

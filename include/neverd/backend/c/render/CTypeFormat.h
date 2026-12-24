@@ -20,6 +20,7 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/raw_ostream.h"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <utility>
@@ -130,6 +131,13 @@ std::optional<std::string> imageStringComment(const BinaryImage *Img,
 /// all readable data or are not text.
 std::optional<std::string> imageCountedStringComment(const BinaryImage *Img,
                                                      va_t Addr, uint64_t Count);
+
+/// Preview a format embedded in PE code only at the matching external call
+/// parameter. This does not classify the address as data or replace its value.
+std::optional<std::string> codeFormatStringComment(const BinaryImage &Image,
+                                                   va_t Addr,
+                                                   llvm::StringRef Callee,
+                                                   size_t Index);
 
 /// Readable text in proven stack bytes, with its original observation address.
 /// A comment only: the source retains every original load and store.

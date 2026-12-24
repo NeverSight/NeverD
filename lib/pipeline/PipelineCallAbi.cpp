@@ -1537,10 +1537,11 @@ std::optional<RecoveredArgumentBound> argumentBoundOf(const MedFunc &Callee) {
 /// signature. A checked x87 argument follows that entire recovered prefix:
 /// remove surplus ordinary arguments before it, never the argument itself.
 void boundRecoveredArguments(MedCallInfo &Call, RecoveredArgumentBound Bound) {
-  // The call's validated physical source ABI owns these operands. An omitted
-  // callee's ordinary machine signature may have a different positional
-  // prefix, and cannot truncate the already bound source argument list.
-  if (Call.SourceCallHint || Call.ArgumentsFromPrototype)
+  // A validated source ABI owns its operands. A variadic callee's physical
+  // signature can still describe only the register-save area at this point,
+  // whether selected or omitted. It cannot bound the caller's stack tail.
+  if (Call.SourceCallHint || Call.ArgumentsFromPrototype ||
+      Call.VarArgFixedCount >= 0)
     return;
   if (Call.Args.size() == Bound.Parameters)
     return;
@@ -3442,7 +3443,7 @@ void recoverModuleCallAbi(const BinaryImage &Img, PipelineResult &Result,
         continue;
       auto It = CI.IsIndirect ? SignatureBounds.end()
                               : SignatureBounds.find(CI.TargetAddr);
-      if (It != SignatureBounds.end() && CI.VarArgFixedCount < 0)
+      if (It != SignatureBounds.end())
         boundRecoveredArguments(CI, It->second);
       if (auto Type = SourceCalleeTypes.find(CI.TargetAddr);
           !CI.IsIndirect && !CI.SourceCallHint &&

@@ -23,6 +23,7 @@
 #include "../LibraryPrototype.h"
 #include "../UnalignedMemory.h"
 #include "../VariadicImportStub.h"
+#include "../WindowsPrintf.h"
 #include "../render/MIPS/MIPSScalar.h"
 #include "../render/X86/I386Regparm.h"
 #include "../render/X86/Win64CallStackInput.h"
@@ -3301,6 +3302,34 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
         S.substr(DeferredBegin) + ") : 0)";
     DeferredFlag.clear();
   };
+  llvm::StringRef External;
+  if (Opts.Format == BinaryFormat::COFF && !Defined && !E.IsIndirectCall &&
+      !userDeclaresCallee(Name))
+    External = Name;
+  const auto Printf = c_detail::windowsPrintfCall(
+      Opts.Image,
+      !RecordCall && !E.SourceCalleeType ? External : llvm::StringRef(),
+      PrintedArgs, [&](size_t I) -> c_detail::PrintfOperand {
+        const auto Index = OperandIndex(I);
+        if (Index >= E.Operands.size() || !E.Operands[Index])
+          return {};
+        const auto &Arg = *E.Operands[Index];
+        if (!Arg.Type ||
+            (Arg.Type->Kind != NdTypeKind::Int &&
+             Arg.Type->Kind != NdTypeKind::Ptr) ||
+            isUnknownCallOperand(&Arg))
+          return {};
+        std::optional<va_t> Immediate;
+        if (const auto *Value = unwrapIntegerView(&Arg);
+            Value && Value->Kind == ExprKind::Const &&
+            Value->ConstProvenance !=
+                ConstantAddressProvenance::AddressFragment &&
+            (!Value->ConstVal ||
+             Value->ConstProvenance != ConstantAddressProvenance::Scalar))
+          Immediate = constAddress(Arg);
+        return {Arg.Type->Size, Arg.Type->Kind == NdTypeKind::Ptr, Immediate};
+      });
+  PrintedArgs = Printf.Printed;
   // The string an argument points to reads beside it, before the comma.
   std::string Note;
   for (size_t I = 0; I < PrintedArgs; ++I) {
@@ -3415,7 +3444,25 @@ std::string HighCWriter::renderCallExpr(const HighExpr &E) {
             (Length->ConstProvenance == ConstantAddressProvenance::Scalar ||
              Length->ConstProvenance == ConstantAddressProvenance::Unknown))
           Count = Length->ConstVal;
-    Note = stringArgumentNote(*Op, Count);
+    Note = stringArgumentNote(*Op, External, I, Count);
+    if (const auto *Expected = Printf.argument(I)) {
+      // A register-extension around a 32-bit load is not part of the
+      // promoted int. Keep the load itself at its original width.
+      const HighExpr *Value = Op;
+      if (Expected->Bytes == 4 && Op->Operands.size() == 1 &&
+          (Op->Kind == ExprKind::Cast ||
+           (Op->Kind == ExprKind::UnaryOp &&
+            (Op->Op == NdOp::INT_ZEXT || Op->Op == NdOp::INT_SEXT)))) {
+        const auto *Inner = Op->Operands.front().get();
+        if (Inner && Inner->Type && Inner->Type->Kind == NdTypeKind::Int &&
+            Inner->Type->Size == 4)
+          Value = Inner;
+      }
+      const auto Text = exprStr(*Value);
+      S += c_detail::printfArgument(*Expected, Text,
+                                    printsPointer(*Value, Text));
+      continue;
+    }
     // A string its parameter reads narrow prints as a narrow literal.
     const HighExpr *NarrowLiteral = nullptr;
     if (const HighExpr *Value = unwrapIntegerView(Op);
@@ -4134,6 +4181,10 @@ HighCWriter::calleeHeaders(const std::string &Name) const {
   if (const libc::LibCPrototype *Prototype = externalPrototype(Name);
       Prototype && !Prototype->Header.empty())
     Headers.push_back(std::string(Prototype->Header));
+  // Even a narrow printf can receive a wchar_t pointer through %ls.
+  if (Opts.Format == BinaryFormat::COFF && Opts.TheArch == Arch::X64 &&
+      libc::windowsPrintfRoutine(Name))
+    Headers.emplace_back("stddef.h");
   return Headers;
 }
 
@@ -4181,6 +4232,8 @@ bool HighCWriter::takesPointerArgument(const HighExpr &E, size_t Index,
 }
 
 std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
+                                            llvm::StringRef External,
+                                            size_t Index,
                                             std::optional<uint64_t> Count) {
   if (!Opts.Image || !Opts.EmitComments)
     return {};
@@ -4206,6 +4259,10 @@ std::string HighCWriter::stringArgumentNote(const HighExpr &Arg,
         stringLiteral(Inner->ConstVal))
       return {};
     Target = Inner->ConstVal;
+    if (Inner->Type && Inner->Type->Size == Opts.Image->getPointerSize())
+      if (auto Text =
+              codeFormatStringComment(*Opts.Image, *Target, External, Index))
+        return " /* " + *Text + " */";
   } else if (Inner->Kind == ExprKind::Load && Inner->Operands.size() == 1 &&
              Inner->Operands[0]) {
     // A pointer the image holds, as the loader left it (`u8s`).

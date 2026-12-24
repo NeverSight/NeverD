@@ -18,6 +18,7 @@
 #include "neverd/ir/med/ARM/ARMCallObservations.h"
 #include "neverd/ir/med/MedCallingConvDetail.h"
 #include "neverd/ir/med/MedIR.h"
+#include "neverd/ir/med/MedStackAlignment.h"
 #include "neverd/lift/ARM/ARMRegs.h"
 
 #include "llvm/ADT/DenseMap.h"
@@ -1190,6 +1191,75 @@ public:
     return Changed;
   }
 
+  // A loop can enter with a tested word spilled into the frame and
+  // continue after testing a reload. The SSA names differ. Require every
+  // incoming edge to establish the same nonzero word, and stop at anything
+  // that could change it, including an unclassified memory access.
+  bool nonzeroFrameWord(size_t Index, const Condition &Test, Arch A) {
+    if (!Index || Test.Opcode != NdOp::INT_EQUAL || Test.Left.Constant ||
+        !Test.Right.Constant || Test.Right.Value || Test.Left.Size != 4 ||
+        Predecessors[Index].size() < 2 ||
+        !Func.Blocks[Index].ExceptionalPreds.empty())
+      return false;
+    const auto *Load = Defs.lookup(Test.Left.Key);
+    if (!Load || Load->Opcode != NdOp::LOAD)
+      return false;
+
+    auto Word = [&](const MedOp &Op) -> std::optional<int64_t> {
+      if (Op.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+          Op.MemoryOrdering != NdMemoryOrdering::None ||
+          (Op.Opcode == NdOp::LOAD ? Op.Output : Op.Inputs[1]).Size != 4)
+        return std::nullopt;
+      if (!Stack)
+        Stack.emplace(Func, A, BinaryFormat::Unknown);
+      const auto At = Stack->offset(Op.Inputs[0]);
+      if (!At || *At > -4 || *At < INT32_MIN || *At % 4)
+        return std::nullopt;
+      return At;
+    };
+    const auto Slot = Word(*Load);
+    if (!Slot)
+      return false;
+    const auto &Ops = Func.Blocks[Index].Ops;
+    auto First = llvm::find_if(
+        Ops, [](const MedOp &Op) { return !onlyComputes(Op.Opcode); });
+    if (First == Ops.end() || &*First != Load)
+      return false;
+
+    auto ExcludesZero = [&](const Fact &F, const MedVar &V) {
+      return F.Cond.Opcode == NdOp::INT_EQUAL && F.Value == F.Cond.Negated &&
+             F.Cond.Right == Test.Right && F.Cond.Left == operand(V);
+    };
+    auto OnEdge = [&](size_t From) {
+      const auto &B = Func.Blocks[From];
+      if (!B.ExceptionalSuccs.empty())
+        return false;
+      for (const auto &Op : llvm::reverse(B.Ops)) {
+        if (onlyComputes(Op.Opcode) || Op.Opcode == NdOp::COND_BR ||
+            Op.Opcode == NdOp::BRANCH)
+          continue;
+        if (Op.Opcode != NdOp::LOAD && Op.Opcode != NdOp::STORE)
+          return false;
+        const auto At = Word(Op);
+        if (!At)
+          return false;
+        if (At != Slot)
+          continue; // Two distinct aligned frame words cannot overlap.
+        if (Op.Opcode == NdOp::LOAD) {
+          auto Edge = edgeFact(From, Index);
+          return Edge && ExcludesZero(*Edge, Op.Output);
+        }
+        auto It = Facts.find(From);
+        return From && It != Facts.end() &&
+               llvm::any_of(It->second, [&](const Fact &F) {
+                 return ExcludesZero(F, Op.Inputs[1]);
+               });
+      }
+      return false;
+    };
+    return llvm::all_of(Predecessors[Index], OnEdge);
+  }
+
   bool run() {
     if (!buildDominators())
       return false;
@@ -1210,24 +1280,31 @@ public:
           break;
         Up = Idom[Up];
       }
-      if (Known.empty())
+      if (Known.empty() && Predecessors[Index].size() < 2)
         continue;
       for (MedOp &Op : Block.Ops) {
         if (Op.Opcode != NdOp::SELECT || Op.NumInputs != 3 ||
             Op.Inputs[0].isConst())
           continue;
         const Condition Selects = canonical(Op.Inputs[0]);
-        for (const Fact *F : Known) {
-          if (!Selects.sameTest(F->Cond))
-            continue;
-          const bool Holds = F->Value != (Selects.Negated != F->Cond.Negated);
-          const MedVar Taken = Op.Inputs[Holds ? 1 : 2];
-          Op.Opcode = NdOp::COPY;
-          Op.Inputs[0] = Taken;
-          Op.NumInputs = 1;
-          Changed = true;
-          break;
+        const auto KnownTest = llvm::find_if(
+            Known, [&](const Fact *F) { return Selects.sameTest(F->Cond); });
+        bool Holds;
+        if (KnownTest != Known.end()) {
+          const auto &F = **KnownTest;
+          Holds = F.Value != (Selects.Negated != F.Cond.Negated);
+        } else if ((Op.Output.TheArch == Arch::X86 ||
+                    Op.Output.TheArch == Arch::X64) &&
+                   Op.Output.Kind == MedVar::Reg && Op.Output.Size == 4 &&
+                   nonzeroFrameWord(Index, Selects, Op.Output.TheArch)) {
+          Holds = Selects.Negated;
+        } else {
+          continue;
         }
+        Op.Opcode = NdOp::COPY;
+        Op.Inputs[0] = Op.Inputs[Holds ? 1 : 2];
+        Op.NumInputs = 1;
+        Changed = true;
       }
     }
     return Changed;
@@ -1235,6 +1312,7 @@ public:
 
 private:
   MedFunc &Func;
+  std::optional<EntryStackOffsetProof> Stack;
   size_t EntrySeeds = 0;
   llvm::DenseMap<ValueKey, const MedOp *> Defs;
   llvm::DenseMap<int, size_t> IndexOfId;

@@ -259,5 +259,23 @@ inline std::string declaration(const libc::LibCPrototype &Prototype,
   return Text +
          declarator(typeSpelling(Prototype.Return, TheArch, Format), Function);
 }
+
+/// A plain external declaration, without a link label or a calling-site
+/// override. MinGW's stdio.h and wchar.h share a guard for wide I/O.
+/// Redeclaring _snwprintf after either header would drop its dllimport.
+template <typename Stream>
+inline void writeExtern(Stream &OS, const libc::LibCPrototype &Prototype,
+                        std::string_view Identifier, Arch TheArch,
+                        BinaryFormat Format, bool Weak = false) {
+  const bool WideIO = Format == BinaryFormat::COFF && !Weak &&
+                      Identifier == Prototype.Name &&
+                      Identifier == "_snwprintf";
+  if (WideIO)
+    OS << "#if !defined(__MINGW32__) || !defined(_WSTDIO_DEFINED)\n";
+  OS << (Weak ? "extern __attribute__((weak)) " : "extern ")
+     << declaration(Prototype, Identifier, TheArch, Format) << ";\n";
+  if (WideIO)
+    OS << "#endif\n";
+}
 } // namespace neverd::c_library
 #endif

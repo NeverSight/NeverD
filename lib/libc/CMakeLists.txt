@@ -4,6 +4,7 @@ add_neverd_component_library(NeverDLibC
   LibCUnwind.cpp
   LibCVariant.cpp
   MinGWHeaderFunctions.cpp
+  WindowsPrintf.cpp
 
   # No-return target lookup uses BinaryImage import-thunk decoding.
   LINK_COMPONENTS

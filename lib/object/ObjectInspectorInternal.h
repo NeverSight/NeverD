@@ -159,6 +159,43 @@ llvm::Error inspectELF64LE(llvm::StringRef, Report &);
 llvm::Error inspectMachO(const llvm::object::MachOObjectFile &, Report &);
 llvm::Error inspectUniversal(const llvm::object::MachOUniversalBinary &,
                              const llvm::json::Object &Request, Report &);
+/// A PARAM.SFO, a PlayStation 3, PSP or PS Vita package ("\x7FPKG") or a
+/// PlayStation 4 package ("\x7FCNT"), by its magic; its report; and the
+/// bytes of one of a package's entries, in \p Copy when decrypted.
+bool isPlayStationPackage(llvm::StringRef File);
+llvm::Error inspectPlayStationPackage(llvm::StringRef File, Report &);
+llvm::Expected<llvm::StringRef>
+extractPlayStationPackageFile(llvm::StringRef File,
+                              const llvm::json::Value &Member,
+                              std::vector<uint8_t> &Copy);
+/// A PlayStation picture (TIM) or sound (VAG) by its header; its report;
+/// the pictures and sounds the media table finds within any file; and the
+/// PNG or WAV file one decodes to, by its palette or, \p WithinFile, by its
+/// index in the media table.
+bool isPlayStationMedia(llvm::StringRef File);
+llvm::Error inspectPlayStationMedia(llvm::StringRef File, Report &);
+llvm::Error inspectPlayStationMediaScan(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+decodePlayStationMedia(llvm::StringRef File, const llvm::json::Value &Member,
+                       bool WithinFile);
+/// A stream of CD-ROM XA sectors, as sector bodies of 2336 bytes or raw
+/// sectors of 2352, by every subheader; its audio channels; and the WAV
+/// file one decodes to, by its index in the channels table.
+bool isXAStream(llvm::StringRef File);
+llvm::Error inspectXAStream(llvm::StringRef File, Report &);
+llvm::Expected<std::vector<uint8_t>>
+decodeXAChannel(llvm::StringRef File, const llvm::json::Value &Member);
+/// The files of an ISO 9660 image or of an Xbox disc image's XDVDFS volume.
+llvm::Error inspectISO9660(llvm::StringRef File, Report &);
+llvm::Error inspectXboxDisc(llvm::StringRef File, Report &);
+/// The bytes of the file \p Member names, by its path or by its index in
+/// the files table: a part of \p File where the image holds them in one
+/// run, else a copy kept in \p Copy.
+llvm::Expected<llvm::StringRef>
+extractISO9660File(llvm::StringRef File, const llvm::json::Value &Member,
+                   std::vector<uint8_t> &Copy);
+llvm::Expected<llvm::StringRef>
+extractXboxDiscFile(llvm::StringRef File, const llvm::json::Value &Member);
 
 llvm::json::Object inspectNativeBuffer(llvm::MemoryBufferRef Buffer,
                                        const llvm::json::Object &Request,

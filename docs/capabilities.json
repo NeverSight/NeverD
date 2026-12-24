@@ -85,6 +85,7 @@
           "neverd_imports_json",
           "neverd_inject_hello",
           "neverd_instruction_ir_json",
+          "neverd_interop_export_json",
           "neverd_interop_import_json",
           "neverd_ir_high",
           "neverd_ir_llvm",
@@ -1850,6 +1851,7 @@
           "neverd_import_slots_json",
           "neverd_imports_json",
           "neverd_instruction_ir_json",
+          "neverd_interop_export_json",
           "neverd_interop_import_json",
           "neverd_ir_view_ex_json",
           "neverd_items_json",
@@ -3218,16 +3220,52 @@
       "owner": "object",
       "targets": [
         "Local artifacts and profiles listed in the Object Inspector release matrix",
-        "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables"
+        "PE resources: the resource tree and the text of version information, string tables, message tables, manifests, dialogs, menus and accelerator tables",
+        "PlayStation pictures and sounds: a TIM's pictures, each palette's as a PNG file, and a VAG's sound as a WAV file of its decoded SPU ADPCM; both kinds found within any file by the media table; the audio channels of a stream of CD-ROM XA sectors, each decoded to a WAV file",
+        "PlayStation metadata and packages: a PARAM.SFO's typed values; a PlayStation 3, PSP or PS Vita package's header and metadata, and a debug package's entries and files, decrypted with the key stream its header gives; a PlayStation 4 package's header, entries and PARAM.SFO, and its entries stored in the clear extracted"
       ],
       "docs": [
         "docs/object-inspector.md"
       ],
       "limitations": [
         "Each profile lists inspection, extraction, preview and write support separately. Raw inputs require an explicit map.",
-        "A plan binds to the input hash and selected profile. Exports require a new destination and leave the original unchanged."
+        "A plan binds to the input hash and selected profile. Exports require a new destination and leave the original unchanged.",
+        "A retail PlayStation 3 package's entries and files, and a PlayStation 4 package's encrypted entries and PFS image, are encrypted under the console's keys, which the inspector does not hold: it says so and decrypts nothing."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.PlayStationParametersAndPackagesGiveTheirFields",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.PlayStationPicturesAndSoundsDecode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.XAAudioChannelsDecode",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDObjectInspectorTests",
@@ -3266,6 +3304,17 @@
           "target": "NeverDObjectInspectorTests",
           "source": "unittests/object/ObjectInspectorTests.cpp",
           "filter": "ObjectInspector.APEsResourcesGiveTheirText",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.APEsDialogsAndMenusReadInEitherForm",
           "platforms": [
             "darwin",
             "linux",
@@ -16055,16 +16104,30 @@
       "owner": "loader",
       "targets": [
         "PlayStation and PlayStation 2 disc images: the boot file the BOOT or BOOT2 line of SYSTEM.CNF names, or PSX.EXE, loaded as its own loader loads it, a PlayStation 2 disc's R5900 ELF file included",
-        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked"
+        "ISO 9660 images of 2048-byte sectors and of raw 2352-byte sectors of Mode 1 or Mode 2 Form 1, each raw sector's sync pattern, address and error-detection code checked",
+        "The tree of an ISO 9660 image, a PlayStation disc's or any other's, as the Object Inspector's files table: each entry's path, size, first sector, data offset and the kind its record and CD-ROM XA attributes give; a file extracted by its path or its index in the table"
       ],
       "docs": [
-        "docs/architecture.md"
+        "docs/architecture.md",
+        "docs/object-inspector.md"
       ],
       "limitations": [
         "Only the primary volume descriptor's tree is read: no Joliet or Rock Ridge names, and no other track of the disc.",
-        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is."
+        "Compressed images (CHD, ECM) and CUE sheets are not read; a .bin file of the disc's data track is.",
+        "A file held in CD-ROM XA Form 2 sectors or interleaved with others extracts from a raw image as its 2336-byte sector bodies; from an image of 2048-byte sectors, and for a CD-DA track or a file in more than one record, extraction is refused by name."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.ADiscImageListsItsTreeAndGivesItsFiles",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",
@@ -16374,17 +16437,30 @@
       "owner": "loader",
       "targets": [
         "Original Xbox disc images: the default.xbe of the root of the XDVDFS volume, loaded as the XBE loader loads it",
-        "Images of the game partition, and images of the whole disc with the volume where the game partition lies"
+        "Images of the game partition, and images of the whole disc with the volume where the game partition lies",
+        "The tree of the XDVDFS volume as the Object Inspector's files table, each directory's entries by name; a file extracted by its path or its index in the table"
       ],
       "docs": [
-        "docs/architecture.md"
+        "docs/architecture.md",
+        "docs/object-inspector.md"
       ],
       "limitations": [
-        "Only the root's default.xbe is read: other files of the volume are not listed or extracted.",
+        "Only the root's default.xbe loads for decompiling; the Object Inspector lists and extracts the other files.",
         "The video partition of a whole disc's image and Xbox 360 discs' default.xex are not read.",
         "A volume whose directory links form a cycle or run past their table, or whose game runs past the image, does not load and says why."
       ],
       "tests": [
+        {
+          "runner": "gtest",
+          "target": "NeverDObjectInspectorTests",
+          "source": "unittests/object/ObjectInspectorTests.cpp",
+          "filter": "ObjectInspector.AnXboxDiscListsItsTreeAndGivesItsFiles",
+          "platforms": [
+            "darwin",
+            "linux",
+            "windows"
+          ]
+        },
         {
           "runner": "gtest",
           "target": "NeverDXBEModuleTests",

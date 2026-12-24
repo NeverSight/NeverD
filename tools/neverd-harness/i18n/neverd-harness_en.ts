@@ -4252,6 +4252,14 @@ Notes, scripts and reports appear here.</translation>
         <translation>Cannot start the expert. Check the model, tool access and agent limits.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>Pause a series before the next repair after a completed repair round.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>Resume an explicitly paused batch series using its checkpoint SHA-256.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>Run a trusted project batch manifest and publish only after full replay.</translation>
     </message>

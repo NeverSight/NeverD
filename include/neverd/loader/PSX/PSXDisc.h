@@ -39,6 +39,10 @@ struct DiscBoot {
 /// PLAYSTATION.
 bool hasPlayStationDisc(llvm::ArrayRef<uint8_t> Bytes);
 
+/// The boot file of PlayStation disc image \p Bytes and the console the key
+/// naming it is for, as readDiscBoot finds them, without reading the file.
+llvm::Expected<DiscBoot> findDiscBoot(llvm::ArrayRef<uint8_t> Bytes);
+
 /// Read the boot file of the disc image \p Bytes: the file the BOOT line of
 /// its SYSTEM.CNF names, or the BOOT2 line of a PlayStation 2 disc; a
 /// PlayStation disc without SYSTEM.CNF boots PSX.EXE.

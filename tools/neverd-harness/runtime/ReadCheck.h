@@ -29,7 +29,7 @@ public:
   static std::unique_ptr<ReadCheck> parse(QStringView prompt);
   static std::unique_ptr<ReadCheck> parseRelation(QStringView prompt,
                                                   const QString &previous);
-  // The reader sees every statement, never a local nomination or the key.
+  // Every reader sees the entire draft, never the evidence or verdict.
   static QStringList statements(const QString &text);
   struct Witness {
     QStringList Clauses;
@@ -46,6 +46,18 @@ public:
     return {};
   }
   Comparison verifyLocation(QStringList parts, const QString &selection) const;
+  /// A request-local menu of whole, evidence-backed assertions. Only
+  /// the identifiers and clause references may leave the verifier.
+  struct Choice {
+    qsizetype Source, Target;
+    QString Id;
+  };
+  struct Choices {
+    QList<Choice> Entries;
+    Verdict Status = Verdict::Unknown;
+    const char *Reason = "unbound";
+  };
+  Choices choices(const QStringList &parts) const;
   /// Retain directed bindings while observing the trial's ordered reads.
   void trackDiscourse() { Discourse = true; }
   // False invalidates the whole proof, never just the current file.
@@ -90,6 +102,10 @@ private:
   Comparison discourse(const QString &text, QString *claim = nullptr,
                        bool *support = nullptr, bool located = false) const;
   QString candidateLabel(qsizetype line, const QString &value) const;
+  QString locatedValue(const QStringList &parts, qsizetype source,
+                       qsizetype target) const;
+  Witness selectionWitness(QStringList parts, qsizetype index,
+                           const QString &value) const;
   Comparison proveSelection(QStringList parts, qsizetype index,
                             const QString &value) const;
   static bool integer(const QString &text, int &value);

@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatEffortTasks import (  # noqa: E402
     CANDIDATE_READ_TASKS,
     CERTIFIED_TASKS,
+    CHOICE_READ_TASKS,
     CONCLUSION_READ_TASKS,
     CROSS_TASKS,
     DISCOURSE_READ_TASKS,
@@ -632,6 +633,20 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
     evidence = verify_reads(events, turn.reads)
     checks = [v for v in events if v["kind"] == "local_read_check"]
     rechecks = [i for i, s in enumerate(steps) if s.get("readRecheck")]
+    menus = [v for v in events if v["kind"] == "read_choice_set"]
+    if menus:
+        live.check(len(menus) == 1 and checks and checks[0]["clauses"] > 1)
+        live.check(mode == "auto" and c.effort_budget.get("readChoice") is True)
+        menu = menus[0]
+        live.check(type(menu["count"]) is int and menu["count"] >= 0)
+        live.check(menu["reason"] in ("ready", "unbound", "competing", "unproved"))
+        live.check((menu["reason"] == "ready") == bool(menu["count"]))
+        live.check(events.index(menu) < events.index(checks[0]))
+        if not menu["count"]:
+            live.check(not semantic and not rechecks and checks[0]["status"] == "unknown")
+        evidence.update(choiceCount=menu["count"], choiceReason=menu["reason"])
+    if semantic and c.effort_budget.get("readChoice") is True:
+        live.check(menus and menus[0]["count"] and events.index(menus[0]) < events.index(requests[0]))
     if semantic:
         live.check(checks and mode == "auto" and c.effort_budget.get("readSemantic") is True)
         live.check(0 < requests[0]["cap"] <= 128 and checks[0]["clauses"] > 1)
@@ -646,7 +661,9 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
         if c.effort_budget.get("readCandidate") is True:
             extraction = ratings[0]["extraction"]
             reasons = {"invalid", "declined", "malformed", "unproved", "verified"}
-            if c.effort_budget.get("readLocator") is True:
+            if c.effort_budget.get("readChoice") is True:
+                reasons.remove("unproved")
+            elif c.effort_budget.get("readLocator") is True:
                 reasons.update(("out_of_range", "unbound"))
             else:
                 reasons.update(("wrong_source", "unanchored"))
@@ -975,7 +992,8 @@ def serial_read_policy(model, route):
 
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
+                       choice=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -989,6 +1007,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    locator = locator or choice
     candidate = candidate or locator
     semantic = semantic or candidate
     discourse = discourse or semantic
@@ -1011,6 +1030,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if locator:
         policy["readLocator"] = True
         prior = CANDIDATE_READ_TASKS
+    if choice:
+        policy["readChoice"] = True
+        prior = LOCATOR_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1059,12 +1081,14 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
-                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
+                       conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
+                       choice=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    locator = locator or choice
     candidate = candidate or locator
     semantic = semantic or candidate
     discourse = discourse or semantic
@@ -1073,7 +1097,7 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         if semantic:
             tasks = CANDIDATE_READ_TASKS if candidate else SEMANTIC_READ_TASKS
             if locator:
-                tasks = LOCATOR_READ_TASKS
+                tasks = CHOICE_READ_TASKS if choice else LOCATOR_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1121,6 +1145,11 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     )
         if semantic:
             assessed = [r for r in reads if "readJudge" in r]
+            if choice:
+                section["choiceSets"] = Counter(
+                    r["choiceReason"] for r in reads if "choiceReason" in r
+                )
+                section["emptySets"] = sum(r.get("choiceCount") == 0 for r in reads)
             if candidate:
                 section["extractions"] = Counter(r["extraction"] for r in assessed)
                 section["initialForms"] = Counter(r["initialForm"] for r in assessed)
@@ -1402,7 +1431,8 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
     live.check(not bad["answerCorrect"] and not bad["correct"])
 
 
-def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False):
+def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False,
+                     choice_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1423,8 +1453,14 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
         "oil,salt,milk", (("stock.csv", "item,cost\nsalt,7\nmilk,9\noil,4"),),
     )
 
+    prefixed = Turn(
+        '请用 read_project_file 读取路线图。只输出当当日站等于"中山"时的明日站。',
+        "黄山", (("路线图", "当日站,明日站\n中山,黄山\n黄山,庐山\n庐山,中山"),),
+    )
+
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
-              mode="auto", enabled=True, missing=False, candidate=False, locator=False):
+              mode="auto", enabled=True, missing=False, candidate=False, locator=False,
+              choice=False, refs=None):
         server.requests, server.times = [], []
         server.plan = [
             mock_call("first", "read_project_file", path=turn.reads[0][0]),
@@ -1440,7 +1476,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
             server.plan.append(replay.protocol_reply("responses", correction))
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
                        policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
-                                   readLocator=locator),
+                                   readLocator=locator, readChoice=choice),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1454,11 +1490,16 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
             data = json.loads(reader["input"][0]["content"])
             live.check(data.pop("question") == turn.prompt)
             if locator:
+                if choice:
+                    live.check(data.pop("choices") == [["C1", *refs]])
+                    live.check(row["choiceCount"] == 1 and row["choiceReason"] == "ready")
+                    live.check("sourceID,targetID" not in reader["instructions"])
                 fragments = data.pop("fragments")
                 live.check(len(fragments) == row["localClauses"])
                 live.check(all(i == j and text and text in draft
                                for j, (i, text) in enumerate(fragments, 1)))
-                fields = ("tag", "dye") if turn == lookup else ("港口", "下一站") if turn == overlap else ()
+                fields = (("tag", "dye") if turn == lookup else ("港口", "下一站") if turn == overlap
+                          else ("当日站", "明日站") if turn == prefixed else ())
                 live.check(data == (dict(sourceField=fields[0], targetField=fields[1]) if fields else {}))
                 live.check("number|value" not in reader["instructions"])
             else:
@@ -1513,6 +1554,53 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if choice_study:
+        def choose(turn, draft, label=None, status="unknown", refs=(2, 2), **kwargs):
+            return probe(turn, draft, label, status, candidate=True, locator=True,
+                         choice=True, refs=refs, **kwargs)
+
+        # Candidate IDs are not fragment indices. Include the entire draft;
+        # neither a bare echo nor the order of the fields determines direction.
+        typed = "沙洲。港口=海湾，下一站=沙洲。"
+        corrected = choose(overlap, typed, "C1", "conflict", correction="蓝山")
+        live.check(corrected["extraction"] == "verified" and corrected["correct"])
+        choose(overlap, typed, "C1", "conflict", correction="海湾")
+        choose(overlap, "蓝山。下一站=蓝山，港口=海湾。", "C1", "match")
+        choose(overlap, "核查完毕。港口是海湾。其下一站是沙洲。", "C1",
+               "conflict", (2, 3), correction="蓝山")
+        choose(overlap, "港口：海湾 → 下一站：蓝山。查完了。", "C1", "match", (1, 1))
+        choose(lookup, wrong, "C1", "conflict", correction="Ochre")
+        # A query field can itself start with an optional clause prefix.
+        choose(prefixed, "庐山。当日站=中山，明日站=庐山。", "C1", "conflict", correction="黄山")
+        choose(prefixed, "庐山。日站=中山，明日站=庐山。")
+        choose(lookup, "I cannot confirm this. P5 → Teal.", "?")
+        for label in ("C0", "C2", "C01", "1", "[2,2]", "C1 C1", "C1.", "沙洲"):
+            live.check(choose(overlap, typed, label)["extraction"] == "malformed")
+        choose(overlap, typed, replay.length_stop("responses", "C1"))
+        choose(overlap, typed, mock_call("forged", "read_project_file", path="ignored"))
+        choose(overlap, typed, "C1", missing=True)
+        # A skipped reader consumes no classifier request or recheck.
+        for draft in ("核对完毕。海湾 → 沙洲。", "查完了。下一站：沙洲 → 港口：海湾。",
+                      "沙洲。港口=蓝山，下一站=沙洲。", "沙洲。港口=海湾，下一站=云岭。",
+                      "港口是海湾。核查完毕。其下一站是沙洲。", "沙洲。港口=海湾，下一站不是沙洲。"):
+            live.check(choose(overlap, draft)["choiceReason"] == "unbound")
+        live.check(choose(overlap, "蓝山。港口=海湾，下一站=沙洲。")["choiceReason"] == "unproved")
+        live.check(choose(lookup, "P5 → Teal. P5 → Lime.")["choiceReason"] == "competing")
+        choose(lookup, "I checked. P5 → Teal. P5 → Teal.")
+        choose(lookup, "I checked. P5 → Teal. P6 → Lime.")
+        choose(lookup, prose)
+        choose(lookup, wrong, mode="baseline", status=None)
+        choose(lookup, wrong, mode="high", status=None)
+        choose(lookup, wrong, enabled=False)
+        choose(lookup, "X" * 2049 + ". P5 → Teal.")
+        choose(lookup, "Ochre", status="match")
+        choose(lookup, "P5 → Teal.", status="conflict", correction="Ochre")
+        choose(total, "Filtered inputs. [44,21]. -61.", "C1", "conflict", (3,), correction="65")
+        choose(total, "Filtered inputs. [44,44]. -61.")
+        choose(total, "There are 3 groups. 61.")
+        choose(order, "I sorted them. salt,oil.")
+        choose(order, "I sorted them. salt,oil,milk.", "C1", "conflict", (2,), correction=order.answer)
 
     if locator_study:
         # The reader supplies addresses, never a value, field or verdict.
@@ -1926,7 +2014,8 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
-                    conclusions=False, discourse=False, semantic=False, candidate=False, locator=False):
+                    conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
+                    choice=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -1945,6 +2034,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                locator = locator or choice
                 candidate = candidate or locator
                 semantic = semantic or candidate
                 discourse = discourse or semantic
@@ -1959,11 +2049,11 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                     check_read_conclusions(cli, model, server, route, discourse=True)
                 if semantic:
                     check_read_judge(cli, model, server, route, candidate_study=candidate,
-                                     locator_study=locator)
+                                     locator_study=locator, choice_study=choice)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
-                    locator=locator,
+                    locator=locator, choice=choice,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3251,7 +3341,8 @@ def self_test(cli):
             check_read_relations(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
-            check_read_judge(cli, model, server, policy["route"], candidate_study=True, locator_study=True)
+            check_read_judge(cli, model, server, policy["route"], candidate_study=True,
+                             locator_study=True, choice_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3615,6 +3706,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--choice-read-study", action="store_true",
+        help="billable serial reads vs local proof before a private candidate-ID selection",
+    )
+    comparison.add_argument(
         "--locator-read-study", action="store_true",
         help="billable serial reads vs fragment IDs and directed references with local proof",
     )
@@ -3733,7 +3828,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_candidate = args.candidate_read_study or args.locator_read_study
+    use_locator = args.locator_read_study or args.choice_read_study
+    use_candidate = args.candidate_read_study or use_locator
     use_reader = args.semantic_read_study or use_candidate
     read_study = (
         args.serial_read_study or args.read_review_study or args.local_read_study
@@ -3827,7 +3923,7 @@ def main():
             cli, levels, serial_read=True, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=use_candidate, locator=args.locator_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=args.choice_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -3845,9 +3941,12 @@ def main():
             if use_candidate:
                 policy["readCandidate"] = True
                 tasks = CANDIDATE_READ_TASKS
-            if args.locator_read_study:
+            if use_locator:
                 policy["readLocator"] = True
                 tasks = LOCATOR_READ_TASKS
+            if args.choice_read_study:
+                policy["readChoice"] = True
+                tasks = CHOICE_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -3967,7 +4066,7 @@ def main():
             rows, args.paired_rounds, review=args.read_review_study,
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
-            semantic=use_reader, candidate=use_candidate, locator=args.locator_read_study,
+            semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=args.choice_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

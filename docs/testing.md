@@ -17199,6 +17199,10 @@ with a local test provider and real project scripts. It checks per-expert
 history across interleaved publications, digest-only recall for large
 repairs, shared limits, changed future inputs, rollback, a lost transcript,
 reply cutoffs and a replay that rejects both a previous row and a new one.
+It also restarts the CLI between repairs, compares the provider's actual
+message sequence with the persisted native calls and results, checks that
+the supervisor carries the budget forward and refuses changed checkpoints,
+inputs, profiles, ledgers or transcripts. A consumed digest cannot run twice.
 These are scheduler tests, not evidence of target-code equivalence.
 
 The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)
@@ -17547,7 +17551,7 @@ which would otherwise get 1 MiB there against 8 MiB on Linux and macOS.
 | `unittests/loader/MachOFilesetTests.cpp` | `NeverDMachOFilesetTests` | A synthetic base kernel collection of two images, arm64 and x86-64: a load row for each image, each loaded on its own by its id or position with the collection's kernel cache fixups applied (also where a chain runs on from the other image's pointer), a load that names no image or an unknown one refused with the list of images, and a pointer into another collection refused |
 | `unittests/fast/FastHybridTests.cpp` | `NeverDFastDecompileTests` | The fast route reads a call through ARM64EC's call checker as the call of the pointer, a jump through it into the image's x64 code as a tail call of that function, the x64 view's x64 function, and each x64 thunk as a tail call of its ARM64EC code |
 | `unittests/SessionHybridTests.cpp` | `NeverDSessionCAPITests` | The default route reads the same call so, refuses a function of a hybrid image's x64 code with that reason, and in the x64 view finds the thunks and writes each, in both C routes, as the jump into the ARM64EC code it leads to |
-| `unittests/InteropImportCAPITests.cpp` | `NeverDSearchCAPITests` | `neverd_interop_import_json` on a library Clang builds: an IDC script's functions, names, comments and declaration, an nm symbol list, a CSV table and a Ghidra XML export give the user's names; made-up and unmapped names are refused with why; a dry run changes nothing; a file of another build and one of no known format are refused |
+| `unittests/InteropImportCAPITests.cpp` | `NeverDSearchCAPITests` | `neverd_interop_import_json` on a library Clang builds: an IDC script's functions, names, comments and declaration, an nm symbol list, a CSV table and a Ghidra XML export give the user's names; made-up and unmapped names are refused with why; a dry run changes nothing; a file of another build and one of no known format are refused; `neverd_interop_export_json` writes the functions, names, comments and declarations one session has so that each format the import reads gives them to a copy of the library, and its map reads as the copy's MAP |
 | `unittests/loader/PEDispatchTableTests.cpp` | `NeverDPEDispatchTableTests` | Tables unoptimized i386 code jumps through: a load of the case into a register that the next instruction jumps through, indexed or through an added table base, marks the table's slots as a dispatch's cases, so none of them becomes a function |
 | `unittests/lift` | `NeverDLiftTests` | Decoder/lifter LowIR shapes, IR stages, loaders, relocations, format fixtures, decompilation, and representative patch flows |
 | `unittests/lift/core/MedConstantDivisionTests.cpp` | `NeverDMedConstantDivisionTests` | Divisions by constants: the proof that a multiplication by a reciprocal with its shifts and sign corrections is C's quotient or remainder for every dividend, checked against LLVM's recipes for every 8- and 16-bit divisor and by brute force on near misses, and the MedIR shapes of x86-64 and RISC-V code it rewrites or must leave as they are |

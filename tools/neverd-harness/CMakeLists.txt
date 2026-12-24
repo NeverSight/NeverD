@@ -62,7 +62,7 @@ set(NEVERD_HARNESS_SOURCES
   runtime/SessionUsage.cpp runtime/GoalReview.cpp runtime/Advisor.cpp runtime/EffortPolicy.cpp runtime/CountCertificate.cpp
   runtime/ReadCheck.cpp runtime/ReadRelations.cpp runtime/ReadConclusion.cpp
   runtime/HostTools.cpp runtime/ExpertTeam.cpp runtime/ExpertCheck.cpp
-  runtime/BatchPlan.cpp runtime/BatchTrial.cpp runtime/ExpertBatch.cpp
+  runtime/BatchPlan.cpp runtime/BatchTrial.cpp runtime/ExpertBatch.cpp runtime/BatchResume.cpp
   platform/AppPaths.cpp platform/Translation.cpp platform/WorkbenchSettings.cpp
   models/ModelProfile.cpp models/Credentials.cpp models/ProviderCodec.cpp models/ModelClient.cpp
   models/ModelMetadataLookup.cpp

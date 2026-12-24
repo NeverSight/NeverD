@@ -153,8 +153,11 @@ QString projection(QString text, const QString &field, const QString &key,
   const auto source = row.match(text);
   if (source.hasMatch()) {
     role.Subject = inlineValue(source.captured(2));
-    if (key.isEmpty() || inlineValue(source.captured(1)) != key ||
-        role.Subject.isEmpty())
+    // An optional clause prefix may itself be part of a column name.
+    // Require the exact query field, with or without the parsed prefix.
+    if (key.isEmpty() || role.Subject.isEmpty() ||
+        (inlineValue(source.captured(1)) != key &&
+         text.first(source.capturedEnd(1)) != key))
       return {};
     role.Typed = true;
     text = source.captured(3);
@@ -572,6 +575,14 @@ ReadCheck::verifyLocation(QStringList parts, const QString &selection) const {
       source > count || target < 1 || target > count)
     return reject("out_of_range");
 
+  const auto value = locatedValue(parts, source, target);
+  if (value.isEmpty())
+    return reject("unbound");
+  return proveSelection(std::move(parts), target - 1, value);
+}
+
+QString ReadCheck::locatedValue(const QStringList &parts, qsizetype source,
+                                qsizetype target) const {
   const auto index = target - 1;
   auto statement = parts.at(index);
   if (source != target) {
@@ -579,22 +590,62 @@ ReadCheck::verifyLocation(QStringList parts, const QString &selection) const {
     // The second clause must actually use that topic, not assert a
     // self-contained relation after a spurious source reference.
     if (source != target - 1)
-      return reject("unbound");
+      return {};
     const auto &topic = parts.at(source - 1);
     const auto from = member(topic);
     if (!from.hasMatch() || inlineValue(from.captured(1)) != Where ||
         topicId(from.captured(2), Bindings) != Equal)
-      return reject("unbound");
+      return {};
     statement = topic + u'\n' + statement;
-  } else if (lookup) {
+  } else if (Op == Operation::Lookup) {
     normalizeEdge(statement, Where, Equal, Column);
   }
   QString value;
   const auto claim = discourse(statement, &value, nullptr, /*located=*/true);
   if (claim.Status == Verdict::Unknown || value.isEmpty() ||
       !parts.at(index).contains(value))
-    return reject("unbound");
-  return proveSelection(std::move(parts), index, value);
+    return {};
+  return value;
+}
+
+ReadCheck::Choices ReadCheck::choices(const QStringList &parts) const {
+  // These are all the legal address shapes of verifyLocation. Enumerate
+  // both field orders within a statement and explicit topic/property
+  // pairs, never a Cartesian product of mentions or rows from the file.
+  Choices result;
+  QString asserted;
+  for (qsizetype target = 1; target <= parts.size(); ++target) {
+    const bool adjacent = Op == Operation::Lookup && target > 1;
+    for (auto source = adjacent ? target - 1 : target; source <= target;
+         ++source) {
+      const auto value = locatedValue(parts, source, target);
+      if (value.isEmpty())
+        continue;
+      if (!asserted.isEmpty() && asserted != value)
+        return {{}, Verdict::Unknown, "competing"};
+      asserted = value;
+      result.Entries.append(Choice{source, target, {}});
+    }
+  }
+  if (result.Entries.isEmpty())
+    return result;
+
+  // A complete binding is neither a bare lookup echo nor supporting
+  // context. Check the whole draft once, without protecting any fragment
+  // selected by a reader. The same single-claim witness as verifyLocation
+  // must authenticate each surviving address, including its literal value.
+  const auto proof = selectionWitness(parts, -1, asserted);
+  result.Entries.removeIf([&](const Choice &entry) {
+    return proof.Status == Verdict::Unknown ||
+           proof.Label != candidateLabel(entry.Target, asserted);
+  });
+  if (result.Entries.isEmpty())
+    return {{}, Verdict::Unknown, "unproved"};
+  for (qsizetype i = 0; i < result.Entries.size(); ++i)
+    result.Entries[i].Id = "C" + QString::number(i + 1);
+  result.Status = proof.Status;
+  result.Reason = "ready";
+  return result;
 }
 
 // A selection is an untrusted address, not an answer. It may identify a
@@ -623,9 +674,9 @@ ReadCheck::verifyCandidate(QStringList parts, const QString &selection) const {
   return proveSelection(std::move(parts), index, value);
 }
 
-ReadCheck::Comparison ReadCheck::proveSelection(QStringList parts,
-                                                qsizetype index,
-                                                const QString &value) const {
+ReadCheck::Witness ReadCheck::selectionWitness(QStringList parts,
+                                               qsizetype index,
+                                               const QString &value) const {
   const auto count = parts.size();
   // Preserve clause positions and adjacency. A repeated bare identifier
   // can corroborate a directed statement, never supply either role. A
@@ -650,7 +701,14 @@ ReadCheck::Comparison ReadCheck::proveSelection(QStringList parts,
 
   // Reparse whole assertions, including both named fields in overlapping
   // domains. A substring hit alone (e.g. 61 inside -61) proves nothing.
-  const auto proof = witness(std::move(parts));
+  return witness(std::move(parts));
+}
+
+ReadCheck::Comparison ReadCheck::proveSelection(QStringList parts,
+                                                qsizetype index,
+                                                const QString &value) const {
+  const auto count = parts.size();
+  const auto proof = selectionWitness(std::move(parts), index, value);
   if (proof.Label != candidateLabel(index + 1, value) ||
       proof.Status == Verdict::Unknown)
     return {Verdict::Unknown, "unproved", count};

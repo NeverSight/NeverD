@@ -82,11 +82,39 @@ NEVERD_OBJECT_PROFILE("native", "esp",
                       "xtensa,riscv32", "image", false, false, false, false,
                       "Checked segments loaded by neverd decompile")
 NEVERD_OBJECT_PROFILE("native", "psx-disc", "iso9660,raw-mode1,raw-mode2",
-                      "mipsel", "image", false, false, false, false,
-                      "Boot file loaded by neverd decompile")
-NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "image", false,
+                      "mipsel", "container", true, true, false, false,
+                      "Files of the volume's tree; the boot file loaded by "
+                      "neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "xbox-disc", "xdvdfs", "i386", "container",
+                      true, true, false, false,
+                      "Files of the volume's tree; default.xbe loaded by "
+                      "neverd decompile")
+NEVERD_OBJECT_PROFILE("native", "iso9660", "iso9660,raw-mode1,raw-mode2", "",
+                      "container", true, true, false, false,
+                      "Files of the primary volume's tree")
+NEVERD_OBJECT_PROFILE("native", "param-sfo", "psf", "", "metadata", true,
                       false, false, false,
-                      "default.xbe loaded by neverd decompile")
+                      "Typed values of a PlayStation title's PARAM.SFO")
+NEVERD_OBJECT_PROFILE("native", "ps-pkg", "ps3,psp-vita", "", "container",
+                      true, true, false, false,
+                      "Header and metadata; a debug package's entries and "
+                      "files, whose key stream needs no key")
+NEVERD_OBJECT_PROFILE("native", "orbis-pkg", "ps4", "", "container", true,
+                      true, false, false,
+                      "Header, entries and PARAM.SFO; entries stored in the "
+                      "clear extracted")
+NEVERD_OBJECT_PROFILE("native", "ps-tim", "4bpp,8bpp,16bpp,24bpp,mixed", "",
+                      "image", true, true, false, false,
+                      "Pixels and palettes; each palette's picture as PNG")
+NEVERD_OBJECT_PROFILE("native", "ps-vag", "vagp", "", "sound", true, true,
+                      false, false, "SPU ADPCM blocks; the sound as WAV")
+NEVERD_OBJECT_PROFILE("native", "xa-audio", "bodies-2336,raw-2352", "",
+                      "sound", true, true, false, false,
+                      "Audio channels of CD-ROM XA sectors, each as WAV")
+NEVERD_OBJECT_PROFILE("native", "media-scan", "tim,vag", "", "scan", true,
+                      true, false, false,
+                      "TIM pictures and VAG sounds within any file, each as "
+                      "PNG or WAV")
 NEVERD_OBJECT_PROFILE("sbf", "elf", "v0", "sbf", "program", true, false, true,
                       true,
                       "Nonloaded NeverD note with matched legacy VM layout")

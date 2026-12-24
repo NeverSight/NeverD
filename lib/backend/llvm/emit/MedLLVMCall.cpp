@@ -1672,12 +1672,16 @@ void MedLLVMEmitter::emitCallOp(const MedOp &Op, llvm::IRBuilder<> &Builder,
       // remaining unknown external function we conservatively declare
       // it as variadic (all actual args as fixed + "...") so the
       // backend never puts arguments in the wrong location.
-      // A checked, fixed source declaration outranks a libc spelling
-      // match. For example, Linux __warn is not the variadic warn(3);
-      // treating it as such also moves i386 arguments out of registers.
-      const bool FixedSource = Op.IntegerCallSignature && CI &&
-                               CI->SourceCalleeType &&
-                               !CI->SourceCalleeType->FunctionVariadic;
+      // A checked, fixed argument list outranks a libc spelling match
+      // even when the result has no source type. Treating __warn or
+      // seq_buf_vprintf as variadic moves i386 arguments out of registers.
+      // Explicit variadic prefixes and differing call shapes still win.
+      const bool FixedSource =
+          Op.IntegerCallSignature && CI &&
+          (CI->SourceCalleeType
+               ? !CI->SourceCalleeType->FunctionVariadic
+               : CI->ArgumentsFromPrototype && CI->VarArgFixedCount < 0 &&
+                     Op.CalleeVariadicFrom < 0);
       unsigned NumFixed = 0;
       unsigned NamedNumFixed = 0;
       if (CI && CI->VarArgFixedCount >= 0) {

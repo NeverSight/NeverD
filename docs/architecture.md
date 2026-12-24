@@ -1970,6 +1970,30 @@ parameters select byte strings before a generic wide-string probe, so a
 one-character string beside another literal remains readable. Relocated,
 writable or oversized storage keeps its original address expression.
 
+For PE calls, a known format parameter can also point into executable
+storage. Both C routes keep the address and show the text in a comment.
+The exact routine or its `va_list` form supplies the parameter index and
+character width. For example, `_snwprintf` reads UTF-16LE after the buffer
+and count. The text and terminator must occupy one immutable, file-backed
+range without fixups. The preview does not turn code into data or choose
+between Windows `swprintf` signatures.
+
+For Win64 C output, the same immutable reader can supply the **complete**
+format from code or read-only data, even with comments off. The Windows CRT
+parser assigns promoted integer and pointer types to the unnamed arguments
+of known printf-family imports. It counts each width and precision `*`,
+skips `%%`, and uses Windows long and character widths. It does not infer
+types for scanf, va_list, positional, floating or count-writing conversions.
+An unsupported directive anywhere, a missing argument or an insufficient
+carrier invalidates the whole projection. Neither route parses display text.
+
+The first stack positions above Win64's home area can be address-taken locals
+initialized before the call. Both C writers omit an unused suffix only if
+it starts on the stack and consists entirely of integer zero constants.
+Required zeros, register arguments, nonconstant evaluations and mixed
+suffixes stay. This changes neither the recovered machine operands nor the
+stores themselves.
+
 LLVM recovery traps carry a `neverd.control-flow.failure` operand bundle with
 the original branch address and either an unproved indirect-target reason or
 a jump-table default reason. LLVM-C prints that distinction beside the trap.
@@ -4789,6 +4813,21 @@ function, with its declaration or noreturn stated, a statement that does
 not read refused with the reason. No such text names the build it
 describes, so a file most of whose addresses lie where the image maps
 nothing is refused as another build's or a rebased one's.
+
+`neverd_interop_export_json` (and `neverd export --format idc`, `idapython`,
+`ghidra-xml`, `ghidra-java`, `map`, `nm` or `csv`) writes the other way
+(`interop::write`): the functions discovery finds and their names but those
+made up from an address, with the user's function edits (declaration and
+noreturn), names and annotations over them. An IDC script and an IDAPython
+script state each function, its noreturn as the function's own flags with
+FUNC_NORET added, its declaration through `parse_decl`, each name and each
+comment; Ghidra's XML holds the same as the XML importer reads it; a
+GhidraScript in Java makes the functions, labels and comments; a map gives
+segment:offset publics after its segment table, each offset from its
+section for a PE image and the address itself for a flat one, as NeverD's
+MAP reader reads it. What a format has no place for, a comment in nm or a
+map, is counted as dropped. Every format the import reads reads back what
+the export wrote.
 
 ## Local types boundary
 
@@ -16519,9 +16558,10 @@ function passes on, and the emitter passes a floating one into the routine's
 The whole register its own scan found went there as integer bits, which C
 places in integer registers, where printf reads no floating argument:
 `printf("%f %d\n", G, a)` printed `0.000000`. A routine of the image keeps
-the arguments its own parameters take. Win64 binds no formatted call; its
-calls pass a variadic double's bits in the integer slot, where the routine
-reads it.
+the arguments its own parameters take. Win64 does not use this pre-SSA
+formatted-call contract; its calls pass a variadic double's bits in the
+integer slot, where the routine reads it. Win64's integer and pointer
+projection takes place only in C output, as described above.
 
 Scalar floating return inference follows declared call results through complete
 low-byte views and PHI joins. A final integer result still takes precedence;
@@ -19515,8 +19555,11 @@ does not shorten the helper's return type. On i386 the Linux atomic64
 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
-For an omitted SysV x86-64 callee, a full pair read can propose a common carrier for narrower uses,
-but the callee must define both words on every return. DCE keeps the
+For an omitted SysV x86-64 callee, a full pair read can propose a common
+carrier for narrower uses. An EAX and RDX observation can also propose it
+when an independent call leaves an RDX value that its caller reads.
+Neither proves a return type: the callee must define both whole words
+on every return. DCE keeps the
 second word across shared return blocks for that proof. A missing word
 is not zero. An unresolved pointer keeps its trapping expression, cast
 to a pointer rather than passed as an integer. Post-SSA return modeling
@@ -20043,8 +20086,19 @@ declaration carry the proven shorter register prefix (`regparm(0)`,
 the first stacked word. The number of input pairs says nothing about
 the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
 In `__inet_hash_connect`, both the port offset and the following callback
-are stacked. Check the recompiled caller against the original ABI without
-a register-to-stack adapter.
+are stacked. In `iommu_dma_alloc_iova`, domain and size occupy EAX and
+EDX. Both halves of the u64 DMA limit and the trailing device pointer
+are stacked; the configured width of `dma_addr_t` governs only the result.
+Check the recompiled caller against the original ABI without a
+register-to-stack adapter.
+
+A bit scan in an x86 loop can reload a previously tested word from
+a private stack slot. Remove the old destination from the zero-source
+selection only if every incoming edge proves the same word nonzero.
+A tested spill on entry and a tested reload on the backedge can agree
+without sharing an SSA name. A partial write, an unknown alias, a call
+or an exceptional entry invalidates this proof. Keep the original
+memory accesses and control flow.
 
 The i386 PAT helpers also take two 64-bit range bounds. Preserve the
 stacked end address **and** any following arguments (e.g. the uniformity
@@ -20207,7 +20261,40 @@ When the definition is selected too, object-name wrappers still access
 their first argument as a context. A variadic wrapper can dispatch a
 fixed-prototype callback through a named parameter, as when forwarding
 a prepared `va_list`. Neither the ellipsis nor a variadic callback proves
-such a dispatch. The register-save area does not add named parameters.
+such a dispatch. The register-save area does not add named parameters
+or bound the caller's anonymous stack tail. In particular, a seventh
+integer argument proved by the format survives co-selection of the
+amd64 logger.
+
+A guarded formatter can start and end its list around a returning
+consumer even if the logger itself never returns. For Linux
+`vscnprintf` with a positive size at most `INT_MAX`, a byte access at
+`buf[result - 1]` has a bounded range. The amd64 frame proof checks
+that range including `buf - 1`; `vsnprintf` does not give this bound.
+On a linked image, keep the destination and the proven indexed accesses
+relative to the same relocated buffer. For `atomic_notifier_call_chain`,
+a stated head object is a pointer, but an equal event number is not. The
+opaque data slot needs separate evidence, such as the formatter destination.
+On i386 the variadic entry uses the stack even in a regparm kernel.
+The first stack argument to the regparm formatter is the value
+initialized by `va_start`, not an address in the reconstructed frame.
+Preserve the buffer as the base of a last-byte access after relocation,
+rather than naming an object that happened to precede the buffer.
+
+In `trace_check_vprintf`, the copied string conversion and its star guard
+distinguish the one-word and two-word dynamic `trace_seq_printf` suffixes.
+Check the iterator fields, terminator, incoming paths and actual argument
+setup. The unsafe-string fallback writes a new `%s` format; only its
+constant string input to the join is a relocation. On i386 the pointer
+can join through a stack word instead of a PHI. Match its store to the
+word pushed at the call and both format writes to the reloaded field.
+On i386, `trace_seq_vprintf`, `seq_vprintf` and `seq_buf_vprintf` each take
+three fixed register arguments, including the list itself. Only the last
+helper returns an integer status. Do not use the stack convention of
+`trace_seq_printf` for these calls.
+Do not infer a count from a runtime format load or discard the saved
+parser index stores.
+
 Direct image accesses and field updates on an independent allocation in
 a device factory need not alias the private save area. Continue to check
 the stored value for escape, and do not assume an unknown call returns a
@@ -25384,6 +25471,16 @@ data track does; each raw sector's sync pattern, its address and its
 error-detection code must hold, and a sector of Form 2 is no file's. It
 reads the primary volume descriptor and its directory tree; `identify`
 names the console, the volume and the boot file.
+
+The Object Inspector lists a disc image's tree as its Files table, an ISO
+9660 image's (`iso9660::Disc::walk`) and an Xbox disc's
+(`xbe::listXboxDisc`), and extracts a file by its path or its index. A
+record's CD-ROM XA attributes, from its system use area, say whether its
+file is held in Form 2 sectors, interleaved or a CD-DA track;
+`iso9660::Disc::readable` is the one place that decides which files are a
+run of data sectors to copy, for the loaders and the inspector alike. The
+walk lists no directory twice and none past the path limit, and a
+directory it cannot read is a problem of the listing, not its end.
 
 An app image of an ESP32, ESP32-S2, ESP32-S3, ESP32-C2, ESP32-C3, ESP32-C6
 or ESP32-H2 loads as the chip's bootloader loads it (`ESPImageLoader`): each

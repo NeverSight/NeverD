@@ -4252,6 +4252,14 @@ Notes, scripts and reports appear here.</source>
         <translation>تعذّر بدء الخبير. تحقّق من النموذج وأذونات الأدوات وحدود الوكلاء.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>إيقاف السلسلة مؤقتًا بعد إتمام جولة إصلاح وقبل الإصلاح التالي.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>استئناف سلسلة دفعات أُوقفت مؤقتًا بشكل صريح باستخدام قيمة SHA-256 لنقطة التحقق.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>تشغيل ملف دفعة موثوق للمشروع وعدم النشر إلا بعد اجتياز إعادة التحقق من الدفعة بأكملها.</translation>
     </message>

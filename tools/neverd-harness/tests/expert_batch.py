@@ -20,9 +20,10 @@ def install(w):
     shutil.copytree(EXAMPLE, w.book, dirs_exist_ok=True)
 
 
-def run(w, manifest="batch.json", *options, code=0, timeout=45):
+def run(w, manifest="batch.json", *options, code=0, timeout=45, supervisor=()):
     process = subprocess.run(
         [
+            *supervisor,
             w.cli,
             "run",
             "--data-dir",

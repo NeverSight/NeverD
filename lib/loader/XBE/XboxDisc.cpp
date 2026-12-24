@@ -18,11 +18,13 @@
 #include "neverd/loader/XBE/XBEModule.h"
 
 #include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Endian.h"
 
 #include <cstring>
+#include <string>
 
 namespace neverd::xbe {
 namespace {
@@ -69,6 +71,9 @@ std::optional<uint64_t> volumeOf(llvm::ArrayRef<uint8_t> Bytes) {
 // links from its first entry.
 llvm::Expected<std::vector<DiscFile>> entries(llvm::ArrayRef<uint8_t> Bytes,
                                               uint64_t Table, uint32_t Size) {
+  // A directory that holds nothing has no table.
+  if (Size == 0)
+    return std::vector<DiscFile>();
   if (Size > limits::loader::kMaxISODirectoryBytes)
     return failure("a directory table of " + llvm::Twine(Size) +
                    " bytes is larger than " +
@@ -116,17 +121,108 @@ bool hasXboxDisc(llvm::ArrayRef<uint8_t> Bytes) {
   return volumeOf(Bytes).has_value();
 }
 
-llvm::Expected<XboxDisc> readXboxDisc(llvm::ArrayRef<uint8_t> Bytes) {
-  const std::optional<uint64_t> Volume = volumeOf(Bytes);
-  if (!Volume)
+namespace {
+
+// The volume's start and its root directory.
+struct Volume {
+  uint64_t Offset = 0;
+  DiscFile Root;
+};
+
+llvm::Expected<Volume> openVolume(llvm::ArrayRef<uint8_t> Bytes) {
+  const std::optional<uint64_t> At = volumeOf(Bytes);
+  if (!At)
     return failure("no XDVDFS volume descriptor");
-  const uint8_t *Descriptor = Bytes.data() + *Volume + kDescriptorAt;
-  const uint32_t RootSector =
-      llvm::support::endian::read32le(Descriptor + kRootSectorAt);
-  const uint32_t RootSize =
-      llvm::support::endian::read32le(Descriptor + kRootSizeAt);
-  if (!RootSector || !RootSize)
+  const uint8_t *Descriptor = Bytes.data() + *At + kDescriptorAt;
+  Volume V;
+  V.Offset = *At;
+  V.Root.Sector = llvm::support::endian::read32le(Descriptor + kRootSectorAt);
+  V.Root.Size = llvm::support::endian::read32le(Descriptor + kRootSizeAt);
+  V.Root.Directory = true;
+  if (!V.Root.Sector || !V.Root.Size)
     return failure("the volume holds no files");
+  return V;
+}
+
+} // namespace
+
+llvm::Expected<DiscListing> listXboxDisc(llvm::ArrayRef<uint8_t> Bytes,
+                                         uint32_t MaxEntries) {
+  llvm::Expected<Volume> V = openVolume(Bytes);
+  if (!V)
+    return V.takeError();
+  DiscListing Out;
+  Out.VolumeOffset = V->Offset;
+  llvm::DenseSet<uint32_t> Listed{V->Root.Sector};
+  struct Pending {
+    std::string Path;
+    DiscFile Directory;
+    uint32_t Depth;
+  };
+  llvm::SmallVector<Pending, 16> Stack{{"", V->Root, 0}};
+  while (!Stack.empty()) {
+    Pending P = Stack.pop_back_val();
+    llvm::Expected<std::vector<DiscFile>> Files =
+        entries(Bytes, V->Offset + uint64_t(P.Directory.Sector) * kSectorBytes,
+                P.Directory.Size);
+    if (!Files) {
+      Out.Problems.push_back((P.Path.empty() ? "/" : P.Path) + ": " +
+                             llvm::toString(Files.takeError()));
+      continue;
+    }
+    // A table orders its entries by name without case; its links give
+    // them in another order.
+    llvm::stable_sort(*Files, [](const DiscFile &A, const DiscFile &B) {
+      return llvm::StringRef(A.Name).compare_insensitive(B.Name) < 0;
+    });
+    llvm::SmallVector<Pending, 16> Inner;
+    for (DiscFile &File : *Files) {
+      if (Out.Items.size() >= MaxEntries) {
+        Out.Problems.push_back("the tree has more than " +
+                               std::to_string(MaxEntries) +
+                               " entries; the rest are not listed");
+        return Out;
+      }
+      std::string Path = P.Path + "/" + File.Name;
+      if (File.Directory) {
+        if (P.Depth + 1 >= limits::loader::kMaxISOPathDepth)
+          Out.Problems.push_back(
+              Path + " is deeper than " +
+              std::to_string(limits::loader::kMaxISOPathDepth) +
+              " names; what it holds is not listed");
+        else if (!Listed.insert(File.Sector).second)
+          Out.Problems.push_back(Path + " at sector " +
+                                 std::to_string(File.Sector) +
+                                 " is a directory listed before; it is not "
+                                 "listed again");
+        else
+          Inner.push_back({Path, File, P.Depth + 1});
+      }
+      Out.Items.push_back({std::move(Path), std::move(File)});
+    }
+    Stack.append(Inner.rbegin(), Inner.rend());
+  }
+  return Out;
+}
+
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+xboxDiscFile(llvm::ArrayRef<uint8_t> Bytes, uint64_t VolumeOffset,
+             const DiscFile &File) {
+  if (File.Directory)
+    return failure(File.Name + " is a directory");
+  const uint64_t At = VolumeOffset + uint64_t(File.Sector) * kSectorBytes;
+  if (Bytes.size() < At || Bytes.size() - At < File.Size)
+    return failure(File.Name + " runs past the end of the image");
+  return Bytes.slice(At, File.Size);
+}
+
+llvm::Expected<XboxDisc> readXboxDisc(llvm::ArrayRef<uint8_t> Bytes) {
+  llvm::Expected<Volume> V = openVolume(Bytes);
+  if (!V)
+    return V.takeError();
+  const std::optional<uint64_t> Volume = V->Offset;
+  const uint32_t RootSector = V->Root.Sector;
+  const uint32_t RootSize = V->Root.Size;
   llvm::Expected<std::vector<DiscFile>> Root =
       entries(Bytes, *Volume + uint64_t(RootSector) * kSectorBytes, RootSize);
   if (!Root)

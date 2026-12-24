@@ -19,14 +19,18 @@
 #include "neverd/support/FilePath.h"
 
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/CRC.h"
 #include "llvm/Support/Endian.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Program.h"
+#include "llvm/Support/SHA1.h"
 #include "llvm/Support/raw_ostream.h"
 
 #include <algorithm>
+#include <array>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -953,6 +957,840 @@ TEST_F(ObjectInspector, NoOpExportAndSignedWriteRefusal) {
       query("certificate.exe",
             json::Object{{"action", "preview"}, {"plan", std::move(Plan)}});
   EXPECT_EQ(code(Denied), "input_signed");
+}
+
+// Disc images the tests lay out sector by sector. ISO 9660 writes a number
+// in both byte orders, the little-endian first.
+constexpr size_t kDiscSector = 2048;
+
+struct DiscBytes {
+  std::vector<uint8_t> B;
+  explicit DiscBytes(size_t Size) : B(Size, 0) {}
+  void put16(size_t At, uint16_t V) {
+    B[At] = uint8_t(V);
+    B[At + 1] = uint8_t(V >> 8);
+  }
+  void put32(size_t At, uint32_t V) {
+    for (unsigned I = 0; I < 4; ++I)
+      B[At + I] = uint8_t(V >> (8 * I));
+  }
+  void both16(size_t At, uint16_t V) {
+    put16(At, V);
+    B[At + 2] = uint8_t(V >> 8);
+    B[At + 3] = uint8_t(V);
+  }
+  void both32(size_t At, uint32_t V) {
+    put32(At, V);
+    for (unsigned I = 0; I < 4; ++I)
+      B[At + 4 + I] = uint8_t(V >> (8 * (3 - I)));
+  }
+  void text(size_t At, StringRef T) {
+    std::copy(T.begin(), T.end(), B.begin() + At);
+  }
+};
+
+// A directory record naming \p Name at sector \p Extent, with the CD-ROM XA
+// attributes \p XA in its system use area when given.
+std::vector<uint8_t> isoRecord(StringRef Name, uint32_t Extent, uint32_t Size,
+                               uint8_t Flags,
+                               std::optional<uint16_t> XA = std::nullopt) {
+  const size_t NameEnd = 33 + Name.size() + (Name.size() % 2 == 0);
+  DiscBytes R(NameEnd + (XA ? 14 : 0));
+  R.B[0] = uint8_t(R.B.size());
+  R.both32(2, Extent);
+  R.both32(10, Size);
+  R.B[25] = Flags;
+  R.both16(28, 1);
+  R.B[32] = uint8_t(Name.size());
+  R.text(33, Name);
+  if (XA) {
+    R.B[NameEnd + 4] = uint8_t(*XA >> 8);
+    R.B[NameEnd + 5] = uint8_t(*XA);
+    R.text(NameEnd + 6, "XA");
+  }
+  return R.B;
+}
+
+// A cooked image of a PlayStation disc: SYSTEM.CNF and the boot file it
+// names in the root, and a directory MOVIES that holds a stream in Form 2
+// sectors, a record LOOP naming MOVIES again, a file in two records and a
+// CD-DA track.
+std::vector<uint8_t> playStationImage(StringRef System = "PLAYSTATION") {
+  DiscBytes Image(28 * kDiscSector);
+  const size_t PVD = 16 * kDiscSector;
+  Image.B[PVD] = 1;
+  Image.text(PVD + 1, "CD001");
+  Image.B[PVD + 6] = 1;
+  std::fill_n(Image.B.begin() + PVD + 8, 64, ' ');
+  Image.text(PVD + 8, System);
+  Image.text(PVD + 40, "SLUS_00770");
+  Image.both32(PVD + 80, 28);
+  Image.both16(PVD + 128, kDiscSector);
+  const auto Root = isoRecord(StringRef("\0", 1), 18, kDiscSector, 0x02);
+  std::copy(Root.begin(), Root.end(), Image.B.begin() + PVD + 156);
+  Image.B[17 * kDiscSector] = 255;
+  Image.text(17 * kDiscSector + 1, "CD001");
+  const auto Directory = [&](uint32_t Sector, uint32_t Parent,
+                             std::vector<std::vector<uint8_t>> Records) {
+    Records.insert(Records.begin(),
+                   {isoRecord(StringRef("\0", 1), Sector, kDiscSector, 0x02),
+                    isoRecord(StringRef("\1", 1), Parent, kDiscSector, 0x02)});
+    size_t At = Sector * kDiscSector;
+    for (const auto &R : Records) {
+      std::copy(R.begin(), R.end(), Image.B.begin() + At);
+      At += R.size();
+    }
+  };
+  const std::string Config = "BOOT = cdrom:\\SLUS_007.70;1\r\n";
+  Directory(18, 18,
+            {isoRecord("MOVIES", 19, kDiscSector, 0x02),
+             isoRecord("SLUS_007.70;1", 21, 3000, 0),
+             isoRecord("SYSTEM.CNF;1", 20, uint32_t(Config.size()), 0)});
+  Directory(19, 18,
+            {isoRecord("INTRO.STR;1", 23, kDiscSector, 0, 0x3D55),
+             isoRecord("LOOP", 19, kDiscSector, 0x02),
+             isoRecord("PART.BIN;1", 25, kDiscSector, 0x80),
+             isoRecord("PART.BIN;1", 26, 100, 0),
+             isoRecord("TRACK.DA;1", 24, kDiscSector, 0, 0x4555)});
+  Image.text(20 * kDiscSector, Config);
+  for (size_t K = 0; K < 3000; ++K)
+    Image.B[21 * kDiscSector + K] = uint8_t(K * 7);
+  return Image.B;
+}
+
+// The same volume in raw sectors of Mode 2 Form 1, as a CD holds it.
+std::vector<uint8_t> rawImage(const std::vector<uint8_t> &Cooked) {
+  const auto BCD = [](uint32_t V) { return uint8_t((V / 10) << 4 | V % 10); };
+  const size_t Sectors = Cooked.size() / kDiscSector;
+  std::vector<uint8_t> Image(Sectors * 2352, 0);
+  for (size_t N = 0; N < Sectors; ++N) {
+    uint8_t *S = Image.data() + N * 2352;
+    std::fill_n(S + 1, 10, 0xFF);
+    const uint32_t Address = uint32_t(N) + 150;
+    S[12] = BCD(Address / 4500);
+    S[13] = BCD(Address / 75 % 60);
+    S[14] = BCD(Address % 75);
+    S[15] = 2;
+    S[18] = S[22] = 0x08;
+    std::copy_n(Cooked.data() + N * kDiscSector, kDiscSector, S + 24);
+    uint32_t Code = 0;
+    for (size_t I = 16; I < 2072; ++I) {
+      Code ^= S[I];
+      for (unsigned Bit = 0; Bit < 8; ++Bit)
+        Code = (Code >> 1) ^ (Code & 1 ? 0xD8018001u : 0);
+    }
+    for (unsigned I = 0; I < 4; ++I)
+      S[2072 + I] = uint8_t(Code >> (8 * I));
+  }
+  return Image;
+}
+
+TEST_F(ObjectInspector, ADiscImageListsItsTreeAndGivesItsFiles) {
+  const auto Cooked = playStationImage();
+  write("disc.iso", toStringRef(Cooked));
+  write("disc.bin", toStringRef(rawImage(Cooked)));
+  write("other.iso", toStringRef(playStationImage("LINUX")));
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Files = [&](StringRef Name, std::vector<std::string> *Codes,
+                         json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", "files"}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Rows = Report.getArray("rows"))
+      for (const auto &R : *Rows) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    if (const auto *Found = Report.getArray("diagnostics"))
+      for (const auto &D : *Found)
+        Codes->push_back(
+            D.getAsObject()->getString("message").value_or("").str());
+    return Out;
+  };
+  const std::vector<Row> Tree{
+      {"/MOVIES", "", "Directory, sector 19"},
+      {"/SLUS_007.70", "0xbb8", "File, sector 21"},
+      {"/SYSTEM.CNF", "0x1d", "File, sector 20"},
+      {"/MOVIES/INTRO.STR", "0x800",
+       "Interleaved CD-ROM XA Form 2 file (audio or video), sector 23"},
+      {"/MOVIES/LOOP", "", "Directory, sector 19"},
+      {"/MOVIES/PART.BIN", "0x800",
+       "File whose data goes on in the next record, sector 25"},
+      {"/MOVIES/PART.BIN", "0x64", "File, sector 26"},
+      {"/MOVIES/TRACK.DA", "0x800", "CD-DA audio track, sector 24"}};
+  const std::vector<std::string> Loop{
+      "/MOVIES/LOOP at sector 19 is a directory listed before; it is not "
+      "listed again"};
+  for (StringRef Name : {"disc.iso", "disc.bin"}) {
+    std::vector<std::string> Problems;
+    json::Object Summary;
+    EXPECT_EQ(Files(Name, &Problems, &Summary), Tree) << Name.str();
+    EXPECT_EQ(Problems, Loop) << Name.str();
+    EXPECT_EQ(Summary.getString("format"), "psx-disc");
+    EXPECT_EQ(Summary.getString("profile"),
+              Name == "disc.iso" ? "iso9660" : "raw-mode2");
+    EXPECT_EQ(Summary.getString("boot"), "SLUS_007.70");
+    EXPECT_EQ(Summary.getString("console"), "playstation");
+    EXPECT_EQ(Summary.getString("volume"), "SLUS_00770");
+    // A file by its path, as SYSTEM.CNF spells it, and by its index.
+    std::vector<uint8_t> Boot(Cooked.begin() + 21 * kDiscSector,
+                              Cooked.begin() + 21 * kDiscSector + 3000);
+    unsigned Out = 0;
+    for (json::Value Member : {json::Value("/SLUS_007.70"),
+                               json::Value("slus_007.70;1"), json::Value(1)}) {
+      const std::string Output = path((Name + ".out" + Twine(Out++)).str());
+      const auto Done = query(Name, json::Object{{"action", "extract"},
+                                                 {"member", Member},
+                                                 {"output", Output}});
+      ASSERT_EQ(Done.getString("status"), "ok") << Name.str();
+      auto Written = MemoryBuffer::getFile(Output);
+      ASSERT_TRUE(Written);
+      EXPECT_EQ((*Written)->getBuffer(), toStringRef(Boot)) << Name.str();
+    }
+    // What is no run of data sectors is refused by name; a stream of CD-ROM
+    // XA sectors only where the image keeps them raw.
+    if (Name == "disc.bin") {
+      const auto Done =
+          query(Name, json::Object{{"action", "extract"},
+                                   {"member", "/MOVIES/INTRO.STR"},
+                                   {"output", path("intro.xa")}});
+      ASSERT_EQ(Done.getString("status"), "ok");
+      auto Written = MemoryBuffer::getFile(path("intro.xa"));
+      ASSERT_TRUE(Written);
+      const auto Raw = rawImage(Cooked);
+      EXPECT_EQ((*Written)->getBuffer(),
+                toStringRef(ArrayRef(Raw).slice(23 * 2352 + 16, 2336)));
+    }
+    for (auto [Member, Why] :
+         {std::pair<StringRef, StringRef>{
+              "/MOVIES/INTRO.STR",
+              Name == "disc.iso" ? "CD-ROM XA sectors" : ""},
+          {"/MOVIES/TRACK.DA", "CD-DA audio track"},
+          {"/MOVIES/PART.BIN", "goes on in another record"},
+          {"/MOVIES", "is a directory"},
+          {"/MOVIES/NONE.BIN", "no NONE.BIN"}}) {
+      if (Why.empty())
+        continue;
+      const auto Refused =
+          query(Name, json::Object{{"action", "extract"},
+                                   {"member", Member},
+                                   {"output", path("refused.out")}});
+      EXPECT_EQ(code(Refused), "invalid_selection") << Member.str();
+      EXPECT_TRUE(
+          StringRef(*Refused.getObject("diagnostic")->getString("message"))
+              .contains(Why))
+          << Member.str();
+      EXPECT_FALSE(sys::fs::exists(path("refused.out")));
+    }
+  }
+  // A file's bytes lie in one run of a cooked image only.
+  const auto Rows = query("disc.iso", json::Object{{"table", "files"}});
+  EXPECT_FALSE(row(Rows, 1).getArray("encoding")->empty());
+  EXPECT_TRUE(row(query("disc.bin", json::Object{{"table", "files"}}), 1)
+                  .getArray("encoding")
+                  ->empty());
+  // Any other volume is read the same way.
+  std::vector<std::string> Problems;
+  json::Object Summary;
+  EXPECT_EQ(Files("other.iso", &Problems, &Summary), Tree);
+  EXPECT_EQ(Summary.getString("format"), "iso9660");
+  EXPECT_FALSE(Summary.get("boot"));
+  EXPECT_EQ(code(query("disc.iso", json::Object{{"member", "/SYSTEM.CNF"}})),
+            "invalid_selection");
+}
+
+TEST_F(ObjectInspector, AnXboxDiscListsItsTreeAndGivesItsFiles) {
+  // The volume's descriptor, the root's table of default.xbe and media,
+  // and media's table of intro.xmv and loop, which names the root again.
+  DiscBytes Volume(38 * kDiscSector);
+  const size_t Descriptor = 32 * kDiscSector;
+  for (size_t At : {Descriptor, Descriptor + 0x7EC})
+    Volume.text(At, "MICROSOFT*XBOX*MEDIA");
+  Volume.put32(Descriptor + 0x14, 33);
+  Volume.put32(Descriptor + 0x18, kDiscSector);
+  const auto Entry = [&](size_t At, uint16_t Left, uint16_t Right,
+                         uint32_t Sector, uint32_t Size, uint8_t Attributes,
+                         StringRef Name) {
+    Volume.put16(At, Left);
+    Volume.put16(At + 2, Right);
+    Volume.put32(At + 4, Sector);
+    Volume.put32(At + 8, Size);
+    Volume.B[At + 12] = Attributes;
+    Volume.B[At + 13] = uint8_t(Name.size());
+    Volume.text(At + 14, Name);
+  };
+  Entry(33 * kDiscSector, 5, 0, 34, kDiscSector, 0x10, "media");
+  Entry(33 * kDiscSector + 20, 0, 0, 35, 100, 0x20, "default.xbe");
+  Entry(34 * kDiscSector, 0, 7, 36, 50, 0x20, "intro.xmv");
+  Entry(34 * kDiscSector + 28, 0, 0, 33, kDiscSector, 0x10, "loop");
+  for (size_t K = 0; K < 50; ++K)
+    Volume.B[36 * kDiscSector + K] = uint8_t(0x40 + K);
+  write("xbox.iso", toStringRef(Volume.B));
+  const auto Report = query("xbox.iso", json::Object{{"table", "files"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  EXPECT_EQ(Report.getObject("summary")->getString("format"), "xbox-disc");
+  std::vector<std::pair<std::string, std::string>> Rows;
+  for (const auto &R : *Report.getArray("rows"))
+    Rows.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                    R.getAsObject()->getString("value").value_or("").str()});
+  EXPECT_EQ(Rows, (std::vector<std::pair<std::string, std::string>>{
+                      {"/default.xbe", "0x64"},
+                      {"/media", ""},
+                      {"/media/intro.xmv", "0x32"},
+                      {"/media/loop", ""}}));
+  ASSERT_EQ(Report.getArray("diagnostics")->size(), 1u);
+  EXPECT_EQ(
+      (*Report.getArray("diagnostics"))[0].getAsObject()->getString("message"),
+      "/media/loop at sector 33 is a directory listed before; it is "
+      "not listed again");
+  unsigned Out = 0;
+  for (json::Value Member : {json::Value("/MEDIA/INTRO.XMV"),
+                             json::Value("media\\intro.xmv"), json::Value(2)}) {
+    const std::string Output = path(("xbox.out" + Twine(Out++)).str());
+    const auto Done = query("xbox.iso", json::Object{{"action", "extract"},
+                                                     {"member", Member},
+                                                     {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(),
+              toStringRef(ArrayRef(Volume.B).slice(36 * kDiscSector, 50)));
+  }
+  EXPECT_EQ(code(query("xbox.iso", json::Object{{"action", "extract"},
+                                                {"member", "/media"},
+                                                {"output", path("dir.out")}})),
+            "invalid_selection");
+}
+
+// Bytes of the PlayStation formats, little-endian for PARAM.SFO and
+// big-endian for packages.
+struct PSBytes {
+  std::string S;
+  PSBytes &le16(uint16_t V) {
+    S.push_back(char(V));
+    S.push_back(char(V >> 8));
+    return *this;
+  }
+  PSBytes &le32(uint32_t V) {
+    return le16(uint16_t(V)).le16(uint16_t(V >> 16));
+  }
+  PSBytes &be16(uint16_t V) {
+    S.push_back(char(V >> 8));
+    S.push_back(char(V));
+    return *this;
+  }
+  PSBytes &be32(uint32_t V) {
+    return be16(uint16_t(V >> 16)).be16(uint16_t(V));
+  }
+  PSBytes &be64(uint64_t V) {
+    return be32(uint32_t(V >> 32)).be32(uint32_t(V));
+  }
+  PSBytes &raw(StringRef T) {
+    S.append(T.begin(), T.end());
+    return *this;
+  }
+  PSBytes &padTo(size_t Size) {
+    S.resize(Size, '\0');
+    return *this;
+  }
+};
+
+// A PARAM.SFO of text, a number and bytes of the special form.
+std::string paramSFO() {
+  struct Value {
+    StringRef Key;
+    uint16_t Format;
+    std::string Data;
+    uint32_t Room;
+  };
+  const std::vector<Value> Values{
+      {"ACCOUNT_ID", 0x0004, std::string("\1\2\3\4\5\6\7\x8", 8), 8},
+      {"APP_VER", 0x0204, std::string("01.00\0", 6), 8},
+      {"ATTRIBUTE", 0x0404, std::string("\x20\0\0\0", 4), 4},
+      {"TITLE", 0x0204, std::string("Probe Title\0", 12), 128}};
+  PSBytes Index, Keys, Data;
+  for (const Value &V : Values) {
+    Index.le16(uint16_t(Keys.S.size())).le16(V.Format);
+    Index.le32(uint32_t(V.Data.size())).le32(V.Room);
+    Index.le32(uint32_t(Data.S.size()));
+    Keys.raw(V.Key).raw(StringRef("\0", 1));
+    Data.raw(V.Data).padTo(Data.S.size() + V.Room - V.Data.size());
+  }
+  Keys.padTo((Keys.S.size() + 3) & ~size_t(3));
+  const uint32_t KeyTable = 0x14 + uint32_t(Index.S.size());
+  PSBytes File;
+  File.raw(StringRef("\0PSF", 4)).le32(0x101).le32(KeyTable);
+  File.le32(KeyTable + uint32_t(Keys.S.size())).le32(uint32_t(Values.size()));
+  return File.S + Index.S + Keys.S + Data.S;
+}
+
+// A PlayStation 3 package of a directory and a file; a debug package's data
+// area is encrypted with the key stream its QA digest gives.
+std::string ps3Package(bool Debug) {
+  PSBytes Meta;
+  Meta.be32(1).be32(4).be32(3);
+  Meta.be32(2).be32(4).be32(5);
+  Meta.be32(3).be32(4).be32(0x0E);
+  Meta.be32(6).be32(12).raw(StringRef("NPXX00001\0\0\0", 12));
+  const uint64_t DataOffset = 0x100;
+  PSBytes Data;
+  Data.be32(0x40).be32(6).be64(0).be64(0).be32(4).be32(0);
+  Data.be32(0x50).be32(16).be64(0x80).be64(40).be32(3).be32(0);
+  Data.raw("USRDIR").padTo(0x50).raw("USRDIR/EBOOT.BIN").padTo(0x80);
+  for (unsigned K = 0; K < 40; ++K)
+    Data.S.push_back(char(0x30 + K));
+  PSBytes Header;
+  Header.raw(StringRef("\x7FPKG", 4)).be16(Debug ? 0x0000 : 0x8000).be16(1);
+  Header.be32(0xC0).be32(4).be32(uint32_t(Meta.S.size())).be32(2);
+  Header.be64(DataOffset + Data.S.size()).be64(DataOffset);
+  Header.be64(Data.S.size());
+  Header.raw("UP0001-NPXX00001_00-0000000000000001").padTo(0x60);
+  for (unsigned K = 0; K < 16; ++K)
+    Header.S.push_back(char(0xA0 + K));
+  Header.padTo(0xC0).raw(Meta.S).padTo(DataOffset);
+  if (Debug)
+    for (size_t Block = 0; Block * 16 < Data.S.size(); ++Block) {
+      std::array<uint8_t, 64> Input{};
+      std::copy_n(Header.S.data() + 0x60, 8, Input.data());
+      std::copy_n(Header.S.data() + 0x60, 8, Input.data() + 8);
+      std::copy_n(Header.S.data() + 0x68, 8, Input.data() + 16);
+      std::copy_n(Header.S.data() + 0x68, 8, Input.data() + 24);
+      support::endian::write64be(Input.data() + 56, Block);
+      const auto Stream = SHA1::hash(Input);
+      for (size_t B = 0; B < 16 && Block * 16 + B < Data.S.size(); ++B)
+        Data.S[Block * 16 + B] ^= char(Stream[B]);
+    }
+  return Header.S + Data.S;
+}
+
+// A PlayStation 4 package whose ENTRY_NAMES, PARAM.SFO and digests are
+// stored in the clear, and whose icon is encrypted.
+std::string ps4Package() {
+  const std::string SFO = paramSFO();
+  const std::string Names("\0param.sfo\0icon0.png\0", 21);
+  PSBytes Table;
+  Table.be32(0x200).be32(0).be32(0).be32(0).be32(0x600).be32(21).be64(0);
+  Table.be32(0x1000).be32(1).be32(0).be32(0).be32(0x700);
+  Table.be32(uint32_t(SFO.size())).be64(0);
+  Table.be32(0x1200).be32(11).be32(0x80000000u).be32(0x3000).be32(0x900);
+  Table.be32(16).be64(0);
+  Table.be32(0x1).be32(0).be32(0).be32(0).be32(0x920).be32(32).be64(0);
+  PSBytes File;
+  File.raw(StringRef("\x7F"
+                     "CNT",
+                     4))
+      .be32(0x80000000u)
+      .be32(0)
+      .be32(0);
+  File.be32(4).be16(0).be16(4).be32(0x500).be32(0);
+  File.padTo(0x40).raw("EP0001-CUSA00001_00-0000000000000001").padTo(0x70);
+  File.be32(0xF).be32(0x1A).padTo(0x500).raw(Table.S).padTo(0x600);
+  File.raw(Names).padTo(0x700).raw(SFO).padTo(0x900);
+  for (unsigned K = 0; K < 48; ++K)
+    File.S.push_back(char(0x60 + K));
+  return File.S;
+}
+
+TEST_F(ObjectInspector, PlayStationParametersAndPackagesGiveTheirFields) {
+  write("PARAM.SFO", paramSFO());
+  write("debug.pkg", ps3Package(true));
+  write("retail.pkg", ps3Package(false));
+  write("title.pkg", ps4Package());
+  using Row = std::tuple<std::string, std::string, std::string>;
+  const auto Rows = [&](StringRef Name, StringRef Table,
+                        std::vector<std::string> *Codes = nullptr,
+                        json::Object *Summary = nullptr) {
+    std::vector<Row> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (Summary)
+      if (const auto *S = Report.getObject("summary"))
+        *Summary = *S;
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found) {
+        const auto *O = R.getAsObject();
+        Out.push_back({O->getString("name").value_or("").str(),
+                       O->getString("value").value_or("").str(),
+                       O->getString("description").value_or("").str()});
+      }
+    if (Codes)
+      if (const auto *Found = Report.getArray("diagnostics"))
+        for (const auto &D : *Found)
+          Codes->push_back(
+              D.getAsObject()->getString("code").value_or("").str());
+    return Out;
+  };
+  const std::vector<Row> Params{
+      {"ACCOUNT_ID", "0102030405060708", "bytes, 8 of 8 bytes"},
+      {"APP_VER", "01.00", "UTF-8 text, 6 of 8 bytes"},
+      {"ATTRIBUTE", "32", "32-bit number, 4 of 4 bytes"},
+      {"TITLE", "Probe Title", "UTF-8 text, 12 of 128 bytes"}};
+  json::Object Summary;
+  EXPECT_EQ(Rows("PARAM.SFO", "params", nullptr, &Summary), Params);
+  EXPECT_EQ(Summary.getString("format"), "param-sfo");
+  // A PlayStation 3 package's metadata, and a debug package's entries.
+  const std::vector<Row> Metadata{
+      {"DRM type", "0x3", "Metadata packet 0x1"},
+      {"content type", "0x5", "game"},
+      {"package flags", "0xe", "EBOOT, license required, HDD or memory card"},
+      {"title id", "NPXX00001", "Metadata packet 0x6"}};
+  EXPECT_EQ(Rows("debug.pkg", "metadata", nullptr, &Summary), Metadata);
+  EXPECT_EQ(Summary.getString("format"), "ps-pkg");
+  EXPECT_EQ(Summary.getString("build"), "debug");
+  EXPECT_EQ(Summary.getString("content_id"),
+            "UP0001-NPXX00001_00-0000000000000001");
+  EXPECT_EQ(Rows("debug.pkg", "entries"),
+            (std::vector<Row>{{"USRDIR", "", "directory, type 0x4"},
+                              {"USRDIR/EBOOT.BIN", "0x28", "file, type 0x3"}}));
+  std::string Eboot;
+  for (unsigned K = 0; K < 40; ++K)
+    Eboot.push_back(char(0x30 + K));
+  unsigned Out = 0;
+  for (json::Value Member : {json::Value("USRDIR/EBOOT.BIN"), json::Value(1)}) {
+    const std::string Output = path(("eboot.out" + Twine(Out++)).str());
+    const auto Done = query("debug.pkg", json::Object{{"action", "extract"},
+                                                      {"member", Member},
+                                                      {"output", Output}});
+    ASSERT_EQ(Done.getString("status"), "ok");
+    auto Written = MemoryBuffer::getFile(Output);
+    ASSERT_TRUE(Written);
+    EXPECT_EQ((*Written)->getBuffer(), Eboot);
+  }
+  std::vector<std::string> Codes;
+  EXPECT_EQ(Rows("retail.pkg", "metadata"), Metadata);
+  EXPECT_TRUE(Rows("retail.pkg", "entries", &Codes).empty());
+  EXPECT_EQ(Codes, (std::vector<std::string>{"pkg.entries_encrypted"}));
+  EXPECT_EQ(code(query("retail.pkg", json::Object{{"action", "extract"},
+                                                  {"member", 1},
+                                                  {"output", path("r.out")}})),
+            "invalid_selection");
+  // A PlayStation 4 package's entries and the PARAM.SFO it holds.
+  EXPECT_EQ(
+      Rows("title.pkg", "entries", nullptr, &Summary),
+      (std::vector<Row>{
+          {"ENTRY_NAMES", "0x15", "Entry 0x200, stored in the clear"},
+          {"param.sfo", "0x" + utohexstr(paramSFO().size(), /*LowerCase=*/true),
+           "Entry 0x1000, stored in the clear"},
+          {"icon0.png", "0x10", "Entry 0x1200, encrypted with key 3"},
+          {"DIGESTS", "0x20", "Entry 0x1, stored in the clear"}}));
+  EXPECT_EQ(Summary.getString("format"), "orbis-pkg");
+  EXPECT_EQ(Summary.getString("content_id"),
+            "EP0001-CUSA00001_00-0000000000000001");
+  EXPECT_EQ(Rows("title.pkg", "params"), Params);
+  const auto Done =
+      query("title.pkg", json::Object{{"action", "extract"},
+                                      {"member", "PARAM.SFO"},
+                                      {"output", path("param.out")}});
+  ASSERT_EQ(Done.getString("status"), "ok");
+  auto Written = MemoryBuffer::getFile(path("param.out"));
+  ASSERT_TRUE(Written);
+  EXPECT_EQ((*Written)->getBuffer(), paramSFO());
+  EXPECT_EQ(code(query("title.pkg", json::Object{{"action", "extract"},
+                                                 {"member", "icon0.png"},
+                                                 {"output", path("i.out")}})),
+            "invalid_selection");
+  EXPECT_FALSE(sys::fs::exists(path("i.out")));
+}
+
+// A TIM: \p Mode 0 a picture of 4-bit indices with two palettes, 2 a
+// picture of 16-bit colours.
+std::string timPicture(unsigned Mode) {
+  PSBytes T;
+  T.le32(0x10).le32(Mode == 0 ? 8 : Mode);
+  if (Mode == 0) {
+    // Two palettes of sixteen colours: index k is red k in the first and
+    // blue k in the second; index 0 of the first draws nothing.
+    T.le32(12 + 16 * 2 * 2).le16(0).le16(480).le16(16).le16(2);
+    for (unsigned K = 0; K < 16; ++K)
+      T.le16(uint16_t(K));
+    for (unsigned K = 0; K < 16; ++K)
+      T.le16(uint16_t(K << 10 | 0x8000));
+    // Eight pixels a row in two halfwords, two rows.
+    T.le32(12 + 2 * 2 * 2).le16(320).le16(0).le16(2).le16(2);
+    T.le16(0x3210).le16(0x7654).le16(0xBA98).le16(0xFEDC);
+  } else {
+    T.le32(12 + 2 * 1 * 2).le16(0).le16(0).le16(2).le16(1);
+    T.le16(0x0000).le16(0x7FFF);
+  }
+  return T.S;
+}
+
+// A VAG of three blocks: silence, the samples 1 to 7 and -8 to -1 shifted
+// to full scale, and one of filter 1 that only carries the last sample on.
+std::string vagSound(unsigned SecondFilter = 1) {
+  PSBytes V;
+  V.raw("VAGp").be32(0x20).be32(0).be32(48).be32(22050).padTo(0x20);
+  V.raw("probe").padTo(0x30);
+  V.padTo(0x40);
+  // Shift 0 and filter 0: each nibble is a sample at full scale.
+  V.S.push_back(0);
+  V.S.push_back(0);
+  for (unsigned K = 0; K < 14; ++K)
+    V.S.push_back(char((2 * K + 1) % 16 | ((2 * K + 2) % 16) << 4));
+  V.S.push_back(char(SecondFilter << 4));
+  V.S.push_back(1);
+  V.padTo(0x60);
+  return V.S;
+}
+
+// The rows of red, green, blue and alpha a PNG file of stored deflate
+// blocks holds, its chunks' checks held.
+std::vector<uint8_t> pngPixels(StringRef File, unsigned &Width,
+                               unsigned &Height) {
+  std::vector<uint8_t> Stream, Out;
+  EXPECT_EQ(File.substr(0, 8), StringRef("\x89PNG\r\n\x1a\n", 8));
+  for (size_t At = 8; At + 12 <= File.size();) {
+    const uint32_t Size = support::endian::read32be(File.data() + At);
+    const StringRef Type = File.substr(At + 4, 4);
+    const auto Body = arrayRefFromStringRef(File.substr(At + 8, Size));
+    EXPECT_EQ(support::endian::read32be(File.data() + At + 8 + Size),
+              crc32(arrayRefFromStringRef(File.substr(At + 4, Size + 4))));
+    if (Type == "IHDR") {
+      Width = support::endian::read32be(Body.data());
+      Height = support::endian::read32be(Body.data() + 4);
+      EXPECT_EQ(Body[8], 8);
+      EXPECT_EQ(Body[9], 6);
+    } else if (Type == "IDAT") {
+      Stream.insert(Stream.end(), Body.begin(), Body.end());
+    }
+    At += 12 + Size;
+  }
+  for (size_t At = 2; At + 5 <= Stream.size();) {
+    const bool Last = Stream[At] & 1;
+    const size_t Size = Stream[At + 1] | Stream[At + 2] << 8;
+    Out.insert(Out.end(), Stream.begin() + At + 5,
+               Stream.begin() + At + 5 + Size);
+    At += 5 + Size;
+    if (Last)
+      break;
+  }
+  // Without each row's filter byte.
+  std::vector<uint8_t> Pixels;
+  for (unsigned Y = 0; Y < Height; ++Y) {
+    EXPECT_EQ(Out[Y * (Width * 4 + 1)], 0);
+    Pixels.insert(Pixels.end(), Out.begin() + Y * (Width * 4 + 1) + 1,
+                  Out.begin() + (Y + 1) * (Width * 4 + 1));
+  }
+  return Pixels;
+}
+
+TEST_F(ObjectInspector, PlayStationPicturesAndSoundsDecode) {
+  write("indexed.tim", timPicture(0));
+  write("direct.tim", timPicture(2));
+  write("probe.vag", vagSound());
+  write("bad.vag", vagSound(5));
+  const auto Rows = [&](StringRef Name, StringRef Table) {
+    std::vector<std::pair<std::string, std::string>> Out;
+    const auto Report = query(Name, json::Object{{"table", Table}});
+    EXPECT_EQ(Report.getString("status"), "ok") << Name.str();
+    if (const auto *Found = Report.getArray("rows"))
+      for (const auto &R : *Found)
+        Out.push_back(
+            {R.getAsObject()->getString("name").value_or("").str(),
+             R.getAsObject()->getString("description").value_or("").str()});
+    return Out;
+  };
+  EXPECT_EQ(
+      Rows("indexed.tim", "pictures"),
+      (std::vector<std::pair<std::string, std::string>>{
+          {"palette 0", "8 by 2 pixels of 4bpp, 2 palettes, at 320,0 in VRAM"},
+          {"palette 1",
+           "8 by 2 pixels of 4bpp, 2 palettes, at 320,0 in VRAM"}}));
+  const auto Decode = [&](StringRef Name, json::Value Member,
+                          json::Object Extra = {}) {
+    json::Object Request{{"action", "extract"},
+                         {"member", std::move(Member)},
+                         {"output", path((Name + ".out").str())}};
+    for (auto &[Key, Value] : Extra)
+      Request[Key] = Value;
+    const auto Done = query(Name, Request);
+    EXPECT_EQ(Done.getString("status"), "ok") << Name.str();
+    auto Written = MemoryBuffer::getFile(path((Name + ".out").str()));
+    std::string Bytes = Written ? (*Written)->getBuffer().str() : "";
+    sys::fs::remove(path((Name + ".out").str()));
+    return Bytes;
+  };
+  // Palette 1 makes index k blue k, scaled from five bits to eight.
+  unsigned Width = 0, Height = 0;
+  auto Pixels = pngPixels(Decode("indexed.tim", 1), Width, Height);
+  ASSERT_EQ(Width, 8u);
+  ASSERT_EQ(Height, 2u);
+  ASSERT_EQ(Pixels.size(), 8u * 2 * 4);
+  for (unsigned K = 0; K < 16; ++K) {
+    const uint8_t *P = &Pixels[K * 4];
+    EXPECT_EQ(P[0], 0);
+    EXPECT_EQ(P[1], 0);
+    EXPECT_EQ(P[2], uint8_t(K << 3 | K >> 2)) << K;
+    EXPECT_EQ(P[3], 255) << K;
+  }
+  // Palette 0's index 0 is the colour 0x0000, which draws nothing.
+  Pixels = pngPixels(Decode("indexed.tim", 0), Width, Height);
+  EXPECT_EQ(Pixels[3], 0);
+  EXPECT_EQ(Pixels[4], uint8_t(1 << 3));
+  Pixels = pngPixels(Decode("direct.tim", 0), Width, Height);
+  EXPECT_EQ(Pixels, (std::vector<uint8_t>{0, 0, 0, 0, 255, 255, 255, 255}));
+  // A VAG's samples: silence, each nibble at full scale, then the last
+  // sample carried on by 60/64.
+  const std::string Wave = Decode("probe.vag", 0);
+  ASSERT_EQ(Wave.size(), 44u + 3 * 28 * 2);
+  EXPECT_EQ(StringRef(Wave).substr(0, 4), "RIFF");
+  EXPECT_EQ(support::endian::read32le(Wave.data() + 24), 22050u);
+  std::vector<int16_t> Samples;
+  for (size_t At = 44; At < Wave.size(); At += 2)
+    Samples.push_back(int16_t(support::endian::read16le(Wave.data() + At)));
+  for (unsigned K = 0; K < 28; ++K) {
+    EXPECT_EQ(Samples[K], 0);
+    EXPECT_EQ(Samples[28 + K], int16_t(((K + 1) % 16) << 12)) << K;
+  }
+  int Last = Samples[55];
+  for (unsigned K = 0; K < 28; ++K) {
+    Last = (Last * 60 + 32) >> 6;
+    EXPECT_EQ(Samples[56 + K], Last) << K;
+  }
+  EXPECT_EQ(code(query("bad.vag", json::Object{{"action", "extract"},
+                                               {"member", 0},
+                                               {"output", path("bad.out")}})),
+            "invalid_selection");
+  // Both kinds within another file, by their index in the media table.
+  std::string Archive(0x100, 'x');
+  Archive += timPicture(0);
+  Archive.resize(0x400, '\0');
+  Archive += vagSound();
+  Archive += "tail";
+  write("archive.bin", Archive);
+  const auto Report = query("archive.bin", json::Object{{"table", "media"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  std::vector<std::pair<std::string, std::string>> Media;
+  for (const auto &R : *Report.getArray("rows"))
+    Media.push_back({R.getAsObject()->getString("name").value_or("").str(),
+                     R.getAsObject()->getString("value").value_or("").str()});
+  EXPECT_EQ(Media, (std::vector<std::pair<std::string, std::string>>{
+                       {"0x100", "TIM"}, {"0x400", "VAG"}}));
+  EXPECT_EQ(Decode("archive.bin", 1, json::Object{{"table", "media"}}), Wave);
+}
+
+// The body of a Form 2 sector of CD-ROM XA audio: its subheader twice and
+// eighteen sound groups whose unit headers are \p Headers (range 0, filter
+// 0 unless given) and whose nibbles follow \p Nibble.
+std::string xaBody(uint8_t File, uint8_t Channel, uint8_t Submode,
+                   uint8_t Coding,
+                   function_ref<uint8_t(unsigned, unsigned, unsigned)> Nibble,
+                   function_ref<uint8_t(unsigned, unsigned)> Header) {
+  std::string B;
+  for (unsigned Copy = 0; Copy < 2; ++Copy)
+    B += {char(File), char(Channel), char(Submode), char(Coding)};
+  for (unsigned G = 0; G < 18; ++G) {
+    std::string Group(128, '\0');
+    for (unsigned U = 0; U < 8; ++U)
+      Group[4 + U] = char(Header(G, U));
+    for (unsigned K = 0; K < 28; ++K)
+      for (unsigned Byte = 0; Byte < 4; ++Byte)
+        Group[16 + 4 * K + Byte] =
+            char(Nibble(G, 2 * Byte, K) | Nibble(G, 2 * Byte + 1, K) << 4);
+    B += Group;
+  }
+  B.resize(2336, '\0');
+  return B;
+}
+
+TEST_F(ObjectInspector, XAAudioChannelsDecode) {
+  // Unit u of a group holds the nibbles (k + u/2 + u%2) % 8 of sample k;
+  // the second group's unit 0 is silent under filter 1, carrying the left
+  // channel's last sample on.
+  const auto Nibble = [](unsigned G, unsigned U, unsigned K) -> uint8_t {
+    return G == 1 && U == 0 ? 0 : (K + U / 2 + U % 2) % 8;
+  };
+  const auto Header = [](unsigned G, unsigned U) -> uint8_t {
+    return G == 1 && U == 0 ? 0x10 : 0x00;
+  };
+  const auto Plain = [](unsigned, unsigned) -> uint8_t { return 0; };
+  std::string Stream = xaBody(1, 0, 0x64, 0x01, Nibble, Header);
+  Stream += xaBody(1, 1, 0x64, 0x04, Nibble, Plain);
+  Stream += xaBody(1, 0, 0x62, 0x00, Nibble, Plain); // video, no audio
+  Stream += xaBody(1, 2, 0x64, 0x11, Nibble, Plain); // 8-bit
+  write("movie.xa", Stream);
+  const auto Report = query("movie.xa", json::Object{{"table", "channels"}});
+  ASSERT_EQ(Report.getString("status"), "ok");
+  EXPECT_EQ(Report.getObject("summary")->getString("format"), "xa-audio");
+  std::vector<std::pair<std::string, std::string>> Rows;
+  for (const auto &R : *Report.getArray("rows"))
+    Rows.push_back(
+        {R.getAsObject()->getString("name").value_or("").str(),
+         R.getAsObject()->getString("description").value_or("").str()});
+  EXPECT_EQ(
+      Rows,
+      (std::vector<std::pair<std::string, std::string>>{
+          {"file 1, channel 0", "1 sectors, stereo, 37800 Hz, 4-bit ADPCM"},
+          {"file 1, channel 1", "1 sectors, mono, 18900 Hz, 4-bit ADPCM"},
+          {"file 1, channel 2", "1 sectors, stereo, 37800 Hz, 8-bit ADPCM"}}));
+  const auto Samples = [&](StringRef Name, int Channel, unsigned &Channels,
+                           uint32_t &Rate) {
+    const std::string Output = path((Name + ".wav").str());
+    const auto Done = query(Name, json::Object{{"action", "extract"},
+                                               {"member", Channel},
+                                               {"output", Output}});
+    EXPECT_EQ(Done.getString("status"), "ok");
+    std::vector<int16_t> Out;
+    auto Written = MemoryBuffer::getFile(Output);
+    if (!Written)
+      return Out;
+    const StringRef W = (*Written)->getBuffer();
+    Channels = support::endian::read16le(W.data() + 22);
+    Rate = support::endian::read32le(W.data() + 24);
+    for (size_t At = 44; At + 2 <= W.size(); At += 2)
+      Out.push_back(int16_t(support::endian::read16le(W.data() + At)));
+    sys::fs::remove(Output);
+    return Out;
+  };
+  unsigned Channels = 0;
+  uint32_t Rate = 0;
+  // Stereo: units 0, 2, 4 and 6 are the left channel, 1, 3, 5, 7 the right.
+  auto Stereo = Samples("movie.xa", 0, Channels, Rate);
+  EXPECT_EQ(Channels, 2u);
+  EXPECT_EQ(Rate, 37800u);
+  ASSERT_EQ(Stereo.size(), 18u * 8 * 28);
+  for (unsigned Pair = 0; Pair < 4; ++Pair)
+    for (unsigned K = 0; K < 28; ++K) {
+      const size_t Frame = Pair * 28 + K;
+      EXPECT_EQ(Stereo[2 * Frame], int16_t(Nibble(0, 2 * Pair, K) << 12));
+      EXPECT_EQ(Stereo[2 * Frame + 1],
+                int16_t(Nibble(0, 2 * Pair + 1, K) << 12));
+    }
+  int Old = Stereo[2 * 111], Older = Stereo[2 * 110];
+  for (unsigned K = 0; K < 28; ++K) {
+    const int Sample = (Old * 60 + 32) >> 6;
+    Older = Old;
+    Old = Sample;
+    EXPECT_EQ(Stereo[2 * (112 + K)], Sample) << K;
+  }
+  (void)Older;
+  auto Mono = Samples("movie.xa", 1, Channels, Rate);
+  EXPECT_EQ(Channels, 1u);
+  EXPECT_EQ(Rate, 18900u);
+  ASSERT_EQ(Mono.size(), 18u * 8 * 28);
+  for (unsigned U = 0; U < 8; ++U)
+    for (unsigned K = 0; K < 28; ++K)
+      EXPECT_EQ(Mono[U * 28 + K], int16_t(Nibble(0, U, K) << 12));
+  EXPECT_EQ(code(query("movie.xa", json::Object{{"action", "extract"},
+                                                {"member", 2},
+                                                {"output", path("8.wav")}})),
+            "invalid_selection");
+  // A raw disc's stream, kept as its sector bodies, reads the same.
+  auto Raw = rawImage(playStationImage());
+  const std::string Body = xaBody(1, 1, 0x64, 0x04, Nibble, Plain);
+  std::copy(Body.begin(), Body.end(), Raw.begin() + 23 * 2352 + 16);
+  write("movie.bin", toStringRef(Raw));
+  ASSERT_EQ(query("movie.bin", json::Object{{"action", "extract"},
+                                            {"member", "/MOVIES/INTRO.STR"},
+                                            {"output", path("intro2.xa")}})
+                .getString("status"),
+            "ok");
+  EXPECT_EQ(Samples("intro2.xa", 0, Channels, Rate), Mono);
 }
 
 } // namespace

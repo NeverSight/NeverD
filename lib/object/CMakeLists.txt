@@ -1,12 +1,16 @@
 add_neverd_component_library(NeverDObjectInspector
   ObjectInspector.cpp
   ObjectEditor.cpp
+  PlayStationMedia.cpp
+  PlayStationPackages.cpp
   ../loader/COFF/COFFInspector.cpp
   ../loader/COFF/PEResources.cpp
   ../loader/ELF/ELFInspector.cpp
   ../loader/ELF/SBFInspector.cpp
   ../loader/EVM/EVMInspector.cpp
+  ../loader/ISO/ISOInspector.cpp
   ../loader/MachO/MachOInspector.cpp
+  ../loader/XBE/XboxDiscInspector.cpp
   LINK_COMPONENTS Loader Patch
 )
 target_compile_definitions(NeverDObjectInspector PRIVATE

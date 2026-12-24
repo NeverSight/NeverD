@@ -273,6 +273,10 @@ int runObjdump() {
     }
     Request["action"] = "extract";
     Request["output"] = OutputFile.getValue();
+    // The table that lists what to extract, where it is not the input's
+    // own members (the media table).
+    if (!Tables.empty())
+      Request["table"] = Tables.front();
     return emitReport(inspect(Request), /*AsJSON=*/true);
   }
   if (!OutputFile.empty()) {

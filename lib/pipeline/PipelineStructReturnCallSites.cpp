@@ -146,32 +146,79 @@ std::vector<MedOp> registerRecordExtracts(
 }
 
 // A selected SysV caller can read RAX alone, part of RDX, or both
-// words at different calls of a single omitted routine. One full two-word
-// observation proposes its physical signature. Verify the callee's writes
-// on every return before applying that signature to a narrower observation.
+// words at different calls of a single routine. A full pair, or
+// EAX:RDX corroborated by an independent use of the second word, proposes
+// a physical signature. Verify the callee's writes on every return before
+// applying that signature to a narrower observation.
 using RecordShapes = std::map<va_t, std::vector<MedReturnReg>>;
 
-RecordShapes omittedELFPairs(const BinaryImage &Img,
-                             const PipelineResult &Result,
-                             const TargetRegInfo &TRI) {
+// A call with only its second word used still has a scalar output. Its
+// RDX read must be of the value left by this call, not another definition.
+bool readsSecondWord(const MedFunc &F, const MedBlock &B, const MedOp &Call,
+                     const TargetRegInfo &TRI) {
+  if (Call.Output.Kind != MedVar::Reg ||
+      Call.Output.RegOff != TRI.IntReturnReg ||
+      Call.Output.Size != TRI.PointerSize || Call.IntegerCallSignature ||
+      Call.ScalarCallSignature)
+    return false;
+  for (const auto &Op :
+       llvm::ArrayRef(B.Ops).drop_front(&Call - B.Ops.data() + 1)) {
+    if (Op.Dead)
+      continue;
+    if (Op.Opcode == NdOp::CALL || Op.Opcode == NdOp::INDIR_CALL)
+      break;
+    for (unsigned I = 0; I < Op.NumInputs; ++I) {
+      const auto &V = Op.Inputs[I];
+      if (V.Kind == MedVar::Reg && V.RegOff == TRI.IntReturnReg2 &&
+          V.Size == TRI.PointerSize)
+        return llvm::any_of(F.CallClobbers, [&](const MedCallClobber &C) {
+          return C.CallSiteId == Call.CallSiteId && C.Value == V;
+        });
+    }
+  }
+  return false;
+}
+
+RecordShapes verifiedELFPairs(const BinaryImage &Img, PipelineResult &Result,
+                              const TargetRegInfo &TRI) {
   if (!Img.isELF() || Img.ExceptionMetadata.GoModule)
     return {};
-  llvm::DenseMap<va_t, const std::vector<MedReturnReg> *> Whole;
+  auto NarrowFirst = [&](llvm::ArrayRef<MedReturnReg> Fields) {
+    return Fields.size() == 2 && !Fields[0].IsFP && !Fields[1].IsFP &&
+           Fields[0].RegOff == TRI.IntReturnReg && Fields[0].Size == 4 &&
+           Fields[1].RegOff == TRI.IntReturnReg2 &&
+           Fields[1].Size == TRI.PointerSize;
+  };
+  struct Observation {
+    bool Whole = false;
+    MedFunc *Body = nullptr;
+  };
+  llvm::DenseMap<va_t, Observation> Observed;
   for (const auto &F : Result.MedFuncs)
     for (const auto &B : F.Blocks)
       for (const auto &Op : B.Ops)
         if (Op.RegisterReturnFields && Op.Opcode == NdOp::CALL &&
-            Op.NumInputs && Op.Inputs[0].isConst() && !Op.SourceCallHint &&
-            isWholeIntegerReturnPair(*Op.RegisterReturnFields, TRI))
-          Whole.try_emplace(Op.Inputs[0].ConstVal,
-                            Op.RegisterReturnFields.get());
-  if (Whole.empty())
+            Op.NumInputs && Op.Inputs[0].isConst() && !Op.SourceCallHint) {
+          const auto &Fields = *Op.RegisterReturnFields;
+          if (isWholeIntegerReturnPair(Fields, TRI))
+            Observed[Op.Inputs[0].ConstVal].Whole = true;
+          else if (NarrowFirst(Fields))
+            Observed.try_emplace(Op.Inputs[0].ConstVal);
+        }
+  if (Observed.empty())
     return {};
-  for (const auto &F : Result.MedFuncs)
-    Whole.erase(F.Entry);
-  RecordShapes Mixed;
+  // A co-selected routine may have inherited just the caller's views.
+  // Check that body directly, without overriding any declared ABI.
+  for (auto &F : Result.MedFuncs)
+    if (auto It = Observed.find(F.Entry); It != Observed.end()) {
+      if (!F.SourceParametersBound && NarrowFirst(F.MultiReturn))
+        It->second.Body = &F;
+      else
+        Observed.erase(It);
+    }
+  RecordShapes Omitted, Selected;
   for (const auto &F : Result.MedFuncs) {
-    if (Whole.empty())
+    if (Observed.empty())
       break;
     for (const auto &B : F.Blocks)
       for (const auto &Op : B.Ops) {
@@ -180,19 +227,32 @@ RecordShapes omittedELFPairs(const BinaryImage &Img,
             Op.Output.Size >= 2 * TRI.PointerSize)
           continue;
         const va_t Target = Op.Inputs[0].ConstVal;
-        const auto It = Whole.find(Target);
-        if (It == Whole.end())
+        const auto It = Observed.find(Target);
+        if (It == Observed.end() ||
+            (!It->second.Whole && !readsSecondWord(F, B, Op, TRI)))
           continue;
-        if (!Result.CallUserPrototypes.count(Target) &&
-            !Result.CallPrototypeArguments.count(Target) &&
-            Img.isCodeAddress(Target) && !Img.findImportStubAt(Target) &&
-            !Img.functionHasBytePatch(Target))
-          Mixed.emplace(Target, *It->second);
-        Whole.erase(It);
+        auto *Body = It->second.Body;
+        Observed.erase(It);
+        if (Result.CallUserPrototypes.count(Target) ||
+            Result.CallPrototypeArguments.count(Target) ||
+            !Img.isCodeAddress(Target) || Img.findImportStubAt(Target) ||
+            Img.functionHasBytePatch(Target))
+          continue;
+        std::vector<MedReturnReg> Pair{
+            {TRI.IntReturnReg, TRI.PointerSize, false},
+            {TRI.IntReturnReg2, TRI.PointerSize, false}};
+        if (!Body)
+          Omitted.emplace(Target, std::move(Pair));
+        else if (returnsStructFields(*Body, Pair, Img.Arch, Img.abiFormat(),
+                                     /*PreservedArguments=*/false)) {
+          Body->MultiReturn = Pair;
+          Selected.emplace(Target, std::move(Pair));
+        }
       }
   }
-  confirmOmittedStructReturns(Img, Result, Mixed, {});
-  return Mixed;
+  confirmOmittedStructReturns(Img, Result, Omitted, {});
+  Omitted.merge(Selected);
+  return Omitted;
 }
 
 // Keep the original register views and SSA identities. Only the private
@@ -235,10 +295,10 @@ void widenPairCarrier(MedBlock &B, size_t I, const TargetRegInfo &TRI,
 /// field of the record is left alone, since no field defines its reads.
 void materializeX64RecordCallSites(
     const BinaryImage &Img, PipelineResult &Result,
-    const std::map<va_t, std::vector<MedReturnReg>> &Omitted) {
+    const std::map<va_t, std::vector<MedReturnReg>> &VerifiedPairs) {
   const auto &TRI = getTargetRegInfo(Img.Arch);
   std::map<va_t, const std::vector<MedReturnReg> *> Records;
-  for (const auto &[Entry, Shape] : Omitted)
+  for (const auto &[Entry, Shape] : VerifiedPairs)
     Records.emplace(Entry, &Shape);
   for (const MedFunc &MF : Result.MedFuncs)
     if (MF.MultiReturn.size() >= 2)
@@ -257,7 +317,7 @@ void materializeX64RecordCallSites(
         const auto It = Records.find(Target);
         if (It == Records.end())
           continue;
-        if (Omitted.count(Target)) {
+        if (VerifiedPairs.count(Target)) {
           if (Img.isELF()) {
             if (Op.SourceCallHint || Op.ScalarCallSignature ||
                 Op.IntegerCallSignature)
@@ -374,7 +434,7 @@ void materializeKnownStructReturnCallSites(const BinaryImage &Img,
   const auto &TRI = getTargetRegInfo(Img.Arch);
   if (Img.Arch == Arch::X64) {
     materializeX64RecordCallSites(Img, Result,
-                                  omittedELFPairs(Img, Result, TRI));
+                                  verifiedELFPairs(Img, Result, TRI));
     return;
   }
   if (Img.Arch == Arch::AArch64 && TRI.PointerSize == 8) {

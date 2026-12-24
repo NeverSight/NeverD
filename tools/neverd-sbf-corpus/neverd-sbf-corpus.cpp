@@ -411,6 +411,14 @@ int run() {
         Ranges.push_back(llvm::json::Array{static_cast<int64_t>(Begin),
                                            static_cast<int64_t>(End)});
       JSON["reachable_ranges"] = std::move(Ranges);
+      if (!Proof->PendingGuards.empty()) {
+        llvm::json::Array Pending;
+        for (const auto &Guard : Proof->PendingGuards)
+          Pending.push_back(llvm::json::Object{
+              {"slot", static_cast<int64_t>(Guard.Slot)},
+              {"requires_absent_indirect_entries", Slots(Guard.IndirectEntries)}});
+        JSON["pending_guards"] = std::move(Pending);
+      }
       if (Proof->Closed)
         JSON["unreachable_slots"] = Slots(Proof->UnreachableSlots);
       return llvm::formatv("{0:2}\n", llvm::json::Value(std::move(JSON))).str();

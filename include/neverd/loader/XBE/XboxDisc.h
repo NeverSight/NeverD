@@ -49,6 +49,32 @@ bool hasXboxDisc(llvm::ArrayRef<uint8_t> Bytes);
 /// Read the default.xbe of the root of the disc image \p Bytes.
 llvm::Expected<XboxDisc> readXboxDisc(llvm::ArrayRef<uint8_t> Bytes);
 
+/// The entries of an Xbox disc's tree, each directory before what it holds
+/// and each directory's entries by name, with what the walk could not list.
+struct DiscListing {
+  struct Item {
+    /// From the root, as "/media/intro.xmv".
+    std::string Path;
+    DiscFile File;
+  };
+  /// Where the volume starts in the image.
+  uint64_t VolumeOffset = 0;
+  std::vector<Item> Items;
+  std::vector<std::string> Problems;
+};
+
+/// Every entry of the volume's tree, at most \p MaxEntries of them: no
+/// directory twice, none deeper than the path limit, and a directory table
+/// that cannot be read a problem of the listing.
+llvm::Expected<DiscListing> listXboxDisc(llvm::ArrayRef<uint8_t> Bytes,
+                                         uint32_t MaxEntries);
+
+/// The bytes of file \p File of the volume at \p VolumeOffset; an error for
+/// a directory or for a file that runs past the image.
+llvm::Expected<llvm::ArrayRef<uint8_t>>
+xboxDiscFile(llvm::ArrayRef<uint8_t> Bytes, uint64_t VolumeOffset,
+             const DiscFile &File);
+
 /// Load the default.xbe of an original Xbox disc image as the XBE loader
 /// loads it.
 class XboxDiscLoader final : public Loader {

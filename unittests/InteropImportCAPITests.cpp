@@ -22,6 +22,7 @@
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/Program.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -255,6 +256,91 @@ TEST_F(InteropImportCAPI, ADryRunAndAnotherBuildChangeNothing) {
   EXPECT_NE(std::string(neverd_last_error(Session)).find("name one"),
             std::string::npos);
   EXPECT_EQ(nameOf(Inc), "inc");
+}
+
+// What one session exports reads back into another: an IDC script and
+// Ghidra's XML give names, comments and declarations, nm names and CSV
+// names and comments; a map reads as a MAP beside its image; the IDAPython
+// and Java scripts state the same.
+TEST_F(InteropImportCAPI, AnExportReadsBackAsAnImport) {
+  ASSERT_EQ(neverd_rename_addr(Session, Inc, "increment"), 0);
+  const std::string Note = "doubles \"it\"\nthen returns";
+  neverd_annotation_set(Session, Twice + 4, Note.c_str());
+  ASSERT_EQ(
+      neverd_func_edit(Session, Twice, R"j({"type":"int twice(int x)"})j"), 0)
+      << neverd_last_error(Session);
+  const auto Export = [&](const std::string &Format) {
+    const std::string Options = R"({"format":")" + Format + "\"}";
+    auto Parsed = llvm::json::parse(
+        takeString(neverd_interop_export_json(Session, Options.c_str())));
+    if (!Parsed || !Parsed->getAsObject()) {
+      if (!Parsed)
+        llvm::consumeError(Parsed.takeError());
+      ADD_FAILURE() << Format << ": " << neverd_last_error(Session);
+      return llvm::json::Object();
+    }
+    return std::move(*Parsed->getAsObject());
+  };
+  // A copy of the library carries none of the first session's statements.
+  const fs::path Copy = Directory / "copy.so";
+  fs::copy_file(Directory / "pair.so", Copy);
+  neverd_session_t Other = neverd_session_create();
+  ASSERT_EQ(neverd_session_load(Other, Copy.string().c_str()), 1);
+  for (const std::string Format : {"idc", "ghidra-xml", "nm", "csv"}) {
+    const auto Report = Export(Format);
+    EXPECT_EQ(Report.getInteger("dropped"), Format == "nm" ? 1 : 0) << Format;
+    const std::string Path =
+        write("export." + Format, Report.getString("text").value_or("").str());
+    const std::string Options =
+        R"({"persist":false,"format":")" + Format + "\"}";
+    const char *Imported =
+        neverd_interop_import_json(Other, Path.c_str(), Options.c_str());
+    ASSERT_NE(Imported, nullptr) << Format << ": " << neverd_last_error(Other);
+    neverd_free_string(Imported);
+    const int Index = neverd_func_find_by_addr(Other, Inc);
+    ASSERT_GE(Index, 0);
+    EXPECT_EQ(takeString(neverd_func_name(Other, Index)), "increment")
+        << Format;
+    if (Format != "nm")
+      EXPECT_EQ(takeString(neverd_annotation_get(Other, Twice + 4)), Note)
+          << Format;
+    if (Format == "idc" || Format == "ghidra-xml") {
+      auto Attributes = llvm::json::parse(
+          takeString(neverd_func_attributes_json(Other, Twice)));
+      ASSERT_TRUE(bool(Attributes)) << Format;
+      EXPECT_EQ(Attributes->getAsObject()->getString("type"),
+                "int twice(int x)")
+          << Format;
+    }
+    neverd_annotation_remove(Other, Twice + 4);
+  }
+  neverd_session_destroy(Other);
+  const std::string Script =
+      Export("idapython").getString("text").value_or("").str();
+  EXPECT_NE(Script.find("(" + hex(Inc) + ", \"increment\")"),
+            std::string::npos);
+  EXPECT_NE(Script.find("\"doubles \\\"it\\\"\\nthen returns\""),
+            std::string::npos);
+  const std::string Java =
+      Export("ghidra-java").getString("text").value_or("").str();
+  EXPECT_NE(Java.find("public class NeverDNames extends GhidraScript"),
+            std::string::npos);
+  EXPECT_NE(Java.find("name(" + hex(Inc) + "L, \"increment\");"),
+            std::string::npos);
+  // The map, beside the copy, is the MAP a load of it reads.
+  write("copy.map", Export("map").getString("text").value_or("").str());
+  auto Map = llvm::json::parse(
+      takeString(neverd_map_reference_json(Copy.string().c_str())));
+  ASSERT_TRUE(bool(Map));
+  const auto *Found = Map->getAsObject()->getObject("map");
+  ASSERT_NE(Found, nullptr);
+  EXPECT_EQ(Found->getInteger("functions"), 2);
+  const auto *Names = Found->getArray("names");
+  ASSERT_NE(Names, nullptr);
+  std::vector<std::string> Listed;
+  for (const auto &N : *Names)
+    Listed.push_back(N.getAsString().value_or("").str());
+  EXPECT_NE(std::find(Listed.begin(), Listed.end(), "increment"), Listed.end());
 }
 
 } // namespace
