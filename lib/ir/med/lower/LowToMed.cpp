@@ -4288,6 +4288,7 @@ MedFunc LowToMedConverter::convertFunction(
           });
 
     const X86LinuxCall *LinuxEntry = nullptr;
+    bool XenBridge = false;
     std::optional<X86LinuxCall> Wrapper;
     // A selected definition must agree with the fixed void or zero-argument
     // contract used at its callers. A stack reservation made with PUSH
@@ -4304,6 +4305,19 @@ MedFunc LowToMedConverter::convertFunction(
       if (It == LinuxCalls->Direct.end() && Image &&
           !LinuxCalls->ParavirtWrappers.empty())
         Wrapper = LinuxCalls->paravirtWrapper(*Image, Func.Entry);
+      // A selected Xen trampoline must not impose the register count
+      // of its jump destination on every caller. The source bridge takes
+      // the selector and a variable number of integer payload words.
+      if (Image && !Image->IsRelocatable &&
+          LinuxCalls->XenTrampoline == Func.Entry &&
+          Func.Name == "__SCT__xen_hypercall" && !Func.AnalystStackFrame) {
+        Wrapper.emplace();
+        Wrapper->Arguments.Parameters.push_back(
+            {SourceABICarrierKind::IntegerRegister, x86reg::RDI, 0, 8});
+        Wrapper->Result = x86reg::RAX;
+        Wrapper->ResultBytes = 8;
+        XenBridge = true;
+      }
       if (Wrapper ||
           (It != LinuxCalls->Direct.end() &&
            (!It->second.Result || It->second.Arguments.Parameters.empty() ||
@@ -4802,6 +4816,8 @@ MedFunc LowToMedConverter::convertFunction(
         !BoundEntry)
       bindColdEntryComparison(Func, *Image);
     detectCc(Func, TheArch, Fmt, BoundEntry, LinuxEntry);
+    if (XenBridge)
+      Func.IsVariadic = true;
     // An interrupt handler takes no arguments: what it reads of the
     // registers is the state of the code it interrupts, which it keeps.
     if (Func.PreservesAllRegisters) {
@@ -4814,7 +4830,8 @@ MedFunc LowToMedConverter::convertFunction(
     propagate(Func);
     debugVerifyMedFunc(Func, "propagate");
     if (XenSelectors)
-      LinuxCalls->refineXenArguments(Func);
+      LinuxCalls->refineXenArguments(
+          Func, SourceReturnProjectionEnabled ? Image : nullptr);
     if (LinuxCalls && SourceReturnProjectionEnabled)
       bindX86LinuxExchanges(*Image, Func);
     // A bound call passes what the block stored in its outgoing slots; the

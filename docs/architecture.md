@@ -19766,6 +19766,23 @@ consumes the incoming flags. These projections require matching symbol
 boundaries and instruction transfers. They do not change native rewrite
 eligibility or turn arbitrary unsupported instructions into assembly.
 
+For linked amd64 Linux entry assembly, the owner symbol and its internal
+labels determine the span, not the set of functions selected for output.
+A switch to the safe stack transfers to its named continuation. Keep both
+saved-CS paths in an exception vector and the shared IRETQ suffix of an NMI.
+Bind per-CPU accesses and suspend state to symbols, including the relocated
+resume PC. Reject a branch into the middle of an instruction, an unexpected
+external target or a patched interval. An intact VERW selector word and
+its alignment padding in entry text describe an object, not a C function.
+
+A selected Xen static-call trampoline accepts the selector and the payload
+words at the source interface. Its bridge restores the Xen register order.
+A cold continuation can inherit a selector and a parent stack address only
+when the reaching writes agree and the frame store identifies that address.
+A shared variadic printer exit needs agreement across the incoming format
+strings; a spilled error callback needs its declared type and stack origin.
+Neither a large live register number nor a stale register is an argument.
+
 For an omitted SysV x86-64 callee, a full pair read can propose a common
 carrier for narrower uses. An EAX and RDX observation can also propose it
 when an independent call leaves an RDX value that its caller reads.

@@ -8979,6 +8979,22 @@ state changes, free order and canary failure as well as the error code.
 A nested backedge alone is not evidence of reachability; a branch from
 another region to that very same statement must still work.
 
+For the amd64 Linux entry paths, test single and joint selections. Compare
+the incoming user stack, the per-CPU save and the new stack at each named
+handoff. Vary saved CS, each Xen segment mismatch and the NMI swap flag.
+Check the resume address after relinking and the order of CR writes. Count
+an intercepted IRETQ as an observation at that boundary, not a guest return.
+For VERW compare the section, alignment, symbol type and every byte,
+including padding; a successful call is not a test of a selector object.
+
+Exercise a Xen caller with and without the trampoline selected. Observe
+the operation, command and actual frame contents at the destination. Vary
+a spilled callback slot and overlap it with a one-byte store as negative
+controls. For a variadic callback, check the receiver, format and payload
+on each incoming edge, not only the number of emitted arguments. Recompile
+the i386 caller with regparm(3) and inspect the stack at the callback: the
+ellipsis moves even its two named parameters off the register bank.
+
 In a specialized Xen machine-log reader, compare the
 guest handle passed to the fetch operation even when the compiler has
 eliminated the converter's original pointer argument.
