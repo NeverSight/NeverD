@@ -22,7 +22,9 @@ entry addresses remain distinct even if their code is identical.
 
 A [separate conditional supplement](sbf-callx-conditional-supplement.md)
 accounts for the 36 remaining keys. It neither changes this snapshot nor
-revalidates the historical analyses below.
+revalidates the historical analyses below. For a new run from the images
+alone, see [native conditional qualification](sbf-callx-qualification.md).
+That query recomputes all sites; it does not load this ledger.
 
 ## Keep the measurements separate
 
