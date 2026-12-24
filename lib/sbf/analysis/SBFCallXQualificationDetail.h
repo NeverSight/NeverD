@@ -74,6 +74,9 @@ public:
   /// after the later guard and projection passes. Never narrow the
   /// underlying graph used for all-predecessor proofs.
   llvm::BitVector Excluded;
+  /// Same-activation successors on shortest paths to an EXIT. Include
+  /// indirect-only entries; the closure's panic sinks are direct callees.
+  std::vector<size_t> ExitNext;
   llvm::DenseMap<size_t, size_t> BorrowedMethods;
   std::set<uint64_t> Materialized;
   std::vector<llvm::SmallVector<size_t, 1>> Pred;
@@ -99,6 +102,10 @@ public:
   }
 
   void indexExclusions();
+  void indexReturns();
+  bool canReturn(size_t S) const {
+    return S < ExitNext.size() && ExitNext[S] != ExitNext.size();
+  }
   bool entry(size_t S) const { return External[S] || Calls.contains(S); }
   bool stops(const MedInstruction &I) const;
   bool guest(const MedInstruction &I) const;
@@ -124,6 +131,12 @@ public:
   bool charge(size_t N = 1) const;
   void reclose(const CallXProof &Hole);
 };
+
+/// Change one conditional edge and rejoin the same invocation. A detour
+/// is only a proposal: always replay the complete route before accepting.
+bool detour(const Graph &G, llvm::SmallVectorImpl<unsigned> &Route, size_t Bad,
+            std::optional<size_t> JoinBefore, std::optional<size_t> Avoid,
+            bool Feedback);
 
 bool methodAdapter(const Graph &G, size_t PC, Adapter &A, bool Forwarded);
 bool borrowedArgument(const Graph &G, size_t Materialization, Adapter &A,

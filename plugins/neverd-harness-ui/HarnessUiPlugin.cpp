@@ -25,6 +25,7 @@
 #include <QAbstractTextDocumentLayout>
 #include <QAction>
 #include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QCursor>
@@ -36,11 +37,14 @@
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QInputMethodEvent>
 #include <QJsonArray>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -51,12 +55,15 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSet>
 #include <QSettings>
 #include <QShortcut>
 #include <QStyle>
 #include <QStyleHints>
 #include <QSvgRenderer>
 #include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolButton>
 #include <QTranslator>
@@ -113,6 +120,7 @@ constexpr auto LauncherDockedKey =
     "guiPlugins/neverd.harness-ui/launcherDocked";
 constexpr auto ChatPlaceKey = "guiPlugins/neverd.harness-ui/chatPlace";
 constexpr auto ChatSizeKey = "guiPlugins/neverd.harness-ui/chatSize";
+constexpr auto ChatWindowKey = "guiPlugins/neverd.harness-ui/chatWindow";
 constexpr auto TeachingKey = "guiPlugins/neverd.harness-ui/teachingShown";
 constexpr auto OpenShortcut = "Ctrl+Alt+I";
 
@@ -132,7 +140,7 @@ public:
     const auto is = [&name](const char *other) {
       return name == QLatin1StringView(other);
     };
-    if (is("Link"))
+    if (is("IconNavigation") || is("Link"))
       return palette.color(QPalette::Link);
     if (is("Menu"))
       return palette.color(QPalette::Window);
@@ -153,7 +161,7 @@ public:
       return palette.color(QPalette::HighlightedText);
     if (is("Border") || is("FloatingWindowBorder") || is("InputBorder"))
       return palette.color(QPalette::Mid);
-    if (is("Input"))
+    if (is("Base") || is("Input") || is("ChatInput"))
       return palette.color(QPalette::Base);
     if (is("ToolBarHoverBorder") || is("ButtonHoverBorder"))
       return Qt::transparent;
@@ -164,9 +172,19 @@ public:
     return palette.color(QPalette::Text);
   }
 
+  bool highContrast() const { return (*this)("ButtonHoverBorder").alpha() > 0; }
+
 private:
   const AppearanceContext *Appearance;
 };
+
+// A single, opaque surface: text underneath a floating launcher must not
+// show through. Both endpoints come from the active workbench theme.
+QColor mix(QColor base, QColor ink, float fraction) {
+  return QColor::fromRgbF(std::lerp(base.redF(), ink.redF(), fraction),
+                          std::lerp(base.greenF(), ink.greenF(), fraction),
+                          std::lerp(base.blueF(), ink.blueF(), fraction));
+}
 
 // Standard controls keep the workbench's own style. This sheet gives only the
 // card, the messages and the quiet labels their roles, and the prompt its
@@ -182,15 +200,17 @@ QString chatStyle(const Colors &color) {
   const QString promptFont = QStringLiteral("normal %1px \"%2\"")
                                  .arg(qRound(pixels * 1.10))
                                  .arg(prose.family());
-  const bool graphite = color("ButtonHoverBorder").alpha() == 0 &&
-                        color("Text").lightnessF() > 0.5;
-  const auto surface = graphite ? color("Menu").darker(132) : color("Menu");
-  const auto bubble = graphite ? color("Input") : color("Button");
+  const auto surface = color("Base");
+  const auto bubble = color.highContrast() ? color("Button")
+                                           : mix(surface, color("Text"), 0.09f);
+  const auto outline =
+      color.highContrast() ? color("Border") : QColor(Qt::transparent);
   return QStringLiteral(R"css(
 QFrame#NeverDHarnessChat, QFrame#NeverDHarnessTeaching {
   background: %1; border: 1px solid %2; border-radius: %3px;
 }
-QLabel#NeverDHarnessStatus, QLabel#NeverDHarnessSpeaker, QLabel#NeverDHarnessNoBinary,
+QFrame#NeverDHarnessChat:window { border-radius: 0; }
+QLabel#NeverDHarnessEditing, QLabel#NeverDHarnessStatus, QLabel#NeverDHarnessSpeaker, QLabel#NeverDHarnessNoBinary,
 QLabel#NeverDHarnessExecutionLatest, QLabel#NeverDHarnessTeachingText {
   color: %4;
 }
@@ -211,30 +231,29 @@ QFrame#NeverDHarnessUserMessage {
   background: %5; border: %6px solid %9; border-radius: %3px;
 }
 QFrame#NeverDHarnessReply {
-  background: %13; border: 1px solid %9; border-radius: %3px;
+  background: transparent; border: 1px solid %9; border-radius: %3px;
 }
 QTextBrowser#NeverDHarnessMessageText {
   background: transparent; border: none; padding: 0; font: %10;
 }
 QTreeWidget#NeverDHarnessExecutionRows { border: none; }
 QLabel#NeverDHarnessWelcomeText { color: %4; }
-QPlainTextEdit#NeverDHarnessPrompt { font: %10; border: none; padding: 0; }
+QLineEdit#NeverDHarnessFind, QLineEdit#NeverDHarnessChatName, QLineEdit#NeverDHarnessModelId {
+  background: %5; border: 1px solid %9; border-radius: 8px; padding: 5px 9px;
+  font: %10;
+}
+QPlainTextEdit#NeverDHarnessPrompt { font: %10; }
+QPlainTextEdit#NeverDHarnessPrompt, QPushButton#NeverDHarnessSend {
+  background: transparent; border: none; padding: 0;
+}
 QPushButton#NeverDHarnessTeachingDone { border-radius: 8px; padding: 4px 12px; }
 )css")
       .arg(surface.name(QColor::HexArgb), hex("FloatingWindowBorder"),
            QString::number(CardRadius), hex("SecondaryText"),
            bubble.name(QColor::HexArgb), QString::number(BubbleBorderWidth),
-           hex("ToolBarHover"), hex("Focus"), hex("Border"))
+           hex("ToolBarHover"), hex("Focus"), outline.name(QColor::HexArgb))
       .arg(promptFont, QString::number(qRound(pixels * 1.16)),
-           QString::number(qRound(pixels * 0.94)), hex("Menu"));
-}
-
-// A single, opaque surface: text underneath a floating launcher must not
-// show through. Both endpoints come from the active workbench theme.
-QColor mix(QColor base, QColor ink, float fraction) {
-  return QColor::fromRgbF(std::lerp(base.redF(), ink.redF(), fraction),
-                          std::lerp(base.greenF(), ink.greenF(), fraction),
-                          std::lerp(base.blueF(), ink.blueF(), fraction));
+           QString::number(qRound(pixels * 0.94)));
 }
 
 // The same 16-unit Microsoft Codicon as the standalone chat command. Keep
@@ -334,24 +353,21 @@ protected:
     // The transparent margin keeps the full drag and click target without
     // making the button as tall as the target. Only keyboard focus and the
     // high-contrast themes need an outline.
-    constexpr int inset = 6;
+    constexpr int inset = 7;
     const int side = Docked ? inset : 3;
     const QRectF body = QRectF(rect()).adjusted(side, inset, -side, -inset);
-    const qreal radius = body.height() / 2;
+    const qreal radius = Docked ? body.height() / 2 : ToolRadius;
     const bool hover = underMouse() || isDown();
     const bool open = isChecked();
-    const bool contrast = Color("ButtonHoverBorder").alpha() > 0;
-    const auto ink = Color(open ? "ToolButtonCheckedText" : "Text");
-    const auto link = Color("Link");
-    const auto markInk = open ? ink
-                         : contrast || ink.lightnessF() < 0.5
-                             ? link
-                             : mix(link, ink, 0.30f);
+    const bool contrast = Color.highContrast();
+    const auto ink = Color(contrast && open ? "ToolButtonCheckedText" : "Text");
+    const auto markInk = Color("IconNavigation");
+    // Leave the identity on the small mark, not a blue tint over the label.
     const auto face = contrast ? Color(open ? "ToolButtonChecked" : "Menu")
-                               : mix(Color("Menu"), open ? ink : link,
-                                     isDown() ? 0.27f
-                                     : hover  ? 0.20f
-                                              : 0.12f);
+                               : mix(Color("Menu"), ink,
+                                     open    ? 0.14f
+                                     : hover ? 0.10f
+                                             : 0.055f);
     if (hasFocus() && FocusByKeyboard) {
       painter.setPen(QPen(Color("Focus"), 1.5));
       painter.setBrush(Qt::NoBrush);
@@ -409,7 +425,7 @@ protected:
 
 private:
   static constexpr int MarkSize = 16;
-  static constexpr int MarkGap = 8;
+  static constexpr int MarkGap = 7;
   ConversationIcon Icon;
 
   QFont labelFont() const {
@@ -417,7 +433,7 @@ private:
     result.setWeight(QFont::Medium);
     return result;
   }
-  int horizontalPadding() const { return std::max(16, buttonHeight() / 3); }
+  int horizontalPadding() const { return std::max(14, buttonHeight() / 3); }
 
   int buttonHeight() const { return std::max(44, fontMetrics().height() + 20); }
   QString label() const { return Busy ? tr("Working…") : tr("Ask Harness"); }
@@ -443,97 +459,277 @@ private:
   bool FocusByKeyboard = false;
 };
 
-/// A borderless tool button that draws one of the conversation's glyphs in
-/// the text color, with the workbench's tool hover behind it.
+// Pointer feedback stays local and neutral. Tab focus and high contrast
+// have an independent cue even when the two surfaces are identical.
+QColor chipOutline(const QWidget &chip, const Colors &color) {
+  if (chip.hasFocus())
+    return color("Focus");
+  if (color.highContrast())
+    return color(chip.underMouse() && chip.isEnabled() ? "ButtonHoverBorder"
+                                                       : "Border");
+  return Qt::transparent;
+}
+
+/// A click on the box away from its controls puts the cursor in the prompt.
+class ComposerBox final : public QFrame {
+public:
+  ComposerBox(const AppearanceContext *appearance, QWidget *parent)
+      : QFrame(parent), Color(appearance) {
+    setObjectName("NeverDHarnessComposer");
+  }
+  void setField(QWidget *field) {
+    Field = field;
+    field->installEventFilter(this);
+  }
+  QColor surface() const {
+    const bool focused = Field && Field->hasFocus();
+    if (Color.highContrast())
+      return Color("ChatInput");
+    if (Color("Text").lightnessF() > 0.5)
+      return Color(focused ? "ChatInput" : "Input");
+    return mix(Color("ChatInput"), Color("Text"), focused ? 0.085f : 0.055f);
+  }
+
+protected:
+  bool eventFilter(QObject *object, QEvent *event) override {
+    if (object == Field &&
+        (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut))
+      update();
+    return QFrame::eventFilter(object, event);
+  }
+  void mousePressEvent(QMouseEvent *event) override {
+    if (Field && event->button() == Qt::LeftButton) {
+      Field->setFocus(Qt::MouseFocusReason);
+      event->accept();
+      return;
+    }
+    QFrame::mousePressEvent(event);
+  }
+  void paintEvent(QPaintEvent *) override {
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const bool focused = Field && Field->hasFocus();
+    painter.setPen(Color.highContrast()
+                       ? QPen(Color(focused ? "Focus" : "InputBorder"))
+                       : QPen(Qt::NoPen));
+    painter.setBrush(surface());
+    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+                            CardRadius, CardRadius);
+  }
+
+private:
+  Colors Color;
+  QPointer<QWidget> Field;
+};
+
 class GlyphButton final : public QToolButton {
 public:
-  enum class Glyph { Close, Settings };
+  enum class Glyph {
+    Close,
+    Settings,
+    Effort,
+    Transfer,
+    PopOut,
+    Dock,
+    Add,
+    Chats,
+    Copy,
+    Edit,
+    Reuse,
+    Quote,
+    Previous,
+    Next,
+    Check
+  };
   GlyphButton(Glyph glyph, const AppearanceContext *appearance, QWidget *parent)
       : QToolButton(parent), Shape(glyph), Color(appearance) {
     setAutoRaise(true);
     setFocusPolicy(Qt::TabFocus);
+    setCursor(Qt::PointingHandCursor);
     setAttribute(Qt::WA_Hover);
+    setSizePolicy(hasLabel() ? QSizePolicy::Maximum : QSizePolicy::Fixed,
+                  QSizePolicy::Fixed);
+  }
+  void setGlyph(Glyph glyph) {
+    Shape = glyph;
+    update();
+  }
+  void setCompactText(const QString &text) {
+    if (CompactText == text)
+      return;
+    CompactText = text;
+    updateGeometry();
+    update();
+  }
+  QSize minimumSizeHint() const override {
+    const int side = std::max(28, fontMetrics().height() + 8);
+    // Keep the actual level (e.g. Auto) legible before spending the
+    // remaining space on an elidable provider/model identifier.
+    const int caption =
+        CompactText.isEmpty()
+            ? 0
+            : std::min(
+                  qCeil(QFontMetricsF(font()).horizontalAdvance(CompactText)) +
+                      Gap,
+                  4 * side);
+    return {side + caption, side};
   }
   QSize sizeHint() const override {
-    const int side = std::max(24, fontMetrics().height() + 8);
-    return {side, side};
+    const int side = minimumSizeHint().height();
+    return {
+        side +
+            (hasLabel()
+                 ? qCeil(QFontMetricsF(font()).horizontalAdvance(text())) + Gap
+                 : 0),
+        side};
   }
 
 protected:
   void paintEvent(QPaintEvent *) override {
     QPainter painter(this);
+    if (const auto *composer = dynamic_cast<ComposerBox *>(parentWidget()))
+      painter.fillRect(rect(), composer->surface());
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF face = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-    if (underMouse() || isDown()) {
-      painter.setPen(QPen(Color("ToolBarHoverBorder"), 1));
-      painter.setBrush(Color("ToolBarHover"));
-      painter.drawRoundedRect(face, ToolRadius, ToolRadius);
+    const bool hover = isEnabled() && (underMouse() || isDown());
+    painter.setPen(QPen(chipOutline(*this, Color)));
+    auto fill = Color("ToolBarHover");
+    if (Shape != Glyph::Close && !Color.highContrast())
+      fill = mix(Color("ChatInput"), Color("Text"), 0.10f);
+    painter.setBrush(hover ? fill : QColor(Qt::transparent));
+    painter.drawRoundedRect(face, ToolRadius, ToolRadius);
+
+    const auto ink =
+        Color(!isEnabled()                                   ? "DisabledText"
+              : hover || hasFocus() || Shape == Glyph::Close ? "Text"
+                                                             : "SecondaryText");
+    const auto side = minimumSizeHint().height();
+    const bool effort = Shape == Glyph::Effort;
+    const auto space = width() - side - Gap;
+    const auto label =
+        effort && !CompactText.isEmpty() &&
+                space < qCeil(QFontMetricsF(font()).horizontalAdvance(text()))
+            ? CompactText
+            : text();
+    const auto wordsWidth =
+        qCeil(QFontMetricsF(font()).horizontalAdvance(label));
+    const bool caption =
+        hasLabel() &&
+        (space >= wordsWidth ||
+         (!effort && space >= fontMetrics().horizontalAdvance("…a")));
+    painter.setPen(ink);
+    if (caption) {
+      const auto words =
+          QStyle::visualRect(layoutDirection(), rect(),
+                             QRect(effort ? Gap : side, 0, space, height()));
+      painter.drawText(
+          words, Qt::AlignVCenter | Qt::AlignLeading,
+          fontMetrics().elidedText(
+              label, effort ? Qt::ElideRight : Qt::ElideMiddle, space));
     }
-    if (hasFocus()) {
-      painter.setPen(QPen(Color("Focus"), 1));
-      painter.setBrush(Qt::NoBrush);
-      painter.drawRoundedRect(face, ToolRadius, ToolRadius);
-    }
-    const QColor ink = Color(isEnabled() ? "Text" : "DisabledText");
-    painter.translate(face.center());
+    const int x = !caption ? (width() - side) / 2 : effort ? width() - side : 0;
+    const auto mark = QStyle::visualRect(layoutDirection(), rect(),
+                                         QRect(x, 0, side, height()));
+    painter.translate(QRectF(mark).center());
     painter.setPen(QPen(ink, 1.3, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    if (Shape == Glyph::Close) {
+    painter.setBrush(Qt::NoBrush);
+    switch (Shape) {
+    case Glyph::Add:
+      painter.drawLine(QPointF(0, -6), QPointF(0, 6));
+      painter.drawLine(QPointF(-6, 0), QPointF(6, 0));
+      break;
+    case Glyph::Chats:
+      painter.drawArc(QRectF(-6, -6, 12, 12), -160 * 16, 307 * 16);
+      painter.drawPolyline(QPolygonF{{-6, -6}, {-6, -2}, {-2, -2}});
+      painter.drawPolyline(QPolygonF{{0, -3}, {0, 0}, {3, 2}});
+      break;
+    case Glyph::Copy:
+      painter.drawRoundedRect(QRectF(-2.5, -3, 8, 9), 1.5, 1.5);
+      painter.drawPolyline(QPolygonF{{-5.5, 3}, {-5.5, -6}, {2.5, -6}});
+      break;
+    case Glyph::Edit:
+      painter.drawPolygon(
+          QPolygonF{{-5.5, 5.5}, {-4.5, 2}, {3.5, -6}, {6, -3.5}, {-2, 4.5}});
+      painter.drawLine(QPointF(1.5, -4), QPointF(4, -1.5));
+      break;
+    case Glyph::Reuse:
+      if (layoutDirection() == Qt::RightToLeft)
+        painter.scale(-1, 1);
+      painter.drawPolyline(QPolygonF{{-2, -6}, {-6, -2}, {-2, 2}});
+      painter.drawPolyline(QPolygonF{{-6, -2}, {2, -2}, {5, 1}, {5, 5}});
+      break;
+    case Glyph::Quote:
+      for (const int offset : {-5, 1}) {
+        painter.drawRoundedRect(QRectF(offset, -3, 4, 4), 0.75, 0.75);
+        painter.drawLine(QPointF(offset + 4, 1), QPointF(offset + 2, 4));
+      }
+      break;
+    case Glyph::Previous:
+    case Glyph::Next:
+      if (Shape == Glyph::Next)
+        painter.scale(1, -1);
+      painter.drawPolyline(QPolygonF{{-5, 2}, {0, -3}, {5, 2}});
+      break;
+    case Glyph::Check:
+      painter.drawPolyline(QPolygonF{{-5, 0}, {-1, 4}, {6, -4}});
+      break;
+    case Glyph::PopOut:
+    case Glyph::Dock: {
+      painter.setBrush(Qt::NoBrush);
+      painter.drawPolyline(
+          QPolygonF{{0, -5}, {-6, -5}, {-6, 6}, {5, 6}, {5, 0}});
+      if (Shape == Glyph::Dock) {
+        painter.drawLine(QPointF(6, -6), QPointF(-2, 2));
+        painter.drawPolyline(QPolygonF{{-2, -2}, {-2, 2}, {2, 2}});
+      } else {
+        painter.drawLine(QPointF(-1, 1), QPointF(6, -6));
+        painter.drawPolyline(QPolygonF{{2, -6}, {6, -6}, {6, -2}});
+      }
+      break;
+    }
+    case Glyph::Close:
       painter.drawLine(QPointF(-4, -4), QPointF(4, 4));
       painter.drawLine(QPointF(4, -4), QPointF(-4, 4));
-      return;
-    }
-    // Settings: three sliders, as the workbench's options glyph shows them.
-    for (const auto &[y, knob] :
-         {std::pair{-4.5, 2.5}, std::pair{0.0, -2.5}, std::pair{4.5, 1.0}}) {
-      painter.setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap));
-      painter.drawLine(QPointF(-6, y), QPointF(6, y));
-      painter.setPen(QPen(ink, 1.2));
-      painter.setBrush(Color("Menu"));
-      painter.drawEllipse(QPointF(knob, y), 1.8, 1.8);
+      break;
+    case Glyph::Transfer:
+      if (layoutDirection() == Qt::RightToLeft)
+        painter.scale(-1, 1);
+      painter.drawLine(QPointF(-5, 5), QPointF(5, -5));
+      painter.drawLine(QPointF(5, -5), QPointF(-2, -5));
+      painter.drawLine(QPointF(5, -5), QPointF(5, 2));
+      break;
+    case Glyph::Effort:
+      if (caption) {
+        painter.drawLine(QPointF(-4, -2), QPointF(0, 2));
+        painter.drawLine(QPointF(0, 2), QPointF(4, -2));
+      } else {
+        // A meter stays recognizable when neither word will fit.
+        painter.drawArc(QRectF(-6, -5, 12, 12), -30 * 16, 240 * 16);
+        painter.drawLine(QPointF(0, 1), QPointF(3, -2));
+      }
+      break;
+    case Glyph::Settings:
+      for (const auto &[y, knob] :
+           {std::pair{-4.5, 2.5}, std::pair{0.0, -2.5}, std::pair{4.5, 1.0}}) {
+        painter.drawLine(QPointF(-6, y), QPointF(knob - 2, y));
+        painter.drawLine(QPointF(knob + 2, y), QPointF(6, y));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(QPointF(knob, y), 1.8, 1.8);
+      }
+      break;
     }
   }
 
 private:
+  bool hasLabel() const {
+    return Shape == Glyph::Settings || Shape == Glyph::Effort;
+  }
+  static constexpr int Gap = 7;
   Glyph Shape;
   Colors Color;
+  QString CompactText;
 };
 
-/// A thin outline that shows on the panel and on the input fill alike: a
-/// tenth of white in a dark theme and of black in a light one, as VS Code
-/// outlines a chat input's attachments and suggested prompts
-/// (chat.requestBorder), and the theme's border in a high contrast theme.
-QColor hairline(const Colors &color) {
-  if (color("ButtonHoverBorder").alpha() > 0)
-    return color("Border");
-  const bool dark = color("Text").lightnessF() > 0.5;
-  constexpr int Tenth = 26;
-  return dark ? QColor(255, 255, 255, Tenth) : QColor(0, 0, 0, Tenth);
-}
-
-/// The fill of a chip on the input fill under the pointer: the hairline's
-/// tenth of white or black, since a dark theme's toolbar hover gray is the
-/// input's own gray. VS Code's toolbar hover fill is translucent too
-/// (toolbar.hoverBackground). A high contrast theme outlines the chip
-/// instead (chipOutline).
-QColor chipHover(const Colors &color) {
-  return color("ButtonHoverBorder").alpha() > 0 ? QColor(Qt::transparent)
-                                                : hairline(color);
-}
-
-/// The outline of a chip: the focus color while it has focus, a high
-/// contrast theme's hover outline under the pointer, else a hairline.
-QColor chipOutline(const QWidget &chip, const Colors &color) {
-  if (chip.hasFocus())
-    return color("Focus");
-  if (chip.underMouse() && chip.isEnabled() &&
-      color("ToolBarHoverBorder").alpha() > 0)
-    return color("ToolBarHoverBorder");
-  return hairline(color);
-}
-
-/// A first question: a compact outlined chip, as wide as its words, that
-/// fills on hover, as VS Code offers a new chat's suggested prompts above its
-/// input.
 class SuggestionButton final : public QAbstractButton {
 public:
   SuggestionButton(const AppearanceContext *appearance, QWidget *parent)
@@ -558,8 +754,10 @@ protected:
     painter.setRenderHint(QPainter::Antialiasing);
     const QRectF face = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
     painter.setPen(QPen(chipOutline(*this, Color), 1));
-    painter.setBrush(underMouse() && isEnabled() ? Color("ToolBarHover")
-                                                 : Color("Menu"));
+    const bool hover = isEnabled() && underMouse();
+    painter.setBrush(Color.highContrast() ? Color("Menu")
+                                          : mix(Color("Base"), Color("Text"),
+                                                hover ? 0.098f : 0.042f));
     painter.drawRoundedRect(face, ToolRadius, ToolRadius);
     painter.setPen(Color(isEnabled() ? "Text" : "DisabledText"));
     const bool mirrored = layoutDirection() == Qt::RightToLeft;
@@ -578,14 +776,12 @@ protected:
 
 private:
   static constexpr int Padding = 14;
-  static constexpr int Inset = 9;
+  static constexpr int Inset = 7;
   Colors Color;
 };
 
-/// What a question takes along, in the composer as VS Code shows a chat's
-/// current file: a chip with a cross that leaves it out; left out, it is
-/// dashed and in italics, with a plus that takes it back. It is a toggle,
-/// checked while the context goes along.
+/// Toggle the captured context independently of the question. The glyph
+/// reverses from remove to add even in themes with no change of fill.
 class ContextChip final : public QAbstractButton {
 public:
   ContextChip(const AppearanceContext *appearance, QWidget *parent)
@@ -599,10 +795,7 @@ public:
     setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
   }
   QSize sizeHint() const override {
-    QFont slanted = font();
-    slanted.setItalic(true);
-    const int words = std::max(fontMetrics().horizontalAdvance(text()),
-                               QFontMetrics(slanted).horizontalAdvance(text()));
+    const int words = fontMetrics().horizontalAdvance(text());
     return {Lead + Glyph + Gap + words + Trail + 1,
             fontMetrics().height() + 2 * Inset};
   }
@@ -615,13 +808,13 @@ protected:
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
     const bool along = isChecked();
-    QPen outline(chipOutline(*this, Color), 1);
-    if (!along && !hasFocus())
-      outline.setDashPattern({3, 2});
-    painter.setPen(outline);
-    painter.setBrush(underMouse() ? chipHover(Color)
-                     : along      ? Color("Menu")
-                                  : QColor(Qt::transparent));
+    painter.setPen(QPen(chipOutline(*this, Color), 1));
+    const bool hover = underMouse() && isEnabled();
+    const auto accent = Color("Text");
+    painter.setBrush(
+        Color.highContrast() || (!along && !hover)
+            ? QColor(Qt::transparent)
+            : mix(Color("ChatInput"), accent, hover ? 0.12f : 0.064f));
     painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
                             ToolRadius, ToolRadius);
     const bool mirrored = layoutDirection() == Qt::RightToLeft;
@@ -640,16 +833,13 @@ protected:
       painter.drawLine(center + QPointF(-Arm, 0), center + QPointF(Arm, 0));
       painter.drawLine(center + QPointF(0, -Arm), center + QPointF(0, Arm));
     }
-    QFont words = font();
-    words.setItalic(!along);
-    painter.setFont(words);
     painter.setPen(Color(along ? "Text" : "SecondaryText"));
     const int start = Lead + Glyph + Gap;
     const QRect text = mirrored ? rect().adjusted(Trail, 0, -start, 0)
                                 : rect().adjusted(start, 0, -Trail, 0);
-    painter.drawText(text, Qt::AlignVCenter | Qt::AlignLeading,
-                     QFontMetrics(words).elidedText(
-                         this->text(), Qt::ElideRight, text.width()));
+    painter.drawText(
+        text, Qt::AlignVCenter | Qt::AlignLeading,
+        fontMetrics().elidedText(this->text(), Qt::ElideMiddle, text.width()));
   }
 
 private:
@@ -657,7 +847,7 @@ private:
   static constexpr int Glyph = 8;
   static constexpr int Gap = 6;
   static constexpr int Trail = 8;
-  static constexpr int Inset = 2;
+  static constexpr int Inset = 3;
   Colors Color;
 };
 
@@ -669,8 +859,9 @@ private:
 /// is the only one. A style sheet reaches neither the box nor the page.
 class PromptEdit final : public QPlainTextEdit {
 public:
-  PromptEdit(const AppearanceContext *appearance, QWidget *parent)
-      : QPlainTextEdit(parent), Color(appearance) {
+  explicit PromptEdit(ComposerBox *parent)
+      : QPlainTextEdit(parent), Composer(*parent) {
+    viewport()->setAutoFillBackground(false);
     setObjectName("NeverDHarnessPrompt");
     setFrameShape(QFrame::NoFrame);
     setTabChangesFocus(true);
@@ -686,7 +877,7 @@ public:
 protected:
   bool event(QEvent *event) override {
     if (event->type() == QEvent::Paint)
-      QPainter(this).fillRect(rect(), Color("Input"));
+      QPainter(this).fillRect(rect(), Composer.surface());
     return QPlainTextEdit::event(event);
   }
   void resizeEvent(QResizeEvent *event) override {
@@ -729,95 +920,112 @@ private:
     Fitting = false;
   }
 
-  Colors Color;
+  const ComposerBox &Composer;
   bool Fitting = false;
 };
 
-/// Keep native push button semantics with a compact, round-ended face.
+/// Keep a fixed footprint across languages and while Send becomes Stop.
 class SendButton final : public QPushButton {
 public:
-  SendButton(const AppearanceContext *appearance, QWidget *parent)
-      : QPushButton(parent), Color(appearance) {
+  SendButton(const AppearanceContext *appearance, ComposerBox *parent)
+      : QPushButton(parent), Color(appearance), Composer(*parent) {
     setCursor(Qt::PointingHandCursor);
     setAutoDefault(false);
+    setFocusPolicy(Qt::TabFocus);
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
   }
-
-  QSize sizeHint() const override {
-    const int height = std::max(32, fontMetrics().height() + 10);
-    return {fontMetrics().horizontalAdvance(text()) + height, height};
+  void setAction(bool stopping, bool saving) {
+    if (Stopping == stopping && Saving == saving)
+      return;
+    Stopping = stopping;
+    Saving = saving;
+    update();
   }
+  QSize sizeHint() const override {
+    const int side = std::max(34, fontMetrics().height() + 10);
+    return {side, side};
+  }
+  QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
   void paintEvent(QPaintEvent *) override {
     QPainter painter(this);
-    // The host may already have painted its rectangular push-button face.
-    painter.fillRect(rect(), Color("Input"));
+    // Replace the host's rectangular button underlay, also during focus.
+    painter.fillRect(rect(), Composer.surface());
     painter.setRenderHint(QPainter::Antialiasing);
-    const bool contrast = Color("ButtonHoverBorder").alpha() > 0;
+    const bool contrast = Color.highContrast();
     const QRectF box = QRectF(rect()).adjusted(1, 1, -1, -1);
-    const bool hover = isEnabled() && (underMouse() || isDown());
-    const QColor face = !isEnabled() ? Color("Button")
-                        : contrast   ? Color("ButtonPrimary")
-                        : hover      ? Color("SecondaryText")
+    const auto face = contrast ? Color(isEnabled() ? "ButtonPrimary" : "Button")
+                      : !isEnabled()
+                          ? mix(Color("ChatInput"), Color("Text"), 0.12f)
+                      : underMouse() ? mix(Color("Text"), Color("Menu"), 0.08f)
                                      : Color("Text");
-    const QColor ink = !isEnabled() ? Color("SecondaryText")
+    const QColor ink = !isEnabled() ? Color("DisabledText")
                        : contrast   ? Color("ButtonPrimaryText")
                                     : Color("Menu");
-    painter.setPen(QPen(Color("Focus"), 1.5));
-    if (!hasFocus())
-      painter.setPen(contrast ? QPen(Color("ButtonPrimaryBorder"))
-                              : QPen(Qt::NoPen));
+    painter.setPen(QPen(chipOutline(*this, Color), 1.5));
     painter.setBrush(face);
-    painter.drawRoundedRect(box, box.height() / 2, box.height() / 2);
-    painter.setPen(ink);
-    painter.drawText(box, Qt::AlignCenter, text());
+    painter.drawEllipse(box);
+    painter.translate(box.center());
+    if (Stopping) {
+      painter.setPen(Qt::NoPen);
+      painter.setBrush(ink);
+      painter.drawRoundedRect(QRectF(-5, -5, 10, 10), 2, 2);
+    } else {
+      painter.setPen(
+          QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      if (Saving) {
+        painter.drawPolyline(QPolygonF{{-6, 0}, {-1, 5}, {7, -5}});
+        return;
+      }
+      painter.drawLine(QPointF(0, 6), QPointF(0, -6));
+      painter.drawLine(QPointF(-5, -1), QPointF(0, -6));
+      painter.drawLine(QPointF(0, -6), QPointF(5, -1));
+    }
   }
 
 private:
   Colors Color;
+  const ComposerBox &Composer;
+  bool Stopping = false;
+  bool Saving = false;
 };
 
-/// A click on the box away from its controls puts the cursor in the prompt.
-class ComposerBox final : public QFrame {
+/// Only real usage from this attached conversation is shown. The meter
+/// deliberately has no standalone actions (compact, branch or navigate).
+class ContextMeter final : public QWidget {
 public:
-  ComposerBox(const AppearanceContext *appearance, QWidget *parent)
-      : QFrame(parent), Color(appearance) {
-    setObjectName("NeverDHarnessComposer");
+  ContextMeter(const AppearanceContext *appearance, QWidget *parent)
+      : QWidget(parent), Color(appearance) {
+    setObjectName("NeverDHarnessContextMeter");
+    setFixedSize(24, 28);
+    hide();
   }
-  void setField(QWidget *field) {
-    Field = field;
-    field->installEventFilter(this);
+  void setUsage(qint64 tokens, qint64 limit) {
+    Fraction =
+        limit > 0 ? std::clamp(double(tokens) / double(limit), 0.0, 1.0) : 0;
+    setVisible(limit > 0);
+    update();
   }
 
 protected:
-  bool eventFilter(QObject *object, QEvent *event) override {
-    if (object == Field &&
-        (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut))
-      update();
-    return QFrame::eventFilter(object, event);
-  }
-  void mousePressEvent(QMouseEvent *event) override {
-    if (Field && event->button() == Qt::LeftButton) {
-      Field->setFocus(Qt::MouseFocusReason);
-      event->accept();
-      return;
-    }
-    QFrame::mousePressEvent(event);
-  }
   void paintEvent(QPaintEvent *) override {
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
-    const bool focused = Field && Field->hasFocus();
-    painter.setPen(QPen(Color(focused ? "Focus" : "InputBorder"), 1));
-    painter.setBrush(Color("Input"));
-    painter.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-                            CardRadius, CardRadius);
+    painter.translate(width() / 2.0, height() / 2.0);
+    const QRectF box(-7, -7, 14, 14);
+    painter.setPen(QPen(Color.highContrast()
+                            ? Color("Border")
+                            : mix(Color("ChatInput"), Color("Text"), 0.24f),
+                        2));
+    painter.drawEllipse(box);
+    painter.setPen(QPen(Color("Text"), 2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawArc(box, 90 * 16, -qRound(Fraction * 360 * 16));
   }
 
 private:
   Colors Color;
-  QPointer<QWidget> Field;
+  double Fraction = 0;
 };
 
 /// The welcome view uses the launcher's conversation mark, not a second
@@ -835,7 +1043,7 @@ protected:
     QPainter painter(this);
     const auto inset = width() / 4;
     Icon.paint(painter, QRectF(rect()).adjusted(inset, inset, -inset, -inset),
-               Color("SecondaryText"));
+               Color("IconNavigation"));
   }
 
 private:
@@ -914,6 +1122,9 @@ public:
   void setResizable(bool resizable) { Resizable = resizable; }
   /// Called after the person moved or resized the card.
   void onPlaced(Changed placed) { Placed = std::move(placed); }
+  void onDetached(std::function<void(QRect)> detach) {
+    Detach = std::move(detach);
+  }
 
   QSize sizeHint() const override {
     return Chosen.isValid() ? Chosen.expandedTo(minimumSizeHint())
@@ -1052,7 +1263,20 @@ private:
     QRect target = Origin;
     if (!Edges) {
       target.moveTopLeft(Origin.topLeft() + delta);
-      if (const auto *parent = parentWidget()) {
+      if (const auto *parent = parentWidget(); parent && !isWindow()) {
+        // Even when the panel fills the whole surface, a deliberate pull
+        // past an edge must move it. Keep the original grab point throughout.
+        const int slack = QGuiApplication::styleHints()->startDragDistance();
+        if (Detach && !parent->rect()
+                           .adjusted(-slack, -slack, slack, slack)
+                           .contains(target)) {
+          Origin.moveTopLeft(parent->mapToGlobal(Origin.topLeft()));
+          target.moveTopLeft(Origin.topLeft() + delta);
+          Detach(target);
+          if (Handle && QWidget::mouseGrabber() != Handle)
+            Handle->grabMouse();
+          return;
+        }
         const QPoint rest =
             restingPlace(parent->size(), target.size(), layoutDirection());
         if (std::abs(target.left() - rest.x()) < RestSnap)
@@ -1074,18 +1298,25 @@ private:
       if (Edges & Qt::BottomEdge)
         target.setBottom(std::max(Origin.bottom() + delta.y(),
                                   Origin.top() + least.height()));
-      if (parentWidget())
+      if (!isWindow() && parentWidget()) {
         target = target.intersected(parentWidget()->rect());
-      setChosenSize(target.size());
+        setChosenSize(target.size());
+      }
     }
-    setProperty(ViewPositionProperty, target.topLeft());
+    if (isWindow())
+      setGeometry(target);
+    else
+      setProperty(ViewPositionProperty, target.topLeft());
   }
   void finish() {
     Press.reset();
     const bool placed = std::exchange(Moving, false);
     Edges = {};
-    if (Handle)
+    if (Handle) {
+      if (QWidget::mouseGrabber() == Handle)
+        Handle->releaseMouse();
       Handle->setCursor(Qt::OpenHandCursor);
+    }
     if (placed && Placed)
       Placed();
   }
@@ -1094,6 +1325,7 @@ private:
   QString Sheet;
   QPointer<QWidget> Handle;
   Changed Reset, Placed;
+  std::function<void(QRect)> Detach;
   std::optional<QPointF> Press;
   QRect Origin;
   QSize Chosen;
@@ -1225,25 +1457,43 @@ private:
     title->setObjectName("NeverDHarnessTitleBar");
     auto *heading = new QHBoxLayout(title);
     heading->setContentsMargins(0, 0, 0, 0);
-    heading->setSpacing(8);
+    heading->setSpacing(2);
     heading->addWidget(new Grip(Appearance, title));
     Title = new QLabel(title);
     Title->setObjectName("NeverDHarnessTitle");
+    Title->setTextFormat(Qt::PlainText);
+    Title->installEventFilter(this);
     Title->setAttribute(Qt::WA_TransparentForMouseEvents);
     auto font = Title->font();
     font.setBold(true);
     Title->setFont(font);
+    Title->setMinimumWidth(0);
+    Title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    heading->addSpacing(6);
     heading->addWidget(Title, 1);
-    SettingsButton =
-        new GlyphButton(GlyphButton::Glyph::Settings, Appearance, title);
-    SettingsButton->setObjectName("NeverDHarnessSettings");
-    connect(SettingsButton, &QToolButton::clicked, this, [this] {
-      const auto program = harness::findHarnessGuiExecutable();
-      if (program.isEmpty() ||
-          !QProcess::startDetached(program, {"--show-settings"}))
-        setStatus(tr("The standalone NeverD Harness is not available."));
+    NewButton = new GlyphButton(GlyphButton::Glyph::Add, Appearance, title);
+    NewButton->setObjectName("NeverDHarnessNewChat");
+    connect(NewButton, &QToolButton::clicked, this,
+            [this] { requestChat("newChat", {ActiveChat}); });
+    heading->addWidget(NewButton);
+    ChatsButton = new GlyphButton(GlyphButton::Glyph::Chats, Appearance, title);
+    ChatsButton->setObjectName("NeverDHarnessChats");
+    connect(ChatsButton, &QToolButton::clicked, this,
+            [this] { requestChat("listChats"); });
+    ChatMenu = new QMenu(ChatsButton);
+    ChatMenu->setObjectName("NeverDHarnessChatMenu");
+    ChatMenu->installEventFilter(this);
+    heading->addWidget(ChatsButton);
+    FloatButton =
+        new GlyphButton(GlyphButton::Glyph::PopOut, Appearance, title);
+    FloatButton->setObjectName("NeverDHarnessFloat");
+    connect(FloatButton, &QToolButton::clicked, this, [this] {
+      if (Panel->isWindow())
+        dockPanel();
+      else
+        floatPanel(QRect(Panel->mapToGlobal(QPoint{}), Panel->size()));
     });
-    heading->addWidget(SettingsButton);
+    heading->addWidget(FloatButton);
     CloseButton = new GlyphButton(GlyphButton::Glyph::Close, Appearance, title);
     CloseButton->setObjectName("NeverDHarnessClose");
     connect(CloseButton, &QToolButton::clicked, this, [this] { hidePanel(); });
@@ -1251,10 +1501,12 @@ private:
     layout->addWidget(title);
     panel->setHandle(title, [this] { resetChatPlace(); });
     panel->onPlaced([this] { saveChatPlace(); });
+    panel->onDetached([this](QRect bounds) { floatPanel(bounds); });
 
     auto *body = new QVBoxLayout;
     body->setContentsMargins(0, 0, 4, 0);
-    body->setSpacing(12);
+    body->setSpacing(10);
+    body->addWidget(makeCommandBar(panel));
     // An empty conversation says what the Harness does in the middle of the
     // window and offers first questions just above the composer, as VS
     // Code's chat welcomes a new conversation. It scrolls in a small window
@@ -1270,8 +1522,8 @@ private:
     WelcomeContent->setObjectName("NeverDHarnessWelcome");
     WelcomeContent->setAutoFillBackground(false);
     auto *welcome = new QVBoxLayout(WelcomeContent);
-    welcome->setContentsMargins(4, 8, 4, 4);
-    welcome->setSpacing(8);
+    welcome->setContentsMargins(0, 8, 0, 0);
+    welcome->setSpacing(5);
     welcome->addStretch(1);
     WelcomeMark = new Mark(WelcomeMarkSize, Appearance, WelcomeContent);
     welcome->addWidget(WelcomeMark, 0, Qt::AlignHCenter);
@@ -1320,6 +1572,11 @@ private:
                      ? Appearance->codeFont()
                      : QFontDatabase::systemFont(QFontDatabase::FixedFont);
         },
+        [this](ChatTranscript::Tool action, QWidget *owner) {
+          return messageButton(action, owner);
+        },
+        [this](ChatTranscript::Tool action, const QString &id,
+               const QString &text) { messageCommand(action, id, text); },
         panel);
     body->addWidget(History, 1);
     History->hide();
@@ -1330,39 +1587,106 @@ private:
     Status->hide();
     body->addWidget(Status);
 
-    // The composer: the prompt, then what the question takes along and Send,
-    // in one box.
+    // Address and selection have their own line. The model name can shrink
+    // to its sliders without taking space from the question or Send.
     auto *composer = new ComposerBox(Appearance, panel);
     auto *compose = new QVBoxLayout(composer);
-    compose->setContentsMargins(12, 9, 10, 10);
-    compose->setSpacing(7);
-    Prompt = new PromptEdit(Appearance, composer);
-    connect(Prompt, &QPlainTextEdit::textChanged, this,
-            [this] { updateControls(); });
-    compose->addWidget(Prompt);
-    composer->setField(Prompt);
-    auto *commands = new QHBoxLayout;
-    commands->setSpacing(8);
+    compose->setContentsMargins(10, 8, 9, 8);
+    compose->setSpacing(5);
+    auto *attachments = new QHBoxLayout;
+    attachments->setSpacing(4);
     IncludeContext = new ContextChip(Appearance, composer);
-    commands->addWidget(IncludeContext);
-    // Without a binary, a line in the chip's place says to open one, beside
-    // a Send that waits for it.
+    attachments->addWidget(IncludeContext);
     NoBinary = new QLabel(composer);
     NoBinary->setObjectName("NeverDHarnessNoBinary");
     NoBinary->setWordWrap(true);
     NoBinary->setTextFormat(Qt::PlainText);
-    commands->addWidget(NoBinary, 1);
-    commands->addStretch();
+    attachments->addWidget(NoBinary);
+    EditingLabel = new QLabel(composer);
+    EditingLabel->setObjectName("NeverDHarnessEditing");
+    EditingLabel->setTextFormat(Qt::PlainText);
+    EditingLabel->setWordWrap(true);
+    attachments->addWidget(EditingLabel, 1);
+    CancelEdit =
+        new GlyphButton(GlyphButton::Glyph::Close, Appearance, composer);
+    CancelEdit->setObjectName("NeverDHarnessCancelEdit");
+    connect(CancelEdit, &QToolButton::clicked, this, [this] { endEdit(); });
+    attachments->addWidget(CancelEdit);
+    attachments->addStretch();
     if (auto *investigation = dynamic_cast<InvestigationContext *>(&Host)) {
-      Transfer = new QToolButton(composer);
+      Transfer =
+          new GlyphButton(GlyphButton::Glyph::Transfer, Appearance, composer);
       Transfer->setObjectName("NeverDHarnessTransfer");
-      Transfer->setText(QString::fromUtf8("↗"));
-      Transfer->setAutoRaise(true);
       connect(Transfer, &QToolButton::clicked, this, [this, investigation] {
         investigation->previewObservation(Prompt->toPlainText().trimmed());
       });
-      commands->addWidget(Transfer);
+      attachments->addWidget(Transfer);
     }
+    compose->addLayout(attachments);
+
+    Prompt = new PromptEdit(composer);
+    connect(Prompt, &QPlainTextEdit::textChanged, this, [this] {
+      if (EditingKey.isEmpty() && ModelState == Options::Deferred &&
+          !Prompt->document()->isEmpty())
+        requestOptions();
+      updateControls();
+    });
+    compose->addWidget(Prompt);
+    composer->setField(Prompt);
+
+    auto *commands = new QHBoxLayout;
+    commands->setSpacing(4);
+    SettingsButton =
+        new GlyphButton(GlyphButton::Glyph::Settings, Appearance, composer);
+    SettingsButton->setObjectName("NeverDHarnessSettings");
+    ModelMenu = new QMenu(SettingsButton);
+    ModelMenu->setObjectName("NeverDHarnessModelMenu");
+    connect(SettingsButton, &QToolButton::clicked, this, [this] {
+      if (!SessionModelControls || !Ready || !HasProject) {
+        openGlobalSettings();
+      } else if (ModelState == Options::Loaded) {
+        showModelMenu();
+      } else {
+        OpenModel = true;
+        requestOptions();
+      }
+    });
+    connect(qApp, &QGuiApplication::applicationStateChanged, this,
+            [this](Qt::ApplicationState state) {
+              if (state == Qt::ApplicationActive && AwaitingSettings)
+                settingsReturned();
+            });
+    commands->addWidget(SettingsButton);
+    Effort = new GlyphButton(GlyphButton::Glyph::Effort, Appearance, composer);
+    Effort->setObjectName("NeverDHarnessEffort");
+    EffortMenu = new QMenu(Effort);
+    EffortMenu->setObjectName("NeverDHarnessEffortMenu");
+    connect(Effort, &QToolButton::clicked, this, [this] {
+      if (ModelState == Options::Loaded)
+        showEffortMenu();
+      else {
+        OpenEffort = true;
+        requestOptions();
+      }
+    });
+    connect(EffortMenu, &QMenu::triggered, this, [this](QAction *action) {
+      if (SessionModelControls) {
+        auto overrides = SessionModel["overrides"].toObject();
+        if (action->data().isValid())
+          overrides["effort"] = action->data().toString();
+        else
+          overrides.remove("effort");
+        requestChat("setSessionModel", {ActiveChat, overrides});
+      } else {
+        SelectedEffort = action->data().toString();
+        updateModelLabels();
+      }
+      Prompt->setFocus(Qt::OtherFocusReason);
+    });
+    commands->addWidget(Effort);
+    commands->addStretch();
+    Meter = new ContextMeter(Appearance, composer);
+    commands->addWidget(Meter);
     Send = new SendButton(Appearance, composer);
     Send->setObjectName("NeverDHarnessSend");
     connect(Send, &QPushButton::clicked, this, [this] { sendOrStop(); });
@@ -1370,10 +1694,234 @@ private:
     compose->addLayout(commands);
     body->addWidget(composer);
     layout->addLayout(body, 1);
-    auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), panel);
-    escape->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(escape, &QShortcut::activated, this, [this] { hidePanel(); });
+    const auto shortcut = [this, panel](const QKeySequence &key, auto action) {
+      auto *item = new QShortcut(key, panel);
+      item->setContext(Qt::WidgetWithChildrenShortcut);
+      connect(item, &QShortcut::activated, this, action);
+    };
+    shortcut(QKeySequence::New, [this] { NewButton->click(); });
+    shortcut(QKeySequence::Find, [this] { showFind(); });
+    shortcut(QKeySequence(Qt::Key_Escape), [this] {
+      if (!CommandBar->isHidden())
+        closeCommand();
+      else if (!EditingKey.isEmpty())
+        endEdit();
+      else
+        hidePanel();
+    });
     return panel;
+  }
+
+  QWidget *makeCommandBar(QWidget *panel) {
+    auto *row = new QWidget(panel);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+    Find = new QLineEdit(row);
+    Find->setObjectName("NeverDHarnessFind");
+    ChatName = new QLineEdit(row);
+    ChatName->setObjectName("NeverDHarnessChatName");
+    layout->addWidget(Find, 1);
+    layout->addWidget(ChatName, 1);
+    ModelId = new QLineEdit(row);
+    ModelId->setObjectName("NeverDHarnessModelId");
+    layout->addWidget(ModelId, 1);
+    const auto add = [&](GlyphButton::Glyph shape) {
+      auto *button = new GlyphButton(shape, Appearance, row);
+      layout->addWidget(button);
+      return button;
+    };
+    Previous = add(GlyphButton::Glyph::Previous);
+    Next = add(GlyphButton::Glyph::Next);
+    ApplyName = add(GlyphButton::Glyph::Check);
+    CloseCommand = add(GlyphButton::Glyph::Close);
+    connect(Find, &QLineEdit::textChanged, this, [this] { findMatch(false); });
+    connect(Find, &QLineEdit::returnPressed, this, [this] {
+      findMatch(QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier));
+    });
+    connect(Previous, &QToolButton::clicked, this, [this] { findMatch(true); });
+    connect(Next, &QToolButton::clicked, this, [this] { findMatch(false); });
+    connect(ChatName, &QLineEdit::returnPressed, ApplyName,
+            &QToolButton::click);
+    connect(ChatName, &QLineEdit::textChanged, this,
+            [this] { updateControls(); });
+    connect(ModelId, &QLineEdit::returnPressed, ApplyName, &QToolButton::click);
+    connect(ModelId, &QLineEdit::textChanged, this,
+            [this] { updateControls(); });
+    connect(ApplyName, &QToolButton::clicked, this, [this] {
+      if (ModelId->isVisible())
+        setChatModel(ModelId->text().trimmed());
+      else
+        requestChat("renameChat", {ActiveChat, ChatName->text().trimmed()});
+    });
+    connect(CloseCommand, &QToolButton::clicked, this,
+            [this] { closeCommand(); });
+    row->hide();
+    CommandBar = row;
+    return row;
+  }
+
+  void findMatch(bool previous) {
+    const auto text = Find->text();
+    const bool found = History->findText(text, previous);
+    Find->setAccessibleDescription(found ? QString{} : tr("No matches"));
+    Previous->setEnabled(found && !text.isEmpty());
+    Next->setEnabled(Previous->isEnabled());
+    Find->setToolTip(Find->accessibleDescription());
+  }
+
+  enum class Command { Find, Rename, Model };
+  static void hint(QAbstractButton *button, const QString &label) {
+    button->setToolTip(label);
+    button->setAccessibleName(label);
+  }
+
+  void showCommand(Command command) {
+    const bool search = command == Command::Find;
+    const bool model = command == Command::Model;
+    Find->setVisible(search);
+    Previous->setVisible(search);
+    Next->setVisible(search);
+    ApplyName->setVisible(!search);
+    ChatName->setVisible(command == Command::Rename);
+    ModelId->setVisible(model);
+    hint(ApplyName, model ? tr("Use for this chat") : tr("Rename chat"));
+    if (!search) {
+      Find->clear();
+      if (model)
+        ModelId->setText(ModelOptions["model"].toString());
+      else
+        ChatName->setText(ActiveTitle);
+    } else if (Find->text().isEmpty()) {
+      findMatch(false);
+    }
+    CommandBar->show();
+    updateControls();
+    auto *field = search ? Find : model ? ModelId : ChatName;
+    field->setFocus(Qt::ShortcutFocusReason);
+    field->selectAll();
+  }
+
+  void showFind() {
+    if (!History->empty() && PendingChat.isEmpty() &&
+        (CommandBar->isHidden() || !Find->isHidden()))
+      showCommand(Command::Find);
+  }
+
+  void closeCommand() {
+    if (PendingChat == "renameChat" || PendingChat == "setSessionModel")
+      return;
+    Find->clear();
+    CommandBar->hide();
+    updateControls();
+    Prompt->setFocus(Qt::ShortcutFocusReason);
+  }
+
+  using Tool = ChatTranscript::Tool;
+  QToolButton *messageButton(Tool action, QWidget *owner) {
+    using Glyph = GlyphButton::Glyph;
+    const auto shape = action == Tool::Copy    ? Glyph::Copy
+                       : action == Tool::Edit  ? Glyph::Edit
+                       : action == Tool::Quote ? Glyph::Quote
+                                               : Glyph::Reuse;
+    auto *button = new GlyphButton(shape, Appearance, owner);
+    button->setObjectName(action == Tool::Copy   ? "NeverDHarnessCopyMessage"
+                          : action == Tool::Edit ? "NeverDHarnessEditMessage"
+                          : action == Tool::Quote
+                              ? "NeverDHarnessQuoteMessage"
+                              : "NeverDHarnessReuseMessage");
+    if (action == Tool::Copy) {
+      auto *restore = new QTimer(button);
+      restore->setSingleShot(true);
+      connect(button, &QToolButton::clicked, button, [button, restore] {
+        button->setGlyph(Glyph::Check);
+        restore->start(1000);
+      });
+      connect(restore, &QTimer::timeout, button,
+              [button] { button->setGlyph(Glyph::Copy); });
+    }
+    return button;
+  }
+
+  // A draft never leaves this panel until the user sends it. Keep cursor,
+  // selection, attachment choice and local effort with its own conversation.
+  struct Draft {
+    QString Text;
+    int Anchor = 0;
+    int Position = 0;
+    bool Attach = true;
+    std::optional<QString> Effort;
+  };
+
+  Draft draft() const {
+    const auto cursor = Prompt->textCursor();
+    return {Prompt->toPlainText(), cursor.anchor(), cursor.position(),
+            IncludeContext->isChecked(), SelectedEffort};
+  }
+
+  void restoreDraft(const Draft &saved) {
+    SelectedEffort = saved.Effort;
+    updateModelLabels();
+    IncludeContext->setChecked(saved.Attach);
+    Prompt->setPlainText(saved.Text);
+    auto cursor = Prompt->textCursor();
+    cursor.setPosition(saved.Anchor);
+    cursor.setPosition(saved.Position, QTextCursor::KeepAnchor);
+    Prompt->setTextCursor(cursor);
+    Prompt->setFocus(Qt::ShortcutFocusReason);
+  }
+
+  void updatePromptHint() {
+    Prompt->setPlaceholderText(EditingKey.isEmpty()
+                                   ? tr("Ask about this function…")
+                                   : tr("Edit message"));
+    Prompt->setToolTip(EditingKey.isEmpty()
+                           ? tr("Enter to send · Shift+Enter for a new line")
+                           : tr("Enter to save · Esc to cancel"));
+  }
+
+  void messageCommand(Tool action, const QString &id, const QString &source) {
+    if (action == Tool::Copy) {
+      QGuiApplication::clipboard()->setText(source);
+      return;
+    }
+    if (!EditingKey.isEmpty() || !PendingChat.isEmpty() || Running)
+      return;
+    if (!CommandBar->isHidden())
+      closeCommand();
+    if (action == Tool::Edit) {
+      if (!ChatControls || id.isEmpty())
+        return;
+      BeforeEdit = draft();
+      EditingKey = id;
+      updatePromptHint();
+      Prompt->setPlainText(source);
+      Prompt->moveCursor(QTextCursor::End);
+      updateControls();
+    } else {
+      auto cursor = Prompt->textCursor();
+      cursor.movePosition(QTextCursor::End);
+      cursor.beginEditBlock();
+      if (!Prompt->document()->isEmpty())
+        cursor.insertText("\n\n");
+      if (action == Tool::Quote)
+        cursor.insertText("> " + QString(source).replace("\n", "\n> ") +
+                          "\n\n");
+      else
+        cursor.insertText(source);
+      cursor.endEditBlock();
+      Prompt->setTextCursor(cursor);
+    }
+    Prompt->setFocus(Qt::ShortcutFocusReason);
+  }
+
+  void endEdit() {
+    if (EditingKey.isEmpty() || !PendingChat.isEmpty())
+      return;
+    EditingKey.clear();
+    updatePromptHint();
+    restoreDraft(std::exchange(BeforeEdit, {}));
+    updateControls();
   }
 
   // A teaching card, shown once beside the button, as Fluent teaches a new
@@ -1409,19 +1957,40 @@ private:
       OpenAction->setText(tr("Open NeverD Harness"));
     if (LauncherAction)
       LauncherAction->setText(tr("Show Ask Harness button"));
-    Title->setText(tr("NeverD Harness"));
+    updateTitle();
+    hint(NewButton, tr("New chat"));
+    NewButton->setToolTip(
+        NewButton->accessibleName() + "  ·  " +
+        QKeySequence(QKeySequence::New).toString(QKeySequence::NativeText));
+    hint(ChatsButton, tr("Chat history"));
+    hint(Previous, tr("Previous match"));
+    hint(Next, tr("Next match"));
+    hint(ApplyName,
+         ModelId->isVisible() ? tr("Use for this chat") : tr("Rename chat"));
+    hint(CloseCommand, tr("Close (Esc)"));
+    hint(CancelEdit, tr("Cancel edit"));
+    EditingLabel->setText(tr("Editing · Save without sending"));
+    Find->setPlaceholderText(tr("Find in chat"));
+    Find->setAccessibleName(Find->placeholderText());
+    ChatName->setPlaceholderText(tr("Chat name"));
+    ChatName->setAccessibleName(ChatName->placeholderText());
+    ModelId->setPlaceholderText(tr("Model ID for this chat"));
+    ModelId->setAccessibleName(ModelId->placeholderText());
+    Title->setAlignment(Qt::AlignVCenter | Qt::AlignAbsolute |
+                        (Title->layoutDirection() == Qt::RightToLeft
+                             ? Qt::AlignRight
+                             : Qt::AlignLeft));
     if (Transfer) {
       Transfer->setToolTip(tr("Send selection to linked investigation…"));
       Transfer->setAccessibleName(Transfer->toolTip());
     }
-    SettingsButton->setToolTip(tr("Model settings…"));
-    SettingsButton->setAccessibleName(SettingsButton->toolTip());
+    updateModelLabels();
+    updateFloatButton();
     CloseButton->setToolTip(tr("Close (Esc)"));
     CloseButton->setAccessibleName(tr("Close the conversation"));
     Panel->findChild<QWidget *>("NeverDHarnessTitleBar")
         ->setToolTip(tr("Drag to move · Double-click to put it back"));
-    Prompt->setPlaceholderText(tr("Ask about this function…"));
-    Prompt->setToolTip(tr("Enter to send · Shift+Enter for a new line"));
+    updatePromptHint();
     NoBinary->setText(tr("Open a binary to ask about its analysis."));
     IncludeContext->setToolTip(tr("Attach current selection"));
     IncludeContext->setAccessibleName(IncludeContext->toolTip());
@@ -1434,8 +2003,10 @@ private:
         tr("Explain what this function does"),
         tr("Who calls this function, and with what arguments?"),
         tr("Suggest names and types for its variables")};
-    for (int index = 0; index < SuggestionCount; ++index)
+    for (int index = 0; index < SuggestionCount; ++index) {
       Suggestions[index]->setText(suggestions[index]);
+      Suggestions[index]->setToolTip(suggestions[index]);
+    }
     TeachingTitle->setText(tr("Ask NeverD Harness"));
     TeachingText->setText(
         tr("Ask about the function you are reading. Drag the button or the "
@@ -1468,6 +2039,39 @@ private:
   }
 
   bool eventFilter(QObject *object, QEvent *event) override {
+    if (object == ChatMenu && HistoryControls && ChatMenu->isVisible()) {
+      // QMenu can activate the row on a right release. Consume the whole
+      // gesture so deleting another chat never switches away from this one.
+      if (event->type() == QEvent::MouseButtonPress ||
+          event->type() == QEvent::MouseButtonRelease) {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        if (mouse->button() == Qt::RightButton) {
+          if (event->type() == QEvent::MouseButtonRelease)
+            showChatActions(ChatMenu->actionAt(mouse->pos()),
+                            mouse->globalPosition().toPoint());
+          return true;
+        }
+      }
+      if (event->type() == QEvent::ContextMenu) {
+        const auto *menu = static_cast<QContextMenuEvent *>(event);
+        if (menu->reason() == QContextMenuEvent::Mouse)
+          showChatActions(ChatMenu->actionAt(menu->pos()), menu->globalPos());
+        else if (auto *item = ChatMenu->activeAction())
+          showChatActions(item, ChatMenu->mapToGlobal(
+                                    ChatMenu->actionGeometry(item).center()));
+        return true;
+      }
+    }
+    if (object == Title && (event->type() == QEvent::Resize ||
+                            event->type() == QEvent::FontChange))
+      updateTitle();
+    if (object == Panel.data() && event->type() == QEvent::Close &&
+        Panel->isWindow()) {
+      // The host owns the mount. A window-manager close is still Hide.
+      event->ignore();
+      hidePanel();
+      return true;
+    }
     if (object == Ball.data() && handleLauncherDrag(event))
       return true;
     if (object == Ball.data() && event->type() == QEvent::ContextMenu) {
@@ -1668,6 +2272,9 @@ private:
         size.metaType().id() == QMetaType::QSize)
       Panel->setChosenSize(size.toSize().expandedTo(ChatMinimumSize));
     applyPlaces();
+    const auto geometry = settings.value(ChatWindowKey).toByteArray();
+    if (!geometry.isEmpty())
+      floatPanel({}, geometry);
   }
 
   // The button keeps its distance from the workbench's bottom-right corner,
@@ -1687,7 +2294,8 @@ private:
     } else {
       Ball->setProperty(ViewPositionProperty, QVariant());
     }
-    if (const auto *parent = Panel->parentWidget()) {
+    if (const auto *parent = Panel->parentWidget();
+        parent && !Panel->isWindow()) {
       const QSize size = Panel->sizeHint();
       const QSize room = parent->size() - size;
       Panel->setProperty(
@@ -1699,7 +2307,57 @@ private:
     }
   }
 
+  void updateFloatButton() {
+    const bool floating = Panel->isWindow();
+    FloatButton->setGlyph(floating ? GlyphButton::Glyph::Dock
+                                   : GlyphButton::Glyph::PopOut);
+    const auto label = floating ? tr("Return chat to the workbench")
+                                : tr("Open chat in a separate window");
+    FloatButton->setToolTip(label);
+    FloatButton->setAccessibleName(label);
+    updateTitle();
+  }
+
+  // The same mounted view and worker survive both transitions. The
+  // workbench-relative size and position are separate from screen geometry.
+  void floatPanel(QRect bounds, const QByteArray &geometry = {}) {
+    const bool show = Panel->isVisible();
+    // Keep the styled background in both roles. Enabling translucency on
+    // an already shown card suppresses that fill even after docking again.
+    Panel->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint);
+    if (!geometry.isEmpty()) {
+      if (!Panel->restoreGeometry(geometry))
+        return dockPanel();
+    } else {
+      Panel->setGeometry(bounds);
+    }
+    updateFloatButton();
+    if (show) {
+      Panel->show();
+      Panel->raise();
+      Panel->activateWindow();
+      Prompt->setFocus();
+      saveChatPlace();
+    }
+  }
+  void dockPanel() {
+    QSettings().remove(ChatWindowKey);
+    const bool show = Panel->isVisible();
+    Panel->setWindowFlags(Qt::Widget);
+    updateFloatButton();
+    applyPlaces();
+    if (show) {
+      Panel->show();
+      Panel->raise();
+      Panel->window()->activateWindow();
+      Prompt->setFocus();
+    }
+  }
   void saveChatPlace() {
+    if (Panel->isWindow()) {
+      QSettings().setValue(ChatWindowKey, Panel->saveGeometry());
+      return;
+    }
     const auto *parent = Panel->parentWidget();
     if (!parent)
       return;
@@ -1729,6 +2387,8 @@ private:
   // A double click on the title puts the conversation back where it opens,
   // at its first size.
   void resetChatPlace() {
+    if (Panel->isWindow())
+      dockPanel();
     ChatPlace.reset();
     Panel->setChosenSize(ChatSize);
     QSettings settings;
@@ -1743,6 +2403,10 @@ private:
       showPanel(true);
     } else if (!Panel->isAncestorOf(current)) {
       FocusBefore = current;
+      if (Panel->isWindow()) {
+        Panel->raise();
+        Panel->activateWindow();
+      }
       Prompt->setFocus(Qt::ShortcutFocusReason);
     } else {
       hidePanel();
@@ -1757,10 +2421,15 @@ private:
     Panel->show();
     Panel->raise();
     Ball->setUnread(false);
-    if (focus)
+    if (focus) {
+      if (Panel->isWindow())
+        Panel->activateWindow();
       Prompt->setFocus(Qt::OtherFocusReason);
+    }
     if (!Ready)
       openConversation(Host.captureContext());
+    else if (ModelState == Options::Loaded)
+      requestOptions();
   }
 
   // Closing gives the keyboard back to the view that had it, as VS Code's
@@ -1768,8 +2437,11 @@ private:
   void hidePanel() {
     const bool hadFocus = Panel->isAncestorOf(QApplication::focusWidget());
     Panel->hide();
-    if (hadFocus && FocusBefore && FocusBefore->isVisible())
+    if (hadFocus && FocusBefore && FocusBefore->isVisible()) {
+      if (Panel->isWindow())
+        FocusBefore->window()->activateWindow();
       FocusBefore->setFocus(Qt::OtherFocusReason);
+    }
   }
 
   void maybeTeach() {
@@ -1815,6 +2487,209 @@ private:
     hint->open();
   }
 
+  void updateTitle() {
+    const QString brand = tr("NeverD Harness");
+    auto name = ActiveTitle;
+    if (name.isEmpty() && ActiveNumber > 1)
+      name = tr("New chat %1").arg(ActiveNumber);
+    // Prefer the current name to an orphaned separator on small cards.
+    const auto metrics = Title->fontMetrics();
+    const auto prefix = brand + "  ·  ";
+    if (name.isEmpty())
+      name = brand;
+    else if (Title->width() >= metrics.horizontalAdvance(prefix) +
+                                   std::min(metrics.horizontalAdvance(name),
+                                            8 * metrics.averageCharWidth()))
+      name.prepend(prefix);
+    Title->setText(metrics.elidedText(name, Qt::ElideRight, Title->width()));
+    Title->setAccessibleName(name);
+    // The title bar can show a private excerpt; the OS window list cannot.
+    if (Panel)
+      Panel->setWindowTitle(brand);
+  }
+
+  void requestChat(const QString &action, const QJsonArray &args = {}) {
+    if (!ChatControls || !Ready || !HasProject || Running ||
+        !PendingChat.isEmpty())
+      return;
+    PendingChat = action;
+    updateControls();
+    if (!invoke(action, args))
+      disconnected(tr("Could not initialize NeverD Harness CLI."), true);
+  }
+
+  void confirmRemoval(const QJsonArray &ids,
+                      const std::optional<QString> &name = std::nullopt) {
+    const bool clear = !name;
+    const auto title = clear ? tr("Clear chat history?") : tr("Delete chat?");
+    const auto text =
+        clear ? tr("All chats for this file, including pinned chats and "
+                   "drafts, will be deleted. This cannot be undone.")
+              : tr("“%1” and its draft will be deleted. This cannot be undone.")
+                    .arg(*name);
+    auto *box = new QMessageBox(QMessageBox::NoIcon, title, {},
+                                QMessageBox::NoButton, Panel);
+    box->setOption(QMessageBox::Option::DontUseNativeDialog);
+    box->setAttribute(Qt::WA_DeleteOnClose);
+    box->setObjectName("NeverDHarnessConfirmRemoval");
+    box->setTextFormat(Qt::PlainText);
+    box->setText(text);
+    auto *cancel = box->addButton(tr("Cancel"), QMessageBox::RejectRole);
+    auto *remove =
+        box->addButton(clear ? tr("Clear history") : tr("Delete chat"),
+                       QMessageBox::DestructiveRole);
+    remove->setObjectName("NeverDHarnessConfirmDelete");
+    box->setDefaultButton(cancel);
+    box->setEscapeButton(cancel);
+    connect(box, &QMessageBox::buttonClicked, this,
+            [this, remove, ids, clear, chat = ActiveChat,
+             binding = Binding](QAbstractButton *button) {
+              if (button != remove || !HistoryControls || chat != ActiveChat ||
+                  binding != Binding)
+                return;
+              if (clear)
+                requestChat("clearChats", {chat, ids});
+              else
+                requestChat("deleteChat", {chat, ids.first()});
+            });
+    box->open();
+  }
+
+  void showChatActions(QAction *row, const QPoint &where) {
+    if (!row || !row->objectName().startsWith("NeverDHarnessSession:"))
+      return;
+    const auto id = row->data().toString();
+    const auto name = row->property("chatName").toString();
+    ChatMenu->close();
+    auto *menu = new QMenu(ChatsButton);
+    menu->setObjectName("NeverDHarnessChatActions");
+    connect(menu, &QMenu::aboutToHide, menu, &QObject::deleteLater);
+    auto *remove = menu->addAction(tr("Delete chat…"), this, [this, id, name] {
+      confirmRemoval({id}, name);
+    });
+    remove->setObjectName("NeverDHarnessDeleteChat");
+    menu->popup(where);
+  }
+
+  void showChats(const QJsonArray &items, bool pinned) {
+    if (!Panel->isVisible())
+      return;
+    ChatMenu->clear();
+    const int nameWidth = std::clamp(Panel->width() - 100, 180, 360);
+    const auto metrics = ChatMenu->fontMetrics();
+    bool section = false;
+    QJsonArray ids;
+    for (const auto &value : items) {
+      const auto entry = value.toObject();
+      const auto id = entry["id"].toString();
+      auto name = entry["title"].toString().simplified();
+      if (name.isEmpty())
+        name = tr("New chat %1").arg(entry["number"].toInt());
+      if (entry["pinned"].toBool() != section) {
+        section = !section;
+        ChatMenu->addSection(section ? tr("Pinned") : tr("Recent chats"));
+      }
+      const auto label = metrics.elidedText(name, Qt::ElideRight, nameWidth);
+      auto *choice = ChatMenu->addAction(QString(label).replace("&", "&&"));
+      choice->setObjectName("NeverDHarnessSession:" + id);
+      choice->setData(id);
+      choice->setProperty("chatName", name);
+      ids.append(id);
+      choice->setCheckable(true);
+      choice->setChecked(id == ActiveChat);
+      connect(choice, &QAction::triggered, this, [this, id] {
+        if (id != ActiveChat)
+          requestChat("switchChat", {ActiveChat, id});
+      });
+    }
+    if (!items.isEmpty()) {
+      ChatMenu->addSeparator();
+      auto *rename = ChatMenu->addAction(tr("Rename chat"));
+      rename->setObjectName("NeverDHarnessRenameChat");
+      connect(rename, &QAction::triggered, this,
+              [this] { showCommand(Command::Rename); });
+      auto *pin =
+          ChatMenu->addAction(pinned ? tr("Unpin chat") : tr("Pin chat"));
+      pin->setObjectName("NeverDHarnessPinChat");
+      connect(pin, &QAction::triggered, this, [this, pinned] {
+        requestChat("pinChat", {ActiveChat, !pinned});
+      });
+    }
+    if (!History->empty()) {
+      ChatMenu->addSeparator();
+      auto *search = ChatMenu->addAction(
+          tr("Find in chat") + "\t" +
+          QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText));
+      connect(search, &QAction::triggered, this, [this] { showFind(); });
+      auto *copy = ChatMenu->addAction(tr("Copy chat as Markdown"));
+      copy->setObjectName("NeverDHarnessCopyChat");
+      connect(copy, &QAction::triggered, this, [this] {
+        QGuiApplication::clipboard()->setText(History->markdown());
+      });
+    }
+    if (HistoryControls && !ids.isEmpty()) {
+      ChatMenu->addSeparator();
+      auto *clear = ChatMenu->addAction(tr("Clear chat history…"), this,
+                                        [this, ids] { confirmRemoval(ids); });
+      clear->setObjectName("NeverDHarnessClearChats");
+    }
+    if (ChatMenu->isEmpty())
+      return;
+    const int x = ChatsButton->layoutDirection() == Qt::RightToLeft
+                      ? 0
+                      : ChatsButton->width() - ChatMenu->sizeHint().width();
+    ChatMenu->popup(
+        ChatsButton->mapToGlobal(QPoint(x, ChatsButton->height() + 4)));
+  }
+
+  void receiveChats(const QJsonObject &message) {
+    if (message["action"] != PendingChat || PendingChat.isEmpty())
+      return;
+    const auto action = std::exchange(PendingChat, {});
+    const auto next = message["active"].toString();
+    if (next != ActiveChat) {
+      Drafts.insert(ActiveChat, draft());
+      ActiveChat = next;
+      if (!CommandBar->isHidden())
+        closeCommand();
+      restoreDraft(Drafts.take(ActiveChat));
+      History->scrollToTail();
+    } else if (action == "editMessage") {
+      endEdit();
+    } else if (action == "renameChat") {
+      closeCommand();
+    }
+    const auto items = message["items"].toArray();
+    if (action == "deleteChat" || action == "clearChats") {
+      // The active chat may have just changed and stashed its old draft.
+      QSet<QString> retained;
+      for (const auto &item : items)
+        retained.insert(item.toObject()["id"].toString());
+      Drafts.removeIf(
+          [&](const auto &entry) { return !retained.contains(entry.key()); });
+      Meter->hide();
+    }
+    bool pinned = false;
+    ActiveTitle.clear();
+    for (const auto &value : items) {
+      const auto entry = value.toObject();
+      if (entry["id"] == ActiveChat) {
+        ActiveTitle = entry["title"].toString().simplified();
+        ActiveNumber = entry["number"].toInt();
+        pinned = entry["pinned"].toBool();
+        break;
+      }
+    }
+    if (message.contains("options"))
+      receiveOptions(message);
+    updateTitle();
+    updateControls();
+    if (action == "listChats")
+      showChats(items, pinned);
+    else
+      setStatus({});
+  }
+
   void updateContext(const QJsonObject &context) {
     const bool wasLoaded = HasProject;
     HasProject = context.value("loaded").toBool();
@@ -1827,8 +2702,6 @@ private:
         : !address.isEmpty() ? tr("Current address · %1").arg(address)
                              : tr("Current workbench project"));
     IncludeContext->setAccessibleDescription(IncludeContext->text());
-    IncludeContext->setVisible(HasProject);
-    NoBinary->setVisible(!HasProject);
     Ball->setSubject(HasProject ? (!function.isEmpty() ? function : address)
                                 : QString());
     updateControls();
@@ -1842,16 +2715,224 @@ private:
     History->setVisible(hasMessages);
   }
 
+  static QString effortLabel(const QString &key) {
+    if (key == "off")
+      return tr("Off");
+    if (key == "low")
+      return tr("Low");
+    if (key == "medium")
+      return tr("Medium");
+    if (key == "high")
+      return tr("High");
+    if (key == "xhigh")
+      return tr("Extra high");
+    if (key == "max")
+      return tr("Maximum");
+    return tr("Auto");
+  }
+
+  QString currentEffort() const {
+    return SelectedEffort.value_or(ModelOptions.value("effort").toString());
+  }
+
+  void updateModelLabels() {
+    const auto model = ModelOptions.value("model").toString();
+    SettingsButton->setText(model.isEmpty() ? tr("Model settings…") : model);
+    const auto hint = model.isEmpty() ? tr("Model settings…")
+                                      : tr("Model settings… · %1").arg(model);
+    SettingsButton->setAccessibleName(hint);
+    SettingsButton->setToolTip(
+        Qt::mightBeRichText(hint) ? Qt::convertFromPlainText(hint) : hint);
+    const bool known = ModelState == Options::Loaded;
+    Effort->setText(known ? tr("Effort: %1").arg(effortLabel(currentEffort()))
+                          : tr("Reasoning effort"));
+    Effort->setCompactText(known ? effortLabel(currentEffort()) : QString{});
+    Effort->setAccessibleName(tr("Reasoning effort"));
+    Effort->setToolTip(known ? Effort->text() : Effort->accessibleName());
+    Effort->setAccessibleDescription(Effort->toolTip());
+    Effort->setVisible(ModelState != Options::Unavailable && HasProject &&
+                       (!known || !model.isEmpty()));
+  }
+
+  void requestOptions() {
+    if (ModelState == Options::Unavailable || ModelState == Options::Loading ||
+        Running)
+      return;
+    if (invoke("modelOptions"))
+      ModelState = Options::Loading;
+    else
+      disconnected(tr("Could not initialize NeverD Harness CLI."), true);
+  }
+
+  void settingsReturned() {
+    AwaitingSettings = false;
+    RefreshModel = AnalysisReady && ModelState != Options::Unavailable;
+    requestOptions();
+  }
+
+  void openGlobalSettings() {
+    const auto program = harness::findHarnessGuiExecutable();
+    if (program.isEmpty() ||
+        !QProcess::startDetached(program, {"--show-settings"})) {
+      setStatus(tr("The standalone NeverD Harness is not available."));
+      return;
+    }
+    AwaitingSettings = true;
+  }
+
+  void setChatModel(const QString &id) {
+    auto overrides = SessionModel["overrides"].toObject();
+    if (id.isEmpty())
+      overrides.remove("model");
+    else
+      overrides["model"] = id;
+    requestChat("setSessionModel", {ActiveChat, overrides});
+  }
+
+  void showModelMenu() {
+    const auto current = ModelOptions["model"].toString();
+    if (current.isEmpty()) {
+      openGlobalSettings();
+      return;
+    }
+    ModelMenu->clear();
+    const bool inherited =
+        !SessionModel["overrides"].toObject().contains("model");
+    const auto label = [&](const QString &text) {
+      return ModelMenu->fontMetrics()
+          .elidedText(text, Qt::ElideMiddle, 340)
+          .replace("&", "&&");
+    };
+    auto *follow = ModelMenu->addAction(
+        label(tr("Follow global · %1")
+                  .arg(SessionModel["globalModel"].toString())),
+        this, [this] { setChatModel({}); });
+    follow->setObjectName("NeverDHarnessFollowModel");
+    follow->setCheckable(true);
+    follow->setChecked(inherited);
+    for (const auto &entry : SessionModel["models"].toArray()) {
+      const auto id = entry.toString();
+      auto *pick = ModelMenu->addAction(label(id), this,
+                                        [this, id] { setChatModel(id); });
+      pick->setCheckable(true);
+      pick->setChecked(!inherited && current == id);
+    }
+    auto *choose =
+        ModelMenu->addAction(tr("Set model for this chat…"), this,
+                             [this] { showCommand(Command::Model); });
+    choose->setObjectName("NeverDHarnessSetChatModel");
+    ModelMenu->addSeparator();
+    ModelMenu->addAction(tr("Global model settings…"), this,
+                         &FloatingChat::openGlobalSettings);
+    const auto box = ModelMenu->sizeHint();
+    const int x = SettingsButton->layoutDirection() == Qt::RightToLeft
+                      ? SettingsButton->width() - box.width()
+                      : 0;
+    ModelMenu->popup(SettingsButton->mapToGlobal(QPoint(x, -box.height() - 4)));
+  }
+
+  void showEffortMenu() {
+    if (!Effort->isVisible() || !Effort->isEnabled())
+      return;
+    EffortMenu->clear();
+    for (const auto &entry : ModelOptions.value("levels").toArray()) {
+      const auto level = entry.toString();
+      auto *choice = EffortMenu->addAction(effortLabel(level));
+      choice->setData(level);
+      choice->setCheckable(true);
+      choice->setChecked(level == currentEffort());
+    }
+    if (SessionModelControls &&
+        SessionModel["overrides"].toObject().contains("effort")) {
+      EffortMenu->addSeparator();
+      auto *follow = EffortMenu->addAction(
+          tr("Follow global · %1")
+              .arg(effortLabel(SessionModel["globalEffort"].toString())));
+      follow->setObjectName("NeverDHarnessFollowEffort");
+    }
+    if (EffortMenu->isEmpty())
+      return;
+    EffortMenu->setMinimumWidth(std::max(
+        Effort->width(),
+        EffortMenu->fontMetrics().horizontalAdvance(tr("Reasoning effort")) +
+            2 * EffortMenu->style()->pixelMetric(QStyle::PM_SmallIconSize)));
+    const auto box = EffortMenu->sizeHint();
+    const int x = Effort->layoutDirection() == Qt::RightToLeft
+                      ? Effort->width() - box.width()
+                      : 0;
+    EffortMenu->popup(Effort->mapToGlobal(QPoint(x, -box.height() - 4)));
+  }
+
+  void receiveOptions(const QJsonObject &message) {
+    const auto next = message.value("options").toObject();
+    const bool saved = message["action"] == "setSessionModel";
+    if (saved) {
+      PendingChat.clear();
+      if (ModelId->isVisible())
+        closeCommand();
+      setStatus({});
+      Meter->hide();
+    }
+    SessionModel = message["sessionModel"].toObject();
+    if (AnalysisReady && message["refreshModel"].toBool())
+      RefreshModel = true;
+    if (!saved && message.value("type") == "model_options" &&
+        ModelOptions != next) {
+      // Do not lose a conversation-only pick if the dialog was canceled.
+      SelectedEffort.reset();
+      Meter->hide();
+      RefreshModel = AnalysisReady;
+    }
+    ModelOptions = next;
+    ModelState = Options::Loaded;
+    updateModelLabels();
+    updateControls();
+    if (std::exchange(OpenModel, false) && SettingsButton->isVisible())
+      showModelMenu();
+    if (std::exchange(OpenEffort, false))
+      showEffortMenu();
+  }
+
   void updateControls() {
     if (!Panel)
       return;
+    const bool editing = !EditingKey.isEmpty();
+    const bool renaming = !CommandBar->isHidden() && Find->isHidden();
+    const bool pending = !PendingChat.isEmpty();
+    const bool idle = !Running && !pending && !editing && !renaming;
     for (auto *suggestion : Suggestions)
-      suggestion->setEnabled(HasProject && !Running);
-    Send->setText(Running ? tr("Stop") : tr("Send"));
+      suggestion->setEnabled(HasProject && idle);
+    for (auto *command : {NewButton, ChatsButton}) {
+      command->setVisible(!Ready || ChatControls);
+      command->setEnabled(idle && ChatControls && Ready && HasProject);
+    }
+    ChatName->setReadOnly(pending);
+    ModelId->setReadOnly(pending);
+    ApplyName->setEnabled(!pending &&
+                          !(ModelId->isHidden() ? ChatName : ModelId)
+                               ->text()
+                               .trimmed()
+                               .isEmpty());
+    History->setCommandsEnabled(idle);
+    Prompt->setReadOnly(pending);
+    IncludeContext->setVisible(!editing && HasProject);
+    NoBinary->setVisible(!editing && !HasProject);
+    EditingLabel->setVisible(editing);
+    CancelEdit->setVisible(editing);
+    CancelEdit->setEnabled(!pending);
+    if (Transfer)
+      Transfer->setVisible(!editing);
+    SettingsButton->setEnabled(idle);
+    Effort->setEnabled(idle);
+    if (!idle && EffortMenu->isVisible())
+      EffortMenu->close();
+    Send->setAction(Running, editing);
+    Send->setText(Running ? tr("Stop") : editing ? tr("Save") : tr("Send"));
     Send->setToolTip(Running ? tr("Stop the current response")
                              : Prompt->toolTip());
-    Send->setEnabled(
-        Running || (HasProject && !Prompt->toPlainText().trimmed().isEmpty()));
+    Send->setEnabled(Running || (!pending && !renaming && HasProject &&
+                                 (!editing || (ChatControls && Ready)) &&
+                                 !Prompt->toPlainText().trimmed().isEmpty()));
     Ball->setBusy(Running);
   }
 
@@ -1867,6 +2948,13 @@ private:
   }
 
   void sendOrStop() {
+    if (!Send->isEnabled())
+      return;
+    if (!EditingKey.isEmpty()) {
+      requestChat("editMessage",
+                  {ActiveChat, EditingKey, Prompt->toPlainText()});
+      return;
+    }
     if (Running) {
       if (!Pending.isEmpty()) {
         Pending = {};
@@ -1887,6 +2975,8 @@ private:
       context.remove("function_address");
       context.remove("selection_text");
     }
+    if (AwaitingSettings)
+      settingsReturned();
     Pending = {{"text", text}, {"context", context}};
     Running = true;
     updateControls();
@@ -1915,6 +3005,13 @@ private:
   }
 
   void preparePending() {
+    if (AnalysisReady && RefreshModel) {
+      RefreshModel = false;
+      AnalysisReady = false;
+      if (!invoke("refreshModel"))
+        disconnected(tr("Could not prepare NeverD Harness analysis."), true);
+      return;
+    }
     if (AnalysisReady) {
       submit();
       return;
@@ -1937,12 +3034,26 @@ private:
   }
 
   void submit() {
-    showConversation(true);
     const auto request = std::exchange(Pending, {});
-    if (!invoke("send", {request.value("text"), request.value("context")})) {
+    QJsonArray arguments{request.value("text"), request.value("context")};
+    if (SelectedEffort) {
+      if (!ModelOptions.value("levels").toArray().contains(*SelectedEffort)) {
+        // Settings changed between the preview and the binding. Let the
+        // user choose again rather than sending with a different policy.
+        SelectedEffort.reset();
+        Running = false;
+        updateModelLabels();
+        updateControls();
+        setStatus(tr("The model changed. Choose the reasoning effort again."));
+        return;
+      }
+      arguments.append(*SelectedEffort);
+    }
+    if (!invoke("send", arguments)) {
       disconnected(tr("The question could not be delivered."), true);
       return;
     }
+    showConversation(true);
     Prompt->clear();
     setStatus(tr("Analyzing the captured selection…"));
   }
@@ -1955,12 +3066,36 @@ private:
         return;
       }
       Ready = true;
+      ChatControls = message.value("chatControls").toBool();
+      HistoryControls = message.value("historyControls").toBool();
+      SessionModelControls = message.value("sessionModelControls").toBool();
+      ActiveChat = message.value("session").toString();
+      ActiveTitle = message.value("title").toString().simplified();
+      ActiveNumber = message.value("number").toInt(1);
+      updateTitle();
+      updateControls();
+      ModelState = message.value("modelControls").toBool()
+                       ? Options::Deferred
+                       : Options::Unavailable;
+      if (ModelState == Options::Deferred && message.contains("options"))
+        receiveOptions(message);
+      else {
+        updateModelLabels();
+        if (!Prompt->toPlainText().isEmpty())
+          requestOptions();
+      }
       if (Pending.isEmpty())
         setStatus({});
       else
         preparePending();
+    } else if (type == "chats") {
+      receiveChats(message);
+    } else if (type == "model_options") {
+      receiveOptions(message);
     } else if (type == "analysis_ready") {
       AnalysisReady = true;
+      if (ModelState != Options::Unavailable)
+        receiveOptions(message);
       if (!Pending.isEmpty())
         submit();
     } else if (type == "messages") {
@@ -1974,8 +3109,12 @@ private:
     } else if (type == "error" && message.value("fatal").toBool()) {
       disconnected(message.value("text").toString(), true);
     } else if (type == "response" && message.contains("error")) {
+      PendingChat.clear();
+      updateControls();
       setStatus(message.value("error").toString());
     } else if (type == "state" || type == "error") {
+      if (type == "error")
+        PendingChat.clear();
       if (!Pending.isEmpty()) {
         if (type == "state")
           return;
@@ -1988,6 +3127,17 @@ private:
       if (Running && !message.value("running").toBool() && !Panel->isVisible())
         Ball->setUnread(true);
       Running = message.value("running").toBool();
+      if (type == "state" && !Running) {
+        const auto tokens = message.value("tokens").toInteger();
+        const auto trigger = message.value("trigger").toInteger();
+        Meter->setUsage(tokens, trigger);
+        const auto hint = message.value("estimated").toBool()
+                              ? tr("%1 / %2 tokens · Estimated")
+                              : tr("%1 / %2 tokens");
+        Meter->setToolTip(
+            hint.arg(QLocale().toString(tokens), QLocale().toString(trigger)));
+        Meter->setAccessibleName(Meter->toolTip());
+      }
       setStatus(type == "error" ? message.value("text").toString()
                 : Running       ? message.value("activity").toString()
                                 : QString{});
@@ -2005,7 +3155,23 @@ private:
     Process.close();
     const bool wasRunning = Running;
     Running = Ready = AnalysisReady = false;
+    ChatControls = HistoryControls = SessionModelControls = false;
+    SessionModel = {};
+    OpenModel = false;
+    PendingChat.clear();
     Pending = {};
+    ModelOptions = {};
+    SelectedEffort.reset();
+    ModelState = Options::Unavailable;
+    OpenEffort = false;
+    AwaitingSettings = RefreshModel = false;
+    if (Panel) {
+      Meter->hide();
+      ChatMenu->close();
+      ModelMenu->close();
+      EffortMenu->close();
+      updateModelLabels();
+    }
     if (Panel && (replaceStatus || wasRunning || Status->text().isEmpty()))
       setStatus(text);
     updateControls();
@@ -2035,15 +3201,50 @@ private:
   QLabel *TeachingText = nullptr;
   QPushButton *TeachingDone = nullptr;
   GlyphButton *SettingsButton = nullptr;
+  QMenu *ModelMenu = nullptr;
+  QLineEdit *ModelId = nullptr;
+  QJsonObject SessionModel;
+  bool SessionModelControls = false;
+  bool OpenModel = false;
+  GlyphButton *Effort = nullptr;
+  QMenu *EffortMenu = nullptr;
+  ContextMeter *Meter = nullptr;
+  GlyphButton *NewButton = nullptr;
+  GlyphButton *ChatsButton = nullptr;
+  QMenu *ChatMenu = nullptr;
+  QWidget *CommandBar = nullptr;
+  QLineEdit *Find = nullptr;
+  QLineEdit *ChatName = nullptr;
+  GlyphButton *Previous = nullptr;
+  GlyphButton *Next = nullptr;
+  GlyphButton *ApplyName = nullptr;
+  GlyphButton *CloseCommand = nullptr;
+  GlyphButton *FloatButton = nullptr;
   GlyphButton *CloseButton = nullptr;
   ChatTranscript *History = nullptr;
   QPlainTextEdit *Prompt = nullptr;
   ContextChip *IncludeContext = nullptr;
   QLabel *NoBinary = nullptr;
+  QLabel *EditingLabel = nullptr;
+  GlyphButton *CancelEdit = nullptr;
+  bool ChatControls = false;
+  bool HistoryControls = false;
+  QString ActiveChat, ActiveTitle, PendingChat, EditingKey;
+  int ActiveNumber = 1;
+  Draft BeforeEdit;
+  QHash<QString, Draft> Drafts;
   QToolButton *Transfer = nullptr;
-  QPushButton *Send = nullptr;
+  SendButton *Send = nullptr;
   harness::HarnessProcess Process;
-  QJsonObject Binding, Pending;
+  QJsonObject Binding, Pending, ModelOptions;
+  std::optional<QString> SelectedEffort;
+  // Legacy CLIs have no picker. A restored transcript deliberately defers
+  // reading even the public options until the user touches its composer.
+  enum class Options { Unavailable, Deferred, Loading, Loaded };
+  Options ModelState = Options::Unavailable;
+  bool OpenEffort = false;
+  bool AwaitingSettings = false;
+  bool RefreshModel = false;
   qint64 RequestId = 0;
   std::optional<QPointF> PressPosition;
   std::optional<QPoint> LauncherOffset;

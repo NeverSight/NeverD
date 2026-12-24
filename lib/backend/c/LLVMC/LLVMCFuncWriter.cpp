@@ -75,6 +75,7 @@
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/low/ImportCallee.h"
 #include "neverd/ir/med/AArch64/AArch64SVEState.h"
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/libc/LibCRecordArguments.h"
 #include "neverd/loader/ExceptionCommon.h"
@@ -11026,6 +11027,12 @@ bool LLVMCWriter::writeWin32ContextReport(llvm::Function &Fn, va_t Entry) {
   return false;
 }
 
+static llvm::StringRef nativeFrameAttribute(const llvm::Function &Fn) {
+  return Fn.hasFnAttribute("neverd.x86_linux_frame")
+             ? "neverd.x86_linux_frame"
+             : "neverd.x64_dispatch_frame";
+}
+
 void LLVMCWriter::writeFunction(llvm::Function &Fn) {
   // A native registration frame whose callbacks C cannot state keeps its
   // frame intrinsics. A unit that names what it leaves out says why.
@@ -11046,12 +11053,17 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
     throw std::runtime_error(
         "exception pad value has no C form: " +
         Fn.getFnAttribute(llvmc::PadValueRefusal).getValueAsString().str());
-  if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
-    if (!EmitFunctionWrapper || Opts.TheArch != Arch::X64)
+  const bool LinuxFrame = Fn.hasFnAttribute("neverd.x86_linux_frame");
+  const auto FrameAttribute = nativeFrameAttribute(Fn);
+  if (Fn.hasFnAttribute(FrameAttribute)) {
+    if (!EmitFunctionWrapper ||
+        (Opts.TheArch != Arch::X64 &&
+         !(LinuxFrame && Opts.TheArch == Arch::X86)) ||
+        (LinuxFrame &&
+         (!Img || Fn.hasFnAttribute("neverd.x64_dispatch_frame"))))
       throw std::invalid_argument(
-          "physical dispatch bridges require a complete x64 function");
-    const auto Assembly =
-        Fn.getFnAttribute("neverd.x64_dispatch_frame").getValueAsString();
+          "physical bridge requires a complete x86 function");
+    const auto Assembly = Fn.getFnAttribute(FrameAttribute).getValueAsString();
     std::string LLVMAssembly;
     for (char C : Assembly) {
       LLVMAssembly += C;
@@ -11065,8 +11077,9 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
         Call ? llvm::dyn_cast<llvm::InlineAsm>(Call->getCalledOperand())
              : nullptr;
     if (!Fn.hasFnAttribute(llvm::Attribute::Naked) ||
-        Fn.getCallingConv() != llvm::CallingConv::Win64 || !Native ||
-        !Call->arg_empty() || !Call->getType()->isVoidTy() ||
+        Fn.getCallingConv() !=
+            (LinuxFrame ? llvm::CallingConv::C : llvm::CallingConv::Win64) ||
+        !Native || !Call->arg_empty() || !Call->getType()->isVoidTy() ||
         !Native->hasSideEffects() || Native->getAsmString() != LLVMAssembly ||
         Native->getConstraintString() != "~{memory}" ||
         !llvm::isa<llvm::UnreachableInst>(Fn.front().back()))
@@ -11075,9 +11088,15 @@ void LLVMCWriter::writeFunction(llvm::Function &Fn) {
       auto Address = rewrite_source::getOriginalVA(Fn);
       if (!Address)
         throw std::invalid_argument(llvm::toString(Address.takeError()));
-      const auto Frame =
-          *Address ? x64DispatchFrame(*Img, **Address) : std::nullopt;
-      if (!Frame || x64DispatchFrameAssembly(*Frame) != Assembly)
+      std::string Expected;
+      if (*Address) {
+        if (LinuxFrame) {
+          if (const auto *S = Img->findSymbolAt(**Address))
+            Expected = x86LinuxNativeFrame(*Img, **Address, S->Name);
+        } else if (const auto Frame = x64DispatchFrame(*Img, **Address))
+          Expected = x64DispatchFrameAssembly(*Frame);
+      }
+      if (Expected.empty() || Expected != Assembly)
         throw std::invalid_argument(
             "physical dispatch bridge image was changed");
     }
@@ -12234,7 +12253,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                       Fn, Opts.TheArch, [](const llvm::BasicBlock &Pad) {
                         return llvmcHandlerResumeTarget(&Pad) != nullptr;
                       }));
-    if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
+    if (Fn.hasFnAttribute("neverd.x86_linux_frame")) {
+      OS << "/* Physical Linux entry: incoming registers and stack, not a C "
+            "call. */\n"
+            "__attribute__((naked)) ";
+    } else if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
       InferredVoid = false;
       std::string Preamble;
       llvm::raw_string_ostream Stream(Preamble);
@@ -12488,11 +12511,11 @@ void LLVMCWriter::renderFunctionProjection(llvm::Function &Fn) {
                                 RetStr);
     else
       OS << Signature << " {\n";
-    if (Fn.hasFnAttribute("neverd.x64_dispatch_frame")) {
+    const auto FrameAttribute = nativeFrameAttribute(Fn);
+    if (Fn.hasFnAttribute(FrameAttribute)) {
       llvm::raw_string_ostream Stream(NativeBody.emplace());
       c_stub::writeDispatchFrameBody(
-          Stream,
-          Fn.getFnAttribute("neverd.x64_dispatch_frame").getValueAsString());
+          Stream, Fn.getFnAttribute(FrameAttribute).getValueAsString());
     }
     // Only replace the body after preserving the ordinary declaration,
     // linkage and analysis annotation. The C-only bridge stays independent.

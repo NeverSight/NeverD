@@ -5,26 +5,31 @@ import QtQuick.Layouts
 import NeverD.Harness
 
 // Both pickers use the same wire values. In the form the value is a draft;
-// in a composer it belongs to the saved model, shared by both conversations.
+// in a composer it belongs only to the active main or side conversation.
 ChoiceField {
     id: choice
     property var backend: null
     property Item editor: null
     property bool compact: false
+    property bool side: false
     readonly property var profile: backend?.modelSettings || ({})
-    property var capabilities: profile.capabilities || ({})
+    readonly property var chat: side ? backend?.sideSessionModel : backend?.sessionModel
+    readonly property bool pinned: chat?.overrides?.effort !== undefined
+    property var capabilities: chat?.capabilities || (chat?.model && chat.model !== profile.model ? ({}) : profile.capabilities || ({}))
     property bool nativeDeepSeek: !!(backend?.modelConfigured &&
         backend.modelDefaults(profile.model, profile.url, 0, 0).deepSeekServer)
-    property string selection: profile.reasoningEffort || ""
+    property string selection: chat?.effort ?? profile.reasoningEffort ?? ""
     signal picked(string key)
 
     readonly property var levels: {
+        if (chat?.levels?.length) return pinned ? chat.levels.concat(["global"]) : chat.levels
         const supported = capabilities.effort?.supported_levels || ["low", "medium", "high", "xhigh", "max"]
         if (!nativeDeepSeek) return [""].concat(supported)
         return ["", "off"].concat(["low", "high", "max"].filter(key =>
             supported.includes(key) || (key === "high" && (supported.includes("medium") || supported.includes("xhigh")))))
     }
     readonly property var labels: ({"": qsTr("Auto"),
+        global: qsTranslate("SessionModelDialog", "Follow global"),
         off: qsTranslate("ModelSettings", "Off"), low: qsTranslate("ModelSettings", "Low"),
         medium: qsTranslate("ModelSettings", "Medium"), high: qsTranslate("ModelSettings", "High"),
         xhigh: qsTranslate("ModelSettings", "Extra high"), max: qsTranslate("ModelSettings", "Maximum")})
@@ -34,7 +39,10 @@ ChoiceField {
     model: levels.map(key => labels[key] || key)
     readonly property string defaultHint: qsTr("Local rules first. Unclear tasks may add one request to the current model or an enabled advisor. Start with ultrathink for the highest confirmed level.")
         + (defaultKey ? " " + qsTranslate("ModelSettings", "Default") + " · " + (labels[defaultKey] || defaultKey) : "")
-    currentIndex: selected
+    // A translated list or different capability set replaces the Qt
+    // model. ComboBox otherwise falls back to row zero when the selected
+    // effort has the same numeric index before and after replacement.
+    currentIndex: model.length ? selected : -1
     quiet: !!backend
     // The composer needs room for one translated label and a trailing check,
     // even when the trigger is showing only the current level.
@@ -42,7 +50,7 @@ ChoiceField {
     popup.x: quiet && !mirrored ? width - popup.width : 0
     popup.y: quiet ? -popup.height - Theme.spaceTiny : height + Theme.spaceTiny
     visible: !backend || !!backend.modelConfigured
-    enabled: !backend || !backend.credentialBusy
+    enabled: !backend || (!backend.credentialBusy && !!chat?.projectId)
     font.pointSize: quiet ? Theme.smallPointSize : Theme.basePointSize
     TextMetrics {
         id: caption
@@ -146,12 +154,19 @@ ChoiceField {
     }
     onActivated: index => pick(levels[index])
     function pick(key) {
-        if (backend && key !== selection) {
-            const settings = Object.assign({}, profile, {reasoningEffort: key})
-            if (!backend.updateModelSettings(settings, "", false, backend.mcpPath)) {
-                currentIndex = Qt.binding(() => selected)
-                return false
-            }
+        if (backend) {
+            // The CLI's reply is available before the next QML notify.
+            // Keep a model picked just before this quick change.
+            const current = side ? backend.sideSessionModel : backend.sessionModel
+            if (!current?.projectId || current.projectId !== chat?.projectId ||
+                current.sessionId !== chat?.sessionId) return false
+            const overrides = Object.assign({}, current.overrides)
+            if (key === "global") delete overrides.effort
+            else overrides.effort = key
+            const saved = backend.updateSessionModel({projectId: chat.projectId,
+                         sessionId: chat.sessionId, side: side, overrides: overrides})
+            currentIndex = Qt.binding(() => model.length ? selected : -1)
+            if (!saved) return false
         }
         picked(key)
         return true

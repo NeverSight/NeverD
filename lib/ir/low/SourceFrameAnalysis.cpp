@@ -8,6 +8,10 @@
 #include "neverd/ir/low/LowIntrinsicEffects.h"
 #include "neverd/ir/med/MedNoReturn.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallVector.h"
+
 #include <algorithm>
 #include <array>
 #include <deque>
@@ -108,8 +112,16 @@ struct ByteFact {
   size_t FrameBytes = 0;
   bool operator==(const ByteFact &) const = default;
 };
-using RegisterFacts = std::map<uint64_t, ByteFact>;
-using StackFacts = std::map<int64_t, ByteFact>;
+
+// These byte tables are copied at block boundaries. Keep their contents
+// together rather than allocating a tree node per byte. The second component
+// keeps DenseMap's sentinels out of the offset domain, including the last
+// byte of a temporary ending at UINT64_MAX.
+template <typename Key>
+using ByteFacts = llvm::DenseMap<std::pair<Key, unsigned>, ByteFact>;
+using RegisterFacts = ByteFacts<uint64_t>;
+using StackFacts = ByteFacts<int64_t>;
+
 struct State {
   RegisterFacts Registers;
   StackFacts Stack;
@@ -140,37 +152,46 @@ struct State {
 };
 
 template <typename Key>
-ByteFact lookup(const std::map<Key, ByteFact> &Facts, Key Offset) {
-  const auto Found = Facts.find(Offset);
-  return Found == Facts.end() ? ByteFact{} : Found->second;
+ByteFact lookup(const ByteFacts<Key> &Facts, Key Offset) {
+  return Facts.lookup({Offset, 0});
 }
 
 template <typename Key>
-void put(std::map<Key, ByteFact> &Facts, Key Offset, ByteFact Fact) {
+void put(ByteFacts<Key> &Facts, Key Offset, ByteFact Fact) {
   if (Fact.TheKind == ByteFact::Unknown && !Fact.MayBeFrame)
-    Facts.erase(Offset);
+    Facts.erase({Offset, 0});
   else
-    Facts[Offset] = Fact;
+    Facts[{Offset, 0}] = Fact;
+}
+
+template <typename Key, typename Predicate>
+void eraseFacts(ByteFacts<Key> &Facts, Predicate Drop) {
+  llvm::SmallVector<Key> Removed;
+  for (const auto &[Address, Fact] : Facts)
+    if (Drop(Address.first, Fact))
+      Removed.push_back(Address.first);
+  for (Key Offset : Removed)
+    Facts.erase({Offset, 0});
 }
 
 template <typename Key>
-bool meet(std::map<Key, ByteFact> &Left, const std::map<Key, ByteFact> &Right,
+bool meet(ByteFacts<Key> &Left, const ByteFacts<Key> &Right,
           size_t &Remaining) {
   if (Remaining < Left.size() + Right.size())
     return false;
   Remaining -= Left.size() + Right.size();
-  auto Result = Left;
-  for (const auto &[Offset, Fact] : Right)
-    Result.try_emplace(Offset, ByteFact{});
-  for (auto &[Offset, Fact] : Result) {
-    const auto Other = lookup(Right, Offset);
+  // A one-sided byte can retain taint, never an identity.
+  for (const auto &[Address, Fact] : Right)
+    if (Fact.MayBeFrame)
+      Left.try_emplace(Address, ByteFact{});
+  for (auto &[Address, Fact] : Left) {
+    const auto Other = Right.lookup(Address);
     if (Fact != Other)
       Fact = {ByteFact::Unknown, 0, 0, Fact.MayBeFrame || Other.MayBeFrame};
   }
-  std::erase_if(Result, [](const auto &Item) {
-    return Item.second.TheKind == ByteFact::Unknown && !Item.second.MayBeFrame;
+  eraseFacts(Left, [](Key, const ByteFact &Fact) {
+    return Fact.TheKind == ByteFact::Unknown && !Fact.MayBeFrame;
   });
-  Left = std::move(Result);
   return Left.size() <= ::neverd::limits::ir::kSourceFrameAnalysisMaxFacts;
 }
 
@@ -268,16 +289,18 @@ public:
             }
     for (const auto &Range : TRI.callPreservedRanges(Format))
       for (unsigned I = 0; I < Range.Bytes; ++I)
-        Preserved.insert(Range.Offset + I);
-    for (uint64_t Offset : Preserved)
-      Initial.Registers[Offset] = {ByteFact::Entry,
-                                   static_cast<int64_t>(Offset)};
+        Preserved.insert({Range.Offset + I, 0});
+    Initial.Registers.reserve(Preserved.size());
+    for (const auto &Address : Preserved)
+      Initial.Registers[Address] = {ByteFact::Entry,
+                                    static_cast<int64_t>(Address.first)};
     if (TRI.LinkRegister)
       for (unsigned I = 0; I < 8; ++I)
-        Initial.Registers[TRI.LinkRegister + I] = {
+        Initial.Registers[{TRI.LinkRegister + I, 0}] = {
             ByteFact::Entry, static_cast<int64_t>(TRI.LinkRegister + I)};
     for (unsigned I = 0; I < 8; ++I)
-      Initial.Registers[TRI.StackPointer + I] = {ByteFact::Frame, 0, I, true};
+      Initial.Registers[{TRI.StackPointer + I, 0}] = {ByteFact::Frame, 0, I,
+                                                      true};
     RequiredExitRegisters = Initial.Registers;
     // Entry identity and call preservation are different facts. A volatile
     // word can be forwarded directly through an ABI argument (not listed in
@@ -289,7 +312,7 @@ public:
       if (!TRI.isFrameOrLinkReg(Register))
         for (unsigned I = 0; I < 8; ++I)
           Initial.Registers.try_emplace(
-              Register + I,
+              RegisterFacts::key_type{Register + I, 0},
               ByteFact{ByteFact::Entry, static_cast<int64_t>(Register + I)});
     };
     for (uint64_t Register : TRI.GeneralRegs)
@@ -317,7 +340,8 @@ public:
   void outputParameter(uint64_t Register) {
     OutputQuery = TrackInitializedFrame = true;
     for (unsigned I = 0; I != 8; ++I)
-      Initial.Registers[Register + I] = {ByteFact::BorrowedOutput, 0, I, true};
+      Initial.Registers[{Register + I, 0}] = {ByteFact::BorrowedOutput, 0, I,
+                                              true};
   }
 
   std::optional<NativeSourceCallKey> CopyQuery;
@@ -465,13 +489,14 @@ public:
       return std::all_of(
           RequiredExitRegisters.begin(), RequiredExitRegisters.end(),
           [&](const auto &Item) {
-            const auto Actual = lookup(Current.Registers, Item.first);
-            return Actual == Item.second ||
+            const auto &[Address, Expected] = Item;
+            const auto Actual = Current.Registers.lookup(Address);
+            return Actual == Expected ||
                    (AtReturn && Actual.TheKind == ByteFact::AuthenticatedLink &&
-                    Item.second.TheKind == ByteFact::Entry &&
-                    Item.first >= TRI.LinkRegister &&
-                    Item.first - TRI.LinkRegister < 8 &&
-                    Actual.Value == Item.second.Value);
+                    Expected.TheKind == ByteFact::Entry &&
+                    Address.first >= TRI.LinkRegister &&
+                    Address.first - TRI.LinkRegister < 8 &&
+                    Actual.Value == Expected.Value);
           });
     };
     for (size_t Index = 0; Index < End; ++Index) {
@@ -1031,8 +1056,8 @@ public:
             return false;
           Remaining -= Current.Stack.size();
           for (const auto &[Address, Fact] : Current.Stack)
-            if (Address >= *SP && Fact.MayBeFrame &&
-                !CopyPointerBytes.count(Address))
+            if (Address.first >= *SP && Fact.MayBeFrame &&
+                !CopyPointerBytes.count(Address.first))
               return false;
         }
         // The incoming stack area can be overwritten by the callee. A copy
@@ -1098,11 +1123,11 @@ public:
           // A may-write is not a complete overwrite. In particular, an
           // untracked begin can leave a previous linked-record pointer behind.
           for (auto &[Offset, Fact] : Current.Stack)
-            if (Offset >= Address && Offset - Address < int64_t(Bytes))
+            if (Offset.first >= Address &&
+                Offset.first - Address < int64_t(Bytes))
               Fact = {ByteFact::Unknown, 0, 0, Fact.MayBeFrame};
-          std::erase_if(Current.Stack, [](const auto &Item) {
-            return Item.second.TheKind == ByteFact::Unknown &&
-                   !Item.second.MayBeFrame;
+          eraseFacts(Current.Stack, [](int64_t, const ByteFact &Fact) {
+            return Fact.TheKind == ByteFact::Unknown && !Fact.MayBeFrame;
           });
           std::erase_if(WrittenStack, [&](int64_t Byte) {
             return Byte >= Address &&
@@ -1117,7 +1142,7 @@ public:
             return false;
           Remaining -= Bytes;
           for (size_t I = 0; I != Bytes; ++I) {
-            Current.Stack.erase(Address + int64_t(I));
+            Current.Stack.erase({Address + int64_t(I), 0});
             Current.InitializedStack.insert(Address + int64_t(I));
           }
         }
@@ -1127,7 +1152,7 @@ public:
             return false;
           Remaining -= Bytes;
           for (size_t I = 0; I < Bytes; ++I) {
-            Current.Stack.erase(Address + int64_t(I));
+            Current.Stack.erase({Address + int64_t(I), 0});
             Current.InitializedStack.insert(Address + int64_t(I));
           }
         }
@@ -1173,15 +1198,15 @@ public:
           return true;
         }
         if (!Tail) {
-          std::erase_if(Current.Registers, [&](const auto &Item) {
-            return !Preserved.count(Item.first) ||
-                   (TRI.LinkRegister && Item.first >= TRI.LinkRegister &&
-                    Item.first - TRI.LinkRegister < 8);
+          eraseFacts(Current.Registers, [&](uint64_t Offset, const ByteFact &) {
+            return !Preserved.count({Offset, 0}) ||
+                   (TRI.LinkRegister && Offset >= TRI.LinkRegister &&
+                    Offset - TRI.LinkRegister < 8);
           });
           // Unallocated bytes and the x86 red zone cannot retain a spill
           // through an ordinary call. The callee owns storage below call SP.
-          std::erase_if(Current.Stack, [&](const auto &Item) {
-            return Item.first < *SP && !Item.second.MayBeFrame;
+          eraseFacts(Current.Stack, [&](int64_t Offset, const ByteFact &Fact) {
+            return Offset < *SP && !Fact.MayBeFrame;
           });
           std::erase_if(WrittenStack, [&](int64_t Byte) { return Byte < *SP; });
           std::erase_if(Current.InitializedStack,
@@ -1196,7 +1221,8 @@ public:
         // certified unchanged result may retain the old bytes.
         if (ErrorResult && !Found->second.PreservesSwiftErrorResult)
           for (unsigned I = 0; I < ErrorResult->Location.ValueBytes; ++I)
-            Current.Registers.erase(ErrorResult->Location.RegisterOffset + I);
+            Current.Registers.erase(
+                {ErrorResult->Location.RegisterOffset + I, 0});
         if (ReturnedFrame) {
           const auto &Alias = *Found->second.ReturnFrameOrExternal;
           const auto &Location = Signature.ReturnLocation;
@@ -1605,7 +1631,7 @@ public:
           const auto [Offset, Bytes] =
               TRI.findWideReg(Op.Output.Offset, Op.Output.Size);
           for (unsigned I = 0; I < Bytes; ++I)
-            Output.erase(Offset + I);
+            Output.erase({Offset + I, 0});
           for (unsigned I = Op.Output.Size; I < Bytes; ++I)
             put(Output, Offset + I, {ByteFact::Constant, 0});
         }
@@ -1635,9 +1661,10 @@ public:
             if (Remaining < Current.Stack.size())
               return false;
             Remaining -= Current.Stack.size();
-            std::erase_if(Current.Stack, [&](const auto &Item) {
-              return (!SP || Item.first < *SP) && !Item.second.MayBeFrame;
-            });
+            eraseFacts(Current.Stack,
+                       [&](int64_t Offset, const ByteFact &Fact) {
+                         return (!SP || Offset < *SP) && !Fact.MayBeFrame;
+                       });
           }
           if (TrackInitializedFrame) {
             if (Remaining < Current.InitializedStack.size())
@@ -1672,7 +1699,7 @@ private:
   Arch Architecture;
   const NativeSourceCalls &Calls;
   const TargetRegInfo &TRI;
-  std::set<uint64_t> Preserved;
+  llvm::DenseSet<RegisterFacts::key_type> Preserved;
   RegisterFacts RequiredExitRegisters;
   bool TerminalOnly;
   bool TrackStackArguments;
@@ -1966,13 +1993,10 @@ static bool restoresNativeSourceStateImpl(
     if (!Proof.transfer(Function.Blocks[I], Out, false))
       return false;
     for (size_t Successor : Succs[I]) {
-      State Next = Out;
-      if (Incoming[Successor]) {
-        Next = *Incoming[Successor];
-        if (!meetFrameState(Next, Out, Proof.Remaining,
-                            Proof.TrackInitializedFrame))
-          return false;
-      }
+      State Next = Incoming[Successor] ? *Incoming[Successor] : Out;
+      if (Incoming[Successor] && !meetFrameState(Next, Out, Proof.Remaining,
+                                                 Proof.TrackInitializedFrame))
+        return false;
       if (!Incoming[Successor] || Next != *Incoming[Successor]) {
         Incoming[Successor] = std::move(Next);
         if (!Queued[Successor]) {
@@ -2135,13 +2159,10 @@ static bool sourceFrameQuery(PreservationProof &Proof, const LowFunc &Function,
     for (size_t Next : Graph.Succs[I]) {
       if (!Relevant[Next])
         continue;
-      State Current = Out;
-      if (Incoming[Next]) {
-        Current = *Incoming[Next];
-        if (!meetFrameState(Current, Out, Proof.Remaining,
-                            Proof.TrackInitializedFrame))
-          return false;
-      }
+      State Current = Incoming[Next] ? *Incoming[Next] : Out;
+      if (Incoming[Next] && !meetFrameState(Current, Out, Proof.Remaining,
+                                            Proof.TrackInitializedFrame))
+        return false;
       if (Incoming[Next] && Current == *Incoming[Next])
         continue;
       // Charge retained maps on every update as well as transfer/meet work.

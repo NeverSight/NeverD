@@ -186,6 +186,13 @@ void MedLLVMEmitter::ensureImportStorageSnapshot() const {
     if (!EffectiveImportStorageSlots.count(Slot) &&
         !ConflictingImportStorageSlots.count(Slot))
       ExternalFunctionPointerSlots.emplace(Slot, std::move(Name));
+  // A word has one owner. A function-pointer variable is callable storage
+  // that starts at an import's identity, which the lines above keep; the
+  // data binding of the same word would start it at an alias instead.
+  for (const auto &[Slot, Name] : ExternalFunctionPointerSlots) {
+    (void)Name;
+    DataSymbolBindings.erase(Slot);
+  }
 }
 
 bool MedLLVMEmitter::sameCxxContinuationReturnValue(const MedVar &Left,

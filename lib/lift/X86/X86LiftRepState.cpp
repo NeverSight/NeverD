@@ -71,14 +71,14 @@ void liftRepState(X86Lifter &L, X86Lifter::LiftState &S, const cs_x86 &X86,
   else
     Registers = {C->Source ? x86reg::RSI : x86reg::RDI, x86reg::RCX,
                  C->Port ? x86reg::RDX : x86reg::RAX};
+  // STOS and SCAS only observe the element lane. Keep the full word
+  // carrier required by the completion ABI, not a false read of the
+  // remaining accumulator bytes. LODS needs the old word on zero count.
   NdVar Third = NdVar::reg(Registers[2], C->Port ? 2 : Word);
-  // STOS stores and SCAS compares one element of the accumulator. The rest of
-  // it may never have been set.
   if ((Id == Intrinsic::X86RepStosState || Id == Intrinsic::X86RepScasState) &&
       Element < Word) {
     Third = S.makeTemp(Word);
-    S.emit(NdOp::INT_ZEXT, Third,
-           {NdVar::reg(Registers[2], static_cast<uint16_t>(Element))});
+    S.emit(NdOp::INT_ZEXT, Third, {NdVar::reg(x86reg::RAX, Element)});
   }
   std::array<NdVar, 3> Results;
   Results[0] = S.makeTemp(Word);

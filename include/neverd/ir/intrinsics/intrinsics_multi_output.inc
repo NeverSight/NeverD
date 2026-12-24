@@ -12,6 +12,7 @@
 #include "neverd/ir/intrinsics/PowerPC/PowerPCFixedPoint.def"
 
 // x86/x64
+MULTI_OUT(Intrinsic::X86LinuxGetUser64, 3); // eax(status), edx(lo), ecx(hi)
 MULTI_OUT(Intrinsic::Cpuid,   4);  // eax, ebx, ecx, edx
 MULTI_OUT(Intrinsic::Rdtsc,   2);  // eax(lo), edx(hi)
 MULTI_OUT(Intrinsic::Rdtscp,  3);  // eax(lo), edx(hi), ecx(aux)

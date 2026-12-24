@@ -1346,6 +1346,32 @@ TEST(TypeParse, MicrosoftLegacyDeclspecRejectsMalformedAttributes) {
   }
 }
 
+TEST(TypeParse, OnlyRetainedMembersImplyTheRecordAlignment) {
+  const TypeLibrary Library =
+      parsed(R"(
+    struct Gap { unsigned int : 1; char tail; };
+    union Choice { unsigned int : 1; char byte; };
+    struct Named { unsigned int flag : 1; char tail; };
+    #pragma pack(push, 2)
+    struct Packed { unsigned int : 1; char tail; };
+    struct Zero { unsigned int : 0; char tail; };
+    #pragma pack(pop)
+  )",
+             {}, DataModel::LLP64, RecordABI::Microsoft);
+  // An unnamed bitfield takes storage but leaves no member from which
+  // alignOf could infer its alignment. A zero-width field takes none.
+  const auto &Gap = recordOf(Library, "Gap");
+  ASSERT_EQ(Gap.Members.size(), 1u);
+  EXPECT_EQ(Gap.Members.front().BitOffset, 32u);
+  EXPECT_EQ(Gap.Alignment, 4u);
+  EXPECT_EQ(recordOf(Library, "Choice").Alignment, 4u);
+  EXPECT_EQ(recordOf(Library, "Packed").Alignment, 2u);
+  EXPECT_EQ(recordOf(Library, "Zero").Alignment, 0u);
+  const auto &Named = recordOf(Library, "Named");
+  EXPECT_EQ(Named.Alignment, 0u);
+  EXPECT_EQ(Library.alignOf(Named), 4u);
+}
+
 TEST(TypeParse, RequiredAlignmentSurvivesContainingRecordsAndRoundTrips) {
   // Clang's Microsoft ABI puts nested at 16 and tail at 32, even when an
   // intermediate record has no explicit alignment attribute of its own.
@@ -2081,6 +2107,32 @@ TEST(TypeParse, AnEnumerationOfNoValuesReadsBackWithItsType) {
     EXPECT_TRUE(Class->Enum->Values.empty());
     EXPECT_EQ(Back.sizeOf(*makeNamed("QUERY", TypeKind::Typedef)), 4u);
   }
+}
+
+TEST(TypeParse, BareNamesKeepTheirRolesBesideCompoundDeclarators) {
+  const auto Library = parsed(R"(
+    #define LABEL item
+    typedef unsigned int Word;
+    struct Row { Word LABEL, *next; Word uint32_t : 2; Word cells[3]; };
+    enum State { Active };
+    void visit(Word Word, struct Row row, enum State state, Word (*fn)(Word));
+  )");
+  const auto &Fields = recordOf(Library, "Row").Members;
+  ASSERT_EQ(Fields.size(), 4u);
+  EXPECT_EQ(Fields[0].Name, "item");
+  EXPECT_EQ(Fields[1].Type->Kind, TypeExprKind::Pointer);
+  EXPECT_EQ(Fields[2].Name, "uint32_t");
+  EXPECT_EQ(Fields[2].BitWidth, 2u);
+  EXPECT_EQ(Fields[3].Type->Kind, TypeExprKind::Array);
+  const auto *Visit = Library.findPrototype("visit");
+  ASSERT_TRUE(Visit);
+  ASSERT_EQ(Visit->Params.size(), 4u);
+  EXPECT_EQ(Visit->Params[0].Name, "Word");
+  EXPECT_EQ(Visit->Params[1].Type->Name, "Row");
+  EXPECT_EQ(Visit->Params[2].Type->Name, "State");
+  EXPECT_EQ(Visit->Params[3].Name, "fn");
+  EXPECT_FALSE(
+      parseFunctionDeclaration("void bad(Word sizeof);", Library).ok());
 }
 
 TEST(TypeParse, FreshHeaderSharesOnlyUnqualifiedLeavesWithinTheLibrary) {

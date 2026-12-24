@@ -722,6 +722,542 @@ TEST_F(DataSymbolBindingTest, PointerVariablesStartAtExternalFunctions) {
   }
 }
 
+// Position-independent code takes a function's address from the GOT slot
+// the loader binds to it. The slot holds that address once the image is
+// loaded, and null for a weak function no module defines: never the zero
+// the file holds there, which a rebuilt `return work;` returned before. A
+// slot the program can write stays storage that starts at the address.
+TEST_F(DataSymbolBindingTest, BoundSlotsHoldTheAddressesOfExternalFunctions) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    // A second library defines both, so the dynamic symbols are functions.
+    const auto Work = sharedLibrary(Target, "work",
+                                    "int work(int v) { return v + 1; }\n"
+                                    "int spare(int v) { return v; }\n");
+    for (bool Relro : {true, false}) {
+      SCOPED_TRACE(Relro);
+      const std::string Name = Relro ? "taker" : "taker-writable";
+      auto Loaded = loadBinary(sharedLibrary(
+          Target, Name,
+          "int work(int);\n"
+          "extern int spare(int) __attribute__((weak));\n"
+          "typedef int (*fn)(int);\n"
+          "fn take(void) { return work; }\n"
+          // The call comes first: a compiler that met only its declaration
+          // would take the test below for decided.
+          "int use_spare(int v) { return spare(v) + 1; }\n"
+          "int has_spare(void) { return spare != 0; }\n",
+          {"-z", Relro ? "relro" : "norelro", "-z", "max-page-size=" + Page,
+           "-z", "common-page-size=" + Page, Work.string()}));
+      ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+      unsigned Functions = 0;
+      for (const auto &[Slot, Binding] : collectDataSymbolBindings(*Loaded)) {
+        if (!Binding.Function)
+          continue;
+        ++Functions;
+        EXPECT_EQ(Binding.Immutable, Relro) << Binding.Name;
+        EXPECT_EQ(Binding.Weak, Binding.Name == "spare") << Binding.Name;
+        EXPECT_FALSE(Binding.Definition) << Binding.Name;
+      }
+      EXPECT_EQ(Functions, 2u);
+      for (bool LLVM : {false, true}) {
+        SCOPED_TRACE(LLVM);
+        const auto C =
+            source(*Loaded, LLVM, {"take", "use_spare", "has_spare"});
+        EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+        // LLVM C leaves writable image storage to the rest of the image,
+        // which a part of it cannot stand in for: that text is compiled.
+        const bool Whole = !LLVM || Relro;
+        // Each declaration of the weak symbol says it is weak.
+        if (Whole)
+          EXPECT_NE(C.find("__attribute__((weak))"), std::string::npos) << C;
+        const auto Output =
+            tmpFile(std::string(Target) + "-" + Name + (LLVM ? "-l.c" : ".c"));
+        std::ofstream(Output) << C;
+        const auto Program = tmpFile(Output.stem().string());
+        std::vector<std::string> Args = {
+            "--target=" + std::string(Target), "-O2", "-ffreestanding",
+            "-fno-strict-aliasing", Output.string()};
+        const bool RunNative =
+            Whole && CanRunX64ELF && Loaded->Arch == Arch::X64;
+        if (RunNative) {
+          // The harness defines work and leaves spare to no one.
+          const auto Harness = tmpFile("taker-main.c");
+          std::ofstream(Harness)
+              << "typedef int (*fn)(int);\n"
+                 "fn take(void); int has_spare(void); int use_spare(int);\n"
+                 "int work(int v) { return v + 1; }\n"
+                 "int main(int argc, char **argv) {\n"
+                 "  (void)argv;\n"
+                 "  if (take() != work || take()(41) != 42 || has_spare())\n"
+                 "    return 1;\n"
+                 "  return argc > 8 ? use_spare(argc) : 0;\n"
+                 "}\n";
+          Args.push_back(Harness.string());
+        } else {
+          Args.push_back("-c");
+        }
+        Args.push_back("-o");
+        Args.push_back(Program.string());
+        const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+        if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+          GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+        EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+        if (RunNative && Compile.ok())
+          EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+      }
+    }
+  }
+}
+
+// Position-independent code reaches a library's exported function pointer,
+// or a table of them, through the GOT: the cell holds the variable's
+// address, which the call loads its target from. The call names the
+// variable as every other load of the cell does. Before, it printed the
+// cell's own address, one of the original image that no rebuilt program
+// has: `(**(void ***)(0x3FD8))()`.
+TEST_F(DataSymbolBindingTest, CallsThroughExportedPointerVariablesNameThem) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    // Neither call passes an argument: what they test is the function they
+    // reach, through the variable and through the table's member.
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "exported-hook",
+        "int first(void) { return 5; }\n"
+        "int (*hook)(void) = first;\n"
+        "struct ops { int pad; int (*run)(void); } table = { 0, first };\n"
+        "int call_hook(void) { return hook() + 1; }\n"
+        "int call_table(void) { return table.run() + 2; }\n"
+        "void set_hooks(int (*f)(void)) { hook = f; table.run = f; }\n",
+        {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+         "common-page-size=" + Page}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    const auto C = source(*Loaded, false,
+                          {"first", "call_hook", "call_table", "set_hooks"});
+    EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+    // No call dereferences a number: each names an object the unit defines.
+    for (const char *Raw : {"*)(0x", "*)((uintptr_t)(*(void **)(0x"})
+      EXPECT_EQ(C.find(Raw), std::string::npos) << Raw << '\n' << C;
+    const auto Output = tmpFile(std::string(Target) + "-exported-hook.c");
+    std::ofstream(Output) << C;
+    const auto Program = tmpFile(std::string(Target) + "-exported-hook");
+    std::vector<std::string> Args = {"--target=" + std::string(Target), "-O2",
+                                     "-ffreestanding", "-fno-strict-aliasing",
+                                     Output.string()};
+    const bool RunNative = CanRunX64ELF && Loaded->Arch == Arch::X64;
+    if (RunNative) {
+      const auto Harness = tmpFile("exported-hook-main.c");
+      std::ofstream(Harness)
+          << "int call_hook(void); int call_table(void);\n"
+             "void set_hooks(int (*)(void));\n"
+             "static int other(void) { return 41; }\n"
+             "int main(void) {\n"
+             "  if (call_hook() != 6 || call_table() != 7)\n"
+             "    return 1;\n"
+             "  set_hooks(other);\n"
+             "  return call_hook() != 42 || call_table() != 43;\n"
+             "}\n";
+      Args.push_back(Harness.string());
+    } else {
+      Args.push_back("-c");
+    }
+    Args.push_back("-o");
+    Args.push_back(Program.string());
+    const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+    if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+      GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+    EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+    if (RunNative && Compile.ok())
+      EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+  }
+}
+
+// A call through an exported function pointer passes the arguments of the
+// routine the pointer starts at, as one through a pointer the code addresses
+// directly does. Position-independent code loads the pointer's address from
+// the GOT first, and the call then reads its target at that address:
+// `mov rax, [rip + hook@GOTPCREL]; call [rax]`. Before, no walk from the
+// call reached the variable past that first load, and a caller that only
+// passes its own arguments on took none: `int call_hook(void)`.
+TEST_F(DataSymbolBindingTest,
+       CallsThroughExportedPointerVariablesPassArguments) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "exported-args",
+        "int add3(int a, int b) { return a + 3 * b; }\n"
+        "int (*hook)(int, int) = add3;\n"
+        "struct ops { int pad; int (*run)(int, int); } table = { 0, add3 };\n"
+        "__attribute__((noinline)) int call_hook(int a, int b) {\n"
+        "  return hook(a, b) + 1;\n"
+        "}\n"
+        "__attribute__((noinline)) int call_table(int a, int b) {\n"
+        "  return table.run(a, b) + 2;\n"
+        "}\n"
+        "void set_hooks(int (*f)(int, int)) { hook = f; table.run = f; }\n"
+        // Their callers pass what the two take, as their summaries say
+        // before any body is lifted: by a call and by a tail call, each
+        // through the library's own stub of the exported function.
+        "int outer(int a, int b) {\n"
+        "  return call_hook(a, b) + call_table(b, a);\n"
+        "}\n"
+        "int outer_tail(int a, int b) { return call_hook(b, a); }\n"
+        // The routine this pointer starts at ignores its second parameter;
+        // one stored there later reads it, so the call passes what its
+        // caller set for it, never a zero.
+        "int ends(int a, int unused, int c) { (void)unused; return a + c; }\n"
+        "int (*hook3)(int, int, int) = ends;\n"
+        "__attribute__((noinline)) int call_hook3(int a, int b, int c) {\n"
+        "  return hook3(a, b + 1, c) + 1;\n"
+        "}\n"
+        "void set_hook3(int (*f)(int, int, int)) { hook3 = f; }\n",
+        {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+         "common-page-size=" + Page}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    // The loader names the cells the three variables' addresses come from,
+    // as a walk of the image's bindings now derives them.
+    EXPECT_EQ(Loaded->BoundObjectCells.size(), 3u);
+    std::map<va_t, va_t> Derived;
+    for (const auto &[Cell, Binding] : collectDataSymbolBindings(*Loaded))
+      if (Binding.Immutable && Binding.Definition && !Binding.Addend)
+        Derived.emplace(Cell, *Binding.Definition);
+    EXPECT_EQ(Loaded->BoundObjectCells, Derived);
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C =
+          source(*Loaded, LLVM,
+                 {"add3", "call_hook", "call_table", "set_hooks", "outer",
+                  "outer_tail", "ends", "call_hook3", "set_hook3"});
+      EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+      // Each caller takes two parameters and passes them on in order.
+      for (const char *Name : {"call_hook", "call_table"}) {
+        SCOPED_TRACE(Name);
+        const std::string Body = functionBody(C, Name);
+        ASSERT_FALSE(Body.empty()) << C;
+        const std::vector<std::string> Parameters = parameterNames(Body);
+        ASSERT_EQ(Parameters.size(), 2u) << Body;
+        EXPECT_NE(Body.find("(" + llvm::join(Parameters, ", ") + ")"),
+                  std::string::npos)
+            << Body;
+      }
+      // Their callers take two parameters as well, which the summary of
+      // each forwarder told them before its body was lifted. The compiler
+      // below holds every call to the forwarders' prototypes.
+      for (const char *Name : {"outer", "outer_tail"}) {
+        SCOPED_TRACE(Name);
+        const std::string Body = functionBody(C, Name);
+        ASSERT_FALSE(Body.empty()) << C;
+        EXPECT_EQ(parameterNames(Body).size(), 2u) << Body;
+        EXPECT_NE(Body.find("call_hook("), std::string::npos) << Body;
+      }
+      const auto Output =
+          tmpFile(std::string(Target) +
+                  (LLVM ? "-exported-args-l.c" : "-exported-args.c"));
+      std::ofstream(Output) << C;
+      const auto Program = tmpFile(Output.stem().string());
+      std::vector<std::string> Args = {"--target=" + std::string(Target), "-O2",
+                                       "-ffreestanding", "-fno-strict-aliasing",
+                                       Output.string()};
+      // LLVM C leaves the variables' writable storage to the rest of the
+      // image: HighC's text is the whole program the harness runs.
+      const bool RunNative = !LLVM && CanRunX64ELF && Loaded->Arch == Arch::X64;
+      if (RunNative) {
+        const auto Harness = tmpFile("exported-args-main.c");
+        std::ofstream(Harness)
+            << "int call_hook(int, int); int call_table(int, int);\n"
+               "void set_hooks(int (*)(int, int));\n"
+               "int call_hook3(int, int, int);\n"
+               "void set_hook3(int (*)(int, int, int));\n"
+               "int outer(int, int); int outer_tail(int, int);\n"
+               "static int other(int a, int b) { return a - b; }\n"
+               "static int middle(int a, int b, int c) {\n"
+               "  (void)a; (void)c; return b;\n"
+               "}\n"
+               "int main(void) {\n"
+               "  if (call_hook(1, 2) != 8 || call_table(4, 5) != 21 ||\n"
+               "      outer(1, 2) != 15 || outer_tail(1, 2) != 6)\n"
+               "    return 1;\n"
+               "  set_hooks(other);\n"
+               "  if (call_hook(9, 2) != 8 || call_table(9, 2) != 9 ||\n"
+               "      outer(9, 2) != 3 || outer_tail(9, 2) != -6)\n"
+               "    return 2;\n"
+               "  if (call_hook3(1, 5, 9) != 11)\n"
+               "    return 3;\n"
+               "  set_hook3(middle);\n"
+               "  return call_hook3(1, 5, 9) != 7 ? 4 : 0;\n"
+               "}\n";
+        Args.push_back(Harness.string());
+      } else {
+        Args.push_back("-c");
+      }
+      Args.push_back("-o");
+      Args.push_back(Program.string());
+      const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+      if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+        GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+      EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+      if (RunNative && Compile.ok())
+        EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+    }
+  }
+}
+
+// A variable, a table or a record a library initializes with the address
+// of another module's object or function is a data word an absolute
+// relocation binds: `int *vp = &shared;`. Its file bytes are zero, or the
+// addend alone, and HighC defined it so: every read through the rebuilt
+// variable dereferenced null. Each word starts at its symbol's address now,
+// with the addend, and at null where a weak symbol has no definition.
+TEST_F(DataSymbolBindingTest, DataWordsStartAtTheSymbolsTheyAreBoundTo) {
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  for (const char *Target : {"x86_64-linux-gnu", "i386-linux-gnu",
+                             "armv7-linux-gnueabi", "aarch64-linux-gnu"}) {
+    SCOPED_TRACE(Target);
+    // A second library defines them, so each symbol has its kind.
+    const auto Shared = sharedLibrary(Target, "shared",
+                                      "int shared_counter = 7;\n"
+                                      "int shared_table[4] = {1, 2, 3, 4};\n"
+                                      "int weak_object = 9;\n"
+                                      "int twice(int v) { return 2 * v; }\n");
+    auto Loaded = loadBinary(sharedLibrary(
+        Target, "words",
+        "extern int shared_counter, shared_table[4];\n"
+        "extern int weak_object __attribute__((weak));\n"
+        "int twice(int);\n"
+        "int *vp = &shared_counter;\n"
+        "int *third = &shared_table[2];\n"
+        "int *wp = &weak_object;\n"
+        "int *tbl[3] = {&shared_counter, &shared_table[1], 0};\n"
+        "struct ops { int (*call)(int); int *data; };\n"
+        "struct ops ops = {twice, &shared_counter};\n"
+        // Words no write reaches once the image is relocated: a constant
+        // table, and a constant another definition may replace, so the
+        // code loads it where it stands.
+        "int *const ctbl[2] = {&shared_counter, &shared_table[3]};\n"
+        "__attribute__((weak, visibility(\"hidden\")))\n"
+        "int *const cp = &shared_counter;\n"
+        "int read_v(void) { return *vp; }\n"
+        "int read_third(void) { return *third; }\n"
+        "int has_weak(void) { return wp != 0; }\n"
+        "int read_tbl(int i) { return *tbl[i]; }\n"
+        "int call_ops(int v) { return ops.call(v) + *ops.data; }\n"
+        "int read_ctbl(int i) { return *ctbl[i]; }\n"
+        "int read_c(void) { return *cp; }\n",
+        {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+         "common-page-size=" + Page, Shared.string()}));
+    ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+    // Ten words: vp, third, wp, two of tbl and the two of ops, which the
+    // program can write, and the two of ctbl and cp, which it cannot.
+    std::map<std::string, int64_t> Addends;
+    unsigned Words = 0, Weak = 0, Functions = 0, Immutable = 0;
+    for (const auto &[Slot, Binding] : collectDataSymbolBindings(*Loaded)) {
+      if (!Binding.Word)
+        continue;
+      ++Words;
+      Weak += Binding.Weak;
+      Functions += Binding.Function;
+      Immutable += Binding.Immutable;
+      if (Binding.Addend)
+        Addends[Binding.Name] += Binding.Addend;
+    }
+    EXPECT_EQ(Words, 10u);
+    EXPECT_EQ(Weak, 1u);
+    EXPECT_EQ(Functions, 1u);
+    EXPECT_EQ(Immutable, 3u);
+    // `&shared_table[2]`, `[1]` and `[3]`: from a REL record's own bytes on
+    // the two 32-bit targets.
+    EXPECT_EQ(Addends, (std::map<std::string, int64_t>{{"shared_table", 24}}));
+    for (bool LLVM : {false, true}) {
+      SCOPED_TRACE(LLVM);
+      const auto C = source(*Loaded, LLVM,
+                            {"read_v", "read_third", "has_weak", "read_tbl",
+                             "call_ops", "read_ctbl", "read_c"});
+      EXPECT_EQ(C.find("__builtin_trap"), std::string::npos) << C;
+      const auto Output =
+          tmpFile(std::string(Target) + (LLVM ? "-words-l.c" : "-words.c"));
+      std::ofstream(Output) << C;
+      const auto Program = tmpFile(Output.stem().string());
+      std::vector<std::string> Args = {"--target=" + std::string(Target), "-O2",
+                                       "-ffreestanding", "-fno-strict-aliasing",
+                                       Output.string()};
+      // LLVM C leaves the variables' writable storage to the rest of the
+      // image: HighC's text is the whole program the harness runs.
+      const bool RunNative = !LLVM && CanRunX64ELF && Loaded->Arch == Arch::X64;
+      if (RunNative) {
+        EXPECT_NE(C.find("__asm__(\"weak_object\") __attribute__((weak))"),
+                  std::string::npos)
+            << C;
+        // The harness defines what the words name, and leaves the weak
+        // object to no one.
+        const auto Harness = tmpFile("words-main.c");
+        std::ofstream(Harness)
+            << "int shared_counter = 7; int shared_table[4] = {1, 2, 3, 4};\n"
+               "int twice(int v) { return 2 * v; }\n"
+               "int read_v(void); int read_third(void); int has_weak(void);\n"
+               "int read_tbl(int); int call_ops(int);\n"
+               "int read_ctbl(int); int read_c(void);\n"
+               "int main(void) {\n"
+               "  if (read_v() != 7 || read_third() != 3 || has_weak())\n"
+               "    return 1;\n"
+               "  if (read_tbl(0) != 7 || read_tbl(1) != 2)\n"
+               "    return 2;\n"
+               "  if (call_ops(5) != 17)\n"
+               "    return 3;\n"
+               "  return read_ctbl(0) != 7 || read_ctbl(1) != 4 ||\n"
+               "         read_c() != 7 ? 4 : 0;\n"
+               "}\n";
+        Args.push_back(Harness.string());
+      } else {
+        Args.push_back("-c");
+      }
+      Args.push_back("-o");
+      Args.push_back(Program.string());
+      const auto Compile = exec(NEVERD_TEST_CLANG, Args);
+      if (!Compile.ok() && neverd::test::lacksCrossHeaders(Compile.err))
+        GTEST_SKIP() << "no headers for " << Target << ": " << Compile.err;
+      EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+      if (RunNative && Compile.ok())
+        EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+    }
+  }
+}
+
+// A type_info begins with the address of its kind's virtual table, which the
+// C++ runtime defines: an absolute relocation, `vtable for
+// __cxxabiv1::__class_type_info + 16`, over a word the file leaves zero. A
+// class in an anonymous namespace has a type_info of the image's own, which
+// the rebuilt program defines from those bytes. Before, its first word stayed
+// zero, and `dynamic_cast` through it called a method of a null table.
+TEST_F(DataSymbolBindingTest, TypeInfoStartsAtItsRuntimeVirtualTable) {
+#if defined(__GLIBCXX__)
+  if (!CanRunX64ELF)
+    GTEST_SKIP() << "runs a rebuilt Linux x64 program";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires Clang";
+  const auto Source = tmpFile("rtti.cpp");
+  std::ofstream(Source)
+      << "namespace {\n"
+         "struct Base { virtual int id() const { return 1; }\n"
+         "              virtual ~Base() {} };\n"
+         "struct Derived : Base { int id() const override { return 2; } };\n"
+         "}\n"
+         "extern \"C\" int which(int n) {\n"
+         "  Base *b = n ? static_cast<Base *>(new Derived) : new Base;\n"
+         "  Derived *d = dynamic_cast<Derived *>(b);\n"
+         "  int r = b->id() + (d ? 10 : 0);\n"
+         "  delete b;\n"
+         "  return r;\n"
+         "}\n";
+  const auto Library = tmpFile("librtti.so");
+  const auto Build =
+      exec(NEVERD_TEST_CLANG, {"--driver-mode=g++", "-O1", "-fPIC", "-shared",
+                               Source.string(), "-o", Library.string()});
+  if (!Build.ok())
+    GTEST_SKIP() << "no C++ library to build against: " << Build.err;
+  auto Loaded = loadBinary(Library);
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  // One word for each of the two type_infos, past the table's two leading
+  // words to its first method.
+  unsigned Tables = 0;
+  for (const auto &[Slot, Binding] : collectDataSymbolBindings(*Loaded))
+    if (Binding.Word &&
+        llvm::StringRef(Binding.Name).starts_with("_ZTVN10__cxxabiv1")) {
+      ++Tables;
+      EXPECT_EQ(Binding.Addend, 16) << Binding.Name;
+      EXPECT_FALSE(Binding.Function) << Binding.Name;
+    }
+  EXPECT_EQ(Tables, 2u);
+  // The whole image, as a program that links against the runtime it used.
+  llvm::LLVMContext Context;
+  PipelineOptions Options;
+  Options.EmitDumpOutput = false;
+  auto Result = Pipeline().run(*Loaded, Context, Options);
+  ASSERT_TRUE(Result.Success) << Result.Error;
+  CEmitterOptions Emit;
+  Emit.TheArch = Loaded->Arch;
+  Emit.Format = Loaded->Format;
+  Emit.Image = &*Loaded;
+  Emit.EmitIncludes = true;
+  std::string C;
+  llvm::raw_string_ostream OS(C);
+  ASSERT_TRUE(HighCEmitter().emit(Result.HighFuncs, OS, Emit));
+  EXPECT_NE(C.find("__class_type_infoE + (uintptr_t)(16))"), std::string::npos)
+      << C;
+  const auto Output = tmpFile("rtti.c");
+  std::ofstream(Output) << C;
+  const auto Object = tmpFile("rtti.o");
+  const auto Compile =
+      exec(NEVERD_TEST_CLANG, {"-O1", "-fno-strict-aliasing", "-c",
+                               Output.string(), "-o", Object.string()});
+  ASSERT_TRUE(Compile.ok()) << Compile.err << C;
+  const auto Main = tmpFile("rtti-main.cpp");
+  std::ofstream(Main)
+      << "extern \"C\" int which(int);\n"
+         "int main() { return which(0) == 1 && which(1) == 12 ? 0 : 1; }\n";
+  const auto Program = tmpFile("rtti-run");
+  const auto Link =
+      exec(NEVERD_TEST_CLANG, {"--driver-mode=g++", Main.string(),
+                               Object.string(), "-o", Program.string()});
+  ASSERT_TRUE(Link.ok()) << Link.err << C;
+  EXPECT_TRUE(exec(Program.string(), {}).ok()) << C;
+#else
+  GTEST_SKIP() << "requires a host built against libstdc++";
+#endif
+}
+
+// A weak reference to a routine a header declares keeps its null test. The
+// header's declaration does not say the address may be null, so each view
+// says it: HighC tests a weak alias of the symbol, and LLVM C declares the
+// routine again, weak. Before, LLVM emission took the test for decided from
+// the declaration the call had made.
+TEST_F(DataSymbolBindingTest, WeakReferencesToHeaderRoutinesStayWeak) {
+  if (!CanRunX64ELF)
+    GTEST_SKIP() << "header linkage requires a Linux x64 host";
+  if (!hasCrossTargetClang())
+    GTEST_SKIP() << "requires cross-target Clang and ld.lld";
+  const char *Target = "x86_64-linux-gnu";
+  const auto Page = std::to_string(kELFArmMaxProtectionPageSize);
+  const auto Stub = sharedLibrary(
+      Target, "putstub", "int puts(const char *s) { return s != 0; }\n");
+  auto Loaded = loadBinary(
+      sharedLibrary(Target, "weakputs",
+                    "extern int puts(const char *) __attribute__((weak));\n"
+                    "int say(const char *s) { return puts ? puts(s) : -1; }\n",
+                    {"-z", "relro", "-z", "max-page-size=" + Page, "-z",
+                     "common-page-size=" + Page, Stub.string()}));
+  ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+  for (bool LLVM : {false, true}) {
+    SCOPED_TRACE(LLVM);
+    const auto C = source(*Loaded, LLVM, {"say"});
+    EXPECT_NE(C.find(LLVM
+                         ? "extern __typeof__(puts) puts __attribute__((weak));"
+                         : "__asm__(\"puts\") __attribute__((weak));"),
+              std::string::npos)
+        << C;
+    const auto Output = tmpFile(LLVM ? "weakputs-l.c" : "weakputs.c");
+    std::ofstream(Output) << C;
+    const auto Compile = exec(NEVERD_TEST_CLANG,
+                              {"-O2", "-fno-strict-aliasing",
+                               "-Werror=implicit-function-declaration", "-c",
+                               Output.string(), "-o", Output.string() + ".o"});
+    EXPECT_TRUE(Compile.ok()) << Compile.err << C;
+  }
+}
+
 // A call through a function-pointer variable passes the arguments of the
 // routine the variable starts at: a prototyped routine of another module, or
 // one of this image's.  Its caller takes them as parameters and passes them on
@@ -1232,13 +1768,25 @@ TEST(DataSymbolBindings, ExactSymbolKindAddendAndPermissionsOwnTheBinding) {
   EXPECT_FALSE(Binding().Immutable); // A partial pointer is not read-only.
   Image.ELFMetadata->ProgramHeaders.back().MemorySize = 8;
   EXPECT_TRUE(Binding().Immutable);
-  for (unsigned Kind :
-       {llvm::ELF::STT_FUNC, llvm::ELF::STT_GNU_IFUNC, llvm::ELF::STT_TLS}) {
+  for (unsigned Kind : {llvm::ELF::STT_GNU_IFUNC, llvm::ELF::STT_TLS}) {
     Image.Relocations[0].ELF->Symbol->Type = Kind;
     EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
   }
+  // A function another module defines binds its address, and says it is
+  // one; a function the image defines is code the image owns.
+  Image.Relocations[0].ELF->Symbol->Type = llvm::ELF::STT_FUNC;
+  EXPECT_TRUE(Binding().Function);
+  EXPECT_TRUE(Binding().Weak);
+  EXPECT_EQ(Binding().Addend, -8);
+  EXPECT_TRUE(Binding().Immutable);
+  Image.Relocations[0].ELF->Symbol->SectionIndex = 1;
+  Image.Relocations[0].ELF->Symbol->Value = Data.VA + 16;
+  EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
+  Image.Relocations[0].ELF->Symbol->SectionIndex = llvm::ELF::SHN_UNDEF;
+  Image.Relocations[0].ELF->Symbol->Value = 0;
   Image.Relocations[0].ELF->Symbol->Type = llvm::ELF::STT_NOTYPE;
   EXPECT_EQ(Binding().Name, "weak_data");
+  EXPECT_FALSE(Binding().Function);
   Image.Relocations[0].HasExplicitAddend = false;
   EXPECT_TRUE(collectDataSymbolBindings(Image).empty());
   Image.Arch = Arch::X64;
@@ -1247,6 +1795,143 @@ TEST(DataSymbolBindings, ExactSymbolKindAddendAndPermissionsOwnTheBinding) {
   Image.Relocations.push_back(Image.Relocations[0]);
   Image.Relocations.back().ELF->Symbol->Name = "conflicting_data";
   EXPECT_THROW(collectDataSymbolBindings(Image), std::invalid_argument);
+}
+
+// A GNU-linked PowerPC image binds its GOT slots with R_PPC_GLOB_DAT and
+// R_PPC64_GLOB_DAT, each the symbol's address plus the addend. Before, the
+// relocation had no symbol-value policy, and one such slot refused every
+// function of the image.
+TEST(DataSymbolBindings, PowerPCGlobDatSlotsBindTheirSymbols) {
+  for (const Arch Target :
+       {Arch::PPC32, Arch::PPC32LE, Arch::PPC64, Arch::PPC64LE,
+        Arch::PPC64ELFv1, Arch::PPC64LEELFv1}) {
+    SCOPED_TRACE(static_cast<int>(Target));
+    const bool Is64 = Target != Arch::PPC32 && Target != Arch::PPC32LE;
+    BinaryImage Image;
+    Image.Format = BinaryFormat::ELF;
+    Image.Arch = Target;
+    Image.Bits = Is64 ? Bitness::Bits64 : Bitness::Bits32;
+    Segment Data;
+    Data.VA = 0x20000;
+    Data.Size = 16;
+    Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+    Data.Data.assign(Data.Size, 0);
+    Image.Segments.push_back(Data);
+    const struct {
+      va_t Slot;
+      const char *Name;
+      uint8_t Type;
+      int64_t Addend;
+    } Slots[] = {{Data.VA, "shared_counter", llvm::ELF::STT_OBJECT, 4},
+                 {Data.VA + 8, "ext_fn", llvm::ELF::STT_FUNC, 0}};
+    for (const auto &Slot : Slots) {
+      RelocationEntry Relocation;
+      Relocation.Address = Slot.Slot;
+      // Two enumerations: a conditional between them needs one type.
+      Relocation.Type = Is64 ? uint32_t(llvm::ELF::R_PPC64_GLOB_DAT)
+                             : uint32_t(llvm::ELF::R_PPC_GLOB_DAT);
+      Relocation.Addend = Slot.Addend;
+      Relocation.HasExplicitAddend = true;
+      Relocation.SymbolName = Slot.Name;
+      Relocation.ELF.emplace();
+      auto &Symbol = Relocation.ELF->Symbol.emplace();
+      Symbol.Name = Slot.Name;
+      Symbol.Binding = llvm::ELF::STB_GLOBAL;
+      Symbol.Type = Slot.Type;
+      Image.Relocations.push_back(Relocation);
+    }
+    const auto Bindings = collectDataSymbolBindings(Image);
+    ASSERT_EQ(Bindings.size(), 2u);
+    EXPECT_EQ(Bindings.at(Data.VA).Name, "shared_counter");
+    EXPECT_EQ(Bindings.at(Data.VA).Addend, 4);
+    EXPECT_FALSE(Bindings.at(Data.VA).Function);
+    EXPECT_EQ(Bindings.at(Data.VA + 8).Name, "ext_fn");
+    EXPECT_TRUE(Bindings.at(Data.VA + 8).Function);
+  }
+}
+
+// An absolute relocation binds the data word it relocates to a symbol the
+// image leaves undefined, whatever the symbol's kind. A field of an
+// instruction, a word the image's own relocation resolved and a word two
+// relocations name differently are no such word, and none refuses the image.
+TEST(DataSymbolBindings, AbsoluteRelocationsBindTheWordsTheyRelocate) {
+  using namespace llvm::ELF;
+  BinaryImage Image;
+  Image.Format = BinaryFormat::ELF;
+  Image.Arch = Arch::X64;
+  Image.Bits = Bitness::Bits64;
+  Segment Text;
+  Text.VA = 0x1000;
+  Text.Size = 16;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0x90);
+  Image.Segments.push_back(Text);
+  Segment Data;
+  Data.VA = 0x20000;
+  Data.Size = 64;
+  Data.Flags = SegmentFlags::Readable | SegmentFlags::Writable;
+  Data.Data.assign(Data.Size, 0);
+  Image.Segments.push_back(Data);
+  const auto Bind = [&](va_t Address, const char *Name, uint8_t Type,
+                        uint8_t Binding = STB_GLOBAL, int64_t Addend = 0,
+                        bool Defined = false) {
+    RelocationEntry Relocation;
+    Relocation.Address = Address;
+    Relocation.Type = R_X86_64_64;
+    Relocation.Addend = Addend;
+    Relocation.HasExplicitAddend = true;
+    Relocation.SymbolName = Name;
+    Relocation.ELF.emplace();
+    auto &Symbol = Relocation.ELF->Symbol.emplace();
+    Symbol.Name = Name;
+    Symbol.Binding = Binding;
+    Symbol.Type = Type;
+    Symbol.SectionIndex = Defined ? 2 : SHN_UNDEF;
+    Symbol.Value = Defined ? Data.VA + 60 : 0;
+    Image.Relocations.push_back(Relocation);
+  };
+  Bind(Data.VA, "shared", STT_OBJECT);
+  Bind(Data.VA + 8, "table", STT_OBJECT, STB_GLOBAL, 8);
+  Bind(Data.VA + 16, "weak_function", STT_FUNC, STB_WEAK);
+  Bind(Data.VA + 24, "function", STT_FUNC);
+  Bind(Data.VA + 32, "untyped", STT_NOTYPE);
+  Bind(Text.VA + 8, "in_code", STT_OBJECT);
+  Bind(Data.VA + 40, "own", STT_OBJECT, STB_GLOBAL, 0, /*Defined=*/true);
+  Bind(Data.VA + 48, "first", STT_OBJECT);
+  Bind(Data.VA + 48, "second", STT_OBJECT);
+  Bind(Data.VA + 56, "resolved", STT_OBJECT);
+  Image.DataPtrRelocSlots.insert(Data.VA + 56);
+  const auto Bindings = collectDataSymbolBindings(Image);
+  ASSERT_EQ(Bindings.size(), 5u);
+  for (const auto &[Slot, Binding] : Bindings) {
+    EXPECT_TRUE(Binding.Word) << Binding.Name;
+    EXPECT_FALSE(Binding.Immutable) << Binding.Name;
+  }
+  EXPECT_EQ(Bindings.at(Data.VA).Name, "shared");
+  EXPECT_EQ(Bindings.at(Data.VA + 8).Addend, 8);
+  EXPECT_TRUE(Bindings.at(Data.VA + 16).Function);
+  EXPECT_TRUE(Bindings.at(Data.VA + 16).Weak);
+  EXPECT_TRUE(Bindings.at(Data.VA + 24).Function);
+  EXPECT_FALSE(Bindings.at(Data.VA + 24).Weak);
+  EXPECT_FALSE(Bindings.at(Data.VA + 32).Function);
+  // The strong function's word is a pointer variable's too, which LLVM
+  // emission keeps as callable storage (collectExternalFunctionPointers).
+  EXPECT_EQ(collectExternalFunctionPointers(Image).count(Data.VA + 24), 1u);
+
+  // A REL record's addend is the word's own bytes: `&table[-2]` on i386.
+  Image.Arch = Arch::X86;
+  Image.Bits = Bitness::Bits32;
+  Image.Relocations.clear();
+  Image.DataPtrRelocSlots.clear();
+  Bind(Data.VA + 8, "table", STT_OBJECT);
+  Image.Relocations.back().Type = R_386_32;
+  Image.Relocations.back().HasExplicitAddend = false;
+  const uint8_t MinusEight[] = {0xf8, 0xff, 0xff, 0xff};
+  std::copy(std::begin(MinusEight), std::end(MinusEight),
+            Image.Segments[1].Data.begin() + 8);
+  const auto Stored = collectDataSymbolBindings(Image);
+  ASSERT_EQ(Stored.size(), 1u);
+  EXPECT_EQ(Stored.at(Data.VA + 8).Addend, -8);
 }
 
 TEST(DataSymbolBindings, AMachODataImportBindsItsNonLazyPointerSlot) {

@@ -28,6 +28,7 @@ Item {
     property int indent: 0
     property int elideMode: Text.ElideRight
     property int weight: Font.Normal
+    property real labelPointSize: foldable ? Theme.basePointSize : Theme.smallPointSize
     signal clicked()
     signal foldRequested()
     signal menuRequested(var origin)
@@ -96,9 +97,9 @@ Item {
                 text: row.text
                 textFormat: Text.PlainText
                 color: row.selected ? Theme.rowSelectedText : row.dimmed ? Theme.quiet
-                     : row.foldable || row.engaged ? Theme.text : Theme.secondary
+                     : row.foldable || row.engaged ? Theme.text : Theme.navigationText
                 font.family: nameButton.font.family
-                font.pointSize: row.foldable ? Theme.basePointSize : Theme.smallPointSize
+                font.pointSize: row.labelPointSize
                 font.weight: row.selected ? Font.Medium : row.weight
                 elide: row.elideMode
                 horizontalAlignment: Text.AlignLeft

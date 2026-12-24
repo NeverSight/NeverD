@@ -758,6 +758,12 @@ struct BinaryImage {
   /// conflict is sticky: later duplicate records cannot silently resurrect a
   /// first-wins interpretation.
   std::set<va_t> ConflictingImportStorageSlots;
+  /// The pointer cells the loader binds to an object of this image, which
+  /// no write reaches once it has: a GOT cell position-independent code
+  /// loads an exported variable's address from. Each by its address, with
+  /// the address it holds (recordBoundObjectCells). A load of the cell
+  /// reads that address.
+  std::map<va_t, va_t> BoundObjectCells;
   /// Exact callable pointer storage slots owned by a platform loader/runtime
   /// contract rather than by an ordinary static relocation.  Kept separate
   /// from ImportPtrSlots and CodePtrRelocSlots so a null on-disk value never

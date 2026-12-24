@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>معدّلة</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>نسخ الرسالة</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>تعديل الرسالة</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>استخدام كمسودة</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>اقتباس في الرد</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>سجلات تنفيذ الأدوات</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>استخدام في هذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>معرّف النموذج لهذه المحادثة</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>هل تريد مسح سجل المحادثات؟</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>هل تريد حذف المحادثة؟</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>ستُحذف جميع محادثات هذا الملف، بما فيها المحادثات المثبّتة والمسودات. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>ستُحذف محادثة «%1» ومسودتها. لا يمكن التراجع عن ذلك.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>إلغاء</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>مسح السجل</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>حذف المحادثة</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>حذف المحادثة…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>مسح سجل المحادثات…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>الإعداد العام · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>تحديد نموذج هذه المحادثة…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>إعدادات النموذج العامة…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>محادثة جديدة</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>سجل المحادثات</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>التطابق السابق</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>التطابق التالي</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>إعادة تسمية المحادثة</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>إلغاء التعديل</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>تعديل · حفظ دون إرسال</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>بحث في المحادثة</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>اسم المحادثة</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>لا توجد تطابقات</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>تعديل الرسالة</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter للحفظ · Esc للإلغاء</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>محادثة جديدة %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>مثبّتة</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>المحادثات الأخيرة</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>إلغاء تثبيت المحادثة</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>تثبيت المحادثة</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>نسخ المحادثة بصيغة Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>حفظ</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>فتح المحادثة في نافذة منفصلة</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>إعادة المحادثة إلى بيئة العمل</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>جهد الاستدلال</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>إيقاف</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>منخفض</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>متوسط</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>مرتفع</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>مرتفع جدًا</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>الحد الأقصى</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>الجهد: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>تلقائي</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>إعدادات النموذج… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 رمز مميز</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 رمز مميز · تقديري</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>تغيّر النموذج. اختر مستوى الاستدلال من جديد.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>تطبيق NeverD Harness المستقل غير متاح.</translation>

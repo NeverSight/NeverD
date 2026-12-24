@@ -9,6 +9,7 @@
 
 #include "SafetyScanDialog.h"
 
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 
@@ -117,8 +118,7 @@ void SafetyScanDialog::start() {
         else if (reply.value("status") == "cancelled")
           Status->setText(tr("Scan canceled before it started."));
         else
-          Status->setText(
-              reply.value("error").toObject().value("message").toString());
+          Status->setText(workerFailureText(reply));
       },
       Queries.revision());
 }

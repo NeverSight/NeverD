@@ -1253,6 +1253,10 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
       continue;
     if (It->second != &S) {
       Calls.Direct.erase(S.Addr);
+      if (Calls.GetUser64 == S.Addr)
+        Calls.GetUser64 = InvalidVA;
+      if (Calls.GetUser64NoCheck == S.Addr)
+        Calls.GetUser64NoCheck = InvalidVA;
       Calls.Pairs.erase(S.Addr);
     }
     Selected.erase(It);
@@ -2679,15 +2683,41 @@ MedVar *pushedCpuMask(MedBlock &B, const MedOp &Call) {
   return &Mask->Inputs[1];
 }
 
-// A trace_seq_puts string is a fixed register operand, not a format
-// string. Give just that occurrence image provenance before LLVM sees it.
-void bindTraceText(const BinaryImage &Image, MedOp &Op,
-                   MedCallInfo *CI = nullptr) {
+// Only for an operand whose pointer role was established by its caller.
+// Require a stated object, not an arbitrary number within a data segment.
+void bindObjectAddress(const BinaryImage &Image, MedVar &V) {
+  if (!V.isConst() || V.Size != Image.getPointerSize() ||
+      V.Provenance != ConstantAddressProvenance::Unknown ||
+      !Image.isDataAddress(V.ConstVal))
+    return;
+  const auto *S = Image.findSymbolAt(V.ConstVal);
+  if (S && S->Size && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+      S->Origin == NameOrigin::Stated)
+    V.Provenance = ConstantAddressProvenance::DataAddress;
+}
+
+// Both helpers take two words. trace_seq_puts takes a constant string
+// in the second slot. In mm/vmalloc.c vm_area_register_early takes the
+// address of a static vm_struct first; its alignment is a scalar even if
+// the bits coincide with another image object.
+void bindPairOperands(const BinaryImage &Image, MedOp &Op,
+                      MedCallInfo *CI = nullptr) {
+  if (!Op.Inputs[0].isConst() || Op.SourceCallHint ||
+      !Image.LoadsAtLinkAddress || Image.IsRelocatable)
+    return;
+  auto &Area = Op.Inputs[1];
+  if (Area.isConst() && Area.Size == Image.getPointerSize() &&
+      Area.Provenance == ConstantAddressProvenance::Unknown &&
+      (!CI || CI->Args[0] == Area) &&
+      helperName(Image, Op.Inputs[0].ConstVal) == "vm_area_register_early") {
+    bindObjectAddress(Image, Area);
+    if (CI)
+      CI->Args[0] = Area;
+    return;
+  }
   auto &Text = Op.Inputs[2];
   if (Image.Arch != Arch::X86 || !Text.isConst() || Text.Size != 4 ||
-      Text.Provenance != ConstantAddressProvenance::Unknown ||
-      !Op.Inputs[0].isConst() || Op.SourceCallHint || Op.Output.Size ||
-      !Image.LoadsAtLinkAddress || Image.IsRelocatable ||
+      Text.Provenance != ConstantAddressProvenance::Unknown || Op.Output.Size ||
       (CI && CI->Args[1] != Text) ||
       helperName(Image, Op.Inputs[0].ConstVal) != "trace_seq_puts" ||
       !Image.isDataAddress(Text.ConstVal))
@@ -2732,19 +2762,6 @@ void bindBroadcastObject(const BinaryImage &Image, MedFunc &F) {
     }
 }
 
-// Linux i386 passes bitmaps either in a regparm slot (the search
-// helpers) or on the stack (the fifth argument of the SMP dispatch).
-void bindBitmapAddress(const BinaryImage &Image, MedVar &V) {
-  if (!V.isConst() || V.Size != 4 ||
-      V.Provenance != ConstantAddressProvenance::Unknown ||
-      !Image.isDataAddress(V.ConstVal))
-    return;
-  const auto *S = Image.findSymbolAt(V.ConstVal);
-  if (S && S->Size && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
-      S->Origin == NameOrigin::Stated)
-    V.Provenance = ConstantAddressProvenance::DataAddress;
-}
-
 // Only the first two arguments of this SMP call are callbacks. A
 // machine word in the data slot is not evidence for a code relocation.
 void bindSmpOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
@@ -2770,7 +2787,7 @@ void bindSmpOperands(const BinaryImage &Image, MedBlock &Block, MedOp &Op,
     return;
   auto *V = pushedCpuMask(Block, Op);
   if (V)
-    bindBitmapAddress(Image, *V);
+    bindObjectAddress(Image, *V);
 }
 
 // VMCOREINFO_SYMBOL serializes the address of a text label as an
@@ -2877,7 +2894,7 @@ struct ObjectBindings {
       return;
     const auto Role = classify(Image, Op.Inputs[0].ConstVal);
     if (Role == Kind::Bitmap) {
-      bindBitmapAddress(Image, Head);
+      bindObjectAddress(Image, Head);
       if (CI)
         CI->Args.front() = Head;
     } else if (Role == Kind::ObjectHead && !Image.functionHasBytePatch(F.Entry))
@@ -2988,7 +3005,7 @@ void bindX86LinuxDirectOperands(const BinaryImage &Image,
         else if (Op.IntegerCallSignature && Op.NumInputs == 4)
           Objects.collectHead(Image, F, Op);
         else if (Op.IntegerCallSignature && Op.NumInputs == 3)
-          bindTraceText(Image, Op);
+          bindPairOperands(Image, Op);
         if (Op.NumInputs == 2 && !Op.SourceCallHint &&
             !Op.ScalarCallSignature && Op.Inputs[0].isConst() &&
             Op.Inputs[1].Size == Image.getPointerSize() &&
@@ -3054,7 +3071,7 @@ void bindX86LinuxCallContracts(const BinaryImage &Image,
         Objects.collectHead(Image, F, Op, &CI);
       if (!CI.IsIndirect && CI.Args.size() == 2 && Op.IntegerCallSignature &&
           Op.NumInputs == 3)
-        bindTraceText(Image, Op, &CI);
+        bindPairOperands(Image, Op, &CI);
       if (Op.Output.Size || !Op.IntegerCallSignature ||
           (CI.IsIndirect && Op.IsTailCall && Image.Arch != Arch::X64) ||
           !Op.NumInputs)
@@ -3256,6 +3273,10 @@ struct CallbackPath {
   // Value is the index register until a byte extension or a local
   // bounds mask proves the lookup. Only then does it name the table.
   va_t PointerTable = InvalidVA;
+  // Only the terminal load may be relative to a later embedded base.
+  uint32_t BeforeBase = 0;
+  bool SavedTable = false;
+  bool needsReceiver() const { return BeforeBase || SavedTable; }
   bool operator==(const CallbackPath &) const = default;
 };
 
@@ -3946,10 +3967,139 @@ bool extendsByte(const LowBlock &B, size_t I) {
          Copy.Output == Op.Inputs[0];
 }
 
+bool registerOnlyObserver(const BinaryImage &Image,
+                          X86LinuxCalls::CallbackIndex &Index,
+                          const LowOp &Op) {
+  if (Op.NumInputs != 1 || !Op.Inputs[0].isConst())
+    return false;
+  const auto Target = Op.Inputs[0].Offset;
+  auto Name = helperName(Image, Target);
+  if (Name.empty() || Name != Index.lookup(Image, Target))
+    return false;
+  // A scalar-only register call has no outgoing stack operands.
+  const auto Layout =
+      getTargetRegInfo(Image.Arch).integerArgumentLayout(Image.abiFormat());
+  if (types::btfDefinitionCallback(*Index.Types, Name, {},
+                                   Layout.Registers.size()))
+    return true;
+  // rtnetlink.c's four-scalar helper also occurs as an untyped
+  // constant-propagated clone with the capability folded away.
+  return Name.consume_front("rtnl_link_get_net_capable.constprop.") &&
+         !Name.empty() &&
+         Name.find_first_not_of("0123456789") == llvm::StringRef::npos;
+}
+
+// Recover the saved table, not a fresh read of its (possibly mutable)
+// source field. The sole definition must dominate the reload in a fixed,
+// private frame. Inspect only predecessors of this use: the compiler can
+// reuse the same slot later. Charge both the edges and the operations.
+std::optional<size_t> savedTable(const BinaryImage &Image,
+                                 X86LinuxCalls::CallbackIndex &Index,
+                                 const LowFunc &Func, const LowBlock &Block,
+                                 size_t End, uint32_t Slot, size_t &Work) {
+  const auto SP = NdVar::reg(RSP, 8);
+  const auto &Entry = Func.Blocks.front();
+  if (!Slot || Slot % 8 || Entry.StartAddr != Func.Entry ||
+      !Entry.Preds.empty() || Index.lookup(Image, Func.Entry).empty())
+    return std::nullopt;
+  llvm::SmallVector<const LowBlock *, 8> Pending{&Block};
+  llvm::SmallDenseSet<int, 8> Seen;
+  std::optional<size_t> Saved;
+  bool Allocated = false;
+  while (!Pending.empty()) {
+    const auto *B = Pending.pop_back_val();
+    if (!B->ExceptionalPreds.empty() || hasIndependentEntry(Func, *B))
+      return std::nullopt;
+    // A backedge to the reload must check the whole block on revisit.
+    const auto Ops = llvm::ArrayRef(B->Ops);
+    for (size_t I = End; I;) {
+      if (!Work)
+        return std::nullopt;
+      --Work;
+      const auto &Op = Ops[--I];
+      if (Op.Output.isReg() && Op.Output.Offset / 8 == RSP / 8) {
+        if (B != &Entry || !Saved || Op.Output != SP ||
+            Op.Opcode != NdOp::INT_SUB || Op.NumInputs != 2 ||
+            Op.Inputs[0] != SP || !Op.Inputs[1].isConst() ||
+            Op.Inputs[1].Offset < Slot + 8 || Op.Inputs[1].Offset > INT32_MAX)
+          return std::nullopt;
+        Allocated = true;
+        break;
+      }
+      if (Op.Opcode == NdOp::CALL) {
+        if (!registerOnlyObserver(Image, Index, Op))
+          return std::nullopt;
+        continue;
+      }
+      if (Op.Opcode == NdOp::INDIR_CALL || Op.Opcode == NdOp::INTRINSIC)
+        return std::nullopt;
+      // A copy of SP must address a direct memory operand or form the
+      // address of a disjoint object above the saved word. In particular
+      // do not let an observer receive a pointer into the spill itself.
+      if (Op.Opcode == NdOp::COPY && Op.NumInputs == 1 && Op.Inputs[0] == SP) {
+        if (!Op.Output.isTemp() || I + 1 >= Ops.size())
+          return std::nullopt;
+        const auto &Next = Ops[I + 1];
+        if (Next.Addr != Op.Addr)
+          return std::nullopt;
+        if (Next.Opcode == NdOp::INT_ADD && Next.NumInputs == 2 &&
+            Next.Inputs[1].isConst() && Next.Inputs[1].Offset >= Slot + 8 &&
+            Next.Inputs[1].Offset <= INT32_MAX)
+          continue;
+        const auto J = I + 1 + (Next.Opcode == NdOp::INT_ADD);
+        if (J >= Ops.size() || Ops[J].Addr != Op.Addr ||
+            (Ops[J].Opcode != NdOp::STORE && Ops[J].Opcode != NdOp::LOAD) ||
+            !memberAddress(Ops.take_front(J + 1)))
+          return std::nullopt;
+      }
+      if (Op.Opcode == NdOp::LOAD ||
+          !opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        continue;
+      const auto At = memberAddress(Ops.take_front(I + 1));
+      if (!At)
+        return std::nullopt;
+      // The receiver can be reference-counted across a helper call.
+      // No address of this private slot escaped through any predecessor.
+      if (Op.Opcode == NdOp::ATOMIC_ADD && At->Base != SP)
+        continue;
+      if (Op.Opcode != NdOp::STORE || At->Base != SP || Op.NumInputs != 2 ||
+          Op.Inputs[1] == SP)
+        return std::nullopt;
+      const auto &V = Op.Inputs[1];
+      if (At->Offset >= Slot + 8 || At->Offset + V.Size <= Slot)
+        continue;
+      if (B != &Entry || Saved || At->Offset != Slot || V.Size != 8 ||
+          !V.isReg() || V.Offset > R15 || V.Offset % 8)
+        return std::nullopt;
+      Saved = I;
+    }
+    if (B != &Entry && B->Preds.empty())
+      return std::nullopt;
+    for (int ID : B->Preds) {
+      if (!Work || unsigned(ID) >= Func.Blocks.size() ||
+          Func.Blocks[ID].Id != ID)
+        return std::nullopt;
+      --Work;
+      if (Seen.insert(ID).second)
+        Pending.push_back(&Func.Blocks[ID]);
+    }
+    if (!Pending.empty())
+      End = Pending.back()->Ops.size();
+  }
+  return Allocated ? Saved : std::nullopt;
+}
+
+// Additional paths available only for linked amd64 BTF methods. A saved
+// table restarts the register walk immediately before its unique store.
+struct TypedMethodTrace {
+  std::optional<size_t> EntryStore;
+};
+
 bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
                 const LowFunc &Func, const LowBlock &B, size_t End,
                 CallbackPath &Path, size_t &Work, bool GlobalRoot = false,
-                X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr) {
+                X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr,
+                TypedMethodTrace *Method = nullptr) {
   const auto &TRI = getTargetRegInfo(Image.Arch);
   auto &V = Path.Value;
   auto &Offsets = Path.Offsets;
@@ -4083,6 +4233,20 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
       if (GlobalRoot && Calls.Callbacks && Offsets.empty() &&
           reloadsLocalMethod(Image, B, End, V, Work))
         continue;
+      if (Method && Offsets.size() == 1 && !Path.BeforeBase) {
+        const auto From =
+            memberAddress(llvm::ArrayRef(B.Ops).take_front(End + 1));
+        if (From && From->Base == NdVar::reg(RSP, 8)) {
+          const auto At = savedTable(Image, *Calls.Callbacks, Func, B, End,
+                                     From->Offset, Work);
+          if (!At)
+            return false;
+          Method->EntryStore = *At;
+          Path.SavedTable = true;
+          V = Func.Blocks.front().Ops[*At].Inputs[1];
+          return true;
+        }
+      }
       if (GlobalRoot && Calls.Callbacks && TRI.PointerSize == 8 &&
           tracePointerTable(Image, B, End, Path, Work)) {
         if (V.isConst())
@@ -4091,8 +4255,14 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         continue;
       }
       Offsets.push_back(0);
+    } else if (Method && Op.Opcode == NdOp::INT_ADD && Offsets.size() == 1 &&
+               !Offsets.front() && !Path.BeforeBase && Op.NumInputs == 2 &&
+               Op.Inputs[1].isConst() && Op.Inputs[1].Size == 8 &&
+               Op.Inputs[1].Offset >= static_cast<uint64_t>(INT32_MIN)) {
+      Path.BeforeBase = static_cast<uint32_t>(0 - Op.Inputs[1].Offset);
     } else if (Op.Opcode == NdOp::INT_ADD && !Offsets.empty() &&
-               !Offsets.back() && Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
+               (!Path.BeforeBase || Offsets.size() > 1) && !Offsets.back() &&
+               Op.NumInputs == 2 && Op.Inputs[1].isConst() &&
                (Op.Inputs[1].Offset <= UINT32_MAX ||
                 (TRI.PointerSize == 4 && Op.Inputs[1].Size == 4 &&
                  Op.Inputs[1].Offset >= static_cast<uint64_t>(INT32_MIN))))
@@ -4119,12 +4289,93 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
   return true;
 }
 
+// Linux _THIS_IP_ can materialize the address of the very next instruction.
+// Keep the code-address root (including its relocation). For the receiver
+// walk only, recognize a PC saved for __local_bh_enable_ip, not a second
+// source of register values. A real label, another reference, another
+// consumer of the slot or any exceptional predecessor defeats the proof.
+bool observedFallthroughIP(const BinaryImage &Image, const LowFunc &Func,
+                           const LowBlock &B, size_t &Work) {
+  if (B.Preds.size() != 1 || !B.ExceptionalPreds.empty() || B.Ops.size() < 3 ||
+      unsigned(B.Preds.front()) >= Func.Blocks.size() ||
+      !Func.OrdinaryModuleAnalysisRoots.count(B.StartAddr) ||
+      Image.findSymbolAt(B.StartAddr))
+    return false;
+  const auto &P = Func.Blocks[B.Preds.front()];
+  if (P.EndAddr != B.StartAddr || P.Ops.empty() || P.Succs.size() != 1 ||
+      P.Succs.front() != B.Id || B.EndAddr <= B.StartAddr)
+    return false;
+  for (const auto *Roots :
+       {&Func.ModuleAnalysisRoots, &Func.OrdinaryModuleAnalysisRoots}) {
+    const auto It = Roots->upper_bound(B.StartAddr);
+    if (It != Roots->end() && *It < B.EndAddr)
+      return false;
+  }
+  const auto &Capture = P.Ops.back();
+  bool Proven = false;
+  for (const auto &Ref : Func.RelocatedInstructionAddressOccurrences) {
+    if (!Work)
+      return false;
+    --Work;
+    if (Ref.TargetVA != B.StartAddr)
+      continue;
+    if (Proven ||
+        Ref.Authority !=
+            RelocatedInstructionAddressProofKind::X86PCRelativeCodeAddress ||
+        !Ref.DefinesOutput || Ref.InstructionAddr != Capture.Addr ||
+        Ref.OpSeq != Capture.Seq || Ref.OutputWitness != Capture.Output)
+      return false;
+    Proven = true;
+  }
+  const auto &Save = B.Ops[2];
+  if (!Proven || !Capture.Output.isReg() || Capture.Output.Size != 8 ||
+      Save.Addr != B.StartAddr || Save.Opcode != NdOp::STORE ||
+      Save.NumInputs != 2 || Save.Inputs[1] != Capture.Output)
+    return false;
+  const auto At = memberAddress(llvm::ArrayRef(B.Ops).take_front(3));
+  if (!At || At->Base != NdVar::reg(RSP, 8) || !At->Offset || At->Offset % 8)
+    return false;
+  bool Observed = false;
+  for (const auto &Block : Func.Blocks) {
+    const auto Ops = llvm::ArrayRef(Block.Ops);
+    if (Ops.size() >= Work)
+      return false;
+    Work -= Ops.size() + 1;
+    for (const auto &[I, Op] : llvm::enumerate(Ops)) {
+      if (&Op == &Save || !opcodeSupportsMemoryAddressSpace(Op.Opcode))
+        continue;
+      const auto Other = memberAddress(Ops.take_front(I + 1));
+      if (!Other || Other->Base != At->Base ||
+          Other->Offset >= At->Offset + 8 ||
+          Other->Offset + lowMemoryOperands(Op).AccessSize <= At->Offset)
+        continue;
+      if (Op.Opcode != NdOp::LOAD || Other->Offset != At->Offset ||
+          Op.Output.Size != 8 || Ops.size() - I < 5)
+        return false;
+      const auto &Arg = Ops[I + 1], &Count = Ops[I + 2], &Extend = Ops[I + 3],
+                 &Call = Ops[I + 4];
+      if (Arg.Opcode != NdOp::COPY || Arg.Addr != Op.Addr ||
+          Arg.Output != NdVar::reg(RDI, 8) || Arg.Inputs[0] != Op.Output ||
+          Count.Opcode != NdOp::COPY || Count.Output != NdVar::reg(RSI, 4) ||
+          !Count.Inputs[0].isConst() || Extend.Opcode != NdOp::INT_ZEXT ||
+          Extend.Output != NdVar::reg(RSI, 8) ||
+          Extend.Inputs[0] != Count.Output || Call.Opcode != NdOp::CALL ||
+          Call.NumInputs != 1 || !Call.Inputs[0].isConst() ||
+          helperName(Image, Call.Inputs[0].Offset) != "__local_bh_enable_ip")
+        return false;
+      Observed = true;
+    }
+  }
+  return Observed;
+}
+
 bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
                         const LowFunc &Func, const LowBlock &Block,
                         size_t Index, const NdVar &Target, size_t &Work,
                         bool GlobalRoot,
                         llvm::function_ref<bool(const CallbackPath &)> Accept,
-                        X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr) {
+                        X86LinuxCalls::UnchangedGPRs *Unchanged = nullptr,
+                        bool TypedMethods = false) {
   const CallRegisterBodyView Body(Func);
   if (!Work || !Body.Complete || Body.UnsafeIndirectBranches ||
       (Body.HasIndependentRoots && (!GlobalRoot || !Calls.Callbacks)) ||
@@ -4138,13 +4389,21 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
   const LowBlock *B = &Block;
   for (;;) {
     // An address-taken continuation in a disjoint successor (e.g.
-    // __local_bh_enable_ip) cannot reach this use. Reject independent
-    // entries on every path actually read, including cached blocks.
-    if (Body.HasIndependentRoots && hasIndependentEntry(Func, *B))
+    // an IP observer) cannot reach this use. Check every actual path,
+    // including cached blocks, before accepting an ordinary fallthrough.
+    if (Body.HasIndependentRoots && hasIndependentEntry(Func, *B) &&
+        (!TypedMethods || !observedFallthroughIP(Image, Func, *B, Work)))
       return false;
+    TypedMethodTrace Method;
     if (!traceBlock(Image, Calls, Func, *B, Index, Current, Work, GlobalRoot,
-                    Unchanged))
+                    Unchanged, TypedMethods ? &Method : nullptr))
       return false;
+    if (Method.EntryStore) {
+      B = &Func.Blocks.front();
+      if (!traceBlock(Image, Calls, Func, *B, *Method.EntryStore, Current,
+                      Work))
+        return false;
+    }
     if (Current.Value.isConst() || B->StartAddr == Func.Entry) {
       if (Current.PointerTable != InvalidVA && !Current.Value.isConst())
         return false;
@@ -5198,6 +5457,38 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
   llvm::StringRef Name;
   const auto Resolve = [&](const CallbackPath &Path)
       -> std::optional<types::BTFIntegerCallback> {
+    if (Path.needsReceiver()) {
+      // include/crypto/hash.h: an ahash request stores &transform->base.
+      // Prove the enclosing table from this image and independently trace
+      // the forwarded request. Do not reinterpret a negative displacement
+      // as a large unsigned field offset.
+      auto Reg = llvm::find(Layout.Registers, Path.Value.Offset);
+      if (!Path.Value.isReg() || Reg == Layout.Registers.end() ||
+          Path.Offsets.size() != 2)
+        return std::nullopt;
+      const auto Parameter = Reg - Layout.Registers.begin();
+      const auto Method =
+          Path.BeforeBase
+              ? types::btfContainerCallback(
+                    *Callbacks->Types, Name, Parameter, "ahash_request", "tfm",
+                    "crypto_ahash", Path.Offsets.front(), Path.BeforeBase,
+                    Layout.Registers.size())
+              : types::btfIntegerCallback(*Callbacks->Types, Name, Parameter,
+                                          Path.Offsets,
+                                          limits::ir::kMaxSourceABIParameters);
+      // Do not promote a saved context to a self method. A walker may
+      // forward its context elsewhere (or not at all); its independent
+      // contract below must still check the exact argument on every path.
+      if (!Method || Method->Widths.empty() || Method->Widths.front() != 8 ||
+          !visitCallbackRoots(
+              Image, *this, Func, Block, Index, NdVar::reg(RDI, 8), Work, false,
+              [&](const CallbackPath &Arg) {
+                return Arg.Value == Path.Value && Arg.Offsets.empty();
+              },
+              &Unchanged))
+        return std::nullopt;
+      return Method;
+    }
     if (Path.Definition && Image.isCodeAddress(Path.Value.Offset)) {
       const auto TargetName = Callbacks->lookup(Image, Path.Value.Offset);
       if (TargetName.empty())
@@ -5237,10 +5528,11 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
            Signature->Widths == Other->Widths;
   };
   if (!visitCallbackRoots(Image, *this, Func, Block, Index, Target, Work,
-                          !Image.IsRelocatable, Accept, &Unchanged))
+                          !Image.IsRelocatable, Accept, &Unchanged,
+                          /*TypedMethods=*/!Image.IsRelocatable))
     Signature.reset();
-  else if (!Signature && First->Value.isConst() && !First->Definition &&
-           First->Offsets.empty()) {
+  else if (!Signature && !First->needsReceiver() && First->Value.isConst() &&
+           !First->Definition && First->Offsets.empty()) {
     // A NULL check can split a table load from its call. Without a
     // signature Accept permits only identical roots on all paths.
     // Apply the same slot policy as for a block-local load.
@@ -5248,7 +5540,7 @@ std::optional<X86LinuxCall> X86LinuxCalls::callback(
     if (!MayBindSlot || MayBindSlot(Slot))
       return slotCallback(Image, Slot);
     return std::nullopt;
-  } else if (!Signature && !First->Value.isConst())
+  } else if (!Signature && !First->needsReceiver() && !First->Value.isConst())
     Signature = forwardedCallback(Image, *this, Name, Func, Block, Index,
                                   *First, Layout.Registers.size(), Work);
   // A complete path to an untyped input is not a call contract. The
@@ -5375,6 +5667,19 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       Read = &S;
     else if (S.Name == "is_ISA_range")
       Range = S.Addr;
+    // Unlike a C long long result, this load also returns a separate
+    // status. The checked and unchecked helpers have distinct fault paths.
+    if (S.IsFunc &&
+        (S.Name == "__get_user_8" || S.Name == "__get_user_nocheck_8")) {
+      if (S.Size && Image.isCodeRange(S.Addr, S.Size) &&
+          !Image.functionHasBytePatch(S.Addr) &&
+          Selected.try_emplace(S.Addr, &S).second) {
+        auto &Target = S.Name == "__get_user_8" ? Calls->GetUser64
+                                                : Calls->GetUser64NoCheck;
+        Target = S.Addr;
+      }
+      continue;
+    }
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
     auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, WidePte, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||

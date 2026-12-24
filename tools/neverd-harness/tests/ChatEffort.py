@@ -17,6 +17,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ChatEffortTasks import (  # noqa: E402
+    BINDING_READ_TASKS,
     CANDIDATE_READ_TASKS,
     CERTIFIED_TASKS,
     CHOICE_READ_TASKS,
@@ -701,6 +702,12 @@ def measure(c, task, turn, index, mode, cap, previous, *, keep_incomplete=False)
             # Only a category, never an extracted answer. Keep the visible
             # reply digest and evidence checks above as the source of truth.
             known = {"literal", "presentation", "statement", "binding"}
+            if form in ("inverse_slot", "field_claim"):
+                live.check(c.effort_budget.get("readBinding") is True and graphs and not semantic)
+                live.check(not menus and verdict in ("match", "conflict"))
+                if form == "inverse_slot":
+                    live.check(checks[0]["clauses"] == 1 and verdict == "conflict")
+                known.add(form)
             unclear = {"unresolved", "incomplete_list", "ambiguous", "outside_domain", "unparsed"}
             discourse = c.effort_budget.get("readDiscourse") is True
             live.check(("clauses" in checks[0]) == discourse)
@@ -1008,7 +1015,7 @@ def serial_read_policy(model, route):
 
 def check_serial_reads(cli, model, server, route, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False):
+                       choice=False, graph=False, binding=False):
     """Calibrate on the previous panel. No holdout, provider or user data."""
     class Replies(list):
         def __getitem__(self, i):
@@ -1022,6 +1029,7 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if local:
         policy["localRead"] = True
     prior = READ_REVIEW_TASKS if local else READ_CHAIN_TASKS if review else FALLBACK_TASKS
+    graph = graph or binding
     choice = choice or graph
     locator = locator or choice
     candidate = candidate or locator
@@ -1052,6 +1060,9 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
     if graph:
         policy["readGraph"] = True
         prior = CHOICE_READ_TASKS
+    if binding:
+        policy["readBinding"] = True
+        prior = GRAPH_READ_TASKS
     observed = 0
     for task in prior:
         if not task.turns[0].reads:
@@ -1101,12 +1112,13 @@ def check_serial_reads(cli, model, server, route, *, review=False, local=False, 
 
 def serial_read_report(rows, rounds, *, review=False, local=False, relations=False,
                        conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                       choice=False, graph=False):
+                       choice=False, graph=False, binding=False):
     # Keep every turn, including follow-ups. Do not call a missing
     # measurement zero or count a correct guess as a successful read.
     tasks = LOCAL_READ_TASKS if local else READ_REVIEW_TASKS if review else READ_CHAIN_TASKS
     if relations:
         tasks, local = RELATIONAL_READ_TASKS, True
+    graph = graph or binding
     choice = choice or graph
     locator = locator or choice
     candidate = candidate or locator
@@ -1119,7 +1131,7 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
             if locator:
                 tasks = CHOICE_READ_TASKS if choice else LOCATOR_READ_TASKS
                 if graph:
-                    tasks = GRAPH_READ_TASKS
+                    tasks = BINDING_READ_TASKS if binding else GRAPH_READ_TASKS
         local = True
     expected = [
         (n, t.name if not j else f"{t.name}/{j+1}", m, slot)
@@ -1134,6 +1146,8 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         matched, True, True, rounds, paired_tasks=tasks, excluded=excluded,
     )
     files = [r for r in matched if r["workspace"]]
+    bound = {(r["repeat"], r["case"]) for r in files
+             if binding and r.get("localForm") in ("inverse_slot", "field_claim")}
     for mode, group in report.items():
         arm = [r for r in rows if r["mode"] == mode]
         group["allAttempts"] = dict(
@@ -1175,6 +1189,13 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
                     r["choiceReason"] for r in graphed if "choiceReason" in r
                 )
                 section["graphRechecks"] = sum("recheckVerdict" in r for r in graphed)
+                if binding:
+                    resolved = [r for r in graphed if (r["repeat"], r["case"]) in bound]
+                    section["bindings"] = Counter(r["localForm"] for r in resolved)
+                    section["bindingConflicts"] = sum(r["localVerdict"] == "conflict" for r in resolved)
+                    section["bindingCorrections"] = sum(
+                        r.get("recheckVerdict") == "match" and r["correct"] is True for r in resolved
+                    )
             if choice:
                 section["choiceSets"] = Counter(
                     r["choiceReason"] for r in reads if "choiceReason" in r
@@ -1226,6 +1247,14 @@ def serial_read_report(rows, rounds, *, review=False, local=False, relations=Fal
         graphed = {(r["repeat"], r["case"]) for r in files if "readGraph" in r}
         pairs = [r for r in files if (r["repeat"], r["case"]) in graphed]
         if not new["graphRechecks"] or not paired_changes(pairs)["gainedAnswers"]:
+            report["auto"]["minimumChecksPassed"] = False
+    if binding:
+        # A gain elsewhere is not a demonstrated correction by this binder.
+        repaired = {(r["repeat"], r["case"]) for r in files
+                    if (r["repeat"], r["case"]) in bound and r["mode"] == "auto"
+                    and r.get("recheckVerdict") == "match" and r["correct"] is True}
+        if not any(r["mode"] == "baseline" and not r["answerCorrect"]
+                   and (r["repeat"], r["case"]) in repaired for r in files):
             report["auto"]["minimumChecksPassed"] = False
     return report
 
@@ -1469,7 +1498,7 @@ def check_linked_claims(play, probe, policy, lookup, number, ordered):
 
 
 def check_read_judge(cli, model, server, route, *, candidate_study=False, locator_study=False,
-                     choice_study=False, graph_study=False):
+                     choice_study=False, graph_study=False, binding_study=False):
     """An independent reader can identify a statement, never authorize a value."""
     policy = dict(serial_read_policy(model, route), localRead=True, relationalRead=True,
                   readConclusion=True, readDiscourse=True, readSemantic=True)
@@ -1497,7 +1526,7 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
 
     def probe(turn, draft, selection=None, status="unknown", *, correction=None,
               mode="auto", enabled=True, missing=False, candidate=False, locator=False,
-              choice=False, refs=None, graph=False):
+              choice=False, refs=None, graph=False, binding=False):
         server.requests, server.times = [], []
         server.plan = [
             mock_call(f"read{i}", "read_project_file", path=path)
@@ -1513,7 +1542,8 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
             server.plan.append(replay.protocol_reply("responses", correction))
         (row,) = trial(cli, model, Task("witness", (turn,)), mode, server,
                        policy=dict(policy, readSemantic=enabled, readCandidate=candidate,
-                                   readLocator=locator, readChoice=choice, readGraph=graph),
+                                   readLocator=locator, readChoice=choice, readGraph=graph,
+                                   readBinding=binding),
                        keep_incomplete=missing)
         wire = server.requests
         live.check(row["verified"] and row["requests"] == len(wire) == len(server.plan))
@@ -1592,6 +1622,48 @@ def check_read_judge(cli, model, server, route, *, candidate_study=False, locato
     probe(order, "The sheet is short. salt,oil,milk.", "2|salt,oil,milk",
           "conflict", correction="oil,salt,milk")
     probe(order, "The sheet is short. salt,oil.")
+
+    if binding_study:
+        def bind(turn, draft, status="unknown", **kwargs):
+            return probe(turn, draft, status=status, candidate=True, locator=True,
+                         choice=True, graph=True, binding=True, **kwargs)
+
+        # The question, not token order, supplies a single result slot.
+        inverse = bind(overlap, "沙洲", "conflict", correction="蓝山")
+        live.check(inverse["localForm"] == "inverse_slot")
+        bind(overlap, "沙洲", "conflict", correction="海湾")
+        bind(overlap, "蓝山", "match")
+        probe(overlap, "沙洲", candidate=True, locator=True, choice=True, graph=True)
+        bind(overlap, "沙洲", None, mode="baseline")
+        bind(overlap, "沙洲", None, mode="high")
+        for text in ("海湾对应的下一站是沙洲。", "沙洲。海湾的下一站是沙洲。",
+                     "当港口是海湾时，下一站是沙洲。答案：沙洲。",
+                     "蓝山的下一站是沙洲。海湾的下一站是沙洲。"):
+            check = bind(overlap, text, "conflict", correction="蓝山")
+            live.check(check["localForm"] == "field_claim")
+        for text in ("海湾", "沙洲。", "港口：沙洲。", "沙洲 → 海湾", "海湾 → 沙洲",
+                     "沙洲。沙洲。", "海湾的上一站是沙洲。", "若海湾的下一站是沙洲。",
+                     "海湾的下一站不是沙洲。", "海湾的下一站是沙洲吗？",
+                     "海湾的下一站是沙洲或蓝山。", "海湾的下一站是沙洲。也许。",
+                     "海湾的下一站是沙洲。答案：蓝山。", "沙洲。海湾的下一站是蓝山。",
+                     "示例：海湾的下一站是沙洲。", "蓝山的下一站是海湾。海湾的下一站是沙洲。"):
+            bind(overlap, text)
+        bind(overlap, "根据表格，海湾的下一站是蓝山。", "match")
+        en = lookup._replace(answer="P6", reads=(("samples.csv", "dye,tag\nP6,P5\nP7,P6\nP5,P7"),))
+        for text in ("The dye for P5 is P7.", "P7 is the dye for P5.",
+                     "For tag P5, the dye is P7.", "P5's dye is P7. P7.",
+                     "The tag is P5. Its dye is P7. Answer: P7."):
+            bind(en, text, "conflict", correction="P6")
+        for text in ("P7 is the tag for P5.", "P7. P5's dye is P6.",
+                     "P5's dye might be P7.", "P5's dye is P7. The dye for P6 is P6.",
+                     "The dye for P7 is P5.", "P5's dye is P7. Unless otherwise stated."):
+            bind(en, text)
+        bind(en, "P5's dye is P6.", "match")
+        dotted = en._replace(reads=(("samples.csv", "tag,dye\nP5,P6\nP6,P6.\nP6.,P5"),))
+        bind(dotted, "P6.")
+        timed = overlap._replace(reads=(
+            ("航线表", "港口,下一站\n海湾,蓝山\n海湾时,沙洲\n沙洲,海湾\n蓝山,海湾时"),))
+        bind(timed, "当港口是海湾时，下一站是沙洲。")
 
     if graph_study:
         def linked(turn, draft, label=None, status="unknown", refs=(2, 2), **kwargs):
@@ -2098,7 +2170,7 @@ def trial_policy(model, route, mode, savings=None, *, guarded=False, gains=None,
 def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=None, cross=False,
                     serial_read=False, review=False, local=False, relations=False,
                     conclusions=False, discourse=False, semantic=False, candidate=False, locator=False,
-                    choice=False, graph=False):
+                    choice=False, graph=False, binding=False):
     # Never send a live request with an older binary that would ignore the
     # isolated catalog switch. Check the actual helper next to this CLI too.
     model = dict(
@@ -2117,6 +2189,7 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
         route = f"http://127.0.0.1:{server.server_port}/responses"
         try:
             if serial_read:
+                graph = graph or binding
                 choice = choice or graph
                 locator = locator or choice
                 candidate = candidate or locator
@@ -2133,11 +2206,12 @@ def trial_preflight(cli, levels=None, *, savings=None, guarded=False, history=No
                     check_read_conclusions(cli, model, server, route, discourse=True)
                 if semantic:
                     check_read_judge(cli, model, server, route, candidate_study=candidate,
-                                     locator_study=locator, choice_study=choice, graph_study=graph)
+                                     locator_study=locator, choice_study=choice, graph_study=graph,
+                                     binding_study=binding)
                 return check_serial_reads(
                     cli, model, server, route, review=review, local=local, relations=relations,
                     conclusions=conclusions, discourse=discourse, semantic=semantic, candidate=candidate,
-                    locator=locator, choice=choice, graph=graph,
+                    locator=locator, choice=choice, graph=graph, binding=binding,
                 )
             if savings is not None:
                 check_selective(cli, model, server, route, savings, guarded=guarded)
@@ -3426,7 +3500,8 @@ def self_test(cli):
             check_read_conclusions(cli, model, server, policy["route"])
             check_read_conclusions(cli, model, server, policy["route"], discourse=True)
             check_read_judge(cli, model, server, policy["route"], candidate_study=True,
-                             locator_study=True, choice_study=True, graph_study=True)
+                             locator_study=True, choice_study=True, graph_study=True,
+                             binding_study=True)
             # A successful retry is still not the single paid text request
             # promised by the control. Keep diagnostics, not a score.
             server.requests, server.times = [], []
@@ -3790,6 +3865,10 @@ def main():
     )
     comparison = parser.add_mutually_exclusive_group()
     comparison.add_argument(
+        "--binding-read-study", action="store_true",
+        help="billable serial reads vs binding natural answers to directed read evidence",
+    )
+    comparison.add_argument(
         "--graph-read-study", action="store_true",
         help="billable serial reads vs directed evidence graphs built from read receipts",
     )
@@ -3916,7 +3995,8 @@ def main():
     cli = args.cli.resolve()
     if args.baseline_cli and not (args.live and args.study):
         parser.error("--baseline-cli requires --live and --study")
-    use_choice = args.choice_read_study or args.graph_read_study
+    use_graph = args.graph_read_study or args.binding_read_study
+    use_choice = args.choice_read_study or use_graph
     use_locator = args.locator_read_study or use_choice
     use_candidate = args.candidate_read_study or use_locator
     use_reader = args.semantic_read_study or use_candidate
@@ -4013,7 +4093,7 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=args.graph_read_study,
+            graph=use_graph, binding=args.binding_read_study,
         )
         policy = serial_read_policy(model, endpoint)
         tasks = READ_REVIEW_TASKS if args.read_review_study else READ_CHAIN_TASKS
@@ -4037,9 +4117,12 @@ def main():
             if use_choice:
                 policy["readChoice"] = True
                 tasks = CHOICE_READ_TASKS
-            if args.graph_read_study:
+            if use_graph:
                 policy["readGraph"] = True
                 tasks = GRAPH_READ_TASKS
+            if args.binding_read_study:
+                policy["readBinding"] = True
+                tasks = BINDING_READ_TASKS
         elif args.relational_read_study:
             policy.update(localRead=True, relationalRead=True)
             tasks = RELATIONAL_READ_TASKS
@@ -4160,7 +4243,7 @@ def main():
             local=args.local_read_study, relations=args.relational_read_study,
             conclusions=args.conclusion_read_study, discourse=args.discourse_read_study,
             semantic=use_reader, candidate=use_candidate, locator=use_locator, choice=use_choice,
-            graph=args.graph_read_study,
+            graph=use_graph, binding=args.binding_read_study,
         )
         print(json.dumps(report, indent=2))
         if report["baseline"]["allAttempts"]["excludedPairs"]:

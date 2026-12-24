@@ -101,6 +101,24 @@ void Graph::indexExclusions() {
       Excluded.set(P.Slot);
 }
 
+void Graph::indexReturns() {
+  ExitNext.assign(Pred.size(), Pred.size());
+  Slots Q;
+  for (const auto &I : P.Med.Instructions)
+    if (I.Op == Operation::Exit && Reachable[I.Slot]) {
+      ExitNext[I.Slot] = I.Slot;
+      Q.push_back(I.Slot);
+    }
+  for (size_t J = 0; J < Q.size(); ++J) {
+    const auto S = Q[J];
+    for (auto PC : Pred[S])
+      if (!Excluded[PC] && !canReturn(PC)) {
+        ExitNext[PC] = S;
+        Q.push_back(PC);
+      }
+  }
+}
+
 bool Graph::permitsCall(const MedInstruction &I, const MachineState &M,
                         bool Returns) const {
   if (Returns && stops(I))
@@ -117,7 +135,7 @@ bool Graph::permitsCall(const MedInstruction &I, const MachineState &M,
     return true;
   auto S = target(Callee);
   return S && llvm::binary_search(Closure.ReleasedSlots, *S) &&
-         !(Returns && Sources.NoReturn.contains(*S));
+         (!Returns || canReturn(*S));
 }
 
 MachineState Graph::initial() const {
@@ -545,6 +563,7 @@ qualifyCallX(const SBFProgram &Program,
   callx::proveResultGuards(G);
   callx::proveGuardedSlices(G);
   G.indexExclusions();
+  G.indexReturns();
   callx::proveFormatterBindings(G);
   callx::discoverRoutes(G);
   if (Options.ProjectedMethods)

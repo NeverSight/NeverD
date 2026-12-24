@@ -1259,6 +1259,79 @@ TEST(SysVCallContract, ALocalMathNameDoesNotOverrideMixedReturnEvidence) {
   }
 }
 
+TEST(SysVCallContract, AReadOfASlotBoundToAFunctionIsTheFunctionsAddress) {
+  // pick() returns what the GOT slot of ext_work holds, as code built
+  // without a PLT takes a function's address. The loader binds the slot to
+  // that function when the image loads, so the read is its address, not
+  // the bytes the file holds there.
+  constexpr va_t Pick = Text, Stub = Text + 0x10, Slot = 0x403000;
+  std::vector<uint8_t> Code(0x20, 0xCC);
+  std::vector<uint8_t> PickCode = {0x48, 0x8B, 0x05}; // mov rax, [rip+slot]
+  for (uint8_t B : rel32(Pick + 7, Slot))
+    PickCode.push_back(B);
+  PickCode.push_back(0xC3); // ret
+  put(Code, Pick, PickCode);
+  BinaryImage Img = makeImportImage(
+      Code, {{Pick, "pick"}, {Stub, "ext_work_stub"}}, {{Stub, "ext_work"}});
+  ELFRelocationSymbol Function;
+  Function.SectionIndex = llvm::ELF::SHN_UNDEF;
+  Function.Binding = llvm::ELF::STB_GLOBAL;
+  Function.Type = llvm::ELF::STT_FUNC;
+  Function.Name = "ext_work";
+  RelocationEntry Binding;
+  Binding.Address = Slot;
+  Binding.Type = llvm::ELF::R_X86_64_GLOB_DAT;
+  Binding.HasExplicitAddend = true;
+  Binding.SymbolName = "ext_work";
+  Binding.ELF = ELFRelocationProvenance{};
+  Binding.ELF->Symbol = Function;
+  Img.Relocations.push_back(Binding);
+  const char *Harness = R"(
+int harness_work(int) __asm__("ext_work");
+int harness_work(int value) { return value + 1; }
+int main(void) {
+  int (*work)(int) = (int (*)(int))(uintptr_t)pick();
+  return work == harness_work && work(41) == 42 ? 0 : 1;
+}
+)";
+  // A slot the program can write stays storage, which starts at the
+  // function's address; one no write reaches after loading reads as it.
+  for (bool ReadOnlyAfterLoading : {false, true}) {
+    SCOPED_TRACE(ReadOnlyAfterLoading);
+    if (ReadOnlyAfterLoading) {
+      // PT_GNU_RELRO up to a page boundary of every supported page size,
+      // which a dynamic loader protects once it has relocated the image.
+      constexpr uint64_t RelroBytes = 0x410000 - Slot;
+      Img.ELFMetadata.emplace();
+      Img.ELFMetadata->Type = llvm::ELF::ET_DYN;
+      Img.ELFMetadata->Interpreter = "/lib64/ld-linux-x86-64.so.2";
+      Img.ELFMetadata->ProgramHeaders.push_back(
+          {llvm::ELF::PT_GNU_RELRO, 0, 0, Slot, RelroBytes, RelroBytes, 1});
+    }
+    const std::string Source = liftEntries(Img, {Pick});
+    const std::string Body = body(Source, "pick");
+    ASSERT_FALSE(Body.empty());
+    EXPECT_NE(Source.find("neverd_code_ext_work[] __asm__(\"ext_work\")"),
+              std::string::npos)
+        << Source;
+    EXPECT_EQ(Body.find("neverd_code_ext_work") != std::string::npos,
+              ReadOnlyAfterLoading)
+        << Body;
+    compileAndRun(Source + Harness);
+  }
+  // A weak function's address is null where no module defines it, which the
+  // declaration says, so the unit reads what the loader would bind.
+  Img.Relocations.front().ELF->Symbol->Binding = llvm::ELF::STB_WEAK;
+  const std::string Weak = liftEntries(Img, {Pick});
+  EXPECT_NE(Weak.find("__asm__(\"ext_work\") __attribute__((weak))"),
+            std::string::npos)
+      << Weak;
+#ifdef __ELF__
+  // An ELF link leaves a weak symbol nothing defines at null.
+  compileAndRun(Weak + "int main(void) { return pick() != 0; }\n");
+#endif
+}
+
 TEST(SysVCallContract, ACallerReturnsTheFloatItsImportReturns) {
   // sin_twice(x) = sin(x + x): the result sin leaves in xmm0 is the one
   // sin_twice returns, though no instruction of its own writes it.

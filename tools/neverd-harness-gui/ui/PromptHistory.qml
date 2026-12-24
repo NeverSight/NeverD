@@ -131,7 +131,7 @@ Popup {
                 }
             }
         }
-        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { visible: preview.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         RowLayout {
             id: header
             spacing: Theme.spaceSmall
@@ -187,7 +187,7 @@ Popup {
                 onClicked: history.close()
             }
         }
-        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         PickerList {
             id: rows
             Layout.fillWidth: true; Layout.fillHeight: true
@@ -292,7 +292,7 @@ Popup {
                 }
             }
         }
-        Rectangle { visible: hint.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+        Rectangle { visible: hint.visible; Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
         Label {
             id: hint
             Layout.topMargin: Theme.spaceTiny

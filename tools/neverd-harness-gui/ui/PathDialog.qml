@@ -153,7 +153,7 @@ Dialog {
     component Rule: Rectangle {
         Layout.fillWidth: true
         implicitHeight: 1
-        color: Theme.softLine
+        color: Theme.sectionLine
     }
 
     // Opening a different picker must not keep earlier directory contents or
@@ -518,7 +518,7 @@ Dialog {
                                 anchors.margins: Theme.spaceSmall
                                 y: Theme.spaceSmall
                                 height: 1
-                                color: Theme.softLine
+                                color: Theme.sectionLine
                             }
                             ActionButton {
                                 id: placeAction
@@ -551,7 +551,7 @@ Dialog {
                 Rectangle {
                     Layout.fillHeight: true
                     implicitWidth: 1
-                    color: Theme.softLine
+                    color: Theme.navigationLine
                 }
                 Rectangle {
                     Layout.fillWidth: true

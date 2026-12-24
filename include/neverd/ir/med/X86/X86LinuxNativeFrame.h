@@ -1,0 +1,26 @@
+//===- X86LinuxNativeFrame.h - Physical Linux transfers --------*- C++ -*-===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// Source-only projection for linked transfers without a C call frame.
+//===----------------------------------------------------------------------===//
+#ifndef NEVERD_IR_MED_X86_X86LINUXNATIVEFRAME_H
+#define NEVERD_IR_MED_X86_X86LINUXNATIVEFRAME_H
+
+#include "neverd/Common.h"
+
+#include "llvm/ADT/StringRef.h"
+
+#include <string>
+
+namespace neverd {
+struct BinaryImage;
+
+/// Empty for ordinary entries or an unproved physical interface.
+std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
+                                llvm::StringRef Name);
+} // namespace neverd
+
+#endif // NEVERD_IR_MED_X86_X86LINUXNATIVEFRAME_H

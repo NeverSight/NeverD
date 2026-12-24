@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>Editado</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>Copiar mensaje</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Editar mensaje</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>Usar como borrador</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>Citar en la respuesta</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>Registros de ejecución de herramientas</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>Usar en este chat</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>ID del modelo para este chat</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>¿Borrar el historial de chats?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>¿Eliminar el chat?</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>Se eliminarán todos los chats de este archivo, incluidos los chats fijados y los borradores. No se puede deshacer.</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>Se eliminarán «%1» y su borrador. No se puede deshacer.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Borrar historial</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>Eliminar chat</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>Eliminar chat…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>Borrar historial de chats…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>Ajuste global · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>Elegir modelo para este chat…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Ajustes globales del modelo…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>Nuevo chat</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>Historial de chats</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Coincidencia anterior</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Coincidencia siguiente</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>Cambiar nombre del chat</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>Cancelar edición</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>Edición · Guardar sin enviar</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>Buscar en el chat</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>Nombre del chat</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Sin coincidencias</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Editar mensaje</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Intro para guardar · Esc para cancelar</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>Nuevo chat %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Fijados</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>Chats recientes</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>Desfijar chat</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>Fijar chat</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>Copiar chat como Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>Abrir el chat en otra ventana</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>Devolver el chat al entorno de trabajo</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>Esfuerzo de razonamiento</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Desactivado</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Bajo</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Medio</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Alto</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Muy alto</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Máximo</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Esfuerzo: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Automático</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>Ajustes del modelo… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 tokens</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 tokens · Estimado</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>El modelo cambió. Vuelve a elegir el nivel de razonamiento.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>La aplicación independiente NeverD Harness no está disponible.</translation>

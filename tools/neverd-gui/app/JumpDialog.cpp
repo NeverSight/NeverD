@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "Address.h"
+#include "DiagnosticText.h"
 #include "EmptyState.h"
 #include "FlowLayout.h"
 #include "IconLabel.h"
@@ -24,6 +25,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QSettings>
@@ -181,7 +183,7 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
   debounce_.setSingleShot(true);
   debounce_.setInterval(::neverd::limits::gui::kJumpDialogSearchDebounceMs);
   connect(&debounce_, &QTimer::timeout, this, &JumpDialog::search);
-  connect(input_, &QLineEdit::textChanged, this, [this, ok] {
+  const auto refresh = [this, ok] {
     // Retire both requests immediately. Clearing the list is not a user
     // selection and must not start a second lookup ahead of the debounce.
     ++serial_;
@@ -201,7 +203,26 @@ JumpDialog::JumpDialog(Session &session, const AddressSpace &space,
       showRecent();
     else
       debounce_.start();
-  });
+  };
+  connect(input_, &QLineEdit::textChanged, this, refresh);
+  matches_->setContextMenuPolicy(Qt::CustomContextMenu);
+  connect(matches_, &QListWidget::customContextMenuRequested, this,
+          [this, refresh](const QPoint &point) {
+            // Search results share the list but are not saved jumps.
+            if (!input_->text().trimmed().isEmpty() || !matches_->count())
+              return;
+            auto *menu = new QMenu(this);
+            menu->setAttribute(Qt::WA_DeleteOnClose);
+            menu->addAction(rowIcon(QStringLiteral("output_clear")),
+                            tr("Clear jump history"), this, [this, refresh] {
+                              QSettings().remove(HistoryKey);
+                              // The field is already empty. Retire the selected
+                              // preview just as a change of expression would.
+                              refresh();
+                              input_->setFocus();
+                            });
+            menu->popup(matches_->viewport()->mapToGlobal(point));
+          });
   showRecent();
 }
 
@@ -260,7 +281,7 @@ void JumpDialog::search() {
         if (serial != serial_)
           return;
         namesPending_ = false;
-        hint_->setText(message);
+        hint_->setText(workerDiagnostic("names", message));
         updatePanes();
       });
 }

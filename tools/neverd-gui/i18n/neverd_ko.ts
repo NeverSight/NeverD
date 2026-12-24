@@ -1944,6 +1944,996 @@
     </message>
 </context>
 <context>
+    <name>OperandDiagnostic</name>
+    <message>
+        <source>This engine keeps no operand formats</source>
+        <translation>이 엔진은 피연산자 형식을 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before formatting an operand</source>
+        <translation>피연산자 형식을 지정하기 전에 임시 저장된 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Operand types are shown for x86, ARM, AArch64, SBF and EVM instructions only</source>
+        <translation>피연산자 형식은 x86, ARM, AArch64, SBF, EVM 명령어에만 표시됩니다.</translation>
+    </message>
+    <message>
+        <source>This engine shows no structure offsets of local types</source>
+        <translation>이 엔진은 로컬 형식의 구조체 오프셋을 표시하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>A structure offset has no sign or bits of its own to change</source>
+        <translation>구조체 오프셋 자체에는 변경할 부호나 비트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Only a structure offset goes to other instructions</source>
+        <translation>다른 명령어에도 적용할 수 있는 것은 구조체 오프셋뿐입니다.</translation>
+    </message>
+    <message>
+        <source>Select an actual decoded immediate operand</source>
+        <translation>실제로 디코딩된 즉시값 피연산자를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>an operand index is 0 to 7</source>
+        <translation>피연산자 인덱스는 0부터 7까지입니다.</translation>
+    </message>
+    <message>
+        <source>An enum operand requires a type and optional flags mode</source>
+        <translation>열거형 피연산자는 형식을 지정해야 하며 플래그 모드는 선택 사항입니다.</translation>
+    </message>
+    <message>
+        <source>only an enum operand has a flags mode</source>
+        <translation>열거형 피연산자만 플래그 모드를 지원합니다.</translation>
+    </message>
+    <message>
+        <source>only a structure offset names a type and a delta</source>
+        <translation>구조체 오프셋만 형식과 델타를 함께 지정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>a structure offset names its local type, an integer delta, and neither negates nor inverts</source>
+        <translation>구조체 오프셋에는 로컬 형식과 정수 델타가 필요하며 부호나 비트를 반전할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot fit local types to code</source>
+        <translation>이 엔진은 코드에 맞는 로컬 형식을 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>accesses must be a list of at most 4096 accesses</source>
+        <translation>accesses는 최대 4096개의 접근 항목으로 구성된 목록이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>A fit follows an instruction's pointer or a parameter, not both</source>
+        <translation>형식을 찾을 때 명령어의 포인터와 매개변수 중 하나만 추적할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>the parameter does not arrive in an integer register, where NeverD follows a pointer's accesses</source>
+        <translation>매개변수가 정수 레지스터로 전달되지 않아 NeverD에서 포인터 접근을 추적할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>the function's analysis failed</source>
+        <translation>함수 분석에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>no structure or union named %1</source>
+        <translation>다음 이름의 구조체 또는 공용체를 찾을 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>No instruction starts at %1</source>
+        <translation>주소 %1에서 시작하는 명령어가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number or displacement from a register to show as a structure offset</source>
+        <translation>주소 %1의 명령어에는 구조체 오프셋으로 표시할 수 있는 숫자나 레지스터 기준 변위가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The instruction at %1 has no number to format</source>
+        <translation>주소 %1의 명령어에는 형식을 지정할 수 있는 숫자가 없습니다.</translation>
+    </message>
+    <message>
+        <source>%1 is not in the image</source>
+        <translation>주소 %1이 이미지에 없습니다.</translation>
+    </message>
+    <message>
+        <source>%1 is not in executable code</source>
+        <translation>주소 %1이 실행 가능한 코드 안에 없습니다.</translation>
+    </message>
+    <message>
+        <source>no function starts at %1</source>
+        <translation>주소 %1에서 시작하는 함수가 없습니다.</translation>
+    </message>
+    <message>
+        <source>the instruction at %1 reaches no memory through a pointer</source>
+        <translation>주소 %1의 명령어는 포인터를 통해 메모리에 접근하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>also lists at most %1 instructions</source>
+        <translation>also에는 명령어를 최대 %1개까지 지정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>An enumerator names at most 64 bits; this PUSH carries %1</source>
+        <translation>열거형 값은 최대 64비트이지만 이 PUSH 명령어에는 %1비트가 있습니다.</translation>
+    </message>
+    <message>
+        <source>delta must be an integer</source>
+        <translation>delta는 정수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>also lists instruction addresses</source>
+        <translation>also에는 명령어 주소를 나열해야 합니다.</translation>
+    </message>
+    <message>
+        <source>an operand format is a JSON object</source>
+        <translation>피연산자 형식은 JSON 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>an operand's base is number, hex, decimal, binary, char, offset, struct or enum</source>
+        <translation>피연산자의 base는 number, hex, decimal, binary, char, offset, struct 또는 enum이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>action is a base of OperandFormats.def, "negate" or "invert"</source>
+        <translation>action은 OperandFormats.def에 정의된 기본 형식, negate 또는 invert여야 합니다.</translation>
+    </message>
+    <message>
+        <source>The value is outside the operand's logical width</source>
+        <translation>값이 피연산자의 논리 비트 폭을 벗어납니다.</translation>
+    </message>
+</context>
+<context>
+    <name>PatchDiagnostic</name>
+    <message>
+        <source>unsupported architecture for NOP patches</source>
+        <translation>이 아키텍처에서는 NOP 패치를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>range does not fit whole architecture NOP instructions</source>
+        <translation>범위 길이가 이 아키텍처의 NOP 명령어 길이의 배수가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>patch address has no image bytes</source>
+        <translation>패치 주소에 해당하는 바이트가 이미지에 없습니다.</translation>
+    </message>
+    <message>
+        <source>address does not decode in the image's instruction mode</source>
+        <translation>이미지의 명령어 모드로 이 주소의 내용을 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>structured edits inside a Thumb IT block require predication proof</source>
+        <translation>Thumb IT 블록 안의 구조화된 편집에는 조건부 실행 증명이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>instruction address is not aligned for its architecture</source>
+        <translation>명령어 주소가 이 아키텍처의 정렬 요건에 맞지 않습니다.</translation>
+    </message>
+    <message>
+        <source>instruction is not a call</source>
+        <translation>현재 명령어는 호출 명령어가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>unsupported conditional branch encoding</source>
+        <translation>이 조건 분기 인코딩은 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>invalid NOP fill size</source>
+        <translation>NOP 채우기 크기가 올바르지 않습니다.</translation>
+    </message>
+    <message>
+        <source>unconditional target is out of range</source>
+        <translation>무조건 분기 대상이 범위를 벗어났습니다.</translation>
+    </message>
+    <message>
+        <source>return value does not fit this call's instruction length</source>
+        <translation>이 호출의 명령어 길이에 반환값이 들어가지 않습니다.</translation>
+    </message>
+    <message>
+        <source>instruction has no supported unique immediate field</source>
+        <translation>이 명령어에 지원되는 즉시값 필드가 하나로 특정되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>constant does not fit the encoded immediate field</source>
+        <translation>상수가 인코딩된 즉시값 필드의 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>edited immediate does not decode</source>
+        <translation>수정한 즉시값을 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>requested value is changed by the immediate encoding's sign extension</source>
+        <translation>즉시값 인코딩의 부호 확장으로 요청한 값이 바뀝니다.</translation>
+    </message>
+    <message>
+        <source>unsupported patch action</source>
+        <translation>이 패치 작업은 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>encoding overlaps following instructions; enable allow_overlap after reviewing the range</source>
+        <translation>인코딩이 다음 명령어와 겹칩니다. 범위를 검토한 후 allow_overlap을 활성화하세요.</translation>
+    </message>
+    <message>
+        <source>shorter instruction requires fill_nops to preserve the original boundary</source>
+        <translation>명령어가 더 짧아 원래 경계를 유지하려면 fill_nops가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>patch range is not a bounded sequence of decoded instructions</source>
+        <translation>패치 범위가 경계가 명확한 디코딩된 명령어 시퀀스가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>patch range contains nested Thumb IT blocks</source>
+        <translation>패치 범위에 중첩된 Thumb IT 블록이 있습니다.</translation>
+    </message>
+    <message>
+        <source>invalid Thumb IT predicate mask</source>
+        <translation>Thumb IT 조건 마스크가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch would change Thumb predication outside its range; include the complete IT block</source>
+        <translation>범위 밖의 Thumb 명령어 실행 조건이 변경됩니다. IT 블록 전체를 포함하세요.</translation>
+    </message>
+    <message>
+        <source>patch would leave a partial instruction at the end of the range</source>
+        <translation>패치 범위 끝에 불완전한 명령어가 남습니다.</translation>
+    </message>
+    <message>
+        <source>This patch replaces additional instructions.</source>
+        <translation>이 패치는 다른 명령어도 바꿉니다.</translation>
+    </message>
+    <message>
+        <source>patch byte count is outside the apply limit</source>
+        <translation>패치 바이트 수가 한 번에 적용할 수 있는 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>patch bytes do not decode completely</source>
+        <translation>패치 바이트를 완전히 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Patched bytes do not form a complete instruction sequence.</source>
+        <translation>수정된 바이트가 완전한 명령어 시퀀스를 이루지 않습니다.</translation>
+    </message>
+    <message>
+        <source>assembling Thumb IT requires proof of the following predicated instructions</source>
+        <translation>Thumb IT를 어셈블하려면 후속 조건부 명령어를 검증해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Instruction preview is truncated; review the complete byte range.</source>
+        <translation>명령어 미리보기가 잘렸습니다. 전체 바이트 범위를 검토하세요.</translation>
+    </message>
+    <message>
+        <source>assemble accepts one instruction, without labels or directives</source>
+        <translation>레이블이나 지시문 없이 명령어 하나만 어셈블할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>listing-only offset/short annotations are not assembly operands</source>
+        <translation>목록 표시용 offset 및 short 주석은 어셈블리 피연산자가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>ARM assembly requires an explicit ARM or Thumb mode</source>
+        <translation>ARM 어셈블에는 ARM 또는 Thumb 모드를 명시해야 합니다.</translation>
+    </message>
+    <message>
+        <source>unsupported architecture for assembly</source>
+        <translation>이 아키텍처에서는 어셈블을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>too many assembler symbols</source>
+        <translation>어셈블러 기호가 너무 많습니다.</translation>
+    </message>
+    <message>
+        <source>invalid assembler symbol name</source>
+        <translation>어셈블러 기호 이름이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>branch targets must be explicit unsigned absolute addresses</source>
+        <translation>분기 대상을 부호 없는 절대 주소로 명시해야 합니다.</translation>
+    </message>
+    <message>
+        <source>assembly failed</source>
+        <translation>어셈블에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>unresolved assembly relocation</source>
+        <translation>어셈블리 재배치 항목을 확인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>unresolved or ambiguous assembly symbol</source>
+        <translation>어셈블리 기호를 확인할 수 없거나 기호가 모호합니다.</translation>
+    </message>
+    <message>
+        <source>unsupported branch relocation</source>
+        <translation>이 분기 재배치는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>branch target is outside the encoding range</source>
+        <translation>분기 대상이 인코딩 가능한 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>unsupported AArch64 assembly relocation</source>
+        <translation>이 AArch64 어셈블리 재배치는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>AArch64 branch target is unaligned or out of range</source>
+        <translation>AArch64 분기 대상이 정렬되지 않았거나 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>ARM branch target is unaligned, out of range or changes instruction mode</source>
+        <translation>ARM 분기 대상이 정렬되지 않았거나 범위를 벗어나거나 명령어 모드를 변경합니다.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is not halfword aligned</source>
+        <translation>Thumb 분기 대상이 하프워드 경계에 정렬되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Thumb branch target is out of range</source>
+        <translation>Thumb 분기 대상이 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Thumb-2 branch target is out of range</source>
+        <translation>Thumb-2 분기 대상이 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Thumb interworking branch requires a target mode proof</source>
+        <translation>Thumb 모드 간 분기에는 대상 모드 검증이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>unsupported Thumb branch relocation</source>
+        <translation>이 Thumb 분기 재배치는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>unsupported ARM branch relocation</source>
+        <translation>이 ARM 분기 재배치는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>this architecture's branch relocation is not supported</source>
+        <translation>이 아키텍처의 분기 재배치는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>assembler did not retain the requested branch target</source>
+        <translation>어셈블러가 지정한 분기 대상을 유지하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>assembly must decode as exactly one instruction</source>
+        <translation>어셈블 결과는 정확히 하나의 명령어로 디코딩되어야 합니다.</translation>
+    </message>
+    <message>
+        <source>decoded branch target differs from the requested address</source>
+        <translation>디코딩한 분기 대상이 지정한 주소와 다릅니다.</translation>
+    </message>
+    <message>
+        <source>unsupported Mach-O patch export byte order</source>
+        <translation>Mach-O 패치를 내보낼 때 이 바이트 순서는 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>duplicate Mach-O code signatures</source>
+        <translation>Mach-O 코드 서명이 중복됩니다.</translation>
+    </message>
+    <message>
+        <source>input is signed; explicitly enable allow_unsigned to export</source>
+        <translation>입력 파일에 서명이 있습니다. 서명되지 않은 복사본을 내보내려면 allow_unsigned를 명시적으로 활성화해야 합니다.</translation>
+    </message>
+    <message>
+        <source>patch originals do not match the export input</source>
+        <translation>패치의 원본 바이트가 내보내기에 사용한 입력과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch overlaps export-owned checksum or signature metadata</source>
+        <translation>패치가 내보내기에서 관리하는 체크섬 또는 서명 메타데이터와 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>invalid Mach-O signature command extent</source>
+        <translation>Mach-O 서명 명령의 범위가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>cannot compute PE checksum</source>
+        <translation>PE 체크섬을 계산할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>hex bytes need pairs of digits within the byte limit</source>
+        <translation>각 바이트는 두 자리 16진수로 표시하며 전체 바이트 수는 한도를 넘을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>invalid hexadecimal byte</source>
+        <translation>16진수 바이트가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch row must be an object</source>
+        <translation>패치 레코드는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>invalid patch row fields</source>
+        <translation>패치 레코드의 필드가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch row key differs from file offset</source>
+        <translation>패치 레코드의 키가 파일 오프셋과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch row size does not match its bytes</source>
+        <translation>패치 레코드의 크기가 실제 바이트 수와 다릅니다.</translation>
+    </message>
+    <message>
+        <source>patches.json must be a bounded array</source>
+        <translation>patches.json은 크기 제한 이내의 배열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>patches.json exceeds its size limit</source>
+        <translation>patches.json이 크기 제한을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>a dyld shared cache image spans several files; its bytes cannot be patched in place</source>
+        <translation>dyld 공유 캐시 이미지가 여러 파일에 걸쳐 있어 바이트를 제자리에서 수정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>cannot read the input file %1</source>
+        <translation>입력 파일을 읽을 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>input exceeds the interactive patch snapshot limit</source>
+        <translation>입력이 대화형 패치 스냅샷 크기 제한을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>input changed while taking its patch snapshot</source>
+        <translation>패치 스냅샷을 만드는 동안 입력이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>input changed since it was loaded</source>
+        <translation>입력 파일을 불러온 후 내용이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>an image of a Mach-O file set is not patched: its collection keeps its segments and fixups</source>
+        <translation>Mach-O 파일 세트에서 세그먼트와 수정 항목을 관리하므로 개별 이미지에는 패치를 적용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>the static library lost the member its loader read</source>
+        <translation>불러올 때 읽은 멤버가 정적 라이브러리에 더 이상 없습니다.</translation>
+    </message>
+    <message>
+        <source>input no longer has the loaded binary format</source>
+        <translation>입력의 바이너리 형식이 불러올 때와 다릅니다.</translation>
+    </message>
+    <message>
+        <source>the universal input holds no slice its loader reads</source>
+        <translation>유니버설 바이너리에 로더가 읽을 수 있는 슬라이스가 없습니다.</translation>
+    </message>
+    <message>
+        <source>the universal input lost the slice its loader read</source>
+        <translation>유니버설 바이너리에 로더가 읽었던 슬라이스가 더 이상 없습니다.</translation>
+    </message>
+    <message>
+        <source>the input file holds %1 bytes; it has no bytes %2..+%3</source>
+        <translation>입력 파일은 %1바이트이며 %2..+%3 범위를 포함하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>a code pointer relocation</source>
+        <translation>코드 포인터 재배치</translation>
+    </message>
+    <message>
+        <source>a data pointer relocation</source>
+        <translation>데이터 포인터 재배치</translation>
+    </message>
+    <message>
+        <source>a relative code relocation</source>
+        <translation>상대 코드 재배치</translation>
+    </message>
+    <message>
+        <source>a relative data relocation</source>
+        <translation>상대 데이터 재배치</translation>
+    </message>
+    <message>
+        <source>an authenticated pointer fixup</source>
+        <translation>인증된 포인터 수정</translation>
+    </message>
+    <message>
+        <source>the import slot of %1</source>
+        <translation>%1의 가져오기 슬롯</translation>
+    </message>
+    <message>
+        <source>the bind slot of %1</source>
+        <translation>%1의 바인딩 슬롯</translation>
+    </message>
+    <message>
+        <source>a base relocation</source>
+        <translation>기준 주소 재배치</translation>
+    </message>
+    <message>
+        <source>a relocation</source>
+        <translation>재배치</translation>
+    </message>
+    <message>
+        <source>a relocation against %1</source>
+        <translation>%1에 대한 재배치</translation>
+    </message>
+    <message>
+        <source>a patch changes at least one byte</source>
+        <translation>패치는 하나 이상의 바이트를 변경해야 합니다.</translation>
+    </message>
+    <message>
+        <source>a patch changes at most %1 bytes at once</source>
+        <translation>패치는 한 번에 최대 %1바이트까지 변경할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>the patch passes the end of the address space</source>
+        <translation>패치가 주소 공간의 끝을 넘어갑니다.</translation>
+    </message>
+    <message>
+        <source>%1 is in no segment of the image</source>
+        <translation>주소 %1은 이미지의 어떤 세그먼트에도 속하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>%1..+%2 has no file bytes: %3 holds %4 bytes of the file from %5, and memory the loader zero-fills has no input byte to patch</source>
+        <translation>%1..+%2에 해당하는 파일 바이트가 없습니다. %3에는 %5부터 %4바이트의 파일 데이터만 있으며 로더가 0으로 채운 메모리에는 수정할 입력 바이트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>its segment</source>
+        <translation>해당 세그먼트</translation>
+    </message>
+    <message>
+        <source>%1 at %2 reaches into the patch; the loader writes that field when it loads the image, over any patch</source>
+        <translation>%2의 %1 항목이 패치와 겹칩니다. 이미지를 불러올 때 로더가 이 필드에 쓰면서 패치를 덮어씁니다.</translation>
+    </message>
+    <message>
+        <source>the patch's file offset overflows</source>
+        <translation>패치 파일 오프셋에서 오버플로가 발생합니다.</translation>
+    </message>
+    <message>
+        <source>patch overlaps binary load headers</source>
+        <translation>패치가 바이너리 로드 헤더와 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF load headers</source>
+        <translation>패치가 ELF 로드 헤더와 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>patch overlaps ELF interpreter or dynamic loader metadata</source>
+        <translation>패치가 ELF 인터프리터 또는 동적 로더의 메타데이터와 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>patch bytes have ambiguous segment mappings</source>
+        <translation>패치 바이트의 세그먼트 매핑이 모호합니다.</translation>
+    </message>
+    <message>
+        <source>the image's byte at %1 (%2) is not the input file's (%3 at file offset %4): the loader rewrote it, as relocations do, so no input byte remains to restore</source>
+        <translation>이미지의 %1 위치 바이트(%2)가 입력 파일의 바이트(오프셋 %4에서 %3)와 다릅니다. 로더가 재배치 등으로 다시 썼으므로 복원할 입력 바이트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>patch request exceeds the per-apply byte limit</source>
+        <translation>패치 요청이 한 번에 적용할 수 있는 바이트 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 patched bytes</source>
+        <translation>프로젝트당 최대 %1바이트를 변경할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>a project holds at most %1 separate patches</source>
+        <translation>프로젝트당 개별 패치는 최대 %1개까지 가능합니다.</translation>
+    </message>
+    <message>
+        <source>nothing is patched at %1</source>
+        <translation>주소 %1에 패치가 없습니다.</translation>
+    </message>
+    <message>
+        <source>the range passes the end of the address space</source>
+        <translation>범위가 주소 공간 끝을 넘어갑니다.</translation>
+    </message>
+    <message>
+        <source>nothing is patched in %1..+%2</source>
+        <translation>%1..+%2 범위에 패치가 없습니다.</translation>
+    </message>
+    <message>
+        <source>reverting this range exceeds the patch row limit</source>
+        <translation>이 범위를 되돌리면 패치 레코드 수가 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>%1 (row at %2)</source>
+        <translation>%1(%2 위치의 레코드)</translation>
+    </message>
+    <message>
+        <source>a patch row needs original and current bytes of equal, non-zero length</source>
+        <translation>패치 레코드에서 원본과 현재 바이트의 길이는 같아야 하며 0일 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>the row's address maps to file offset %1, not %2: the patches describe another build or slice of the input</source>
+        <translation>레코드 주소의 파일 오프셋은 %2이 아닌 %1입니다. 패치가 입력 파일의 다른 빌드 또는 슬라이스에 해당합니다.</translation>
+    </message>
+    <message>
+        <source>the input file's bytes are not the row's original bytes: the input changed since the patch was made</source>
+        <translation>입력 파일 바이트가 레코드의 원본 바이트와 다릅니다. 패치 생성 후 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>patch rows overlap</source>
+        <translation>패치 레코드 범위가 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>normalized patches exceed the patch row limit</source>
+        <translation>정규화 후 패치 레코드 수가 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>patch text exceeds its size limit</source>
+        <translation>패치 텍스트가 크기 제한을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>assembly symbols must be a bounded object of signed integers</source>
+        <translation>어셈블리 기호는 크기 제한을 지키고 부호 있는 정숫값으로 구성된 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>assembly symbol value must be a signed integer</source>
+        <translation>어셈블리 기호 값은 부호 있는 정수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>byte patches require a loaded file-backed session</source>
+        <translation>바이트 패치에는 파일을 기반으로 불러온 세션이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>truncated byte patch options</source>
+        <translation>바이트 패치 옵션이 잘렸습니다.</translation>
+    </message>
+    <message>
+        <source>invalid patch kind, dialect or flags</source>
+        <translation>패치 유형, 어셈블러 문법 또는 플래그가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch preview is stale; preview the current bytes again</source>
+        <translation>패치 미리보기가 오래되었습니다. 현재 바이트를 다시 미리 보세요.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot requires a loaded session</source>
+        <translation>바이트 패치 스냅샷에는 불러온 세션이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>byte patch snapshot failed: %1</source>
+        <translation>바이트 패치 스냅샷을 만들 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot requires a loaded session</source>
+        <translation>바이트 패치 범위 스냅샷에는 불러온 세션이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>byte patch range snapshot failed: %1</source>
+        <translation>바이트 패치 범위 스냅샷을 만들 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>address has no mapped bytes</source>
+        <translation>이 주소에 매핑된 바이트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>project writer unavailable: %1</source>
+        <translation>프로젝트 쓰기 기능을 사용할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>patches.json changed outside this session; reload it before saving</source>
+        <translation>이 세션 밖에서 patches.json이 변경되었습니다. 저장하기 전에 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>cannot read patches.json within its size limit</source>
+        <translation>크기 제한 내에서 patches.json을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>invalid patch export options</source>
+        <translation>패치 내보내기 옵션이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>invalid assembly options</source>
+        <translation>어셈블 옵션이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>assembly mode does not match image evidence</source>
+        <translation>어셈블 모드가 이미지 정보와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>assembled instruction does not decode in the image mode</source>
+        <translation>어셈블된 명령어를 이미지의 명령어 모드로 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>byte patch proof requires the exact C or LLVM-to-C representation</source>
+        <translation>바이트 패치 검증에는 정확히 일치하는 C 또는 LLVM에서 C로 변환한 표현이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>source emission has no exact mapping</source>
+        <translation>생성된 소스에 정확한 매핑이 없습니다.</translation>
+    </message>
+    <message>
+        <source>source line is outside the emitted function</source>
+        <translation>소스 행이 생성된 함수의 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>invalid source literal index</source>
+        <translation>소스 리터럴 인덱스가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>source line has multiple literals; an operand edit is ambiguous</source>
+        <translation>소스 행에 리터럴이 여러 개 있어 편집할 피연산자를 특정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>source literal has no exact integer value</source>
+        <translation>소스 리터럴에 정확한 정숫값이 없습니다.</translation>
+    </message>
+    <message>
+        <source>source proof has no canonical LowIR</source>
+        <translation>소스 검증에 필요한 정규 LowIR이 없습니다.</translation>
+    </message>
+    <message>
+        <source>source occurrence is not a canonical instruction</source>
+        <translation>이 소스 위치는 정규 명령어에 해당하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>source literal is not a direct scalar assignment or return</source>
+        <translation>이 리터럴은 스칼라에 직접 할당되거나 직접 반환되는 값이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>source target needs exactly one proven instruction; mapping is missing or ambiguous</source>
+        <translation>대상 소스에 검증된 명령어가 정확히 하나 필요하지만 매핑이 없거나 모호합니다.</translation>
+    </message>
+    <message>
+        <source>source target does not decode in the image mode</source>
+        <translation>이미지의 명령어 모드에서 소스 대상을 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>source constant proof currently requires a direct MOV immediate</source>
+        <translation>현재는 MOV의 직접 즉시값인 소스 상수만 검증할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>source literal is not the unique matching immediate operand</source>
+        <translation>소스 리터럴에 일치하는 즉시값 피연산자를 하나로 특정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>source statement lacks complete instruction-effect provenance for this edit</source>
+        <translation>소스 문에 이 편집에 필요한 명령어 효과의 출처 정보가 부족합니다.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before rewriting a function</source>
+        <translation>함수를 다시 작성하기 전에 바이트 패치를 적용한 바이너리를 내보내고 여세요.</translation>
+    </message>
+    <message>
+        <source>binary patching is not supported for virtual-machine inputs</source>
+        <translation>가상 머신 입력에는 바이너리 패치가 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>IR text is null</source>
+        <translation>IR 텍스트 포인터가 null입니다.</translation>
+    </message>
+    <message>
+        <source>inplace rewrite not supported for this format</source>
+        <translation>이 형식에서는 제자리 재작성을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>section patch not supported for this format</source>
+        <translation>이 형식에서는 섹션 패치를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>patch failed</source>
+        <translation>패치 작업에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>no LLVM module produced</source>
+        <translation>LLVM 모듈이 생성되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>unsupported binary format for patching</source>
+        <translation>이 바이너리 형식에는 패치를 적용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>unsupported format for inplace rewrite</source>
+        <translation>이 형식에서는 제자리 재작성을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Engine does not support source replacement</source>
+        <translation>이 엔진은 소스 코드 교체를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Export and open the byte-patched binary before rewriting a function</source>
+        <translation>함수를 다시 작성하기 전에 바이트 패치를 적용한 바이너리를 내보내고 여세요.</translation>
+    </message>
+    <message>
+        <source>Unknown compiler</source>
+        <translation>알 수 없는 컴파일러입니다.</translation>
+    </message>
+    <message>
+        <source>Invalid source bindings</source>
+        <translation>소스 바인딩이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown source binding kind</source>
+        <translation>알 수 없는 소스 바인딩 유형입니다.</translation>
+    </message>
+    <message>
+        <source>Engine has no source patch proof</source>
+        <translation>이 엔진은 소스 패치를 검증할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not support byte patches</source>
+        <translation>이 엔진은 바이트 패치를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Source text changed; reopen the patch menu</source>
+        <translation>소스가 변경되었습니다. 패치 메뉴를 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>Requested edit is not proven by the source target</source>
+        <translation>대상 소스에서 요청한 편집을 검증할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before patching</source>
+        <translation>패치를 적용하기 전에 보류 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols must be an object</source>
+        <translation>어셈블리 기호는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Assembly symbols exceed the text budget</source>
+        <translation>어셈블리 기호 텍스트가 길이 제한을 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Unknown assembler dialect</source>
+        <translation>알 수 없는 어셈블러 문법입니다.</translation>
+    </message>
+    <message>
+        <source>Engine has no source preview</source>
+        <translation>이 엔진은 소스 미리보기를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid patch selection</source>
+        <translation>패치 선택 범위가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Patch history exceeds the worker transport budget; use the SDK for larger overlays</source>
+        <translation>패치 기록이 작업 프로세스의 전송 한도를 초과합니다. 더 큰 오버레이에는 SDK를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>export and open the byte-patched binary before source replacement</source>
+        <translation>소스를 교체하기 전에 바이트 패치를 적용한 바이너리를 내보내고 여세요.</translation>
+    </message>
+    <message>
+        <source>source input must contain between 1 byte and %1 MiB</source>
+        <translation>소스 입력 크기는 1바이트 이상 %1 MiB 이하여야 합니다.</translation>
+    </message>
+    <message>
+        <source>source patch options require the complete v1 structure</source>
+        <translation>소스 패치 옵션에는 완전한 v1 구조체가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>unknown source patch option value</source>
+        <translation>알 수 없는 소스 패치 옵션 값입니다.</translation>
+    </message>
+    <message>
+        <source>source replacement currently requires section installation</source>
+        <translation>현재 소스 교체에는 섹션에 설치하는 방식이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>invalid or excessive source patch options</source>
+        <translation>소스 패치 옵션이 유효하지 않거나 너무 많습니다.</translation>
+    </message>
+    <message>
+        <source>compiler argument is null</source>
+        <translation>컴파일러 인수가 null입니다.</translation>
+    </message>
+    <message>
+        <source>invalid original reference binding</source>
+        <translation>원본 참조 바인딩이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>invalid new dependency request</source>
+        <translation>새 종속성 요청이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode does not admit additional loader dependencies</source>
+        <translation>호스팅된 DynCode에서는 로더 종속성을 추가할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires source and a verified producer sidecar</source>
+        <translation>호스팅된 DynCode에는 소스와 검증된 생성기 보조 파일이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>text source/LLVM IR contains an embedded NUL byte</source>
+        <translation>소스 텍스트 또는 LLVM IR에 NUL 바이트가 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>input kind and artifact profile disagree</source>
+        <translation>입력 유형과 결과물 프로필이 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>a dependency conflicts with an original binding</source>
+        <translation>종속성이 원본 바인딩과 충돌합니다.</translation>
+    </message>
+    <message>
+        <source>session LLVM IR transforms do not apply to native objects</source>
+        <translation>세션의 LLVM IR 변환은 네이티브 오브젝트에 적용되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>cannot emit native object for layout planning</source>
+        <translation>레이아웃 계획을 위한 네이티브 오브젝트를 생성할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>source patch failed: %1</source>
+        <translation>소스 패치 실패: %1</translation>
+    </message>
+    <message>
+        <source>source patch failed with an unknown exception</source>
+        <translation>알 수 없는 예외로 소스 패치에 실패했습니다.</translation>
+    </message>
+    <message>
+        <source>source compiler: %1</source>
+        <translation>소스 컴파일러: %1</translation>
+    </message>
+    <message>
+        <source>cannot reset diagnostic file: %1</source>
+        <translation>진단 파일을 초기화할 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish resetting diagnostic file</source>
+        <translation>진단 파일 초기화를 완료할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>process failed (%1): %2</source>
+        <translation>프로세스 실패(%1): %2</translation>
+    </message>
+    <message>
+        <source>response files are not supported in compiler arguments</source>
+        <translation>컴파일러 인수에서 응답 파일은 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>missing value after %1</source>
+        <translation>%1 뒤에 값이 없습니다.</translation>
+    </message>
+    <message>
+        <source>machine entry padding requires the native object profile</source>
+        <translation>기계어 진입점 패딩에는 네이티브 오브젝트 프로필이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>invalid machine entry padding</source>
+        <translation>기계어 진입점 패딩이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>unsupported source option: %1</source>
+        <translation>지원되지 않는 소스 옵션: %1</translation>
+    </message>
+    <message>
+        <source>NeverC accepts C source only; select Clang or GCC for C++ source</source>
+        <translation>NeverC는 C 소스만 허용합니다. C++의 경우 Clang 또는 GCC를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>GCC requires the native object artifact profile</source>
+        <translation>GCC에는 네이티브 오브젝트 결과물 프로필이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>NeverC code generation requires x64 or ARM64</source>
+        <translation>NeverC 코드 생성에는 x64 또는 ARM64가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>hosted dyncode requires NeverC, a native object, one explicit entry and no original bindings</source>
+        <translation>호스팅된 DynCode에는 NeverC, 네이티브 오브젝트, 명시적 진입점 하나가 필요하며 원본 바인딩은 허용되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>selected executable not found: %1</source>
+        <translation>선택한 실행 파일을 찾을 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>cannot create temporary directory: %1</source>
+        <translation>임시 디렉터리를 만들 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>executable identity does not match selected compiler</source>
+        <translation>실행 파일이 선택한 컴파일러와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>cannot write source: %1</source>
+        <translation>소스를 쓸 수 없습니다: %1</translation>
+    </message>
+    <message>
+        <source>cannot finish writing source</source>
+        <translation>소스 쓰기를 완료할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>selected GCC must match the loaded ELF architecture and ABI; use a matching cross driver</source>
+        <translation>선택한 GCC는 불러온 ELF의 아키텍처 및 ABI와 일치해야 합니다. 해당 크로스 컴파일러 드라이버를 사용하세요.</translation>
+    </message>
+    <message>
+        <source>compiler did not produce the requested artifact</source>
+        <translation>컴파일러가 요청한 결과물을 생성하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>NeverC did not produce hosted DynCode payload/audit</source>
+        <translation>NeverC가 호스팅된 DynCode의 페이로드 또는 감사 기록을 생성하지 않았습니다.</translation>
+    </message>
+</context>
+<context>
     <name>ProjectDatabase</name>
     <message>
         <source>Cannot copy %1 to %2</source>
@@ -2038,6 +3028,2021 @@
     <message>
         <source>Unsupported encoding</source>
         <translation>지원하지 않는 인코딩</translation>
+    </message>
+</context>
+<context>
+    <name>QueryDiagnostic</name>
+    <message>
+        <source>A binary path and identity are required</source>
+        <translation>바이너리의 경로와 식별자가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>A binary tool session is already open</source>
+        <translation>바이너리 도구 세션이 이미 열려 있습니다.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the 2 MiB page budget</source>
+        <translation>코드 한 줄이 페이지 한도인 2 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>A code line exceeds the page byte budget</source>
+        <translation>코드 한 줄이 페이지 바이트 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed while it was read</source>
+        <translation>읽는 중에 비교 입력이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>A comparison input changed; reload the comparison</source>
+        <translation>비교 입력이 변경되었습니다. 비교를 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>A comparison input or output path is required</source>
+        <translation>비교에 사용할 입력 또는 출력 경로를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A function edit states one attribute or more</source>
+        <translation>함수를 편집하려면 속성을 하나 이상 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A kept view reads a name since changed</source>
+        <translation>보관된 보기에서 참조하는 이름이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>A lineage file path is required</source>
+        <translation>버전 그래프 파일 경로를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; load it again</source>
+        <translation>불러온 디버그 파일이 변경되었습니다. 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>A loaded debug file changed; restore analysis again</source>
+        <translation>불러온 디버그 파일이 변경되었습니다. 분석을 다시 복원하세요.</translation>
+    </message>
+    <message>
+        <source>A local name must be an identifier</source>
+        <translation>지역 이름은 식별자여야 합니다.</translation>
+    </message>
+    <message>
+        <source>A manifest must contain 1 to 32 contributions</source>
+        <translation>매니페스트에 등록 항목이 1개에서 32개까지 있어야 합니다.</translation>
+    </message>
+    <message>
+        <source>A name is not empty and has no spaces or control characters</source>
+        <translation>이름은 비워 둘 수 없으며 공백이나 제어 문자를 포함할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>A nonempty request_id string is required</source>
+        <translation>request_id는 비어 있지 않은 문자열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>A pending user-edit transaction requires a writable worker to recover</source>
+        <translation>보류 중인 사용자 편집 트랜잭션을 복구하려면 쓰기 권한이 있는 작업 프로세스가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>A query requires an owner on its thread.</source>
+        <translation>쿼리와 같은 스레드에 소유자가 있어야 합니다.</translation>
+    </message>
+    <message>
+        <source>A read that follows is a decompile naming its page, or the lines a listing shows</source>
+        <translation>후속 읽기에서는 페이지를 지정한 디컴파일 결과나 목록에 표시된 줄만 요청할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>A read that follows names its page with if_none_match</source>
+        <translation>후속 읽기에서는 if_none_match로 페이지를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>A region has an invalid end</source>
+        <translation>영역의 끝 위치가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>A response envelope must be an object</source>
+        <translation>응답을 감싸는 구조는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>A search pattern and limit are required</source>
+        <translation>검색 패턴과 한도를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A segment has an invalid size</source>
+        <translation>세그먼트 크기가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>A signature path and file/auto mode are required</source>
+        <translation>시그니처 경로와 모드(file 또는 auto)를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A source type needs its input image identity</source>
+        <translation>소스 형식에 해당 입력 이미지의 식별자가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>A user state file exceeds 16 MiB</source>
+        <translation>사용자 상태 파일이 16 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>A valid artifact path and profile are required</source>
+        <translation>유효한 산출물 경로와 프로필을 지정하세요.</translation>
+    </message>
+    <message>
+        <source>A value is 1, 2, 4 or 8 bytes</source>
+        <translation>값의 크기는 1, 2, 4 또는 8바이트여야 합니다.</translation>
+    </message>
+    <message>
+        <source>ARM function modes require a native image loader</source>
+        <translation>ARM 함수 모드 사용에는 네이티브 이미지 로더가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Address is outside the mapped image</source>
+        <translation>주소가 매핑된 이미지의 범위를 벗어났습니다.</translation>
+    </message>
+    <message>
+        <source>Address is outside the unsigned 64-bit range or contains invalid digits</source>
+        <translation>주소가 부호 없는 64비트 정수 범위를 벗어나거나 잘못된 숫자가 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Address must be a 0x-prefixed 64-bit hexadecimal string</source>
+        <translation>주소는 0x로 시작하는 64비트 16진수 문자열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Address selection requires a positive limit and no cursor</source>
+        <translation>주소 선택 시 limit은 양수여야 하며 커서를 지정하면 안 됩니다.</translation>
+    </message>
+    <message>
+        <source>Alignment must be a power of two</source>
+        <translation>정렬 값은 2의 거듭제곱이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>An interrupted edit must be recovered before another save</source>
+        <translation>다시 저장하기 전에 중단된 편집을 복구해야 합니다.</translation>
+    </message>
+    <message>
+        <source>An operation string is required</source>
+        <translation>operation을 문자열로 지정하세요.</translation>
+    </message>
+    <message>
+        <source>Analysis bytes must be hexadecimal pairs</source>
+        <translation>분석 바이트는 각각 두 자리의 16진수로 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Analysis changed; restore a fresh replica</source>
+        <translation>분석이 변경되었습니다. 새 복제본을 복원하세요.</translation>
+    </message>
+    <message>
+        <source>Analysis restore needs a fresh worker and a snapshot</source>
+        <translation>분석을 복원하려면 새 작업 프로세스와 스냅샷이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Analysis section file changed or could not be read</source>
+        <translation>분석 섹션 파일이 변경되었거나 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar changed while reading</source>
+        <translation>읽는 동안 분석 섹션의 보조 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Analysis section sidecar exceeds its byte limit</source>
+        <translation>분석 섹션의 보조 파일이 바이트 제한을 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Analysis worker is not available.</source>
+        <translation>분석 작업 프로세스를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Annotation history value is invalid</source>
+        <translation>주석 기록 값이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Annotation text is missing</source>
+        <translation>주석 텍스트가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Append requires an existing graph and no reopen path</source>
+        <translation>추가하려면 기존 그래프가 필요하며 다시 열 경로를 지정하면 안 됩니다.</translation>
+    </message>
+    <message>
+        <source>Array extent exceeds 64 MiB</source>
+        <translation>배열 크기가 64 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>At most 32 call-site declarations are supported per function</source>
+        <translation>함수당 호출 지점 선언을 최대 32개까지 지원합니다.</translation>
+    </message>
+    <message>
+        <source>Block is absent from comparison graph</source>
+        <translation>비교 그래프에 이 블록이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Built-in contributions cannot be removed</source>
+        <translation>기본 제공 항목은 제거할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Byte range overflows the address space</source>
+        <translation>바이트 범위가 주소 공간을 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>Call-site declarations require Pseudocode or LLVM C</source>
+        <translation>호출 지점 선언에는 의사 코드 또는 LLVM C가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Cannot allocate version graph handle</source>
+        <translation>버전 그래프 핸들을 할당할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot atomically replace sidecar</source>
+        <translation>사이드카 파일을 원자적으로 교체할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot clean up recovered journal</source>
+        <translation>복구된 저널을 정리할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create NeverD session</source>
+        <translation>NeverD 세션을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison handle</source>
+        <translation>비교 핸들을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create comparison session</source>
+        <translation>비교 세션을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot create sidecar temporary file</source>
+        <translation>임시 사이드카 파일을 만들 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot give the function's declaration back; restore a fresh replica</source>
+        <translation>함수 선언을 되돌릴 수 없습니다. 새 복제본을 복원하세요.</translation>
+    </message>
+    <message>
+        <source>Cannot open user state file</source>
+        <translation>사용자 상태 파일을 열 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot publish discovery state</source>
+        <translation>검색 상태를 게시할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read analysis section sidecar</source>
+        <translation>분석 섹션의 보조 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read bounded comparison file</source>
+        <translation>제한 범위 안에서 비교 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read code edit sidecar</source>
+        <translation>코드 편집 사이드카 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read comparison file</source>
+        <translation>비교 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read project cache identity</source>
+        <translation>프로젝트 캐시 식별자를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the local types sidecar</source>
+        <translation>로컬 형식 사이드카 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's formats again</source>
+        <translation>프로젝트의 형식을 다시 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's functions again</source>
+        <translation>프로젝트의 함수를 다시 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's items again</source>
+        <translation>프로젝트의 항목을 다시 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's names again</source>
+        <translation>프로젝트의 이름을 다시 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the project's types again</source>
+        <translation>프로젝트의 형식을 다시 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the requested original-file range</source>
+        <translation>원본 파일에서 요청한 범위를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read the type libraries file</source>
+        <translation>형식 라이브러리 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot read user state file</source>
+        <translation>사용자 상태 파일을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cannot restore the owner's analysis image additions</source>
+        <translation>소유자가 분석 이미지에 추가한 내용을 복원할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Choose a file or inline bytes, not both</source>
+        <translation>파일과 인라인 바이트 중 하나만 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Code belongs to its function; delete the function to define data in its bytes</source>
+        <translation>이 코드는 함수에 속합니다. 해당 바이트를 데이터로 정의하려면 먼저 함수를 삭제하세요.</translation>
+    </message>
+    <message>
+        <source>Code definition exceeds 256 instructions</source>
+        <translation>코드 정의가 명령어 256개를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Code edit sidecar exceeds 16 MiB</source>
+        <translation>코드 편집 사이드카 파일이 16 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Code edits need a source representation</source>
+        <translation>코드를 편집하려면 소스 표현이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Code-edit entries exceed their budget</source>
+        <translation>코드 편집 항목이 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Comparison file changed while reading</source>
+        <translation>읽는 중에 비교 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Comparison mapping changed; refresh before retrying</source>
+        <translation>비교 매핑이 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Comparison payload must be an object</source>
+        <translation>비교 요청 데이터는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Comparison side must be primary or secondary</source>
+        <translation>비교할 쪽은 기본 또는 보조여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Comparison stopped before loading an input</source>
+        <translation>입력 파일을 불러오기 전에 비교가 중지되었습니다.</translation>
+    </message>
+    <message>
+        <source>Computed string analysis was reset; scan again</source>
+        <translation>계산된 문자열 분석이 초기화되었습니다. 다시 검색하세요.</translation>
+    </message>
+    <message>
+        <source>Computed strings require x64 or AArch64</source>
+        <translation>계산된 문자열을 분석하려면 x64 또는 AArch64가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Contribution ID is not registered</source>
+        <translation>항목 ID가 등록되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Contribution IDs must be unique and prefixed by their namespace</source>
+        <translation>등록 항목 ID는 고유해야 하며 네임스페이스로 시작해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Contribution execution accepts only id and address</source>
+        <translation>등록 항목 실행 시 id와 address만 지정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Contribution kind must be command, panel or table</source>
+        <translation>등록 항목 유형은 command, panel 또는 table이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Contribution namespace is not registered</source>
+        <translation>항목의 네임스페이스가 등록되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Contribution registry is limited to 16 namespaces / 128 items</source>
+        <translation>등록할 수 있는 네임스페이스는 최대 16개, 항목은 최대 128개입니다.</translation>
+    </message>
+    <message>
+        <source>Contribution title is required</source>
+        <translation>등록 항목 제목이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Contributions may only use whitelisted read-only query templates</source>
+        <translation>등록 항목에는 허용 목록에 있는 읽기 전용 쿼리 템플릿만 사용할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Could not read attached image metadata</source>
+        <translation>첨부된 이미지의 메타데이터를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Could not read the input's metadata</source>
+        <translation>입력 메타데이터를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Could not reload the annotations, renames, function edits, data items or operand formats sidecar</source>
+        <translation>주석, 이름 변경, 함수 편집, 데이터 항목 또는 피연산자 형식의 보조 파일을 다시 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>DWARF selection is {"mode":"none"} or a file</source>
+        <translation>DWARF 선택 항목은 {"mode":"none"} 또는 파일이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Data item size is invalid</source>
+        <translation>데이터 항목 크기가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Data symbol page did not advance</source>
+        <translation>데이터 기호 페이지가 다음으로 넘어가지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Directory not found or unreadable</source>
+        <translation>디렉터리를 찾을 수 없거나 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Downloaded PDBs require strict verification</source>
+        <translation>다운로드한 PDB 파일은 엄격하게 검증해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Duplicate function in code edit table</source>
+        <translation>코드 편집 테이블에 중복 함수가 있습니다.</translation>
+    </message>
+    <message>
+        <source>Duplicate graph node identifier</source>
+        <translation>그래프 노드 식별자가 중복됩니다.</translation>
+    </message>
+    <message>
+        <source>Each actual variadic argument needs a bounded type</source>
+        <translation>각 가변 실인수에는 크기가 제한된 형식이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Each contribution requires a read-only query</source>
+        <translation>각 등록 항목에 읽기 전용 쿼리가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Embedded NUL in analysis section sidecar</source>
+        <translation>분석 섹션의 보조 파일에 NUL 문자가 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Empty patch row</source>
+        <translation>패치 행이 비어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Encoded JSON exceeds the output budget</source>
+        <translation>인코딩된 JSON이 출력 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Engine did not provide a valid source SHA-256</source>
+        <translation>엔진에서 유효한 원본 SHA-256 값을 제공하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Engine graph is missing node or edge arrays</source>
+        <translation>엔진에서 반환한 그래프에 노드 또는 간선 배열이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Engine kept no declaration</source>
+        <translation>엔진에 보존된 선언이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the 32 MiB adapter budget</source>
+        <translation>엔진 결과가 어댑터의 32 MiB 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Engine result exceeds the adapter budget</source>
+        <translation>엔진 결과가 어댑터 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed JSON</source>
+        <translation>엔진에서 잘못된 형식의 JSON을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed function edits</source>
+        <translation>엔진에서 반환한 함수 편집 내용의 형식이 잘못되었습니다.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed text cells</source>
+        <translation>엔진에서 잘못된 형식의 텍스트 셀을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Engine returned malformed type declarations</source>
+        <translation>엔진에서 잘못된 형식의 타입 선언을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>Frame size must be between 1 byte and 8 MiB</source>
+        <translation>프레임 크기는 1바이트에서 8 MiB 사이여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Function attribute is invalid</source>
+        <translation>함수 속성이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Function color is invalid</source>
+        <translation>함수 색상이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Function declaration is empty</source>
+        <translation>함수 선언이 비어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Function edit is empty</source>
+        <translation>함수 편집 내용이 비어 있습니다.</translation>
+    </message>
+    <message>
+        <source>Function edit state is invalid</source>
+        <translation>함수 편집 상태가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Function navigation requires address order</source>
+        <translation>함수 간에 이동하려면 주소순으로 정렬하세요.</translation>
+    </message>
+    <message>
+        <source>Give stdin or stdin_hex, not both</source>
+        <translation>stdin 또는 stdin_hex 중 하나만 지정하세요.</translation>
+    </message>
+    <message>
+        <source>Graph exceeds the preview budget of 500 nodes / 2000 edges; no partial graph was published</source>
+        <translation>그래프가 미리 보기 한도인 노드 500개 또는 간선 2000개를 초과해 부분 그래프를 게시하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Graph identifiers must be strings or integers</source>
+        <translation>그래프 식별자는 문자열 또는 정수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Graph layout changed; request cfg_summary again</source>
+        <translation>그래프 레이아웃이 변경되었습니다. cfg_summary를 다시 요청하세요.</translation>
+    </message>
+    <message>
+        <source>Graph pagination requires its original layout.</source>
+        <translation>그래프 페이지를 나누려면 원래 레이아웃이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Graph viewport no longer matches its summary.</source>
+        <translation>그래프 표시 영역과 요약이 더 이상 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>History changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>트랜잭션 중단 후 기록이 변경되어 자동 복구가 거부되었습니다.</translation>
+    </message>
+    <message>
+        <source>History command count is invalid</source>
+        <translation>기록 명령 개수가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>History command is incomplete</source>
+        <translation>기록 명령이 불완전합니다.</translation>
+    </message>
+    <message>
+        <source>History command rows are invalid</source>
+        <translation>기록 명령의 행이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>History document is incomplete</source>
+        <translation>기록 문서가 불완전합니다.</translation>
+    </message>
+    <message>
+        <source>History operation was saved but cannot be reloaded</source>
+        <translation>기록 작업을 저장했지만 다시 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>History persistence requires the writer lock</source>
+        <translation>기록을 저장하려면 쓰기 잠금이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>History reset requires the writer lock</source>
+        <translation>기록을 초기화하려면 쓰기 잠금이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>History row address does not match its command</source>
+        <translation>기록 행의 주소가 명령과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>History row value is invalid</source>
+        <translation>기록 행 값이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>History was reset but user state could not be reloaded</source>
+        <translation>기록을 초기화했지만 사용자 상태를 다시 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Input changed while loading; retry after the writer finishes</source>
+        <translation>불러오는 동안 입력이 변경되었습니다. 쓰기가 끝난 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Input changed while the Session was open; reopen it before editing</source>
+        <translation>세션을 연 동안 입력이 변경되었습니다. 편집 전에 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>Input closed during a protocol frame</source>
+        <translation>프로토콜 프레임을 읽는 중에 입력이 닫혔습니다.</translation>
+    </message>
+    <message>
+        <source>Input is not an accessible regular file</source>
+        <translation>입력이 접근 가능한 일반 파일이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>Interpreter recovery returned no report</source>
+        <translation>인터프리터 복원에서 보고서를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid MAP inspection result</source>
+        <translation>MAP 검사 결과가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid PDB inspection result</source>
+        <translation>PDB 검사 결과가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid Python component ID</source>
+        <translation>Python 구성 요소 ID가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument type</source>
+        <translation>가변 인자로 전달된 실제 인자의 형식이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic argument types</source>
+        <translation>가변 인자로 전달된 실제 인자의 형식 목록이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid actual variadic types</source>
+        <translation>가변 인수의 실제 형식이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid analysis section byte count</source>
+        <translation>분석 섹션의 바이트 수가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded IR view page</source>
+        <translation>범위가 제한된 IR 뷰 페이지가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid bounded code-edit state</source>
+        <translation>제한된 코드 편집 상태가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site declaration</source>
+        <translation>호출 지점 선언이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid call-site identity</source>
+        <translation>호출 지점 식별자가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid code edit table</source>
+        <translation>코드 편집 테이블이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid code-comment anchor</source>
+        <translation>코드 주석 기준점이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid comparison block evidence</source>
+        <translation>비교 블록 근거가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid fast view answer</source>
+        <translation>빠른 뷰 응답이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid function catalog cache</source>
+        <translation>함수 목록 캐시가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid global object type</source>
+        <translation>전역 객체 형식이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid graph identifier</source>
+        <translation>그래프 식별자가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid instruction size</source>
+        <translation>명령어 크기가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid local artifact path</source>
+        <translation>로컬 산출물 경로가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid local model path</source>
+        <translation>로컬 모델 경로가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid metadata cache document</source>
+        <translation>메타데이터 캐시 문서가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid new GGUF output path</source>
+        <translation>새 GGUF 출력 경로가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid number format</source>
+        <translation>숫자 형식이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid number formats</source>
+        <translation>숫자 형식 목록이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid number-format anchor</source>
+        <translation>숫자 형식 기준점이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid or over-budget call-site declaration table</source>
+        <translation>호출 지점 선언 테이블이 유효하지 않거나 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid patch bytes</source>
+        <translation>패치 바이트가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid query operation or revision policy.</source>
+        <translation>쿼리 작업 또는 리비전 정책이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction cursor</source>
+        <translation>복원된 명령어 커서가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid recovered instruction page</source>
+        <translation>복원된 명령어 페이지가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type identity</source>
+        <translation>소스 변수 형식 식별자가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type table</source>
+        <translation>소스 변수 형식 테이블이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid source variable type width</source>
+        <translation>소스 변수 형식의 너비가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid source_options for this representation</source>
+        <translation>이 표현의 source_options 값이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid stack frame table</source>
+        <translation>스택 프레임 테이블이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid table column</source>
+        <translation>테이블 열이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association identity</source>
+        <translation>변수 연결 식별자가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association kind</source>
+        <translation>변수 연결 종류가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid variable association table</source>
+        <translation>변수 연결 테이블이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Invalid xref direction</source>
+        <translation>상호 참조 방향이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>JVM options must be an object</source>
+        <translation>JVM 옵션은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Lineage file must contain a reports array</source>
+        <translation>버전 그래프 파일에 reports 배열이 있어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Lineage inputs exceed the aggregate file allowance</source>
+        <translation>버전 그래프 입력 파일의 총 크기가 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Lineage operation cancelled</source>
+        <translation>버전 그래프 작업을 취소했습니다.</translation>
+    </message>
+    <message>
+        <source>Lineage payload must be an object</source>
+        <translation>버전 그래프 요청 데이터는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Lineage query must be an object</source>
+        <translation>버전 그래프 쿼리는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Loaded PDB changed; load it again</source>
+        <translation>불러온 PDB 파일이 변경되었습니다. 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Loaded signatures changed; reload them</source>
+        <translation>불러온 서명이 변경되었습니다. 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Local names must be distinct identifiers</source>
+        <translation>지역 이름은 서로 다른 식별자여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Local types sidecar exceeds 4 MiB</source>
+        <translation>로컬 형식 사이드카 파일이 4 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>MAP mode is checked or unchecked</source>
+        <translation>MAP 모드는 checked 또는 unchecked여야 합니다.</translation>
+    </message>
+    <message>
+        <source>MAP selection is {"mode":"none"} or a file</source>
+        <translation>MAP 선택 항목은 {"mode":"none"} 또는 파일이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Manifest changed while it was being read</source>
+        <translation>읽는 중에 매니페스트가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Manifest component must be an object</source>
+        <translation>매니페스트 구성 요소는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Manifest fields have invalid types or missing values</source>
+        <translation>매니페스트 필드의 형식이 유효하지 않거나 값이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Manifest must be an accessible JSON file no larger than 64 KiB</source>
+        <translation>매니페스트는 접근 가능한 64 KiB 이하의 JSON 파일이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Manifest path is required</source>
+        <translation>매니페스트 경로를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>Manifest version is required</source>
+        <translation>매니페스트 버전이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Minimum function size exceeds maximum</source>
+        <translation>함수의 최소 크기가 최대 크기보다 큽니다.</translation>
+    </message>
+    <message>
+        <source>Missing recovered instruction page</source>
+        <translation>복원된 명령어 페이지가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Model options must be an object</source>
+        <translation>모델 옵션은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Model scan returned no report</source>
+        <translation>모델 검사에서 보고서가 반환되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>ND opened a different binary identity</source>
+        <translation>ND에서 연 바이너리의 식별자가 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Name the types to remove in a list</source>
+        <translation>제거할 형식 이름을 목록으로 지정하세요.</translation>
+    </message>
+    <message>
+        <source>Namespace must be a non-reserved lowercase identifier</source>
+        <translation>네임스페이스는 예약되지 않은 소문자 식별자여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Native component export is unavailable</source>
+        <translation>네이티브 구성 요소를 내보낼 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Native export requires a component, hash and new file path</source>
+        <translation>네이티브 내보내기에는 구성 요소, 해시, 새 파일 경로가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol</source>
+        <translation>이 기호와 일치하는 함수나 이름이 없습니다.</translation>
+    </message>
+    <message>
+        <source>No function or name matches that symbol. An address starts with 0x.</source>
+        <translation>이 기호와 일치하는 함수나 이름이 없습니다. 주소는 0x로 시작해야 합니다.</translation>
+    </message>
+    <message>
+        <source>No listed function starts at this address</source>
+        <translation>목록에 이 주소에서 시작하는 함수가 없습니다.</translation>
+    </message>
+    <message>
+        <source>No matching graph snapshot; request cfg_summary first</source>
+        <translation>일치하는 그래프 스냅샷이 없습니다. 먼저 cfg_summary를 요청하세요.</translation>
+    </message>
+    <message>
+        <source>No session has kept this graph</source>
+        <translation>이 그래프를 보관한 세션이 없습니다.</translation>
+    </message>
+    <message>
+        <source>No session has kept this view</source>
+        <translation>이 보기를 보관한 세션이 없습니다.</translation>
+    </message>
+    <message>
+        <source>No version graph is loaded</source>
+        <translation>버전 그래프를 불러오지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Node disassembly lines must be strings</source>
+        <translation>노드 디스어셈블리 결과의 각 줄은 문자열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Node disassembly must be an array</source>
+        <translation>노드 디스어셈블리 결과는 배열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Object Inspector returned no report</source>
+        <translation>오브젝트 검사기가 보고서를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Only a local name can be prepared</source>
+        <translation>지역 이름만 준비할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Only a restored analysis replica can update names</source>
+        <translation>복원된 분석 복제본만 이름을 업데이트할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>Only contribution schema version 1 is supported</source>
+        <translation>등록 항목 스키마는 버전 1만 지원합니다.</translation>
+    </message>
+    <message>
+        <source>Only tables may declare up to 16 columns</source>
+        <translation>테이블에서만 열을 선언할 수 있으며 최대 16개까지 가능합니다.</translation>
+    </message>
+    <message>
+        <source>Open a binary first</source>
+        <translation>먼저 바이너리 파일을 여세요.</translation>
+    </message>
+    <message>
+        <source>Open a binary tool session first</source>
+        <translation>먼저 바이너리 도구 세션을 여세요.</translation>
+    </message>
+    <message>
+        <source>Operand format flag is invalid</source>
+        <translation>피연산자 형식 플래그가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Operand formats are invalid</source>
+        <translation>피연산자 형식이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Operand index is invalid</source>
+        <translation>피연산자 인덱스가 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Operand structure delta is invalid</source>
+        <translation>피연산자 구조체 오프셋이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Original call analysis is unavailable</source>
+        <translation>원래 호출 분석을 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Overlapping source name spans</source>
+        <translation>소스의 이름 범위가 겹칩니다.</translation>
+    </message>
+    <message>
+        <source>PDB mode is verified, analysis or display</source>
+        <translation>PDB 모드는 verified, analysis 또는 display여야 합니다.</translation>
+    </message>
+    <message>
+        <source>PDB selection must be an object</source>
+        <translation>PDB 선택 항목은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Patch history key differs from its file offset</source>
+        <translation>패치 기록의 키가 파일 오프셋과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Patch history row is missing</source>
+        <translation>패치 기록 행이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Persisted user history exceeds 8 MiB</source>
+        <translation>저장된 사용자 기록이 8 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while opening analysis</source>
+        <translation>분석을 여는 동안 프로젝트 편집 내용이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Project edits changed while updating analysis</source>
+        <translation>분석을 업데이트하는 동안 프로젝트 편집 내용이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Project edits require transaction recovery</source>
+        <translation>프로젝트를 편집하려면 트랜잭션 복구가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying</source>
+        <translation>프로젝트 리비전이 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Project revision changed; refresh before retrying.</source>
+        <translation>프로젝트 리비전이 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Python recovery cancelled</source>
+        <translation>Python 복원을 취소했습니다.</translation>
+    </message>
+    <message>
+        <source>Query limit must be positive</source>
+        <translation>쿼리 한도는 양수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Recover the pending transaction before resetting history</source>
+        <translation>기록을 초기화하기 전에 보류 중인 트랜잭션을 복구하세요.</translation>
+    </message>
+    <message>
+        <source>Recovered files could not be reloaded into the Session</source>
+        <translation>복구된 파일을 세션으로 다시 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page changed</source>
+        <translation>복원된 명령어 페이지가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Recovered instruction page unavailable</source>
+        <translation>복원된 명령어 페이지를 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Recovery history does not describe its target state</source>
+        <translation>복구 기록이 대상 상태와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Recovery history exceeds its command or byte budget</source>
+        <translation>복구 기록이 명령 수 또는 바이트 수 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Recovery journal does not match this input; no sidecars were overwritten</source>
+        <translation>복구 저널이 이 입력과 일치하지 않습니다. 덮어쓴 보조 파일이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Recovery journal exceeds 24 MiB</source>
+        <translation>복구 저널이 24 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>Recovery journal is incomplete</source>
+        <translation>복구 저널이 불완전합니다.</translation>
+    </message>
+    <message>
+        <source>Refreshing a function requires analysis</source>
+        <translation>함수를 새로 고치려면 분석이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Release edit must be an object</source>
+        <translation>릴리스 편집 내용은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Rename text is missing</source>
+        <translation>새 이름이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Rename was saved but could not be reloaded</source>
+        <translation>새 이름을 저장했지만 다시 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Report path must be a string</source>
+        <translation>보고서 경로는 문자열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Report paths must be an array</source>
+        <translation>보고서 경로는 배열로 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Request must be an object</source>
+        <translation>요청은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Request refers to a different project</source>
+        <translation>요청이 다른 프로젝트를 참조합니다.</translation>
+    </message>
+    <message>
+        <source>Reset an association before adding more than 64 edits</source>
+        <translation>편집을 64개 넘게 추가하기 전에 연결을 초기화하세요.</translation>
+    </message>
+    <message>
+        <source>Response exceeds the 8 MiB transport budget</source>
+        <translation>응답이 전송 한도인 8 MiB를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>Review requires clean annotations</source>
+        <translation>검토하려면 저장되지 않은 주석 변경 사항이 없어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before declaring types</source>
+        <translation>형식을 선언하기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before defining data</source>
+        <translation>데이터를 정의하기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before editing a function</source>
+        <translation>함수를 편집하기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before renaming</source>
+        <translation>이름을 바꾸기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before resetting history</source>
+        <translation>기록을 초기화하기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save or reload staged annotations before undoing a rename or a function edit</source>
+        <translation>이름 변경이나 함수 편집을 실행 취소하기 전에 대기 중인 주석을 저장하거나 다시 불러오세요.</translation>
+    </message>
+    <message>
+        <source>Save staged comments before a code edit</source>
+        <translation>코드를 편집하기 전에 대기 중인 주석을 저장하세요.</translation>
+    </message>
+    <message>
+        <source>Saved analysis section byte count differs</source>
+        <translation>저장한 분석 섹션의 바이트 수가 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Saved analysis sections do not match the loaded input</source>
+        <translation>저장한 분석 섹션이 불러온 입력과 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Saved comparison and request need settings objects</source>
+        <translation>저장된 비교와 요청에 각각 설정 객체가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Saved comparison restore cancelled</source>
+        <translation>저장된 비교 복원을 취소했습니다.</translation>
+    </message>
+    <message>
+        <source>Script recovery returned no report</source>
+        <translation>스크립트 복원에서 보고서가 반환되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>Search kind must be bytes, text or immediate</source>
+        <translation>검색 유형은 bytes, text 또는 immediate여야 합니다.</translation>
+    </message>
+    <message>
+        <source>Select a DWARF file first</source>
+        <translation>먼저 DWARF 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select a MAP file first</source>
+        <translation>먼저 MAP 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select a PDB file first</source>
+        <translation>먼저 PDB 파일을 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Select an unambiguous local variable in the current source</source>
+        <translation>현재 소스에서 명확히 식별할 수 있는 지역 변수를 선택하세요.</translation>
+    </message>
+    <message>
+        <source>Session executor has exited</source>
+        <translation>세션 실행기가 종료되었습니다.</translation>
+    </message>
+    <message>
+        <source>Sidecars or history changed outside this worker; reload and inspect before editing</source>
+        <translation>다른 프로세스에서 보조 파일 또는 기록을 변경했습니다. 편집 전에 다시 불러와 확인하세요.</translation>
+    </message>
+    <message>
+        <source>Signatures changed during analysis restore</source>
+        <translation>분석을 복원하는 동안 시그니처가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>Size must be positive and the file offset must be within the input</source>
+        <translation>크기는 양수여야 하며 파일 오프셋은 입력 범위 안에 있어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Source options require a source view</source>
+        <translation>소스 옵션에는 소스 보기가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Start a comparison first</source>
+        <translation>먼저 비교를 시작하세요.</translation>
+    </message>
+    <message>
+        <source>String previews require a positive text_limit</source>
+        <translation>문자열 미리 보기에는 양수인 text_limit 값이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>String references name a string the listing lacks</source>
+        <translation>참조된 문자열이 목록에 없습니다.</translation>
+    </message>
+    <message>
+        <source>Symbol table selection is {"mode":"none"}</source>
+        <translation>기호 테이블에는 {"mode":"none"}을 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>Table query cancelled</source>
+        <translation>테이블 쿼리를 취소했습니다.</translation>
+    </message>
+    <message>
+        <source>The MAP file describes another build; confirm loading it unchecked</source>
+        <translation>다른 빌드의 MAP 파일입니다. 확인 없이 불러올지 결정하세요.</translation>
+    </message>
+    <message>
+        <source>The PE has no PDB identity; confirm using this PDB for analysis</source>
+        <translation>PE에 PDB 식별자가 없습니다. 이 PDB를 분석에 사용할지 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The analysis input differs from the open project</source>
+        <translation>분석 입력이 열려 있는 프로젝트와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The binary tool session's project changed</source>
+        <translation>바이너리 도구 세션의 프로젝트가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot check source variable types</source>
+        <translation>이 엔진에서는 소스 변수의 형식을 확인할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot decode text</source>
+        <translation>엔진에서 텍스트를 디코딩할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this original call occurrence</source>
+        <translation>이 엔진에서는 이 원래 호출 위치를 식별할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot identify this variable unambiguously</source>
+        <translation>이 엔진에서는 이 변수를 고유하게 식별할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot inspect global object types</source>
+        <translation>이 엔진에서는 전역 객체의 형식을 검사할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine cannot load saved analysis sections</source>
+        <translation>이 엔진에서는 저장된 분석 섹션을 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose editable source targets</source>
+        <translation>이 엔진은 편집 가능한 소스 대상을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose original call occurrences</source>
+        <translation>이 엔진은 원래 호출 위치를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The engine does not expose source variables</source>
+        <translation>이 엔진은 소스 변수를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The engine does not support analysis sections</source>
+        <translation>이 엔진은 분석 섹션을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The engine finds only ASCII strings</source>
+        <translation>이 엔진은 ASCII 문자열만 찾을 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>The engine returned no WebAssembly report</source>
+        <translation>엔진이 WebAssembly 보고서를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The engine returned no report</source>
+        <translation>엔진이 보고서를 반환하지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The existing xref API does not expose architecture-specific references for this image</source>
+        <translation>기존 상호 참조 API는 이 이미지의 아키텍처별 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The function index exceeds one million entries</source>
+        <translation>함수 색인 항목이 100만 개를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>The interrupted transaction changed; reopen to inspect recovery</source>
+        <translation>중단된 트랜잭션이 변경되었습니다. 다시 열어 복구 상태를 확인하세요.</translation>
+    </message>
+    <message>
+        <source>The loaded engine does not expose this layout view</source>
+        <translation>불러온 엔진은 이 레이아웃 보기를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>The original call analysis changed; select the call again</source>
+        <translation>원래 호출 분석 결과가 변경되었습니다. 호출을 다시 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The original call analysis exceeds the editing budget</source>
+        <translation>원래 호출 분석 결과가 편집 한도를 초과했습니다.</translation>
+    </message>
+    <message>
+        <source>The original input changed; reopen it</source>
+        <translation>원본 입력이 변경되었습니다. 다시 여세요.</translation>
+    </message>
+    <message>
+        <source>The owner's edits have not reached the project's files</source>
+        <translation>소유자의 편집 내용이 아직 프로젝트 파일에 반영되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>The project files or history changed</source>
+        <translation>프로젝트 파일 또는 기록이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The project has no folder</source>
+        <translation>프로젝트에 폴더가 없습니다.</translation>
+    </message>
+    <message>
+        <source>The project's files changed but could not be loaded</source>
+        <translation>프로젝트 파일이 변경되었지만 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>The proposal was already used or its base changed</source>
+        <translation>이미 사용한 제안이거나 제안의 기준이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The query context changed before delivery.</source>
+        <translation>결과를 전달하기 전에 쿼리 컨텍스트가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The query exceeds its request budget.</source>
+        <translation>쿼리가 요청 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>The query queue budget was reached.</source>
+        <translation>쿼리 대기열이 가득 찼습니다.</translation>
+    </message>
+    <message>
+        <source>The query session changed.</source>
+        <translation>쿼리 세션이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The query session was retired.</source>
+        <translation>쿼리 세션이 종료되었습니다.</translation>
+    </message>
+    <message>
+        <source>The query subscriber limit was reached.</source>
+        <translation>쿼리 구독자 수가 한도에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>The read's answer is read by itself</source>
+        <translation>이 읽기 요청의 응답은 별도로 가져오세요.</translation>
+    </message>
+    <message>
+        <source>The reviewed rename is not the latest edit</source>
+        <translation>검토 중인 이름 변경은 마지막 편집이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file changed; select it again</source>
+        <translation>선택한 DWARF 파일이 변경되었습니다. 다시 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The selected DWARF file is not a regular file</source>
+        <translation>선택한 DWARF 파일이 일반 파일이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed while reading it</source>
+        <translation>읽는 중에 선택한 MAP 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file changed; select it again</source>
+        <translation>선택한 MAP 파일이 변경되었습니다. 다시 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The selected MAP file is not a regular file</source>
+        <translation>선택한 MAP 파일이 일반 파일이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed while reading it</source>
+        <translation>읽는 중에 선택한 PDB 파일이 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>The selected PDB changed; select it again</source>
+        <translation>선택한 PDB 파일이 변경되었습니다. 다시 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The selected PDB is not a regular file</source>
+        <translation>선택한 PDB 파일이 일반 파일이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>The selected line no longer belongs to this source view</source>
+        <translation>선택한 줄이 더 이상 이 소스 보기에 없습니다.</translation>
+    </message>
+    <message>
+        <source>The selected number no longer belongs to this source view</source>
+        <translation>선택한 숫자가 더 이상 이 소스 보기에 없습니다.</translation>
+    </message>
+    <message>
+        <source>The selected variable no longer belongs to this source view</source>
+        <translation>선택한 변수가 더 이상 이 소스 보기에 없습니다.</translation>
+    </message>
+    <message>
+        <source>The source analysis changed; select the variable again</source>
+        <translation>소스 분석 결과가 변경되었습니다. 변수를 다시 선택하세요.</translation>
+    </message>
+    <message>
+        <source>The type libraries file exceeds 4 MiB</source>
+        <translation>형식 라이브러리 파일이 4 MiB를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>The type request must name the global object's address</source>
+        <translation>형식 요청에는 전역 객체의 주소를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>This FAST page needs the full analysis worker</source>
+        <translation>이 FAST 페이지에는 전체 분석 작업 프로세스가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot choose a file's loader</source>
+        <translation>이 엔진에서는 파일 로더를 선택할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot correct stack frames</source>
+        <translation>이 엔진에서는 스택 프레임을 수정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot declare local types</source>
+        <translation>이 엔진에서는 로컬 형식을 선언할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot define native code</source>
+        <translation>이 엔진에서는 네이티브 코드를 정의할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot disable debug information</source>
+        <translation>이 엔진에서는 디버그 정보를 비활성화할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot edit release metadata</source>
+        <translation>이 엔진에서는 릴리스 메타데이터를 편집할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find DWARF</source>
+        <translation>이 엔진에서는 DWARF 디버그 정보를 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find MAP files</source>
+        <translation>이 엔진에서는 MAP 파일을 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find PDB files</source>
+        <translation>이 엔진에서는 PDB 파일을 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot find symbol tables</source>
+        <translation>이 엔진에서는 기호 테이블을 찾을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify files</source>
+        <translation>이 엔진에서는 파일을 식별할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot identify saved history</source>
+        <translation>이 엔진에서는 저장된 기록을 식별할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect instruction LowIR</source>
+        <translation>이 엔진에서는 명령어의 LowIR을 검사할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot inspect stack frames</source>
+        <translation>이 엔진에서는 스택 프레임을 검사할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected DWARF file</source>
+        <translation>이 엔진에서는 선택한 DWARF 파일을 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected MAP file</source>
+        <translation>이 엔진에서는 선택한 MAP 파일을 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot load a selected PDB</source>
+        <translation>이 엔진에서는 선택한 PDB 파일을 불러올 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open a PE without its PDB</source>
+        <translation>이 엔진에서는 PDB 없이 PE 파일을 열 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its DWARF</source>
+        <translation>이 엔진에서는 DWARF 정보 없이 이미지를 열 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its MAP file</source>
+        <translation>이 엔진에서는 MAP 파일 없이 이미지를 열 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot open an image without its symbol table</source>
+        <translation>이 엔진에서는 기호 테이블 없이 이미지를 열 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare call summaries</source>
+        <translation>이 엔진에서는 호출 요약을 준비할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot prepare source views</source>
+        <translation>이 엔진에서는 소스 보기를 준비할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot query register flow</source>
+        <translation>이 엔진에서는 레지스터 흐름을 조회할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read Python bytecode</source>
+        <translation>이 엔진에서는 Python 바이트코드를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot read WebAssembly modules</source>
+        <translation>이 엔진에서는 WebAssembly 모듈을 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot refresh function analysis</source>
+        <translation>이 엔진에서는 함수 분석을 새로 고칠 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine cannot use an unverified PDB for analysis</source>
+        <translation>이 엔진에서는 검증되지 않은 PDB를 분석에 사용할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine chooses no type libraries</source>
+        <translation>이 엔진에서는 형식 라이브러리를 선택할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the C support library</source>
+        <translation>이 엔진은 C 지원 라이브러리를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the IR reference</source>
+        <translation>이 엔진은 IR 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not carry the instruction reference</source>
+        <translation>이 엔진은 명령어 참조를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not list string references</source>
+        <translation>이 엔진은 문자열 참조를 나열하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide JVM recovery</source>
+        <translation>이 엔진은 JVM 복원을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Lua recovery</source>
+        <translation>이 엔진은 Lua 복원을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Object Inspector</source>
+        <translation>이 엔진은 오브젝트 검사기를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide Python recovery</source>
+        <translation>이 엔진은 Python 복원을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not provide model scanning</source>
+        <translation>이 엔진은 모델 스캔을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not publish call paths</source>
+        <translation>이 엔진은 호출 경로를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not read C++ run-time type information</source>
+        <translation>이 엔진에서는 C++ 런타임 형식 정보를 읽을 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not report computed strings</source>
+        <translation>이 엔진은 계산된 문자열을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not report x87 capabilities</source>
+        <translation>이 엔진은 x87 지원 정보를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not show what callers pass a function</source>
+        <translation>이 엔진은 호출자가 함수에 전달하는 인수를 표시하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not support cursor-based search</source>
+        <translation>이 엔진은 커서 기반 검색을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not support interpreter source recovery</source>
+        <translation>이 엔진은 인터프리터 소스 복원을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not support memory-safety scans</source>
+        <translation>이 엔진은 메모리 안전성 검사를 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine does not support source options</source>
+        <translation>이 엔진은 소스 옵션을 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine has no comparison source view</source>
+        <translation>이 엔진은 비교용 소스 보기를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine has no fast pseudocode</source>
+        <translation>이 엔진은 빠른 의사 코드를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine has no local types</source>
+        <translation>이 엔진은 로컬 형식을 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine has no native comparison C API</source>
+        <translation>이 엔진은 네이티브 비교용 C API를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine has no offline version graph API</source>
+        <translation>이 엔진은 오프라인 버전 그래프 API를 제공하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no data items</source>
+        <translation>이 엔진은 데이터 항목을 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function attributes</source>
+        <translation>이 엔진은 함수 속성을 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function declarations</source>
+        <translation>이 엔진은 함수 선언을 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine keeps no function edits</source>
+        <translation>이 엔진은 함수 편집 내용을 저장하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This engine needs its ordinary FAST reader</source>
+        <translation>이 엔진에는 일반 FAST 리더가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>This frame cannot be named in both C views</source>
+        <translation>두 C 뷰에서 동시에 이 프레임의 이름을 지정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This name already occurs in the function</source>
+        <translation>함수에서 이미 사용 중인 이름입니다.</translation>
+    </message>
+    <message>
+        <source>This number has no spelling in that base with its type</source>
+        <translation>이 숫자의 형식으로는 선택한 진법을 사용해 표기할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>This session is read-only</source>
+        <translation>이 세션은 읽기 전용입니다.</translation>
+    </message>
+    <message>
+        <source>This symbol download no longer applies to the loaded file</source>
+        <translation>이 기호 다운로드는 더 이상 불러온 파일에 적용되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This variable association no longer exists</source>
+        <translation>이 변수 연결은 더 이상 존재하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>This worker requires protocol major version 1</source>
+        <translation>이 작업 프로세스는 프로토콜 주 버전 1이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Truncated metadata cache row</source>
+        <translation>메타데이터 캐시 행이 잘렸습니다.</translation>
+    </message>
+    <message>
+        <source>Two comparison inputs are required</source>
+        <translation>비교할 입력이 두 개 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Type declaration is incomplete</source>
+        <translation>형식 선언이 불완전합니다.</translation>
+    </message>
+    <message>
+        <source>Type removal is invalid</source>
+        <translation>형식 제거 작업이 유효하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown analysis query</source>
+        <translation>알 수 없는 분석 쿼리입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown binary layout view</source>
+        <translation>알 수 없는 바이너리 레이아웃 뷰입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown code edit kind</source>
+        <translation>알 수 없는 코드 편집 유형입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown code representation</source>
+        <translation>알 수 없는 코드 표현 형식입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown comparison operation</source>
+        <translation>알 수 없는 비교 작업입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown computed string sort field</source>
+        <translation>계산된 문자열의 정렬 필드를 알 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Unknown function category</source>
+        <translation>알 수 없는 함수 범주입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown lineage operation</source>
+        <translation>알 수 없는 버전 그래프 작업입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown number base</source>
+        <translation>알 수 없는 진법입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown string encoding: %1</source>
+        <translation>알 수 없는 문자열 인코딩: %1</translation>
+    </message>
+    <message>
+        <source>Unknown string sort field</source>
+        <translation>알 수 없는 문자열 정렬 필드입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown text encoding: %1</source>
+        <translation>알 수 없는 텍스트 인코딩: %1</translation>
+    </message>
+    <message>
+        <source>Unknown variable association action</source>
+        <translation>알 수 없는 변수 연결 작업입니다.</translation>
+    </message>
+    <message>
+        <source>Unknown worker operation: %1</source>
+        <translation>알 수 없는 작업 프로세스 동작: %1</translation>
+    </message>
+    <message>
+        <source>Unsupported history command kind</source>
+        <translation>지원되지 않는 기록 명령 유형입니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported history schema</source>
+        <translation>지원되지 않는 기록 스키마입니다.</translation>
+    </message>
+    <message>
+        <source>Unsupported representation in query template</source>
+        <translation>쿼리 템플릿의 표현 형식은 지원되지 않습니다.</translation>
+    </message>
+    <message>
+        <source>User edits were saved but journal cleanup failed; retry Save to recover</source>
+        <translation>사용자 편집 내용은 저장했지만 저널을 정리하지 못했습니다. 복구하려면 다시 저장하세요.</translation>
+    </message>
+    <message>
+        <source>User history contains a non-JSON value</source>
+        <translation>사용자 기록에 JSON 형식이 아닌 값이 포함되어 있습니다.</translation>
+    </message>
+    <message>
+        <source>User history contains invalid JSON text</source>
+        <translation>사용자 기록에 유효하지 않은 JSON 텍스트가 있습니다.</translation>
+    </message>
+    <message>
+        <source>User sidecars changed after the interrupted transaction; automatic recovery refused</source>
+        <translation>트랜잭션 중단 후 사용자 보조 파일이 변경되어 자동 복구가 거부되었습니다.</translation>
+    </message>
+    <message>
+        <source>User state changed while it was being read</source>
+        <translation>읽는 동안 사용자 상태가 변경되었습니다.</translation>
+    </message>
+    <message>
+        <source>User state contains duplicate addresses</source>
+        <translation>사용자 상태에 중복 주소가 있습니다.</translation>
+    </message>
+    <message>
+        <source>User state file exceeds its read budget</source>
+        <translation>사용자 상태 파일이 읽기 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>User state file is not valid bounded JSON</source>
+        <translation>사용자 상태 파일이 올바른 JSON이 아니거나 한도를 초과합니다.</translation>
+    </message>
+    <message>
+        <source>User state item must be an object</source>
+        <translation>사용자 상태 항목은 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>User state must be an object</source>
+        <translation>사용자 상태는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>User state rows in order leave a gap</source>
+        <translation>사용자 상태 행을 순서대로 정렬하면 중간에 빈 구간이 있습니다.</translation>
+    </message>
+    <message>
+        <source>User state table is missing</source>
+        <translation>사용자 상태 테이블이 없습니다.</translation>
+    </message>
+    <message>
+        <source>User state table keeps no rows</source>
+        <translation>사용자 상태 테이블에 남아 있는 행이 없습니다.</translation>
+    </message>
+    <message>
+        <source>Variable associations require Pseudocode or LLVM C</source>
+        <translation>변수 연결에는 의사 코드 또는 LLVM C가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>Version graph changed; refresh before retrying</source>
+        <translation>버전 그래프가 변경되었습니다. 새로 고친 후 다시 시도하세요.</translation>
+    </message>
+    <message>
+        <source>Version metadata must be an array</source>
+        <translation>버전 메타데이터는 배열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>Version updates require a separate metadata array</source>
+        <translation>버전을 업데이트하려면 별도의 메타데이터 배열이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>What a patch says it wrote does not make the page</source>
+        <translation>패치에 기록된 쓰기 내용이 페이지와 일치하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>Worker named a page this client does not keep.</source>
+        <translation>작업 프로세스가 이 클라이언트에 보관되지 않은 페이지를 지정했습니다.</translation>
+    </message>
+    <message>
+        <source>Worker queue reached its request or byte limit</source>
+        <translation>작업 프로세스 대기열이 요청 수 또는 바이트 수 한도에 도달했습니다.</translation>
+    </message>
+    <message>
+        <source>Worker response belongs to a different query context.</source>
+        <translation>작업 프로세스의 응답이 다른 쿼리 컨텍스트에 속합니다.</translation>
+    </message>
+    <message>
+        <source>Worker response has no terminal status.</source>
+        <translation>작업 프로세스 응답에 최종 상태가 없습니다.</translation>
+    </message>
+    <message>
+        <source>Worker response operation does not match the request.</source>
+        <translation>작업 프로세스가 응답한 작업이 요청과 다릅니다.</translation>
+    </message>
+    <message>
+        <source>Worker returned an unrelated graph snapshot.</source>
+        <translation>작업 프로세스가 관련 없는 그래프 스냅샷을 반환했습니다.</translation>
+    </message>
+    <message>
+        <source>action is "code", "data", "string" or "undefine"</source>
+        <translation>action은 "code", "data", "string" 또는 "undefine"이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>analyzer must be both, audit or hunt</source>
+        <translation>analyzer는 both, audit 또는 hunt여야 합니다.</translation>
+    </message>
+    <message>
+        <source>archive_member is a member's name, id or position</source>
+        <translation>archive_member에는 멤버의 이름, id 또는 위치를 지정하세요.</translation>
+    </message>
+    <message>
+        <source>archive_member requires a native image loader</source>
+        <translation>archive_member 사용에는 네이티브 이미지 로더가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>cancel requires payload.request_id</source>
+        <translation>cancel에는 payload.request_id가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>commit_staged must be boolean</source>
+        <translation>commit_staged 값은 부울이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>complete_anchor_item must be boolean</source>
+        <translation>complete_anchor_item 값은 부울이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>computed_strings_step accepts no parameters</source>
+        <translation>computed_strings_step에는 매개변수를 지정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>direction must be to or from</source>
+        <translation>direction은 to 또는 from이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>encodings must be a non-empty array of names</source>
+        <translation>encodings는 인코딩 이름이 하나 이상 있는 배열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>hybrid_view names the view of a hybrid PE image to read: x64</source>
+        <translation>hybrid_view는 읽을 하이브리드 PE 이미지의 뷰를 지정합니다: x64.</translation>
+    </message>
+    <message>
+        <source>hybrid_view requires a native image loader</source>
+        <translation>hybrid_view 사용에는 네이티브 이미지 로더가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>instruction_help needs a mnemonic</source>
+        <translation>instruction_help에는 니모닉이 필요합니다.</translation>
+    </message>
+    <message>
+        <source>instruction_help takes an object</source>
+        <translation>instruction_help에는 객체를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>ir_help takes an object</source>
+        <translation>ir_help에는 객체를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>limit must be at least 1</source>
+        <translation>한도는 1 이상이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>listed_entry_only must be true or false</source>
+        <translation>listed_entry_only 값은 true 또는 false여야 합니다.</translation>
+    </message>
+    <message>
+        <source>load_options must be an object</source>
+        <translation>load_options는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>loader is "binary", "evm" or absent</source>
+        <translation>loader는 "binary" 또는 "evm"으로 지정하거나 생략하세요.</translation>
+    </message>
+    <message>
+        <source>max_callers must be at least 1</source>
+        <translation>max_callers 값은 1 이상이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>memory_safety_scan accepts an optional analyzer</source>
+        <translation>memory_safety_scan에는 선택 사항인 analyzer를 지정할 수 있습니다.</translation>
+    </message>
+    <message>
+        <source>min_length must be an integer from 1 to %1</source>
+        <translation>min_length는 1 이상 %1 이하의 정수여야 합니다.</translation>
+    </message>
+    <message>
+        <source>no binary loaded</source>
+        <translation>불러온 바이너리가 없습니다.</translation>
+    </message>
+    <message>
+        <source>path is required</source>
+        <translation>path를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>payload must be an object</source>
+        <translation>payload는 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>preferred must name a legacy code page</source>
+        <translation>preferred에는 레거시 코드 페이지를 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>prepare_call_summaries accepts no parameters</source>
+        <translation>prepare_call_summaries에는 매개변수를 지정할 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>query is required</source>
+        <translation>검색어를 입력하세요.</translation>
+    </message>
+    <message>
+        <source>refresh must be true or false</source>
+        <translation>refresh 값은 true 또는 false여야 합니다.</translation>
+    </message>
+    <message>
+        <source>refresh requires the first source page</source>
+        <translation>refresh에는 소스의 첫 페이지가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>render_store is read or write</source>
+        <translation>render_store는 read 또는 write여야 합니다.</translation>
+    </message>
+    <message>
+        <source>request_id is already pending</source>
+        <translation>이 request_id에 해당하는 요청이 이미 대기 중입니다.</translation>
+    </message>
+    <message>
+        <source>size must be at least 1</source>
+        <translation>size 값은 1 이상이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>sort must be address, text, function or type</source>
+        <translation>sort는 address, text, function 또는 type이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>source_options must be a bounded object</source>
+        <translation>source_options는 크기 제한 내의 객체여야 합니다.</translation>
+    </message>
+    <message>
+        <source>stdin and unix_time apply to linux-elf64-v1 guests only</source>
+        <translation>stdin과 unix_time은 linux-elf64-v1 게스트에만 적용됩니다.</translation>
+    </message>
+    <message>
+        <source>support_files takes file names</source>
+        <translation>support_files에는 파일 이름을 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>support_files takes the names of files</source>
+        <translation>support_files에는 파일 이름을 지정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>types must be an array of names</source>
+        <translation>types는 이름 배열이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>write_behind must be boolean</source>
+        <translation>write_behind 값은 부울이어야 합니다.</translation>
+    </message>
+    <message>
+        <source>x87_capabilities accepts no parameters</source>
+        <translation>x87_capabilities에는 매개변수를 지정할 수 없습니다.</translation>
     </message>
 </context>
 <context>
@@ -2846,6 +5851,10 @@ Double-click to go to the declaration.</source>
     <message>
         <source>Jump</source>
         <translation>이동</translation>
+    </message>
+    <message>
+        <source>Clear jump history</source>
+        <translation>이동 기록 지우기</translation>
     </message>
     <message>
         <source>No recent jumps</source>
@@ -8562,6 +11571,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>보조 입력</translation>
     </message>
     <message>
+        <source>No entries for this selection</source>
+        <translation>현재 선택에 해당하는 항목이 없습니다</translation>
+    </message>
+    <message>
         <source>Selected call</source>
         <translation>선택한 호출</translation>
     </message>
@@ -8711,6 +11724,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>호출자</translation>
     </message>
     <message>
+        <source>Candidate fix</source>
+        <translation>수정 후보</translation>
+    </message>
+    <message>
         <source>Case</source>
         <translation>사례</translation>
     </message>
@@ -8833,6 +11850,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>불완전한 네이티브 적용 범위</translation>
     </message>
     <message>
+        <source>Inconclusive</source>
+        <translation>결론 불가</translation>
+    </message>
+    <message>
         <source>Inputs</source>
         <translation>입력</translation>
     </message>
@@ -8847,6 +11868,10 @@ Indexed %7 / %8 functions; %9; %10.</source>
     <message>
         <source>Internal callee; review its body</source>
         <translation>내부 피호출자입니다. 본문을 검토하세요</translation>
+    </message>
+    <message>
+        <source>Investigating</source>
+        <translation>조사 중</translation>
     </message>
     <message>
         <source>Latest</source>
@@ -8919,6 +11944,18 @@ Indexed %7 / %8 functions; %9; %10.</source>
         <translation>쌍 연결</translation>
     </message>
     <message>
+        <source>Partial patch</source>
+        <translation>부분 패치</translation>
+    </message>
+    <message>
+        <source>Patch absent</source>
+        <translation>패치 없음</translation>
+    </message>
+    <message>
+        <source>Patch present</source>
+        <translation>패치 있음</translation>
+    </message>
+    <message>
         <source>Primary</source>
         <translation>기본</translation>
     </message>
@@ -8989,8 +12026,16 @@ Heuristic explanations, not validated behavior.
         <translation>복구된 인수 사용 불가</translation>
     </message>
     <message>
+        <source>Relevant change</source>
+        <translation>관련 변경</translation>
+    </message>
+    <message>
         <source>Repeated seed</source>
         <translation>반복된 시드</translation>
+    </message>
+    <message>
+        <source>Reverted patch</source>
+        <translation>되돌린 패치</translation>
     </message>
     <message>
         <source>SSA unavailable in collected scope</source>
@@ -9091,6 +12136,10 @@ Heuristic explanations, not validated behavior.
     <message>
         <source>Unpaired</source>
         <translation>연결되지 않음</translation>
+    </message>
+    <message>
+        <source>Unrelated change</source>
+        <translation>관련 없는 변경</translation>
     </message>
     <message>
         <source>Unresolved / boundary</source>
@@ -9419,8 +12468,16 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>작성자</translation>
     </message>
     <message>
-        <source>Candidate fix</source>
-        <translation>수정 후보</translation>
+        <source>Author (self-described): %1
+Assessment: %2
+Pair: %3 ↔ %4
+Pair binding: %5 · %6 assessment
+Reference: %7</source>
+        <translation>작성자(자체 기재): %1
+평가: %2
+쌍: %3 ↔ %4
+쌍 바인딩: %5 · %6 평가
+참조: %7</translation>
     </message>
     <message>
         <source>Case</source>
@@ -9431,28 +12488,8 @@ Coverage: %4% / %5% of eligible instructions, including paired direct calls. Fun
         <translation>사례 필터</translation>
     </message>
     <message>
-        <source>Case: %1
-Author (self-described): %2
-Assessment: %3
-Pair: %4 ↔ %5
-Pair binding: %6 · %7 assessment
-Reference: %8
-
-%9
-
-Event: %10
-Supersedes: %11</source>
-        <translation>사례: %1
-작성자(자체 기재): %2
-평가: %3
-쌍: %4 ↔ %5
-쌍 바인딩: %6 · %7 평가
-참조: %8
-
-%9
-
-이벤트: %10
-대체 대상: %11</translation>
+        <source>Case: %1</source>
+        <translation>사례: %1</translation>
     </message>
     <message>
         <source>Draft exceeds the UTF-8 text allowance.</source>
@@ -9463,16 +12500,14 @@ Supersedes: %11</source>
         <translation>원래 입력의 %1 ↔ %2 초안을 유지합니다. 선택한 쌍을 사용하려면 새 초안을 선택하세요.</translation>
     </message>
     <message>
+        <source>Event: %1
+Supersedes: %2</source>
+        <translation>이벤트: %1
+대체 대상: %2</translation>
+    </message>
+    <message>
         <source>Exact case identifier (empty: all cases)</source>
         <translation>정확한 사례 식별자(비어 있으면 모든 사례)</translation>
-    </message>
-    <message>
-        <source>Inconclusive</source>
-        <translation>결론 불가</translation>
-    </message>
-    <message>
-        <source>Investigating</source>
-        <translation>조사 중</translation>
     </message>
     <message>
         <source>Latest assessments only</source>
@@ -9495,16 +12530,12 @@ Supersedes: %11</source>
         <translation>선택한 쌍의 새 초안</translation>
     </message>
     <message>
-        <source>Partial patch</source>
-        <translation>부분 패치</translation>
+        <source>No assessments yet</source>
+        <translation>아직 평가가 없습니다</translation>
     </message>
     <message>
-        <source>Patch absent</source>
-        <translation>패치 없음</translation>
-    </message>
-    <message>
-        <source>Patch present</source>
-        <translation>패치 있음</translation>
+        <source>No matching assessments</source>
+        <translation>일치하는 평가 없음</translation>
     </message>
     <message>
         <source>Record the evidence and limitations behind your assessment.</source>
@@ -9519,14 +12550,6 @@ Supersedes: %11</source>
         <translation>기록 새로 고침</translation>
     </message>
     <message>
-        <source>Relevant change</source>
-        <translation>관련 변경</translation>
-    </message>
-    <message>
-        <source>Reverted patch</source>
-        <translation>되돌린 패치</translation>
-    </message>
-    <message>
         <source>Save comparison…</source>
         <translation>비교 저장…</translation>
     </message>
@@ -9537,10 +12560,6 @@ Supersedes: %11</source>
     <message>
         <source>Selected record</source>
         <translation>선택한 기록</translation>
-    </message>
-    <message>
-        <source>Unrelated change</source>
-        <translation>관련 없는 변경</translation>
     </message>
     <message>
         <source>accepted</source>
@@ -10112,6 +13131,222 @@ Secondary SHA-256: %3
     <message>
         <source>unsupported</source>
         <translation>지원되지 않음</translation>
+    </message>
+    <message>
+        <source>admitted-portable-instruction-slice; excluded-effects-refuse</source>
+        <translation>이식 가능한 명령어의 이 하위 집합을 지원합니다. 범위 밖의 효과가 있으면 거부합니다.</translation>
+    </message>
+    <message>
+        <source>analysis-requires-backend-none</source>
+        <translation>분석하려면 백엔드를 none으로 설정해야 합니다.</translation>
+    </message>
+    <message>
+        <source>binary80; ABI-specific padding</source>
+        <translation>binary80, ABI별 패딩</translation>
+    </message>
+    <message>
+        <source>complete-x87-formal-model-unqualified</source>
+        <translation>전체 x87 형식 모델은 검증되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>concrete-backend-required</source>
+        <translation>구체 실행 백엔드가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>conservative-unknown</source>
+        <translation>보수적으로 미확인 처리</translation>
+    </message>
+    <message>
+        <source>destination-lacks-qualified-x87-runtime</source>
+        <translation>대상에 검증된 x87 런타임이 없습니다.</translation>
+    </message>
+    <message>
+        <source>emission-does-not-qualify-complete-state-or-exceptions</source>
+        <translation>코드를 생성할 수 있어도 전체 상태나 예외 동작이 검증되었다는 뜻은 아닙니다.</translation>
+    </message>
+    <message>
+        <source>exact-only by default; native-reference approximation never supplies exact or checked-equivalence evidence</source>
+        <translation>기본적으로 정확한 결과만 허용합니다. 네이티브 참조 근삿값은 정확성이나 검증된 동등성의 근거가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>explicit C++ TranslationRuntimeProfileV1::PortableX87; native Linux AArch64 ELF; x64 owned state with authenticated neverd.x87.portable-v1 extension; version-matched runtime; checked object/registry/credential binding; exact-span memory; raw transport preserves encodings; RejectExecutableWrites or InvalidateOnExecutableWrite; RejectExecutableWrites requires no writable executable mappings; masked finite instruction domain; no integer-flag x87 forms, floating call ABI, MMX data operations or general environment operations; FNOP/EMMS/FEMMS retain their state effects; legacy C/Python/CLI translation object interfaces remain scalar-only</source>
+        <translation>C++에서 TranslationRuntimeProfileV1::PortableX87 명시, 네이티브 Linux AArch64 ELF, 인증된 neverd.x87.portable-v1 확장을 포함한 자체 관리 x64 상태, 버전이 일치하는 런타임, 객체·레지스트리·자격 증명 연결 검증 및 정확한 메모리 범위가 필요합니다. 원시 전송은 인코딩을 보존합니다. RejectExecutableWrites 또는 InvalidateOnExecutableWrite를 사용하며 전자는 쓰기 가능한 실행 매핑을 허용하지 않습니다. 예외가 마스킹되고 피연산자가 유한한 범위만 지원합니다. 정수 플래그를 사용하는 x87 형식, 부동 소수점 호출 ABI, MMX 데이터 연산 및 일반 환경 연산은 제외합니다. FNOP/EMMS/FEMMS의 상태 효과는 유지됩니다. 기존 C/Python/CLI 변환 객체 인터페이스는 여전히 스칼라만 지원합니다.</translation>
+    </message>
+    <message>
+        <source>explicit C++ preparePortableX87Function/emitPortableX87; Linux little-endian x64/AArch64, LLVM/Clang 23; recovered x64 owned integer ABI with numeric guest arguments, explicit context and source-result pointer, uint32 status return; version-matched neverd_x87_runtime; authenticated state and exact-span memory; masked finite instruction domain; raw transport preserves encodings; no integer-flag x87 forms, floating/call ABI, ordinary guest memory operations, MMX data operations or general environment handoffs; FNOP/EMMS/FEMMS retain their state effects; failure preserves completed prefix and leaves source result unpublished</source>
+        <translation>C++에서 preparePortableX87Function/emitPortableX87 명시, 리틀 엔디언 Linux x64/AArch64, LLVM/Clang 23이 필요합니다. 복원한 자체 x64 정수 ABI는 숫자형 게스트 인수, 명시적 컨텍스트와 원본 결과 포인터를 사용하고 uint32 상태를 반환합니다. 버전이 일치하는 neverd_x87_runtime, 인증된 상태와 정확한 메모리 범위가 필요합니다. 예외가 마스킹되고 피연산자가 유한한 범위만 지원하며 원시 전송은 인코딩을 보존합니다. 정수 플래그를 사용하는 x87 형식, 부동 소수점 또는 호출 ABI, 일반 게스트 메모리 연산, MMX 데이터 연산, 일반 환경 전달은 제외합니다. FNOP/EMMS/FEMMS의 상태 효과는 유지됩니다. 실패하면 완료된 앞부분은 보존하고 원본 결과는 공개하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>explicit incoming state; validated encoding, memory and CFG/call contract</source>
+        <translation>입력 상태 명시, 인코딩과 메모리 및 제어 흐름 그래프와 호출 규약 검증.</translation>
+    </message>
+    <message>
+        <source>explicit setX87PortableMode(true); x64 owned state; known CW/SW and read payloads; authenticated ordinary memory; no pending waiting exception or stack fault; data instructions require all exception masks; FLDCW admits only all-masked input; arithmetic/comparisons/integer stores require canonical finite operands; raw m80/register moves retain encodings; FNOP retains undefined condition codes, EMMS preserves payload provenance and FEMMS invalidates it; undefined C0/C2/C3/FOP/register FDP are not CPU identity</source>
+        <translation>setX87PortableMode(true) 명시, 자체 관리 x64 상태, 알려진 CW/SW 및 읽은 데이터, 인증된 일반 메모리가 필요하며 보류 중인 대기 예외나 스택 오류가 없어야 합니다. 데이터 명령어는 모든 예외 마스크가 필요하고 FLDCW는 모든 예외가 마스킹된 입력만 허용합니다. 산술·비교·정수 저장에는 정규 형식의 유한 피연산자가 필요합니다. 원시 m80/레지스터 전송은 인코딩을 유지합니다. FNOP는 정의되지 않은 조건 코드를 유지하며 EMMS는 데이터 출처를 보존하고 FEMMS는 이를 무효화합니다. 정의되지 않은 C0/C2/C3/FOP 및 레지스터 형식의 FDP는 CPU와의 일치 여부를 증명하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-generated-interface; ordinary-emission-unchanged</source>
+        <translation>이식 가능한 코드 생성 인터페이스가 명시되었습니다. 일반 코드 생성은 바뀌지 않습니다.</translation>
+    </message>
+    <message>
+        <source>explicit-portable-x87-translation-v1; excluded-effects-refuse</source>
+        <translation>이식 가능한 x87 변환 v1이 명시되었습니다. 지원 범위 밖의 효과가 있으면 거부합니다.</translation>
+    </message>
+    <message>
+        <source>explicitly-approximate</source>
+        <translation>명시적 근사</translation>
+    </message>
+    <message>
+        <source>generated-x87-runtime-unqualified</source>
+        <translation>생성된 코드의 x87 런타임은 검증되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-profile</source>
+        <translation>이 명령어는 이식 가능한 프로필의 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>instruction-outside-portable-runtime-profile</source>
+        <translation>이 명령어는 이식 가능한 런타임 프로필의 범위를 벗어납니다.</translation>
+    </message>
+    <message>
+        <source>instruction-refused-by-typed-stack</source>
+        <translation>형식이 지정된 스택이 이 명령어를 거부했습니다.</translation>
+    </message>
+    <message>
+        <source>invalid-query</source>
+        <translation>잘못된 쿼리입니다.</translation>
+    </message>
+    <message>
+        <source>invalid-query-dimension</source>
+        <translation>잘못된 쿼리 차원입니다.</translation>
+    </message>
+    <message>
+        <source>join forms.coverage_class with coverage; source_paths records actual ABI contracts; explicit state-path coverage is ABI-independent; all unlisted dimensions/encodings are unsupported</source>
+        <translation>forms.coverage_class를 coverage와 연결합니다. source_paths는 실제 ABI 규약을 기록합니다. 명시적 상태 경로의 지원 범위는 ABI에 종속되지 않습니다. 목록에 없는 차원과 인코딩은 지원하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>native-context-requires-x86-64-host</source>
+        <translation>네이티브 컨텍스트에는 x86-64 호스트가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>native-result-is-not-portable-or-formal-evidence</source>
+        <translation>네이티브 결과는 이식성이나 형식 검증의 근거가 아닙니다.</translation>
+    </message>
+    <message>
+        <source>none</source>
+        <translation>없음</translation>
+    </message>
+    <message>
+        <source>owned-context-requires-x86-64-source</source>
+        <translation>전용 컨텍스트에는 x86-64 소스가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>portable-32-bit-host-unqualified</source>
+        <translation>32비트 호스트에서는 이식 가능한 프로필이 검증되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>portable-generated-requires-owned-x64-state</source>
+        <translation>이식 가능한 코드 생성에는 자체 관리 x64 상태가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-linux-aarch64</source>
+        <translation>이식 가능한 변환에는 Linux AArch64가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>portable-translation-requires-owned-x64-state</source>
+        <translation>이식 가능한 변환에는 자체 관리 x64 상태가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>private stack; external state export/refresh required; override cannot qualify an x87 return ABI</source>
+        <translation>전용 스택이며 외부 상태를 내보내고 새로 고쳐야 합니다. 설정을 재정의해도 x87 반환 ABI가 검증되지는 않습니다.</translation>
+    </message>
+    <message>
+        <source>processor-dependent-operation-requires-native-reference</source>
+        <translation>프로세서에 따라 달라지는 연산에는 네이티브 참조 백엔드가 필요합니다.</translation>
+    </message>
+    <message>
+        <source>representation-does-not-qualify-execution</source>
+        <translation>명령어를 표현할 수 있어도 실행이 검증되었다는 뜻은 아닙니다.</translation>
+    </message>
+    <message>
+        <source>supported-exact</source>
+        <translation>정확한 지원</translation>
+    </message>
+    <message>
+        <source>test_sources are regression source references, not passing results, CPU qualifications or reusable proof receipts</source>
+        <translation>test_sources는 회귀 테스트 소스만 가리킵니다. 테스트 통과 결과, CPU 검증 또는 재사용 가능한 증명 기록이 아닙니다.</translation>
+    </message>
+    <message>
+        <source>translation-requires-explicit-portable-runtime</source>
+        <translation>변환할 때 이식 가능한 런타임을 명시해야 합니다.</translation>
+    </message>
+    <message>
+        <source>typed stack; independently prove parameters, ST0 results and stack effects; ABI does not authenticate payloads</source>
+        <translation>형식이 지정된 스택입니다. 매개변수, ST0 결과 및 스택 효과를 개별적으로 입증해야 합니다. ABI는 데이터의 진위를 확인하지 않습니다.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-complete-instruction-unqualified</source>
+        <translation>형식이 지정된 구체 실행에서는 전체 명령어 동작이 검증되지 않았습니다.</translation>
+    </message>
+    <message>
+        <source>typed-concrete-uses-value-projection</source>
+        <translation>형식이 지정된 구체 실행은 값 투영을 사용합니다.</translation>
+    </message>
+    <message>
+        <source>unsupported-or-malformed-encoding</source>
+        <translation>지원되지 않거나 형식이 잘못된 인코딩입니다.</translation>
+    </message>
+    <message>
+        <source>x86 GCC/Clang GNU assembly and target x87; actual source/target ABI and long-double layout; FBLD numerical scope requires decimal digits 0-9; typed BCD guards require valid CW and all exception masks; out-of-scope typed BCD inputs trap before conversion; typed FPTAN/FSINCOS/FXTRACT pairs require proved source/destination tags, canonical finite input and valid all-masked CW; FPTAN/FSINCOS require abs(input) &lt; 2^63; other pair inputs trap before execution; HighC sampled-status helpers require initialized TLS; typed C value operations require 64-bit significand long double; admitted CFG/tag/control and call preconditions</source>
+        <translation>x86 GCC/Clang GNU 어셈블리, 대상의 x87, 실제 소스 및 대상 ABI와 long double 레이아웃이 필요합니다. FBLD 숫자 범위에는 십진 숫자 0~9가 필요합니다. 형식이 지정된 BCD 검사는 유효한 CW와 모든 예외 마스크를 요구하며 범위 밖의 입력은 변환 전에 트랩됩니다. 형식이 지정된 FPTAN/FSINCOS/FXTRACT 쌍에는 입증된 원본·대상 태그, 정규 형식의 유한 입력, 모든 예외를 마스킹한 유효한 CW가 필요합니다. FPTAN/FSINCOS는 abs(input) &lt; 2^63을 요구합니다. 다른 쌍 입력은 실행 전에 트랩됩니다. HighC 상태 샘플링 도우미에는 초기화된 TLS가 필요합니다. 형식이 지정된 C 값 연산에는 유효 숫자부가 64비트인 long double이 필요합니다. 제어 흐름 그래프, 태그, 제어 및 호출의 전제 조건을 충족해야 합니다.</translation>
+    </message>
+    <message>
+        <source>x86-64 GCC/Clang; FXSAVE/FXRSTOR; SSE3 for FISTTP; known CW/SW, tags and demanded payloads; valid PC/RC; no pending unmasked exception at waiting boundaries; authenticated ordinary memory; FBLD requires decimal digits 0-9 (undefined digits are not native-reference inputs); processor-dependent operations require explicit non-strict native-reference mode</source>
+        <translation>x86-64 GCC/Clang, FXSAVE/FXRSTOR 및 FISTTP용 SSE3가 필요합니다. CW/SW, 태그 및 필수 데이터를 알고 있어야 하며 PC/RC는 유효해야 합니다. 대기 경계에서 마스킹되지 않은 보류 예외가 없어야 하며 인증된 일반 메모리가 필요합니다. FBLD에는 십진 숫자 0~9가 필요합니다(정의되지 않은 숫자는 네이티브 참조 입력으로 사용할 수 없음). 프로세서에 따라 달라지는 연산에는 비엄격 네이티브 참조 모드를 명시해야 합니다.</translation>
+    </message>
+    <message>
+        <source>checked-refinement</source>
+        <translation>정제 검증</translation>
+    </message>
+    <message>
+        <source>concrete</source>
+        <translation>구체 실행</translation>
+    </message>
+    <message>
+        <source>ir-analysis</source>
+        <translation>중간 표현 분석</translation>
+    </message>
+    <message>
+        <source>lift</source>
+        <translation>명령어 리프팅</translation>
+    </message>
+    <message>
+        <source>native-reference</source>
+        <translation>네이티브 참조</translation>
+    </message>
+    <message>
+        <source>native-x86</source>
+        <translation>네이티브 x86</translation>
+    </message>
+    <message>
+        <source>owned-context</source>
+        <translation>전용 컨텍스트</translation>
+    </message>
+    <message>
+        <source>portable</source>
+        <translation>이식 가능</translation>
+    </message>
+    <message>
+        <source>symbolic</source>
+        <translation>기호 실행</translation>
+    </message>
+    <message>
+        <source>translation</source>
+        <translation>바이너리 변환</translation>
+    </message>
+    <message>
+        <source>typed-stack</source>
+        <translation>형식 지정 스택</translation>
     </message>
 </context>
 <context>

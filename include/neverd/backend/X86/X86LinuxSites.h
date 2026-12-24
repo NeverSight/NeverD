@@ -18,6 +18,12 @@
 
 namespace neverd::x86_linux {
 
+inline constexpr llvm::StringLiteral GetUser64Asm = "calll __get_user_8";
+inline constexpr llvm::StringLiteral GetUser64NoCheckAsm =
+    "calll __get_user_nocheck_8";
+inline constexpr llvm::StringLiteral GetUser64Constraints =
+    "={ax},={dx},={cx},0,~{memory},~{dirflag},~{fpsr},~{flags}";
+
 inline constexpr llvm::StringLiteral StackReadAsm = "movl %esp, $0";
 inline constexpr llvm::StringLiteral StackReadConstraints = "=r,~{memory}";
 inline constexpr llvm::StringLiteral StackCallAsm =

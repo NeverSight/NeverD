@@ -111,6 +111,25 @@ NEVERD_ELF_SLOT_BINDING(XTENSA, R_XTENSA_JMP_SLOT)
 NEVERD_ELF_SLOT_BINDING(XTENSACALL0, R_XTENSA_JMP_SLOT)
 #undef NEVERD_ELF_SLOT_BINDING
 
+// NEVERD_ELF_EAGER_FUNCTION_SLOT(Arch, Type): relocations whose GOT slot,
+// outside the PLT's, the dynamic linker binds when the image loads to the
+// address of a function's code, so that a call through the slot calls the
+// function and the slot is its import's (recordBoundFunctionImports). A
+// PLT's slot may be bound only at the first call and holds its PLT entry's
+// address until then. PowerPC64 ELFv1 binds a descriptor's address, and the
+// rule was measured on no PowerPC, MIPS, SPARC or Xtensa image: none of
+// theirs is listed. A read of the slot is another matter: the relocation
+// stores the symbol's address wherever it has the data-slot role, which is
+// what `&function` is (collectDataSymbolBindings).
+#ifndef NEVERD_ELF_EAGER_FUNCTION_SLOT
+#define NEVERD_ELF_EAGER_FUNCTION_SLOT(Arch, Type)
+#endif
+NEVERD_ELF_EAGER_FUNCTION_SLOT(X86, R_386_GLOB_DAT)
+NEVERD_ELF_EAGER_FUNCTION_SLOT(X64, R_X86_64_GLOB_DAT)
+NEVERD_ELF_EAGER_FUNCTION_SLOT(ARM, R_ARM_GLOB_DAT)
+NEVERD_ELF_EAGER_FUNCTION_SLOT(AArch64, R_AARCH64_GLOB_DAT)
+#undef NEVERD_ELF_EAGER_FUNCTION_SLOT
+
 // RISC-V dynamic relocation widths independent of XLEN.
 #ifdef NEVERD_RISCV_FIXED_WRITE
 NEVERD_RISCV_FIXED_WRITE(R_RISCV_32, 4)
@@ -188,6 +207,12 @@ NEVERD_ELF_SYMBOL_VALUE(PPC64, R_PPC64_ADDR64, true)
 NEVERD_ELF_SYMBOL_VALUE(PPC64LE, R_PPC64_ADDR64, true)
 NEVERD_ELF_SYMBOL_VALUE(PPC64ELFv1, R_PPC64_ADDR64, true)
 NEVERD_ELF_SYMBOL_VALUE(PPC64LEELFv1, R_PPC64_ADDR64, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC32, R_PPC_GLOB_DAT, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC32LE, R_PPC_GLOB_DAT, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC64, R_PPC64_GLOB_DAT, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC64LE, R_PPC64_GLOB_DAT, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC64ELFv1, R_PPC64_GLOB_DAT, true)
+NEVERD_ELF_SYMBOL_VALUE(PPC64LEELFv1, R_PPC64_GLOB_DAT, true)
 NEVERD_ELF_SYMBOL_VALUE(SPARC32, R_SPARC_GLOB_DAT, true)
 NEVERD_ELF_SYMBOL_VALUE(SPARC64, R_SPARC_GLOB_DAT, true)
 NEVERD_ELF_SYMBOL_VALUE(SPARC32, R_SPARC_32, true)

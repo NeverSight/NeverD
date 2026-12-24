@@ -1615,6 +1615,30 @@
 <context>
     <name>EvidenceView</name>
     <message>
+        <source>Open references in NeverD</source>
+        <translation>Referenzen in der Workbench öffnen</translation>
+    </message>
+    <message>
+        <source>Incoming references</source>
+        <translation>Eingehende Referenzen</translation>
+    </message>
+    <message>
+        <source>Outgoing references</source>
+        <translation>Ausgehende Referenzen</translation>
+    </message>
+    <message>
+        <source>Show raw data</source>
+        <translation>Rohdaten anzeigen</translation>
+    </message>
+    <message>
+        <source>No references found.</source>
+        <translation>Keine Referenzen gefunden.</translation>
+    </message>
+    <message>
+        <source>Previous page</source>
+        <translation>Vorherige Seite</translation>
+    </message>
+    <message>
         <source>Analysis object for evidence</source>
         <translation>Analyseobjekt für den Beleg</translation>
     </message>
@@ -2370,6 +2394,10 @@ Analyserevision %3 · %4</translation>
         <source>No matches. Expand folders in Project files.</source>
         <translation>Keine Treffer. Ordner in „Projektdateien“ aufklappen.</translation>
     </message>
+    <message>
+        <source>Edit system prompt…</source>
+        <translation>Systemprompt bearbeiten…</translation>
+    </message>
 </context>
 <context>
     <name>MarkdownView</name>
@@ -2534,6 +2562,25 @@ Analyserevision %3 · %4</translation>
     <message>
         <source>No matching models</source>
         <translation>Keine passenden Modelle</translation>
+    </message>
+</context>
+<context>
+    <name>SessionModelDialog</name>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Globale Modelleinstellungen…</translation>
+    </message>
+    <message>
+        <source>Model for this chat</source>
+        <translation>Modell für diesen Chat</translation>
+    </message>
+    <message>
+        <source>Uses your global provider. Changes apply to the next request in this chat.</source>
+        <translation>Der globale Anbieter bleibt gleich. Änderungen gelten ab der nächsten Anfrage in diesem Chat.</translation>
+    </message>
+    <message>
+        <source>Follow global</source>
+        <translation>Globale Vorgabe</translation>
     </message>
 </context>
 <context>
@@ -3356,6 +3403,22 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
 </context>
 <context>
     <name>neverd::harness::HarnessController</name>
+    <message>
+        <source>Invalid model settings for this chat.</source>
+        <translation>Ungültige Modelleinstellungen für diesen Chat.</translation>
+    </message>
+    <message>
+        <source>Could not reset the model settings for this chat.</source>
+        <translation>Die Modelleinstellungen für diesen Chat konnten nicht zurückgesetzt werden.</translation>
+    </message>
+    <message>
+        <source>The project or conversation changed. Reopen settings and try again.</source>
+        <translation>Das Projekt oder die Unterhaltung hat sich geändert. Einstellungen erneut öffnen und noch einmal versuchen.</translation>
+    </message>
+    <message>
+        <source>Invalid system prompt. Enter text to replace the prompt or restore defaults.</source>
+        <translation>Ungültiger Systemprompt. Neuen Prompt eingeben oder die Standardwerte wiederherstellen.</translation>
+    </message>
     <message>
         <source>Continue from the end of the unfinished reply without repeating it.</source>
         <translation>Setze die unvollständige Antwort an ihrem Ende ohne Wiederholungen fort.</translation>
@@ -5726,7 +5789,7 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     </message>
 </context>
 <context>
-    <name>WorkspaceSettings</name>
+    <name>PromptSettings</name>
     <message>
         <source>Additional instructions</source>
         <translation>Zusätzliche Anweisungen</translation>
@@ -5736,16 +5799,95 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Beispiel: Nenne zuerst das Ergebnis und dann die Dateinamen und Adressen.</translation>
     </message>
     <message>
-        <source>NeverD keeps its built-in prompt and appends your instructions for all projects, starting with the next request.</source>
-        <translation>NeverD hängt Ihre Anweisungen an den integrierten Prompt an. Dies gilt ab der nächsten Anfrage für alle Projekte.</translation>
+        <source>The model receives this text. Do not include passwords or API keys.</source>
+        <translation>Dieser Text wird an das Modell gesendet. Geben Sie keine Passwörter oder API-Schlüssel ein.</translation>
     </message>
+    <message>
+        <source>Restore defaults</source>
+        <translation>Zurücksetzen</translation>
+    </message>
+    <message>
+        <source>Global</source>
+        <translation>Global</translation>
+    </message>
+    <message>
+        <source>Project</source>
+        <translation>Projekt</translation>
+    </message>
+    <message>
+        <source>Conversation</source>
+        <translation>Unterhaltung</translation>
+    </message>
+    <message>
+        <source>All projects</source>
+        <translation>Alle Projekte</translation>
+    </message>
+    <message>
+        <source>Replace built-in prompt</source>
+        <translation>Integrierten Prompt ersetzen</translation>
+    </message>
+    <message>
+        <source>Replace inherited prompt</source>
+        <translation>Geerbten Prompt ersetzen</translation>
+    </message>
+    <message>
+        <source>Built-in</source>
+        <translation>Integriert</translation>
+    </message>
+    <message>
+        <source>Scope</source>
+        <translation>Geltungsbereich</translation>
+    </message>
+    <message>
+        <source>Back to editing</source>
+        <translation>Zurück zum Bearbeiten</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Vorschau</translation>
+    </message>
+    <message>
+        <source>Added to the built-in prompt for all projects, starting with the next request.</source>
+        <translation>Ergänzt ab der nächsten Anfrage den integrierten Prompt für alle Projekte.</translation>
+    </message>
+    <message>
+        <source>Added after the global instructions for this project, including its side chats.</source>
+        <translation>Ergänzt die globalen Anweisungen für dieses Projekt und seine Nebenchats.</translation>
+    </message>
+    <message>
+        <source>Added after the project instructions for this conversation only. Side chats use the project settings.</source>
+        <translation>Ergänzt die Projektanweisungen nur für diese Unterhaltung. Nebenchats verwenden die Projekteinstellungen.</translation>
+    </message>
+    <message>
+        <source>Replaces the built-in prompt and any inherited instructions. Tool permissions stay the same.</source>
+        <translation>Ersetzt den integrierten Prompt und alle geerbten Anweisungen. Werkzeugrechte bleiben unverändert.</translation>
+    </message>
+    <message>
+        <source>Describe the role, language and response format.</source>
+        <translation>Rolle, Sprache und Antwortformat beschreiben.</translation>
+    </message>
+    <message>
+        <source>Enter a replacement prompt or restore defaults.</source>
+        <translation>Neuen Prompt eingeben oder die Standardwerte wiederherstellen.</translation>
+    </message>
+    <message>
+        <source>Using the built-in prompt without additional instructions.</source>
+        <translation>Der integrierte Prompt wird ohne zusätzliche Anweisungen verwendet.</translation>
+    </message>
+    <message>
+        <source>Search projects</source>
+        <translation>Projekte suchen</translation>
+    </message>
+    <message>
+        <source>Search conversations</source>
+        <translation>Unterhaltungen suchen</translation>
+    </message>
+</context>
+<context>
+    <name>WorkspaceSettings</name>
     <message>
         <source>System prompt</source>
         <translation>Systemprompt</translation>
-    </message>
-    <message>
-        <source>The model receives this text. Do not include passwords or API keys.</source>
-        <translation>Dieser Text wird an das Modell gesendet. Geben Sie keine Passwörter oder API-Schlüssel ein.</translation>
     </message>
     <message>
         <source>Allow automatically</source>
@@ -5882,6 +6024,10 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
     <message>
         <source>Workspace settings</source>
         <translation>Arbeitsbereichseinstellungen</translation>
+    </message>
+    <message>
+        <source>Unsaved prompts: %1</source>
+        <translation>Ungespeicherte Prompts: %1</translation>
     </message>
 </context>
 <context>
@@ -6745,12 +6891,36 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Treffer / Fehlschläge / Ausgabe: %1 / %2 / %3</translation>
     </message>
     <message>
-        <source>USD ≥ %1 · Unknown cost: %2 of %3 requests</source>
-        <translation>USD ≥ %1 · Kosten für %2 von %3 Anfragen unbekannt</translation>
+        <source>From (UTC)</source>
+        <translation>Ab (UTC)</translation>
     </message>
     <message>
-        <source>USD per million tokens · Effective from (UTC) · Blank = unknown</source>
-        <translation>USD pro Million Token · Gültig ab (UTC) · Leer = unbekannt</translation>
+        <source>USD per million tokens · Blank = unknown</source>
+        <translation>USD pro Million Token · Leer = unbekannt</translation>
+    </message>
+    <message>
+        <source>Session total</source>
+        <translation>Sitzung gesamt</translation>
+    </message>
+    <message>
+        <source>USD ≥ %1</source>
+        <translation>≥ %1 USD</translation>
+    </message>
+    <message>
+        <source>Cost unknown</source>
+        <translation>Kosten unbekannt</translation>
+    </message>
+    <message>
+        <source>Unknown cost: %1 of %2 requests</source>
+        <translation>Kosten unbekannt: %1 von %2 Anfragen</translation>
+    </message>
+    <message>
+        <source>Requests: %1</source>
+        <translation>Anfragen: %1</translation>
+    </message>
+    <message>
+        <source>Refresh to apply changes.</source>
+        <translation>Zum Anwenden aktualisieren.</translation>
     </message>
     <message>
         <source>Hit</source>

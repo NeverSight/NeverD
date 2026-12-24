@@ -3540,6 +3540,15 @@ joins include every reaching definition, partial writes invalidate overlapping
 register facts, and calls or opaque effects discard facts. The CFG owner checks
 every target and repeats the proof after target exploration. Proof loss
 withdraws the entire dispatch and prevents ordinary tail-call conversion.
+
+Finite scalar covers are sorted, unique and masked to the stored width.
+An operation can read a complete slot in place until it writes its result.
+A narrower slice is normalized separately. Even identical input slots supply
+independent alternatives to the scalar evaluator. Joins union only matching
+slices, discarding an oversized union rather than truncating it. Bounded
+callers pay for the same operand pairs and incoming values even on a stable
+backedge.
+
 This path reads no guest memory and runs no emulator. Overlapping instruction
 streams retain their separate instruction-end fallthroughs. Exact block entries
 take precedence over byte containment when querying overlapping streams.
@@ -5261,6 +5270,11 @@ record ABI does (`TypeLayout.h`):
   bitfields, and Go's unions, unaligned members and flexible arrays come
   back from their accessor methods.
 
+Record layout tracks the alignment implied by retained members as it places
+them. An unnamed bit-field can affect placement without leaving a member.
+Only the retained members contribute to the implied alignment, capped by
+the pack. Required alignment still propagates to containing records.
+
 C/C++ tokens borrow ordinary spellings from the input. A parse-local arena
 holds spliced directive lines and decoded literals, shared by nested macro
 lexers. It outlives the parser, including tokens expanded before a macro is
@@ -5272,6 +5286,10 @@ with the macro lookup. Macro expansion carries the replacement tokens' roles,
 not the invocation's. Only fixed spellings have lexical roles. The parser
 still resolves typedefs in the current library and decides whether a builtin
 alias can name a declarator at that position.
+A single word needs no C++ spelling lookup unless a projected name can
+redirect it. A bare declarator ending at a field or parameter delimiter
+has no modifiers to apply. Qualified names, pointers, attributes, arrays
+and function declarators still use the full grammar.
 
 A library's record ABI (`RecordABIs.def`) says what its data model does not:
 whether bit-fields go as Microsoft's compilers or the Itanium ABI place them,
@@ -13458,6 +13476,11 @@ The shared entry-stack proof owns offsets, and a separate value walk rejects
 external memory, frame escape and undefined inputs. Private frame/link spills
 may survive in the leaf: `SourceFrameAnalysis` checks the original LowIR byte
 identities, complete SP restoration and the current format's preserved bank.
+Register, temporary and stack byte facts use dense lookup tables. A control
+flow join charges both input sizes before merging. An identity survives only
+when both paths agree, but a possible frame address on either path remains
+a possible frame address. Neither the proof nor its budget depends on table
+iteration order.
 Saved registers cannot become declared scalar inputs or return values. Incoming
 x64 slots start above the pushed return address; ARM64 slots start at entry SP.
 ARM64 return control in LR is proved independently of the result in X0. Both source routes bind these
@@ -15160,6 +15183,65 @@ kinds. Writable slots retain
 addressable storage and a symbolic initializer. Undefined data uses an opaque
 assembly-name alias in C, avoiding invented types and system-header conflicts.
 Defined data uses its existing image backing. TLS and IFUNC records are excluded.
+A function another module defines binds the same way, marked
+`DataSymbolBinding::Function`: an undefined `STT_FUNC` symbol a `GLOB_DAT`
+relocation names. Position-independent code takes the function's address
+from that slot, as `keep = malloc;` and a comparator passed to `qsort` do, so
+both views read the address: through an alias of the linker's name, which
+HighC names as code (`neverd_code_malloc`) and declares weak where the symbol
+is, or in LLVM C through the function's own declaration where the unit calls
+it. A writable slot starts at the address. Before, HighC read such a slot as
+a zero-initialized `qword` and the rebuilt program stored null. A function
+the image defines itself stays code the image owns. The null test of a weak
+reference, as `if (__cxa_finalize)` in every position-independent image, is
+never taken for decided. The symbol is one to the linker however many
+declarations name it, and a compiler takes its linkage from the first it
+meets, so a call's declaration that came first made the test of the weak
+alias always true. HighC therefore says the callee's declaration again,
+weak, beside the alias
+(`extern __typeof__(spare) spare __attribute__((weak));`), and LLVM emission
+makes the function's declaration weak whether a call or the slot declared it
+first, which LLVM C prints: for a routine a header declares, as that second
+declaration. Every relocation
+with the data-slot role has a symbol-value policy, which
+`DataSymbolBinding.cpp` asserts when it is compiled: `R_PPC_GLOB_DAT` and
+`R_PPC64_GLOB_DAT` had none, and one GOT slot of a GNU-linked PowerPC image
+refused every function of it.
+An absolute relocation binds an ordinary data word the same way where the
+image leaves its symbol undefined, marked `DataSymbolBinding::Word`: a
+variable's initializer (`int *p = &shared;`), a table's entry, a record's
+member, and the virtual table pointer every type_info begins with (`vtable
+for __cxxabiv1::__class_type_info + 16`). The file holds zero there, or a
+REL record's addend, and HighC defined the object from those bytes: a
+rebuilt read through the variable dereferenced null, and `dynamic_cast` on a
+class of an anonymous namespace called a method of a null table. The word
+keeps the name the listing gives it, where a slot that exists to hold a
+symbol's address is `got_<symbol>`. A field of an instruction, a word the
+image's own relocation resolved and a word two relocations name differently
+bind nothing, and none refuses the image. LLVM emission keeps a strong
+function's zero-addend word as the callable storage
+`collectExternalFunctionPointers` lists, so a word has one owner there.
+A call whose target is loaded through such a slot names the symbol as well.
+Position-independent code reaches a library's exported function pointer, or
+a table of them, through the GOT, and HighC's call-target printer reads the
+slot as every other load of it is read (`immutableSlotAddress`):
+`(*(void **)((uintptr_t)&hook.b[0]))()`. It printed the slot's own address
+before, a number of the original image that no rebuilt program has,
+`(**(void ***)(0x3FD8))()`, for each call of a hook or of a method table's
+member a library exports.
+The call's arguments take the same route. The walk from a call to the
+function-pointer variable it goes through has to pass that first load, of the
+variable's address: the loader records the slots it binds to the image's own
+objects (`BinaryImage::BoundObjectCells`), `loadedCallSlot` follows one
+before SSA, and `resolveMedCallTarget` after it, where ARM's PC-relative slot
+address is first a constant. Before, such a call took nothing from the
+routine the variable starts at, and a caller that only passes its own
+arguments on became `int call_hook(void)`. That routine is not the only one
+the call reaches, since the program may store another in the variable. An
+argument position it ignores therefore passes the register the caller set
+for it, where a direct call's ignored position carries zero: an application
+stores its own `rl_filename_quoting_function`, which reads the match type
+that readline's routine ignores.
 ELF string-table reads share `getLinkedStringTable` for original and reconstructed
 headers. Missing or malformed dynamic strings are diagnosed without invoking
 LLVM diagnostics that require an original section index. Relocation symbol
@@ -15247,7 +15329,10 @@ instruction.
 An ELF image's imports are the functions its dynamic relocations bind into
 GOT slots: those of `.rela.plt` (`parsePLTImports`), and those a `GLOB_DAT`
 relocation binds to a function symbol the image leaves undefined
-(`recordBoundFunctionImports`). Code compiled without a PLT calls through
+(`recordBoundFunctionImports`), on the architectures whose slot holds the
+address of the function's code and the rule was measured on
+(`NEVERD_ELF_EAGER_FUNCTION_SLOT`: x86, x86-64, ARM and AArch64; PowerPC64
+ELFv1 binds a descriptor's address there). Code compiled without a PLT calls through
 the second kind of slot, and a stub of `.plt.got` jumps through one, as
 `__cxa_finalize` is reached in every position-independent executable and
 `malloc` in a Rust one. Each slot is import storage either way; the import
@@ -19988,10 +20073,24 @@ The x86 register contract distinguishes preserved registers from a
 second result. The Linux software population-count helpers save and
 restore their scratch registers. In contrast, amd64 `__get_user_*` takes
 its pointer in RAX and returns status in RAX and data in RDX. Reading DL
-does not shorten the helper's return type. On i386 the Linux atomic64
-set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
+does not shorten the helper's return type. On i386, the eight-byte
+get-user helpers consume EAX and define status in EAX and data in ECX:EDX.
+Bind all three before SSA. Both C views read them from one tied call,
+not a C scalar return followed by an independent register read.
+The i386 Linux atomic64 set and exchange helpers both take ESI, EBX and ECX. Set clobbers the
 accumulator pair without returning it. Exchange and the wide arithmetic
 helpers return EDX:EAX; the conditional increment returns EAX alone.
+A synthetic continuation to an inner i386 register jump forwards the
+physical jump register without moving the caller's regparm arguments.
+Some assembly entries cannot use a C prologue at all. In the source
+views, a linked, unpatched control page retains both page swaps, the
+peer call, and the return to virtual mapping. Its CALL/POP base uses the
+new local label distance. The amd64 stack jump consumes incoming RSP;
+the ftrace inner labels share a save area and the conditional restore
+consumes the incoming flags. These projections require matching symbol
+boundaries and instruction transfers. They do not change native rewrite
+eligibility or turn arbitrary unsupported instructions into assembly.
+
 For an omitted SysV x86-64 callee, a full pair read can propose a common
 carrier for narrower uses. An EAX and RDX observation can also propose it
 when an independent call leaves an RDX value that its caller reads.
@@ -20224,6 +20323,33 @@ to the same entry register and sequence of field offsets. A supplied
 method and a fallback member may instead have independent BTF proofs:
 their fixed argument widths and result must agree on every path. This
 establishes the call ABI, not a shared receiver type.
+
+In a linked x86 kernel the first argument of `vm_area_register_early`
+can name a static VM area. Only bind the stated data object on a matched
+direct call. Its alignment is a size, not a second address.
+
+For REP STOS and SCAS the full-word completion interface observes only
+the selected accumulator lane. Extend that lane without changing the
+architectural accumulator. LODS still needs its old value on a zero
+count. Keep scalar repeat counts distinct from coincident data addresses.
+
+For a saved amd64 operations table, follow the value written to the
+private slot, not the contents of the original field after an observer.
+Require a fixed allocation and a unique entry store. Check intervening
+stores, address escapes, stack changes and call contracts on every
+predecessor of the reload. Independently check that argument one forwards
+the receiver; methods that pass their context elsewhere need their own
+proof. Reuse of the slot after the reload is unrelated.
+
+For a method before an embedded base, the negative displacement is relative
+to the base. For example, an ahash request points at the transform through
+`tfm`. Verify the linked request type, pointer field, unique embedded type,
+method prototype and forwarded request instead of assuming a table layout.
+
+Keep an address-taken root even when it is a Linux caller-IP token.
+Only the typed receiver walk may cross the observed fallthrough: require
+the exact PC-relative occurrence, its immediate save and the matching
+`__local_bh_enable_ip` reload. A separate named entry is not such a token.
 
 On amd64 a complete register can also receive the address of a linked
 function, or the result of a direct call returning a record pointer.

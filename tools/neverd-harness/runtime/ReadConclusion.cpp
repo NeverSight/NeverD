@@ -219,12 +219,20 @@ QString ReadCheck::previousValue(const QString &answer) {
   return inlineValue(value);
 }
 
-ReadCheck::Comparison ReadCheck::conclusion(const QString &answer) const {
+ReadCheck::Comparison ReadCheck::conclusion(const QString &answer,
+                                            bool bind) const {
   if (!ready())
     return {Verdict::Unknown, "unresolved"};
   const auto original = answer.trimmed();
-  if (Discourse)
-    return discourse(original);
+  if (Discourse) {
+    auto result = discourse(original);
+    if (bind && graph() && ExplicitKey && result.Status == Verdict::Unknown) {
+      const auto bound = bindAnswer(original);
+      if (bound.Status != Verdict::Unknown)
+        return bound;
+    }
+    return result;
+  }
   if (original == Expected)
     return {Verdict::Match, "literal"};
 
@@ -281,6 +289,119 @@ ReadCheck::Comparison ReadCheck::compareValue(QString &value,
                    : labelled          ? "statement"
                    : value == original ? "literal"
                                        : "presentation"};
+}
+
+// The query binds a single result slot to a unique row. The graph tells
+// us whether each asserted edge exists, not which words the speaker meant.
+// Require a complete grammatical relation, not an endpoint co-occurrence.
+ReadCheck::Comparison ReadCheck::bindAnswer(const QString &text) const {
+  const Comparison unknown{Verdict::Unknown, "unresolved_reference"};
+  // A reply consisting *only* of one literal cannot name both fields.
+  // In overlapping domains require a second, independent witness: this
+  // exact target is the source of an edge back to the explicit query key.
+  // Do not extend this to a key echo, a quoted example or an arrow.
+  if (!text.endsWith('.') && Alternatives.contains(text) && text != Equal &&
+      text != Where && text != Column &&
+      Graph.Outgoing.value(text).Target == Equal &&
+      check(text) == Verdict::Conflict)
+    return {Verdict::Conflict, "inverse_slot", 1};
+
+  const auto parts = statements(text);
+  QString asserted;
+  bool anchored = false;
+  for (qsizetype i = 0; i < parts.size(); ++i) {
+    bool labelled = false;
+    const auto sentence = assertion(parts.at(i), labelled);
+    if (sentence.isEmpty())
+      return unknown;
+
+    Projection role;
+    auto value = projection(sentence, Column, Where, role);
+    if (role.Subject.isEmpty() && !labelled) {
+      // A topic can bind only the immediately following named property.
+      const auto topic = member(sentence);
+      if (topic.hasMatch() && inlineValue(topic.captured(1)) == Where) {
+        if (++i == parts.size())
+          return unknown;
+        role.Subject = topicId(topic.captured(2), Graph.Outgoing);
+        auto property = parts.at(i);
+        if (property.startsWith("Its ", Qt::CaseInsensitive))
+          property.remove(0, 4);
+        else if (property.startsWith(u'其'))
+          property.remove(0, 1);
+        const auto attr = member(property);
+        if (!attr.hasMatch() || inlineValue(attr.captured(1)) != Column)
+          return unknown;
+        role.Named = true;
+        value = attr.captured(2);
+      }
+    }
+    if (!role.Named && role.Subject.isEmpty()) {
+      // The grammatical head must be the actual projected column.
+      // Bind by possessive, scoped subject or predicate, never by the
+      // order of mentions or the expected value. Match whole sentences.
+      static const QRegularExpression possessive(
+          R"(\A(\S+?)(?:'s |’s |的)\s*(.+)\z)");
+      static const QRegularExpression scoped(
+          R"(\A(?:[Ff]or |当)(\S+?)(?: +|是|为|等于)(\S+?)(?:时)?[,，]\s*(.+)\z)");
+      static const QRegularExpression inverted(
+          R"(\A(\S+) is (?:the )?(\S+) for (\S+)\z)");
+      const auto own = possessive.match(sentence);
+      const auto scope = scoped.match(sentence);
+      const auto reverse = inverted.match(sentence);
+      if (scope.hasMatch() || own.hasMatch()) {
+        if (scope.hasMatch() && inlineValue(scope.captured(1)) != Where)
+          return unknown;
+        // 时 can belong to a real key. Never discard it as a particle
+        // when the unshortened spelling names a row as well.
+        if (scope.hasMatch() && sentence.at(scope.capturedEnd(2)) == u'时' &&
+            Graph.Outgoing.contains(scope.captured(2) + u'时'))
+          return unknown;
+        const auto attr =
+            member(scope.hasMatch() ? scope.captured(3) : own.captured(2));
+        if (!attr.hasMatch() || inlineValue(attr.captured(1)) != Column)
+          return unknown;
+        role = {
+            inlineValue(scope.hasMatch() ? scope.captured(2) : own.captured(1)),
+            true, true};
+        value = attr.captured(2);
+      } else if (reverse.hasMatch() &&
+                 inlineValue(reverse.captured(2)) == Column) {
+        role = {topicId(reverse.captured(3), Graph.Outgoing), true, true};
+        value = reverse.captured(1);
+      }
+    }
+
+    if (!stripStop(value, Alternatives))
+      return unknown;
+    value = inlineValue(value);
+    if (!Alternatives.contains(value))
+      return unknown;
+    if (role.Named || !role.Subject.isEmpty()) {
+      // A named property attached to a key ("the field for K") binds
+      // both roles in a one-key projection. Detached labels and bare
+      // source/target pairs do not. Validate every supporting assertion.
+      if (!role.Named || role.Subject.isEmpty())
+        return unknown;
+      const auto edge = Graph.Outgoing.value(role.Subject);
+      if (!edge.Record)
+        return unknown;
+      if (role.Subject != Equal) {
+        if (labelled || edge.Target != value)
+          return unknown;
+        continue;
+      }
+      anchored = true;
+    }
+    // A bare echo may agree with a complete relation but cannot anchor
+    // one. Two different wrong values must not corroborate each other.
+    if (!asserted.isEmpty() && asserted != value)
+      return unknown;
+    asserted = value;
+  }
+  if (!anchored)
+    return unknown;
+  return {check(asserted), "field_claim", parts.size()};
 }
 
 bool ReadCheck::listsSelection(QString value) const {

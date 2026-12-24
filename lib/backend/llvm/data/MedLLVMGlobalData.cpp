@@ -90,6 +90,11 @@ llvm::GlobalValue *externalDataDeclaration(
         (!Function || !Function->isDeclaration() || Function->isIntrinsic()))
       throw std::invalid_argument(
           "data symbol collides with another LLVM identity: " + Symbol.str());
+    // A weak symbol's address is null where no module defines it. A call
+    // can have declared the function before any slot said so, and a fold
+    // would then decide `if (__cxa_finalize)` from that declaration.
+    if (Weak && Target->hasExternalLinkage())
+      Target->setLinkage(llvm::GlobalValue::ExternalWeakLinkage);
   } else {
     auto *Global = new llvm::GlobalVariable(
         Mod, llvm::ArrayType::get(llvm::Type::getInt8Ty(Ctx), 0), false,

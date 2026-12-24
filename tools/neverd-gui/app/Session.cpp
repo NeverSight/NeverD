@@ -1,6 +1,7 @@
 #include "Session.h"
 
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "PluginServices.h"
 #include "ProjectDatabase.h"
 #include "ProjectFileWatcher.h"
@@ -202,7 +203,8 @@ Session::Session(QString workerPath, QObject *parent)
                  text.split(QLatin1Char('\n'), Qt::SkipEmptyParts))
               emit message(line, 0);
           });
-  connect(&client_, &EngineClient::failure, this, &Session::setError);
+  connect(&client_, &EngineClient::failure, this,
+          [this](const QString &text) { setError(text); });
   connect(&client_, &EngineClient::stopped, this, [this] {
     connected_ = false;
     starting_ = false;
@@ -322,9 +324,10 @@ bool Session::busy() const {
          state == QLatin1String("pending");
 }
 
-void Session::setError(const QString &text) {
+void Session::setError(const QString &text, const QString &display) {
+  // Metrics and failure callbacks keep the protocol message.
   error_ = text;
-  emit message(text, 2);
+  emit message(display.isNull() ? text : display, 2);
   emit stateChanged();
 }
 
@@ -374,7 +377,9 @@ void Session::receive(const QJsonObject &incoming) {
   } else if (type == QLatin1String("heartbeat")) {
     applyBackgroundSnapshot(incoming);
   } else if (type == QLatin1String("fatal")) {
-    setError(incoming.value("error").toObject().value("message").toString());
+    const auto reason =
+        incoming.value("error").toObject().value("message").toString();
+    setError(reason, workerDiagnostic(reason));
     client_.stop();
   }
 }
@@ -459,7 +464,7 @@ Session::read(const QString &operation, const QJsonObject &payload,
   return service.subscribe(
       {operation, payload, QueryService::QuerySpec::Latest, {}, priority},
       owner ? owner : &reads_,
-      [this, done = std::move(done),
+      [this, operation, done = std::move(done),
        failed = std::move(failed)](const QJsonObject &response) {
         const auto status = response.value("status").toString();
         if (status == QLatin1String("ok")) {
@@ -475,7 +480,7 @@ Session::read(const QString &operation, const QJsonObject &payload,
         if (failed)
           failed(code, text);
         else
-          emit message(text, 1);
+          emit message(workerDiagnostic(operation, text), 1);
       });
 }
 
@@ -567,10 +572,12 @@ void Session::command(const QString &operation, const QJsonObject &payload,
             if (code == QLatin1String("foreign_edits"))
               projectSync_.start();
             const QString reason = error.value("message").toString(code);
-            if (!silentFailure(status, code))
-              setError(code == QLatin1String("project_locked")
-                           ? fileHeldMessage(reason)
-                           : reason);
+            if (!silentFailure(status, code)) {
+              if (code == QLatin1String("project_locked"))
+                setError(fileHeldMessage(reason));
+              else
+                setError(reason, workerDiagnostic(operation, reason));
+            }
             if (failed)
               failed(code, reason);
             if (operation == QLatin1String("save"))
@@ -1031,27 +1038,27 @@ void Session::sendOpen(const QString &requested, const QString &path,
           if (!prefetchEntry)
             analysis_.startIdleRenders(openingSnapshot);
         }
-        const auto finishOpen =
-            [this, openedEpoch = epoch()](const QJsonObject &response) {
-              if (!loaded_ || epoch() != openedEpoch)
-                return;
-              opening_ = false;
-              // Start watching only after opening has completed, including
-              // source preparation. syncProject defers while opening_.
-              syncProject();
-              if (response.value("status") != QLatin1String("ok"))
-                setError(tr("Could not prepare source views: %1")
-                             .arg(response.value("error")
-                                      .toObject()
-                                      .value("message")
-                                      .toString()));
-              emit opened();
-              emit stateChanged();
-              refreshHistory();
-              refreshContributions();
-              if (!pendingFile_.isEmpty())
-                openPending();
-            };
+        const auto finishOpen = [this, openedEpoch = epoch()](
+                                    const QJsonObject &response) {
+          if (!loaded_ || epoch() != openedEpoch)
+            return;
+          opening_ = false;
+          // Start watching only after opening has completed, including
+          // source preparation. syncProject defers while opening_.
+          syncProject();
+          if (response.value("status") != QLatin1String("ok")) {
+            const auto reason =
+                response.value("error").toObject().value("message").toString();
+            const auto notice = tr("Could not prepare source views: %1");
+            setError(notice.arg(reason), notice.arg(workerDiagnostic(reason)));
+          }
+          emit opened();
+          emit stateChanged();
+          refreshHistory();
+          refreshContributions();
+          if (!pendingFile_.isEmpty())
+            openPending();
+        };
         if (options.analysis && native && large &&
             capabilities_.contains(QStringLiteral("prepare_analysis_views"))) {
           emit loadProgress(QStringLiteral("prepare_views"), -1,

@@ -8,7 +8,9 @@
 #include "NeverDLiftFixture.h"
 #include "gtest/gtest.h"
 
+#include "neverd/loader/DataSymbolBinding.h"
 #include "neverd/loader/ELF/ELFLoader.h"
+#include "neverd/support/BinaryEncoding.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
@@ -408,6 +410,55 @@ TEST_F(ELFFunctionListingTest, FunctionsBoundOutsideThePLTAreImports) {
                       [](const auto &Each) { return Each.Name == "imported"; }),
                   1);
       }
+}
+
+// A GNU-linked PowerPC image binds its GOT slots with GLOB_DAT. The loader
+// writes into the slot the address of a symbol the image defines, as the
+// dynamic linker does, and the slot of one it leaves undefined binds the
+// symbol for a read. Before, the relocation had no symbol-value policy: the
+// slot kept its file bytes, and the image's bindings could not be collected.
+TEST_F(ELFFunctionListingTest, PowerPCGlobDatSlotsHoldTheirSymbols) {
+  using namespace llvm::ELF;
+  // The fixture's dynamic symbols: 4 "imported", 1 "primary", 3 "object".
+  constexpr uint32_t Imported = 4, Own = 1, Object = 3;
+  for (bool Is64 : {false, true})
+    for (uint32_t Symbol : {Imported, Own, Object}) {
+      SCOPED_TRACE(testing::Message() << Is64 << ':' << Symbol);
+      auto Bytes = Is64 ? makePLTRelocationFixture<llvm::object::ELF64LE>(
+                              EM_PPC64, R_PPC64_GLOB_DAT, /*WithAddend=*/true,
+                              /*OutsidePLT=*/true, Symbol)
+                        : makePLTRelocationFixture<llvm::object::ELF32LE>(
+                              EM_PPC, R_PPC_GLOB_DAT, /*WithAddend=*/true,
+                              /*OutsidePLT=*/true, Symbol);
+      if (Is64) {
+        // The header says which PowerPC64 ABI the image is of: ELFv2.
+        constexpr uint32_t ELFv2 = 2;
+        Elf64_Ehdr Header;
+        std::memcpy(&Header, Bytes.data(), sizeof(Header));
+        Header.e_flags = ELFv2;
+        std::memcpy(Bytes.data(), &Header, sizeof(Header));
+      }
+      const fs::path Path = tmpFile("powerpc-bound.elf");
+      std::ofstream Output(Path, std::ios::binary);
+      Output.write(reinterpret_cast<const char *>(Bytes.data()), Bytes.size());
+      Output.close();
+      auto Loaded = ELFLoader().load(Path);
+      ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+      const va_t Slot = ImageBase + DataOff;
+      const auto Bindings = collectDataSymbolBindings(*Loaded);
+      if (Symbol == Imported) {
+        ASSERT_EQ(Bindings.count(Slot), 1u);
+        EXPECT_EQ(Bindings.at(Slot).Name, "imported");
+        EXPECT_TRUE(Bindings.at(Slot).Function);
+        // The import rule was measured on no PowerPC image.
+        EXPECT_EQ(Loaded->findImportAt(Slot), nullptr);
+        continue;
+      }
+      const uint8_t *Word = Loaded->readVA(Slot, Is64 ? 8 : 4);
+      ASSERT_NE(Word, nullptr);
+      EXPECT_EQ(readPtr(Word, Is64, /*LittleEndian=*/true),
+                ImageBase + (Symbol == Own ? TextOff : DataOff));
+    }
 }
 
 TEST_F(ELFFunctionListingTest,

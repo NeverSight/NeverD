@@ -189,6 +189,17 @@ TEST(X86RepState, DecodedControlsKeepFullInputsAndActualOutputs) {
       EXPECT_EQ(It->Inputs[1].Size, P.WordBytes);
       EXPECT_EQ(It->Inputs[2].Size, P.WordBytes);
       EXPECT_EQ(It->Inputs[3].Size, P.Contract.Port ? 2 : P.WordBytes);
+      if ((P.Id == Intrinsic::X86RepStosState ||
+           P.Id == Intrinsic::X86RepScasState) &&
+          P.Control.ElementBytes < P.WordBytes) {
+        ASSERT_NE(It, Ops.begin());
+        const auto &Lane = It[-1];
+        ASSERT_EQ(Lane.Opcode, NdOp::INT_ZEXT);
+        EXPECT_EQ(Lane.Output, It->Inputs[3]);
+        EXPECT_TRUE(Lane.Output.isTemp());
+        EXPECT_EQ(Lane.Inputs[0],
+                  NdVar::reg(x86reg::RAX, P.Control.ElementBytes));
+      }
       ASSERT_GE(Ops.end() - It, 1 + P.Contract.auxiliaryOutputs());
       for (unsigned J = 1; J <= P.Contract.auxiliaryOutputs(); ++J) {
         EXPECT_EQ(It[J].Opcode, NdOp::COPY);
@@ -234,33 +245,32 @@ TEST(X86RepState, LiftedStatusNormalizesEachArchitecturalFlag) {
         return Op.Opcode == NdOp::INTRINSIC;
       });
       ASSERT_NE(It, Ops.end());
-      const bool OneElement =
+      const bool ByteInput =
           Id == Intrinsic::X86RepStosState || Id == Intrinsic::X86RepScasState;
-      for (unsigned J = 0; J < 3; ++J)
-        if (J != 2 || !OneElement)
+      for (unsigned J = 0; J < 3; ++J) {
+        if (J == 2 && ByteInput) {
+          ASSERT_NE(It, Ops.begin());
+          EXPECT_EQ(It[-1].Inputs[0], NdVar::reg(Registers[Family][J], 1));
+        } else {
           EXPECT_EQ(It->Inputs[J + 1].Offset, Registers[Family][J]);
-      if (OneElement) {
-        // The instruction reads AL here; the rest of the accumulator may never
-        // have been set.
-        const auto Element =
-            std::find_if(Ops.begin(), It, [&](const LowOp &Op) {
-              return Op.Opcode == NdOp::INT_ZEXT && Op.Output == It->Inputs[3];
-            });
-        ASSERT_NE(Element, It);
-        EXPECT_TRUE(Element->Inputs[0].isReg());
-        EXPECT_EQ(Element->Inputs[0].Offset, x86reg::RAX);
-        EXPECT_EQ(Element->Inputs[0].Size, 1);
+        }
       }
       for (unsigned Selected = 0; Selected != 7; ++Selected) {
         BinaryImage Image;
         Image.Arch = A;
         NdOpEmulator Emulator(Image);
         Emulator.setStrictMode(true);
+        constexpr uint64_t Accumulator = 0x89abcdef;
+        Emulator.setRegister(x86reg::RAX, Accumulator);
         Emulator.setRegister(x86reg::DF, 0xff);
         for (unsigned J = 0; J < 6; ++J)
           Emulator.setRegister(Flags[J], J == Selected ? 0x80 : 0);
         for (auto Before = Ops.begin(); Before != It; ++Before)
           ASSERT_TRUE(Emulator.step(*Before));
+        if (ByteInput) {
+          EXPECT_EQ(Emulator.getRegister(It->Inputs[3].Offset), 0xefu);
+          EXPECT_EQ(Emulator.getRegister(x86reg::RAX), Accumulator);
+        }
         const uint64_t Expected =
             0x10000 |
             (P.Contract.Compare && Selected < 6 ? 1u << Bits[Selected] : 0);

@@ -4,9 +4,9 @@
 #include <QProxyStyle>
 #include <initializer_list>
 
+class QHeaderView;
 class QLineEdit;
 class QPushButton;
-class QTableView;
 class QToolButton;
 
 namespace neverd::gui {
@@ -16,7 +16,7 @@ namespace neverd::gui {
 class TableTextWidths {
 public:
   TableTextWidths(std::initializer_list<int> columns);
-  void fit(QTableView &table);
+  void fit(QHeaderView &header, int viewportWidth);
 
 private:
   struct Column {

@@ -275,7 +275,7 @@ public:
     Worker.SharedMemory = Owner.SharedMemory;
     Worker.UseMemory = Owner.UseMemory;
     Worker.UseAnalysisRole = Owner.UseAnalysisRole;
-    Worker.AdditionalInstructions = Owner.AdditionalInstructions;
+    Worker.Instructions = Owner.Instructions;
     Worker.EagerTools = Owner.EagerTools;
     Worker.ReviewAllGaps = Owner.ReviewAllGaps;
   }

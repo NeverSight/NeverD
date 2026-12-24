@@ -1160,6 +1160,17 @@ static bool liveInReachesUse(const MedFunc &Func, uint64_t RegOff,
       // returns (a float in XMM0 leaves EAX untouched).
       if (!IncludeReturns && Op.Opcode == NdOp::RETURN)
         continue;
+      // A synthetic continuation passing a preserved jump register
+      // through unchanged does not shift the caller's regparm prefix.
+      if (IgnoreStoredValues && Op.Opcode == NdOp::CALL && Op.OriginSeq < 0 &&
+          Op.NumInputs == 2 && Op.Inputs[0].isConst() &&
+          Op.Inputs[0].ConstVal == Op.Addr && Op.IntegerCallSignature &&
+          Op.IntegerCallSignature->Parameters.size() == 1) {
+        const auto &Arg = Op.IntegerCallSignature->Parameters.front();
+        if (Arg.Kind == SourceABICarrierKind::IntegerRegister &&
+            Arg.Register == RegOff && Arg.Bytes == 4)
+          continue;
+      }
       // A push stores at the stack pointer itself; a spill to a frame slot,
       // read back later, is a use.
       const bool Push = Op.Opcode == NdOp::STORE && Op.NumInputs >= 2 &&

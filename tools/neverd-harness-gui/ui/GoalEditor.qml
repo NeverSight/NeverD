@@ -153,7 +153,7 @@ SheetDialog {
             }
             Rectangle {
                 visible: editor.goal.reviewCount > 0
-                Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine
+                Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine
             }
             RowLayout {
                 visible: editor.goal.reviewCount > 0

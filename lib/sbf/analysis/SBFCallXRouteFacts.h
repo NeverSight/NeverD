@@ -60,6 +60,8 @@ public:
   };
   std::optional<Tagged> Payload;
   std::optional<size_t> Conflict;
+  /// A prior independent choice restricting a conflicting value.
+  std::optional<size_t> Reconsider;
   llvm::SmallVector<size_t, 16> Choices;
   const Graph &G;
   CallXProof &Proof;

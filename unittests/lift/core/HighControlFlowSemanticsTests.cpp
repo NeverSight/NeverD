@@ -10866,6 +10866,23 @@ TEST(HighControlFlowSemantics, UnreachableCleanupDropsCodeAfterAJump) {
   EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(1));
 }
 
+TEST(HighControlFlowSemantics, UnreachableCleanupDistinguishesNestedBackedges) {
+  for (bool Incoming : {false, true}) {
+    HighFunc F;
+    auto Island = conditional(0x1004, 0x1008);
+    Island.Body = {assign(0x1008, 1, 2), conditional(0x100c, 0x1008)};
+    if (Incoming)
+      F.Body.push_back(conditional(0xffc, 0x1008));
+    F.Body.push_back(jump(0x1000, 0x1010));
+    F.Body.push_back(std::move(Island));
+    F.Body.push_back(result(0x1010, HighExpr::makeConst(7, 8)));
+    removeUnreachableCode(F.Body);
+    EXPECT_EQ(F.Body.size(), Incoming ? 4u : 2u);
+    expectUniqueGotoTargets(F);
+    EXPECT_EQ(execute(F, 0), std::optional<uint64_t>(7));
+  }
+}
+
 TEST(HighControlFlowSemantics, ImpliedGuardsPreserveSeparateObservations) {
   // A second evaluation can observe another value even when the two guards
   // share an expression node. Two tests of a captured scalar can coalesce.

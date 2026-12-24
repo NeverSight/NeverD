@@ -65,7 +65,6 @@ void HarnessController::connectSideChat(SideChat *chat,
     }
     chat->WorkerPath = resolveWorker();
     chat->Access = Access;
-    chat->AdditionalInstructions = AdditionalInstructions;
     chat->UseMemory = UseMemory;
     chat->GenerateMemory = GenerateMemory;
     if (chat->pendingInputs().isEmpty() || chat->running() ||
@@ -73,9 +72,11 @@ void HarnessController::connectSideChat(SideChat *chat,
       return;
     QString error, key;
     const auto *project = findProject(projectId);
+    chat->Instructions = resolvedPrompt(*project);
     foregroundStarted();
-    if (!Profile.validate(error) || !readModelKey(key, error) ||
-        !chat->startNext(Profile, std::move(key), resolveMcp(),
+    const auto profile = effectiveModel({projectId, chat->id()});
+    if (!profile.validate(error) || !readModelKey(key, error) ||
+        !chat->startNext(profile, std::move(key), resolveMcp(),
                          sharedMemoryFor(*project), error)) {
       chat->cancel();
       if (!error.isEmpty())
@@ -777,17 +778,18 @@ bool HarnessController::submitSideRequest(const QString &mode) {
   }
   chat->WorkerPath = resolveWorker();
   chat->Access = Access;
-  chat->AdditionalInstructions = AdditionalInstructions;
+  chat->Instructions = resolvedPrompt(*project);
   chat->UseMemory = UseMemory;
   chat->GenerateMemory = GenerateMemory;
   QString error, key;
-  if (!Profile.validate(error) || !readModelKey(key, error)) {
+  const auto profile = chatModel(true);
+  if (!profile.validate(error) || !readModelKey(key, error)) {
     emit operationError(error);
     return false;
   }
   chat->updateProject(*project);
   foregroundStarted();
-  if (!chat->send(Profile, std::move(key), resolveMcp(),
+  if (!chat->send(profile, std::move(key), resolveMcp(),
                   sharedMemoryFor(*project), error, mode)) {
     if (!error.isEmpty())
       emit operationError(error);
