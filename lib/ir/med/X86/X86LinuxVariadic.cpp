@@ -598,6 +598,7 @@ static bool recoverStoredList(MedFunc &F, MedBlock &Block,
 static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
                                 EntryStackOffsetProof &Offsets, int64_t First,
                                 const MedVar &Format) {
+  MedDefSiteIndex Defs(F);
   MedCallInfo *Use = nullptr;
   const MedCallInfo *Stacked = nullptr;
   for (auto &C : F.CallInfos) {
@@ -610,14 +611,31 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
       Stacked = &C;
       continue;
     }
-    if (C.Args.size() != 3 || C.Args[1] != Format ||
-        C.IntegerRegisterArgCount != 3 || C.Args[2].Size != 4 ||
-        C.Args[2].isConst())
+    if (C.Args.size() != 3 || C.IntegerRegisterArgCount != 3 ||
+        C.Args[2].Size != 4 || C.Args[2].isConst())
       continue;
     const auto Name = Image.statedFunctionNameAt(C.TargetAddr);
     if (Name != "seq_buf_vprintf" && Name != "seq_vprintf" &&
-        Name != "trace_seq_vprintf")
+        Name != "trace_seq_vprintf" && Name != "trace_check_vprintf")
       continue;
+    if (C.Args[1] != Format) {
+      // trace_event_format(iter, fmt) can replace the format string.
+      // Only its actual result, not any later value in EAX, carries
+      // the named format to a trace consumer. Keep that result in EDX.
+      if ((Name != "trace_seq_vprintf" && Name != "trace_check_vprintf") ||
+          C.Args[1].isConst() || F.Params.size() < 2)
+        return false;
+      const auto *Convert = Defs.find(C.Args[1]).Op;
+      if (!Convert || Convert->Dead || Convert->Opcode != NdOp::CALL ||
+          !Convert->IntegerCallSignature || Convert->SourceCallHint ||
+          Convert->NumInputs != 3 || !Convert->Inputs[0].isConst() ||
+          Convert->Inputs[1] != F.Params.front() ||
+          Convert->Inputs[2] != Format ||
+          Image.statedFunctionNameAt(Convert->Inputs[0].ConstVal) !=
+              "trace_event_format" ||
+          Image.functionHasBytePatch(Convert->Inputs[0].ConstVal))
+        return false;
+    }
     if (Use || Image.functionHasBytePatch(C.TargetAddr) ||
         Offsets.offset(C.Args[2]) != First)
       return false;
@@ -639,7 +657,7 @@ static bool recoverRegisterList(MedFunc &F, const BinaryImage &Image,
   if (Call.Opcode != NdOp::CALL || Call.IsTailCall || Call.DoesNotReturn ||
       !Call.IntegerCallSignature || Call.NumInputs != 4 ||
       !Call.Inputs[0].isConst() || Call.Inputs[0].ConstVal != Use->TargetAddr ||
-      Call.Inputs[2] != Format || Call.Inputs[3] != Use->Args.back())
+      Call.Inputs[2] != Use->Args[1] || Call.Inputs[3] != Use->Args.back())
     return false;
   if (Stacked) {
     const auto Other = BlockFor(*Stacked);

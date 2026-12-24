@@ -390,6 +390,48 @@ TEST(LLVMCValues, TwoImportsOfOneStemTakeTwoIdentifiers) {
       << Source;
 }
 
+TEST(LLVMCValues, AddressTakenAndCalledCopiesKeepTheirLinkSymbol) {
+  // A direct call and a stored callback can have distinct LLVM declarations
+  // for the same image routine. The C allocator disambiguates the second
+  // after its address suffix, but the linker must still see the image name.
+  using namespace neverd;
+  llvm::LLVMContext Context;
+  llvm::SMDiagnostic Error;
+  auto M = llvm::parseAssemblyString(R"ir(
+    target datalayout = "e-p:64:64"
+    declare i64 @memcpy(i64, i64, i64)
+    declare i64 @saved_writer(i64, i64, i64)
+    declare i64 @memmove(i64, i64, i64)
+    define i64 @select_writer(ptr %out, i64 %dst, i64 %src) {
+      store ptr @saved_writer, ptr %out
+      %p = getelementptr ptr, ptr %out, i64 1
+      store ptr @memmove, ptr %p
+      %r = call i64 @memcpy(i64 %dst, i64 %src, i64 4)
+      ret i64 %r
+    }
+  )ir",
+                                     Error, Context);
+  ASSERT_TRUE(M);
+  BinaryImage Image;
+  Image.Arch = Arch::X64;
+  Image.Format = BinaryFormat::ELF;
+  Image.Bits = Bitness::Bits64;
+  constexpr va_t Copy = 0x401000;
+  Image.addSymbol("memcpy", Copy, 16, true).Origin = NameOrigin::Stated;
+  rewrite_source::setOriginalVA(*M->getFunction("memcpy"), Copy);
+  rewrite_source::setOriginalVA(*M->getFunction("saved_writer"), Copy);
+  ASSERT_FALSE(llvm::verifyModule(*M, &llvm::errs()));
+  CEmitterOptions Options;
+  Options.TheArch = Image.Arch;
+  Options.Format = Image.Format;
+  std::string Source;
+  llvm::raw_string_ostream Stream(Source);
+  ASSERT_TRUE(LLVMCEmitter().emit(*M, Stream, Options, nullptr, &Image));
+  const llvm::StringRef Text(Source);
+  EXPECT_TRUE(Text.contains("#include <string.h>")) << Source;
+  EXPECT_EQ(Text.count("__asm__(\"memcpy\")"), 2u) << Source;
+}
+
 TEST(LLVMCValues, AReadOnlyViewAWiderMirrorHoldsIsThatObject) {
   // The emitter mirrors a Mach-O header whole and also keeps an 8-byte view
   // of it, both at its address, which C names by one identifier. The unit
