@@ -250,9 +250,14 @@ protected:
   }
 };
 
+/// The function fixture with one more section: a relocation of \p Type
+/// against the dynamic symbol \p Symbol ("imported", an undefined function,
+/// unless told otherwise) at the data word, in the PLT's relocation section
+/// or, with \p OutsidePLT, in the one of the other dynamic relocations.
 template <typename ELFT>
-std::vector<uint8_t> makePLTRelocationFixture(uint16_t Machine, uint32_t Type,
-                                              bool WithAddend) {
+std::vector<uint8_t>
+makePLTRelocationFixture(uint16_t Machine, uint32_t Type, bool WithAddend,
+                         bool OutsidePLT = false, uint32_t Symbol = 4) {
   using namespace llvm::ELF;
   using Ehdr = typename ELFT::Ehdr;
   using Phdr = typename ELFT::Phdr;
@@ -279,7 +284,8 @@ std::vector<uint8_t> makePLTRelocationFixture(uint16_t Machine, uint32_t Type,
               sizeof(Names));
   Shdr Section{};
   Section.sh_name = Names.sh_size;
-  const std::string Name = WithAddend ? ".rela.plt" : ".rel.plt";
+  const std::string Name = std::string(WithAddend ? ".rela" : ".rel") +
+                           (OutsidePLT ? ".dyn" : ".plt");
   std::memcpy(Bytes.data() + SectionNameOff + Names.sh_size, Name.c_str(),
               Name.size() + 1);
   Names.sh_size += Name.size() + 1;
@@ -296,7 +302,7 @@ std::vector<uint8_t> makePLTRelocationFixture(uint16_t Machine, uint32_t Type,
   Put(SectionOff + 7 * sizeof(Shdr), Section);
   Rela Record{};
   Record.r_offset = ImageBase + DataOff;
-  Record.setSymbolAndType(4, Type, false);
+  Record.setSymbolAndType(Symbol, Type, false);
   if (WithAddend)
     Put(Section.sh_offset, Record);
   else {
@@ -350,6 +356,57 @@ TEST_F(ELFFunctionListingTest, PLTImportsRequireSymbolAddressRelocations) {
         }
         EXPECT_EQ(Loaded->hasRuntimeCallablePointerSlotAt(ImageBase + DataOff),
                   Type == T.TLSDescriptor);
+      }
+}
+
+// A GLOB_DAT relocation binds a GOT slot outside the PLT's, as code built
+// without a PLT calls through and a stub of .plt.got jumps through. The
+// function it names that the image leaves undefined is an import, as one a
+// JUMP_SLOT binds is; the image's own function and its own object are none.
+TEST_F(ELFFunctionListingTest, FunctionsBoundOutsideThePLTAreImports) {
+  using namespace llvm::ELF;
+  struct Target {
+    uint16_t Machine;
+    uint32_t GlobDat;
+    bool Is64;
+  };
+  // The fixture's dynamic symbols: 4 "imported", 1 "primary", 3 "object".
+  constexpr uint32_t Imported = 4, Own = 1, Object = 3;
+  for (const auto &T : {Target{EM_386, R_386_GLOB_DAT, false},
+                        Target{EM_X86_64, R_X86_64_GLOB_DAT, true},
+                        Target{EM_ARM, R_ARM_GLOB_DAT, false},
+                        Target{EM_AARCH64, R_AARCH64_GLOB_DAT, true}})
+    for (bool WithAddend : {false, true})
+      for (uint32_t Symbol : {Imported, Own, Object}) {
+        SCOPED_TRACE(testing::Message()
+                     << T.Machine << ':' << Symbol << ':' << WithAddend);
+        const auto Bytes =
+            T.Is64 ? makePLTRelocationFixture<llvm::object::ELF64LE>(
+                         T.Machine, T.GlobDat, WithAddend, /*OutsidePLT=*/true,
+                         Symbol)
+                   : makePLTRelocationFixture<llvm::object::ELF32LE>(
+                         T.Machine, T.GlobDat, WithAddend, /*OutsidePLT=*/true,
+                         Symbol);
+        const fs::path Path = tmpFile("bound-function.elf");
+        std::ofstream Output(Path, std::ios::binary);
+        Output.write(reinterpret_cast<const char *>(Bytes.data()),
+                     Bytes.size());
+        Output.close();
+        auto Loaded = ELFLoader().load(Path);
+        ASSERT_TRUE(bool(Loaded)) << llvm::toString(Loaded.takeError());
+        const auto *Import = Loaded->findImportAt(ImageBase + DataOff);
+        if (Symbol != Imported) {
+          EXPECT_EQ(Import, nullptr);
+          continue;
+        }
+        ASSERT_NE(Import, nullptr);
+        EXPECT_EQ(Import->Name, "imported");
+        EXPECT_EQ(Import->IATAddr, ImageBase + DataOff);
+        // Once: the slot has one import however the passes meet it.
+        EXPECT_EQ(llvm::count_if(
+                      Loaded->Imports,
+                      [](const auto &Each) { return Each.Name == "imported"; }),
+                  1);
       }
 }
 
