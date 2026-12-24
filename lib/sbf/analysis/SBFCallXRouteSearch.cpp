@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Find producers and balanced continuations for CALLX operands. Check
+/// each proposed route from scratch before publishing its target.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXQualificationDetail.h"
 #include "SBFCallXRouteFacts.h"

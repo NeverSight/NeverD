@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Track the argument record, writer and method used by a formatting
+/// dispatch. A selected binding does not establish entry reachability.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXQualificationDetail.h"
 

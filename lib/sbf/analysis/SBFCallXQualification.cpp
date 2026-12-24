@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Build the shared MedIR graph and classify each raw CALLX once.
+/// Keep conditional targets, exclusions and unfinished proofs separate.
+///
+//===----------------------------------------------------------------------===//
 
 #include "neverd/sbf/analysis/SBFCallXQualification.h"
 

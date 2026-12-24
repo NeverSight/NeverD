@@ -33,8 +33,16 @@ is **not** a successful image with zero unresolved sites. The 72 include
 `scorch`, with no CALLX. Each measured image has
 `output.callx-qualification.json` when sources are retained.
 
-For a single image, select `--kind=callx-qualification` on
-`neverd-sbf-corpus`. The C++ entry point is
+For a single image, use its loader and cluster profile. For example:
+
+```sh
+build-sbf-qualification/bin/neverd-sbf-corpus program.so \
+  --kind=callx-qualification --loader=loader-v3 --cluster=mainnet-beta \
+  --max-input-bytes=67108864 --max-output-bytes=536870912 \
+  --scratch-flow-bytes=8388608 --output=qualification.json
+```
+
+The C++ entry point is
 [`qualifyCallX`](../include/neverd/sbf/analysis/SBFCallXQualification.h)
 on an `SBFProgram` analyzed through MedIR. It requires a closed relocated
 address inventory and reports an error for an unsupported version or
@@ -92,6 +100,13 @@ qualification. If several routes work, the report selects one witness; it
 does not claim to enumerate every target. Unknown branch outcomes are
 conditions on that witness, not solver-proved feasibility.
 
+The route search avoids calls already ruled out by the guard checks,
+including on return paths through helpers. If a later proof rules out
+an intermediate call, the conflicting route is withdrawn, not counted as
+an exclusion. In the 72 images, none of the 2,935 selected routes crosses
+an excluded CALLX. This consistency check does not establish that every
+route is executable from the loader entry.
+
 Conversely, a [guarded slice](../lib/sbf/analysis/SBFCallXSlice.cpp)
 cannot ignore incoming paths just because a search limit is reached.
 Unfinished predecessors contribute unknown inputs at a cut, or the proof
@@ -116,7 +131,9 @@ In addition to the [relocated-address contract](sbf.md#conditional-callx-caller-
   an installed trait implementation to that writer layout.
 - `projected_methods` requires method addresses confined to rows to be
   dispatched via the corresponding same-activation base and field. A new
-  independently named row starts a separate object.
+  independently named row starts a separate object. When tracing a
+  method through a frame spill, a possible overwrite via another register
+  keeps all method offsets in play.
 - `private_frames` requires the identified private spills, references
   and header facts to survive opaque effects. This is stronger than
   ordinary route frame discipline. Known overlapping stores are not

@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Build bounded predecessor cuts and replay their paths forward. Only
+/// a completed all-path check can establish a guarded exclusion.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXQualificationDetail.h"
 #include "SBFCallXRouteFacts.h"

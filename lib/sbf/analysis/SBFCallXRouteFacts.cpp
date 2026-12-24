@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Replay private spills, allocation commits and split pointers on one
+/// selected route without changing the ordinary path query.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXRouteFacts.h"
 

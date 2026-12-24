@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Prove that every incoming growth test contradicts the small-reserve
+/// branch under the insert-only table invariant.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXQualificationDetail.h"
 

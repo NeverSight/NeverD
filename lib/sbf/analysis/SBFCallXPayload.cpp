@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Check a producer and a compatible tagged-payload consumer separately.
+/// Only the borrowed payload crosses that boundary.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFCallXQualificationDetail.h"
 #include "SBFCallXRouteFacts.h"

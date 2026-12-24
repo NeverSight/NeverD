@@ -3,6 +3,12 @@
 // NeverD Decompiler
 //
 //===----------------------------------------------------------------------===//
+///
+/// \file
+/// Exercise conditional CALLX proofs and their failure cases with small
+/// SBF images independent of any corpus names, slots or traces.
+///
+//===----------------------------------------------------------------------===//
 
 #include "SBFSolanaTestsDetail.h"
 #include "gtest/gtest.h"
