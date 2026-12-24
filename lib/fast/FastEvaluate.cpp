@@ -40,6 +40,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <utility>
 
 using namespace neverd;
 using namespace neverd::fast;
@@ -2296,8 +2297,10 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
             Read.Size == Registers.AddressBytes)
           if (const std::optional<uint64_t> Slot = Values.asConstant(Read.A);
               Slot && std::binary_search(Registers.CallCheckers.begin(),
-                                         Registers.CallCheckers.end(), *Slot))
+                                         Registers.CallCheckers.end(), *Slot)) {
+            AfterChecker = true;
             break;
+          }
       }
 
       // The address the transfer goes to where that is a constant: a
@@ -2338,8 +2341,14 @@ bool BlockEvaluator::evaluateInstruction(const ExploredInstruction &Insn) {
         }
       }
       // A jump to a constant address that starts another function leaves
-      // for that function, as a direct jump there does.
-      const bool Leaves = !Calls && Named && startsAnother(*Named);
+      // for that function, as a direct jump there does; so does ARM64EC
+      // code's jump to the image's x64 code through the destination a call
+      // checker was given, which the exit thunk the checker gives back
+      // enters.
+      const bool Checked = std::exchange(AfterChecker, false);
+      const bool Leaves = !Calls && Named &&
+                          (startsAnother(*Named) ||
+                           (Checked && Registers.inCheckedX64Code(*Named)));
       const uint32_t Id = addStatement(Calls    ? StatementKind::Call
                                        : Leaves ? StatementKind::TailCall
                                                 : StatementKind::ComputedJump,
@@ -2601,6 +2610,7 @@ bool BlockEvaluator::evaluateBlock(uint32_t Id) {
   ArgumentsTouched = 0;
   ResultUses[0] = ResultUses[1] = ResultUses[2] = 0;
   LastCall = NoStatement;
+  AfterChecker = false;
   if (LostCells) {
     std::fill(std::begin(LostTick), std::end(LostTick), 0);
     LostCells = 0;

@@ -25256,8 +25256,11 @@ calls a function through a pointer by a call checker the system fills
 ARM64EC object's externs by name): the checker gives back in x11 what to
 call for the destination x11 names and keeps the registers that pass
 arguments, so both routes read the checker's call as nothing and the call of
-x11 after it as the destination's (`removeHybridCallCheckerCalls`). An entry
-thunk calls the x9 it is entered with. A variadic call of ARM64EC code
+x11 after it as the destination's (`removeHybridCallCheckerCalls`). Given a
+destination in the image's own x64 code, the checker gives back that
+function's exit thunk, which x10 names: a jump through x11 after it is a
+tail call of the x64 function, which the fast route names as the image
+exports it. An entry thunk calls the x9 it is entered with. A variadic call of ARM64EC code
 passes four integer registers, the floating arguments among them, and the
 rest on the stack with x4 pointing at them, which NeverD does not read: both
 routes refuse a function that calls a variadic function they know of so

@@ -55,6 +55,13 @@ constexpr const char *Entry = R"c(
 int dll_main(void *module, unsigned reason, void *reserved) { return 1; }
 )c";
 
+// ARM64EC code that calls the image's own x64 code, which lld-link reaches
+// through a call checker and the function's exit thunk.
+constexpr const char *ToX64 = R"c(
+int framed_x64(int a, int b);
+__declspec(dllexport) int to_x64(int a, int b) { return framed_x64(a, b); }
+)c";
+
 constexpr const char *Calls = R"c(
 __declspec(dllimport) int ext_twice(int);
 __declspec(dllexport) int call_ext(int a) { return ext_twice(a + 1) * 2; }
@@ -294,6 +301,18 @@ protected:
       return std::nullopt;
     return link("entered.dll", "arm64ec", {*Code, *Start, *Pointers, *Chpe},
                 "dll_main");
+  }
+
+  /// An ARM64EC image whose ARM64EC code calls its own x64 code.
+  std::optional<std::string> callingX64Image() {
+    const auto Code = compile("to_x64.c", ToX64, "arm64ec-pc-windows-msvc");
+    const auto X64 = compile("x64.c", X64Part, "x86_64-pc-windows-msvc");
+    const auto Pointers =
+        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
+    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
+    if (!Code || !X64 || !Pointers || !Chpe)
+      return std::nullopt;
+    return link("to_x64.dll", "arm64ec", {*Code, *X64, *Pointers, *Chpe});
   }
 
   /// An ARM64EC image with x64 code of its own.

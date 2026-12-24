@@ -804,6 +804,9 @@ private:
   /// The count of writes and calls in the block so far.
   uint32_t Tick = 0;
   uint32_t LastCall = NoStatement;
+  /// Whether the block's last transfer was a call of an ARM64EC call
+  /// checker, which the transfer after it goes on through.
+  bool AfterChecker = false;
   uint32_t LostTick[64] = {};
   uint32_t LostBy[64] = {};
   uint32_t WideLostTick = 0;

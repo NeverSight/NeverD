@@ -16204,6 +16204,28 @@
       },
       {
         "runner": "gtest",
+        "target": "NeverDFastDecompileTests",
+        "source": "unittests/fast/FastHybridTests.cpp",
+        "filter": "FastHybrid.TheX64ViewsThunksCallTheirARM64ECCode",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDFastDecompileTests",
+        "source": "unittests/fast/FastHybridTests.cpp",
+        "filter": "FastHybrid.AJumpThroughTheCheckerIntoX64CodeIsATailCallOfIt",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
         "target": "NeverDPEHeaderMappingTests",
         "source": "unittests/loader/PEHybridTests.cpp",
         "filter": "PEHybrid.TheX64ViewsFunctionRecordsAreItsExceptionDirectory",

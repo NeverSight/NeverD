@@ -2980,15 +2980,26 @@ void FunctionPrinter::callee(const Statement &S) {
       Out->append(*Thunk);
       return;
     }
+  // The image's x64 code its ARM64EC code goes on in has the name the
+  // image exports it by.
+  if (Registers.inCheckedX64Code(S.Target))
+    if (const Export *Exported = Image.findExportAt(S.Target);
+        Exported && !Exported->Name.empty()) {
+      Out->append(Exported->Name);
+      return;
+    }
   Out->append("sub_");
   hex(S.Target);
 }
 
 llvm::StringRef FunctionPrinter::jumpNote(va_t Target) const {
-  return coff_loader::entersARM64EC(Image, Target)
-             ? "; // goes on in the image's ARM64EC code, which its AArch64 "
-               "view reads\n"
-             : "; // jumps there\n";
+  if (coff_loader::entersARM64EC(Image, Target))
+    return "; // goes on in the image's ARM64EC code, which its AArch64 view "
+           "reads\n";
+  if (Registers.inCheckedX64Code(Target))
+    return "; // goes on in the image's x64 code through its exit thunk, "
+           "which its x64 view reads\n";
+  return "; // jumps there\n";
 }
 
 void FunctionPrinter::arguments(const Statement &S) {

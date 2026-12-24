@@ -28,10 +28,12 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace neverd {
@@ -259,6 +261,17 @@ struct RegisterModel {
   /// the route, as the checker gives back in x11 what to call for the
   /// destination x11 names and keeps the registers that pass arguments.
   std::vector<va_t> CallCheckers;
+  /// The image's x64 code, its ranges sorted, where ARM64EC code goes on
+  /// through a destination a call checker was given: the checker gives back
+  /// the exit thunk that enters the x64 function there, so the jump after
+  /// it leaves for a function of the image's x64 view.
+  std::vector<std::pair<va_t, va_t>> CheckedX64Code;
+  bool inCheckedX64Code(va_t Address) const {
+    const auto It = std::upper_bound(
+        CheckedX64Code.begin(), CheckedX64Code.end(), Address,
+        [](va_t A, const std::pair<va_t, va_t> &R) { return A < R.first; });
+    return It != CheckedX64Code.begin() && Address < std::prev(It)->second;
+  }
   /// The caller keeps room on its stack for the arguments it passes in
   /// registers, and a function with a variable argument list puts them
   /// there: such a function has no save area in a frame of its own.

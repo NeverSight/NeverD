@@ -14,6 +14,8 @@
 #include "../loader/PEHybridFixture.h"
 #include "FastTestImage.h"
 
+#include "neverd/decode/Decoder.h"
+#include "neverd/ir/low/FuncDetector.h"
 #include "neverd/loader/COFF/COFFLoader.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -106,6 +108,27 @@ TEST_F(FastHybrid, TheX64ViewsThunksCallTheirARM64ECCode) {
       std::string::npos)
       << Out;
   EXPECT_EQ(Entry.find("#sub_"), std::string::npos) << Out;
+}
+
+// ARM64EC code reaches the image's own x64 code through a call checker,
+// with the function's exit thunk in x10: the checker gives back that thunk,
+// so the jump after it goes on in the x64 function, which the route writes
+// as a tail call of it, named as the image exports it.
+TEST_F(FastHybrid, AJumpThroughTheCheckerIntoX64CodeIsATailCallOfIt) {
+  const auto Path = callingX64Image();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  Decoder Dec;
+  ASSERT_TRUE(Dec.init(*Image));
+  auto Functions = FuncDetector().detect(*Image, Dec);
+  const std::string Out = fasttest::decompile(*Image, Functions);
+  EXPECT_NE(Out.find("0 left out"), std::string::npos) << Out;
+  EXPECT_NE(Out.find("return framed_x64(); // goes on in the image's x64 "
+                     "code through its exit thunk"),
+            std::string::npos)
+      << Out;
 }
 
 // ARM64EC passes a variadic call's arguments in four registers and on the
