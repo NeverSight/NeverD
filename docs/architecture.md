@@ -20004,8 +20004,19 @@ declaration carry the proven shorter register prefix (`regparm(0)`,
 the first stacked word. The number of input pairs says nothing about
 the result width: `calc_pmtimer_ref` takes three pairs and returns a word.
 In `__inet_hash_connect`, both the port offset and the following callback
-are stacked. Check the recompiled caller against the original ABI without
-a register-to-stack adapter.
+are stacked. In `iommu_dma_alloc_iova`, domain and size occupy EAX and
+EDX. Both halves of the u64 DMA limit and the trailing device pointer
+are stacked; the configured width of `dma_addr_t` governs only the result.
+Check the recompiled caller against the original ABI without a
+register-to-stack adapter.
+
+A bit scan in an x86 loop can reload a previously tested word from
+a private stack slot. Remove the old destination from the zero-source
+selection only if every incoming edge proves the same word nonzero.
+A tested spill on entry and a tested reload on the backedge can agree
+without sharing an SSA name. A partial write, an unknown alias, a call
+or an exceptional entry invalidates this proof. Keep the original
+memory accesses and control flow.
 
 The i386 PAT helpers also take two 64-bit range bounds. Preserve the
 stacked end address **and** any following arguments (e.g. the uniformity

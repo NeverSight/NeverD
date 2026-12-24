@@ -1042,22 +1042,26 @@ std::optional<X86LinuxCall> i386LinuxAssemblyCall(const BinaryImage &Image,
     // remaining register. Both words are stacked, not ECX then one slot.
     // PAT's range is always u64 start, u64 end, regardless of the
     // width of phys_addr_t. Keep the trailing mode and output pointers.
-    // Only the arithmetic helpers also return a pair.
+    // drivers/iommu/dma-iommu.c: domain, size, u64 DMA limit, device.
+    // Only the returned dma_addr_t depends on the physical width.
     const int Words =
         llvm::StringSwitch<int>(Name)
             .Cases({"ktime_add_safe", "to_ratio", "div64_u64", "is_ISA_range",
                     "memtype_free", "memtype_erase"},
                    2)
-            .Cases({"num_to_str", "__inet_hash_connect", "mtrr_type_lookup"}, 3)
+            .Cases({"num_to_str", "__inet_hash_connect", "mtrr_type_lookup",
+                    "iommu_dma_alloc_iova"},
+                   3)
             .Cases({"calc_pmtimer_ref", "memtype_reserve"}, 4)
             .Default(0);
     if (Words) {
-      Pair =
-          Name == "ktime_add_safe" || Name == "to_ratio" || Name == "div64_u64";
+      const bool Iova = Name == "iommu_dma_alloc_iova";
+      Pair = Name == "ktime_add_safe" || Name == "to_ratio" ||
+             Name == "div64_u64" || (Iova && WidePhysical);
       auto Call = registers({RAX, RDX}, RAX, Volatile);
       Call.BindDefinition = true;
       Call.I386FirstArgumentPair =
-          Name != "num_to_str" && Name != "__inet_hash_connect";
+          !Iova && Name != "num_to_str" && Name != "__inet_hash_connect";
       for (int I = 1; I <= Words; ++I)
         Call.Arguments.Parameters.push_back(
             {SourceABICarrierKind::Stack, 0, I * 4, 4});

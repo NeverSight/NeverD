@@ -6622,9 +6622,9 @@ TEST(X86LinuxKernelSource, I386ThreePairsHaveOnlyTwoRegisterWords) {
 
 TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
   // Two register words, a stacked u64 and a final word (width, callback
-  // or output pointer). No part of the stacked pair can occupy ECX.
-  for (const char *Name :
-       {"num_to_str", "__inet_hash_connect", "mtrr_type_lookup"}) {
+  // or device pointer). No part of the stacked pair can occupy ECX.
+  for (const char *Name : {"num_to_str", "__inet_hash_connect",
+                           "mtrr_type_lookup", "iommu_dma_alloc_iova"}) {
     SCOPED_TRACE(Name);
     auto I = image(Arch::X86, BinaryFormat::ELF,
                    {0x6a, 13,   0x6a, 8,  0x6a, 9,    0xe8, 4,    0,  0,
@@ -6653,6 +6653,13 @@ TEST(X86LinuxKernelSource, I386StackedNumberKeepsFollowingWord) {
             EXPECT_FALSE(C.contains("__builtin_trap")) << C.str();
           },
           Other);
+    if (llvm::StringRef(Name) == "iommu_dma_alloc_iova") {
+      auto &Phys = I.addSymbol("phys_initrd_start", Entry + 64, 4, false);
+      Phys.Origin = NameOrigin::Stated;
+      EXPECT_FALSE(x86LinuxCalls(I)->Pairs.contains(Entry + 15));
+      Phys.Size = 8;
+      EXPECT_TRUE(x86LinuxCalls(I)->Pairs.contains(Entry + 15));
+    }
   }
 }
 
