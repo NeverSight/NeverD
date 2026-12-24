@@ -36,6 +36,9 @@ public:
   MedStackDeltaCache &operator=(const MedStackDeltaCache &) = delete;
 
   std::optional<int64_t> query(const MedVar &Value, int Depth = 0);
+  std::optional<int64_t> queryCyclicSP(const MedVar &Value) {
+    return EntryOffsets.queryCyclicSP(Value);
+  }
   void invalidate();
   MedDefSiteIndex &definitions() { return Definitions; }
 

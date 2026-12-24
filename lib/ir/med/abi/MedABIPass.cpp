@@ -3713,7 +3713,14 @@ void recoverCallAbi(
         auto &Prev = Blk.Ops[J];
         if (Prev.Output.Kind == MedVar::Reg &&
             Prev.Output.RegOff == TRI.StackPointer) {
-          if (auto D = StackDeltas.query(Prev.Output)) {
+          auto D = StackDeltas.query(Prev.Output);
+          // A split argument setup can contain a spill based on the entry
+          // frame. Relative pushes alone cannot disprove that alias. Resolve
+          // the loop-carried SP equations together, including the final push.
+          if (!D && KernelRegparm && !CI.IsIndirect && Blk.Preds.size() > 1 &&
+              CalleeRegArgs >= 0 && CalleeArgs > CalleeRegArgs)
+            D = StackDeltas.queryCyclicSP(Prev.Output);
+          if (D) {
             CallSpDelta = *D;
             HaveCallSpDelta = true;
           }

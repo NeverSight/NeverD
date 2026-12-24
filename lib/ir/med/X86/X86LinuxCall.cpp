@@ -2547,6 +2547,7 @@ bool irqFlowHandler(llvm::StringRef Name) {
 // argument must not move with the image.
 bool lockHelper(llvm::StringRef Name) {
   return Name == "_raw_spin_lock" || Name == "_raw_spin_unlock" ||
+         Name == "_raw_spin_lock_irq" || Name == "_raw_spin_unlock_irq" ||
          Name == "_raw_spin_trylock" || Name == "down_read" ||
          Name == "up_read" || Name == "down_write" || Name == "up_write" ||
          Name == "mutex_lock" || Name == "mutex_unlock" ||
@@ -3252,9 +3253,9 @@ struct CallbackPath {
   // Distinguish a definition from a mutable slot even when the loaded
   // pointer happens to equal an address of code in the linked image.
   bool Definition = false;
-  // While tracing the index, Value is the register still to prove. Only
-  // after finding its byte extension does Value become the table address.
-  va_t ByteTable = InvalidVA;
+  // Value is the index register until a byte extension or a local
+  // bounds mask proves the lookup. Only then does it name the table.
+  va_t PointerTable = InvalidVA;
   bool operator==(const CallbackPath &) const = default;
 };
 
@@ -3829,11 +3830,69 @@ bool reloadsLocalMethod(const BinaryImage &Image, const LowBlock &B,
   return false;
 }
 
-// A protocol number selects a mutable pointer, not an address constant
+// array_index_nospec(index, count): the carry from the unsigned comparison
+// becomes a full-width mask. The checked value and the final SIB index must
+// be the same zero-extended word. A nearby comparison alone proves nothing.
+bool masksTableIndex(const BinaryImage &Image, const LowBlock &B, size_t End,
+                     const NdVar &Index, uint64_t Count, size_t &Work) {
+  const va_t Limit = B.Ops[End].Addr;
+  for (unsigned N = 0; N != 4; ++N) {
+    if (!End)
+      return false;
+    const auto PC = B.Ops[End - 1].Addr;
+    do {
+      if (!Work)
+        return false;
+      --Work;
+      --End;
+    } while (End && B.Ops[End - 1].Addr == PC);
+  }
+  const auto Start = B.Ops[End].Addr;
+  if (Start >= Limit || Image.hasBytePatchIn(Start, Limit - Start))
+    return false;
+  const auto *Code = Image.readVA(Start, Limit - Start);
+  Decoder Dec;
+  if (!Code || !Dec.init(Arch::X64))
+    return false;
+  uint64_t Mask = RSP;
+  va_t PC = Start;
+  for (unsigned Kind : {X86_INS_MOV, X86_INS_CMP, X86_INS_SBB, X86_INS_AND}) {
+    DecodedInsn Inst;
+    if (PC >= Limit ||
+        !Dec.decodeOne(Code + (PC - Start), Limit - PC, PC, Inst) ||
+        Inst.Id != Kind)
+      return false;
+    PC += Inst.Size;
+    const auto &X = Inst.Raw->detail->x86;
+    if (X.op_count != 2 || X.operands[0].type != X86_OP_REG)
+      return false;
+    const auto &Dst = X.operands[0], &Src = X.operands[1];
+    const auto Reg = mapCapstoneReg(Dst.reg).Offset;
+    if (Kind == X86_INS_MOV) {
+      if (Reg > R15 || Reg == Index.Offset || Reg == RSP)
+        return false;
+      Mask = Reg;
+    }
+    const bool Final = Kind == X86_INS_AND;
+    const unsigned Width = Kind == X86_INS_MOV || Final ? 4 : 8;
+    if (Dst.size != Width || Reg != (Final ? Index.Offset : Mask))
+      return false;
+    if (Kind == X86_INS_CMP) {
+      if (Src.type != X86_OP_IMM || uint64_t(Src.imm) != Count)
+        return false;
+    } else if (Src.type != X86_OP_REG || Src.size != Width ||
+               mapCapstoneReg(Src.reg).Offset !=
+                   (Kind == X86_INS_MOV ? Index.Offset : Mask))
+      return false;
+  }
+  return PC == Limit;
+}
+
+// A bounded index selects a mutable pointer, not an address constant
 // or a fixed element. Recognize the full SIB load before following its
 // index through predecessors. No part of the table is read for a target.
-bool traceProtocolIndex(const BinaryImage &Image, const LowBlock &B, size_t I,
-                        CallbackPath &Path, size_t &Work) {
+bool tracePointerTable(const BinaryImage &Image, const LowBlock &B, size_t I,
+                       CallbackPath &Path, size_t &Work) {
   if (I < 3 || Work < 3 || Path.Offsets.empty())
     return false;
   const auto &Scale = B.Ops[I - 3], &Copy = B.Ops[I - 2], &Add = B.Ops[I - 1],
@@ -3852,10 +3911,18 @@ bool traceProtocolIndex(const BinaryImage &Image, const LowBlock &B, size_t I,
     return false;
   Work -= 3;
   const auto *S = Image.findSymbolAt(Add.Inputs[1].Offset);
+  if (S && S->Name == "bpf_map_types" && S->Size && S->Size % 8 == 0 &&
+      Image.LoadsAtLinkAddress && Image.readVA(S->Addr, S->Size) &&
+      !Image.hasBytePatchIn(S->Addr, S->Size) &&
+      masksTableIndex(Image, B, I - 3, Scale.Inputs[0], S->Size / 8, Work)) {
+    Path.PointerTable = S->Addr;
+    Path.Value = NdVar::cst(S->Addr, 8);
+    return true;
+  }
   if (!S || (S->Name != "inet_offloads" && S->Name != "inet6_offloads") ||
       S->Size != 256 * 8 || Image.hasBytePatchIn(S->Addr, S->Size))
     return false;
-  Path.ByteTable = S->Addr;
+  Path.PointerTable = S->Addr;
   Path.Value = Scale.Inputs[0];
   return true;
 }
@@ -3911,7 +3978,7 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
         return false;
       // A direct SysV call can define the receiver in RAX. This ends
       // the path: never trace a caller-saved value through that call.
-      if (GlobalRoot && Calls.Callbacks && Path.ByteTable == InvalidVA &&
+      if (GlobalRoot && Calls.Callbacks && Path.PointerTable == InvalidVA &&
           !Offsets.empty() && V == NdVar::reg(RAX, 8) && Op.Output == V &&
           Op.Opcode == NdOp::CALL && Op.NumInputs == 1 &&
           Op.Inputs[0].isConst() && Op.Inputs[0].Size == 8) {
@@ -3975,10 +4042,10 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
     Whole = false;
     if (Out != V || !Op.NumInputs)
       return false;
-    if (Path.ByteTable != InvalidVA) {
+    if (Path.PointerTable != InvalidVA) {
       if (!extendsByte(B, End))
         return false;
-      V = NdVar::cst(Path.ByteTable, 8);
+      V = NdVar::cst(Path.PointerTable, 8);
       return true;
     }
     if (Address) {
@@ -4017,7 +4084,9 @@ bool traceBlock(const BinaryImage &Image, const X86LinuxCalls &Calls,
           reloadsLocalMethod(Image, B, End, V, Work))
         continue;
       if (GlobalRoot && Calls.Callbacks && TRI.PointerSize == 8 &&
-          traceProtocolIndex(Image, B, End, Path, Work)) {
+          tracePointerTable(Image, B, End, Path, Work)) {
+        if (V.isConst())
+          return true;
         End -= 3;
         continue;
       }
@@ -4077,7 +4146,7 @@ bool visitCallbackRoots(const BinaryImage &Image, const X86LinuxCalls &Calls,
                     Unchanged))
       return false;
     if (Current.Value.isConst() || B->StartAddr == Func.Entry) {
-      if (Current.ByteTable != InvalidVA && !Current.Value.isConst())
+      if (Current.PointerTable != InvalidVA && !Current.Value.isConst())
         return false;
       if (!Accept(Current))
         return false;
@@ -4257,7 +4326,13 @@ driverCallback(const BinaryImage &Image,
     return types::btfRecordCallback(Types, "_intel_private", S->Size, Offsets,
                                     RegisterCount);
   }
-  if (Path.ByteTable != InvalidVA)
+  if (Path.PointerTable != InvalidVA && S->Name == "bpf_map_types") {
+    if (Caller != "map_create" || Path.Offsets.size() != 1)
+      return std::nullopt;
+    return types::btfNamedCallback(Types, "bpf_map_ops", Path.Offsets,
+                                   "map_alloc_check", RegisterCount);
+  }
+  if (Path.PointerTable != InvalidVA)
     return types::btfIntegerCallback(
         Types,
         S->Name == "inet_offloads" ? "inet_add_offload" : "inet6_add_offload",
