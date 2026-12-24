@@ -16113,7 +16113,7 @@
         "Exports and entries that name an x64 thunk, at the ARM64EC code the redirection metadata leads it to; an ARM64X image's x64-view exports beside its native ones",
         "Calls through the auxiliary IAT, by the import of the IAT slot each of its slots mirrors",
     "The function records of an ARM64EC image's ARM64EC code, from the CHPE metadata's ExtraRFETable",
-    "The x64 view of either kind (--hybrid-view=x64, load option hybrid_view, its own identify row): the code an x64 process runs, with the x64 view's exports and function records",
+    "The x64 view of either kind (--hybrid-view=x64, load option hybrid_view, its own identify row and load dialog row): the code an x64 process runs, with the x64 view's exports and function records, and its thunks written as the jump into the ARM64EC code each leads to",
     "Calls through ARM64EC's call checkers, read as the call of the destination x11 names"
       ],
       "docs": [
@@ -16185,6 +16185,39 @@
         "target": "NeverDSessionCAPITests",
         "source": "unittests/SessionHybridTests.cpp",
         "filter": "SessionHybrid.AVariadicCallOfARM64ECCodeIsRefusedWithItsReason",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDSessionCAPITests",
+        "source": "unittests/SessionHybridTests.cpp",
+        "filter": "SessionHybrid.TheX64ViewsThunksGoOnInTheARM64ECCode",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.TheX64ViewsFunctionRecordsAreItsExceptionDirectory",
+        "platforms": [
+          "darwin",
+          "linux",
+          "windows"
+        ]
+      },
+      {
+        "runner": "gtest",
+        "target": "NeverDPEHeaderMappingTests",
+        "source": "unittests/loader/PEHybridTests.cpp",
+        "filter": "PEHybrid.TheX64ViewsExportOfANativeNameTakesAHash",
         "platforms": [
           "darwin",
           "linux",

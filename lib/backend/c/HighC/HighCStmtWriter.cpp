@@ -27,6 +27,7 @@
 #include "neverd/ir/intrinsics/RISCV/RISCVCSR.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/ExceptionInfo.h"
 #include "neverd/loader/SymbolSpelling.h"
 
@@ -1991,6 +1992,19 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
   }
 
   case StmtKind::Goto:
+    // x64 code whose path goes on in a hybrid image's ARM64EC code, as an
+    // x64 thunk does to the function it stands for, reaches code of the
+    // image's other view, which C reaches only in assembly.
+    if (Stmt.GotoTarget == InvalidVA && Stmt.LeftImageAt != InvalidVA &&
+        Opts.Image &&
+        coff_loader::entersARM64EC(*Opts.Image, Stmt.LeftImageAt)) {
+      writeCIndentedSnippet(
+          OS, renderX86HybridTransfer(Stmt.sourceAddress(), Stmt.LeftImageAt),
+          Indent);
+      emitIndent(Indent);
+      OS << "__builtin_unreachable();\n";
+      break;
+    }
     emitIndent(Indent);
     // The fail-closed form of an indirect branch whose targets were not
     // proven. There is no label to name; the failure stays at run time.
@@ -2004,11 +2018,21 @@ void HighCWriter::writeStmtImpl(const HighStmt &Stmt, int Indent) {
         OS << "__builtin_unreachable();\n";
         break;
       }
-      if (Stmt.LeftImageAt != InvalidVA)
+      if (Stmt.LeftImageAt != InvalidVA) {
+        // Code of a hybrid image's other view that this code does not enter
+        // is no code it runs.
+        const HybridCodeRange *Other =
+            Opts.Image ? Opts.Image->foreignHybridCodeAt(Stmt.LeftImageAt)
+                       : nullptr;
         OS << "__builtin_trap(); /* 0x" << llvm::utohexstr(Stmt.sourceAddress())
-           << " goes on at 0x" << llvm::utohexstr(Stmt.LeftImageAt)
-           << ", where the image maps no code */\n";
-      else if (Stmt.ResumesOutsideAt != InvalidVA)
+           << " goes on at 0x" << llvm::utohexstr(Stmt.LeftImageAt);
+        if (Other)
+          OS << ", the hybrid image's "
+             << coff_loader::hybridCodeName(Other->Kind)
+             << " code, which this view does not read */\n";
+        else
+          OS << ", where the image maps no code */\n";
+      } else if (Stmt.ResumesOutsideAt != InvalidVA)
         OS << "__builtin_trap(); /* 0x" << llvm::utohexstr(Stmt.sourceAddress())
            << " resumes at 0x" << llvm::utohexstr(Stmt.ResumesOutsideAt)
            << ", outside this function */\n";

@@ -26,6 +26,7 @@
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/loader/COFF/COFFRegistrationEH.h"
 #include "neverd/loader/COFF/ControlFlowEntries.h"
+#include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/ELF/MIPSCodeMode.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/MachO/FunctionBody.h"
@@ -1750,6 +1751,17 @@ bool FuncDetector::verifyFunctionDecode(const BinaryImage &Img, Decoder &Dec,
           break;
         if (BranchTarget == InvalidVA)
           return !NeedsCallableExit;
+        // x64 code of a hybrid image that jumps into its ARM64EC code goes
+        // on in a function of the image's other view, as an x64 thunk does:
+        // as at another function's entry, this one ends.
+        if (coff_loader::entersARM64EC(Img, BranchTarget)) {
+          if (!IsCond) {
+            SawCallableExit = true;
+            break;
+          }
+          Cur += static_cast<va_t>(Sz);
+          continue;
+        }
         if (BranchTarget != Addr && Entries.count(BranchTarget) > 0) {
           if (NeedsCallableExit &&
               !Img.hasAuthenticatedFunctionEntryAt(BranchTarget)) {

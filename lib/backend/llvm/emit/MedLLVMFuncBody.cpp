@@ -38,6 +38,7 @@
 #include "neverd/backend/llvm/X86/I386SegmentPair.h"
 #include "neverd/backend/llvm/X86/X64GuestEntryAsm.h"
 #include "neverd/backend/llvm/X86/X86RegistrationFrame.h"
+#include "neverd/backend/llvm/X86/X86ReturnTransferAsm.h"
 #include "neverd/backend/llvm/X86/X86SystemStateNative.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/med/AArch64/AArch64AuthenticatedCall.h"
@@ -46,6 +47,7 @@
 #include "neverd/ir/med/X86/WindowsStartup.h"
 #include "neverd/ir/med/X86/X64GuestEntry.h"
 #include "neverd/ir/med/X86/X64LinuxBoot.h"
+#include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/X86/X64DispatchFrame.h"
 #include "neverd/loader/X86/X86GetPcThunk.h"
 
@@ -952,10 +954,36 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
     // own ends nowhere.
     const bool RunsOff =
         Blk.EndAddr != 0 && Func.TruncatedPathAddresses.count(Blk.EndAddr);
-    auto EmitLeftImage = [&](llvm::IRBuilder<> &At) {
+    // x64 code at \p Site whose path goes on at \p Target in a hybrid
+    // image's ARM64EC code, as an x64 thunk does to the function it stands
+    // for, reaches a function of the image's other view: LLVMC prints the
+    // jump, and what the path returns after it, as after an x86 RET's jump
+    // to a computed word, is no value the caller could know.
+    auto EmitLeftImage = [&](llvm::IRBuilder<> &At, va_t Site = InvalidVA,
+                             va_t Target = InvalidVA) {
+      if (Img && Target != InvalidVA &&
+          coff_loader::entersARM64EC(*Img, Target)) {
+        auto *Word = llvm::Type::getInt64Ty(*Ctx);
+        auto *Jump = llvm::InlineAsm::get(
+            llvm::FunctionType::get(llvm::Type::getVoidTy(*Ctx), {Word}, false),
+            x86ReturnTransferAssembly(x86HybridTransferNote(Site, Target)),
+            X86ReturnTransferConstraints, /*hasSideEffects=*/true);
+        At.CreateCall(Jump, {llvm::ConstantInt::get(Word, Target)});
+        llvm::Type *Result = CurFunc->getReturnType();
+        if (auto *Integer = llvm::dyn_cast<llvm::IntegerType>(Result))
+          At.CreateRet(llvm_source_unknown::create(At, Integer));
+        else if (Result->isVoidTy())
+          At.CreateRetVoid();
+        else
+          At.CreateRet(llvm::Constant::getNullValue(Result));
+        return;
+      }
       At.CreateIntrinsic(llvm::Type::getVoidTy(*Ctx), llvm::Intrinsic::trap,
                          {});
       At.CreateUnreachable();
+    };
+    const auto RunsOffSite = [&] {
+      return Blk.Ops.empty() ? Blk.StartAddr : Blk.Ops.back().Addr;
     };
 
     for (size_t OI = 0; OI < Blk.Ops.size(); ++OI) {
@@ -970,7 +998,7 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
           if (SuccIt != BBMap.end())
             Builder.CreateBr(SuccIt->second);
         } else if (LeavesImage(Op)) {
-          EmitLeftImage(Builder);
+          EmitLeftImage(Builder, Op.Addr, Op.Inputs[0].ConstVal);
         }
         break;
       }
@@ -1042,7 +1070,8 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
                 }
                 // The selected half of a predicated branch out of the image.
                 if (Effect.Opcode == NdOp::BRANCH && LeavesImage(Effect)) {
-                  EmitLeftImage(EffectBuilder);
+                  EmitLeftImage(EffectBuilder, Effect.Addr,
+                                Effect.Inputs[0].ConstVal);
                   break;
                 }
                 emitOp(Effect, EffectBuilder, Blk.Id, static_cast<int>(EI));
@@ -1116,7 +1145,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
                 auto *LeftBB = llvm::BasicBlock::Create(
                     *Ctx, "left.image." + std::to_string(Blk.Id), CurFunc);
                 llvm::IRBuilder<> LeftBuilder(LeftBB);
-                EmitLeftImage(LeftBuilder);
+                EmitLeftImage(LeftBuilder, Op.Addr,
+                              TakenLeaves ? Op.Inputs[0].ConstVal
+                                          : Blk.EndAddr);
                 (TakenLeaves ? TakenBB : FallthroughBB) = LeftBB;
               }
             }
@@ -1281,8 +1312,9 @@ llvm::Function *MedLLVMEmitter::emitFunc(const MedFunc &Func) {
             Builder.CreateRet(llvm_source_unknown::create(Builder, Integer));
           else
             EmitDefaultRet();
-        } else if (RunsOff || (!Blk.Ops.empty() &&
-                               Blk.Ops.back().Opcode == NdOp::INTRINSIC))
+        } else if (RunsOff)
+          EmitLeftImage(Builder, RunsOffSite(), Blk.EndAddr);
+        else if (!Blk.Ops.empty() && Blk.Ops.back().Opcode == NdOp::INTRINSIC)
           EmitLeftImage(Builder);
         else
           EmitDefaultRet();

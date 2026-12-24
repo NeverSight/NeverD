@@ -352,9 +352,11 @@ LoadOptions LoadFileDialog::options() const {
     const auto picked = rows_[chosen].toObject();
     if (binary() || picked.value("by_name").toBool())
       options.loader = picked.value("loader").toString();
-    // A static library's row reads the member it names.
+    // A static library's row reads the member it names, and a hybrid PE
+    // image's row the view it names.
     if (picked.contains(QLatin1String("archive_member")))
       options.archiveMember = picked.value("archive_member");
+    options.hybridView = picked.value("hybrid_view").toString();
   }
   if (binary()) {
     // The detected processor, kept, is the engine's to read again and
@@ -395,13 +397,16 @@ void LoadFileDialog::setOptions(const QJsonObject &load, bool analysis,
   armModes_->setText(entries.join(QStringLiteral(", ")));
   const auto loader = load.value("loader").toString();
   // The member of a static library the load read, by the key its row
-  // names it by, else the row of the loader.
+  // names it by, or the view of a hybrid PE image, else the row of the
+  // loader.
   const auto member = load.value("archive_member");
+  const auto view = load.value("hybrid_view");
   for (int index = 0; index < loaders_->count(); ++index) {
     const auto row = rows_[index].toObject();
     if ((loaders_->item(index)->flags() & Qt::ItemIsEnabled) &&
-        (member.isUndefined() ? row.value("loader").toString() == loader
-                              : row.value("archive_member") == member)) {
+        (!member.isUndefined() ? row.value("archive_member") == member
+         : !view.isUndefined() ? row.value("hybrid_view") == view
+                               : row.value("loader").toString() == loader)) {
       loaders_->setCurrentRow(index);
       break;
     }

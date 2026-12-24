@@ -25,6 +25,7 @@
 #include "neverd/lift/ARM/ARMRegs.h"
 #include "neverd/lift/X86/X86HypercallEncoding.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/loader/ExceptionEntryPoints.h"
 #include "neverd/loader/ExecutableCodeOwnerIndex.h"
 #include "neverd/loader/LanguageEHRegistration.h"
@@ -237,6 +238,10 @@ bool FunctionExplorer::initDecoder() {
 bool FunctionExplorer::startsAnotherFunction(va_t Address) {
   if (Address == Current)
     return false;
+  // x64 code of a hybrid image that jumps into its ARM64EC code goes on in
+  // a function of the image's other view, as an x64 thunk does.
+  if (coff_loader::entersARM64EC(Image, Address))
+    return true;
   if ((Address > Current && Address < NextEntry) ||
       !std::binary_search(Entries.begin(), Entries.end(), Address))
     return !ImportStubs.empty() && Address >= ImportStubs.front() &&

@@ -46,6 +46,15 @@ def run(executable):
             guessed = client.call("open", {"path": str(firmware)})
             assert guessed["status"] == "error", guessed
             assert "choose its loader" in guessed["error"]["message"], guessed
+            # The view of a hybrid PE image is a native loader's to read,
+            # and x64 the one view to choose.
+            viewed = client.call("open", {"path": str(firmware), "loader": "binary", "processor": "x86_64",
+                                          "base": hex(BASE), "hybrid_view": "x64"})
+            assert viewed["status"] == "error", viewed
+            assert "native image loader" in viewed["error"]["message"], viewed
+            viewed = client.call("open", {"path": str(firmware), "hybrid_view": "arm64"})
+            assert viewed["status"] == "error", viewed
+            assert "hybrid_view names" in viewed["error"]["message"], viewed
 
             opened = ok(client, "open", {"path": str(firmware), "loader": "binary", "processor": "x86_64",
                                          "base": hex(BASE)})

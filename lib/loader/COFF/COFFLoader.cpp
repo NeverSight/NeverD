@@ -182,8 +182,8 @@ llvm::Expected<BinaryImage>
 COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
   // The x64 view of an ARM64X image is the file as an x64 process maps it,
   // its dynamic value relocations applied: a header that says AMD64, as an
-  // ARM64EC image's does, and the x64 view's export table. The image keeps
-  // the file's own bytes and digest.
+  // ARM64EC image's does, and the x64 view's export table. Those bytes are
+  // the image's, which its header segment maps; its digest is the file's.
   if (HybridView == "x64" && !ReadingHybridView)
     if (auto Probe = llvm::object::COFFObjectFile::create(Buffer); !Probe)
       llvm::consumeError(Probe.takeError());
@@ -199,10 +199,8 @@ COFFLoader::loadBuffer(llvm::MemoryBufferRef Buffer) {
       ReadingHybridView = false;
       if (!Img)
         return Img.takeError();
-      const auto Bytes = llvm::arrayRefFromStringRef(Buffer.getBuffer());
-      if (!Img->Raw.empty())
-        Img->Raw.assign(Bytes.begin(), Bytes.end());
-      Img->InputFileSHA256 = sha256(Bytes);
+      Img->InputFileSHA256 =
+          sha256(llvm::arrayRefFromStringRef(Buffer.getBuffer()));
       return Img;
     }
   BinaryImage Img;

@@ -5,13 +5,15 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// Shared HighC and LLVM C rendering of an x86 RET that pops a word other
-/// than the caller's return address.
+/// than the caller's return address, and of x64 code that goes on in a
+/// hybrid image's ARM64EC code.
 //===----------------------------------------------------------------------===//
 
 #include "X86ReturnTransfer.h"
 
 #include "neverd/backend/llvm/X86/X86ReturnTransferAsm.h"
 
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/Instructions.h"
 
@@ -32,6 +34,11 @@ std::string renderJump(llvm::StringRef Note, const std::string &Target) {
 std::string renderX86ReturnTransfer(va_t Address, int64_t Offset,
                                     const std::string &Target) {
   return renderJump(x86ReturnTransferNote(Address, Offset), Target);
+}
+
+std::string renderX86HybridTransfer(va_t Address, va_t Target) {
+  return renderJump(x86HybridTransferNote(Address, Target),
+                    "0x" + llvm::utohexstr(Target));
 }
 
 std::optional<std::string>

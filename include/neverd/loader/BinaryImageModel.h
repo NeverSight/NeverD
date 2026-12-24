@@ -911,9 +911,6 @@ struct BinaryImage {
     return getBitnessValue(Bits) / kBitsPerByte;
   }
 
-  /// Exact ELF mapping interval, when one owns this AArch32 address. A $d
-  /// interval is data even when it lies inside an executable section or a
-  /// sized function symbol.
   /// Whether code of \p Kind in a hybrid PE image is code of another
   /// processor than the one the image is read as.
   bool foreignHybridKind(HybridCodeKind Kind) const {
@@ -954,6 +951,9 @@ struct BinaryImage {
     return It->second;
   }
 
+  /// Exact ELF mapping interval, when one owns this AArch32 address. A $d
+  /// interval is data even when it lies inside an executable section or a
+  /// sized function symbol.
   const ARMCodeRegion *armMappingRegionAt(va_t Addr) const {
     if (Arch != neverd::Arch::ARM)
       return nullptr;

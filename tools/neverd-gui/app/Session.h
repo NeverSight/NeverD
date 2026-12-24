@@ -53,6 +53,9 @@ struct LoadOptions {
   /// an id (a string) or a position (a number); undefined reads the
   /// library's only object, or the member its saved load options name.
   QJsonValue archiveMember = QJsonValue::Undefined;
+  /// The view of a hybrid PE image to read, as its row names it: "x64" for
+  /// the code an x64 process runs; empty reads its native view.
+  QString hybridView;
   /// A manually selected PDB, with its import mode and file stamp, or
   /// {"mode":"none"} for a PE the user opened without the PDB it names.
   QJsonObject pdb;

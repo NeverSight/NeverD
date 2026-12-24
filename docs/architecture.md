@@ -25260,20 +25260,33 @@ passes four integer registers, the floating arguments among them, and the
 rest on the stack with x4 pointing at them, which NeverD does not read: both
 routes refuse a function that calls a variadic function they know of so
 (`refuseHybridVariadicCalls`, the fast route's callee facts), and read a
-call of an undeclared one as Windows ARM64 passes eight. A code map that names code for a machine of no known kind,
-ranges that overlap, or a thunk led to two places is refused, and a hybrid
-image is not rewritten.
+call of an undeclared one as Windows ARM64 passes eight. A code map that
+names code for a machine of no known kind, ranges that overlap, or a thunk
+led to two places is refused, and a hybrid image is not rewritten.
 
 The image's x64 view (`--hybrid-view=x64`, the load option `hybrid_view`,
 and a row of its own in `identify`) reads the code an x64 process runs
 instead (`Loader::setHybridView`): an ARM64X image as LLVM's hybrid view
 gives it, the file with its dynamic value relocations applied, and an
 ARM64EC image as it is, both as x64 code. Its exports are then the x64
-view's, at the x64 code they name, as are its function records, and its
-ARM64 and ARM64EC code is the code of another processor
-(`BinaryImage::foreignHybridKind`). Each view's refusal of the other's code
-names the view that reads it. The image keeps the file's own bytes and
-digest, and a project records the view it reads. The CHPE images of 32-bit
+view's, at the x64 code they name, its function records those of its
+exception directory, and its ARM64 and ARM64EC code the code of another
+processor (`BinaryImage::foreignHybridKind`). A jump of x64 code into its
+ARM64EC code, as an x64 thunk's into the ARM64EC function it stands for,
+goes on in a function of the image's other view, which the system enters
+by its entry thunk (`coff_loader::entersARM64EC`): discovery takes the
+thunk for a function, as a jump to another function's entry ends one, the
+fast route writes the jump as a tail call of that code, named as ARM64EC
+names it, `#` and the thunk's name, and both C routes as a jump in inline
+assembly whose comment says where it goes on (`renderX86HybridTransfer`),
+never as a path that leaves the image. A jump into code of the other view
+that is not entered so, ARM64 code from x64 code or x64 code from the
+AArch64 view's, is no code the path runs: it ends there, as the kind of
+code is named. Each view's refusal of the other's code names the view that
+reads it. The
+image's bytes are those the view maps, an ARM64X image's relocated, and its
+digest is the file's; a project records the view it reads, and the desktop's
+load dialog offers the view as a row of its own. The CHPE images of 32-bit
 x86 are not read.
 
 An XBE image, the executable of the original Xbox, loads as the system maps

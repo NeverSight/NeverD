@@ -2649,6 +2649,44 @@ private slots:
     QCOMPARE(dialog.row(), 1);
   }
 
+  void loadDialogReadsTheViewItsRowNames() {
+    // A hybrid PE image's rows, as the engine identifies them: its native
+    // view, its x64 view, and the binary file row that names none.
+    const QJsonArray rows{
+        QJsonObject{{"loader", "pe"},
+                    {"processor", "aarch64"},
+                    {"bits", 64},
+                    {"text", "Portable executable for ARM64EC (PE)"},
+                    {"loadable", true}},
+        QJsonObject{{"loader", "pe"},
+                    {"processor", "x86_64"},
+                    {"bits", 64},
+                    {"text", "Portable executable for ARM64EC, x64 view (PE)"},
+                    {"hybrid_view", "x64"},
+                    {"loadable", true}},
+        QJsonObject{
+            {"loader", "binary"}, {"text", "Binary file"}, {"loadable", true}}};
+    LoadFileDialog dialog(QStringLiteral("/test/hybrid.dll"), rows);
+    auto *list = dialog.findChild<QListWidget *>("loaders");
+    QVERIFY(list);
+    QCOMPARE(dialog.row(), 0);
+    QVERIFY(dialog.options().hybridView.isEmpty());
+    QVERIFY(dialog.options().loader.isEmpty());
+    list->setCurrentRow(1);
+    QCOMPARE(dialog.options().hybridView, QStringLiteral("x64"));
+    QVERIFY(dialog.options().loader.isEmpty());
+    list->setCurrentRow(2);
+    QVERIFY(dialog.options().hybridView.isEmpty());
+    QCOMPARE(dialog.options().loader, QStringLiteral("binary"));
+    // Reopened, the view the load read is chosen again, and a load of the
+    // native view, which names none, its own row.
+    dialog.setOptions(QJsonObject{{"loader", "auto"}, {"hybrid_view", "x64"}},
+                      true, true);
+    QCOMPARE(dialog.row(), 1);
+    dialog.setOptions(QJsonObject{{"loader", "pe"}}, true, true);
+    QCOMPARE(dialog.row(), 0);
+  }
+
   void loadDialogOffersWhatTheEngineLoads() {
     // An ELF file NeverD loads, and the binary file it cannot load yet.
     const QJsonArray rows{

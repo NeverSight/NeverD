@@ -557,7 +557,8 @@ void LowToMedConverter::refuseHybridVariadicCalls(const MedFunc &Func) {
 }
 
 void LowToMedConverter::removeHybridCallCheckerCalls(MedFunc &Func) {
-  if (!Image || Image->HybridCallCheckers.empty())
+  if (!Image || Image->HybridCallCheckers.empty() ||
+      Image->Arch != Arch::AArch64)
     return;
   // ARM64EC code calls a checker the system fills with x11 naming the
   // destination: the checker gives back in x11 the address to call for it,

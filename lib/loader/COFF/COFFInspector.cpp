@@ -361,8 +361,8 @@ Error peHybrid(const COFFObjectFile &Obj, Report &Out,
     Field Row{"pe.hybrid.code." + hex(RVA),
               Machines[static_cast<unsigned>(Range.Kind)], hex(Size),
               Range.Kind == HybridCodeKind::Amd64
-                  ? "Code for x64, which NeverD does not read"
-                  : "Code NeverD reads as AArch64"};
+                  ? "Code for x64, which the image's x64 view reads"
+                  : "Code the image's AArch64 view reads"};
     peAddress(Out, Row, Sections, Image.Base, RVA, Size);
     Out.add(std::move(Row));
   }

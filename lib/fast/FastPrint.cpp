@@ -20,6 +20,7 @@
 #include "neverd/ir/intrinsics/Intrinsics.h"
 #include "neverd/libc/LibCNames.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/HybridTransfer.h"
 #include "neverd/support/ProloguePatterns.h"
 
 #include "llvm/ADT/STLExtras.h"
@@ -2961,8 +2962,24 @@ void FunctionPrinter::callee(const Statement &S) {
     Out->append(*Known);
     return;
   }
+  // The ARM64EC function an x64 thunk stands for has its name, with the
+  // `#` ARM64EC names its code with.
+  if (Function && coff_loader::entersARM64EC(Image, S.Target) &&
+      Image.hybridRedirection(Function->Entry) == S.Target)
+    if (const std::string *Thunk = Names.functionAt(Function->Entry)) {
+      Out->push_back('#');
+      Out->append(*Thunk);
+      return;
+    }
   Out->append("sub_");
   hex(S.Target);
+}
+
+llvm::StringRef FunctionPrinter::jumpNote(va_t Target) const {
+  return coff_loader::entersARM64EC(Image, Target)
+             ? "; // goes on in the image's ARM64EC code, which its AArch64 "
+               "view reads\n"
+             : "; // jumps there\n";
 }
 
 void FunctionPrinter::arguments(const Statement &S) {
@@ -3347,7 +3364,7 @@ void FunctionPrinter::statement(const Statement &S, uint32_t Index,
     }
     callee(S);
     arguments(S);
-    Out->append("; // jumps there\n");
+    Out->append(jumpNote(S.Target));
     if (Flow->returnsNothing()) {
       indent();
       Out->append("return;\n");
@@ -5426,7 +5443,7 @@ bool FunctionPrinter::own(uint32_t X, uint32_t Next) {
           }
           callee(*End);
           arguments(*End);
-          Out->append("; // jumps there\n");
+          Out->append(jumpNote(End->Target));
           if (Flow->returnsNothing()) {
             indent();
             Out->append("return;\n");

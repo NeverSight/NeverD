@@ -7,9 +7,10 @@
 /// The default route on ARM64EC images built by Clang and lld-link
 /// (PEHybridFixture): a call through a function pointer goes through the
 /// call checker the system fills, which the route reads as nothing, so the
-/// call of x11 after it is the pointer's; and a function of the image's x64
+/// call of x11 after it is the pointer's; a function of the image's x64
 /// code, which its export enters, is refused with that reason, never read as
-/// AArch64 code.
+/// AArch64 code; and the image's x64 view writes an x64 thunk as the jump
+/// into the ARM64EC code it leads to.
 //===----------------------------------------------------------------------===//
 
 #include "loader/PEHybridFixture.h"
@@ -80,6 +81,51 @@ TEST_F(SessionHybrid, AFunctionOfTheX64CodeIsRefusedWithItsReason) {
   EXPECT_TRUE(takeText(neverd_decompile(Session, *Address)).empty());
   EXPECT_NE(takeText(neverd_last_error(Session)).find("x64 code of a hybrid"),
             std::string::npos);
+  neverd_session_destroy(Session);
+}
+
+// The x64 view of an ARM64EC image reads its x64 code: discovery finds the
+// thunks its exports name, which it verifies in an image with an entry, as
+// starts whose path goes on in a function of the image's other view. Both C
+// routes write each as the jump into the ARM64EC code it leads to, which C
+// reaches only in assembly, never as a path that leaves the image; the fast
+// route as a tail call of that code, named as ARM64EC names it.
+TEST_F(SessionHybrid, TheX64ViewsThunksGoOnInTheARM64ECCode) {
+  const auto Path = enteredImage();
+  ASSERT_TRUE(Path);
+  neverd_session_t Session = neverd_session_create();
+  ASSERT_EQ(neverd_session_set_load_options(
+                Session, R"({"loader":"auto","hybrid_view":"x64"})"),
+            0);
+  ASSERT_EQ(neverd_session_load(Session, Path->c_str()), 1);
+  ASSERT_GE(neverd_session_discover_functions(Session), 0);
+  for (const char *Name : {"add_ec", "mix_ec"}) {
+    const auto Entry = entryOf(Session, Name);
+    ASSERT_TRUE(Entry) << Name;
+    for (const bool LLVM : {false, true}) {
+      const std::string Text =
+          takeText(LLVM ? neverd_decompile_llvm(Session, *Entry)
+                        : neverd_decompile(Session, *Entry));
+      EXPECT_NE(Text.find("__asm__ volatile(\"jmp"), std::string::npos)
+          << Name << LLVM << Text;
+      EXPECT_NE(Text.find("in the image's ARM64EC code, which its AArch64 "
+                          "view reads"),
+                std::string::npos)
+          << Name << LLVM << Text;
+      EXPECT_EQ(Text.find("__builtin_trap"), std::string::npos)
+          << Name << LLVM << Text;
+      EXPECT_EQ(Text.find("maps no code"), std::string::npos)
+          << Name << LLVM << Text;
+    }
+    const std::string Fast =
+        takeText(neverd_fast_decompile_function(Session, *Entry));
+    EXPECT_NE(Fast.find("#" + std::string(Name) + "("), std::string::npos)
+        << Fast;
+    EXPECT_NE(Fast.find("goes on in the image's ARM64EC code"),
+              std::string::npos)
+        << Fast;
+    EXPECT_EQ(Fast.find("Incomplete path"), std::string::npos) << Fast;
+  }
   neverd_session_destroy(Session);
 }
 

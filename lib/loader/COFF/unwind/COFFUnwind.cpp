@@ -436,13 +436,14 @@ void applyUnwindCodes(ExceptionFunction &EF, bool IsAArch64,
   }
 }
 
-/// Where the function records of \p Img's code lie: its exception
-/// directory, but in an ARM64EC image, whose header is its x64 view's: its
-/// exception directory holds its x64 code's records, and the CHPE
-/// metadata's ExtraRFETable those of its ARM64EC code, which NeverD reads.
+/// Where the function records of the code \p Img reads lie: its exception
+/// directory, but in the AArch64 view of an ARM64EC image, whose header is
+/// its x64 view's: its exception directory holds its x64 code's records,
+/// and the CHPE metadata's ExtraRFETable those of its ARM64EC code.
 std::optional<data_directory> functionRecordTable(const COFFObjectFile &Obj,
                                                   const BinaryImage &Img) {
-  if (Img.HybridMachine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC) {
+  if (Img.Arch == Arch::AArch64 &&
+      Img.HybridMachine == llvm::COFF::IMAGE_FILE_MACHINE_ARM64EC) {
     const chpe_metadata *Metadata = Obj.getCHPEMetadata();
     if (!Metadata)
       return std::nullopt;

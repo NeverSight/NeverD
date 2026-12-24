@@ -22,6 +22,7 @@
 #include "llvm/Object/COFF.h"
 #include "llvm/Support/MemoryBuffer.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -199,6 +200,23 @@ TEST_F(PEHybrid, TheX64ViewOfAnARM64XImageIsTheFileAsAnX64ProcessMapsIt) {
   ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
   EXPECT_EQ(Image->Arch, Arch::X64);
   EXPECT_EQ(Image->InputFileSHA256, Own->InputFileSHA256);
+  // The bytes the image keeps are those its sections map, the relocated
+  // ones: each section's bytes are those at its place in them, and the PE
+  // inventory holds, as it does for the native view.
+  for (const Segment &Seg : Image->Segments) {
+    const size_t Bytes = std::min<size_t>(Seg.Data.size(), Seg.FileSz);
+    ASSERT_LE(Seg.FileOff + Bytes, Image->Raw.size()) << Seg.Name;
+    EXPECT_TRUE(std::equal(Seg.Data.begin(), Seg.Data.begin() + Bytes,
+                           Image->Raw.begin() + Seg.FileOff))
+        << Seg.Name;
+  }
+  const auto Sections = [](const BinaryImage &I) {
+    return static_cast<size_t>(llvm::count_if(
+        I.Sections, [](const Section &S) { return !S.IsImageHeader; }));
+  };
+  EXPECT_TRUE(
+      COFFLoader::hasExpectedPEMappingInventory(*Image, Sections(*Image)));
+  EXPECT_TRUE(COFFLoader::hasExpectedPEMappingInventory(*Own, Sections(*Own)));
   EXPECT_FALSE(exportNamed(*Image, "add_native"));
   for (const char *Name : {"add_ec", "mix_ec"}) {
     const Export *E = exportNamed(*Image, Name);
@@ -206,6 +224,56 @@ TEST_F(PEHybrid, TheX64ViewOfAnARM64XImageIsTheFileAsAnX64ProcessMapsIt) {
     ASSERT_TRUE(rangeAt(*Image, E->Addr)) << Name;
     EXPECT_EQ(rangeAt(*Image, E->Addr)->Kind, HybridCodeKind::Amd64) << Name;
   }
+}
+
+// The x64 view of an ARM64EC image reads the records its exception
+// directory holds, its x64 code's, not the ExtraRFETable the AArch64 view
+// reads.
+TEST_F(PEHybrid, TheX64ViewsFunctionRecordsAreItsExceptionDirectory) {
+  const auto Path = mixedImage();
+  ASSERT_TRUE(Path);
+  auto Buffer = llvm::MemoryBuffer::getFile(*Path);
+  ASSERT_TRUE(static_cast<bool>(Buffer));
+  auto Object =
+      llvm::object::COFFObjectFile::create((*Buffer)->getMemBufferRef());
+  ASSERT_TRUE(static_cast<bool>(Object)) << llvm::toString(Object.takeError());
+  const llvm::object::data_directory *Directory =
+      (*Object)->getDataDirectory(llvm::COFF::EXCEPTION_TABLE);
+  ASSERT_TRUE(Directory);
+  COFFLoader Loader;
+  Loader.setHybridView("x64");
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  EXPECT_EQ(Image->ExceptionMetadata.DirectoryRVA,
+            Directory->RelativeVirtualAddress);
+  EXPECT_EQ(Image->ExceptionMetadata.DirectorySize, Directory->Size);
+  ASSERT_FALSE(Image->ExceptionMetadata.Functions.empty());
+  for (const ExceptionFunction &F : Image->ExceptionMetadata.Functions) {
+    const HybridCodeRange *Range = rangeAt(*Image, F.CodeRange.Begin);
+    ASSERT_TRUE(Range) << std::hex << F.CodeRange.Begin;
+    EXPECT_EQ(Range->Kind, HybridCodeKind::Amd64)
+        << std::hex << F.CodeRange.Begin;
+  }
+}
+
+// The two views of an ARM64X image can export one name, each for code of
+// its own: the native view's export keeps the name, and the x64 view's, at
+// its ARM64EC code, takes the `#` ARM64EC names its code with.
+TEST_F(PEHybrid, TheX64ViewsExportOfANativeNameTakesAHash) {
+  const auto Path = sharedNameImage();
+  ASSERT_TRUE(Path);
+  COFFLoader Loader;
+  auto Image = Loader.load(*Path);
+  ASSERT_TRUE(static_cast<bool>(Image)) << llvm::toString(Image.takeError());
+  const Export *Own = exportNamed(*Image, "shared_name");
+  const Export *X64 = exportNamed(*Image, "#shared_name");
+  ASSERT_TRUE(Own);
+  ASSERT_TRUE(X64);
+  EXPECT_NE(Own->Addr, X64->Addr);
+  ASSERT_TRUE(rangeAt(*Image, Own->Addr));
+  EXPECT_EQ(rangeAt(*Image, Own->Addr)->Kind, HybridCodeKind::Arm64);
+  ASSERT_TRUE(rangeAt(*Image, X64->Addr));
+  EXPECT_EQ(rangeAt(*Image, X64->Addr)->Kind, HybridCodeKind::Arm64EC);
 }
 
 // The load dialog lists a hybrid image's x64 view as a row of its own.

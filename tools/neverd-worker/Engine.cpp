@@ -21,6 +21,7 @@
 #include "common/binary/ARMModes.h"
 #include "common/binary/Tools.h"
 
+#include "neverd/loader/COFF/HybridView.h"
 #include "neverd/sdk/Limits.h"
 #include "neverd/sdk/NeverDCAPICSupport.h"
 #include "neverd/sdk/NeverDCAPIDisasm.h"
@@ -3815,6 +3816,9 @@ Json Engine::analysisSnapshot(Json state, const Json *declared) {
       options["arm_function_modes"] = actual.at("arm_function_modes");
     if (actual.contains("archive_member"))
       options["archive_member"] = actual.at("archive_member");
+    if (actual.contains(::neverd::coff_loader::kHybridViewKey))
+      options[::neverd::coff_loader::kHybridViewKey] =
+          actual.at(::neverd::coff_loader::kHybridViewKey);
     if (loader == "binary" || loader == "evm")
       for (const char *key : {"loader", "processor", "base", "offset", "size",
                               "entry", "platform"})
@@ -5657,8 +5661,8 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       chosenLoader = options.dump();
     }
     // What the file's own loader reads: the ARM modes of an image's
-    // functions, and the member of a static library, by its name or id, or
-    // by its position.
+    // functions, the member of a static library, by its name or id, or by
+    // its position, and the view of a hybrid PE image.
     Json native{{"loader", "auto"}};
     if (p.contains("arm_function_modes")) {
       if (!chosenLoader.empty() || !loadOptions())
@@ -5681,6 +5685,17 @@ Json Engine::executeImpl(const std::string &operation, const Json &p,
       else
         throw Error("invalid_request", "archive_member is a member's name, "
                                        "id or position");
+    }
+    if (p.contains(::neverd::coff_loader::kHybridViewKey)) {
+      if (!chosenLoader.empty() || !loadOptions())
+        throw Error("invalid_request",
+                    "hybrid_view requires a native image loader");
+      const auto &view = p.at(::neverd::coff_loader::kHybridViewKey);
+      if (!view.is_string() || view != ::neverd::coff_loader::kHybridX64View)
+        throw Error("invalid_request",
+                    "hybrid_view names the view of a hybrid PE image to "
+                    "read: x64");
+      native[::neverd::coff_loader::kHybridViewKey] = view;
     }
     if (native.size() > 1)
       chosenLoader = native.dump();

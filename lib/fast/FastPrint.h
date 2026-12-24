@@ -598,6 +598,8 @@ private:
   void statement(const Statement &S, uint32_t Index, size_t &NextUsedResult);
   void followingTransfer(const Statement &S);
   void callee(const Statement &S);
+  /// The comment after a jump that leaves the function for \p Target.
+  llvm::StringRef jumpNote(va_t Target) const;
   void arguments(const Statement &S);
   void label(uint32_t Block);
   /// The name of an entry value \p N: its cell's, or what a landing pad

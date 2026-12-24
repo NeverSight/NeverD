@@ -6,8 +6,9 @@
 ///
 /// \file
 /// The inline-assembly jump an x86 RET that pops a word other than the
-/// caller's return address lowers to (Intrinsic::X86ReturnTransfer).  The
-/// LLVM route carries the RET's note in the assembly's comment, which the C
+/// caller's return address lowers to (Intrinsic::X86ReturnTransfer), and
+/// that x64 code going on in a hybrid image's ARM64EC code takes.  The LLVM
+/// route carries the jump's note in the assembly's comment, which the C
 /// writer reads back.
 ///
 //===----------------------------------------------------------------------===//
@@ -44,6 +45,16 @@ inline std::string x86ReturnTransferNote(va_t Address, int64_t Offset) {
   return Ret + " pops its target " + std::to_string(Distance) +
          (Offset < 0 ? " bytes below" : " bytes above") +
          " the caller's return address";
+}
+
+/// What x64 code at \p Address does where its path goes on at \p Target, in
+/// a hybrid image's ARM64EC code: an x64 thunk leads there to the function
+/// it stands for, which the image's AArch64 view reads. The same jump
+/// carries it.
+inline std::string x86HybridTransferNote(va_t Address, va_t Target) {
+  return "x64 code at 0x" + llvm::utohexstr(Address) + " goes on at 0x" +
+         llvm::utohexstr(Target) +
+         ", in the image's ARM64EC code, which its AArch64 view reads";
 }
 
 /// The LLVM inline assembly of the jump, with \p Note as its comment.

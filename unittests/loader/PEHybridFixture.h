@@ -39,6 +39,22 @@ constexpr const char *Native = R"c(
 __declspec(dllexport) int add_native(int a, int b) { return a - b * 5; }
 )c";
 
+// One name an ARM64X image's native view and its x64 view both export,
+// each for code of its own.
+constexpr const char *SharedNative = R"c(
+__declspec(dllexport) int shared_name(int a) { return a * 11; }
+)c";
+
+constexpr const char *SharedEC = R"c(
+__declspec(dllexport) int shared_name(int a) { return a * 13; }
+)c";
+
+// The entry of an image that has one, under which discovery verifies the
+// starts its exports name.
+constexpr const char *Entry = R"c(
+int dll_main(void *module, unsigned reason, void *reserved) { return 1; }
+)c";
+
 constexpr const char *Calls = R"c(
 __declspec(dllimport) int ext_twice(int);
 __declspec(dllexport) int call_ext(int a) { return ext_twice(a + 1) * 2; }
@@ -208,11 +224,15 @@ protected:
     return Object;
   }
 
-  /// Links a DLL for \p Machine of the objects.
+  /// Links a DLL for \p Machine of the objects, entered at \p Start where
+  /// one is named.
   std::optional<std::string> link(llvm::StringRef Name, llvm::StringRef Machine,
-                                  llvm::ArrayRef<std::string> Objects) {
+                                  llvm::ArrayRef<std::string> Objects,
+                                  llvm::StringRef Start = {}) {
     std::vector<std::string> Args{"-machine:" + Machine.str(), "-dll",
-                                  "-noentry", "-out:" + path(Name)};
+                                  Start.empty() ? std::string("-noentry")
+                                                : "-entry:" + Start.str(),
+                                  "-out:" + path(Name)};
     llvm::append_range(Args, Objects);
     if (!run(Linker, Args))
       return std::nullopt;
@@ -263,6 +283,19 @@ protected:
                 {*Code, *Pointers, *Stubs, *Chpe, path("msvcrt.lib")});
   }
 
+  /// An ARM64EC image with an entry, whose exports discovery verifies.
+  std::optional<std::string> enteredImage() {
+    const auto Code = compile("ec.c", EC, "arm64ec-pc-windows-msvc");
+    const auto Start = compile("entry.c", Entry, "arm64ec-pc-windows-msvc");
+    const auto Pointers =
+        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
+    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
+    if (!Code || !Start || !Pointers || !Chpe)
+      return std::nullopt;
+    return link("entered.dll", "arm64ec", {*Code, *Start, *Pointers, *Chpe},
+                "dll_main");
+  }
+
   /// An ARM64EC image with x64 code of its own.
   std::optional<std::string> mixedImage() {
     const auto Code = compile("ec.c", EC, "arm64ec-pc-windows-msvc");
@@ -286,6 +319,23 @@ protected:
     if (!Code || !Own || !Pointers || !Chpe || !Config)
       return std::nullopt;
     return link("x.dll", "arm64x", {*Code, *Own, *Pointers, *Chpe, *Config});
+  }
+
+  /// An ARM64X image whose two views export the same name.
+  std::optional<std::string> sharedNameImage() {
+    const auto Code =
+        compile("shared_ec.c", SharedEC, "arm64ec-pc-windows-msvc");
+    const auto Own =
+        compile("shared_native.c", SharedNative, "aarch64-pc-windows-msvc");
+    const auto Pointers =
+        compile("helpers.c", Helpers, "arm64ec-pc-windows-msvc");
+    const auto Chpe = compile("chpe.s", Metadata, "arm64ec-pc-windows-msvc");
+    const auto Config =
+        compile("lc.s", NativeLoadConfig, "aarch64-pc-windows-msvc");
+    if (!Code || !Own || !Pointers || !Chpe || !Config)
+      return std::nullopt;
+    return link("shared.dll", "arm64x",
+                {*Code, *Own, *Pointers, *Chpe, *Config});
   }
 
   std::string Clang, Linker, Directory;
