@@ -4252,6 +4252,14 @@ Notizen, Skripte und Berichte erscheinen hier.</translation>
         <translation>Experte kann nicht starten. Modell, Werkzeuge und Agentenlimits prüfen.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>Die Serie nach einer abgeschlossenen Korrekturrunde vor der nächsten Korrektur anhalten.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>Eine ausdrücklich angehaltene Stapelserie mit dem SHA-256-Wert ihres Prüfpunkts fortsetzen.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>Ein vertrauenswürdiges Stapelmanifest des Projekts ausführen und erst nach erfolgreichem Gesamtdurchlauf veröffentlichen.</translation>
     </message>

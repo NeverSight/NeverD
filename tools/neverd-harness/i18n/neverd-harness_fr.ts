@@ -4252,6 +4252,14 @@ Les notes, scripts et rapports s’affichent ici.</translation>
         <translation>Démarrage impossible. Vérifiez le modèle, les accès aux outils et les limites des agents.</translation>
     </message>
     <message>
+        <source>Pause a series before the next repair after a completed repair round.</source>
+        <translation>Après un cycle de correction, suspendre la série avant la correction suivante.</translation>
+    </message>
+    <message>
+        <source>Resume an explicitly paused batch series using its checkpoint SHA-256.</source>
+        <translation>Reprendre une série de lots explicitement suspendue à l’aide du SHA-256 de son point de contrôle.</translation>
+    </message>
+    <message>
         <source>Run a trusted project batch manifest and publish only after full replay.</source>
         <translation>Exécuter un manifeste de lot approuvé du projet et ne publier qu’après avoir revalidé tout le lot.</translation>
     </message>

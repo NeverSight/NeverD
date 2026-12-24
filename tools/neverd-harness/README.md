@@ -2484,6 +2484,35 @@ those plus two new rows. Rollback uses the same command as above with
 `--batch series.json` and steps back one publication. Starting a new series
 is a new approval, not a restart of an interrupted run.
 
+##### Restart before another repair
+
+To exercise real process restarts unattended, run the
+[supervisor](examples/batch/restart_series.py) from a trusted checkout:
+
+```sh
+python3 -IB tools/neverd-harness/examples/batch/restart_series.py \
+  neverd-harness run --project "$P" --batch "$P/series.json" \
+  --attempts 6 --expert-tokens 150000 --repair-reserve-tokens 90000
+```
+
+After at least one repair, `--pause-before-repair` yields when a complete
+scan needs more work. The CLI exits **3** with `status: paused`,
+`accepted: false` and a single-use `resume_sha256`. This is not a release.
+The supervisor waits for process exit, then repeats the same invocation
+with `--resume-series SHA256` using **only the digest from stdout**. To
+resume once without pausing again, omit `--pause-before-repair` on the
+next invocation. Keep the same project, data directory, active conversation,
+model profile (including the endpoint and port), context and repair limits.
+A changed plan, input, staged or published toolchain, transcript or checkpoint
+blocks continuation. The new invocation authorizes the work, not the files.
+
+The original expert reopens its native history, including tool calls, IDs
+and paired results under the normal context limits. Old calls are not
+executed again. Pending proposals, replay requirements, earlier releases,
+attempts and token charges carry over; `resumptions` counts continuations.
+A crash during a request, update or publication is **not** a safe pause.
+Do not retry an ambiguous exit or take a digest from the project.
+
 ### Export a conversation
 
 Choose **⋯ → Export conversation…** to save the selected conversation as a

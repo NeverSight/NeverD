@@ -17190,6 +17190,10 @@ with a local test provider and real project scripts. It checks per-expert
 history across interleaved publications, digest-only recall for large
 repairs, shared limits, changed future inputs, rollback, a lost transcript,
 reply cutoffs and a replay that rejects both a previous row and a new one.
+It also restarts the CLI between repairs, compares the provider's actual
+message sequence with the persisted native calls and results, checks that
+the supervisor carries the budget forward and refuses changed checkpoints,
+inputs, profiles, ledgers or transcripts. A consumed digest cannot run twice.
 These are scheduler tests, not evidence of target-code equivalence.
 
 The [Fast series](../tools/neverd-harness/examples/fast-acceptance/README.md#run-three-batches-without-restarting)

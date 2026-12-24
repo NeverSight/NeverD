@@ -89,7 +89,16 @@ private:
   int Round = 1;
   qint64 Attempts = 0, Tokens = 0, RepairReserve = 0;
   ExpertLimits Limits;
-  bool Settled = false;
+  bool Settled = false, PauseBeforeRepair = false;
+  QMap<QString, QByteArray> ResumedContexts;
+  int Resumptions = 0;
+  qint64 PriorElapsed = 0;
+
+  QJsonObject resumeBinding() const;
+  bool pinContexts(QJsonObject &hashes, QString &error) const;
+  void pause();
+  bool resume(const QString &expected, QString &error);
+  void activate(const QJsonObject &state);
 
   QString chain() const;
   bool prepare(QString &error, const QJsonObject &published = {});
