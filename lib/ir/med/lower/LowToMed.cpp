@@ -980,6 +980,94 @@ void bindContainerHead(MedFunc &F, MedBlock &B, MedOp &Test,
   B.Ops.insert(B.Ops.begin() + (&Test - B.Ops.data()), std::move(Link));
 }
 
+// An inlined tick-device lookup compares the device pointer against the
+// broadcast device. Only the equality edge calls the broadcast getter.
+// A coincident integer in the same function is still an integer.
+bool selectsBroadcastDevice(const BinaryImage &Image, const MedFunc &F,
+                            const MedBlock &B, const MedOp &Test) {
+  const auto Address = Test.Inputs[1].ConstVal;
+  if (Image.Arch != Arch::X86 || !Image.LoadsAtLinkAddress ||
+      Image.IsRelocatable || B.Succs.size() != 2 ||
+      !Image.isDataAddress(Address))
+    return false;
+  const auto *S = Image.findSymbolAt(Address);
+  if (!S || S->Name != "tick_bc_dev" || S->Origin != NameOrigin::Stated ||
+      S->IsBoundaryGuess || S->IsFunc || S->IsSection || !S->Size)
+    return false;
+  const auto &Target = B.Ops.back().Inputs[0];
+  if (!Target.isConst())
+    return false;
+  for (int Id : B.Succs) {
+    if (size_t(Id) >= F.Blocks.size() || F.Blocks[Id].Id != Id)
+      return false;
+    const auto &Next = F.Blocks[Id];
+    if ((Next.StartAddr == Target.ConstVal) != (Test.Opcode == NdOp::INT_EQUAL))
+      continue;
+    for (const auto &Op : Next.Ops) {
+      if (Op.Dead)
+        continue;
+      if (Op.Opcode == NdOp::INDIR_CALL)
+        return false;
+      if (Op.Opcode == NdOp::CALL)
+        return !Op.SourceCallHint && Op.NumInputs && Op.Inputs[0].isConst() &&
+               Image.statedFunctionNameAt(Op.Inputs[0].ConstVal) ==
+                   "tick_get_broadcast_device";
+    }
+  }
+  return false;
+}
+
+// On i386 a nonzero per-CPU template is a linked address. In
+// &per_cpu(object, cpu), only the template moves, not the word read from
+// __per_cpu_offset[cpu]. Match the local SSA chain, not an immediate range.
+void bindIndexedPerCpuBase(MedBlock &B, const BinaryImage &Image) {
+  for (size_t I = 4; I < B.Ops.size(); ++I) {
+    auto &Add = B.Ops[I];
+    if (Add.Dead || Add.Opcode != NdOp::INT_ADD || Add.Output.Size != 4 ||
+        Add.NumInputs != 2)
+      continue;
+    const unsigned Index = Add.Inputs[0].isConst() ? 0 : 1;
+    auto &Base = Add.Inputs[Index];
+    if (!Base.isConst() || Base.Size != 4 ||
+        Base.Provenance != ConstantAddressProvenance::Scalar)
+      continue;
+    const auto &Load = B.Ops[I - 1], &Ext = B.Ops[I - 2], &Slot = B.Ops[I - 3];
+    if (Load.Dead || Load.Opcode != NdOp::LOAD || Load.NumInputs != 1 ||
+        Load.MemoryAddressSpace != NdMemoryAddressSpace::Default ||
+        Load.Output.Size != 4 || Load.Output != Add.Inputs[1 - Index] ||
+        Ext.Dead || Ext.Opcode != NdOp::INT_ZEXT || Ext.NumInputs != 1 ||
+        Ext.Output != Load.Inputs[0] || Slot.Dead ||
+        Slot.Opcode != NdOp::INT_ADD || Slot.NumInputs != 2 ||
+        Slot.Output.Size != 4 || Slot.Output != Ext.Inputs[0])
+      continue;
+    const auto &Scale = B.Ops[I - 4];
+    if (Scale.Dead || Scale.Opcode != NdOp::INT_MULT || Scale.NumInputs != 2 ||
+        Scale.Output != Slot.Inputs[0] || Scale.Output.Size != 4 ||
+        !Scale.Inputs[1].isConst() || Scale.Inputs[1].ConstVal != 4)
+      continue;
+    const auto &Table = Slot.Inputs[1];
+    if (!Table.isConst() || Table.Size != 4 ||
+        Table.Provenance != ConstantAddressProvenance::DataAddress ||
+        Slot.Inputs[0].isConst())
+      continue;
+    const auto *Area = Image.getSectionFor(Base.ConstVal);
+    if (!Area || !Area->VA || Area->Name != ".data..percpu" ||
+        !Area->isWritable() || Area->isExecutable())
+      continue;
+    const auto *Offsets = Image.findSymbolAt(Table.ConstVal);
+    const auto *Object = Image.findSymbolAt(Base.ConstVal);
+    auto Stated = [](const Symbol *S) {
+      return S && !S->IsFunc && !S->IsSection && !S->IsBoundaryGuess &&
+             S->Size && S->Origin == NameOrigin::Stated;
+    };
+    if (Stated(Offsets) && Offsets->Name == "__per_cpu_offset" &&
+        Offsets->Size >= 4 && Offsets->Size % 4 == 0 && Stated(Object) &&
+        Object->Size <= Area->Size - (Base.ConstVal - Area->VA) &&
+        Image.isDataAddress(Base.ConstVal))
+      Base.Provenance = ConstantAddressProvenance::DataAddress;
+  }
+}
+
 void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
                       unsigned Word, llvm::function_ref<int()> NewId) {
   if (B.Ops.empty() || B.Ops.back().Opcode != NdOp::COND_BR ||
@@ -996,6 +1084,10 @@ void bindComparedHead(MedFunc &F, MedBlock &B, const BinaryImage &Image,
   if (Limit.isConst()) {
     if (Limit.Provenance != ConstantAddressProvenance::Scalar)
       return;
+    if (selectsBroadcastDevice(Image, F, B, *Test)) {
+      Limit.Provenance = ConstantAddressProvenance::DataAddress;
+      return;
+    }
     if (!isX86LinuxCircularListHead(Image, Limit.ConstVal)) {
       bindContainerHead(F, B, *Test, Image, Word, NewId);
       return;
@@ -1081,8 +1173,12 @@ void bindLinkedCursors(MedFunc &Func, const BinaryImage &Image,
     return;
   const auto Word = Image.getPointerSize();
   if (Word == 4) {
-    for (auto &B : Func.Blocks)
+    for (auto &B : Func.Blocks) {
+      if (Image.Arch == Arch::X86 && Image.LoadsAtLinkAddress &&
+          !Image.IsRelocatable)
+        bindIndexedPerCpuBase(B, Image);
       bindComparedHead(Func, B, Image, Word, NewId);
+    }
     return;
   }
   using Key = std::pair<int, int>;

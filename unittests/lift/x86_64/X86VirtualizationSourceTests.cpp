@@ -7382,6 +7382,94 @@ TEST(X86LinuxKernelSource, RegparmPushJoinOnLoopCarriedStack) {
   });
 }
 
+TEST(X86LinuxKernelSource, SplitPushesRequireDisjointFrameSpills) {
+  // Each diamond either pushes and discards a word or skips it.
+  // Their interlocking SP joins precede two different argument setups.
+  // Only one arm spills through EBP after pushing the common last word.
+  for (bool Overlap : {false, true}) {
+    SCOPED_TRACE(Overlap);
+    std::vector<uint8_t> Code{0x55, 0x89, 0xe5};
+    constexpr unsigned Frame = 8;
+    Code.insert(Code.end(), {0x83, 0xec, Frame});
+    const auto Loop = Code.size();
+    for (unsigned K = 0; K < 32; ++K)
+      Code.insert(Code.end(),
+                  {0x83, 0xf8, uint8_t(K), 0x74, 4, 0x50, 0x83, 0xc4, 4});
+    Code.insert(Code.end(), {0x85, 0xc0, 0x74, 12, 0x6a, 9, 0x88, 0x85});
+    const auto Disp = Code.size();
+    Code.resize(Disp + 4);
+    llvm::support::endian::write32le(Code.data() + Disp,
+                                     Overlap ? -(Frame + 1) : -1);
+    Code.insert(Code.end(),
+                {0x6a, 5,    0xeb, 4,    0x6a, 9,    0x6a, 7,    0x6a,
+                 3,    0xba, 1,    0,    0,    0,    0xe8, 13,   0,
+                 0,    0,    0x83, 0xc4, 12,   0x85, 0xc0, 0x0f, 0x84});
+    const auto End = Code.size();
+    Code.resize(End + 4);
+    llvm::support::endian::write32le(Code.data() + End, Loop - End - 4);
+    Code.insert(Code.end(), {0xc9, 0xc3});
+    const auto Size = Code.size();
+    Code.insert(Code.end(), {0x01, 0xd0, 0x03, 0x44, 0x24, 4, 0x03, 0x44, 0x24,
+                             8, 0x03, 0x44, 0x24, 12, 0xc3});
+    auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+    I.Symbols.front().Size = Size;
+    I.addSymbol("consume_words", Entry + Size, 15, true).Origin =
+        NameOrigin::Stated;
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &Args = F.CallInfos.front().Args;
+      ASSERT_EQ(Args.size(), 5u);
+      EXPECT_EQ(Args[2].ConstVal, 3u);
+      EXPECT_NE(Args[3].Kind, MedVar::Unspecified);
+      EXPECT_FALSE(Args[3].isConst());
+      EXPECT_EQ(Args[4].Kind == MedVar::Unspecified, Overlap) << C.str();
+      if (!Overlap) {
+        ASSERT_TRUE(Args[4].isConst());
+        EXPECT_EQ(Args[4].ConstVal, 9u);
+      }
+      EXPECT_EQ(C.contains("no recovered"), Overlap) << C.str();
+    });
+  }
+}
+
+TEST(X86LinuxKernelSource, StackOnlySplitPushesExcludeAdjacentLocal) {
+  // A spill at the bottom of the local frame is adjacent to the last
+  // pushed word. Its address is known but it is not a variadic argument.
+  std::vector<uint8_t> Code{0x55, 0x89, 0xe5, 0x83, 0xec, 8};
+  const auto Loop = Code.size();
+  for (unsigned K = 0; K < 32; ++K)
+    Code.insert(Code.end(),
+                {0x83, 0xf8, uint8_t(K), 0x74, 4, 0x50, 0x83, 0xc4, 4});
+  Code.insert(Code.end(),
+              {0x89, 0x45, 0xf8, // mov [ebp-8],eax
+               0x85, 0xc0, 0x74, 4,    0x6a, 5,    0xeb,
+               2,    0x6a, 5,    0x8d, 0x45, 0xfc,    // lea eax,[ebp-4]
+               0x6a, 4,    0x6a, 3,    0x50, 0x6a, 1, // dynamic format
+               0xe8, 13,   0,    0,    0,    0x83, 0xc4,
+               20,   0x85, 0xc0, 0x0f, 0x84});
+  const auto End = Code.size();
+  Code.resize(End + 4);
+  llvm::support::endian::write32le(Code.data() + End, Loop - End - 4);
+  Code.insert(Code.end(), {0xc9, 0xc3});
+  const auto Size = Code.size();
+  Code.insert(Code.end(), {0x8b, 0x44, 0x24, 4, 0x03, 0x44, 0x24, 8, 0xc3});
+  auto I = image(Arch::X86, BinaryFormat::ELF, std::move(Code));
+  I.Symbols.front().Size = Size;
+  I.addSymbol("trace_seq_printf", Entry + Size, 9, true).Origin =
+      NameOrigin::Stated;
+  markLinkedKernel(I);
+  readX86LinuxPatchSites(I);
+  checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+    ASSERT_EQ(F.CallInfos.size(), 1u);
+    const auto &Args = F.CallInfos.front().Args;
+    ASSERT_EQ(Args.size(), 5u) << C.str();
+    EXPECT_EQ(Args[0].ConstVal, 1u);
+    EXPECT_EQ(Args[2].ConstVal, 3u);
+    EXPECT_EQ(Args[3].ConstVal, 4u);
+    EXPECT_EQ(Args[4].ConstVal, 5u);
+  });
+}
+
 TEST(X86LinuxKernelSource, BalancedPopsBeforeSplitPushesHaveACommonBase) {
   // One path pops a second earlier push. Neither popped word is an
   // argument. The loop prevents using the entry SP as an absolute base.
@@ -10428,6 +10516,8 @@ TEST(X86LinuxKernelSource, PathComparisonUsesOnlyTheTwoStringOperands) {
 TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
   enum Case {
     Spin,
+    LockIrq,
+    UnlockIrq,
     Semaphore,
     Mutex,
     Unlock,
@@ -10440,13 +10530,15 @@ TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
   };
   for (auto A : {Arch::X86, Arch::X64}) {
     SCOPED_TRACE(static_cast<int>(A));
-    for (auto K : {Spin, Semaphore, Mutex, Unlock, Member, Short, OnePast,
-                   CrossSection, OtherCallee, Guessed}) {
+    for (auto K : {Spin, LockIrq, UnlockIrq, Semaphore, Mutex, Unlock, Member,
+                   Short, OnePast, CrossSection, OtherCallee, Guessed}) {
       SCOPED_TRACE(K);
-      const bool Exact = K == Spin || K == Semaphore || K == Mutex ||
-                         K == Unlock || K == OtherCallee || K == Guessed;
-      const bool Relocated = K == Spin || K == Semaphore || K == Mutex ||
-                             K == Unlock || K == Member;
+      const bool Exact = K == Spin || K == LockIrq || K == UnlockIrq ||
+                         K == Semaphore || K == Mutex || K == Unlock ||
+                         K == OtherCallee || K == Guessed;
+      const bool Relocated = K == Spin || K == LockIrq || K == UnlockIrq ||
+                             K == Semaphore || K == Mutex || K == Unlock ||
+                             K == Member;
       const va_t Address = SiteTable + (Exact ? 0 : 4);
       const bool Wide = A == Arch::X64;
       std::vector<uint8_t> Code;
@@ -10467,7 +10559,9 @@ TEST(X86LinuxKernelSource, LockArgumentRequiresTheStatedPointer) {
       I.LoadsAtLinkAddress = true;
       I.Symbols.front().Size = Size;
       I.Symbols.front().Origin = NameOrigin::Stated;
-      const char *Name = K == Semaphore     ? "down_read"
+      const char *Name = K == LockIrq       ? "_raw_spin_lock_irq"
+                         : K == UnlockIrq   ? "_raw_spin_unlock_irq"
+                         : K == Semaphore   ? "down_read"
                          : K == Mutex       ? "mutex_lock"
                          : K == Unlock      ? "mutex_unlock"
                          : K == OtherCallee ? "take_value"
@@ -13693,6 +13787,58 @@ TEST(X86LinuxKernelSource, I386PointerGetterRequiresItsOwnObject) {
   }
 }
 
+TEST(X86LinuxKernelSource,
+     BroadcastChoiceRelocatesTheComparedDeviceAndCpuBase) {
+  enum Case { Linked, OtherGetter, OtherTable, OtherScale, Unlinked };
+  for (auto K : {Linked, OtherGetter, OtherTable, OtherScale, Unlinked}) {
+    SCOPED_TRACE(K);
+    // cmp eax,dev; je broadcast; mov eax,template; add eax,[offsets+edx*4]; ret
+    std::vector<uint8_t> Code{
+        0x3d, 0, 0, 0, 0, 0x74, 13,   0xb8, 0, 0, 0, 0,    0x03, 0x04,
+        0x95, 0, 0, 0, 0, 0xc3, 0xe8, 1,    0, 0, 0, 0xc3, 0xc3};
+    llvm::support::endian::write32le(Code.data() + 1, SiteData);
+    llvm::support::endian::write32le(Code.data() + 8, SiteTable);
+    llvm::support::endian::write32le(Code.data() + 15, SiteData + 8);
+    auto I = linkedSiteImage(Arch::X86, std::move(Code), ".data..percpu", 8);
+    if (K == OtherScale)
+      I.Segments.front().Data[14] = 0x55; // not a 4-byte offset array
+    I.LoadsAtLinkAddress = K != Unlinked;
+    I.Symbols.front().Size = 26;
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.addSymbol(K == OtherGetter ? "read_number" : "tick_get_broadcast_device",
+                Entry + 26, 1, true)
+        .Origin = NameOrigin::Stated;
+    I.addSymbol("tick_bc_dev", SiteData, 8, false).Origin = NameOrigin::Stated;
+    I.addSymbol("tick_cpu_device", SiteTable, 8, false).Origin =
+        NameOrigin::Stated;
+    I.addSymbol(K == OtherTable ? "other_values" : "__per_cpu_offset",
+                SiteData + 8, 8, false)
+        .Origin = NameOrigin::Stated;
+    readX86LinuxPatchSites(I);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      bool Device = false, Base = false;
+      for (const auto &B : F.Blocks)
+        for (const auto &Op : B.Ops) {
+          if (Op.Dead || Op.NumInputs != 2)
+            continue;
+          for (unsigned J : {0u, 1u}) {
+            const auto &V = Op.Inputs[J];
+            if (!V.isConst() ||
+                V.Provenance != ConstantAddressProvenance::DataAddress)
+              continue;
+            if (Op.Opcode == NdOp::INT_EQUAL || Op.Opcode == NdOp::INT_NOTEQUAL)
+              Device |= V.ConstVal == SiteData;
+            if (Op.Opcode == NdOp::INT_ADD)
+              Base |= V.ConstVal == SiteTable;
+          }
+        }
+      EXPECT_EQ(Device, K == Linked || K == OtherTable || K == OtherScale)
+          << C.str();
+      EXPECT_EQ(Base, K == Linked || K == OtherGetter) << C.str();
+    });
+  }
+}
+
 TEST(X86LinuxKernelSource, I386TraceVaListIsTheThirdRegisterNotVarargs) {
   // The format and list are forwarded in EDX and ECX even though the
   // caller only sets up EAX. The omitted body must not imply cdecl.
@@ -16479,6 +16625,80 @@ static void addCallbackBTF(BinaryImage &I, const uint32_t (&Types)[N],
   BTF.Size = BTF.FileSz = Data.Size;
   I.Segments.push_back(std::move(Data));
   I.Sections.push_back(BTF);
+}
+
+TEST(X86LinuxKernelSource, IndexedMapCheckNeedsABoundedSlotAndANamedMethod) {
+  enum Case {
+    Match,
+    Moved,
+    OtherMember,
+    Short,
+    OtherIndex,
+    OtherTable,
+    NoMask
+  };
+  for (auto K :
+       {Match, Moved, OtherMember, Short, OtherIndex, OtherTable, NoMask}) {
+    SCOPED_TRACE(K);
+    constexpr va_t Table = Entry + 0x2000;
+    const uint8_t Field = K == Moved ? 8 : 0;
+    // The comparison is on the zero-extended copy of the index. Mask
+    // that same index, then load a pointer and its mutable method.
+    const uint8_t MaskOp = K == NoMask ? 0x09 : 0x21;
+    const uint8_t MaskDst = K == OtherIndex ? 0xd1 : 0xd0;
+    auto I = image(Arch::X64, BinaryFormat::ELF,
+                   {0x8b,   7,                // mov eax,[rdi]
+                    0x89,   0xc2,             // mov edx,eax
+                    0x48,   0x83,    0xfa, 4, // cmp rdx,4
+                    0x48,   0x19,    0xd2,    // sbb rdx,rdx
+                    MaskOp, MaskDst,          // and eax,edx
+                    0x48,   0x8b,    4,    0xc5,  0,
+                    0,      0,       0,              // mov rax,[table+rax*8]
+                    0x48,   0x8b,    0x40, Field,    // mov rax,[rax+field]
+                    0xbe,   7,       0,    0,     0, // mov esi,7 (scratch)
+                    0xff,   0xd0,                    // call rax
+                    0xc3});                          // ret
+    llvm::support::endian::write32le(I.Segments.front().Data.data() + 17,
+                                     Table);
+    I.Symbols.front().Origin = NameOrigin::Stated;
+    I.LoadsAtLinkAddress = true;
+    I.Symbols.front().Name = "map_create";
+    Segment Data;
+    Data.VA = Table;
+    Data.Flags = SegmentFlags::Readable;
+    Data.Size = Data.FileSz = 4 * 8;
+    Data.Data.resize(Data.Size);
+    I.Segments.push_back(std::move(Data));
+    I.addSymbol(K == OtherTable ? "other_types" : "bpf_map_types", Table,
+                (K == Short ? 3 : 4) * 8, false)
+        .Origin = NameOrigin::Stated;
+    constexpr char Names[] = "\0bpf_map_ops\0map_alloc_check\0other\0int\0";
+    const uint32_t Types[] = {
+        35, 0x01000000,         4,  32, // 1 int
+        0,  0x02000000,         0,      // 2 void *
+        0,  0x0d000001,         1,  0,
+        2,                         // 3 int(void *)
+        0,  0x02000000,         3, // 4 function pointer
+        1,  0x04000001,         16, K == OtherMember ? 29u : 13u,
+        4,  unsigned(Field) * 8 // 5 bpf_map_ops
+    };
+    addCallbackBTF(I, Types, Names);
+    checkKernelProjection(I, [&](const MedFunc &F, llvm::StringRef C) {
+      ASSERT_EQ(F.CallInfos.size(), 1u);
+      const auto &CI = F.CallInfos.front();
+      ASSERT_TRUE(CI.IsIndirect);
+      const auto &Op = F.Blocks[CI.BlockId].Ops[CI.OpIdx];
+      const bool Bound = K == Match || K == Moved;
+      ASSERT_EQ(bool(Op.IntegerCallSignature), Bound) << C.str();
+      if (Bound) {
+        EXPECT_EQ(CI.Args.size(), 1u);
+        EXPECT_EQ(Op.IntegerCallSignature->Parameters.front().Register,
+                  x86reg::RDI);
+        EXPECT_EQ(Op.Output.Size, 8u); // full physical RAX
+        EXPECT_FALSE(C.contains("no recovered")) << C.str();
+      }
+    });
+  }
 }
 
 TEST(X86LinuxKernelSource, ProtocolDispatchNeedsABoundedIndexOnEveryPath) {

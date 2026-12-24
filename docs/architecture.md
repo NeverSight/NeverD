@@ -19296,7 +19296,12 @@ together. The proof needs an entry seed and agreement on every backedge,
 including adjustments between joins. Reject ambiguous definitions,
 exceptional joins, overflow and exhausted work budgets. A proved offset
 identifies a slot in the original frame; it does not introduce a return
-address on a direct transfer to a cold fragment.
+address on a direct transfer to a cold fragment. For a fixed i386 regparm
+tail the same proof can place the call SP after a shared push suffix.
+Use the resulting delta to check intervening frame spills byte for byte.
+An unknown or overlapping write still blocks the earlier argument.
+Do not extend an open variadic list this way: an adjacent frame local
+is not evidence of an extra argument.
 
 A bit scan's zero-source path can retain its old destination. LowIR
 removes this read before computing call summaries only if every incoming
@@ -19921,8 +19926,9 @@ that live base and its immediate dispatch (a memory call, register call
 or matching retpoline). Do not substitute the saved frame slot's address,
 a pre-unlock value, or the method pointer for the receiver.
 
-For linked x86 calls to raw spin lock/trylock/unlock, mutex and read/write
-semaphore helpers, the native-width lock argument must follow its stated
+For linked x86 calls to raw spin lock/trylock/unlock (including lock and
+unlock with IRQs disabled), mutex and read/write semaphore helpers, the
+native-width lock argument must follow its stated
 data object when the image moves. A zero-sized lockdep key at the same
 address is not the lock's extent. Bind at the final call use, not by
 numeric value; a PHI requires the same constant on every incoming edge. A
@@ -20345,6 +20351,9 @@ For IPv4 and IPv6 offload tables on amd64, prove a pointer-scale load
 from the whole 256-slot object and a zero-extended protocol byte on
 every reaching path. Use the corresponding registration prototype for
 the loaded member signature, not the contents of any particular slot.
+For the indexed map check, require the actual table extent, the unsigned
+compare and carry mask on the same index, and the named BTF method on
+every path. The mask proves a bound, not a constant target.
 
 For a Linux logger that permits a missing format, an explicit null
 consumes no variadic arguments and remains null in C. A per-CPU template
@@ -20407,6 +20416,10 @@ Bind a broadcast clock getter's constant return to its own stated data
 object before LLVM propagates it into callers. Do not replace a load of
 a dynamically allocated mask with the address of the pointer variable.
 Compare both layouts with the getters selected and with external getters.
+In an inlined i386 lookup the comparison against the broadcast device
+must move with that object on the equality path to the getter. A linked
+nonzero per-CPU template plus a word from `__per_cpu_offset[cpu]` relocates
+the template base, not the value of the offset or a same-valued integer.
 
 For the x86-64 module relocation writer, require a linked kernel, the
 entry store of the copy routine, a second store of `text_poke` to that
