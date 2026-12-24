@@ -6242,6 +6242,21 @@ It verifies every result and checks canonical dump hashes outside the measured
 interval. Its single-thread timings exclude pipeline-owned interprocedural
 summaries and do not establish end-to-end CLI or GUI latency.
 
+`NeverDRemoteDebugTests` checks the GDB remote client against stubs the test
+serves on a local socket, on every host: a refused packet sent again, a
+reply of a wrong checksum asked for again, a description in GDB's layout (in
+two files, in parts, with registers commented out) and in `lldb-server`'s
+(offsets in no order of the numbers, parts of registers, a register past the
+`g` packet), memory in chunks the packet size bounds, a breakpoint stepped
+past where the thread stands, a run interrupted when it does not stop, and
+an auxiliary vector of escaped bytes. `NeverDDebugRemoteCLI`
+(`tools/neverd/tests/debug_remote_test.py`) runs `neverd debug` against a
+stub of its own for the command's reports and failures, and, where the host
+has `lldb-server` or `gdbserver` and a C compiler, against a program under
+the real stub: a breakpoint by function name, memory by symbol name, a step
+off the breakpoint, a watchpoint, and the exit status. A host without them,
+or one that forbids tracing, skips that part and says so.
+
 `NeverDAppleCompressionTests` decodes streams Apple's reference LZFSE encoder
 wrote (a block of compressed tables over text and over zeros, an LZVN block),
 the same block with its tables written out, a raw block that the next block's

@@ -162,6 +162,11 @@ add_neverd_unittest(NeverDAppleCompressionTests
   LINK_COMPONENTS Compression
 )
 
+add_neverd_unittest(NeverDRemoteDebugTests
+  RemoteDebugTests.cpp
+  LINK_COMPONENTS RemoteDebug
+)
+
 add_neverd_unittest(NeverDSupportHostMemoryTests
   SupportHostMemoryTests.cpp
   LINK_COMPONENTS Support

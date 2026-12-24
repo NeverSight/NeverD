@@ -111,6 +111,8 @@ static int realMain(int Argc, char *Argv[]) {
   // ne reads an NE module's tables, which no loader of NeverD lifts.
   if (NECmd)
     return runNEModule();
+  if (DebugCmd)
+    return runDebug();
   if (ObjdumpCmd) {
     InputFile.setValue(ObjectDumpInput.getValue());
     return runObjdump();
