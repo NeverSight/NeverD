@@ -1253,6 +1253,10 @@ void discardConflictingAliases(const BinaryImage &Image, X86LinuxCalls &Calls,
       continue;
     if (It->second != &S) {
       Calls.Direct.erase(S.Addr);
+      if (Calls.GetUser64 == S.Addr)
+        Calls.GetUser64 = InvalidVA;
+      if (Calls.GetUser64NoCheck == S.Addr)
+        Calls.GetUser64NoCheck = InvalidVA;
       Calls.Pairs.erase(S.Addr);
     }
     Selected.erase(It);
@@ -5663,6 +5667,19 @@ std::shared_ptr<const X86LinuxCalls> x86LinuxCalls(const BinaryImage &Image) {
       Read = &S;
     else if (S.Name == "is_ISA_range")
       Range = S.Addr;
+    // Unlike a C long long result, this load also returns a separate
+    // status. The checked and unchecked helpers have distinct fault paths.
+    if (S.IsFunc &&
+        (S.Name == "__get_user_8" || S.Name == "__get_user_nocheck_8")) {
+      if (S.Size && Image.isCodeRange(S.Addr, S.Size) &&
+          !Image.functionHasBytePatch(S.Addr) &&
+          Selected.try_emplace(S.Addr, &S).second) {
+        auto &Target = S.Name == "__get_user_8" ? Calls->GetUser64
+                                                : Calls->GetUser64NoCheck;
+        Target = S.Addr;
+      }
+      continue;
+    }
     bool Pair = i386LinuxPairResult(S.Name, WidePhysical);
     auto ABI = i386LinuxAssemblyCall(Image, S, WidePhysical, WidePte, Pair);
     if ((!ABI && !Pair) || !Image.isCodeAddress(S.Addr) ||

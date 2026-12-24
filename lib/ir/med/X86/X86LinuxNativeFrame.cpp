@@ -1,0 +1,386 @@
+//===- X86LinuxNativeFrame.cpp - Physical Linux transfers ----------------===//
+//
+// NeverD Decompiler
+//
+//===----------------------------------------------------------------------===//
+/// \file
+/// The control page is entered by RET with no caller PC. In particular a C
+/// prologue, even one that later restores ESP, corrupts the peer's frame.
+//===----------------------------------------------------------------------===//
+
+#include "neverd/ir/med/X86/X86LinuxNativeFrame.h"
+
+#include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/LinuxKernelTypes.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/Support/Endian.h"
+
+#include <capstone/capstone.h>
+#include <cstdint>
+#include <string>
+
+namespace neverd {
+namespace {
+const Symbol *linked(const BinaryImage &Image, va_t PC) {
+  const auto *S = Image.findSymbolAt(PC);
+  return S && !S->IsSection && !S->IsBoundaryGuess &&
+                 S->Origin == NameOrigin::Stated && Image.isCodeAddress(PC)
+             ? S
+             : nullptr;
+}
+
+// Decoder handles are pooled. ATT syntax also changes operand order;
+// never switch a handle that a later lift will use.
+class FrameDecoder {
+  csh Handle = 0;
+  cs_insn *Insn = nullptr;
+
+public:
+  explicit FrameDecoder(cs_mode Mode) {
+    if (cs_open(CS_ARCH_X86, Mode, &Handle) == CS_ERR_OK &&
+        cs_option(Handle, CS_OPT_DETAIL, CS_OPT_ON) == CS_ERR_OK &&
+        cs_option(Handle, CS_OPT_SYNTAX, CS_OPT_SYNTAX_ATT) == CS_ERR_OK)
+      Insn = cs_malloc(Handle);
+  }
+
+  FrameDecoder(const FrameDecoder &) = delete;
+  FrameDecoder &operator=(const FrameDecoder &) = delete;
+  ~FrameDecoder() {
+    if (Insn)
+      cs_free(Insn, 1);
+    if (Handle)
+      cs_close(&Handle);
+  }
+
+  const cs_insn *read(const uint8_t *&Cursor, size_t &Left, uint64_t &PC) {
+    if (!Insn || !cs_disasm_iter(Handle, &Cursor, &Left, &PC, Insn) ||
+        !Insn->detail)
+      return nullptr;
+    return Insn;
+  }
+};
+
+void appendInstruction(std::string &Text, const cs_insn &I) {
+  Text += I.mnemonic;
+  if (*I.op_str) {
+    Text += ' ';
+    Text += I.op_str;
+  }
+}
+
+// arch/x86/kernel/relocate_kernel_32.S. Keep the two RET destinations,
+// both page swaps and the peer's returning edge together. Labels must be
+// recomputed by the assembler: even a different encoding of a short jump
+// moves the CALL/POP used to find the physical control page.
+std::string controlPage(const BinaryImage &Image, const Symbol &Entry) {
+  const auto Size = Entry.Size;
+  if (Size < 3 || Size > 4096 || !Image.isCodeRange(Entry.Addr, Size) ||
+      Image.hasBytePatchIn(Entry.Addr, Size))
+    return {};
+  const auto *Code = Image.readVA(Entry.Addr, Size);
+  if (!Code || Code[0] != 0x6a || Code[1] != 0 || Code[2] != 0x52)
+    return {};
+
+  const auto End = Entry.Addr + Size;
+  const auto *Virtual = linked(Image, End);
+  if (!Virtual || Virtual->Name != "virtual_mapped")
+    return {};
+  FrameDecoder D(CS_MODE_32);
+  va_t Resume = InvalidVA, Page = InvalidVA, Swap = InvalidVA;
+  unsigned Returns = 0, Swaps = 0;
+  bool Peer = false, NewStack = false, VirtualPC = false;
+  llvm::SmallDenseMap<va_t, unsigned, 4> Targets;
+  unsigned NextLabel = 1, ResumeLabel = 0;
+  std::string Text = "0:";
+  auto *Cursor = Code;
+  size_t Left = Size;
+  uint64_t Next = Entry.Addr;
+  while (Left) {
+    const auto PC = Next;
+    const auto *Bytes = Cursor;
+    const auto *I = D.read(Cursor, Left, Next);
+    if (!I)
+      return {};
+    const auto &X = I->detail->x86;
+    Text += "\n\t";
+    if (auto It = Targets.find(PC); It != Targets.end()) {
+      Text += std::to_string(It->second) + ": ";
+      Targets.erase(It);
+    }
+    const auto Local = [&](va_t Address) {
+      auto [It, Fresh] = Targets.try_emplace(Address, NextLabel);
+      NextLabel += Fresh;
+      return std::to_string(It->second) + "f";
+    };
+    if (I->id == X86_INS_CALL && X.op_count == 1 &&
+        X.operands[0].type == X86_OP_IMM) {
+      const va_t To = uint32_t(X.operands[0].imm);
+      if (To == Next) {
+        if (!Peer || Resume != InvalidVA || End - Next < 7 ||
+            Bytes[I->size] != 0x5b || Bytes[I->size + 1] != 0x81 ||
+            Bytes[I->size + 2] != 0xeb)
+          return {};
+        Resume = To;
+        Page =
+            uint32_t(To - llvm::support::endian::read32le(Bytes + I->size + 3));
+        const auto *Base = linked(Image, Page);
+        if (!Base || Base->Name != "relocate_kernel" || Page >= Entry.Addr ||
+            Base->Size != Entry.Addr - Page)
+          return {};
+        Text += "calll " + Local(To);
+        ResumeLabel = Targets.lookup(To);
+      } else {
+        const auto *Helper = linked(Image, To);
+        if (!Helper || Helper->Name != "swap_pages" ||
+            Image.functionHasBytePatch(To) || Swaps > 1 ||
+            (Swaps && (Swap != To || Page == InvalidVA)))
+          return {};
+        Swap = To;
+        ++Swaps;
+        Text += "calll swap_pages";
+      }
+    } else if (I->id == X86_INS_JE || I->id == X86_INS_JNE ||
+               I->id == X86_INS_JMP) {
+      if (X.op_count != 1 || X.operands[0].type != X86_OP_IMM)
+        return {};
+      const va_t To = uint32_t(X.operands[0].imm);
+      if (To < Next || To >= End)
+        return {};
+      Text += std::string(I->mnemonic) + " " + Local(To);
+    } else if (Resume != InvalidVA && PC == Resume + 1) {
+      // Use the emitted label, not the original offset of the CALL/POP.
+      Text += "subl $(" + std::to_string(ResumeLabel) + "b-0b+" +
+              std::to_string(Entry.Addr - Page) + "), %ebx";
+    } else {
+      switch (I->id) {
+      case X86_INS_MOV:
+        if (X.op_count == 2 && X.operands[0].type == X86_OP_MEM &&
+            X.operands[1].type == X86_OP_REG &&
+            X.operands[1].reg == X86_REG_ESP)
+          NewStack = true;
+        break;
+      case X86_INS_CALL:
+        if (!NewStack || Returns != 1 || Peer || X.op_count != 1 ||
+            X.operands[0].type != X86_OP_REG ||
+            X.operands[0].reg != X86_REG_EDX)
+          return {};
+        Peer = true;
+        break;
+      case X86_INS_ADD:
+        if (Page != InvalidVA && X.op_count == 2 &&
+            X.operands[0].type == X86_OP_IMM &&
+            uint32_t(X.operands[0].imm) == End - Page &&
+            X.operands[1].type == X86_OP_REG &&
+            X.operands[1].reg == X86_REG_EAX)
+          VirtualPC = true;
+        break;
+      case X86_INS_RET:
+        if (X.op_count ||
+            (Returns == 0 ? Swaps != 1 || NewStack
+                          : Returns != 1 || Swaps != 2 || !VirtualPC))
+          return {};
+        ++Returns;
+        break;
+      case X86_INS_PUSH:
+      case X86_INS_POP:
+      case X86_INS_OR:
+      case X86_INS_AND:
+      case X86_INS_XOR:
+      case X86_INS_TEST:
+      case X86_INS_LEA:
+      case X86_INS_INT3:
+        break;
+      default:
+        return {};
+      }
+      appendInstruction(Text, *I);
+    }
+  }
+  if (!Targets.empty())
+    return {};
+  return Returns == 2 && Code[Size - 1] == 0xcc && Code[Size - 2] == 0xc3
+             ? Text
+             : std::string{};
+}
+
+// arch/x86/kernel/ftrace_64.S. The register save area is live across
+// global inner labels. Keep a single patchable call and a single restore
+// per path; never turn a fallthrough into a C call pushing another PC.
+std::string traceFrame(const BinaryImage &Image, const Symbol &Entry) {
+  // The save area spans several separately selectable ELF labels.
+  // Relocate fallthrough as JMP, including TEST -> JNE: a CALL would
+  // displace the flags slot even if its callee had no C prologue.
+  const llvm::StringRef Name = Entry.Name;
+  const bool Regs = Name.starts_with("ftrace_regs_");
+  const bool Flags = Name == "ftrace_regs_caller_jmp";
+  const bool Setup = Name == (Regs ? "ftrace_regs_caller" : "ftrace_caller");
+  const bool Ops = Name.ends_with("_caller_op_ptr");
+  const auto *Owner =
+      Image.findSymbol(Regs ? "ftrace_regs_caller" : "ftrace_caller");
+  if (!Owner || !Owner->IsFunc || Owner->Origin != NameOrigin::Stated ||
+      Owner->IsBoundaryGuess || Entry.Addr < Owner->Addr ||
+      Entry.Addr - Owner->Addr >= Owner->Size ||
+      !Image.isCodeRange(Owner->Addr, Owner->Size) ||
+      Image.hasBytePatchIn(Owner->Addr, Owner->Size))
+    return {};
+  const auto End = Owner->Addr + Owner->Size;
+  const auto *Exit =
+      Image.findSymbol(Regs ? "ftrace_regs_caller_end" : "ftrace_caller_end");
+  if (!Exit || Exit->Addr <= Entry.Addr || Exit->Addr >= End ||
+      Exit->Origin != NameOrigin::Stated || Exit->IsBoundaryGuess)
+    return {};
+  const Symbol *Fallthrough = nullptr;
+  if (Setup || Ops || (Regs && !Flags)) {
+    const auto Next =
+        Setup ? (Regs ? "ftrace_regs_caller_op_ptr" : "ftrace_caller_op_ptr")
+        : Ops ? (Regs ? "ftrace_regs_call" : "ftrace_call")
+              : "ftrace_regs_caller_jmp";
+    Fallthrough = Image.findSymbol(Next);
+    if (!Fallthrough || Fallthrough->Origin != NameOrigin::Stated ||
+        Fallthrough->IsBoundaryGuess || Fallthrough->Addr <= Entry.Addr ||
+        Fallthrough->Addr >= Exit->Addr)
+      return {};
+  }
+  size_t Left = (Fallthrough ? Fallthrough->Addr : End) - Entry.Addr;
+  const auto *Cursor = Image.readVA(Entry.Addr, Left);
+  if (!Cursor)
+    return {};
+  FrameDecoder D(CS_MODE_64);
+  uint64_t Next = Entry.Addr;
+  va_t Alternate = InvalidVA;
+  unsigned Returns = 0;
+  bool LoadedOps = false;
+  unsigned Prev = X86_INS_INVALID;
+  std::string Text;
+  const auto First = Flags    ? X86_INS_JNE
+                     : Ops    ? X86_INS_MOV
+                     : !Setup ? X86_INS_CALL
+                     : Regs   ? X86_INS_PUSHFQ
+                              : X86_INS_SUB;
+  while (Left) {
+    const auto PC = Next;
+    const auto *I = D.read(Cursor, Left, Next);
+    if (!I)
+      return {};
+    const auto &X = I->detail->x86;
+    if (PC != Entry.Addr)
+      Text += "\n\t";
+    if (PC == Alternate)
+      Text += "1: ";
+    if (PC == Entry.Addr && I->id != First)
+      return {};
+    switch (I->id) {
+    case X86_INS_JNE:
+      if (!Flags || PC != Entry.Addr || X.op_count != 1 ||
+          X.operands[0].type != X86_OP_IMM)
+        return {};
+      Alternate = X.operands[0].imm;
+      if (Alternate <= Exit->Addr || Alternate >= End)
+        return {};
+      Text += "jne 1f";
+      break;
+    case X86_INS_CALL:
+    case X86_INS_JMP: {
+      if (X.op_count != 1 || X.operands[0].type != X86_OP_IMM)
+        return {};
+      const auto *To = linked(Image, X.operands[0].imm);
+      if (I->id == X86_INS_CALL) {
+        if (PC != Entry.Addr || !To || To->Name != "ftrace_stub")
+          return {};
+        Text += "callq ftrace_stub";
+      } else {
+        if (!To || To->Name != "__x86_return_thunk" ||
+            (Flags && Prev != X86_INS_POPFQ) ||
+            (!Returns && PC != Exit->Addr) ||
+            Next != (Flags && !Returns ? Alternate : End))
+          return {};
+        ++Returns;
+        Text += "jmp __x86_return_thunk";
+      }
+      break;
+    }
+    case X86_INS_MOV:
+    case X86_INS_LEA:
+    case X86_INS_ADD:
+    case X86_INS_SUB:
+    case X86_INS_TEST:
+    case X86_INS_PUSHFQ:
+    case X86_INS_POPFQ: {
+      // Apart from the one relocatable global, all memory operands must
+      // be relative to the inherited stack. No numeric image addresses.
+      bool Global = false;
+      for (unsigned J = 0; J < X.op_count; ++J) {
+        const auto &Op = X.operands[J];
+        if (Op.type != X86_OP_MEM)
+          continue;
+        if (Op.mem.index != X86_REG_INVALID ||
+            Op.mem.segment != X86_REG_INVALID)
+          return {};
+        if (Op.mem.base == X86_REG_RSP)
+          continue;
+        if (!Ops || PC != Entry.Addr || Op.mem.base != X86_REG_RIP || J ||
+            Op.size != 8 || X.op_count != 2 ||
+            X.operands[1].type != X86_OP_REG ||
+            X.operands[1].reg != X86_REG_RDX)
+          return {};
+        const auto *Data = Image.findSymbolAt(Next + Op.mem.disp);
+        if (!Data || Data->Name != "function_trace_op" || Data->IsFunc ||
+            Data->Origin != NameOrigin::Stated || Data->Size != 8 ||
+            !Image.isDataAddress(Data->Addr))
+          return {};
+        Global = LoadedOps = true;
+      }
+      if (Global)
+        Text += "movq function_trace_op(%rip), %rdx";
+      else
+        appendInstruction(Text, *I);
+      break;
+    }
+    default:
+      return {};
+    }
+    Prev = I->id;
+  }
+  if (Fallthrough) {
+    if (Ops != LoadedOps || (Regs && !Setup && !Ops && Prev != X86_INS_TEST))
+      return {};
+    Text += "\n\tjmp " + Fallthrough->Name;
+  } else if (Returns != (Flags ? 2u : 1u))
+    return {};
+  return Text;
+}
+} // namespace
+
+std::string x86LinuxNativeFrame(const BinaryImage &Image, va_t Entry,
+                                llvm::StringRef Name) {
+  const bool Restore = Image.Arch == Arch::X86 && Name == "identity_mapped";
+  const bool StackJump =
+      Image.Arch == Arch::X64 && (Name == "__x86_indirect_its_thunk_rsp" ||
+                                  Name == "__x86_indirect_thunk_rsp");
+  const bool Trace =
+      Image.Arch == Arch::X64 &&
+      (Name == "ftrace_caller" || Name == "ftrace_caller_op_ptr" ||
+       Name == "ftrace_call" || Name == "ftrace_regs_caller" ||
+       Name == "ftrace_regs_caller_op_ptr" || Name == "ftrace_regs_call" ||
+       Name == "ftrace_regs_caller_jmp");
+  if ((!Restore && !StackJump && !Trace) || !Image.isELF() ||
+      Image.IsRelocatable || !isLinuxKernelTypeImage(Image))
+    return {};
+  const auto *S = linked(Image, Entry);
+  if (!S || S->Name != Name)
+    return {};
+  if (Restore)
+    return controlPage(Image, *S);
+  if (Trace)
+    return traceFrame(Image, *S);
+  // A prologue would change the jump destination itself.
+  if ((!S->Size || S->Size == 2) && Image.isCodeRange(Entry, 2) &&
+      !Image.hasBytePatchIn(Entry, 2)) {
+    const auto *Code = Image.readVA(Entry, 2);
+    if (Code && Code[0] == 0xff && Code[1] == 0xe4)
+      return "jmpq *%rsp";
+  }
+  return {};
+}
+} // namespace neverd

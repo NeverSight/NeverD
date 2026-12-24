@@ -8967,6 +8967,18 @@ register callbacks. Where a bitmap search and an SMP dispatch share a
 mask, check both uses against the relocated address. The bit count stays
 numeric. In a named Xen suspend hook, popping the wait word into EAX
 during stack cleanup does not make it an integer result.
+For the i386 eight-byte user load, vary both halves of the signal mask
+and check them at the consumer. Run a zero- and a nonzero-length list
+through the actual indirect successor, not a returning stub. For the
+control page check both PAE settings, both stack choices and the peer
+return. Distinguish intercepted control-register writes from a hardware
+paging test. On amd64, check the RSP jump target before any prologue,
+both incoming flags paths through the tracing epilogue and a callback
+that changes the saved PC. For a folded cold error exit check the warning,
+state changes, free order and canary failure as well as the error code.
+A nested backedge alone is not evidence of reachability; a branch from
+another region to that very same statement must still work.
+
 In a specialized Xen machine-log reader, compare the
 guest handle passed to the fetch operation even when the compiler has
 eliminated the converter's original pointer argument.

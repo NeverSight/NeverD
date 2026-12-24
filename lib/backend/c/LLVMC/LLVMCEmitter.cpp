@@ -1426,6 +1426,11 @@ void LLVMCWriter::writeIncludes(llvm::Module &Mod) {
          (GuardAnalysisOnlyFunctions && isAnalysisOnlyFunction(Fn) &&
           functionNeedsAnalysisOnlyEHWrap(Fn))))
       Headers.insert("excpt.h");
+    // A native physical frame is one basic asm body, not a single
+    // system-register intrinsic. The function writer checks its complete
+    // instruction sequence against the linked image before emitting it.
+    if (Fn.hasFnAttribute("neverd.x86_linux_frame"))
+      continue;
     for (auto &BB : Fn) {
       for (auto &Inst : BB) {
         if (const auto *Call = llvm::dyn_cast<llvm::CallInst>(&Inst);
