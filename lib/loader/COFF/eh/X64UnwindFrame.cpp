@@ -173,4 +173,24 @@ x64UnwindMachineFrameAt(const ExceptionFunction &EH, va_t PC) {
   return Result;
 }
 
+bool x64EntersBelowAnErrorCode(const ExceptionFunction &EH) {
+  if ((EH.Encoding != ExceptionEncoding::X64UnwindV1 &&
+       EH.Encoding != ExceptionEncoding::X64UnwindV2) ||
+      EH.UnwindOperations.empty())
+    return false;
+  // The machine frame precedes the prologue: the last code, at offset 0, and
+  // the only operation there. Where others share the offset, a stub built
+  // what the codes describe before it jumped to the function, or the codes
+  // lay a saved context out: neither says where the stack pointer stood when
+  // the processor was done.
+  auto Ops = llvm::ArrayRef(EH.UnwindOperations);
+  const UnwindOperation &First = Ops.back();
+  return First.Kind == UnwindOperationKind::PushMachineFrame &&
+         !First.CodeOffset && First.OpInfo == 1 &&
+         llvm::none_of(Ops.drop_back(), [](const UnwindOperation &Op) {
+           return !Op.CodeOffset && Op.Kind != UnwindOperationKind::Epilog &&
+                  Op.Kind != UnwindOperationKind::Spare;
+         });
+}
+
 } // namespace neverd

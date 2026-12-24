@@ -2310,6 +2310,81 @@ TEST(SEHFilterValue, AKeptFrameThatLeavesKeepsTheTemporary) {
   EXPECT_NE(E.find("sub_140001080("), std::string::npos) << P;
 }
 
+// --- A function the processor enters ---
+
+/// The handler of a processor exception: `push rbp; sub rsp,0x28;
+/// movaps [rsp+0x10],xmm0; movaps xmm1,[rsp+0x10]; add rsp,0x28; pop rbp;
+/// add rsp,8; iretq`, below a machine frame with or without an error code.
+BinaryImage makeExceptionEntryImage(bool ErrorCode) {
+  BinaryImage Img;
+  Img.Arch = Arch::X64;
+  Img.Bits = Bitness::Bits64;
+  Img.Format = BinaryFormat::COFF;
+  Img.Base = 0x140000000;
+  Img.Entry = Entry;
+  Segment Text;
+  Text.Name = ".text";
+  Text.VA = Entry;
+  Text.Size = 0x40;
+  Text.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Text.Data.assign(Text.Size, 0xcc);
+  place(Text.Data, 0x00, {0x55, 0x48, 0x83, 0xec, 0x28, 0x0f, 0x29, 0x44, 0x24,
+                          0x10, 0x0f, 0x28, 0x4c, 0x24, 0x10, 0x48, 0x83, 0xc4,
+                          0x28, 0x5d, 0x48, 0x83, 0xc4, 0x08, 0x48, 0xcf});
+  Img.Segments.push_back(std::move(Text));
+  Section Code;
+  Code.Name = ".text";
+  Code.VA = Entry;
+  Code.Size = 0x40;
+  Code.Flags = SegmentFlags::Readable | SegmentFlags::Executable;
+  Img.Sections.push_back(std::move(Code));
+  Img.Symbols.push_back(Symbol::makeFunc(Entry, 0x1a));
+  ExceptionFunction Handler;
+  Handler.CodeRange = {Entry, Entry + 0x1a};
+  Handler.Encoding = ExceptionEncoding::X64UnwindV1;
+  Handler.UnwindVersion = 1;
+  Handler.PrologueSize = 5;
+  Handler.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::AllocateSmall, 5, 0x28));
+  Handler.UnwindOperations.push_back(
+      unwindOp(UnwindOperationKind::PushNonVolatile, 1, 0, 5));
+  UnwindOperation Machine = unwindOp(UnwindOperationKind::PushMachineFrame, 0);
+  Machine.OpInfo = ErrorCode;
+  Handler.UnwindOperations.push_back(Machine);
+  Img.ExceptionMetadata.Functions.push_back(std::move(Handler));
+  Img.ExceptionMetadata.rebuildIndex();
+  return Img;
+}
+
+TEST(ExceptionEntry, AnErrorCodeLeavesTheStackAligned) {
+  // Below the error code the stack pointer is 16-byte aligned, so the vector
+  // save 0x20 bytes under it after `push rbp; sub rsp,0x28` is aligned too:
+  // neither view may stop there.  The same code entered without the code
+  // really is misaligned, as it would be behind a call.
+  for (const bool ErrorCode : {true, false}) {
+    SCOPED_TRACE(ErrorCode ? "error code" : "no error code");
+    const BinaryImage Img = makeExceptionEntryImage(ErrorCode);
+    const std::string High = parentText(decompileHighC(Img));
+    ASSERT_FALSE(High.empty());
+    EXPECT_EQ(occurrences(High, "& 15) != 0)"), ErrorCode ? 0u : 2u) << High;
+    EXPECT_NE(High.find("neverd_interrupt_return("), std::string::npos) << High;
+    const std::string LLVM = definitionOf(decompileLLVMC(Img), Entry);
+    ASSERT_FALSE(LLVM.empty());
+    EXPECT_EQ(LLVM.find("neverd_interrupt_return(") != std::string::npos,
+              ErrorCode)
+        << LLVM;
+    EXPECT_EQ(LLVM.find("__builtin_trap()") != std::string::npos, !ErrorCode)
+        << LLVM;
+  }
+  // The handler returns to what the processor pushed above the error code.
+  const std::string High =
+      parentText(decompileHighC(makeExceptionEntryImage(true)));
+  EXPECT_NE(High.find("neverd_interrupt_return(var_8, (int64_t)var_10, var_18, "
+                      "var_20, "),
+            std::string::npos)
+      << High;
+}
+
 // --- The frame a callback takes ---
 
 TEST(SEHCallbackFrame, AFilterThatHandsItsFrameOnTakesIt) {

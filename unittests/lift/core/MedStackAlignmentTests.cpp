@@ -12,6 +12,7 @@
 #include "../../../lib/ir/med/pass/MedEntryStackOffsets.h"
 #include "gtest/gtest.h"
 
+#include "neverd/ArchSupport.h"
 #include "neverd/ir/Limits.h"
 #include "neverd/ir/TargetRegInfo.h"
 #include "neverd/ir/intrinsics/Intrinsics.h"
@@ -3440,5 +3441,73 @@ TEST(MedStackAlignment, AFailedJoinAnswersOnlyUnderTheWideAddressItRefused) {
                                 Architecture, Format),
               (std::vector<std::optional<int64_t>>{None, -64, -64, -64, None}));
   }
+}
+
+// --- How a function is entered ---
+
+/// A function whose x64 unwind record begins with a machine frame, with or
+/// without the error code the processor pushes for some exceptions, then a
+/// push of rbp.
+MedFunc belowAMachineFrame(bool ErrorCode) {
+  MedFunc Func;
+  Func.Entry = 0x140001000;
+  ExceptionFunction EH;
+  EH.CodeRange = {Func.Entry, Func.Entry + 0x40};
+  EH.Encoding = ExceptionEncoding::X64UnwindV2;
+  EH.PrologueSize = 1;
+  UnwindOperation Push;
+  Push.Kind = UnwindOperationKind::PushNonVolatile;
+  Push.CodeOffset = 1;
+  Push.Register = 5;
+  UnwindOperation Machine;
+  Machine.Kind = UnwindOperationKind::PushMachineFrame;
+  Machine.OpInfo = ErrorCode;
+  EH.UnwindOperations = {Push, Machine};
+  Func.ExceptionMetadata = std::move(EH);
+  return Func;
+}
+
+TEST(FunctionEntryKind, AnExceptionWithAnErrorCodeEntersOnAnAlignedStack) {
+  // The processor aligns the stack and pushes five words, and for a page
+  // fault a sixth: the handler starts 16-byte aligned, on the error code.
+  const MedFunc Fault = belowAMachineFrame(/*ErrorCode=*/true);
+  EXPECT_EQ(functionEntryKind(Fault, StackEntryKind::Call),
+            StackEntryKind::ProcessEntry);
+  EXPECT_EQ(syntheticEntryStackResidue(
+                Arch::X64, BinaryFormat::COFF,
+                functionEntryKind(Fault, StackEntryKind::Call)),
+            0u);
+  // Without the code, the interrupted address stands where a call's return
+  // address would: the residue of a call.
+  const MedFunc Interrupt = belowAMachineFrame(/*ErrorCode=*/false);
+  EXPECT_EQ(functionEntryKind(Interrupt, StackEntryKind::Call),
+            StackEntryKind::Call);
+  EXPECT_EQ(syntheticEntryStackResidue(Arch::X64, BinaryFormat::COFF,
+                                       StackEntryKind::Call),
+            8u);
+}
+
+TEST(FunctionEntryKind, OnlyTheFunctionsOwnRecordSaysHowItIsEntered) {
+  // A part laid out apart carries the record of the function it belongs to,
+  // and is entered by a jump with whatever stack that function has by then.
+  MedFunc Part = belowAMachineFrame(/*ErrorCode=*/true);
+  Part.Entry += 0x20;
+  EXPECT_EQ(functionEntryKind(Part, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // A machine frame is the first thing on the stack or none of this entry's.
+  MedFunc Later = belowAMachineFrame(/*ErrorCode=*/true);
+  Later.ExceptionMetadata->UnwindOperations.back().CodeOffset = 1;
+  EXPECT_EQ(functionEntryKind(Later, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // A stub that pushed more before it jumped here left the stack elsewhere.
+  MedFunc Stub = belowAMachineFrame(/*ErrorCode=*/true);
+  Stub.ExceptionMetadata->UnwindOperations.front().CodeOffset = 0;
+  EXPECT_EQ(functionEntryKind(Stub, StackEntryKind::Call),
+            StackEntryKind::Call);
+  // Another table's codes are not x64 unwind codes.
+  MedFunc Other = belowAMachineFrame(/*ErrorCode=*/true);
+  Other.ExceptionMetadata->Encoding = ExceptionEncoding::ARM64Unpacked;
+  EXPECT_EQ(functionEntryKind(Other, StackEntryKind::Call),
+            StackEntryKind::Call);
 }
 } // namespace

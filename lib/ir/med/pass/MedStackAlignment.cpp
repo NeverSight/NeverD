@@ -26,6 +26,7 @@
 #include "neverd/ir/med/MedProvenStackOffsets.h"
 #include "neverd/ir/med/X86/X86RegistrationFrame.h"
 #include "neverd/loader/BinaryImage.h"
+#include "neverd/loader/COFF/X64UnwindFrame.h"
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseMap.h"
@@ -1905,6 +1906,13 @@ std::vector<MedVar> entryStackRealignmentRoots(const MedFunc &Func,
 }
 
 StackEntryKind functionEntryKind(const MedFunc &Func, StackEntryKind AtEntry) {
+  // A processor exception with an error code enters as a process does: the
+  // stack pointer 16-byte aligned, on no return address. The function's own
+  // unwind record says so.
+  if (Func.ExceptionMetadata &&
+      Func.ExceptionMetadata->CodeRange.Begin == Func.Entry &&
+      x64EntersBelowAnErrorCode(*Func.ExceptionMetadata))
+    return StackEntryKind::ProcessEntry;
   if (AtEntry != StackEntryKind::ProcessEntry)
     return AtEntry;
   for (const MedBlock &Block : Func.Blocks)
