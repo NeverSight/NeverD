@@ -7899,9 +7899,10 @@ counts, tested explicit and reversed column order, incorrect supporting
 rows, abstentions, conflicts and repeated errors. They do not establish
 that the 15 original answers were recoverable. With correct scripted
 answers, the original serial executable and both arms sent identical
-requests: 86 per arm on the previous file panel, 94 on the new full
-panel. All ten new lookup projections, including two follow-ups, had
-independently checked field roles, chain lengths and table dimensions.
+requests. Each arm sent 86 main requests plus two regular effort
+assessments on the previous file panel, and 94 plus six on the new
+full panel. All ten new lookup projections, including two follow-ups,
+had independently checked field roles, chain lengths and table dimensions.
 
 **Four rounds: keep disabled.** Both arms used the same frozen Release
 build (dev `a63fa41f86` plus `7ebb38d616`) and `morph-dsv41flash-1214`
@@ -7950,6 +7951,15 @@ answers. Overall metered P90 fell 11.85% but P95 rose from 7.123 to
 saved (3.42% overall). Incomplete metering, paired losses and no
 demonstrated graph correction fail the promotion criteria. These results
 do not show that the graph improved accuracy, latency or cost.
+
+**Later dev check (offline only).** After the system instructions changed,
+the unmodified serial program at `5a4268bfdc` and both arms of the merge
+preview again agreed on the scripted request streams. Compared with the
+frozen run, only the instructions field changed on 86 of the 100 requests
+in a full scripted pass. Estimated main-request input per arm changed
+from 87,257 to 103,132 on the old file panel and from 91,811 to 107,694 on
+the new panel. These are estimates, not additional paid turns. The live
+measurements above apply to the earlier frozen build.
 
 ### Comparing DeepSeek pre-compaction policies
 
