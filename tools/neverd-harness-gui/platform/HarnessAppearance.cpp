@@ -210,7 +210,7 @@ qreal HarnessAppearance::codePoints() const {
 }
 
 void HarnessAppearance::updateFonts() {
-  InterfaceFont = gui::fonts::withDesktopMetrics(DesktopFont);
+  InterfaceFont = gui::fonts::withDesktopMetrics(DesktopFont, Language);
   InterfaceFont.setFamilies(gui::fonts::configureFallbacks(Language));
   InterfaceFont.setPointSizeF(points("interfacePx", DesktopFont.pointSizeF()));
   QGuiApplication::setFont(InterfaceFont);

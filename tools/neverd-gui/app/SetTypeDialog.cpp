@@ -3,6 +3,7 @@
 #include "../Config.h"
 #include "../ResourceLimits.h"
 #include "BidiText.h"
+#include "DiagnosticText.h"
 #include "Icons.h"
 #include "Session.h"
 #include "Theme.h"
@@ -192,7 +193,7 @@ SetTypeDialog::SetTypeDialog(Session &session, Address function,
         field_->hide();
         apply_->hide();
         buttons->setStandardButtons(QDialogButtonBox::Close);
-        showProblem(message, 0);
+        showProblem(workerDiagnostic(message), 0);
         status_->setTextInteractionFlags(Qt::TextSelectableByMouse |
                                          Qt::TextSelectableByKeyboard);
         auto *close = buttons->button(QDialogButtonBox::Close);
@@ -357,7 +358,7 @@ void SetTypeDialog::refused(quint64 serial, const QString &text,
   if (const auto at = problemAt(message))
     showProblem(at->second, at->first);
   else
-    showProblem(message, 0);
+    showProblem(workerDiagnostic(message), 0);
 }
 
 void SetTypeDialog::showProblem(const QString &message, int column) {

@@ -10,7 +10,9 @@
 #include "PatchEditor.h"
 
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "Icons.h"
+#include "KeepTranslated.h"
 #include "Session.h"
 #include "SettingsKeys.h"
 #include "Theme.h"
@@ -49,24 +51,18 @@ PatchEditor::PatchEditor(Session &session, Address address, QString kind,
   header_->setObjectName(QStringLiteral("patchHeader"));
   auto *header = new QHBoxLayout(header_);
   header->setContentsMargins(0, 0, 0, 0);
-  auto *caption = new QLabel(tr("Patch at %1 — Enter applies, Esc cancels")
-                                 .arg(displayAddress(address)),
-                             header_);
+  auto *caption = new QLabel(header_);
   caption->setWordWrap(true);
   caption->setAttribute(Qt::WA_TransparentForMouseEvents);
   header->addWidget(caption, 1);
   auto *close = new QToolButton(header_);
   close->setObjectName(QStringLiteral("patchClose"));
   close->setIcon(icon(QStringLiteral("close_small")));
-  close->setToolTip(tr("Close"));
-  close->setAccessibleName(tr("Close"));
   header->addWidget(close, 0, Qt::AlignTop);
   layout->addWidget(header_);
   input_ = new QLineEdit(std::move(initial), this);
   input_->setObjectName(QStringLiteral("patchInput"));
   input_->setCursor(Qt::IBeamCursor);
-  input_->setAccessibleName(kind_ == "assemble" ? tr("Assembly instruction")
-                                                : tr("Hexadecimal bytes"));
   input_->setMaxLength(kind_ == "assemble"
                            ? ::neverd::limits::patch::kMaxAssemblyTextBytes
                            : ::neverd::limits::patch::kMaxApplyBytes * 2);
@@ -74,15 +70,14 @@ PatchEditor::PatchEditor(Session &session, Address address, QString kind,
     input_->setInputMask(QStringLiteral("HH"));
   layout->addWidget(input_);
   auto *options = new QHBoxLayout;
-  fill_ = new QCheckBox(tr("Fill with NOPs"), this);
+  fill_ = new QCheckBox(this);
   fill_->setChecked(QSettings().value(settings::PatchFillNops, true).toBool());
-  overlap_ = new QCheckBox(tr("Replace following instructions"), this);
+  overlap_ = new QCheckBox(this);
   dialect_ = new QComboBox(this);
-  dialect_->addItem(tr("Intel"), "intel");
-  dialect_->addItem(tr("AT&T"), "att");
+  dialect_->addItem(QString(), "intel");
+  dialect_->addItem(QString(), "att");
   dialect_->setCurrentIndex(dialect_->findData(
       QSettings().value(settings::PatchAssemblerDialect, "intel").toString()));
-  dialect_->setAccessibleName(tr("Assembly dialect"));
   options->addWidget(fill_);
   options->addWidget(overlap_);
   options->addWidget(dialect_);
@@ -94,24 +89,46 @@ PatchEditor::PatchEditor(Session &session, Address address, QString kind,
                         session.architecture() == "x64"));
   preview_ = new QPlainTextEdit(this);
   preview_->setFont(Theme::instance().codeFont());
-  showPreview(tr("Preparing preview…"));
   preview_->setObjectName(QStringLiteral("patchPreview"));
   preview_->setReadOnly(true);
+  connect(&Theme::instance(), &Theme::changed, this, [this] {
+    if (presentation_ == Preview::Failed ||
+        presentation_ == Preview::InputChanged)
+      markError();
+  });
   preview_->setFocusPolicy(Qt::StrongFocus);
   layout->addWidget(preview_);
   auto *buttons = new QDialogButtonBox(this);
-  apply_ = buttons->addButton(tr("Apply patch"), QDialogButtonBox::AcceptRole);
+  apply_ = buttons->addButton(QString(), QDialogButtonBox::AcceptRole);
   apply_->setDefault(true);
   apply_->setEnabled(false);
   apply_->setObjectName(QStringLiteral("patchApply"));
-  auto *cancel = buttons->addButton(tr("Cancel"), QDialogButtonBox::RejectRole);
+  auto *cancel = buttons->addButton(QDialogButtonBox::Cancel);
   cancel->setObjectName(QStringLiteral("patchCancel"));
+  keepTranslated(*this, [this, caption, close, cancel] {
+    caption->setText(tr("Patch at %1 — Enter applies, Esc cancels")
+                         .arg(displayAddress(address_)));
+    close->setToolTip(tr("Close"));
+    close->setAccessibleName(tr("Close"));
+    input_->setAccessibleName(kind_ == "assemble" ? tr("Assembly instruction")
+                                                  : tr("Hexadecimal bytes"));
+    fill_->setText(tr("Fill with NOPs"));
+    overlap_->setText(tr("Replace following instructions"));
+    dialect_->setItemText(0, tr("Intel"));
+    dialect_->setItemText(1, tr("AT&T"));
+    dialect_->setAccessibleName(tr("Assembly dialect"));
+    apply_->setText(tr("Apply patch"));
+    cancel->setText(tr("Cancel"));
+    renderPreview();
+  });
   layout->addWidget(buttons);
   debounce_.setSingleShot(true);
   debounce_.setInterval(::neverd::limits::gui::kPatchPreviewDelayMs);
   connect(&debounce_, &QTimer::timeout, this, &PatchEditor::preview);
   const auto edited = [this] {
     ++serial_;
+    presentation_ = Preview::Waiting;
+    refusal_.clear();
     planned_ = {};
     apply_->setEnabled(false);
     debounce_.start();
@@ -191,8 +208,58 @@ void PatchEditor::resizeEvent(QResizeEvent *event) {
   QFrame::resizeEvent(event);
   place();
 }
-void PatchEditor::showPreview(const QString &text) {
-  preview_->setPlainText(text);
+// A language change must not send another request or enable Apply.
+void PatchEditor::renderPreview() {
+  preview_->setExtraSelections({});
+  switch (presentation_) {
+  case Preview::Waiting:
+    preview_->setPlainText(tr("Preparing preview…"));
+    return;
+  case Preview::Plan:
+    preview_->setPlainText(planText());
+    return;
+  case Preview::Failed:
+    preview_->setPlainText(patchDiagnostic(refusal_));
+    break;
+  case Preview::InputChanged:
+    preview_->setPlainText(tr("The input changed. Reopen the patch editor."));
+    break;
+  }
+  markError();
+}
+QString PatchEditor::planText() const {
+  QStringList lines{
+      tr("Original: %1")
+          .arg(planned_.value("original")
+                   .toString()
+                   .left(::neverd::limits::gui::kPatchPreviewHexCharacters)),
+      tr("New: %1").arg(planned_.value("current").toString().left(
+          ::neverd::limits::gui::kPatchPreviewHexCharacters))};
+  const auto covers = planned_.value("covers").toArray();
+  for (const auto &entry : covers) {
+    const auto row = entry.toObject();
+    lines << row.value("address").toString() + "  " +
+                 row.value("text").toString();
+  }
+  for (const auto &warning : planned_.value("warnings").toArray())
+    lines << patchDiagnostic(warning.toString());
+  const bool extra = kind_ == "assemble" && covers.size() > 1;
+  if (extra && !overlap_->isChecked())
+    lines << tr("Review the covered instructions and enable replacement "
+                "to apply.");
+  if (planned_.value("original").toString().size() >
+      ::neverd::limits::gui::kPatchPreviewHexCharacters)
+    lines << tr("Byte display truncated; the full range is %1 bytes.")
+                 .arg(planned_.value("size").toInteger());
+  return lines.join('\n');
+}
+void PatchEditor::markError() {
+  // Use the output window's error ink without moving the reader's selection.
+  QTextEdit::ExtraSelection mark;
+  mark.cursor = preview_->textCursor();
+  mark.cursor.select(QTextCursor::Document);
+  mark.format.setForeground(Theme::instance().chrome("IconError"));
+  preview_->setExtraSelections({mark});
 }
 QJsonObject PatchEditor::request() const {
   auto text = input_->text().trimmed();
@@ -218,38 +285,19 @@ void PatchEditor::preview() {
             session_.revision() != revision_)
           return;
         planned_ = plan;
-        QStringList lines{
-            tr("Original: %1")
-                .arg(
-                    plan.value("original")
-                        .toString()
-                        .left(
-                            ::neverd::limits::gui::kPatchPreviewHexCharacters)),
-            tr("New: %1").arg(plan.value("current").toString().left(
-                ::neverd::limits::gui::kPatchPreviewHexCharacters))};
-        const auto covers = plan.value("covers").toArray();
-        for (const auto &entry : covers) {
-          const auto row = entry.toObject();
-          lines << row.value("address").toString() + "  " +
-                       row.value("text").toString();
-        }
-        for (const auto &warning : plan.value("warnings").toArray())
-          lines << warning.toString();
-        const bool extra = kind_ == "assemble" && covers.size() > 1;
-        if (extra && !overlap_->isChecked())
-          lines << tr("Review the covered instructions and enable replacement "
-                      "to apply.");
-        if (plan.value("original").toString().size() >
-            ::neverd::limits::gui::kPatchPreviewHexCharacters)
-          lines << tr("Byte display truncated; the full range is %1 bytes.")
-                       .arg(plan.value("size").toInteger());
-        showPreview(lines.join('\n'));
+        presentation_ = Preview::Plan;
+        refusal_.clear();
+        renderPreview();
+        const bool extra =
+            kind_ == "assemble" && plan.value("covers").toArray().size() > 1;
         apply_->setEnabled(!extra || overlap_->isChecked());
       },
       [this, serial](const QString &, const QString &error) {
         if (serial != serial_)
           return;
-        showPreview(error);
+        presentation_ = Preview::Failed;
+        refusal_ = error;
+        renderPreview();
         apply_->setEnabled(false);
         planned_ = {};
       });
@@ -258,7 +306,8 @@ void PatchEditor::apply() {
   if (!apply_->isEnabled() || planned_.isEmpty())
     return;
   if (session_.epoch() != epoch_ || session_.revision() != revision_) {
-    showPreview(tr("The input changed. Reopen the patch editor."));
+    presentation_ = Preview::InputChanged;
+    renderPreview();
     apply_->setEnabled(false);
     return;
   }
@@ -279,7 +328,9 @@ void PatchEditor::apply() {
         if (!self)
           return;
         self->setEnabled(true);
-        self->showPreview(error);
+        self->presentation_ = Preview::Failed;
+        self->refusal_ = error;
+        self->renderPreview();
         self->apply_->setEnabled(self->session_.epoch() == self->epoch_ &&
                                  self->session_.revision() == self->revision_);
       });

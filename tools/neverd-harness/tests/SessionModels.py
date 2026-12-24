@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""No remote service or model key: check both clients and the actual request bodies."""
+
+from http.server import ThreadingHTTPServer
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ChatReplay import Handler, Workspace, response_item
+from WorkbenchEvidence import conversation
+
+
+class Catalog(Handler):
+    def do_GET(self):
+        assert self.path == "/models", self.path
+        self.server.listed += 1
+        entry = dict(id="notes-short", context_length=16000, max_output_tokens=1600,
+                     effort=dict(supported_levels=["low", "high"], default_level="low"))
+        self.send_response_only(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(data=[entry])).encode())
+
+
+class Replies(list):
+    """Hold the first turn while the user queues a second and changes chats."""
+
+    def __init__(self):
+        super().__init__(dict(status="completed", output=[response_item(f"Note {i}.")])
+                         for i in range(6))
+        self.started = threading.Event()
+        self.resume = threading.Event()
+
+    def __getitem__(self, index):
+        if index == 0:
+            self.started.set()
+            assert self.resume.wait(20)
+        return super().__getitem__(index)
+
+
+def standalone(cli, root, server):
+    c = Workspace(cli, server, root)
+    global_pick = ("notes-default", "low")
+    personal = ("notes-first", "high")
+    changed = ("notes-current", "medium")
+
+    def choice(side=False):
+        return c.state["sideSessionModel" if side else "sessionModel"]
+
+    def update(side=False, **overrides):
+        options = choice(side)
+        return dict(projectId=options["projectId"], sessionId=options["sessionId"],
+                    side=side, overrides=overrides)
+
+    def select(side=False, **overrides):
+        assert c.invoke("updateSessionModel", update(side, **overrides)), c.notices
+        assert choice(side)["overrides"] == overrides
+
+    def check(pair, side=False):
+        options = choice(side)
+        assert (options["model"], options["effort"]) == pair, options
+
+    def wire():
+        return [(r["model"], r.get("reasoning", {}).get("effort")) for r in server.requests]
+
+    try:
+        c.create(dict(protocol="responses", model=global_pick[0], reasoningEffort=global_pick[1],
+                      timeoutSeconds=45, url=f"http://127.0.0.1:{server.server_port}/responses"))
+        project = c.state["activeId"]
+        check(global_pick)
+        first = choice()["sessionId"]
+        assert first == "" and not choice()["overrides"]
+        for bad in (dict(model="  "), dict(model=123), dict(effort="invalid"),
+                    dict(url="other"), dict(credentialId="other")):
+            assert not c.invoke("updateSessionModel", update(**bad))
+        assert not c.invoke("updateSessionModel", {"overrides": {}})
+        check(global_pick)
+        # A failed local write must leave both profile and visible picks intact.
+        choices = root / "home" / "session-models"
+        choices.write_text("not a directory", encoding="utf-8")
+        try:
+            assert not c.invoke("updateSessionModel", update(model="unwritable"))
+            check(global_pick)
+            assert not choice()["overrides"]
+        finally:
+            choices.unlink()
+        c.submit("Note the date of the meeting.")
+        assert server.plan.started.wait(10), c.notices
+        c.submit("List the books mentioned.")
+        assert len(c.state["pendingInputs"]) == 1
+        select(model=personal[0], effort=personal[1])
+        check(personal)
+        stale = update(model="stale")
+        assert c.invoke("createSession", project)
+        second = choice()["sessionId"]
+        assert second and not choice()["overrides"]
+        check(global_pick)
+        assert not c.invoke("updateSessionModel", stale)
+        select(effort="")
+        check((global_pick[0], ""))
+        saved = dict(c.state["modelSettings"], model=changed[0], reasoningEffort=changed[1])
+        assert c.invoke("updateModelSettings", saved, "", False, "")
+        check((changed[0], ""))
+        server.plan.resume.set()
+        assert c.invoke("selectSession", project, first)
+        while c.state["running"] or c.state["pendingInputs"] or len(server.requests) < 2:
+            c.read()
+        check(personal)
+        assert wire() == [global_pick, personal], wire()
+        assert c.invoke("createSideChat")
+        check(changed, True)
+        select(True, model="notes-side")
+        check(personal)
+        check(("notes-side", changed[1]), True)
+        c.ask("What time is it?", side=True)
+        assert wire()[-1] == ("notes-side", changed[1]), wire()
+        c.reopen()
+        check(personal)
+        check(("notes-side", changed[1]), True)
+        c.ask("What books were discussed?")
+        assert wire()[-1] == personal, wire()
+        assert c.invoke("selectSession", project, second)
+        check((changed[0], ""))
+        select()
+        check(changed)
+        c.reopen()
+        assert not choice()["overrides"]
+        check(changed)
+        assert c.invoke("selectSession", project, first)
+        check(personal)
+        # Changing provider must not send the other provider's model name.
+        assert c.invoke("updateModelSettings", dict(saved, url=saved["url"] + "/other"),
+                        "", False, "")
+        check(changed)
+        assert not choice()["overrides"]
+        assert c.invoke("updateModelSettings", saved, "", False, "")
+        check(personal)
+        # Only opening the list contacts the provider. Its supported levels
+        # and limits must apply to this ID, not to every chat on that server.
+        assert not server.listed
+        c.invoke("requestModelList", 8, c.state["modelSettings"], "", False)
+        while (event := c.read())["type"] != "model_list_resolved":
+            pass
+        assert event["requestId"] == 8 and not event["text"], event
+        limited = "notes-short"
+        assert event["models"][0]["id"] == limited
+        assert not c.invoke("updateSessionModel", update(model=limited, effort="max"))
+        check(personal)
+        select(model=limited)
+        # The global medium level is not offered by this ID. Never send it.
+        check((limited, ""))
+        assert choice()["overrides"] == dict(model=limited)
+        select(model=limited, effort="high")
+        assert choice()["levels"] == ["", "low", "high"]
+        assert choice(True)["model"] == "notes-side" and "max" in choice(True)["levels"]
+        c.reopen()
+        check((limited, "high"))
+        assert choice()["levels"] == ["", "low", "high"]
+        select(model=limited, effort="low")
+        c.ask("Give the date only.")
+        assert wire()[-1] == (limited, "low")
+        assert server.requests[-1]["max_output_tokens"] <= 1600
+        assert server.listed == 1
+        select()
+        check(changed)
+        assert "max" in choice()["levels"]
+    finally:
+        server.plan.resume.set()
+        c.close()
+
+
+def workbench(cli, root):
+    home = root / "home"
+    config = (home / "config.json").read_bytes()
+    note = root / "demo.txt"
+    note.write_text("Local test", encoding="utf-8")
+    context = dict(input_path=str(note), project_path="", loaded=True, epoch="1",
+                   project_id="model-test")
+    local = dict(model="notes-workbench", effort="high")
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["sessionModelControls"] and ready["session"] == ""
+        assert ready["sessionModel"]["overrides"] == {}
+        assert ready["options"]["model"] == "notes-current"
+        invoke("setSessionModel", "", local)
+        result = until("model_options")
+        assert result["sessionModel"]["overrides"] == local
+        assert result["options"]["model"] == local["model"]
+        assert not (home / "workbench").exists()
+        invoke("newChat", "")
+        result = until("chats")
+        second = result["active"]
+        assert result["sessionModel"]["overrides"] == {}
+        assert result["options"]["model"] == "notes-current"
+        invoke("setSessionModel", "", local)
+        assert not until("error")["fatal"]
+        invoke("setSessionModel", second, {"url": "other"})
+        assert not until("error")["fatal"]
+        invoke("switchChat", second, "")
+        assert until("chats")["sessionModel"]["overrides"] == local
+
+    # Another file can have the same contents and the same empty first ID.
+    # Neither the local settings nor the destructive action can cross over.
+    twin = root / "other.txt"
+    twin.write_bytes(note.read_bytes())
+    other = dict(context, input_path=str(twin), project_id="other")
+    with conversation(cli, home, other) as (invoke, until, ready):
+        assert not ready["sessionModel"]["overrides"]
+        invoke("renameChat", "", "Keep me")
+        until("chats")
+        invoke("setSessionModel", "", {"model": "private"})
+        assert until("model_options")["options"]["model"] == "private"
+    with conversation(cli, home, context) as (invoke, until, ready):
+        invoke("modelOptions")
+        result = until("model_options")
+        assert result["sessionModel"]["overrides"] == local
+        invoke("setSessionModel", "", {})
+        assert until("model_options")["options"]["effort"] == "medium"
+        assert ready["historyControls"]
+        invoke("setSessionModel", "", local)
+        until("model_options")
+        invoke("pinChat", "", True)
+        assert until("chats")["items"][0]["pinned"]
+        invoke("deleteChat", second, "")
+        assert not until("error")["fatal"]
+        invoke("deleteChat", "", "absent")
+        assert not until("error")["fatal"]
+        # The confirmation describes the exact set, not any later additions.
+        for stale in ([""], [second, second], ["", None], []):
+            invoke("clearChats", "", stale)
+            assert not until("error")["fatal"]
+        invoke("listChats")
+        assert len(until("chats")["items"]) == 2
+        invoke("deleteChat", "", second)
+        state = until("chats")
+        assert state["active"] == "" and len(state["items"]) == 1
+        assert state["sessionModel"]["overrides"] == local
+        invoke("deleteChat", "", "")
+        state = until("chats")
+        fresh = state["active"]
+        assert fresh not in ("", second) and len(state["items"]) == 1
+        assert state["sessionModel"]["overrides"] == {}
+        invoke("renameChat", fresh, "Personal note")
+        until("chats")
+        invoke("pinChat", fresh, True)
+        until("chats")
+        invoke("newChat", fresh)
+        before_clear = until("chats")
+        third = before_clear["active"]
+
+        # A failure on the second chat must restore the first chat's files
+        # as well as its pin. Only the disposable fixture is modified here.
+        router, = (home / "workbench").glob(f"*/.nd-harness/sessions/{fresh}/router")
+        original = (router / "conversation.json").read_bytes()
+        blocked = router.parent.parent / third / "router" / "usage-receipts.jsonl"
+        blocked.mkdir(parents=True)
+        try:
+            invoke("clearChats", third, [fresh, third])
+            assert not until("error")["fatal"]
+            assert (router / "conversation.json").read_bytes() == original
+            invoke("listChats")
+            assert until("chats")["items"] == before_clear["items"]
+        finally:
+            blocked.rmdir()
+        invoke("clearChats", third, [fresh, third])
+        state = until("chats")
+        blank = state["active"]
+        assert blank not in (fresh, third, "")
+        assert state["items"] == [dict(id=blank, title="", number=1, pinned=False)]
+    with conversation(cli, home, context) as (invoke, until, ready):
+        assert ready["session"] == blank
+        invoke("listChats")
+        assert until("chats")["items"] == state["items"]
+    with conversation(cli, home, other) as (invoke, until, ready):
+        assert ready["title"] == "Keep me"
+        assert ready["options"]["model"] == "private"
+    assert (home / "config.json").read_bytes() == config
+
+
+if __name__ == "__main__":
+    cli = str(Path(sys.argv[1]).resolve())
+    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Catalog) as server:
+        server.listed = 0
+        server.plan = Replies()
+        server.requests, server.times = [], []
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            standalone(cli, Path(tmp), server)
+            workbench(cli, Path(tmp))
+        finally:
+            server.shutdown()
+            thread.join()
+    print("Chat choices, per-model limits, queue, restart and workbench history isolation passed.")

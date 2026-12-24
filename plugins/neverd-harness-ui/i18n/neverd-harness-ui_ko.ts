@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>수정됨</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>메시지 복사</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>초안으로 사용</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>답변에 인용</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>도구 실행 기록</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>이 채팅에 사용</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>이 채팅의 모델 ID</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>채팅 기록을 지울까요?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>채팅을 삭제할까요?</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>이 파일의 모든 채팅과 초안을 삭제합니다. 고정된 채팅도 포함되며 되돌릴 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>‘%1’ 채팅과 초안을 삭제합니다. 되돌릴 수 없습니다.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>취소</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>기록 지우기</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>채팅 삭제</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>채팅 삭제…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>채팅 기록 지우기…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>전역 설정 사용 · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>이 채팅의 모델 설정…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>전역 모델 설정…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>새 채팅</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>채팅 기록</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>이전 일치 항목</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>다음 일치 항목</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>채팅 이름 바꾸기</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>편집 취소</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>편집 중 · 전송 없이 저장</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>채팅에서 찾기</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>채팅 이름</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>일치 항목 없음</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>메시지 편집</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Enter 저장 · Esc 취소</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>새 채팅 %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>고정됨</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>최근 채팅</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>채팅 고정 해제</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>채팅 고정</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>채팅을 Markdown으로 복사</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>저장</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>별도 창에서 채팅 열기</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>채팅을 워크벤치로 되돌리기</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>추론 강도</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>끄기</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>낮음</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>중간</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>높음</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>매우 높음</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>최대</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>추론: %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>자동</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>모델 설정… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 토큰</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 토큰 · 추정치</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>모델이 변경되었습니다. 추론 강도를 다시 선택하세요.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>독립 실행형 NeverD Harness를 사용할 수 없습니다.</translation>

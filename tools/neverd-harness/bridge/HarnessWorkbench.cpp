@@ -22,6 +22,16 @@ struct Text {
 
 constexpr qsizetype ExecutionRowsPerMessage = 64;
 
+bool editableMessage(const QJsonObject &message) {
+  const auto status = message["status"];
+  return (message["role"] == "user" || message["role"] == "assistant") &&
+         !message["id"].toString().isEmpty() &&
+         !message["inherited"].toBool() &&
+         message["goalId"].toString().isEmpty() &&
+         message["inputKind"] != "steer" && status != "snapshot" &&
+         status != "pending" && status != "running" && status != "save_pending";
+}
+
 QJsonObject executionSummary(const QJsonObject &record) {
   QJsonObject summary;
   for (const auto *field :
@@ -69,7 +79,21 @@ void HarnessWorkbench::fail(const QString &text, bool fatal) {
 
 void HarnessWorkbench::announceReady() {
   Ready = true;
-  Publish({{"type", "ready"}, {"protocol", wire::kVersion}});
+  QJsonObject ready{
+      {"type", "ready"},
+      {"protocol", wire::kVersion},
+      {"modelControls", true},
+      {"chatControls", true},
+      {"historyControls", true},
+      {"session", Preview->Index.Active},
+      {"title", Preview->Title},
+      {"number", Preview->Index.Ids.indexOf(Preview->Index.Active) + 1}};
+  // A saved transcript opens without reading model configuration. Its
+  // composer requests the choices when the user starts a new question.
+  ready["sessionModelControls"] = true;
+  if (Preview->Messages.isEmpty())
+    Controller.addWorkbenchModels(ready, &*Preview);
+  Publish(ready);
   publishMessages();
 }
 
@@ -81,7 +105,10 @@ void HarnessWorkbench::finishPreparation() {
     return;
   }
   AnalysisReady = true;
-  Publish({{"type", "analysis_ready"}});
+  QJsonObject response;
+  Controller.addWorkbenchModels(response, nullptr);
+  response["type"] = "analysis_ready";
+  Publish(response);
 }
 
 void HarnessWorkbench::prepare(const QString &attachment) {
@@ -104,20 +131,29 @@ void HarnessWorkbench::prepare(const QString &attachment) {
 void HarnessWorkbench::publishMessages() {
   if (!Ready)
     return;
-  const auto messages = Prepared
-                            ? QJsonArray::fromVariantList(Controller.messages())
-                            : Preview->Messages;
+  const auto messages =
+      Controller.activeId().isEmpty()
+          ? Preview->Messages
+          : QJsonArray::fromVariantList(Controller.messages());
   const auto tail = wire::changedTail(Published, messages);
   if (tail.isEmpty())
     return;
-  // The plugin sees the public projection only, not the stored rows.
+  // Never expose persistent message IDs. An edit handle refers to one
+  // version of a displayed row, not to an arbitrary row in a project.
+  EditKeys.resize(tail["from"].toInteger());
   QJsonArray changes;
   for (const auto &entry : tail["entries"].toArray()) {
     const auto message = entry.toObject();
-    changes.append(QJsonObject{{"role", message.value("role")},
-                               {"text", message.value("text")},
-                               {"status", message.value("status")},
-                               {"runId", message.value("runId")}});
+    QJsonObject row{{"role", message.value("role")},
+                    {"text", message.value("text")},
+                    {"status", message.value("status")},
+                    {"runId", message.value("runId")},
+                    {"edited", message.value("edited")}};
+    const auto key = editableMessage(message) ? QUuid::createUuid() : QUuid{};
+    EditKeys.append(key);
+    if (!key.isNull())
+      row["editKey"] = key.toString(QUuid::WithoutBraces);
+    changes.append(row);
   }
   Publish({{"type", "messages"}, {"from", tail["from"]}, {"entries", changes}});
   Published = messages;
@@ -138,7 +174,7 @@ void HarnessWorkbench::readExecution(const QString &runId) {
       }))
     return;
   QVariantList records;
-  if (Prepared) {
+  if (!Controller.activeId().isEmpty()) {
     records = Controller.execution(runId);
   } else {
     QString error;
@@ -182,12 +218,23 @@ void HarnessWorkbench::publishState() {
   if (!Ready || !AnalysisReady)
     return;
   const auto progress = Controller.progress();
-  const QJsonObject state{
+  QJsonObject state{
       {"type", "state"},
       {"running", Controller.running()},
       {"activity", progress.isEmpty()
                        ? QString{}
                        : progress.last().toMap().value("activity").toString()}};
+  // Do not serialize the rest of contextUsage (it can contain previews).
+  if (!Controller.running()) {
+    const auto usage = Controller.contextUsage();
+    if ((usage.value("measured").toBool() ||
+         usage.value("estimated").toBool()) &&
+        usage.value("trigger").toLongLong() > 0) {
+      state["tokens"] = usage.value("tokens").toLongLong();
+      state["trigger"] = usage.value("trigger").toLongLong();
+      state["estimated"] = usage.value("estimated").toBool();
+    }
+  }
   if (state != PublishedState) {
     Publish(state);
     PublishedState = state;
@@ -207,13 +254,153 @@ void HarnessWorkbench::bind(const QJsonObject &context) {
 }
 
 ShutdownStatus HarnessWorkbench::prepareShutdown() {
-  return Prepared ? Controller.prepareShutdown() : ShutdownStatus::Ready;
+  return Controller.activeId().isEmpty() ? ShutdownStatus::Ready
+                                         : Controller.prepareShutdown();
+}
+
+void HarnessWorkbench::manageChat(const QString &method,
+                                  const QJsonArray &args) {
+  if (Controller.running() || Controller.reviewBusy() ||
+      (Prepared && !AnalysisReady))
+    return fail(Text::tr(
+        "The analysis is already running or the session is not ready."));
+  QString error;
+  if (method != "listChats") {
+    const auto unavailable = neverd::harness::HarnessController::tr(
+        "This conversation is no longer available.");
+    // An empty string identifies the original conversation. It is a
+    // real key, not an invitation to fall back to the currently active one.
+    const auto expected = args.at(0).toString();
+    qsizetype index = -1;
+    QJsonObject before;
+    if (method == "editMessage") {
+      const QUuid key(args.at(1).toString());
+      index = EditKeys.indexOf(key);
+      if (key.isNull() || index < 0)
+        return fail(unavailable);
+      // Acquiring the editor lock can itself publish a refreshed tail.
+      before = Published.at(index).toObject();
+    }
+    if (Controller.activeId().isEmpty()) {
+      if (expected != Preview->Index.Active)
+        return fail(unavailable);
+      if (!Controller.openWorkbenchChats(*Preview, error))
+        return fail(error, true);
+    }
+    const auto project = Controller.activeId();
+    if (expected != Controller.activeProject()["sessionId"].toString())
+      return fail(unavailable);
+    if (method == "newChat" || method == "switchChat") {
+      const bool changed =
+          method == "newChat"
+              ? Controller.createSession(project)
+              : Controller.selectSession(project, args.at(1).toString());
+      if (!changed)
+        return fail(unavailable);
+      if (!Controller.activateWorkbenchChat(error))
+        return fail(error, true);
+    } else if (method == "deleteChat" || method == "clearChats") {
+      const bool clear = method == "clearChats";
+      QStringList ids;
+      if (clear) {
+        for (const auto &id : args.at(1).toArray()) {
+          if (!id.isString())
+            return fail(unavailable);
+          ids.append(id.toString());
+        }
+      } else {
+        ids.append(args.at(1).toString());
+      }
+      if (!Controller.deleteWorkbenchChats(ids, clear))
+        return; // The controller signaled the reason.
+      if (ids.contains(expected) && !Controller.activateWorkbenchChat(error))
+        return fail(error, true);
+    } else if (method == "renameChat") {
+      if (!Controller.renameSession(project, expected, {},
+                                    args.at(1).toString()))
+        return; // The controller already signaled the reason.
+    } else if (method == "pinChat") {
+      if (!Controller.setSessionPinned(project, expected, args.at(1).toBool()))
+        return;
+    } else if (method == "editMessage") {
+      // Another window may have changed the saved transcript while this
+      // was a read-only preview. Never redirect an edit by row number.
+      const auto messages = Controller.messages();
+      if (index >= messages.size())
+        return fail(unavailable);
+      const auto current =
+          QJsonObject::fromVariantMap(messages.at(index).toMap());
+      if (!editableMessage(current) || current["id"] != before["id"] ||
+          current["text"] != before["text"] ||
+          !Controller.editMessage(before["id"].toString(),
+                                  args.at(2).toString(), false))
+        return fail(unavailable);
+    }
+    publishMessages();
+    publishState();
+  }
+  auto result = Controller.workbenchChats(Preview ? &*Preview : nullptr, error);
+  if (!error.isEmpty())
+    return fail(error);
+  if (method == "newChat" || method == "switchChat" || method == "deleteChat" ||
+      method == "clearChats")
+    Controller.addWorkbenchModels(result, Preview ? &*Preview : nullptr);
+  result["type"] = "chats";
+  result["action"] = method;
+  Publish(result);
 }
 
 std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
                                                      const QJsonArray &args) {
   if (method == "stop" && args.isEmpty()) {
     Controller.cancelRun();
+    return QJsonValue{};
+  }
+  if ((method == "listChats" && args.isEmpty()) ||
+      (method == "newChat" && args.size() == 1 && args.at(0).isString()) ||
+      (method == "clearChats" && args.size() == 2 && args.at(0).isString() &&
+       args.at(1).isArray()) ||
+      ((method == "switchChat" || method == "renameChat" ||
+        method == "deleteChat") &&
+       args.size() == 2 && args.at(0).isString() && args.at(1).isString()) ||
+      (method == "pinChat" && args.size() == 2 && args.at(0).isString() &&
+       args.at(1).isBool()) ||
+      (method == "editMessage" && args.size() == 3 && args.at(0).isString() &&
+       args.at(1).isString() && args.at(2).isString())) {
+    manageChat(method, args);
+    return QJsonValue{};
+  }
+  if ((method == "modelOptions" && args.isEmpty()) ||
+      (method == "setSessionModel" && args.size() == 2 &&
+       args.at(0).isString() && args.at(1).isObject())) {
+    const auto *preview = Preview ? &*Preview : nullptr;
+    if (method == "setSessionModel") {
+      QString error;
+      if (!Controller.updateWorkbenchModel(preview, args.at(0).toString(),
+                                           args.at(1).toObject(), error)) {
+        fail(error);
+        return QJsonValue{};
+      }
+    }
+    QJsonObject result;
+    Controller.addWorkbenchModels(result, preview, /*readSettings=*/true);
+    result["type"] = "model_options";
+    result["action"] = method;
+    Publish(result);
+    return QJsonValue{};
+  }
+  if (method == "refreshModel" && args.isEmpty()) {
+    if (!AnalysisReady || Controller.running()) {
+      fail(Text::tr(
+          "The analysis is already running or the session is not ready."));
+      return QJsonValue{};
+    }
+    AnalysisReady = false;
+    QString error;
+    if (!Controller.reloadWorkbenchModel(error))
+      fail(error, true);
+    else
+      finishPreparation();
     return QJsonValue{};
   }
   if (args.size() == 1 && args.at(0).isString()) {
@@ -228,8 +415,9 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
       return std::nullopt;
     return QJsonValue{};
   }
-  if (method != "send" || args.size() != 2 || !args.at(0).isString() ||
-      !args.at(1).isObject())
+  if (method != "send" ||
+      !(args.size() == 2 || (args.size() == 3 && args.at(2).isString())) ||
+      !args.at(0).isString() || !args.at(1).isObject())
     return std::nullopt;
   if (!AnalysisReady || Controller.running()) {
     fail(Text::tr(
@@ -242,6 +430,12 @@ std::optional<QJsonValue> HarnessWorkbench::dispatch(const QString &method,
       context.value("project_id") != Binding.value("project_id")) {
     fail(Text::tr(
         "The question or its captured analysis context is unavailable."));
+    return QJsonValue{};
+  }
+  QString error;
+  if (args.size() == 3 &&
+      !Controller.setWorkbenchEffort(args.at(2).toString(), error)) {
+    fail(error);
     return QJsonValue{};
   }
   Controller.setDraft(text);

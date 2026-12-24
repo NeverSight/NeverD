@@ -27,11 +27,13 @@ struct WorkbenchConversation {
   QVariantList execution(const QString &runId, QString &error) const;
   QString evidenceIssue(const QString &id) const;
 
-  QString Directory, Name;
+  QString Directory, Name, Title;
   FingerprintResult Input;
   QJsonArray Messages;
+  SessionIndex Index;
 
 private:
+  friend class HarnessController;
   std::optional<Project> Snapshot;
 };
 

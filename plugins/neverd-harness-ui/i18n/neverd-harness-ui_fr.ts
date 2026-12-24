@@ -27,6 +27,26 @@
 <context>
     <name>neverd::gui::pluginui::ChatTranscript</name>
     <message>
+        <source>Edited</source>
+        <translation>Modifié</translation>
+    </message>
+    <message>
+        <source>Copy message</source>
+        <translation>Copier le message</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Modifier le message</translation>
+    </message>
+    <message>
+        <source>Use as draft</source>
+        <translation>Utiliser comme brouillon</translation>
+    </message>
+    <message>
+        <source>Quote in reply</source>
+        <translation>Citer dans la réponse</translation>
+    </message>
+    <message>
         <source>Tool execution records</source>
         <translation>Historique d’exécution des outils</translation>
     </message>
@@ -97,6 +117,198 @@
 </context>
 <context>
     <name>neverd::gui::pluginui::FloatingChat</name>
+    <message>
+        <source>Use for this chat</source>
+        <translation>Utiliser pour cette discussion</translation>
+    </message>
+    <message>
+        <source>Model ID for this chat</source>
+        <translation>ID du modèle pour cette discussion</translation>
+    </message>
+    <message>
+        <source>Clear chat history?</source>
+        <translation>Effacer l’historique des discussions ?</translation>
+    </message>
+    <message>
+        <source>Delete chat?</source>
+        <translation>Supprimer la discussion ?</translation>
+    </message>
+    <message>
+        <source>All chats for this file, including pinned chats and drafts, will be deleted. This cannot be undone.</source>
+        <translation>Toutes les discussions de ce fichier seront supprimées, y compris les discussions épinglées et les brouillons. Cette action est irréversible.</translation>
+    </message>
+    <message>
+        <source>“%1” and its draft will be deleted. This cannot be undone.</source>
+        <translation>« %1 » et son brouillon seront supprimés. Cette action est irréversible.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Annuler</translation>
+    </message>
+    <message>
+        <source>Clear history</source>
+        <translation>Effacer l’historique</translation>
+    </message>
+    <message>
+        <source>Delete chat</source>
+        <translation>Supprimer la discussion</translation>
+    </message>
+    <message>
+        <source>Delete chat…</source>
+        <translation>Supprimer la discussion…</translation>
+    </message>
+    <message>
+        <source>Clear chat history…</source>
+        <translation>Effacer l’historique des discussions…</translation>
+    </message>
+    <message>
+        <source>Follow global · %1</source>
+        <translation>Réglage global · %1</translation>
+    </message>
+    <message>
+        <source>Set model for this chat…</source>
+        <translation>Définir le modèle de cette discussion…</translation>
+    </message>
+    <message>
+        <source>Global model settings…</source>
+        <translation>Réglages globaux du modèle…</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>Nouvelle discussion</translation>
+    </message>
+    <message>
+        <source>Chat history</source>
+        <translation>Historique des discussions</translation>
+    </message>
+    <message>
+        <source>Previous match</source>
+        <translation>Résultat précédent</translation>
+    </message>
+    <message>
+        <source>Next match</source>
+        <translation>Résultat suivant</translation>
+    </message>
+    <message>
+        <source>Rename chat</source>
+        <translation>Renommer la discussion</translation>
+    </message>
+    <message>
+        <source>Cancel edit</source>
+        <translation>Annuler la modification</translation>
+    </message>
+    <message>
+        <source>Editing · Save without sending</source>
+        <translation>Modification · Enregistrer sans envoyer</translation>
+    </message>
+    <message>
+        <source>Find in chat</source>
+        <translation>Rechercher dans la discussion</translation>
+    </message>
+    <message>
+        <source>Chat name</source>
+        <translation>Nom de la discussion</translation>
+    </message>
+    <message>
+        <source>No matches</source>
+        <translation>Aucun résultat</translation>
+    </message>
+    <message>
+        <source>Edit message</source>
+        <translation>Modifier le message</translation>
+    </message>
+    <message>
+        <source>Enter to save · Esc to cancel</source>
+        <translation>Entrée pour enregistrer · Échap pour annuler</translation>
+    </message>
+    <message>
+        <source>New chat %1</source>
+        <translation>Nouvelle discussion %1</translation>
+    </message>
+    <message>
+        <source>Pinned</source>
+        <translation>Épinglées</translation>
+    </message>
+    <message>
+        <source>Recent chats</source>
+        <translation>Discussions récentes</translation>
+    </message>
+    <message>
+        <source>Unpin chat</source>
+        <translation>Désépingler la discussion</translation>
+    </message>
+    <message>
+        <source>Pin chat</source>
+        <translation>Épingler la discussion</translation>
+    </message>
+    <message>
+        <source>Copy chat as Markdown</source>
+        <translation>Copier la discussion au format Markdown</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Enregistrer</translation>
+    </message>
+    <message>
+        <source>Open chat in a separate window</source>
+        <translation>Ouvrir la discussion dans une fenêtre séparée</translation>
+    </message>
+    <message>
+        <source>Return chat to the workbench</source>
+        <translation>Ramener la discussion dans l’espace de travail</translation>
+    </message>
+    <message>
+        <source>Reasoning effort</source>
+        <translation>Effort de raisonnement</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Désactivé</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Faible</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Moyen</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Élevé</translation>
+    </message>
+    <message>
+        <source>Extra high</source>
+        <translation>Très élevé</translation>
+    </message>
+    <message>
+        <source>Maximum</source>
+        <translation>Maximal</translation>
+    </message>
+    <message>
+        <source>Effort: %1</source>
+        <translation>Effort : %1</translation>
+    </message>
+    <message>
+        <source>Auto</source>
+        <translation>Auto</translation>
+    </message>
+    <message>
+        <source>Model settings… · %1</source>
+        <translation>Paramètres du modèle… · %1</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens</source>
+        <translation>%1 / %2 tokens</translation>
+    </message>
+    <message>
+        <source>%1 / %2 tokens · Estimated</source>
+        <translation>%1 / %2 tokens · Estimation</translation>
+    </message>
+    <message>
+        <source>The model changed. Choose the reasoning effort again.</source>
+        <translation>Le modèle a changé. Sélectionnez à nouveau le niveau de raisonnement.</translation>
+    </message>
     <message>
         <source>The standalone NeverD Harness is not available.</source>
         <translation>L’application autonome NeverD Harness n’est pas disponible.</translation>

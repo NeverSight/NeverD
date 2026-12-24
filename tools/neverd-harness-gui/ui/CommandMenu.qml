@@ -190,7 +190,7 @@ Popup {
             anchors.bottom: keyHints.top
             anchors.bottomMargin: Theme.spaceSmall
             height: 1
-            color: Theme.softLine
+            color: Theme.sectionLine
         }
         RowLayout {
             id: keyHints

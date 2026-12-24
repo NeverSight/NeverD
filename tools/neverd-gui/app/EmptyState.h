@@ -19,6 +19,7 @@
 #include <QPainter>
 #include <QScrollBar>
 #include <QStyle>
+#include <QTableView>
 #include <QTreeView>
 #include <QVBoxLayout>
 #include <algorithm>
@@ -60,18 +61,22 @@ inline QLabel *emptyStateLabel(QAbstractScrollArea &view, const QString &text,
   label->hide();
   auto *layout = new QVBoxLayout(view.viewport());
   layout->addWidget(label);
-  if (auto *tree = qobject_cast<QTreeView *>(&view);
-      tree && !tree->isHeaderHidden()) {
-    // A tree can shrink until its header and horizontal scroll bar leave
-    // no room for the empty message. Keep a line even before filtering.
-    tree->header()->ensurePolished();
+  QHeaderView *header = nullptr;
+  if (auto *tree = qobject_cast<QTreeView *>(&view))
+    header = tree->header();
+  else if (auto *table = qobject_cast<QTableView *>(&view))
+    header = table->horizontalHeader();
+  if (header && !header->isHidden()) {
+    // Keep a line between the header and horizontal scroll bar even
+    // before filtering. Showing the hint must not move the splitter.
+    header->ensurePolished();
     const auto margins = layout->contentsMargins();
     const int row =
         margins.top() + label->fontMetrics().height() + margins.bottom();
-    const int height = tree->header()->sizeHint().height() + row +
-                       tree->horizontalScrollBar()->sizeHint().height() +
-                       2 * tree->frameWidth();
-    tree->setMinimumHeight(std::max(tree->minimumHeight(), height));
+    const int height = header->sizeHint().height() + row +
+                       view.horizontalScrollBar()->sizeHint().height() +
+                       2 * view.frameWidth();
+    view.setMinimumHeight(std::max(view.minimumHeight(), height));
     // Center in the full row. A fallback font can use the reserved
     // padding for taller glyphs, even if the text arrives later.
     layout->setContentsMargins(margins.left(), 0, margins.right(), 0);

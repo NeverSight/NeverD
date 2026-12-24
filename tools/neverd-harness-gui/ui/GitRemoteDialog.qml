@@ -162,7 +162,7 @@ SheetDialog {
                 implicitHeight: 1
                 Layout.topMargin: Theme.spaceSmall
                 Layout.bottomMargin: Theme.spaceSmall
-                color: Theme.softLine
+                color: Theme.sectionLine
             }
             RowLayout {
                 visible: sheet.reviewed

@@ -47,8 +47,8 @@ struct SessionIndex {
   bool visible(const QString &id) const {
     return Ids.contains(id) && !Archived.contains(id);
   }
-  bool saveAfterDeletion(const Project &project, const QString &id,
-                         const QStringList &branches, QString &error) const;
+  bool saveAfterDeletion(const Project &project, const QStringList &targets,
+                         QString &error) const;
   bool save(const Project &project, QString &error) const;
   static bool load(const Project &project, SessionIndex &index, QString &error);
 };

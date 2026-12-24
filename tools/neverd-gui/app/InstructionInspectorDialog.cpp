@@ -28,6 +28,7 @@
 
 #include "../Config.h"
 #include "../ResourceLimits.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "DisassemblyView.h"
 #include "IRHelpText.h"
@@ -554,8 +555,8 @@ void InstructionInspectorDialog::refreshHelp(bool force) {
       },
       [this, generation](const QString &, const QString &message) {
         if (generation == helpGeneration_)
-          showHelpMessage(
-              tr("Could not load the instruction reference: %1").arg(message));
+          showHelpMessage(tr("Could not load the instruction reference: %1")
+                              .arg(workerDiagnostic(message)));
       });
 }
 
@@ -622,7 +623,7 @@ void InstructionInspectorDialog::refreshLow(const QString &revision) {
       [this, generation](const QString &, const QString &message) {
         if (generation != lowGeneration_ || session_.revision() != lowRevision_)
           return;
-        low_ = {Notice::Failed, message, 0};
+        low_ = {Notice::Failed, workerDiagnostic(message), 0};
         renderLow();
         updateButtons();
       });
@@ -820,7 +821,7 @@ void InstructionInspectorDialog::readMedPage(Address entry, int offset,
       [this, generation](const QString &, const QString &message) {
         if (generation == medGeneration_ &&
             session_.revision() == med_.revision)
-          finishMed({Notice::Failed, message, 0});
+          finishMed({Notice::Failed, workerDiagnostic(message), 0});
       });
 }
 

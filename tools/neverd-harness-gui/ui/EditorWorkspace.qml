@@ -744,7 +744,7 @@ Popup {
                 visible: workspace.sidebar
                 Layout.fillHeight: true
                 implicitWidth: 1
-                color: Theme.softLine
+                color: Theme.navigationLine
                 z: 1
                 PaneGrip {
                     id: editorGrip

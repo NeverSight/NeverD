@@ -11,6 +11,7 @@
 
 #include "../ResourceLimits.h"
 #include "ComparisonSession.h"
+#include "DiagnosticText.h"
 #include "DialogReturnKey.h"
 #include "Icons.h"
 #include "Theme.h"
@@ -52,6 +53,7 @@ ComparisonValidationDialog::ComparisonValidationDialog(ComparisonSession &S,
       this);
   Scope->setWordWrap(true);
   Scope->setObjectName("validationScope");
+  Scope->setProperty("statusLine", true);
   Root->addWidget(Scope);
   Target = new QLabel(this);
   Target->setObjectName("validationTarget");
@@ -114,8 +116,9 @@ ComparisonValidationDialog::ComparisonValidationDialog(ComparisonSession &S,
   // The report is JSON; it reads in the code font as the other windows'
   // evidence does.
   Report->setFont(Theme::instance().codeFont());
-  Tabs->addTab(Evidence, tr("Result and assumptions"));
-  Tabs->addTab(Report, tr("Full report"));
+  Tabs->addTab(Evidence, icon("extensions_tasks"),
+               tr("Result and assumptions"));
+  Tabs->addTab(Report, icon("pseudocode"), tr("Full report"));
   Root->addWidget(Tabs, 1);
   connect(Run, &QPushButton::clicked, this, &ComparisonValidationDialog::run);
   connect(Cancel, &QPushButton::clicked, &Session, &ComparisonSession::cancel);
@@ -192,7 +195,7 @@ void ComparisonValidationDialog::run() {
           return;
         Pending = false;
         if (Message["status"].toString() != "ok") {
-          Status->setText(Message["error"].toObject()["message"].toString());
+          Status->setText(workerFailureText(Message));
           controls();
           return;
         }

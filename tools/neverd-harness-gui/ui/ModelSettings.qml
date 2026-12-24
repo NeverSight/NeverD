@@ -520,7 +520,7 @@ SheetDialog {
                     onClicked: expanded = !expanded
                     Layout.maximumWidth: form.availableWidth
                 }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.softLine }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Theme.sectionLine }
             }
             GridLayout {
                 visible: advanced.expanded

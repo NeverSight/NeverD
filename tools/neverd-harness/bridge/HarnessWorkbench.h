@@ -14,6 +14,8 @@
 #include "app/HarnessWorkbenchController.h"
 
 #include <QJsonArray>
+#include <QList>
+#include <QUuid>
 #include <functional>
 #include <optional>
 
@@ -33,6 +35,7 @@ private:
   void finishPreparation();
   void prepare(const QString &attachment);
   void publishMessages();
+  void manageChat(const QString &method, const QJsonArray &args);
   void publishExecution(const QString &runId, qsizetype first,
                         const QJsonArray &rows);
   void readExecution(const QString &runId);
@@ -43,6 +46,8 @@ private:
   std::function<void(const QJsonObject &)> Publish;
   QJsonObject Binding, PublishedState;
   QJsonArray Published;
+  // Parallel to Published: a changed suffix invalidates just its edit keys.
+  QList<QUuid> EditKeys;
   std::optional<WorkbenchConversation> Preview;
   bool Prepared = false;
   bool AnalysisReady = false;
